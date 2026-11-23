@@ -141,4 +141,58 @@ final class BellIntakeTests {
         #expect(stray.bellCount == 1)
         #expect(store.bellFeed.entries.isEmpty)
     }
+
+    // MARK: - --notify command exit (#0709)
+
+    /// Splits off a `--notify` command Pane, then focuses the original one.
+    private func notifyTab(_ store: AppStateStore, command: String = "deploy.sh") throws -> (SessionRuntime, PaneRuntime, TabRuntime) {
+        let session = store.sessions[0]
+        store.selectedSessionID = session.id
+        let original = session.tree.allPanes[0]
+        let newPaneID = try #require(store.splitPane(id: original.id, direction: .horizontal, command: command, notifyOnExit: true))
+        let pane = try #require(session.tree.allPanes.first { $0.id == newPaneID })
+        return (session, pane, pane.tabs[0])
+    }
+
+    private func reportExit(_ tab: TabRuntime, status: String, store: AppStateStore) throws {
+        var token: UUID?
+        if case let .wrapper(armed, _) = tab.pendingExitNotice { token = armed }
+        store.requestDesktopNotification(in: tab, title: CommandExitNotice.reportTitle(token: try #require(token)), body: status)
+    }
+
+    @Test func commandExitFromAnUnfocusedTabAddsOneEntryNamingTheStatus() throws {
+        let store = makeStore()
+        let (session, pane, tab) = try notifyTab(store)
+        session.tree.focusedPaneID = session.tree.allPanes[0].id
+        #expect(session.tree.focusedPaneID != pane.id, "precondition: the command Pane is unfocused")
+
+        try reportExit(tab, status: "3", store: store)
+
+        #expect(store.bellFeed.entries.count == 1)
+        #expect(store.bellFeed.entries.first?.message == "deploy.sh exited 3")
+        #expect(store.bellFeed.entries.first?.tabID == tab.id)
+        #expect(store.bellFeed.entries.first?.paneID == pane.id)
+    }
+
+    @Test func commandExitOnTheFocusedTabWhileActiveAddsNoEntry() throws {
+        let store = makeStore()
+        let (session, pane, tab) = try notifyTab(store)
+        session.tree.focusedPaneID = pane.id
+
+        try reportExit(tab, status: "0", store: store)
+
+        #expect(store.bellFeed.entries.isEmpty)
+        #expect(tab.lastBellMessage == "deploy.sh exited 0")
+    }
+
+    @Test func commandExitInAMutedSessionAddsNoEntry() throws {
+        let store = makeStore()
+        let (session, _, tab) = try notifyTab(store)
+        session.tree.focusedPaneID = session.tree.allPanes[0].id
+        session.notificationsMuted = true
+
+        try reportExit(tab, status: "1", store: store)
+
+        #expect(store.bellFeed.entries.isEmpty)
+    }
 }

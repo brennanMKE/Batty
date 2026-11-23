@@ -400,7 +400,7 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func paneSplitConflictsCoverEveryImperativeRule() throws {
         let conflicts = PaneSplitCommand.capabilitiesInputSchema.conflicts
-        #expect(conflicts.count == 7)
+        #expect(conflicts.count == 8)
         let byParameter = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.parameter, $0) })
 
         let unique = try #require(byParameter["unique"])
@@ -441,6 +441,10 @@ struct CapabilitiesInputSchemaTests {
         #expect(timeout.allowedValues == ["true"])
         #expect(timeout.allowsOmission == false)
 
+        let notify = try #require(byParameter["notify"])
+        #expect(notify.requiresParameter == "command")
+        #expect(notify.allowsOmission == false)
+
         for conflict in conflicts {
             #expect(!conflict.description.isEmpty)
         }
@@ -449,7 +453,8 @@ struct CapabilitiesInputSchemaTests {
     @Test func tabNewConflictsTieTimeoutToWaitAndWaitToCommand() throws {
         let conflicts = TabNewCommand.capabilitiesInputSchema.conflicts
         let byParameter = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.parameter, $0) })
-        #expect(conflicts.count == 2)
+        #expect(conflicts.count == 3)
+        #expect(byParameter["notify"]?.requiresParameter == "command")
         #expect(byParameter["wait"]?.requiresParameter == "command")
         #expect(byParameter["timeout"]?.requiresParameter == "wait")
         #expect(byParameter["timeout"]?.allowedValues == ["true"])

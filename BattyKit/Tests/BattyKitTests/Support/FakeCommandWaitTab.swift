@@ -15,7 +15,15 @@ final class FakeCommandWaitTab: CommandWaitTab {
     var finishedObserverCount: Int { finishedObservers.count }
     var closedObserverCount: Int { closedObservers.count }
 
+    /// Every call, in order, so a test can tell what was armed first.
+    private(set) var calls: [String] = []
+
+    func armCommandExitNotice(for command: String) {
+        calls.append("exitNotice:\(command)")
+    }
+
     func armCommand(_ line: String, events: @escaping (StartupCommandDeliveryEvent) -> Void) {
+        calls.append("command:\(line)")
         armed = line
         armCount += 1
         self.events = events

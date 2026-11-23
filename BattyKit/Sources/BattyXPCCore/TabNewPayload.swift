@@ -20,8 +20,14 @@ public nonisolated struct TabNewRequest: Codable, Sendable, Equatable {
     /// Type `command` into a shell and reply once it finishes (#0668).
     public let wait: Bool?
     public let waitTimeoutSeconds: Double?
+    /// `--notify` (#0709): ring the Bell Feed when `command` exits, naming
+    /// its exit status. `nil` when not passed. An app that predates the key
+    /// ignores it, so `--notify` is then a silent no-op, the same accepted
+    /// gap as `PaneSplitRequest.unique`.
+    public let notify: Bool?
 
-    public init(paneID: UUID?, sourceTabID: UUID?, command: String?, workingDirectory: String?, background: Bool?, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil) {
+    public init(paneID: UUID?, sourceTabID: UUID?, command: String?, workingDirectory: String?, background: Bool?, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil, notify: Bool? = nil) {
+        self.notify = notify
         self.paneID = paneID
         self.sourceTabID = sourceTabID
         self.command = command

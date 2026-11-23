@@ -486,6 +486,7 @@ public final class SplitTree {
         inheritingFrom source: PaneRuntime?,
         in tree: SplitTree?,
         command: String? = nil,
+        notifyOnExit: Bool = false,
         workingDirectory: String? = nil,
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
@@ -527,9 +528,9 @@ public final class SplitTree {
             return PaneRuntime(kind: kind, isSessionSelected: isSessionSelected, contentFactory: resolvedFactory)
         }
         guard source != nil else {
-            return command == nil && workingDirectory == nil ? PaneRuntime() : PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory, command: command)])
+            return command == nil && workingDirectory == nil ? PaneRuntime() : PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory, command: command, notifyOnExit: notifyOnExit)])
         }
-        return PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory ?? inherited.workingDirectory, command: command)])
+        return PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory ?? inherited.workingDirectory, command: command, notifyOnExit: notifyOnExit)])
     }
 
     struct InheritedSource: Equatable {
@@ -689,6 +690,7 @@ public final class SplitTree {
         direction: SplitDirection,
         ratio: Double = 0.5,
         command: String? = nil,
+        notifyOnExit: Bool = false,
         workingDirectory: String? = nil,
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
@@ -702,6 +704,7 @@ public final class SplitTree {
             inheritingFrom: targetPane,
             in: self,
             command: command,
+            notifyOnExit: notifyOnExit,
             workingDirectory: workingDirectory,
             kind: kind,
             processStatusPid: processStatusPid,

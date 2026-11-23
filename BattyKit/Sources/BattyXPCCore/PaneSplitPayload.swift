@@ -81,8 +81,14 @@ public nonisolated struct PaneSplitRequest: Codable, Sendable, Equatable {
     /// Type `command` into a shell and reply once it finishes (#0668).
     public let wait: Bool?
     public let waitTimeoutSeconds: Double?
+    /// `--notify` (#0709): ring the Bell Feed when `command` exits, naming
+    /// its exit status. `nil` when not passed. An app that predates the key
+    /// ignores it, so `--notify` is then a silent no-op, the same accepted
+    /// gap as `PaneSplitRequest.unique`.
+    public let notify: Bool?
 
-    public init(paneID: UUID?, direction: TopologySplitDirection, command: String? = nil, workingDirectory: String? = nil, kind: PaneContentKind? = nil, viewOptions: [String: String]? = nil, unique: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil) {
+    public init(paneID: UUID?, direction: TopologySplitDirection, command: String? = nil, workingDirectory: String? = nil, kind: PaneContentKind? = nil, viewOptions: [String: String]? = nil, unique: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil, notify: Bool? = nil) {
+        self.notify = notify
         self.wait = wait
         self.waitTimeoutSeconds = waitTimeoutSeconds
         self.paneID = paneID

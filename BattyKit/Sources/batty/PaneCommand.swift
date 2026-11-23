@@ -105,6 +105,9 @@ struct PaneSplitCommand: ParsableCommand {
     @Flag(name: .long, help: "With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view.")
     var unique: Bool = false
 
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: CommandNotifyCLI.notifyDescription))
+    var notify: Bool = false
+
     @Flag(name: .long, help: ArgumentHelp(stringLiteral: CommandWaitCLI.waitDescription))
     var wait: Bool = false
 
@@ -127,6 +130,10 @@ struct PaneSplitCommand: ParsableCommand {
 
     nonisolated func run() throws {
         if let message = CommandWaitCLI.validationError(wait: wait, timeout: timeout, command: command) {
+            fputs("batty: \(message)\n", stderr)
+            throw ExitCode.failure
+        }
+        if let message = CommandNotifyCLI.validationError(notify: notify, command: command, view: view) {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
@@ -221,7 +228,7 @@ struct PaneSplitCommand: ParsableCommand {
             throw ExitCode(XPCExitCode.appBundleUnresolved)
         case .success(let endpoint):
             let wireUnique: Bool? = unique ? true : nil
-            switch AppServiceClient.paneSplit(endpoint: endpoint, paneID: targetPaneID, direction: wireDirection, command: commandOverride, workingDirectory: workingDirectory, kind: resolvedKind, viewOptions: wireViewOptions, unique: wireUnique, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil, timeout: CommandWaitCLI.clientTimeout(wait: wait, timeout: timeout)) {
+            switch AppServiceClient.paneSplit(endpoint: endpoint, paneID: targetPaneID, direction: wireDirection, command: commandOverride, workingDirectory: workingDirectory, kind: resolvedKind, viewOptions: wireViewOptions, unique: wireUnique, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil, notify: notify ? true : nil, timeout: CommandWaitCLI.clientTimeout(wait: wait, timeout: timeout)) {
             case .success(let reply):
                 // No `batty: ` prefix (N1, #0383 review round 1): every
                 // other `batty: ` line in this file sits on a path that
@@ -607,7 +614,8 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 "pid": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pid"], type: "integer", description: "Pin a process-status pane to this pid instead of following a terminal's foreground process. Only valid with --view process-status.", required: false, minimum: 1),
                 "path": CapabilitiesPropertyPayload(cliKind: .option, names: ["--path"], type: "string", description: "Directory for the new pane to monitor (only valid with --view git-status). Resolved to an absolute path.", required: false),
                 "unique": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--unique"], type: "boolean", description: "With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view.", required: false, defaultValue: "false"),
-            ].merging(CommandWaitCLI.waitProperties()) { current, _ in current },
+            ].merging(CommandWaitCLI.waitProperties()) { current, _ in current }
+                .merging(CommandNotifyCLI.notifyProperty()) { current, _ in current },
             conflicts: [
                 // `allowsOmission: false` — `unique`/`pid`/`path` each
                 // require `view` to be *present* and equal to a specific
@@ -629,7 +637,7 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 .requires(parameter: "cwd", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--cwd is not valid with a non-terminal --view <kind> (only terminal panes take --cwd; git-status takes --path)"),
                 .requires(parameter: "pid", requiresParameter: "view", allowedValues: [PaneContentKind.processStatus.rawValue], allowsOmission: false, description: "--pid is only valid with --view process-status"),
                 .requires(parameter: "path", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus.rawValue], allowsOmission: false, description: "--path is not valid with --view <kind> (only git-status accepts --path)"),
-            ] + CommandWaitCLI.waitConflicts
+            ] + CommandWaitCLI.waitConflicts + CommandNotifyCLI.notifyConflicts
         )
     }
 }

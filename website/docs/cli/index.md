@@ -229,6 +229,7 @@ Hints: none
 | `--cwd` | option | string | no |  |  |  | Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory. |
 | `direction` | flag | string | no | horizontal | horizontal (-h, --horizontal), vertical (-v, --vertical) |  | Split direction. Defaults to horizontal. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (paneID, created, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id. |
+| `--notify` | flag | boolean | no | false |  |  | Ring the Bell Feed when the command exits, naming it and its exit status (e.g. "deploy.sh exited 0"). Needs -c/--command. Works with or without --wait. |
 | `--pane` | option | string | no |  |  |  | Pane id to split. Falls back to BATTY_PANE_ID, then the focused pane, when omitted. |
 | `--path` | option | string | no |  |  |  | Directory for the new pane to monitor (only valid with --view git-status). Resolved to an absolute path. |
 | `--pid` | option | integer | no |  |  | 1– | Pin a process-status pane to this pid instead of following a terminal's foreground process. Only valid with --view process-status. |
@@ -244,6 +245,7 @@ Hints: none
 - --path is not valid with --view <kind> (only git-status accepts --path)
 - --wait requires -c/--command
 - --timeout requires --wait
+- --notify requires -c/--command
 
 ### `batty pane close`
 
@@ -312,12 +314,14 @@ Hints: none
 | `-c, --command` | option | string | no |  |  |  | Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file. |
 | `--cwd` | option | string | no |  |  |  | Working directory for the new tab. Defaults to the calling tab's, else the pane's active tab's. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (sessionID, paneID, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id. |
+| `--notify` | flag | boolean | no | false |  |  | Ring the Bell Feed when the command exits, naming it and its exit status (e.g. "deploy.sh exited 0"). Needs -c/--command. Works with or without --wait. |
 | `--pane` | option | string | no |  |  |  | Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted. |
 | `--timeout` | option | number | no | 600 |  | –86400 | Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout. |
 | `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. |
 
 - --wait requires -c/--command
 - --timeout requires --wait
+- --notify requires -c/--command
 
 ### `batty tab rename`
 

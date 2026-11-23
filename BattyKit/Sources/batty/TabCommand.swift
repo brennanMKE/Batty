@@ -128,6 +128,9 @@ struct TabNewCommand: ParsableCommand {
     @Flag(name: .long, help: "Emit JSON (sessionID, paneID, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.")
     var json: Bool = false
 
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: CommandNotifyCLI.notifyDescription))
+    var notify: Bool = false
+
     @Flag(name: .long, help: ArgumentHelp(stringLiteral: CommandWaitCLI.waitDescription))
     var wait: Bool = false
 
@@ -141,7 +144,8 @@ struct TabNewCommand: ParsableCommand {
     }
 
     nonisolated func run() throws {
-        if let message = CommandWaitCLI.validationError(wait: wait, timeout: timeout, command: command) {
+        if let message = CommandWaitCLI.validationError(wait: wait, timeout: timeout, command: command)
+            ?? CommandNotifyCLI.validationError(notify: notify, command: command, view: nil) {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
@@ -162,7 +166,7 @@ struct TabNewCommand: ParsableCommand {
                 throw ExitCode.failure
             }
         }
-        let request = TabNewRequest(paneID: targetPaneID, sourceTabID: sourceTabID, command: command, workingDirectory: workingDirectory, background: background, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil)
+        let request = TabNewRequest(paneID: targetPaneID, sourceTabID: sourceTabID, command: command, workingDirectory: workingDirectory, background: background, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil, notify: notify ? true : nil)
 
         switch AppConnectDance.resolveEndpoint() {
         case .failure(.brokerUnreachable):
@@ -213,6 +217,7 @@ extension TabNewCommand: CapabilitiesDescribable {
             "cwd": CapabilitiesPropertyPayload(cliKind: .option, names: ["--cwd"], type: "string", description: "Working directory for the new tab. Defaults to the calling tab's, else the pane's active tab's.", required: false),
             "background": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--background"], type: "boolean", description: "Add the tab without selecting it.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (sessionID, paneID, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.", required: false, defaultValue: "false"),
-        ] as [String: CapabilitiesPropertyPayload]).merging(CommandWaitCLI.waitProperties()) { current, _ in current }, conflicts: CommandWaitCLI.waitConflicts)
+        ] as [String: CapabilitiesPropertyPayload]).merging(CommandWaitCLI.waitProperties()) { current, _ in current }
+            .merging(CommandNotifyCLI.notifyProperty()) { current, _ in current }, conflicts: CommandWaitCLI.waitConflicts + CommandNotifyCLI.notifyConflicts)
     }
 }

@@ -37,6 +37,21 @@ public final class TabRuntime: Identifiable {
     /// ``attachContext(paneID:sessionID:)``'s config re-apply.
     private let commandOverride: String?
 
+    /// `--notify` (#0709): the wrapper that reports the command's exit status
+    /// in-band. A `let`, so every config re-apply renders the same token.
+    private let commandExitReport: CommandPaneLaunch.ExitReport?
+
+    enum PendingExitNotice: Equatable {
+        /// The wrapper's OSC 777 carries the status.
+        case wrapper(token: UUID, label: String)
+        /// `--wait --notify`: the first OSC 133 D after the command is typed.
+        case typed(label: String, typed: Bool)
+    }
+
+    /// Cleared before it is delivered, so a command exit rings once.
+    @ObservationIgnored
+    private(set) var pendingExitNotice: PendingExitNotice?
+
     /// Source of the app-wide background, read again on each config render.
     /// See ``applyShellAndAppearancePreferences(to:tabID:paneID:sessionID:command:background:appearance:)``
     /// for why the other preferences don't come from here.
@@ -181,6 +196,7 @@ public final class TabRuntime: Identifiable {
         titleOverride: String? = nil,
         workingDirectory: String? = nil,
         command: String? = nil,
+        notifyOnExit: Bool = false,
         bellCount: Int = 0,
         unseenBellCount: Int = 0,
         lastBellAt: Date? = nil,
@@ -199,13 +215,20 @@ public final class TabRuntime: Identifiable {
         self.titleOverride = titleOverride
         self.workingDirectory = workingDirectory
         self.commandOverride = command
+        if notifyOnExit, let command, !command.isEmpty {
+            let report = CommandPaneLaunch.ExitReport(token: UUID(), label: CommandExitNotice.label(for: command))
+            self.commandExitReport = report
+            self.pendingExitNotice = .wrapper(token: report.token, label: report.label)
+        } else {
+            self.commandExitReport = nil
+        }
         let state = TerminalViewState(theme: Self.startingTheme(sessionThemeOverride: sessionThemeOverride))
         self.terminal = state
         self.terminalDelegate = TerminalDelegateProxy(state: state)
         if let workingDirectory {
             self.terminal.configuration.workingDirectory = workingDirectory
         }
-        Self.applyShellAndAppearancePreferences(to: self.terminal, tabID: id, paneID: nil, sessionID: nil, command: command, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
+        Self.applyShellAndAppearancePreferences(to: self.terminal, tabID: id, paneID: nil, sessionID: nil, command: command, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
         self.bellCount = bellCount
         self.unseenBellCount = unseenBellCount
         self.lastBellAt = lastBellAt
@@ -225,6 +248,7 @@ public final class TabRuntime: Identifiable {
         }
         terminalDelegate.onCommandFinished = { [weak self] exitCode, durationNanos in
             self?.receiveCommandFinished()
+            self?.deliverTypedExitNotice(exitCode: exitCode)
             self?.notifyCommandFinishedObservers(exitCode: exitCode, durationNanos: durationNanos)
         }
     }
@@ -289,6 +313,14 @@ public final class TabRuntime: Identifiable {
         clock: any SchedulingClock = SystemClock(),
         events: ((StartupCommandDeliveryEvent) -> Void)? = nil
     ) -> StartupCommandDelivery {
+        var events = events
+        if case .typed = pendingExitNotice {
+            let outer = events
+            events = { [weak self] event in
+                self?.receiveTypedDeliveryEvent(event)
+                outer?(event)
+            }
+        }
         let delivery = StartupCommandDelivery(command: command, sink: sink, events: events)
         terminalDelegate.armStartupCommand(delivery, clock: clock)
         return delivery
@@ -327,7 +359,7 @@ public final class TabRuntime: Identifiable {
         guard self.paneID != paneID || self.sessionID != sessionID else { return }
         self.paneID = paneID
         self.sessionID = sessionID
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
     }
 
     /// Goes through this Tab's own builder, so the per-Tab lines
@@ -371,21 +403,21 @@ public final class TabRuntime: Identifiable {
     }
 
     private func render() {
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
     }
 
     /// A new app-wide value, through this Tab's own builder for the same
     /// reason as ``setBackgroundOverrides(pane:session:)``.
     func refreshAppWideBackground(_ appWide: TerminalBackgroundSettings) {
         guard backgroundOverride == nil else { return }
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, background: .effective(tab: nil, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide))
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: nil, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide))
     }
 
     /// New font and cursor values, through this Tab's own builder for the same
     /// reason as ``setBackgroundOverrides(pane:session:)``. Both arguments come
     /// from the store, whose `UserDefaults` and gate may not be this Tab's.
     func refreshAppearance(_ appearance: TerminalAppearance, appWide: TerminalBackgroundSettings) {
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, background: .effective(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide), appearance: appearance)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide), appearance: appearance)
     }
 
     private static func effectiveBackground(
@@ -422,6 +454,7 @@ public final class TabRuntime: Identifiable {
         paneID: UUID?,
         sessionID: UUID?,
         command: String? = nil,
+        exitReport: CommandPaneLaunch.ExitReport? = nil,
         background: TerminalBackgroundSettings,
         appearance: TerminalAppearance = .resolved(defaults: .standard)
     ) {
@@ -445,7 +478,7 @@ public final class TabRuntime: Identifiable {
             // than the app's launchd PATH (#0733); `$SHELL -c` exits with
             // the command's status.
             if let command, !command.isEmpty {
-                builder.withCustom("command", CommandPaneLaunch.commandLine(for: command, shell: shell))
+                builder.withCustom("command", CommandPaneLaunch.commandLine(for: command, shell: shell, exitReport: exitReport))
                 // `-c` panes must survive their command exiting so the
                 // output stays readable until the pane is closed
                 // deliberately (#0282 round 3, user decision). Scoped to
@@ -566,10 +599,40 @@ public final class TabRuntime: Identifiable {
         }
     }
 
+    /// `--wait --notify`: arms the notice that the first OSC 133 D after the
+    /// command is typed turns into a Bell Feed entry. Call before
+    /// ``armStartupCommand(_:events:)``.
+    public func armTypedCommandExitNotice(for command: String) {
+        pendingExitNotice = .typed(label: CommandExitNotice.label(for: command), typed: false)
+    }
+
+    private func receiveTypedDeliveryEvent(_ event: StartupCommandDeliveryEvent) {
+        guard case let .typed(label, _) = pendingExitNotice else { return }
+        switch event {
+        case .willType: pendingExitNotice = .typed(label: label, typed: true)
+        case .refused, .abandoned: pendingExitNotice = nil
+        }
+    }
+
+    private func deliverTypedExitNotice(exitCode: Int?) {
+        guard case let .typed(label, true) = pendingExitNotice else { return }
+        pendingExitNotice = nil
+        deliverNotification(message: CommandExitNotice.message(label: label, exitCode: exitCode), at: Date())
+    }
+
     func receiveDesktopNotification(title: String, body: String, at: Date) {
+        if case let .wrapper(token, label) = pendingExitNotice, title == CommandExitNotice.reportTitle(token: token) {
+            pendingExitNotice = nil
+            let exitCode = Int(body.trimmingCharacters(in: .whitespacesAndNewlines))
+            deliverNotification(message: CommandExitNotice.message(label: label, exitCode: exitCode), at: at)
+            return
+        }
+        deliverNotification(message: Self.formatNotification(title: title, body: body), at: at)
+    }
+
+    private func deliverNotification(message: String?, at: Date) {
         bellCount += 1
         lastBellAt = at
-        let message = Self.formatNotification(title: title, body: body)
         lastBellMessage = message
         if let bellIntake {
             bellIntake(self, .desktopNotification(message: message, at: at))

@@ -906,6 +906,7 @@ public final class AppStateStore {
         id paneID: UUID,
         direction: SplitDirection,
         command: String? = nil,
+        notifyOnExit: Bool = false,
         workingDirectory: String? = nil,
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
@@ -915,7 +916,7 @@ public final class AppStateStore {
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
                 let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
-                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, isSessionSelected: isSessionSelected) {
+                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, isSessionSelected: isSessionSelected) {
                     let event = WatchEventPayload(type: "pane_split", sessionID: session.id, targetPaneID: newPane.id)
                     AppEventWatcher.shared.send(eventType: event.type, payload: event)
 
@@ -2306,7 +2307,7 @@ public final class AppStateStore {
     /// never moves the user's typing out of the Pane they're in. Without
     /// `background` the new Tab becomes the Pane's active Tab.
     @discardableResult
-    public func newTabForXPC(paneID: UUID, sourceTabID: UUID?, command: String?, workingDirectory: String?, background: Bool) -> TabNewOutcome {
+    public func newTabForXPC(paneID: UUID, sourceTabID: UUID?, command: String?, workingDirectory: String?, background: Bool, notifyOnExit: Bool = false) -> TabNewOutcome {
         for window in windows {
             for session in window.sessions {
                 guard let pane = session.tree.allPanes.first(where: { $0.id == paneID }) else { continue }
@@ -2319,6 +2320,7 @@ public final class AppStateStore {
                     inheritingCWDFrom: Self.tabNewSource(in: pane, sourceTabID: sourceTabID),
                     workingDirectory: workingDirectory,
                     command: command.flatMap { $0.isEmpty ? nil : $0 },
+                    notifyOnExit: notifyOnExit,
                     select: !background
                 )
                 let created = WatchEventPayload(type: "tab_created", sessionID: session.id, targetPaneID: pane.id, tabID: tab.id, fromCli: true)

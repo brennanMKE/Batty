@@ -304,4 +304,88 @@ struct AppXPCServiceCommandWaitTests {
         #expect(factory.tabs.isEmpty)
         #expect(reply.waitResult == nil)
     }
+
+    // MARK: - --notify (#0709)
+
+    @Test func paneSplitWaitWithNotifyArmsTheExitNoticeBeforeWaiting() async throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let factory = FakeTabFactory()
+        let request = PaneSplitRequest(paneID: session.focusedPaneAnyKind.id, direction: .vertical, command: "make test", wait: true, notify: true)
+        let task = try start(makeService(store, factory: factory), verb: XPCVerb.paneSplit, payload: request)
+        let fake = await factory.armedTab()
+        #expect(fake.calls == ["exitNotice:make test", "command:make test"])
+        fake.fireWillType()
+        fake.fireFinished(0, 0)
+        #expect(await task.value.ok == true)
+    }
+
+    @Test func tabNewWaitWithNotifyArmsTheExitNoticeBeforeWaiting() async throws {
+        let store = AppStateStore()
+        let pane = store.sessions[0].focusedPaneAnyKind
+        let factory = FakeTabFactory()
+        let request = TabNewRequest(paneID: pane.id, sourceTabID: nil, command: "make test", workingDirectory: nil, background: nil, wait: true, notify: true)
+        let task = try start(makeService(store, factory: factory), verb: XPCVerb.tabNew, payload: request)
+        let fake = await factory.armedTab()
+        #expect(fake.calls == ["exitNotice:make test", "command:make test"])
+        fake.fireWillType()
+        fake.fireFinished(0, 0)
+        #expect(await task.value.ok == true)
+        #expect(factory.tabs.count == 1)
+    }
+
+    @Test func waitWithoutNotifyArmsNoExitNotice() async throws {
+        let store = AppStateStore()
+        let pane = store.sessions[0].focusedPaneAnyKind
+        let factory = FakeTabFactory()
+        let task = try start(makeService(store, factory: factory), verb: XPCVerb.tabNew, payload: tabNew(pane.id))
+        let fake = await factory.armedTab()
+        #expect(fake.calls == ["command:make test"])
+        fake.fireWillType()
+        fake.fireFinished(0, 0)
+        #expect(await task.value.ok == true)
+    }
+
+    @Test func paneSplitWithoutWaitPassesNotifyToTheNewTab() async throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let request = PaneSplitRequest(paneID: session.focusedPaneAnyKind.id, direction: .horizontal, command: "deploy.sh", notify: true)
+        let response = try await start(makeService(store, factory: FakeTabFactory()), verb: XPCVerb.paneSplit, payload: request).value
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        let tab = try #require(session.tree.allPanes.first { $0.id == reply.paneID }?.tabs.first)
+        #expect(lines(tab).contains { $0.hasPrefix("command = ") && $0.contains("batty-exit-") })
+    }
+
+    @Test func tabNewWithoutWaitPassesNotifyToTheNewTab() async throws {
+        let store = AppStateStore()
+        let pane = store.sessions[0].focusedPaneAnyKind
+        let request = TabNewRequest(paneID: pane.id, sourceTabID: nil, command: "deploy.sh", workingDirectory: nil, background: nil, notify: true)
+        let response = try await start(makeService(store, factory: FakeTabFactory()), verb: XPCVerb.tabNew, payload: request).value
+        let reply = try JSONDecoder().decode(TabNewReply.self, from: try #require(response.payload))
+        let tab = try #require(pane.tabs.first { $0.id == reply.tabID })
+        #expect(lines(tab).contains { $0.hasPrefix("command = ") && $0.contains("batty-exit-") })
+    }
+
+    @Test func notifyWithoutACommandIsRefusedBeforeAnythingIsCreated() async throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let pane = session.focusedPaneAnyKind
+        let panesBefore = session.tree.allPanes.count
+        let tabsBefore = pane.tabs.count
+        let service = makeService(store, factory: FakeTabFactory())
+
+        let split = try await start(service, verb: XPCVerb.paneSplit, payload: PaneSplitRequest(paneID: pane.id, direction: .horizontal, notify: true)).value
+        #expect(split.ok == false)
+        #expect(split.error == "--notify needs a command")
+
+        let gitView = try await start(service, verb: XPCVerb.paneSplit, payload: PaneSplitRequest(paneID: pane.id, direction: .horizontal, command: "x", kind: .gitStatus, notify: true)).value
+        #expect(gitView.error == "--notify needs a terminal pane")
+
+        let tab = try await start(service, verb: XPCVerb.tabNew, payload: TabNewRequest(paneID: pane.id, sourceTabID: nil, command: nil, workingDirectory: nil, background: nil, notify: true)).value
+        #expect(tab.ok == false)
+        #expect(tab.error == "--notify needs a command")
+
+        #expect(session.tree.allPanes.count == panesBefore)
+        #expect(pane.tabs.count == tabsBefore)
+    }
 }

@@ -38,6 +38,9 @@ public protocol CommandWaitTab: AnyObject {
     func removeCommandFinishedObserver(_ id: UUID)
     func addClosedObserver(_ handler: @escaping () -> Void) -> UUID
     func removeClosedObserver(_ id: UUID)
+    /// `--wait --notify` (#0709): ring the Bell Feed when the typed command
+    /// finishes. Called before ``armCommand(_:events:)``.
+    func armCommandExitNotice(for command: String)
 }
 
 @MainActor
@@ -52,6 +55,10 @@ public final class TabRuntimeCommandWaitTab: CommandWaitTab {
 
     public func armCommand(_ line: String, events: @escaping (StartupCommandDeliveryEvent) -> Void) {
         tab.armStartupCommand(line, events: events)
+    }
+
+    public func armCommandExitNotice(for command: String) {
+        tab.armTypedCommandExitNotice(for: command)
     }
 
     public func addCommandFinishedEventObserver(_ observer: @escaping (Int?, UInt64) -> Void) -> UUID {

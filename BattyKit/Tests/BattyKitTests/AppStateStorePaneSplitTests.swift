@@ -382,4 +382,24 @@ struct AppStateStorePaneSplitTests {
         #expect(store.findUniquePane(paneID: source.id, kind: .terminal) == nil)
     }
 
+
+    @Test func splitPaneThreadsNotifyOnExitIntoTheNewTab() {
+        let store = AppStateStore()
+        let target = store.sessions[0].focusedPaneAnyKind
+
+        let newPaneID = store.splitPane(id: target.id, direction: .horizontal, command: "deploy.sh", notifyOnExit: true)
+
+        let newTab = store.sessions[0].tree.allPanes.first { $0.id == newPaneID }?.tabs[0]
+        #expect(newTab?.terminal.renderedConfig.contains("batty-exit-") == true)
+    }
+
+    @Test func splitPaneWithoutNotifyRendersNoExitReport() {
+        let store = AppStateStore()
+        let target = store.sessions[0].focusedPaneAnyKind
+
+        let newPaneID = store.splitPane(id: target.id, direction: .horizontal, command: "deploy.sh")
+
+        let newTab = store.sessions[0].tree.allPanes.first { $0.id == newPaneID }?.tabs[0]
+        #expect(newTab?.terminal.renderedConfig.contains("batty-exit-") == false)
+    }
 }

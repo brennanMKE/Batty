@@ -54,7 +54,7 @@ A `[y/N]` confirmation, `sudo`, a password, an interactive login (`gh auth login
 MCP: `pane_split` with `command`, `cwd` and `wait: true`.
 `--wait` types the command into a shell in that Pane, which stays open with its output; the JSON has `paneID`, `exitCode` and `waitResult`.
 Exit `4` with JSON means the command failed or is still running: read `exitCode`/`waitResult`. After `--timeout` (default 600 s) the command keeps running; ask the user rather than re-running it.
-Set the directory with `--cwd <dir>` (it works with `--wait`), not `cd <dir> &&` inside `--command`.
+Set the directory with `--cwd <dir>` (it works with `--wait`), not `cd <dir> &&` inside `--command`. `--notify` rings the Bell Feed with the exit status when the `--command` exits.
 **Never pipe or type an answer to a confirmation for the user**, and don't ask them to run it somewhere they can't type (such as an agent host's `!` shell escape).
 Close that Pane by its id when the user is done: `"$BATTY" pane close --pane "$pane_id"`.
 

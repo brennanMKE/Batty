@@ -372,4 +372,17 @@ struct PaneSplitPayloadTests {
         #expect(decoded == PaneSplitReply(paneID: id, created: true))
         #expect(decoded.tabID == nil)
     }
+
+    @Test func requestRoundTripsNotify() throws {
+        let request = PaneSplitRequest(paneID: nil, direction: .horizontal, command: "deploy.sh", notify: true)
+        let decoded = try JSONDecoder().decode(PaneSplitRequest.self, from: try JSONEncoder().encode(request))
+        #expect(decoded == request)
+        #expect(decoded.notify == true)
+    }
+
+    @Test func requestDecodesAPayloadWithoutNotify() throws {
+        let json = #"{"direction":"\#(TopologySplitDirection.horizontal.rawValue)","command":"make"}"#
+        let decoded = try JSONDecoder().decode(PaneSplitRequest.self, from: Data(json.utf8))
+        #expect(decoded.notify == nil)
+    }
 }

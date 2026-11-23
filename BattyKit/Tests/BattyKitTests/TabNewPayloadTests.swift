@@ -51,4 +51,17 @@ struct TabNewPayloadTests {
     @Test nonisolated func xpcVerbTabNewLiteral() {
         #expect(XPCVerb.tabNew == "tabNew")
     }
+
+    @Test nonisolated func requestRoundTripsNotify() throws {
+        let request = TabNewRequest(paneID: nil, sourceTabID: nil, command: "deploy.sh", workingDirectory: nil, background: nil, notify: true)
+        let decoded = try JSONDecoder().decode(TabNewRequest.self, from: try JSONEncoder().encode(request))
+        #expect(decoded == request)
+        #expect(decoded.notify == true)
+    }
+
+    @Test nonisolated func requestDecodesAPayloadWithoutNotify() throws {
+        let json = #"{"command":"make"}"#
+        let decoded = try JSONDecoder().decode(TabNewRequest.self, from: Data(json.utf8))
+        #expect(decoded.notify == nil)
+    }
 }

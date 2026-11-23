@@ -94,6 +94,26 @@ it buffers them. The proxy also forwards each event to
 `lastDesktopNotificationAt` / `Title` / `Body`) still update a main-queue
 turn later, but intake never reads them.
 
+**Command exit (`--notify`, #0709).** `pane split --notify` and
+`tab new --notify` (MCP `notify: true`) ring the feed when the Pane's
+`--command` exits, with a message like `deploy.sh exited 3`. The surface's
+own child is `/usr/bin/login`, which exits 0 whatever the command did, so
+the status is reported in-band: `TabRuntime` renders the command under a
+`/bin/sh` parent (`CommandPaneLaunch.commandLine(for:shell:exitReport:)`)
+that prints `<label> exited N` on the held screen and then emits an OSC 777
+whose title is `batty-exit-<token>`, a UUID the Tab made. `TabRuntime.receiveDesktopNotification`
+turns only that title into the exit message (`CommandExitNotice`), once;
+any other OSC 777, including a second report, is an ordinary notification.
+With `--wait`, the command is typed into a shell instead, and the first
+OSC 133 D after typing gives the status. The notice lives on the Tab, so it
+still rings after a `--wait` timeout or a CLI disconnect. It is an ordinary
+`.desktopNotification` from there on: mute, the focused-and-active drop and
+the banner all apply, and a row click focuses the Pane. Batty does not
+detect a command waiting for input (macOS exposes no wait channel that
+tells a tty read from a network read, and a `[y/N]` prompt leaves the
+termios as a running script does; see #0709); a script can ring the bell
+itself before it prompts, with `printf '\a'` or `batty notify`.
+
 A third source enters the pipeline downstream of libghostty entirely:
 **`batty notify --title <t> [--body <b>] [--sound]`** (#0284), the CLI
 verb an out-of-band agent uses to post into the feed without a pane of
@@ -627,6 +647,7 @@ selection after a removal.
 | [`../BattyKit/Sources/batty/NotifyCommand.swift`](../BattyKit/Sources/batty/NotifyCommand.swift) | `batty notify` — CLI argument surface, `--tab` resolution via `BattyTargetResolver`, and the XPC round trip. |
 | [`../BattyKit/Sources/BattyKit/BellFeedView.swift`](../BattyKit/Sources/BattyKit/BellFeedView.swift) | The popover and `BellFeedRow`. Path-label formatting lives here. |
 | [`../BattyKit/Sources/BattyKit/TabRuntime.swift`](../BattyKit/Sources/BattyKit/TabRuntime.swift) | `receiveRingBell(at:)` / `receiveDesktopNotification(title:body:at:)` (installed on its `TerminalDelegateProxy`), `setBellIntake(_:)` with its pre-wiring buffer, `bellCount` / `unseenBellCount` / `lastBellAt` / `lastBellMessage`. |
+| [`../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift), [`CommandPaneLaunch.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandPaneLaunch.swift) | `--notify` (#0709): the exit-report label, message and OSC 777 title, and the `/bin/sh` wrapper that reports the command's status. `TabRuntime.pendingExitNotice` matches the report or, with `--wait`, the first OSC 133 D after typing. |
 | [`../BattyKit/Sources/BattyKit/PaneView.swift`](../BattyKit/Sources/BattyKit/PaneView.swift) | `.task(id: tab.id)` calls `wireBellReporting(for:)`. |
 | [`../BattyKit/Sources/BattyKit/SessionDetailView.swift`](../BattyKit/Sources/BattyKit/SessionDetailView.swift) | Receives the `.battyToggleBellFeed` notification to present the popover. Mark-seen moved to `WindowRuntime` (#0602). |
 | [`../BattyKit/Sources/BattyKit/BattyTabChip.swift`](../BattyKit/Sources/BattyKit/BattyTabChip.swift) | The unseen-bell dot on tab chips. `hasUnseen` + `showsUnseenDot = hasUnseen && !isActive`. |

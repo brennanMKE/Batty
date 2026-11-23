@@ -101,6 +101,66 @@ nonisolated final class BellFeedTests: XCTestCase {
         XCTAssertTrue(label.contains("Pane 2"), "the entry must name the ringing Pane, saw \(label)")
     }
 
+    // MARK: - --notify command exit (#0709)
+
+    /// Splits off a `--notify` command Pane whose script waits on a gate
+    /// file and then exits 3, and focuses the original Pane again.
+    @MainActor
+    private func splitNotifyPane(_ app: XCUIApplication, initial: CLITopology) throws -> (session: UUID, original: UUID, notifyPane: UUID, gate: String) {
+        let scratch = try BattyCLI.makeScratchDirectory()
+        let session = try XCTUnwrap(initial.selectedSession)
+        let original = session.focusedPaneID
+        let gate = BattyUITestHarness.sentinelPath(named: "notify-gate")
+        let script = try BattyCLI.makeScript(
+            in: scratch,
+            named: "notify-exit.sh",
+            body: "while [ ! -e \(BattyCLI.shellQuoted(gate)) ]; do sleep 0.1; done; exit 3"
+        )
+        let notifyPane = try XCTUnwrap(BattyCLI.runExpectingSuccess(["pane", "split", "-h", "--pane", original.uuidString, "--notify", "--command", script]).ids.last)
+        BattyCLI.runExpectingSuccess(["pane", "focus", original.uuidString])
+        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == original }, "focus did not return to the first Pane")
+        return (session.id, original, notifyPane, gate)
+    }
+
+    /// `--notify` rings exactly one Feed entry naming the exit status, on
+    /// the command's Pane (#0709 AC 1). Also proves libghostty parses the
+    /// wrapper's OSC 777 through `login` and the pty.
+    @MainActor
+    func testNotifyCommandExitAddsOneFeedEntryWithTheStatus() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let (_, _, _, gate) = try splitNotifyPane(app, initial: initial)
+
+        BattyScreen.openBellFeed(in: app)
+        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 0)
+        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
+
+        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: 15), "the command's exit must add one Feed entry")
+        let entryID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
+        let message = Self.text(of: BattyScreen.element("bell-feed-message.\(entryID)", in: app))
+        XCTAssertTrue(message.contains("exited 3"), "the entry must carry the exit status, saw \(message)")
+        let path = BattyScreen.element("bell-feed-path.\(entryID)", in: app)
+        XCTAssertTrue(path.waitForExistence(timeout: 10))
+        let label = path.label.isEmpty ? ((path.value as? String) ?? "") : path.label
+        XCTAssertTrue(label.contains("Pane 2"), "the entry must name the command's Pane, saw \(label)")
+        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 1)
+    }
+
+    /// Clicking the `--notify` entry focuses the command's Pane (#0709 AC 1).
+    @MainActor
+    func testNotifyCommandExitEntryClickFocusesItsPane() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let (session, _, notifyPane, gate) = try splitNotifyPane(app, initial: initial)
+
+        BattyScreen.openBellFeed(in: app)
+        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
+        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: 15), "the command's exit must add one Feed entry")
+        let entryID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
+        BattyScreen.element("bell-feed-message.\(entryID)", in: app).click()
+        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session)?.focusedPaneID == notifyPane }, "the Feed click did not focus the command's Pane")
+    }
+
     // MARK: - Bell cleared on navigation — would catch [[0069]]
 
     /// Visiting a Tab removes its rows from the Feed (#0556): a Feed row

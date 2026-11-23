@@ -948,6 +948,13 @@
             "kind" : "requires",
             "parameter" : "timeout",
             "requiresParameter" : "wait"
+          },
+          {
+            "allowsOmission" : false,
+            "description" : "--notify requires -c/--command",
+            "kind" : "requires",
+            "parameter" : "notify",
+            "requiresParameter" : "command"
           }
         ],
         "properties" : {
@@ -1001,6 +1008,16 @@
             "description" : "Emit JSON (paneID, created, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.",
             "names" : [
               "--json"
+            ],
+            "type" : "boolean"
+          },
+          "notify" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Ring the Bell Feed when the command exits, naming it and its exit status (e.g. \"deploy.sh exited 0\"). Needs -c/--command. Works with or without --wait.",
+            "names" : [
+              "--notify"
             ],
             "type" : "boolean"
           },
@@ -1299,6 +1316,13 @@
             "kind" : "requires",
             "parameter" : "timeout",
             "requiresParameter" : "wait"
+          },
+          {
+            "allowsOmission" : false,
+            "description" : "--notify requires -c/--command",
+            "kind" : "requires",
+            "parameter" : "notify",
+            "requiresParameter" : "command"
           }
         ],
         "properties" : {
@@ -1338,6 +1362,16 @@
             "description" : "Emit JSON (sessionID, paneID, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.",
             "names" : [
               "--json"
+            ],
+            "type" : "boolean"
+          },
+          "notify" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Ring the Bell Feed when the command exits, naming it and its exit status (e.g. \"deploy.sh exited 0\"). Needs -c/--command. Works with or without --wait.",
+            "names" : [
+              "--notify"
             ],
             "type" : "boolean"
           },

@@ -169,4 +169,15 @@ struct AppStateStoreTabNewTests {
         #expect(mine.first?.targetPaneID == pane.id)
         #expect(mine.first?.fromCli == true)
     }
+
+    @Test func newTabForXPCThreadsNotifyOnExit() throws {
+        let store = AppStateStore()
+        let pane = store.sessions[0].focusedPaneAnyKind
+
+        let outcome = store.newTabForXPC(paneID: pane.id, sourceTabID: nil, command: "deploy.sh", workingDirectory: nil, background: false, notifyOnExit: true)
+
+        let tabID = try #require(createdTabID(outcome))
+        let tab = try #require(pane.tabs.first { $0.id == tabID })
+        #expect(tab.terminal.renderedConfig.contains("batty-exit-"))
+    }
 }

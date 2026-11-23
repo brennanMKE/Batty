@@ -163,6 +163,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
                 let direction = SplitDirection(rawValue: request.direction.rawValue) ?? .horizontal
                 let kind = request.kind ?? .terminal
+                if request.notify == true, let refusal = Self.commandNotifyRefusal(command: request.command, kind: kind) {
+                    logger.error("perform paneSplit: refused: \(refusal, privacy: .public)")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
+                    return
+                }
                 // #0383: `--unique` find-or-create. `findUniquePane` itself
                 // guards `kind != .terminal` (there is no sensible "the
                 // terminal Pane" to find) — the CLI also rejects `--unique`
@@ -187,7 +192,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // already rejected the mismatched combination client-side).
                 let path = request.viewOptions?["path"]
                 let processStatusPid = request.viewOptions?["pid"].flatMap { Int32($0) }
-                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path) else {
+                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path) else {
                     logger.error("perform paneSplit: unknown pane id \(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
                     return
@@ -328,6 +333,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
                     return
                 }
+                if request.notify == true, let refusal = Self.commandNotifyRefusal(command: request.command, kind: .terminal) {
+                    logger.error("perform tabNew: refused: \(refusal, privacy: .public)")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
+                    return
+                }
                 guard let targetPaneID = request.paneID ?? store.focusedPaneIDFallback() else {
                     logger.error("perform tabNew: no pane to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no pane to target")))
@@ -338,7 +348,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     sourceTabID: request.sourceTabID,
                     command: request.command,
                     workingDirectory: request.workingDirectory,
-                    background: request.background ?? false
+                    background: request.background ?? false,
+                    notifyOnExit: request.notify == true
                 )
                 switch outcome {
                 case let .created(sessionID, paneID, tabID):
@@ -690,6 +701,15 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         return nil
     }
 
+    /// Why a `--notify` request is refused before anything is created, or nil.
+    static func commandNotifyRefusal(command: String?, kind: PaneContentKind) -> String? {
+        guard let command, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "--notify needs a command"
+        }
+        guard kind == .terminal else { return "--notify needs a terminal pane" }
+        return nil
+    }
+
     @MainActor
     static func commandWaitResponse(
         verb: String,
@@ -708,7 +728,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             guard let timeout = commandWaitTimeout(request.waitTimeoutSeconds) else {
                 return XPCResponse(ok: false, error: invalidWaitTimeoutError(request.waitTimeoutSeconds))
             }
-            if let refusal = commandWaitRefusal(command: request.command, kind: request.kind ?? .terminal, unique: request.unique == true, shell: shell) {
+            if let refusal = commandWaitRefusal(command: request.command, kind: request.kind ?? .terminal, unique: request.unique == true, shell: shell)
+                ?? (request.notify == true ? commandNotifyRefusal(command: request.command, kind: request.kind ?? .terminal) : nil) {
                 logger.error("perform paneSplit --wait: refused: \(refusal, privacy: .public)")
                 return XPCResponse(ok: false, error: refusal)
             }
@@ -721,7 +742,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             else {
                 return XPCResponse(ok: false, error: "unknown pane id")
             }
-            let outcome = await runCommandWait(request.command ?? "", tab: tab, timeout: timeout, clock: clock, makeTab: makeTab)
+            let waitTab = makeTab(tab)
+            if request.notify == true { waitTab.armCommandExitNotice(for: request.command ?? "") }
+            let outcome = await runCommandWait(request.command ?? "", on: waitTab, timeout: timeout, clock: clock)
             guard let outcome else { return XPCResponse(ok: false, error: "wait cancelled: client disconnected") }
             logger.info("perform paneSplit --wait -> pane=\(newPaneID, privacy: .public) result=\(outcome.result.rawValue, privacy: .public)")
             return encodeReply(PaneSplitReply(paneID: newPaneID, created: true, tabID: tab.id, exitCode: outcome.exitCode, durationMs: outcome.durationMs, waitResult: outcome.result))
@@ -732,7 +755,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             guard let timeout = commandWaitTimeout(request.waitTimeoutSeconds) else {
                 return XPCResponse(ok: false, error: invalidWaitTimeoutError(request.waitTimeoutSeconds))
             }
-            if let refusal = commandWaitRefusal(command: request.command, kind: .terminal, unique: false, shell: shell) {
+            if let refusal = commandWaitRefusal(command: request.command, kind: .terminal, unique: false, shell: shell)
+                ?? (request.notify == true ? commandNotifyRefusal(command: request.command, kind: .terminal) : nil) {
                 logger.error("perform tabNew --wait: refused: \(refusal, privacy: .public)")
                 return XPCResponse(ok: false, error: refusal)
             }
@@ -749,7 +773,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 guard let tab = store.tabRuntime(id: tabID) else {
                     return XPCResponse(ok: false, error: "unknown tab id")
                 }
-                let outcome = await runCommandWait(request.command ?? "", tab: tab, timeout: timeout, clock: clock, makeTab: makeTab)
+                let waitTab = makeTab(tab)
+                if request.notify == true { waitTab.armCommandExitNotice(for: request.command ?? "") }
+                let outcome = await runCommandWait(request.command ?? "", on: waitTab, timeout: timeout, clock: clock)
                 guard let outcome else { return XPCResponse(ok: false, error: "wait cancelled: client disconnected") }
                 logger.info("perform tabNew --wait -> tab=\(tabID, privacy: .public) result=\(outcome.result.rawValue, privacy: .public)")
                 return encodeReply(TabNewReply(sessionID: sessionID, paneID: paneID, tabID: tabID, exitCode: outcome.exitCode, durationMs: outcome.durationMs, waitResult: outcome.result))
@@ -773,13 +799,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     @MainActor
     private static func runCommandWait(
         _ command: String,
-        tab: TabRuntime,
+        on waitTab: any CommandWaitTab,
         timeout: Duration,
-        clock: any SchedulingClock,
-        makeTab: @MainActor (TabRuntime) -> any CommandWaitTab
+        clock: any SchedulingClock
     ) async -> (result: CommandWaitResult, exitCode: Int?, durationMs: Int?)? {
         let line = CommandWaitShell.singleLine(command) ?? command
-        let outcome = await CommandWaiter.run(line, on: makeTab(tab), timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
+        let outcome = await CommandWaiter.run(line, on: waitTab, timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
         switch outcome {
         case let .exited(exitCode, durationNanos):
             return (.exited, exitCode, Int(durationNanos / 1_000_000))

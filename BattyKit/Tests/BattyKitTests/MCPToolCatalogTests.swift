@@ -366,4 +366,14 @@ struct MCPToolCatalogTests {
         let names = Set(catalog().tools.map(\.name))
         #expect(names.isSuperset(of: ["bell_list", "bell_clear", "bell_jump", "session_mute", "session_unmute"]))
     }
+
+    @Test func paneSplitArgumentsPassNotify() throws {
+        let argv = try catalog().arguments(forToolName: "pane_split", callArguments: ["command": .string("deploy.sh"), "notify": .bool(true)])
+        #expect(argv.contains("--notify"))
+    }
+
+    @Test func tabNewArgumentsPassNotify() throws {
+        let argv = try catalog().arguments(forToolName: "tab_new", callArguments: ["command": .string("deploy.sh"), "notify": .bool(true)])
+        #expect(argv.contains("--notify"))
+    }
 }

@@ -1,5 +1,6 @@
 // CommandPaneLaunchTests.swift
 
+import Foundation
 import Testing
 @testable import BattyKit
 
@@ -29,5 +30,36 @@ nonisolated struct CommandPaneLaunchTests {
 
     @Test func loginDashPrefixedShellIsRecognised() {
         #expect(CommandPaneLaunch.commandLine(for: "top", shell: "-zsh") == "-zsh -l -i -c 'top'")
+    }
+
+    @Test(arguments: ["/bin/zsh", "/opt/homebrew/bin/nu"])
+    func withoutAnExitReportTheLineIsUnchanged(shell: String) {
+        #expect(CommandPaneLaunch.commandLine(for: "make test", shell: shell, exitReport: nil) == CommandPaneLaunch.commandLine(for: "make test", shell: shell))
+    }
+
+    @Test func exitReportWrapsTheLoginShellInAPosixParent() {
+        let token = UUID()
+        let line = CommandPaneLaunch.commandLine(for: "make test", shell: "/bin/zsh", exitReport: .init(token: token, label: "make"))
+        #expect(line.hasPrefix("/bin/sh -c '"))
+        #expect(line.contains("batty-exit-\(token.uuidString)"))
+        #expect(line.contains("exited %d"))
+        #expect(line.hasSuffix(" 'make' /bin/zsh -l -i -c 'make test'"))
+    }
+
+    @Test func exitReportForAnUnsupportedShellRunsTheCommandThroughBash() {
+        let line = CommandPaneLaunch.commandLine(for: "make test", shell: "/opt/homebrew/bin/nu", exitReport: .init(token: UUID(), label: "make"))
+        #expect(line.hasSuffix(" 'make' /bin/bash --noprofile --norc -c 'make test'"))
+    }
+
+    @Test func exitReportQuotesALabelWithAQuote() {
+        let line = CommandPaneLaunch.commandLine(for: "x", shell: "/bin/zsh", exitReport: .init(token: UUID(), label: "it's"))
+        #expect(line.contains(#" 'it'\''s' /bin/zsh"#))
+    }
+
+    @Test func exitReportWithoutTheExitLineKeepsOnlyTheOSC() {
+        let token = UUID()
+        let line = CommandPaneLaunch.commandLine(for: "make", shell: "/bin/zsh", exitReport: .init(token: token, label: "make", printsExitLine: false))
+        #expect(!line.contains("exited %d"))
+        #expect(line.contains("batty-exit-\(token.uuidString)"))
     }
 }
