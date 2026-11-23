@@ -702,8 +702,9 @@ stays open with the output afterwards. The JSON carries `paneID`, `exitCode`,
 `exited` prints the JSON and exits `4`: read `exitCode` and `waitResult`
 rather than treating it as a rejected request. `--timeout` defaults to 600
 seconds; after it the command keeps running in the Pane, so ask the user
-what happened instead of running it again. Because the command is typed into
-a shell, `cd <dir> && <cmd>` works inside `--command` with no extra quoting.
+what happened instead of running it again. Choose the directory with
+`--cwd <dir>` (MCP: `pane_split`'s `cwd`; `tab new --cwd` does the same for a
+Tab) rather than `cd <dir> &&` inside `--command`; it works with `--wait`.
 
 **Never pipe or type an answer to a confirmation for the user**, and don't
 ask them to run the command somewhere they can't type, such as an agent
