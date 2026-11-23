@@ -68,7 +68,7 @@ struct AgentSkillRecipeTests {
 
     @Test func skillStaysThin() throws {
         let markdown = try Self.skillMarkdown()
-        #expect(markdown.components(separatedBy: "\n").count <= 150)
+        #expect(markdown.components(separatedBy: "\n").count <= 165)
         #expect(markdown.contains("capabilities --json"))
         #expect(markdown.contains("agent context"))
     }
@@ -91,5 +91,20 @@ struct AgentSkillRecipeTests {
         let markdown = try Self.skillMarkdown()
         #expect(markdown.contains("webdriver"))
         #expect(markdown.contains("safaridriver"))
+    }
+
+    @Test func skillDescriptionNamesInteractiveInput() throws {
+        let markdown = try Self.skillMarkdown()
+        let description = markdown.components(separatedBy: "\n").first { $0.hasPrefix("description:") }
+        #expect(description?.contains("user's input") == true)
+        #expect(description?.contains("y/N") == true)
+    }
+
+    @Test func skillSaysNeverAnswerAConfirmation() throws {
+        let markdown = try Self.skillMarkdown()
+        #expect(markdown.contains("Never pipe or type an answer"))
+        #expect(markdown.components(separatedBy: "\n").contains {
+            $0.contains("pane split --vertical --command") && $0.contains("--wait")
+        })
     }
 }

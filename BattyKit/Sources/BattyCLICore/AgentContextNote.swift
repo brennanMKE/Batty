@@ -11,6 +11,7 @@ public nonisolated enum AgentContextNote {
             "- Start dev servers with `\(cliName) server start --port N -- <command>` (or `\(cliName) server share --port N` if one is already running) when `\(cliName) capabilities` lists it. Don't open a browser yourself; pass `--split` only when the user asked for a placement.",
             "- Preview static pages with `\(cliName) server serve <dir> --open`, never `python3 -m http.server`.",
             "- Use `\(cliName) notify` to get the user's attention.",
+            "- Run a command that needs the user's input (y/N, sudo, a password, a login) with `\(cliName) pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.",
             "- Close the Panes and Sessions you open when you are done with them.",
         ]
     }

@@ -111,4 +111,11 @@ struct AgentHelpDocsTests {
         #expect(doc.contains("tab new -c"))
         #expect(!doc.contains("creating a Tab"))
     }
+
+    @Test func workflowDocCarriesTheInteractiveInputWorkflow() throws {
+        let doc = try Self.read(Self.repoRoot().appending(path: "docs/batty-cli-agent-workflows.md", directoryHint: .notDirectory))
+        #expect(doc.contains("## A command that needs the user's input"))
+        #expect(doc.contains("Never pipe or type an answer"))
+        #expect(try Self.agentsPage().contains("never answers for you"))
+    }
 }

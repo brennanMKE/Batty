@@ -190,7 +190,7 @@ Hints: idempotent
 
 ### `batty pane split`
 
-Split the calling/target pane, printing the new pane's id.
+Split the calling/target pane, printing the new pane's id. --command runs a command in it; --wait reports its exit status.
 
 Hints: none
 

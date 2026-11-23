@@ -576,6 +576,7 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Start dev servers with `batty server start --port N -- <command>` (or `batty server share --port N` if one is already running) when `batty capabilities` lists it. Don't open a browser yourself; pass `--split` only when the user asked for a placement.
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
+- Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
 - Close the Panes and Sessions you open when you are done with them.
 
 If those variables are not set, you are not in Batty; ignore this section.
@@ -671,6 +672,36 @@ opens a terminal Tab in a Pane (yours by default) and prints its id.
 command blocks until the command exits; the JSON carries `exitCode` and
 `waitResult`. Shells without shell integration (fish, elvish, nushell) report
 no exit status.
+
+## A command that needs the user's input
+
+A `[y/N]` confirmation, `sudo`, a password prompt, an interactive login such
+as `gh auth login`, or an ssh host-key question needs the user to type. Run
+the command in a new Pane they can type into and tell them what to answer:
+
+```bash
+batty pane split --vertical --command "scripts/deploy.sh" --wait --json
+```
+
+The MCP form is `pane_split` with `command` and `wait: true`.
+
+`--wait` types the command into the new Pane's interactive login shell, which
+stays open with the output afterwards. The JSON carries `paneID`, `exitCode`,
+`durationMs` and `waitResult` (`exited`, `timedOut`, `shellNotReady`,
+`notStarted` or `tabClosed`). A non-zero exit or any `waitResult` other than
+`exited` prints the JSON and exits `4`: read `exitCode` and `waitResult`
+rather than treating it as a rejected request. `--timeout` defaults to 600
+seconds; after it the command keeps running in the Pane, so ask the user
+what happened instead of running it again. Because the command is typed into
+a shell, `cd <dir> && <cmd>` works inside `--command` with no extra quoting.
+
+**Never pipe or type an answer to a confirmation for the user**, and don't
+ask them to run the command somewhere they can't type, such as an agent
+host's `!` shell escape. When the user is done, close the Pane by its id:
+
+```bash
+batty pane close --pane "$pane_id"
+```
 
 ## Failure handling
 

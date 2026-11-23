@@ -66,8 +66,43 @@ struct MCPInstructionsTests {
         #expect(!reduced.contains("symbol-name"))
     }
 
-    @Test func instructionsStayUnder1500Characters() {
+    @Test func instructionsStayUnder1800Characters() {
         let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty-beta")
-        #expect(text.count < 1500, "\(text.count) characters")
+        #expect(text.count < 1800, "\(text.count) characters")
+    }
+
+    private func catalog(paneSplitWithout argument: String) -> MCPToolCatalog {
+        let full = CapabilitiesCommand.buildPayload(flags: MCPToolCatalogTests.flagOn)
+        let verbs = full.verbs.map { verb -> CapabilitiesVerbPayload in
+            guard verb.name == "pane split" else { return verb }
+            var properties = verb.inputSchema.properties
+            properties[argument] = nil
+            return CapabilitiesVerbPayload(
+                name: verb.name, abstract: verb.abstract, aliases: verb.aliases,
+                inputSchema: CapabilitiesInputSchemaPayload(
+                    properties: properties, required: verb.inputSchema.required,
+                    conflicts: verb.inputSchema.conflicts),
+                annotations: verb.annotations)
+        }
+        return MCPToolCatalog(payload: CapabilitiesPayload(
+            cliVersion: full.cliVersion, verbs: verbs,
+            exitCodes: full.exitCodes, jsonSchemaDialect: full.jsonSchemaDialect))
+    }
+
+    @Test(arguments: ["command", "wait"])
+    func interactiveInputHintDropsWithoutCommandOrWait(argument: String) {
+        let reduced = catalog(paneSplitWithout: argument)
+        let hints = MCPInstructions.applicableHints(catalog: reduced)
+        #expect(!hints.contains { $0.line.contains("user's input") })
+        #expect(hints.contains { $0.arguments == ["view"] })
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: reduced, cliName: "batty")
+        #expect(!text.contains("never pipe"))
+    }
+
+    @Test func interactiveInputHintTellsTheAgentNeverToAnswer() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        for token in ["`pane_split`", "`wait: true`", "user's input", "never pipe or type an answer"] {
+            #expect(text.contains(token), "\(token)")
+        }
     }
 }

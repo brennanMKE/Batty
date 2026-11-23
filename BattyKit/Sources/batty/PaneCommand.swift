@@ -41,7 +41,7 @@ nonisolated func resolveTargetPaneID(flag: String?) throws -> UUID? {
 struct PaneSplitCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "split",
-        abstract: "Split the calling/target pane, printing the new pane's id.",
+        abstract: "Split the calling/target pane, printing the new pane's id. --command runs a command in it; --wait reports its exit status.",
         // Frees `-h` for `--horizontal` below; `--help` (long form only)
         // still works.
         helpNames: .long

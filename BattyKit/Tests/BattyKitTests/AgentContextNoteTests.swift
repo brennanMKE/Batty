@@ -51,7 +51,14 @@ nonisolated struct AgentContextNoteTests {
     }
 
     @Test func noteStaysShort() {
-        #expect(AgentContextNote.text(context: Self.context, cliName: "batty-beta").count < 1_200)
+        #expect(AgentContextNote.text(context: Self.context, cliName: "batty-beta").count < 1_400)
+    }
+
+    @Test func noteTellsAgentsToRunInteractiveCommandsInAPane() {
+        let lines = AgentContextNote.ruleLines(cliName: "batty-beta")
+        #expect(lines.contains {
+            $0.contains("`batty-beta pane split --command <cmd> --wait`") && $0.contains("never answer it for them")
+        })
     }
 
     @Test func emptyEnvironmentIsSilent() {

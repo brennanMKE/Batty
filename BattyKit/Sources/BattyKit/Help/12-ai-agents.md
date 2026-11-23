@@ -31,6 +31,7 @@ Click **Remove…** on an agent's row. Removed files move to `AgentGuidanceBacku
 
 - Open a status Pane: `batty pane split --view git-status --unique`.
 - Run a command and get its exit status: `batty tab new -c "make test" --wait`, or `batty pane split -c "make test" --wait`.
+- Run a command that needs your answer (a y/N prompt, `sudo`, a login) in a new Pane you can type into: `batty pane split -c "scripts/deploy.sh" --wait`. The agent tells you what to answer and never answers for you.
 - Post to the Bell Feed: `batty notify --title "Tests passed"`.
 - Set a Reminder: `batty session remind`.
 - Close what they opened: `batty pane close` and `batty session close`.

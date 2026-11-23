@@ -18,6 +18,7 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Start dev servers with `batty server start --port N -- <command>` (or `batty server share --port N` if one is already running) when `batty capabilities` lists it. Don't open a browser yourself; pass `--split` only when the user asked for a placement.
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
+- Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
 - Close the Panes and Sessions you open when you are done with them.
 
 If those variables are not set, you are not in Batty; ignore this section.

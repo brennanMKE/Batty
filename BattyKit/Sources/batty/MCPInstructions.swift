@@ -6,33 +6,34 @@ import Foundation
 /// The `instructions` an MCP host receives on `initialize`: who the agent is
 /// in Batty, from `BATTY_*`, and which tool fits which task.
 nonisolated enum MCPInstructions {
-    /// Renders only when every tool exists; `argument` and `value` are
-    /// checked against `tools[0]`, so a renamed verb drops out of the text.
+    /// Renders only when every tool exists and every one of `arguments` is a
+    /// property of `tools[0]`; `value` is checked against `arguments.first`'s
+    /// enum values, so a renamed verb or argument drops out of the text.
     struct Hint: Sendable, Equatable {
         let tools: [String]
-        let argument: String?
+        let arguments: [String]
         let value: String?
         let line: String
     }
 
     static let hints: [Hint] = [
-        Hint(tools: ["pane_split"], argument: "view", value: "git-status",
+        Hint(tools: ["pane_split"], arguments: ["view"], value: "git-status",
              line: "Status (git, processes, system metrics, LM Studio): `pane_split` with `view` (`git-status`, `process-status`, `system-metrics`, `lm-studio-dashboard`) and `unique: true`, not printed output."),
-        Hint(tools: ["pane_split"], argument: "command", value: nil,
-             line: "A command in a new Pane: `pane_split` with `command`."),
-        Hint(tools: ["server_start", "server_share"], argument: nil, value: nil,
+        Hint(tools: ["pane_split"], arguments: ["command", "wait"], value: nil,
+             line: "A command in a new Pane: `pane_split` with `command` (`wait: true` returns its exit status). If it needs the user's input (y/N, sudo, a password, a login), run it this way and tell the user what to answer; never pipe or type an answer for them."),
+        Hint(tools: ["server_start", "server_share"], arguments: [], value: nil,
              line: "Dev servers: `server_start` (or `server_share` if one already runs); don't open a browser yourself."),
-        Hint(tools: ["server_serve"], argument: "open", value: nil,
+        Hint(tools: ["server_serve"], arguments: ["open"], value: nil,
              line: "Static sites: `server_serve` with `open: true`, never `python3 -m http.server`."),
-        Hint(tools: ["project_create", "background_list"], argument: "layout-json", value: nil,
+        Hint(tools: ["project_create", "background_list"], arguments: ["layout-json"], value: nil,
              line: "Save a setup for the user: `background_list`, then `project_create` with `layout-json`, then `project_open`."),
-        Hint(tools: ["project_create", "background_list"], argument: "from-session", value: nil,
+        Hint(tools: ["project_create", "background_list"], arguments: ["from-session"], value: nil,
              line: "Save the user's Session as a Project: `project_create` with `from-session`; pick any SF Symbol (`symbol-name`), a `color-hex` from the folder's accent color, and an image from `background_list`."),
-        Hint(tools: ["notify"], argument: nil, value: nil,
+        Hint(tools: ["notify"], arguments: [], value: nil,
              line: "Get the user's attention: `notify`."),
-        Hint(tools: ["session_remind"], argument: nil, value: nil,
+        Hint(tools: ["session_remind"], arguments: [], value: nil,
              line: "Something for later: `session_remind`."),
-        Hint(tools: ["pane_close", "session_close"], argument: nil, value: nil,
+        Hint(tools: ["pane_close", "session_close"], arguments: [], value: nil,
              line: "Close the Panes and Sessions you open when done (`pane_close`, `session_close`)."),
     ]
 
@@ -41,9 +42,10 @@ nonisolated enum MCPInstructions {
             guard hint.tools.allSatisfy({ catalog.tool(named: $0) != nil }),
                   let first = hint.tools.first, let verb = catalog.verb(forToolName: first)
             else { return false }
-            guard let argument = hint.argument else { return true }
-            guard let property = verb.inputSchema.properties[argument] else { return false }
-            guard let value = hint.value, let allowed = property.enumValues else { return true }
+            guard hint.arguments.allSatisfy({ verb.inputSchema.properties[$0] != nil }) else { return false }
+            guard let first = hint.arguments.first, let property = verb.inputSchema.properties[first],
+                  let value = hint.value, let allowed = property.enumValues
+            else { return true }
             return allowed.contains(value)
         }
     }

@@ -1,6 +1,6 @@
 ---
 name: batty-cli
-description: Drive the Batty macOS terminal multiplexer through its `batty`/`batty-beta` CLI or `batty mcp` server (Sessions, Panes, Tabs, status views, dev servers, Reminders, notify/focus, and cleanup); use whenever a task calls `batty` or scripts Batty from an agent.
+description: Drive the Batty macOS terminal multiplexer through its `batty`/`batty-beta` CLI or `batty mcp` server (Sessions, Panes, Tabs, status views, dev servers, Reminders, notify/focus, running a command that needs the user's input (a y/N prompt, sudo, a login) in a Pane they can type into, and cleanup); use whenever a task calls `batty` or scripts Batty from an agent.
 ---
 
 # Batty CLI
@@ -34,6 +34,7 @@ Never hard-fail on a version mismatch. `cliVersion == "unknown"` means a SwiftPM
 - Show status in Panes: `"$BATTY" pane split --view git-status --unique`.
 - Start dev servers with `server start` (or `server share` one already running); preview static pages with `server serve`, never `python3 -m http.server`.
 - Use `tab new` or `pane split --wait` when you need a command's exit status.
+- A command that needs the user's input: see §4.
 - `notify` tells the human; `focus` shows them now.
 - Set `session remind` instead of polling; `reminder list` and `reminder cancel` manage Reminders across Sessions.
 - Name what you made: `session rename`, `tab rename`, `session set --color/--theme`; `tab close` when done; `background apply` for a live background.
@@ -42,7 +43,22 @@ Never hard-fail on a version mismatch. `cliVersion == "unknown"` means a SwiftPM
 
 **Progressive disclosure:** use these when they help the user follow your work. Don't push Batty features the user didn't ask for.
 
-## 4. Sequencing the schema can't carry
+## 4. A command that needs the user's input
+
+A `[y/N]` confirmation, `sudo`, a password, an interactive login (`gh auth login`) or an ssh host-key question needs the user to type: run it in a new Pane and tell them what to answer.
+
+```sh
+"$BATTY" pane split --vertical --command "scripts/deploy.sh" --wait --json
+```
+
+MCP: `pane_split` with `command` and `wait: true`.
+`--wait` types the command into a shell in that Pane, which stays open with its output; the JSON has `paneID`, `exitCode` and `waitResult`.
+Exit `4` with JSON means the command failed or is still running: read `exitCode`/`waitResult`. After `--timeout` (default 600 s) the command keeps running; ask the user rather than re-running it.
+`cd <dir> && <cmd>` works inside `--command`.
+**Never pipe or type an answer to a confirmation for the user**, and don't ask them to run it somewhere they can't type (such as an agent host's `!` shell escape).
+Close that Pane by its id when the user is done: `"$BATTY" pane close --pane "$pane_id"`.
+
+## 5. Sequencing the schema can't carry
 
 Capture ids from stdout and chain by id: `pane split` prints a Pane id; `new` prints the Session id, then the Pane id.
 
@@ -56,7 +72,7 @@ pane_id=$("$BATTY" pane split --horizontal --command "npm run dev") || exit $?
 - `"$BATTY" notify --title "Tests passed" --tab <tab-id>` takes a Tab id, not a Pane id. Omit `--tab` to use your own Tab.
 - `pane show` needs an explicit Pane id (from `list --json`). `pane hide` refuses on a Session's only visible Pane.
 
-## 5. Exit codes: what to do next
+## 6. Exit codes: what to do next
 
 | Exit | Recovery |
 |---|---|
@@ -71,7 +87,7 @@ pane_id=$("$BATTY" pane split --horizontal --command "npm run dev") || exit $?
 | `8` | `project open` only: the startup-command prompt went unanswered. Ask the human, then retry. |
 | `64` | Invalid syntax. Fix the invocation. |
 
-## 6. Dev servers and looking at a page
+## 7. Dev servers and looking at a page
 
 ```sh
 "$BATTY" server start --port 8083 --wait --json -- go run .
@@ -86,7 +102,7 @@ Batty never launches a browser or a browser automation tool, and you don't open 
 Share a server on the tailnet (`server tailnet`) only when the user asks.
 Stop or unshare only the servers you started or shared.
 
-## 7. Close what you open
+## 8. Close what you open
 
 ```sh
 "$BATTY" pane close --pane "$pane_id"
@@ -96,13 +112,13 @@ Stop or unshare only the servers you started or shared.
 
 `session close` may refuse with exit `4`: check `list --json`, don't loop.
 
-## 8. MCP
+## 9. MCP
 
 `batty mcp` serves the `capabilities` verbs minus `mcp`, `agent install` and `agent context`.
 A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`.
-Errors start `exit <code>:` (see §5). Omitted targets resolve through `BATTY_*`.
+Errors start `exit <code>:` (see §6). Omitted targets resolve through `BATTY_*`.
 
-## 9. Adding Batty to your global instructions
+## 10. Adding Batty to your global instructions
 
 Batty never edits your global instructions file. When the user asks you to add Batty to it, do what this prompt says; Settings → Advanced → AI Agents → Copy Prompt gives the user the same text:
 
@@ -127,13 +143,14 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Start dev servers with `batty server start --port N -- <command>` (or `batty server share --port N` if one is already running) when `batty capabilities` lists it. Don't open a browser yourself; pass `--split` only when the user asked for a placement.
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
+- Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
 - Close the Panes and Sessions you open when you are done with them.
 
 If those variables are not set, you are not in Batty; ignore this section.
 ```
 ````
 
-## 10. Installing or refreshing this skill
+## 11. Installing or refreshing this skill
 
 ```sh
 "$BATTY" agent install --dry-run   # what would change

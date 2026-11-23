@@ -113,6 +113,12 @@ struct CapabilitiesCommandTests {
         #expect(idVerb?.aliases == ["whoami"])
     }
 
+    @Test func paneSplitAbstractMentionsCommandAndWait() throws {
+        let abstract = try #require(CapabilitiesCommand.verbs().first { $0.name == "pane split" }).abstract
+        #expect(abstract.contains("--command"))
+        #expect(abstract.contains("--wait"))
+    }
+
     @Test func everyVerbHasANonEmptyAbstract() {
         for verb in CapabilitiesCommand.verbs() {
             #expect(!verb.abstract.isEmpty, "\(verb.name) is missing an abstract")
