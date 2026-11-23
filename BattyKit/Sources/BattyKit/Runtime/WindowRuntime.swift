@@ -137,7 +137,7 @@ public final class WindowRuntime {
     /// onAction/onCancel and the sheet binding's setter.
     public var projectPickerShown: Bool = false
     /// Whether this window's Session Sidebar shows names or the symbols-only
-    /// rail (`compactSidebar` experiment). Written only by
+    /// rail. Written only by
     /// `SidebarSplitBridgeView`, from the style command and the end of a
     /// divider drag; the outline, footer and menu title read it. Not persisted.
     public internal(set) var sidebarStyle: SidebarStyle = .names

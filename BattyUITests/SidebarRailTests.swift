@@ -2,7 +2,7 @@
 
 import XCTest
 
-/// The `compactSidebar` experiment (#0679): Opt-Cmd-B switches the key
+/// The symbols-only Sidebar rail (#0679): Opt-Cmd-B switches the key
 /// window's Sidebar between names and the symbols-only rail. The rail is
 /// narrower than half the names width, so these tests read explicit width
 /// ranges instead of `isSidebarCollapsed`.
@@ -128,24 +128,5 @@ nonisolated final class SidebarRailTests: XCTestCase {
         XCTAssertTrue(waitFor({
             outline.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'session-row.'")).count == before + 1
         }, timeout: 5), "+ in the rail must add a Session row")
-    }
-
-    @MainActor
-    func testStyleCommandAbsentWithFlagForcedOff() throws {
-        let app = launch(extraEnvironment: ["BATTY_UI_TEST_FORCE_COMPACT_SIDEBAR_OFF": "1"])
-        defer { app.terminate() }
-        let start = try XCTUnwrap(width(app))
-
-        toggleStyle(app)
-        XCTAssertFalse(
-            waitFor({ self.width(app).map { abs($0 - start) > 4 } ?? true }, timeout: 2),
-            "with the flag off Opt-Cmd-B must not change the Sidebar"
-        )
-
-        let menuBar = app.menuBars.firstMatch
-        menuBar.menuBarItems["View"].click()
-        XCTAssertTrue(menuBar.menuItems["Toggle Sidebar"].waitForExistence(timeout: 5))
-        XCTAssertFalse(menuBar.menuItems["Show Symbols Only"].exists)
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
     }
 }

@@ -14,13 +14,13 @@ public struct SettingsView: View {
 
     public var body: some View {
         TabView {
-            GeneralSettingsView(showsServers: store?.featureFlags.servers ?? false, store: store)
+            GeneralSettingsView(store: store)
                 .tabItem { Label("General", systemImage: "gearshape") }
 
             AppearanceSettingsView(store: store)
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
 
-            ShortcutsSettingsView(flags: store?.featureFlags ?? FeatureFlags(sharedProjectImages: false))
+            ShortcutsSettingsView()
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
 
             NotificationsSettingsView()
@@ -43,7 +43,6 @@ private struct GeneralSettingsView: View {
     @AppStorage(SettingsPreference.autoNameWithAIKey) private var autoNameWithAI: Bool = SettingsPreference.defaultAutoNameWithAI
     @AppStorage(SettingsPreference.autoSymbolWithAIKey) private var autoSymbolWithAI: Bool = SettingsPreference.defaultAutoSymbolWithAI
     @AppStorage(SettingsPreference.alwaysShowServersKey) private var alwaysShowServers: Bool = SettingsPreference.defaultAlwaysShowServers
-    let showsServers: Bool
     let store: AppStateStore?
     @State private var photonModel: PhotonSettingsModel?
 
@@ -132,23 +131,21 @@ private struct GeneralSettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if showsServers {
-                Section("Servers") {
-                    Toggle("Always show Servers in the toolbar", isOn: $alwaysShowServers)
-                        .accessibilityIdentifier("settings-always-show-servers")
-                    Text("Servers appears in the toolbar while a server started with batty server is running. Turn this on to keep it there.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if let photonModel {
-                        PhotonSettingsRow(model: photonModel)
-                    }
+            Section("Servers") {
+                Toggle("Always show Servers in the toolbar", isOn: $alwaysShowServers)
+                    .accessibilityIdentifier("settings-always-show-servers")
+                Text("Servers appears in the toolbar while a server started with batty server is running. Turn this on to keep it there.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let photonModel {
+                    PhotonSettingsRow(model: photonModel)
                 }
             }
         }
         .formStyle(.grouped)
         .padding(20)
         .onAppear {
-            guard showsServers, let store else { return }
+            guard let store else { return }
             let model = photonModel ?? PhotonSettingsModel(store: store)
             if photonModel == nil { photonModel = model }
             Task { await model.refresh() }

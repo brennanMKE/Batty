@@ -327,8 +327,7 @@ struct CapabilitiesInputSchemaTests {
     // MARK: - Every leaf command conforms (parameter-roster analog of
     // #0384's verb-roster derivation)
 
-    @Test(arguments: [false, true])
-    func everyLeafCommandConformsToCapabilitiesDescribable(servers: Bool) {
+    @Test func everyLeafCommandConformsToCapabilitiesDescribable() {
         // Mirrors CapabilitiesCommand.collectVerbs' own walk, so a future
         // command that forgets to declare its schema fails here, the same
         // way a verb missing from BattyCLI's tree would fail #0384's own
@@ -338,8 +337,7 @@ struct CapabilitiesInputSchemaTests {
             guard !subcommands.isEmpty else { return [type] }
             return subcommands.flatMap(leafTypes)
         }
-        let flags = servers ? FeatureFlags.allOnForTests : FeatureFlags(sharedProjectImages: false)
-        let leaves = BattyCLI.subcommands(for: flags).flatMap(leafTypes)
+        let leaves = BattyCLI.subcommands(for: .allOnForTests).flatMap(leafTypes)
         #expect(!leaves.isEmpty)
         for leaf in leaves {
             #expect(leaf is CapabilitiesDescribable.Type, "\(leaf) has no capabilitiesInputSchema")
@@ -517,9 +515,7 @@ struct CapabilitiesInputSchemaTests {
     /// unclassified nor linger in the table after it is removed.
     @Test func leafArchetypeByVerbPathCoversExactlyTheShippedVerbPaths() {
         let keys = Set(CapabilitiesCommand.leafArchetypeByVerbPath.keys)
-        let serverPaths: Set<String> = ["server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet"]
         #expect(keys == shippedVerbPaths(flags: .allOnForTests))
-        #expect(keys.subtracting(serverPaths) == shippedVerbPaths(flags: FeatureFlags(sharedProjectImages: false)))
     }
 
     @Test func everyArchetypeLeafArchetypeByVerbPathPointsAtExists() {
@@ -657,18 +653,11 @@ struct CapabilitiesInputSchemaTests {
 extension FeatureFlags {
     /// Every flag on, so tree-walking tests cover flagged verbs; `.current`
     /// is off under `swift test`.
-    static let allOnForTests = FeatureFlags(sharedProjectImages: true, servers: true)
+    static let allOnForTests = FeatureFlags(sharedProjectImages: true)
 }
 
 struct ServerCapabilitiesTests {
     private let serverVerbs: Set<String> = ["server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet"]
-
-    @Test func serverVerbsAppearOnlyWithTheFlagOn() {
-        let on = Set(CapabilitiesCommand.verbs(flags: .allOnForTests).map(\.name))
-        let off = Set(CapabilitiesCommand.verbs(flags: FeatureFlags(sharedProjectImages: true, servers: false)).map(\.name))
-        #expect(serverVerbs.isSubset(of: on))
-        #expect(off.isDisjoint(with: serverVerbs))
-    }
 
     @Test func serverVerbsHaveFullInputSchemas() throws {
         for name in serverVerbs {

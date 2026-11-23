@@ -236,20 +236,6 @@ nonisolated final class CLIServersListTests: XCTestCase {
         _ = BattyCLI.run(["server", "stop", id.uuidString])
     }
 
-    @MainActor
-    func testServerVerbsAbsentWithFlagForcedOff() throws {
-        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FORCE_SERVERS_OFF": "1"])
-        defer { app.terminate() }
-        // Never bound: the verb is refused before anything runs.
-        let port = 59_999
-        let result = BattyCLI.run(["server", "start", "--port", String(port), "--pane", session.focusedPaneID.uuidString, "--"] + pythonServer(port))
-        XCTAssertNotEqual(result.status, 0, result.summary)
-        let share = BattyCLI.run(["server", "share", "--port", String(port)])
-        XCTAssertNotEqual(share.status, 0, share.summary)
-        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "a flag-off server start changed the layout")
-        XCTAssertFalse(serversButton(in: app).exists, "the Servers button shows with the flag off")
-    }
-
     // MARK: - Tailnet (#0694; the fake tailscale runner, never the real CLI)
 
     /// Runs a python server in a terminal Pane and shares it without a

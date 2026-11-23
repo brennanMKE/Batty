@@ -68,7 +68,7 @@ struct CommandPaletteView: View {
         let shortcuts = ShortcutsStore.shared
         var cmds: [PaletteCommand] = []
 
-        for action in ShortcutAction.allCases where action != .commandPalette && action.isAvailable(store.featureFlags) {
+        for action in ShortcutAction.allCases where action != .commandPalette {
             let hint = shortcuts.binding(for: action).displayString
             if action == .remindMe {
                 guard let window = store.keyWindowOrFirstRegistered(), let session = window.selectedSession else { continue }

@@ -32,18 +32,15 @@ struct BattyCLI: ParsableCommand {
     }
 
     /// The CLI's variant is fixed at compile time, so production only passes
-    /// `.current`; taking the flags lets tests build both trees. A flagged
-    /// noun (`server`, with the `servers` flag) is not in the tree at all when its flag is off, so
-    /// `--help`, `batty capabilities` and the MCP tool list never mention it.
+    /// `.current`; the flags are a parameter so tests can build the tree for
+    /// any flag value.
     static func subcommands(for flags: FeatureFlags) -> [ParsableCommand.Type] {
         var commands: [ParsableCommand.Type] = [
             NewSessionCommand.self, PingCommand.self, StatusCommand.self, ListCommand.self,
             SessionNounCommand.self, PaneNounCommand.self, TabNounCommand.self, ProjectNounCommand.self,
             BackgroundNounCommand.self, ReminderNounCommand.self, BellNounCommand.self,
+            ServerNounCommand.self,
         ]
-        if flags.servers {
-            commands.append(ServerNounCommand.self)
-        }
         commands += [IDCommand.self, NotifyCommand.self, MCPCommand.self, AgentNounCommand.self]
         commands.append(CapabilitiesCommand.self)
         return commands

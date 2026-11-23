@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import BattyKit
 
-/// The `compactSidebar` experiment's headless question: does the
+/// The symbols-only rail's headless question: does the
 /// `NSSplitView` behind `NavigationSplitView` hold the rail width set through
 /// `setPosition`, and come back to the names width?
 @MainActor
@@ -50,7 +50,6 @@ struct SidebarSplitBridgeTests {
 
         var body: some View {
             let range = SidebarRailMetrics.columnRange(
-                compactSidebar: true,
                 style: windowRuntime.sidebarStyle,
                 railWidth: railWidth
             )
@@ -76,7 +75,7 @@ struct SidebarSplitBridgeTests {
         let widths = DetailWidths()
 
         init(railWidth: CGFloat = SidebarRailMetrics.defaultRail) {
-            store = AppStateStore(featureFlags: FeatureFlags(sharedProjectImages: false, compactSidebar: true))
+            store = AppStateStore(featureFlags: FeatureFlags(sharedProjectImages: false))
             windowRuntime = store.windows[0]
             windowRuntime.addSession()
             probe = LayoutConvergenceProbe(

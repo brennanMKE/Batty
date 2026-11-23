@@ -20,7 +20,6 @@ extension AppStateStore {
     /// `batty server serve` (#0649). Binds before the entry exists, because
     /// an entry's port is fixed at creation.
     public func serveStaticForXPC(_ request: ServerServeRequest) async -> Result<ServerXPCResult, ServerXPCError> {
-        guard featureFlags.servers else { return .failure(.flagOff) }
         var requestedPort: UInt16?
         if let raw = request.port {
             guard let port = Self.validPort(raw) else { return .failure(.invalidPort) }

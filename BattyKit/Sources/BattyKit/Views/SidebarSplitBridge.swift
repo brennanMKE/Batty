@@ -6,7 +6,7 @@ import SwiftUI
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "SidebarSplitBridge")
 
-/// The `compactSidebar` experiment's AppKit side: finds the `NSSplitView`
+/// The symbols-only rail's AppKit side: finds the `NSSplitView`
 /// behind the window's `NavigationSplitView` and owns the Sidebar's style
 /// changes. `updateNSView` does nothing, so no SwiftUI update calls AppKit
 /// from here.

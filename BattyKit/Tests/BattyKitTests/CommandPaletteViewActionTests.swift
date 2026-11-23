@@ -196,23 +196,21 @@ struct CommandPaletteViewActionTests {
         #expect(store.bellFeed.entries.map(\.message) == ["unread"])
     }
 
-    private func paletteStore(compactSidebar: Bool) -> AppStateStore {
+    private func paletteStore() -> AppStateStore {
         AppStateStore(
             preferences: UserDefaults(suiteName: "CommandPaletteViewActionTests-\(UUID().uuidString)")!,
-            featureFlags: FeatureFlags(sharedProjectImages: false, compactSidebar: compactSidebar)
+            featureFlags: FeatureFlags(sharedProjectImages: false)
         )
     }
 
-    @Test func sidebarStyleCommandListedOnlyWithFlagOn() {
+    @Test func sidebarStyleCommandIsListed() {
         let id = "action:\(ShortcutAction.toggleSidebarStyle.rawValue)"
-        let off = CommandPaletteView(isPresented: .constant(true), store: paletteStore(compactSidebar: false))
-        #expect(!off.allCommands.contains { $0.id == id })
-        let on = CommandPaletteView(isPresented: .constant(true), store: paletteStore(compactSidebar: true))
-        #expect(on.allCommands.contains { $0.id == id })
+        let view = CommandPaletteView(isPresented: .constant(true), store: paletteStore())
+        #expect(view.allCommands.contains { $0.id == id })
     }
 
     @Test func sidebarStyleCommandTitleFollowsTheKeyWindowStyle() throws {
-        let store = paletteStore(compactSidebar: true)
+        let store = paletteStore()
         let window = try #require(store.keyWindowOrFirstRegistered())
         let id = "action:\(ShortcutAction.toggleSidebarStyle.rawValue)"
         let view = CommandPaletteView(isPresented: .constant(true), store: store)

@@ -18,8 +18,8 @@ final class ServerStoreFixture {
     var copied: [String] = []
     var opened: [URL] = []
 
-    init(servers: Bool = true) {
-        store = AppStateStore(preferences: defaults, featureFlags: FeatureFlags(sharedProjectImages: false, servers: servers))
+    init() {
+        store = AppStateStore(preferences: defaults, featureFlags: FeatureFlags(sharedProjectImages: false))
         let clock = clock, scanner = scanner, probe = probe, signaller = signaller
         store.makeServerEntry = { port, url, backend in
             ServerEntry(
@@ -400,20 +400,6 @@ struct AppStateStoreServerTests {
         #expect(throws: ServerXPCError.unknownServer) {
             try fixture.store.stopServerForXPC(ServerControlRequest(serverID: UUID())).get()
         }
-    }
-
-    @Test func everyVerbFailsWithFlagOff() async {
-        let fixture = ServerStoreFixture(servers: false)
-        #expect(throws: ServerXPCError.flagOff) { try fixture.start() }
-        await #expect(throws: ServerXPCError.flagOff) { try await fixture.share() }
-        #expect(throws: ServerXPCError.flagOff) { try fixture.store.listServersForXPC().get() }
-        #expect(throws: ServerXPCError.flagOff) { try fixture.store.unshareServerForXPC(ServerControlRequest(port: 8083)).get() }
-        #expect(throws: ServerXPCError.flagOff) { try fixture.store.stopServerForXPC(ServerControlRequest(port: 8083)).get() }
-        #expect(throws: ServerXPCError.flagOff) { try fixture.store.restartServerForXPC(ServerControlRequest(port: 8083)).get() }
-        await #expect(throws: ServerXPCError.flagOff) { try await fixture.store.tailnetServerForXPC(ServerTailnetRequest(port: 8083)).get() }
-        #expect(fixture.tailscale.calls.isEmpty)
-        #expect(fixture.session.tree.allPanes.count == 1)
-        #expect(fixture.store.servers.entries.isEmpty)
     }
 }
 

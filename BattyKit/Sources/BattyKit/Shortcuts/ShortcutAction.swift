@@ -1,6 +1,5 @@
 // ShortcutAction.swift
 
-import BattyXPCCore
 import SwiftUI
 
 /// The catalog of user-configurable keyboard shortcuts in Batty. Cmd-C and
@@ -191,15 +190,6 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
             return ShortcutBinding(key: "r", modifiers: EventModifiers([.command, .option]).rawValue)
         case .toggleSidebarStyle:
             return ShortcutBinding(key: "b", modifiers: EventModifiers([.command, .option]).rawValue)
-        }
-    }
-
-    /// False for an action whose feature flag is off: it gets no key
-    /// binding, menu item, palette entry or Settings row.
-    public func isAvailable(_ flags: FeatureFlags) -> Bool {
-        switch self {
-        case .toggleSidebarStyle: flags.compactSidebar
-        default: true
         }
     }
 }

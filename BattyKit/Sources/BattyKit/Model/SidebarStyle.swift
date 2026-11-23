@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 
 /// The Session Sidebar's presentation in one window: names (today's list) or
-/// the narrow symbols-only rail. Part of the `compactSidebar` experiment.
+/// the narrow symbols-only rail.
 public enum SidebarStyle: Sendable, Equatable {
     case names
     case symbols
@@ -28,20 +28,11 @@ public enum SidebarRailMetrics {
     /// Wide enough to hold the traffic lights (x ≈ 19…79 pt).
     public static let wideRail: CGFloat = 84
 
-    /// Beta-only tuning default for trying the wider rail. Only 56 and 84 are
-    /// accepted; anything else is 56.
-    public static let railWidthDefaultsKey = "co.sstools.Batty.sidebarRailWidth"
-
-    public static func railWidth(defaults: UserDefaults) -> CGFloat {
-        defaults.integer(forKey: railWidthDefaultsKey) == Int(wideRail) ? wideRail : defaultRail
-    }
-
-    /// Flag off: exactly today's range. Flag on: the same range in names,
-    /// and the minimum drops to the rail only while the rail shows. A rail
+    /// The minimum drops to the rail only while the rail shows. A rail
     /// minimum in names opens a new window's column at that minimum (VM run
-    /// 20261119-121643-89581: 58 pt), so names keeps today's 180.
-    public static func columnRange(compactSidebar: Bool, style: SidebarStyle, railWidth: CGFloat) -> (min: CGFloat, ideal: CGFloat, max: CGFloat) {
-        (compactSidebar ? minimum(for: style, railWidth: railWidth) : namesMin, ideal, max)
+    /// 20261119-121643-89581: 58 pt), so names keeps 180.
+    public static func columnRange(style: SidebarStyle, railWidth: CGFloat) -> (min: CGFloat, ideal: CGFloat, max: CGFloat) {
+        (minimum(for: style, railWidth: railWidth), ideal, max)
     }
 
     public static func minimum(for style: SidebarStyle, railWidth: CGFloat) -> CGFloat {

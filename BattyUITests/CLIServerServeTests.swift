@@ -102,15 +102,6 @@ nonisolated final class CLIServerServeTests: XCTestCase {
         XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "server preview changed the layout")
     }
 
-    @MainActor
-    func testServeAbsentWithFlagForcedOff() throws {
-        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FORCE_SERVERS_OFF": "1"])
-        defer { app.terminate() }
-        let serveResult = serve(try site(), from: session.focusedPaneID)
-        XCTAssertNotEqual(serveResult.status, 0, serveResult.summary)
-        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "a flag-off serve changed the layout")
-    }
-
     // MARK: - Engines (#0693)
 
     @MainActor

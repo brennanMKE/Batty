@@ -14,8 +14,8 @@ elsewhere, #0692; Batty never signals it) and `batty server serve` (Batty's in-a
 
 A toolbar button (SF Symbol `server.rack`) sits after the split buttons and
 before Reminders and the Bell Feed. It shows only when
-`ServersToolbarVisibility.isVisible(flagOn:activeCount:alwaysShow:)` is true:
-the `servers` flag is on **and** at least one server is running, or the user
+`ServersToolbarVisibility.isVisible(activeCount:alwaysShow:)` is true:
+at least one server is running, or the user
 turned on Settings › General › Servers › "Always show Servers in the toolbar"
 (default off). A fresh install shows nothing new.
 

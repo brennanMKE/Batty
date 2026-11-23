@@ -17,36 +17,22 @@ struct SidebarStyleTests {
         #expect(SidebarStyle.toggleCommandTitle(current: .symbols) == "Show Session Names")
     }
 
-    @Test func columnRangeIsUnchangedWithFlagOff() {
-        for style in [SidebarStyle.names, .symbols] {
-            let range = SidebarRailMetrics.columnRange(compactSidebar: false, style: style, railWidth: rail)
-            #expect(range.min == 180)
-            #expect(range.ideal == 220)
-            #expect(range.max == 320)
-        }
+    @Test func newWindowColumnRangeIsTodaysInNames() {
+        let range = SidebarRailMetrics.columnRange(style: .names, railWidth: rail)
+        #expect(range.min == 180)
+        #expect(range.ideal == 220)
+        #expect(range.max == 320)
     }
 
-    @Test func columnRangeAllowsTheRailOnlyInSymbolsWithFlagOn() {
-        let rail = SidebarRailMetrics.columnRange(compactSidebar: true, style: .symbols, railWidth: 84)
+    @Test func columnRangeAllowsTheRailOnlyInSymbols() {
+        let rail = SidebarRailMetrics.columnRange(style: .symbols, railWidth: 84)
         #expect(rail.min == 84)
         #expect(rail.ideal == 220)
         #expect(rail.max == 320)
-        let names = SidebarRailMetrics.columnRange(compactSidebar: true, style: .names, railWidth: 84)
+        let names = SidebarRailMetrics.columnRange(style: .names, railWidth: 84)
         #expect(names.min == 180)
         #expect(names.ideal == 220)
         #expect(names.max == 320)
-    }
-
-    @Test func railWidthDefaultsTo56AndAcceptsOnly84() throws {
-        let defaults = try #require(UserDefaults(suiteName: "SidebarStyleTests-\(UUID().uuidString)"))
-        let key = SidebarRailMetrics.railWidthDefaultsKey
-        #expect(SidebarRailMetrics.railWidth(defaults: defaults) == 56)
-        defaults.set(84, forKey: key)
-        #expect(SidebarRailMetrics.railWidth(defaults: defaults) == 84)
-        defaults.set(70, forKey: key)
-        #expect(SidebarRailMetrics.railWidth(defaults: defaults) == 56)
-        defaults.set("wide", forKey: key)
-        #expect(SidebarRailMetrics.railWidth(defaults: defaults) == 56)
     }
 
     @Test func dragEndBelowThresholdSnapsToRail() {

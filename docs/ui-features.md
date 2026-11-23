@@ -614,13 +614,12 @@ specified and tested — `[0065]` called this out as bug-prone.
 - `Cmd-B` must appear in Settings → Shortcuts as the binding for
   `toggleSidebar`. The shortcut is customizable.
 
-**Sidebar style (experiment, `compactSidebar`, #0679).** Beta only; with the
-flag off none of this exists and the column range stays 180…320.
+**Sidebar style (#0679).** A new window opens in names, with the column range
+180…320.
 
 - `Opt-Cmd-B` (View menu "Show Symbols Only" / "Show Session Names", Command
   Palette, Settings → Shortcuts) switches the key window's Sidebar between
-  names and a symbols-only rail (56 pt, or 84 pt with the Beta default
-  `co.sstools.Batty.sidebarRailWidth = 84`). Back to names restores the prior
+  names and a symbols-only rail (56 pt). Back to names restores the prior
   names width.
 - `Cmd-B` hides and shows the Sidebar in the style last showing, at that
   style's width.

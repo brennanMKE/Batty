@@ -18,10 +18,7 @@ struct CapabilitiesCommandTests {
 
     // MARK: - Verb roster
 
-    static let flagOff = FeatureFlags(sharedProjectImages: false, servers: false)
-    static let flagOn = FeatureFlags.allOnForTests
-
-    static let flagOffRoster: Set<String> = [
+    static let roster: Set<String> = [
         "new", "ping", "status", "list",
         "session info", "session focus", "session close", "session remind", "session rename", "session set", "session mute", "session unmute",
         "pane split", "pane close", "pane focus", "pane hide", "pane show",
@@ -30,17 +27,16 @@ struct CapabilitiesCommandTests {
         "project list", "project open", "project create", "project edit", "background list", "background apply",
         "reminder list", "reminder cancel",
         "bell list", "bell clear", "bell jump",
+        "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet",
         "id", "notify", "mcp", "agent install", "agent context", "capabilities",
     ]
 
-    @Test(arguments: [false, true])
-    func verbRosterListsEveryShippedVerb(flagsOn: Bool) {
-        let flags = flagsOn ? Self.flagOn : Self.flagOff
-        let names = Set(CapabilitiesCommand.verbs(flags: flags).map(\.name))
-        let expected = flagsOn ? Self.flagOffRoster.union([
-            "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet",
-        ]) : Self.flagOffRoster
-        #expect(names == expected)
+    static let serverVerbs: Set<String> = [
+        "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet",
+    ]
+
+    @Test func verbRosterListsEveryShippedVerb() {
+        #expect(Set(CapabilitiesCommand.verbs().map(\.name)) == Self.roster)
     }
 
     @Test func skillInstallLinesNameAgentInstallThenTheSiteZip() throws {
@@ -54,16 +50,18 @@ struct CapabilitiesCommandTests {
     }
 
     @Test func prodPayloadListsMcpAndAgentVerbs() {
-        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:])
+        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier)
         for payload in [CapabilitiesCommand.buildPayload(flags: prod), CapabilitiesCommand.buildPayload()] {
             let names = Set(payload.verbs.map(\.name))
             #expect(names.isSuperset(of: ["mcp", "agent install", "agent context"]))
         }
     }
 
-    @Test func flagOffPayloadHasNoServerVerbs() {
-        let names = CapabilitiesCommand.buildPayload(flags: Self.flagOff).verbs.map(\.name)
-        #expect(!names.contains { $0.hasPrefix("server") })
+    @Test func prodPayloadListsServerVerbs() {
+        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier)
+        for payload in [CapabilitiesCommand.buildPayload(flags: prod), CapabilitiesCommand.buildPayload()] {
+            #expect(Set(payload.verbs.map(\.name)).isSuperset(of: Self.serverVerbs))
+        }
     }
 
     @Test func stopAndRestartAreDestructive() {

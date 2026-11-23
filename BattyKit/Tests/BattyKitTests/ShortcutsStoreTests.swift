@@ -62,16 +62,6 @@ struct ShortcutsStoreTests {
         #expect(!ShortcutsStore.reservedShortcuts.contains(binding))
     }
 
-    @Test func sidebarStyleActionIsUnavailableWithFlagOff() {
-        let off = FeatureFlags(sharedProjectImages: false, compactSidebar: false)
-        let on = FeatureFlags(sharedProjectImages: false, compactSidebar: true)
-        #expect(!ShortcutAction.toggleSidebarStyle.isAvailable(off))
-        #expect(ShortcutAction.toggleSidebarStyle.isAvailable(on))
-        for action in ShortcutAction.allCases where action != .toggleSidebarStyle {
-            #expect(action.isAvailable(off), "\(action.rawValue)")
-        }
-    }
-
     @Test func bindingRoundTripsThroughUserDefaults() {
         let defaults = makeDefaults()
         let store1 = ShortcutsStore(userDefaults: defaults)
@@ -89,19 +79,16 @@ struct ShortcutsStoreTests {
         store.setBinding(combo, for: .newTab)
         store.setBinding(combo, for: .closeTab)
 
-        let hits = store.collisions(combo, excluding: .newTab, flags: FeatureFlags(sharedProjectImages: false, compactSidebar: true))
+        let hits = store.collisions(combo, excluding: .newTab)
         #expect(hits.contains(.closeTab))
         #expect(!hits.contains(.newTab))
     }
 
-    @Test func hiddenSidebarStyleActionReportsNoCollisionWithFlagOff() {
+    @Test func sidebarStyleBindingReportsACollision() {
         let store = ShortcutsStore(userDefaults: makeDefaults())
         let optionCmdB = ShortcutAction.toggleSidebarStyle.defaultBinding
         store.setBinding(optionCmdB, for: .newTab)
-        let off = FeatureFlags(sharedProjectImages: false, compactSidebar: false)
-        let on = FeatureFlags(sharedProjectImages: false, compactSidebar: true)
-        #expect(store.collisions(optionCmdB, excluding: .newTab, flags: off).isEmpty)
-        #expect(store.collisions(optionCmdB, excluding: .newTab, flags: on) == [.toggleSidebarStyle])
+        #expect(store.collisions(optionCmdB, excluding: .newTab) == [.toggleSidebarStyle])
     }
 
     @Test func isReservedFlagsCmdQ() {

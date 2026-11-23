@@ -382,8 +382,8 @@ final class StaticServerStoreFixture {
     var nextResult: Result<UInt16, StaticServerError> = .success(52144)
     var nextGate: AsyncGate?
 
-    init(servers: Bool = true) throws {
-        base = ServerStoreFixture(servers: servers)
+    init() throws {
+        base = ServerStoreFixture()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("serve-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let clock = base.clock
@@ -523,12 +523,6 @@ struct AppStateStoreStaticServerTests {
         await result.entry.awaitPendingWork()
         #expect(fixture.backend(result)?.isServing == false)
         #expect(fixture.base.signaller.sent.isEmpty)
-    }
-
-    @Test func serveFailsWithFlagOff() async throws {
-        let fixture = try StaticServerStoreFixture(servers: false)
-        #expect(serveError(await fixture.serve()) == .flagOff)
-        #expect(fixture.servers.isEmpty)
     }
 
     @Test func serverStartOnAnInAppPortFails() async throws {

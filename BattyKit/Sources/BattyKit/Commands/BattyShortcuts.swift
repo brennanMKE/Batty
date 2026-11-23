@@ -39,7 +39,7 @@ public enum BattyShortcuts {
         if let candidate = makeCandidate(from: event, mods: mods) {
             let shortcuts = ShortcutsStore.shared
             for action in ShortcutAction.allCases
-            where action.isAvailable(appStore.featureFlags) && shortcuts.binding(for: action) == candidate {
+            where shortcuts.binding(for: action) == candidate {
                 run(action, appStore: appStore)
                 return true
             }

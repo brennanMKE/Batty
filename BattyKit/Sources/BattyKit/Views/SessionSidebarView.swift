@@ -157,7 +157,8 @@ public struct SessionSidebarView: View {
             // The names footer's fixed buttons would otherwise hold the
             // column at ~84 pt, so the style command's `setPosition` to the
             // rail (made before SwiftUI restacks the footer) is clamped.
-            .modifier(CompressibleSidebarFooter(enabled: store.featureFlags.compactSidebar))
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
             .padding(.vertical, 6)
             .background {
                 if let bg = sidebarFill {
@@ -463,22 +464,6 @@ private struct SessionSidebarRow: View {
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier("session-row.\(session.title)")
         .accessibilityValue(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: session.isSelected, projectSymbol: SessionSidebarView.rowProjectSymbol(projectID: session.projectID, symbol: session.projectSymbol), iconName: SessionSidebarView.rowIconName(for: session), projectSymbolName: session.projectSymbolName, reminder: reminderState, tint: SessionSidebarView.rowTint(for: session), sessionSymbolName: session.projectID == nil ? session.sessionSymbolName : nil))
-    }
-}
-
-/// With `compactSidebar` on, the footer may be narrower than its content
-/// (clipped) so it never holds the column above the rail width.
-private struct CompressibleSidebarFooter: ViewModifier {
-    let enabled: Bool
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .clipped()
-        } else {
-            content
-        }
     }
 }
 

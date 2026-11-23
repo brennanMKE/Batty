@@ -10,7 +10,7 @@ struct ServersToolbarItem: View {
 
     var body: some View {
         let activeCount = store.servers.activeEntries.count
-        if ServersToolbarVisibility.isVisible(flagOn: store.featureFlags.servers, activeCount: activeCount, alwaysShow: alwaysShow) {
+        if ServersToolbarVisibility.isVisible(activeCount: activeCount, alwaysShow: alwaysShow) {
             ServersToolbarButton(store: store, activeCount: activeCount)
         }
     }

@@ -7,7 +7,6 @@ import OSLog
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+Server")
 
 public enum ServerXPCError: Error, Equatable, Sendable {
-    case flagOff
     case invalidPort
     case noPane
     case unknownPane
@@ -27,7 +26,6 @@ public enum ServerXPCError: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .flagOff: return "servers are not available in this build"
         case .invalidPort: return "port must be between 1 and 65535"
         case .noPane: return "no pane to target"
         case .unknownPane: return "unknown pane id"
@@ -217,7 +215,6 @@ extension AppStateStore {
     // MARK: - Verbs
 
     public func startServerForXPC(_ request: ServerStartRequest) -> Result<ServerXPCResult, ServerXPCError> {
-        guard featureFlags.servers else { return .failure(.flagOff) }
         guard let port = Self.validPort(request.port) else { return .failure(.invalidPort) }
         let resolved = resolveCallingPane(request.paneID)
         guard case .success(let (_, _, callingPaneID)) = resolved else {
@@ -268,7 +265,6 @@ extension AppStateStore {
     }
 
     public func shareServerForXPC(_ request: ServerShareRequest) async -> Result<ServerXPCResult, ServerXPCError> {
-        guard featureFlags.servers else { return .failure(.flagOff) }
         guard let port = Self.validPort(request.port) else { return .failure(.invalidPort) }
         guard let pid = await serverPortScanner.listeners(port: port).first else {
             return .failure(.nothingListening(request.port))
@@ -322,12 +318,10 @@ extension AppStateStore {
     }
 
     public func listServersForXPC() -> Result<ServerListReply, ServerXPCError> {
-        guard featureFlags.servers else { return .failure(.flagOff) }
         return .success(ServerListReply(servers: servers.entries.map(serverListItem)))
     }
 
     private func resolveServer(_ request: ServerControlRequest) -> Result<ServerEntry, ServerXPCError> {
-        guard featureFlags.servers else { return .failure(.flagOff) }
         if let id = request.serverID {
             guard let entry = servers.entry(id: id) else { return .failure(.unknownServer) }
             return .success(entry)

@@ -59,6 +59,7 @@ views.
 | Action | Default |
 |---|---|
 | Toggle Sidebar | `Cmd-B` |
+| Toggle Symbols-Only Sidebar | `Cmd-Option-B` |
 | Toggle Bell Feed | `Cmd-Shift-B` |
 | Open Command Palette | `Cmd-Shift-P` |
 | Open Quickly | `Cmd-Shift-O` |

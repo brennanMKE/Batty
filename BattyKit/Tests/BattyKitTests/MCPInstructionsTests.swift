@@ -34,14 +34,6 @@ struct MCPInstructionsTests {
         #expect(!text.contains("server_attach"))
     }
 
-    @Test func serverHintsDropWithServersOff() {
-        let flags = FeatureFlags(sharedProjectImages: true, servers: false)
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(flags), cliName: "batty")
-        #expect(!text.contains("server_"))
-        #expect(text.contains("`pane_split`"))
-        #expect(text.contains("`notify`"))
-    }
-
     @Test func incompleteEnvironmentNamesTheProblemAndNoPane() {
         let env = [BattyContextEnvironmentKey.paneID.rawValue: MCPServerTests.paneID]
         let text = MCPInstructions.text(environment: env, catalog: catalog(), cliName: "batty")

@@ -178,19 +178,15 @@ struct ServerEntryDisplayTests {
 
 struct ServersToolbarVisibilityTests {
     @Test func hiddenWithNoServersAndSettingOff() {
-        #expect(!ServersToolbarVisibility.isVisible(flagOn: true, activeCount: 0, alwaysShow: false))
+        #expect(!ServersToolbarVisibility.isVisible(activeCount: 0, alwaysShow: false))
     }
 
     @Test func shownWithOneActiveServer() {
-        #expect(ServersToolbarVisibility.isVisible(flagOn: true, activeCount: 1, alwaysShow: false))
+        #expect(ServersToolbarVisibility.isVisible(activeCount: 1, alwaysShow: false))
     }
 
     @Test func shownWithSettingOnAndNoServers() {
-        #expect(ServersToolbarVisibility.isVisible(flagOn: true, activeCount: 0, alwaysShow: true))
-    }
-
-    @Test func hiddenWithFlagOffEvenWithServersOrSetting() {
-        #expect(!ServersToolbarVisibility.isVisible(flagOn: false, activeCount: 2, alwaysShow: true))
+        #expect(ServersToolbarVisibility.isVisible(activeCount: 0, alwaysShow: true))
     }
 
     @Test func alwaysShowDefaultsOff() {
