@@ -378,6 +378,7 @@ public final class WindowRuntime {
         if let cwd = anchorCWD(of: session) {
             nameCache.removeSymbol(forPath: cwd)
         }
+        session.declinedAISymbolCWD = anchorCWD(of: session)
         if session.sessionSymbolName != nil { session.sessionSymbolName = nil }
         if session.symbolOverride { session.symbolOverride = false }
         return true

@@ -41,6 +41,7 @@ private struct GeneralSettingsView: View {
     @AppStorage(SettingsPreference.cmdNumberTargetKey) private var cmdNumberTarget: String = SettingsPreference.defaultCmdNumberTarget
     @AppStorage(SettingsPreference.autoNameFromFilesKey) private var autoNameFromFiles: Bool = SettingsPreference.defaultAutoNameFromFiles
     @AppStorage(SettingsPreference.autoNameWithAIKey) private var autoNameWithAI: Bool = SettingsPreference.defaultAutoNameWithAI
+    @AppStorage(SettingsPreference.autoSymbolWithAIKey) private var autoSymbolWithAI: Bool = SettingsPreference.defaultAutoSymbolWithAI
     @AppStorage(SettingsPreference.alwaysShowServersKey) private var alwaysShowServers: Bool = SettingsPreference.defaultAlwaysShowServers
     let showsServers: Bool
     let store: AppStateStore?
@@ -107,6 +108,13 @@ private struct GeneralSettingsView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Text("Requires macOS 26")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Use Apple Intelligence to choose session symbols", isOn: $autoSymbolWithAI)
+                    .disabled(!aiNamingSupported)
+                if aiNamingSupported {
+                    Text("Applies when the shell changes directory. Manual renames and chosen symbols always win.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

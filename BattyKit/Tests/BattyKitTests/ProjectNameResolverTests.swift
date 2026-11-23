@@ -40,6 +40,16 @@ struct ProjectNameResolverTests {
         #expect(Self.resolver.resolve(at: Self.fixtureDir("python")) == "test-python-project")
     }
 
+    @Test func reportsMatchedRuleID() {
+        #expect(Self.resolver.matchedRuleID(at: Self.fixtureDir("swift-spm")) == "swift-spm")
+        #expect(Self.resolver.matchedRuleID(at: Self.fixtureDir("node")) == "node")
+    }
+
+    @Test func matchedRuleIDNilForPlainFolder() {
+        #expect(Self.resolver.matchedRuleID(at: Self.fixtureDir("no-manifest")) == nil)
+        #expect(Self.resolver.matchedRuleID(at: "/path/that/does/not/exist") == nil)
+    }
+
     @Test func noManifestReturnsNil() {
         #expect(Self.resolver.resolve(at: Self.fixtureDir("no-manifest")) == nil)
     }

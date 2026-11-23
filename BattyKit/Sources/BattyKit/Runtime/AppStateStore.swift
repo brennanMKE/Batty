@@ -71,6 +71,7 @@ public final class AppStateStore {
     /// step entirely — the deterministic chain behaves exactly as before.
     /// The app delegate wires `FoundationModelsNameSuggester.makeIfAvailable()`.
     @ObservationIgnored public var nameSuggester: SessionNameSuggesting?
+    @ObservationIgnored public var symbolSuggester: SessionSymbolSuggesting?
     /// AI notification summarizer (#0246). Nil disables summarization. The
     /// app delegate wires `FoundationModelsNotificationSummarizer.makeIfAvailable()`.
     @ObservationIgnored public var notificationSummarizer: NotificationSummarizing?
@@ -438,6 +439,12 @@ public final class AppStateStore {
     /// answers every other tab's request for that same directory without
     /// a second on-device model call.
     @ObservationIgnored var tabNameSuggestionTasks: [UUID: (path: String, task: Task<Void, Never>)] = [:]
+    /// One in-flight AI symbol request per Session (#0725), keyed and
+    /// tagged like `nameSuggestionTasks`.
+    @ObservationIgnored var symbolSuggestionTasks: [UUID: (path: String, task: Task<Void, Never>)] = [:]
+    /// cwd -> accepted AI symbol (nil when declined or dropped by the
+    /// agreement gate). In memory only, like `nameSuggestionMemo`.
+    @ObservationIgnored private var symbolSuggestionMemo: [String: ProjectSymbol?] = [:]
 
     // MARK: - Per-window state
 
@@ -2809,7 +2816,7 @@ public final class AppStateStore {
                     ?? anchorTab.terminal.configuration.workingDirectory
                 guard let cwd, !cwd.isEmpty else { return }
                 applyRememberedColor(to: session, cwd: cwd)
-                applyRememberedSymbol(to: session, cwd: cwd)
+                applySessionSymbol(to: session, cwd: cwd)
                 guard !session.titleOverride else { return }
                 guard session.tree.allPanes.count == 1 else { return }
                 var resolved = Self.resolveAutoTitle(
@@ -2861,13 +2868,101 @@ public final class AppStateStore {
 
     /// Unlike color, a symbol has a "none" state, so leaving a remembered
     /// folder returns an unpinned Session to the dot, as the name does.
-    private func applyRememberedSymbol(to session: SessionRuntime, cwd: String) {
+    /// A remembered symbol outranks the AI symbol (#0725).
+    private func applySessionSymbol(to session: SessionRuntime, cwd: String) {
         guard session.tree.allPanes.count == 1,
               session.projectID == nil,
-              !session.symbolOverride else { return }
+              !session.symbolOverride else {
+            cancelSymbolSuggestion(forSessionID: session.id)
+            return
+        }
         let remembered = nameCache.isProjectDirectory(cwd) ? nameCache.rememberedSymbolName(forPath: cwd) : nil
-        if session.sessionSymbolName != remembered {
-            session.sessionSymbolName = remembered
+        let target: String?
+        if let remembered {
+            cancelSymbolSuggestion(forSessionID: session.id)
+            target = remembered
+        } else {
+            target = aiSymbolName(for: session, cwd: cwd)
+        }
+        if session.sessionSymbolName != target {
+            session.sessionSymbolName = target
+        }
+    }
+
+    /// The memoized AI symbol for `cwd`, or `nil` while a request runs or
+    /// when the feature doesn't apply. Shows the deterministic result (the
+    /// dot) first; `applySuggestedSymbol` fills it in later.
+    private func aiSymbolName(for session: SessionRuntime, cwd: String) -> String? {
+        guard SettingsPreference.resolvedAutoSymbolWithAI(defaults: preferences),
+              symbolSuggester != nil,
+              nameCache.isProjectDirectory(cwd),
+              session.declinedAISymbolCWD != cwd else {
+            cancelSymbolSuggestion(forSessionID: session.id)
+            return nil
+        }
+        if let memoized = symbolSuggestionMemo[cwd] {
+            cancelSymbolSuggestion(forSessionID: session.id)
+            return memoized?.systemName
+        }
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: cwd)) ?? []
+        let ruleID = ProjectNameResolver.shared.matchedRuleID(entries: entries)
+        guard SessionSymbolConfidence.hasProjectSignal(ruleID: ruleID, entries: entries) else {
+            cancelSymbolSuggestion(forSessionID: session.id)
+            return nil
+        }
+        scheduleSymbolSuggestion(for: session, cwd: cwd, ruleID: ruleID)
+        return nil
+    }
+
+    private func cancelSymbolSuggestion(forSessionID sessionID: UUID) {
+        guard let inflight = symbolSuggestionTasks[sessionID] else { return }
+        inflight.task.cancel()
+        symbolSuggestionTasks[sessionID] = nil
+    }
+
+    private func scheduleSymbolSuggestion(for session: SessionRuntime, cwd: String, ruleID: String?) {
+        guard let suggester = symbolSuggester else { return }
+        if let inflight = symbolSuggestionTasks[session.id] {
+            if inflight.path == cwd { return }
+            inflight.task.cancel()
+            symbolSuggestionTasks[session.id] = nil
+        }
+        let sessionID = session.id
+        let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let raw = await suggester.suggestSymbol(forPath: cwd)
+            guard let self, !Task.isCancelled else { return }
+            self.symbolSuggestionTasks[sessionID] = nil
+            let accepted = SessionSymbolConfidence.accept(raw, ruleID: ruleID)
+            if self.symbolSuggestionMemo.count >= Self.nameSuggestionMemoCap {
+                self.symbolSuggestionMemo.removeAll(keepingCapacity: true)
+            }
+            self.symbolSuggestionMemo.updateValue(accepted, forKey: cwd)
+            guard let accepted else { return }
+            self.applySuggestedSymbol(accepted, toSessionID: sessionID, forCWD: cwd)
+        }
+        symbolSuggestionTasks[sessionID] = (path: cwd, task: task)
+    }
+
+    /// Applies only if nothing moved on since the request. Never writes
+    /// `nameCache` and never sets `symbolOverride`: an AI symbol has the
+    /// standing of an AI name.
+    private func applySuggestedSymbol(_ symbol: ProjectSymbol, toSessionID sessionID: UUID, forCWD cwd: String) {
+        for window in windows {
+            guard let session = window.sessions.first(where: { $0.id == sessionID }) else { continue }
+            let anchorTab = session.tree.root.firstLeafPane.tabs[0]
+            let liveCWD = anchorTab.terminal.workingDirectory ?? anchorTab.terminal.configuration.workingDirectory
+            guard session.tree.allPanes.count == 1,
+                  session.projectID == nil,
+                  !session.symbolOverride,
+                  liveCWD == cwd,
+                  nameCache.rememberedSymbolName(forPath: cwd) == nil,
+                  session.declinedAISymbolCWD != cwd,
+                  SettingsPreference.resolvedAutoSymbolWithAI(defaults: preferences) else { return }
+            guard session.sessionSymbolName != symbol.systemName else { return }
+            logger.info("AI symbol \(symbol.rawValue, privacy: .public) for cwd=\(cwd, privacy: .public)")
+            session.sessionSymbolName = symbol.systemName
+            return
         }
     }
 
@@ -2886,6 +2981,7 @@ public final class AppStateStore {
         }
         window.sessionClosingHandler = { [weak self] id in
             self?.cancelNameSuggestion(forSessionID: id)
+            self?.cancelSymbolSuggestion(forSessionID: id)
         }
         window.selectionThemeHandler = { [weak self] window in
             self?.applySelectionTheme(for: window)

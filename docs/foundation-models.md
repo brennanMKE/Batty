@@ -8,6 +8,7 @@ Intelligence) for three small jobs:
 | Session auto-naming | a 2–4 word Session title | Sidebar Session row | #0231, #0232 |
 | Tab auto-naming | a 2–4 word Tab name | Tab chip, and the Sidebar Pane row for a Pane's first Tab | #0260 |
 | Bell summaries | a short phrase describing a bell notification | Bell Feed row | #0246 |
+| Session symbols | a curated SF Symbol for a Session in a project folder | Sidebar Session row | #0725 |
 
 Settings toggles for these were added in #0233 (naming) and #0246
 (summaries).
@@ -42,7 +43,10 @@ so availability is checked in layers:
    - Settings → Notifications → Bell → "Use Apple Intelligence to summarize
      notifications" (`summarizeNotificationsWithAIKey`).
 
-   Both default to **on**. Their `resolved…()` accessors return the default
+   - Settings → General → Session Naming → "Use Apple Intelligence to
+     choose session symbols" (`autoSymbolWithAIKey`). Defaults to **off**.
+
+   The first two default to **on**. Their `resolved…()` accessors return the default
    when the key has never been written. Before macOS 26 the toggles are
    disabled and show "Requires macOS 26". They check only the OS version,
    not whether the model is actually available.
@@ -52,6 +56,7 @@ so availability is checked in layers:
 | File | Role |
 |---|---|
 | `BattyKit/Sources/BattyKit/ProjectName/SessionNameSuggester.swift` | `SessionNameSuggesting` protocol, `FoundationModelsNameSuggester`, the `readFile`/`setSessionName` tools, `SessionNameSuggestion.sanitize` |
+| `BattyKit/Sources/BattyKit/ProjectName/SessionSymbolSuggester.swift` | `SessionSymbolSuggesting` protocol, `FoundationModelsSymbolSuggester`, the `SymbolChoice` enum, and the `SessionSymbolConfidence` agreement gate |
 | `BattyKit/Sources/BattyKit/ProjectName/NotificationSummarizer.swift` | `NotificationSummarizing` protocol, `FoundationModelsNotificationSummarizer`, `NotificationSummary.sanitize` |
 | `BattyKit/Sources/BattyKit/Runtime/AppStateStore.swift` | Scheduling, cancellation, the in-memory cache, and applying results (Session, Tab, and bell) |
 | `BattyKit/Sources/BattyKit/Util/TabTitleFormatter.swift` | Decides where the AI Tab name ranks among a Tab chip's title sources |
@@ -139,6 +144,34 @@ tools are named for Sessions only because Session naming came first.
   cancels any request in progress. Reset Title, or committing an empty
   rename, starts Tab auto-naming again right away.
 
+## Session symbols
+
+On an anchor-cwd change of a single-Pane Session with the toggle on,
+`AppStateStore.applySessionSymbol` asks for a symbol when the folder is a
+project directory with a project signal: a `project-name-rules.json` rule
+detects it (`ProjectNameResolver.Resolver.matchedRuleID`), or it holds
+`.git` and a README.
+
+- **Closed vocabulary.** The model answers a `@Generable` `SymbolAnswer`:
+  a `SymbolChoice` (the 37 `ProjectSymbol` cases plus `none`) and a
+  self-reported `high`/`medium`/`low` confidence. It reads files only
+  through `readFile`. A new `LanguageModelSession` per request.
+- **Agreement gate.** The model reports no calibrated probability, so
+  `SessionSymbolConfidence.accept` keeps a pick only when it is in the
+  small set of symbols the table lists for the detected rule (at `high` or
+  `medium`), or, with no table entry, only at `high`. `low` and `none` are
+  always dropped. The table never sets a symbol on its own.
+- **Precedence**, highest first: the Project's symbol, the user's symbol
+  (pinned or remembered for the folder), the AI symbol, the dot. The AI
+  symbol is never written to `SessionNameCache` and never sets
+  `symbolOverride`.
+- The dot shows until the answer arrives. Accepted results, `nil`
+  included, are memoized per cwd in memory only. Leaving the folder or
+  turning the toggle off returns the dot on the next report. Reset Symbol
+  declines the AI symbol in that folder for the life of the Session.
+- `applySuggestedSymbol` discards a result when the Session closed, split,
+  changed cwd, got a user or remembered symbol, or the toggle went off.
+
 ## Bell summaries
 
 `FoundationModelsNotificationSummarizer.summarize(message:tabTitle:sessionTitle:)`
@@ -197,6 +230,9 @@ on it is kept separate so it can be tested on any machine:
   `MultiWindowCWDNamingTests.swift`: Session and Tab naming against fake
   `SessionNameSuggesting` implementations, covering sanitization, the
   cache, cancellation, discarding stale results, and user renames.
+- `AISessionSymbolTests.swift`, `SessionSymbolConfidenceTests.swift`:
+  Session symbols against a fake `SessionSymbolSuggesting`, and the pure
+  agreement gate, project signal and `SymbolChoice` mirror.
 - `BellNotificationSummaryTests.swift`: `NotificationSummary.sanitize`,
   the prompt, the settings default, `BellFeedEntry` Codable, and the
   `AppStateStore` → `BellFeedStore.updateSummary` path, using fake

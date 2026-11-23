@@ -93,6 +93,9 @@ public final class SessionRuntime: Identifiable {
     /// `true` once the user chose `sessionSymbolName`; `cd` never rewrites a
     /// pinned symbol. Ignored while `projectID != nil`.
     public internal(set) var symbolOverride: Bool = false
+    /// The folder where the user pressed Reset Symbol; the AI symbol
+    /// (#0725) stays declined there for the life of the Session.
+    @ObservationIgnored var declinedAISymbolCWD: String?
     @ObservationIgnored public let paneFrames: PaneFrameTracker
 
     /// Clipboard-read confirmation awaiting the user's answer, shown via

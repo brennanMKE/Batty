@@ -92,6 +92,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
         TerminalClickFocusMonitor.start()
         appearanceObserver = AppearanceObserver(store: AppStateStore.shared)
         AppStateStore.shared.nameSuggester = FoundationModelsNameSuggester.makeIfAvailable()
+        AppStateStore.shared.symbolSuggester = FoundationModelsSymbolSuggester.makeIfAvailable()
         AppStateStore.shared.notificationSummarizer = FoundationModelsNotificationSummarizer.makeIfAvailable()
         AppStateStore.shared.footprintMonitor.start()
         AppStateStore.shared.reminderScheduler.observeSystemEvents()

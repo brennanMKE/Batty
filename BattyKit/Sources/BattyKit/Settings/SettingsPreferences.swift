@@ -25,6 +25,7 @@ public enum SettingsPreference {
     public static let defaultAlwaysShowServers = false
     public static let autoNameFromFilesKey = "co.sstools.Batty.autoNameFromFiles"
     public static let autoNameWithAIKey = "co.sstools.Batty.autoNameWithAI"
+    public static let autoSymbolWithAIKey = "co.sstools.Batty.autoSymbolWithAI"
     public static let summarizeNotificationsWithAIKey = "co.sstools.Batty.summarizeNotificationsWithAI"
     public static let footprintSoftLimitGBKey = "co.sstools.Batty.footprintSoftLimitGB"
     public static let captureBellFeedDataKey = "co.sstools.Batty.captureBellFeedData"
@@ -48,6 +49,7 @@ public enum SettingsPreference {
     public static let defaultCmdNumberTarget: String = CmdNumberTarget.sessions.rawValue
     public static let defaultAutoNameFromFiles: Bool = true
     public static let defaultAutoNameWithAI: Bool = true
+    public static let defaultAutoSymbolWithAI: Bool = false
     public static let defaultSummarizeNotificationsWithAI: Bool = true
     public static let defaultCaptureBellFeedData: Bool = false
     public static let defaultBackgroundImageFit: String = BackgroundImageFit.cover.rawValue
@@ -217,6 +219,13 @@ public enum SettingsPreference {
             return defaultAutoNameWithAI
         }
         return defaults.bool(forKey: autoNameWithAIKey)
+    }
+
+    static func resolvedAutoSymbolWithAI(defaults: UserDefaults) -> Bool {
+        if defaults.object(forKey: autoSymbolWithAIKey) == nil {
+            return defaultAutoSymbolWithAI
+        }
+        return defaults.bool(forKey: autoSymbolWithAIKey)
     }
 
     static func resolvedSummarizeNotificationsWithAI(defaults: UserDefaults) -> Bool {

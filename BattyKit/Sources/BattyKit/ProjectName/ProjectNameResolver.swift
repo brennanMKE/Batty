@@ -36,6 +36,22 @@ public enum ProjectNameResolver {
             return nil
         }
 
+        /// The id of the first rule, in priority order, whose detect
+        /// patterns match the directory. Detection only; no extraction.
+        public func matchedRuleID(at path: String) -> String? {
+            guard !path.isEmpty,
+                  let entries = try? FileManager.default.contentsOfDirectory(atPath: path)
+            else { return nil }
+            return matchedRuleID(entries: entries)
+        }
+
+        func matchedRuleID(entries: [String]) -> String? {
+            let entrySet = Set(entries)
+            return orderedRules.first {
+                firstDetectMatch(rule: $0, entries: entries, entrySet: entrySet) != nil
+            }?.id
+        }
+
         // MARK: - Internals
 
         private var orderedRules: [ProjectNameRules.Rule] {

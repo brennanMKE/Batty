@@ -10,6 +10,8 @@ Each ecosystem entry lists:
 - **Extract** — exact location of the name within the file (path, key, regex, etc.).
 - **Fallback** — what to do when the canonical field is absent.
 
+In Batty, `ProjectNameResolver.Resolver.matchedRuleID` reports which bundled rule detected a folder, without extracting a name; the AI Session symbol's agreement table is keyed by it (#0725).
+
 When multiple ecosystems match (e.g. a Python project with a `Dockerfile`), use the **Resolution priority** section at the bottom of the document.
 
 ---
