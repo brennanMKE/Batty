@@ -341,9 +341,26 @@ watch` today. Don't assume `session_destroyed` fires for every Session
 removal — only for one reached through this CLI verb.
 
 **Deliberately out of scope** (#0257's "a filed ticket reads as scheduled
-work" rule): `tab close`, `session rename`, `tab rename`, and
-`pane zoom` have no CLI verb yet. Do not invent them from
+work" rule): `pane zoom` has no CLI verb yet. Do not invent it from
 `batty-cli-design.md`'s forward-looking catalog.
+
+## Renaming, restyling and closing (1.5.0, #0703)
+
+```bash
+batty session rename "API work"          # --reset returns to the automatic name
+batty session set --color green --theme Dracula
+batty session set --dark-theme Dracula   # keeps the Light slot
+batty session set --no-theme --reset-color
+batty tab rename Logs --tab "$TAB"       # --reset clears it
+batty tab close --tab "$TAB"             # closes an emptied Pane or Session too
+```
+
+`session` targets resolve `--session`, then `BATTY_SESSION_ID`, then the
+focused Session; `tab` targets resolve `--tab`, then `BATTY_TAB_ID`, then the
+focused Tab. `session set` checks every value before writing any, so an
+unknown Theme (exit `4`) changes nothing. `tab close` refuses a Tab with a
+running process and the app's last Tab (exit `4`); there is no `--force`.
+These verbs print nothing unless `--json`.
 
 ## Setting your Session aside: `session remind`
 
@@ -358,6 +375,8 @@ batty session remind --in 45m --note "check CI on the PR"
 batty session remind --tomorrow --at 09:00 --note "check PRs"
 batty session info --json | jq .reminder      # null/absent when none
 batty session remind --cancel                 # idempotent
+batty reminder list --json                    # every Session's pending and due Reminders
+batty reminder cancel <id>                    # cancel a pending one or remove a due one
 ```
 
 The target resolves like `session close`: `--session`, then
@@ -462,6 +481,11 @@ batty project create --name Web --path ~/Developer/web --from-session \
   ["layout"]`).
 - **Startup commands still need the user's approval** at the first
   `project open`. Neither verb can approve them.
+- `background apply` puts an image on a live Session (the default), `--pane`
+  or `--tab` without a Project, with the same sources: `batty background
+  apply --background-id "<id>"`, `--tab "$TAB" --background-file pic.png`,
+  `--opacity 40` alone to change the current image, `--none` to follow the
+  next level again. A failed download changes nothing.
 - `background list` never makes Batty fetch the built-in catalog before the
   user has opened Background Sets once. Until then it lists only a saved
   copy, or exits `4` asking the user to open Background Sets.

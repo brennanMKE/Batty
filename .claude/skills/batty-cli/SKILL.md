@@ -35,7 +35,8 @@ Never hard-fail on a version mismatch. `cliVersion == "unknown"` means a SwiftPM
 - Start dev servers with `server start` (or `server share` one already running); preview static pages with `server serve`, never `python3 -m http.server`.
 - Use `tab new` or `pane split --wait` when you need a command's exit status.
 - `notify` tells the human; `focus` shows them now.
-- Set `session remind` instead of polling.
+- Set `session remind` instead of polling; `reminder list` and `reminder cancel` manage Reminders across Sessions.
+- Name what you made: `session rename`, `tab rename`, `session set --color/--theme`; `tab close` when done; `background apply` for a live background.
 - Save a setup for the user: `background list`, then `project create --layout-json`, then `project open` (commands still need their approval).
 - Save the user's current Session: `project create --from-session`, with `--symbol-name` (any SF Symbol, exact name), `--color-hex` from the folder's accent color (AccentColor.colorset, CSS/Tailwind theme color, logo; omit if unclear) and a background from `background list` (a first image gets 30% opacity; use less for a dark image under a light Theme).
 

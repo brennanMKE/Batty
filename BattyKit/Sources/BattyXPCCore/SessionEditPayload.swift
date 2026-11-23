@@ -1,0 +1,56 @@
+// SessionEditPayload.swift
+
+import Foundation
+
+/// Request/reply payloads for the `sessionRename` and `sessionSet` XPC
+/// verbs (#0703). A nil `sessionID` means the CLI's `--session` →
+/// `BATTY_SESSION_ID` chain came up empty; the app uses its focused Session.
+
+
+/// A nil `name` resets the Session to its automatic name.
+public nonisolated struct SessionRenameRequest: Codable, Sendable, Equatable {
+    public let sessionID: UUID?
+    public let name: String?
+
+    public init(sessionID: UUID? = nil, name: String? = nil) {
+        self.sessionID = sessionID
+        self.name = name
+    }
+}
+
+public nonisolated struct SessionSetRequest: Codable, Sendable, Equatable {
+    public let sessionID: UUID?
+    public let color: String?
+    public let resetColor: Bool
+    public let theme: String?
+    public let darkTheme: String?
+    public let lightTheme: String?
+    public let clearTheme: Bool
+
+    public init(sessionID: UUID? = nil, color: String? = nil, resetColor: Bool = false, theme: String? = nil, darkTheme: String? = nil, lightTheme: String? = nil, clearTheme: Bool = false) {
+        self.sessionID = sessionID
+        self.color = color
+        self.resetColor = resetColor
+        self.theme = theme
+        self.darkTheme = darkTheme
+        self.lightTheme = lightTheme
+        self.clearTheme = clearTheme
+    }
+}
+
+/// `color` is a `ProjectVocabulary.colorNames` name.
+public nonisolated struct SessionEditReply: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let title: String
+    public let color: String
+    public let themeDark: String?
+    public let themeLight: String?
+
+    public init(sessionID: UUID, title: String, color: String, themeDark: String? = nil, themeLight: String? = nil) {
+        self.sessionID = sessionID
+        self.title = title
+        self.color = color
+        self.themeDark = themeDark
+        self.themeLight = themeLight
+    }
+}

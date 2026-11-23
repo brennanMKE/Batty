@@ -67,7 +67,7 @@ extension AppStateStore {
         }
         if case .some(.some(let reference)) = projectReference, !references.contains(reference) { references.append(reference) }
         var resolved: [ProjectBackgroundReference: ResolvedProjectImage] = [:]
-        switch await resolveProjectImages(references) {
+        switch await resolveBackgroundImages(references, importer: projectBackgrounds.importer, destination: "the Project") {
         case .success(let images): resolved = images
         case .failure(let message): return .failure(message)
         }
@@ -136,13 +136,13 @@ extension AppStateStore {
 
     /// Takes the picker's route: a Background Sets image is fetched into
     /// the Hosted folder and a My Images image found by digest, and either
-    /// is copied into the Project background folder; a local file is
-    /// imported. Any failure fails the whole write.
-    private func resolveProjectImages(_ references: [ProjectBackgroundReference]) async -> CLIOutcome<[ProjectBackgroundReference: ResolvedProjectImage]> {
+    /// is copied into `importer`'s folder; a local file is imported. Any
+    /// failure fails the whole write. `destination` names that folder in
+    /// failure messages.
+    func resolveBackgroundImages(_ references: [ProjectBackgroundReference], importer: TerminalBackgroundImageImporter, destination: String) async -> CLIOutcome<[ProjectBackgroundReference: ResolvedProjectImage]> {
         guard !references.isEmpty else { return .success([:]) }
         let images = backgroundImages
         let hosted = images.hosted
-        let importer = projectBackgrounds.importer
         if references.contains(where: { if case .myImage = $0 { false } else if case .file = $0 { false } else { true } }) {
             await hosted.catalogsForCLI()
         }
@@ -172,13 +172,13 @@ extension AppStateStore {
                     return .failure("couldn't download \"\(image.title)\"; nothing was saved")
                 }
                 copy = await importer.adoptImage(path: path, from: images.pickSources)
-                if copy == nil { return .failure("couldn't copy \"\(image.title)\" into the Project; nothing was saved") }
+                if copy == nil { return .failure("couldn't copy \"\(image.title)\" into \(destination); nothing was saved") }
             case .myImage(let digest):
                 guard let entry = images.entries.first(where: { $0.digest == digest }) else {
                     return .failure("no My Images image has the digest \"\(digest)\"; run `batty background list` to see them")
                 }
                 copy = await importer.adoptImage(path: entry.path, from: images.pickSources)
-                if copy == nil { return .failure("couldn't copy \"\(entry.name)\" into the Project; nothing was saved") }
+                if copy == nil { return .failure("couldn't copy \"\(entry.name)\" into \(destination); nothing was saved") }
             case .file(let path):
                 do {
                     copy = try await importer.importImage(from: URL(fileURLWithPath: path))

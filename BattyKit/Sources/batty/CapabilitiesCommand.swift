@@ -209,6 +209,8 @@ struct CapabilitiesCommand: ParsableCommand {
         // Replaces the given fields: a repeat leaves the same Project, and
         // nothing is removed in the MCP sense.
         "edit": .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
+        // Removes a Reminder for good; a second cancel finds no such id.
+        "cancel": .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
     ]
 
     /// The explicit per-verb-path opt-in into `annotationsByArchetype` — see
@@ -223,6 +225,8 @@ struct CapabilitiesCommand: ParsableCommand {
         "session focus": "focus",
         "session close": "close",
         "session remind": "remind",
+        "session rename": "edit",
+        "session set": "edit",
         "pane split": "split",
         "pane close": "close",
         "pane focus": "focus",
@@ -230,11 +234,16 @@ struct CapabilitiesCommand: ParsableCommand {
         "pane show": "show",
         "tab focus": "focus",
         "tab new": "new",
+        "tab rename": "edit",
+        "tab close": "close",
         "project list": "list",
         "project open": "open",
         "project create": "new",
         "project edit": "edit",
         "background list": "list",
+        "background apply": "edit",
+        "reminder list": "list",
+        "reminder cancel": "cancel",
         "id": "id",
         "notify": "notify",
         "capabilities": "capabilities",

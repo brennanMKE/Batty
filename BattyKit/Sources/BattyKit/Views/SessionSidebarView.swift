@@ -685,10 +685,7 @@ private struct SessionRowMenu: View {
         Button("Set Session Theme\u{2026}") { onTheme() }
         if session.themeOverride != nil {
             Button("Clear Session Theme") {
-                session.themeOverride = nil
-                if session.id == windowRuntime.selectedSessionID {
-                    store.applyActiveSessionTheme(for: windowRuntime.selectedSession)
-                }
+                store.clearSessionTheme(session, in: windowRuntime)
             }
         }
         Button("Set Session Background\u{2026}") { onBackground() }

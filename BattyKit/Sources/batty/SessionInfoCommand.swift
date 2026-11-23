@@ -5,14 +5,13 @@ import BattyCLICore
 import BattyXPCCore
 import Foundation
 
-/// `batty session` — the noun #0257's eventual grammar (`session new`,
-/// `session rename`) will grow siblings under. `info` (#0274), `focus`
-/// (#0381), `close` (#0382), and `remind` (#0567) exist today.
+/// `batty session` — `info` (#0274), `focus` (#0381), `close` (#0382),
+/// `remind` (#0567), and `rename` and `set` (#0703).
 struct SessionNounCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "session",
         abstract: "Inspect or control a Batty session.",
-        subcommands: [SessionInfoCommand.self, SessionFocusCommand.self, SessionCloseCommand.self, SessionRemindCommand.self]
+        subcommands: [SessionInfoCommand.self, SessionFocusCommand.self, SessionCloseCommand.self, SessionRemindCommand.self, SessionRenameCommand.self, SessionSetCommand.self]
     )
 }
 

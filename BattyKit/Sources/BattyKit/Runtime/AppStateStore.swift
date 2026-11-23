@@ -156,8 +156,9 @@ public final class AppStateStore {
     }
 
     /// Shared so one import's first-use cleanup runs once per launch. Building
-    /// it touches no files.
-    @ObservationIgnored let backgroundImageImporter = TerminalBackgroundImageImporter(
+    /// it touches no files. A `var` only so tests can point it at a temporary
+    /// folder.
+    @ObservationIgnored var backgroundImageImporter = TerminalBackgroundImageImporter(
         directory: TerminalBackgroundImageImporter.defaultDirectory(),
         cleanup: .deadProcessFolders
     )
@@ -2952,6 +2953,16 @@ public final class AppStateStore {
     }()
 
     // MARK: - Tab-level CWD-driven auto-naming (#0260)
+
+    /// Pins (or with an empty or nil title, unpins) a Tab's title, the same
+    /// writes the Tab chip's inline rename makes.
+    public func renameTab(_ tab: TabRuntime, to title: String?) {
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        guard tab.titleOverride != value else { return }
+        tab.titleOverride = value
+        updateTabAutoName(for: tab)
+    }
 
     /// Auto-names a single Tab's chip from its working directory, using the
     /// same on-device suggester and per-cwd memo as session auto-naming

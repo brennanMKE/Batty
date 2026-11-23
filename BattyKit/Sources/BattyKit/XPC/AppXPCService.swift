@@ -606,6 +606,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
 
+        case XPCVerb.sessionRename, XPCVerb.sessionSet, XPCVerb.tabRename, XPCVerb.tabClose, XPCVerb.reminderList, XPCVerb.reminderCancel, XPCVerb.backgroundApply:
+            Task { @MainActor [pendingRequests, storeProvider] in
+                pendingRequests.resolve(requestID, with: Self.encode(await Self.editVerbResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
+            }
+
         case XPCVerb.serverStart, XPCVerb.serverShare, XPCVerb.serverList, XPCVerb.serverUnshare, XPCVerb.serverStop, XPCVerb.serverRestart, XPCVerb.serverServe, XPCVerb.serverTailnet:
             Task { @MainActor [pendingRequests, storeProvider, clock] in
                 let response = await Self.serverResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider(), clock: clock)

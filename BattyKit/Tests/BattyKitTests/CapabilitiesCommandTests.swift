@@ -23,11 +23,12 @@ struct CapabilitiesCommandTests {
 
     static let flagOffRoster: Set<String> = [
         "new", "ping", "status", "list",
-        "session info", "session focus", "session close", "session remind",
+        "session info", "session focus", "session close", "session remind", "session rename", "session set",
         "pane split", "pane close", "pane focus", "pane hide", "pane show",
         "tab focus",
-        "tab new",
-        "project list", "project open", "project create", "project edit", "background list",
+        "tab new", "tab rename", "tab close",
+        "project list", "project open", "project create", "project edit", "background list", "background apply",
+        "reminder list", "reminder cancel",
         "id", "notify", "mcp", "agent install", "agent context", "capabilities",
     ]
 

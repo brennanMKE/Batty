@@ -67,7 +67,13 @@ enum ProjectWriteBuilder {
     }
 
     private static func background(_ request: ProjectWriteRequest, current: TerminalBackgroundSettings?, imagePath: String??) throws(ProjectWriteError) -> TerminalBackgroundSettings? {
-        for (flag, percent) in [("opacity", request.imageOpacityPercent), ("terminal-opacity", request.terminalOpacityPercent)] {
+        try background(current: current, imagePath: imagePath, imageOpacityPercent: request.imageOpacityPercent, terminalOpacityPercent: request.terminalOpacityPercent)
+    }
+
+    /// `imagePath` is nil to keep the current image, `.some(nil)` for no
+    /// background, or the new image's path.
+    static func background(current: TerminalBackgroundSettings?, imagePath: String??, imageOpacityPercent: Int?, terminalOpacityPercent: Int?, noneFlag: String = "--no-background") throws(ProjectWriteError) -> TerminalBackgroundSettings? {
+        for (flag, percent) in [("opacity", imageOpacityPercent), ("terminal-opacity", terminalOpacityPercent)] {
             if let percent, !(0...100).contains(percent) { throw ProjectWriteError("\(flag): must be from 0 to 100") }
         }
         var value = current
@@ -75,8 +81,8 @@ enum ProjectWriteBuilder {
         case .none:
             break
         case .some(.none):
-            if request.imageOpacityPercent != nil || request.terminalOpacityPercent != nil {
-                throw ProjectWriteError("background: --no-background can't take an opacity")
+            if imageOpacityPercent != nil || terminalOpacityPercent != nil {
+                throw ProjectWriteError("background: \(noneFlag) can't take an opacity")
             }
             return nil
         case .some(.some(let path)):
@@ -85,11 +91,11 @@ enum ProjectWriteBuilder {
                 ? base.withImagePath(path).withImageOpacity(TerminalBackgroundSettings.cliFirstImageOpacity)
                 : base.withImagePath(path)
         }
-        if let percent = request.imageOpacityPercent {
+        if let percent = imageOpacityPercent {
             guard let current = value, current.imagePath != nil else { throw ProjectWriteError("opacity: --opacity needs an image") }
             value = current.withImageOpacity(Double(percent) / 100)
         }
-        if let percent = request.terminalOpacityPercent {
+        if let percent = terminalOpacityPercent {
             value = (value ?? TerminalBackgroundSettings(imagePath: nil)).withTerminalOpacity(Double(percent) / 100)
         }
         return value

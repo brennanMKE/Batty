@@ -95,6 +95,7 @@ final class ProjectBackgroundFixture {
             backgroundGate: .acceptingEveryImage(defaults: testDefaults.defaults)
         )
         store.projectBackgrounds = library
+        store.backgroundImageImporter = TerminalBackgroundImageImporter(directory: paneFolder, cleanup: .unreferenced)
         store.downloadedImages = DownloadedImageCache(
             directory: downloadedFolder, fetcher: catalogFetcher,
             temporaryRoot: base.appendingPathComponent("downloads", isDirectory: true))

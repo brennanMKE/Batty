@@ -520,8 +520,8 @@ struct CapabilitiesInputSchemaTests {
     // path that merely *ends* in a known archetype name must not be
     // silently classified by it.
     @Test func anUnregisteredVerbPathIsNotSilentlyClassified() {
-        #expect(CapabilitiesCommand.leafArchetypeByVerbPath["tab close"] == nil)
-        #expect(CapabilitiesCommand.annotations(forVerbPath: "tab close") == .worstCaseDefault)
+        #expect(CapabilitiesCommand.leafArchetypeByVerbPath["tab detach"] == nil)
+        #expect(CapabilitiesCommand.annotations(forVerbPath: "tab detach") == .worstCaseDefault)
     }
 
     @Test func readOnlyVerbsAreNeverAlsoDestructive() {

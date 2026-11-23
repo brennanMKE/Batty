@@ -150,6 +150,42 @@ Hints: none
 - the text or --note is not valid with --cancel
 - the text or --note is not valid with --cancel
 
+### `batty session rename`
+
+Rename a session, or reset it to its automatic name.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit the session's title, color and Theme as JSON. |
+| `<name>` | positional | string | no |  |  |  | The new name. |
+| `--reset` | flag | boolean | no | false |  |  | Reset the session to its automatic name. |
+| `--session` | option | string | no |  |  |  | Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted. |
+
+- give a name or --reset, not both
+
+### `batty session set`
+
+Set or reset a session's color and Theme.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--color` | option | string | no |  | blue, orange, green, pink, teal, red, violet, amber, cyan, brown |  | A palette color. |
+| `--dark-theme` | option | string | no |  |  |  | The Theme for Dark appearance. |
+| `--json` | flag | boolean | no | false |  |  | Emit the session's title, color and Theme as JSON. |
+| `--light-theme` | option | string | no |  |  |  | The Theme for Light appearance. |
+| `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the session's Theme). |
+| `--reset-color` | flag | boolean | no | false |  |  | Return the session to automatic colors. |
+| `--session` | option | string | no |  |  |  | Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted. |
+| `--theme` | option | string | no |  |  |  | A Theme for both Dark and Light appearance. |
+
+- --color and --reset-color can't be used together
+- use --theme, --dark-theme/--light-theme or --no-theme, not more than one
+- use --theme, --dark-theme/--light-theme or --no-theme, not more than one
+
 ## `pane`
 
 ### `batty pane split`
@@ -248,6 +284,32 @@ Hints: none
 
 - --wait requires -c/--command
 - --timeout requires --wait
+
+### `batty tab rename`
+
+Rename a tab, or reset it to its automatic name.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit the tab id and its shown title as JSON. |
+| `--reset` | flag | boolean | no | false |  |  | Reset the tab to its automatic name. |
+| `--tab` | option | string | no |  |  |  | Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted. |
+| `<title>` | positional | string | no |  |  |  | The new title. |
+
+- give a title or --reset, not both
+
+### `batty tab close`
+
+Close a tab.
+
+Hints: destructive
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit the tab id and whether its pane and session closed as JSON. |
+| `--tab` | option | string | no |  |  |  | Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted. |
 
 ## `project`
 
@@ -378,6 +440,58 @@ Hints: read-only, idempotent
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (images with set, title, id, source, thumbnailURL, fullURL, catalogURL, downloaded, digest; warnings). |
 | `--set` | option | string | no |  |  |  | Only this set (case-insensitive, exact). "My Images" lists My Images. |
+
+### `batty background apply`
+
+Set the background of a live session, pane or tab.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--background-digest` | option | string | no |  |  |  | A My Images image by its digest from background list. |
+| `--background-file` | option | string | no |  |  |  | A local image file (absolute, or relative to the CLI's current folder). |
+| `--background-id` | option | string | no |  |  |  | A Background Sets image by its id (full URL) from background list. |
+| `--background-image` | option | string | no |  |  |  | The image's title in background-set. |
+| `--background-set` | option | string | no |  |  |  | The Background Sets set of the image (with background-image). |
+| `--json` | flag | boolean | no | false |  |  | Emit the level, id, image path, opacities and whether it follows the next level as JSON. |
+| `--none` | flag | boolean | no | false |  |  | Remove the level's background so it follows the next level. |
+| `--opacity` | option | integer | no |  |  | 0–100 | The image's opacity in percent. |
+| `--pane` | option | string | no |  |  |  | A terminal pane id. |
+| `--session` | option | string | no |  |  |  | Session id. The default level; falls back to BATTY_SESSION_ID, then the focused session. |
+| `--tab` | option | string | no |  |  |  | A tab id. |
+| `--terminal-opacity` | option | integer | no |  |  | 0–100 | The terminal's opacity over the background in percent. |
+
+- use at most one of --session, --pane and --tab
+- use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --none
+- --none can't be used with --opacity or --terminal-opacity
+- --none can't be used with --opacity or --terminal-opacity
+- --background-set and --background-image go together
+- --background-set and --background-image go together
+
+## `reminder`
+
+### `batty reminder list`
+
+List pending and due Reminders.
+
+Hints: read-only, idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (reminders with id, sessionID, sessionName, state, dueAt, note, kind, read). |
+| `--session` | option | string | no |  |  |  | Only this session's Reminders. |
+
+### `batty reminder cancel`
+
+Cancel a pending Reminder or remove a due one.
+
+Hints: destructive
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `<id>` | positional | string | yes |  |  |  | The Reminder id from `batty reminder list`. |
+| `--json` | flag | boolean | no | false |  |  | Emit the id, session id and state as JSON. |
 
 ## `server`
 

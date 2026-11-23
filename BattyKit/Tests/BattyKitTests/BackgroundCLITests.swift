@@ -9,7 +9,7 @@ import Testing
 struct BackgroundCLITests {
     @Test func theTreeContainsBackgroundList() throws {
         let noun = try #require(BattyCLI.configuration.subcommands.first { $0.configuration.commandName == "background" })
-        #expect(noun.configuration.subcommands.map { $0.configuration.commandName } == ["list"])
+        #expect(noun.configuration.subcommands.map { $0.configuration.commandName } == ["list", "apply"])
         #expect(CapabilitiesCommand.verbs().contains { $0.name == "background list" })
     }
 
@@ -28,5 +28,42 @@ struct BackgroundCLITests {
         #expect(lines[1].contains("Deep Space") && lines[1].contains("Nebula") && lines[1].contains("https://example.invalid/n.png") && lines[1].hasSuffix("yes"))
         #expect(lines[2].contains("abc123"))
         #expect(BackgroundListCommand.table([]) == "No background images.")
+    }
+
+    @Test func theTreeContainsBackgroundApply() {
+        #expect(CapabilitiesCommand.verbs().contains { $0.name == "background apply" })
+    }
+
+    @Test func levelsAreExclusive() {
+        #expect(throws: (any Error).self) { try BackgroundApplyCommand.parse(["--pane", UUID().uuidString, "--tab", UUID().uuidString, "--none"]) }
+    }
+
+    @Test func sourcesAreExclusive() {
+        #expect(throws: (any Error).self) { try BackgroundApplyCommand.parse(["--background-id", "https://x/y.png", "--background-file", "a.png"]) }
+        #expect(throws: (any Error).self) { try BackgroundApplyCommand.parse(["--background-set", "Space"]) }
+    }
+
+    @Test func noneWithOpacityIsAnError() {
+        #expect(throws: (any Error).self) { try BackgroundApplyCommand.parse(["--none", "--opacity", "20"]) }
+    }
+
+    @Test func sourceOrOpacityIsRequired() throws {
+        #expect(throws: (any Error).self) { try BackgroundApplyCommand.parse([]) }
+        _ = try BackgroundApplyCommand.parse(["--terminal-opacity", "80"])
+    }
+
+    @Test func relativeFileResolvesAgainstTheCwd() throws {
+        let command = try BackgroundApplyCommand.parse(["--background-file", "pics/a.png", "--opacity", "30"])
+        let request = command.makeRequest(sessionID: nil, paneID: nil, tabID: nil, cwd: "/Users/test/work")
+        #expect(request.source == .file("/Users/test/work/pics/a.png"))
+        #expect(request.imageOpacityPercent == 30)
+    }
+
+    @Test func noLevelTargetsTheSession() throws {
+        let command = try BackgroundApplyCommand.parse(["--none"])
+        let session = UUID()
+        #expect(command.makeRequest(sessionID: session, paneID: nil, tabID: nil, cwd: "/").level == .session(session))
+        let tab = UUID()
+        #expect(command.makeRequest(sessionID: nil, paneID: nil, tabID: tab, cwd: "/").level == .tab(tab))
     }
 }

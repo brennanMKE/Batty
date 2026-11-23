@@ -326,7 +326,7 @@ nonisolated enum AppServiceClient {
         perform(verb: XPCVerb.serverList, requestPayload: nil, endpoint: endpoint, timeout: timeout, logLabel: XPCVerb.serverList)
     }
 
-    private static func perform<Payload: Decodable & Sendable>(
+    static func perform<Payload: Decodable & Sendable>(
         verb: String,
         requestPayload: Data?,
         endpoint: NSXPCListenerEndpoint,

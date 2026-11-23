@@ -113,6 +113,36 @@ public nonisolated enum XPCVerb {
     /// out-of-range time — the CLI surfaces all three as exit `4`.
     public static let sessionRemind = "sessionRemind"
 
+    /// #0703: renames a Session, or with a nil name resets it to its
+    /// automatic name. Request payload is `SessionRenameRequest`; the reply
+    /// is `SessionEditReply`. A failure reply covers an unknown Session and
+    /// an empty name.
+    public static let sessionRename = "sessionRename"
+
+    /// #0703: sets or resets a Session's color and Theme. Request payload is
+    /// `SessionSetRequest`; the reply is `SessionEditReply`. Every value is
+    /// checked before any is written, so a failure changes nothing.
+    public static let sessionSet = "sessionSet"
+
+    /// #0703: renames a Tab, or with a nil title resets it. Request payload
+    /// is `TabRenameRequest`; the reply is `TabRenameReply`.
+    public static let tabRename = "tabRename"
+
+    /// #0703: closes a Tab, collapsing an emptied Pane or Session. Request
+    /// payload is `TabCloseRequest`; the reply is `TabCloseReply`. Refuses a
+    /// busy Tab and the app's last Tab.
+    public static let tabClose = "tabClose"
+
+    /// #0703: read-only. Lists pending and due Reminders across every
+    /// Session. Request payload is `ReminderListRequest`; the reply is
+    /// `ReminderListReply`.
+    public static let reminderList = "reminderList"
+
+    /// #0703: cancels a pending Reminder or removes a due one, by id.
+    /// Request payload is `ReminderCancelRequest`; the reply is
+    /// `ReminderCancelReply`.
+    public static let reminderCancel = "reminderCancel"
+
     /// #0382: the eighth mutating XPC verb. Hides the target pane —
     /// reusing `WindowRuntime.hidePane(id:)` (the eye-toggle's own entry
     /// point) for the mutation. Idempotent: hiding an already-hidden pane
@@ -168,6 +198,12 @@ public nonisolated enum XPCVerb {
     /// marks the catalogs browsed, so the built-in catalog is not fetched
     /// before the user's first Browse.
     public static let backgroundList = "backgroundList"
+
+    /// #0703: sets a live Session, Pane or Tab background. Request payload
+    /// is `BackgroundApplyRequest`; the reply is `BackgroundApplyReply`. An
+    /// image that can't be fetched or copied writes nothing. Never touches
+    /// a Project.
+    public static let backgroundApply = "backgroundApply"
 
     /// #0700: saves a new Project. Request payload is `ProjectWriteRequest`
     /// (no `target`); the reply is `ProjectWriteReply`. A failure reply

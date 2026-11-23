@@ -5,13 +5,13 @@ import BattyCLICore
 import BattyXPCCore
 import Foundation
 
-/// `batty tab` — `focus` (#0381) and `new` (#0667). `tab rename` and
-/// `tab close` stay unbuilt until scheduled.
+/// `batty tab` — `focus` (#0381), `new` (#0667), and `rename` and `close`
+/// (#0703).
 struct TabNounCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "tab",
         abstract: "Open, focus or otherwise control a Batty tab.",
-        subcommands: [TabFocusCommand.self, TabNewCommand.self]
+        subcommands: [TabFocusCommand.self, TabNewCommand.self, TabRenameCommand.self, TabCloseCommand.self]
     )
 }
 

@@ -147,6 +147,42 @@
             <li>the text or --note is not valid with --cancel</li>
             <li>the text or --note is not valid with --cancel</li>
         </ul>
+        <h3 id="verb-session-rename"><code>batty session rename</code></h3>
+        <p>Rename a session, or reset it to its automatic name.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the session&#x27;s title, color and Theme as JSON.</td></tr>
+                <tr><td><code>&lt;name&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The new name.</td></tr>
+                <tr><td><code>--reset</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Reset the session to its automatic name.</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.</td></tr>
+            </tbody>
+        </table>
+        <ul>
+            <li>give a name or --reset, not both</li>
+        </ul>
+        <h3 id="verb-session-set"><code>batty session set</code></h3>
+        <p>Set or reset a session&#x27;s color and Theme.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--color</code></td><td>option</td><td>string</td><td>no</td><td></td><td>blue, orange, green, pink, teal, red, violet, amber, cyan, brown</td><td></td><td>A palette color.</td></tr>
+                <tr><td><code>--dark-theme</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Theme for Dark appearance.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the session&#x27;s title, color and Theme as JSON.</td></tr>
+                <tr><td><code>--light-theme</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Theme for Light appearance.</td></tr>
+                <tr><td><code>--no-theme</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Follow the Settings Theme (clears the session&#x27;s Theme).</td></tr>
+                <tr><td><code>--reset-color</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Return the session to automatic colors.</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.</td></tr>
+                <tr><td><code>--theme</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>A Theme for both Dark and Light appearance.</td></tr>
+            </tbody>
+        </table>
+        <ul>
+            <li>--color and --reset-color can&#x27;t be used together</li>
+            <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
+            <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
+        </ul>
         <h2 id="noun-pane"><code>pane</code></h2>
         <h3 id="verb-pane-split"><code>batty pane split</code></h3>
         <p>Split the calling/target pane, printing the new pane&#x27;s id.</p>
@@ -239,6 +275,31 @@
             <li>--wait requires -c/--command</li>
             <li>--timeout requires --wait</li>
         </ul>
+        <h3 id="verb-tab-rename"><code>batty tab rename</code></h3>
+        <p>Rename a tab, or reset it to its automatic name.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the tab id and its shown title as JSON.</td></tr>
+                <tr><td><code>--reset</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Reset the tab to its automatic name.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.</td></tr>
+                <tr><td><code>&lt;title&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The new title.</td></tr>
+            </tbody>
+        </table>
+        <ul>
+            <li>give a title or --reset, not both</li>
+        </ul>
+        <h3 id="verb-tab-close"><code>batty tab close</code></h3>
+        <p>Close a tab.</p>
+        <p>Hints: destructive</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the tab id and whether its pane and session closed as JSON.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.</td></tr>
+            </tbody>
+        </table>
         <h2 id="noun-project"><code>project</code></h2>
         <h3 id="verb-project-list"><code>batty project list</code></h3>
         <p>List the saved Projects.</p>
@@ -362,6 +423,55 @@
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (images with set, title, id, source, thumbnailURL, fullURL, catalogURL, downloaded, digest; warnings).</td></tr>
                 <tr><td><code>--set</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only this set (case-insensitive, exact). &quot;My Images&quot; lists My Images.</td></tr>
+            </tbody>
+        </table>
+        <h3 id="verb-background-apply"><code>batty background apply</code></h3>
+        <p>Set the background of a live session, pane or tab.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--background-digest</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>A My Images image by its digest from background list.</td></tr>
+                <tr><td><code>--background-file</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>A local image file (absolute, or relative to the CLI&#x27;s current folder).</td></tr>
+                <tr><td><code>--background-id</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>A Background Sets image by its id (full URL) from background list.</td></tr>
+                <tr><td><code>--background-image</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The image&#x27;s title in background-set.</td></tr>
+                <tr><td><code>--background-set</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Background Sets set of the image (with background-image).</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the level, id, image path, opacities and whether it follows the next level as JSON.</td></tr>
+                <tr><td><code>--none</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Remove the level&#x27;s background so it follows the next level.</td></tr>
+                <tr><td><code>--opacity</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td>0–100</td><td>The image&#x27;s opacity in percent.</td></tr>
+                <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>A terminal pane id.</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id. The default level; falls back to BATTY_SESSION_ID, then the focused session.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>A tab id.</td></tr>
+                <tr><td><code>--terminal-opacity</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td>0–100</td><td>The terminal&#x27;s opacity over the background in percent.</td></tr>
+            </tbody>
+        </table>
+        <ul>
+            <li>use at most one of --session, --pane and --tab</li>
+            <li>use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --none</li>
+            <li>--none can&#x27;t be used with --opacity or --terminal-opacity</li>
+            <li>--none can&#x27;t be used with --opacity or --terminal-opacity</li>
+            <li>--background-set and --background-image go together</li>
+            <li>--background-set and --background-image go together</li>
+        </ul>
+        <h2 id="noun-reminder"><code>reminder</code></h2>
+        <h3 id="verb-reminder-list"><code>batty reminder list</code></h3>
+        <p>List pending and due Reminders.</p>
+        <p>Hints: read-only, idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (reminders with id, sessionID, sessionName, state, dueAt, note, kind, read).</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only this session&#x27;s Reminders.</td></tr>
+            </tbody>
+        </table>
+        <h3 id="verb-reminder-cancel"><code>batty reminder cancel</code></h3>
+        <p>Cancel a pending Reminder or remove a due one.</p>
+        <p>Hints: destructive</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>The Reminder id from `batty reminder list`.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the id, session id and state as JSON.</td></tr>
             </tbody>
         </table>
         <h2 id="noun-server"><code>server</code></h2>

@@ -283,6 +283,27 @@ extension AppStateStore {
         applyTheme(theme, to: session)
     }
 
+    /// Sets both slots of a Session's Theme pair at once; nil clears it.
+    public func setSessionThemePair(_ pair: ThemePair?, for session: SessionRuntime) {
+        let value = pair?.normalized
+        guard session.themeOverride != value else { return }
+        session.themeOverride = value
+        if sessionThemePreviewNames[session.id] != nil {
+            sessionThemePreviewNames[session.id] = nil
+        }
+        applyActiveSessionTheme(for: session)
+    }
+
+    /// Clears a Session's Theme, re-theming only when it is the window's
+    /// selected Session.
+    public func clearSessionTheme(_ session: SessionRuntime, in window: WindowRuntime) {
+        guard session.themeOverride != nil else { return }
+        session.themeOverride = nil
+        if session.id == window.selectedSessionID {
+            applyActiveSessionTheme(for: window.selectedSession)
+        }
+    }
+
     /// Applies `theme` to `session` without writing `themeOverride`.
     public func previewSessionTheme(_ theme: GhosttyThemeDefinition, for session: SessionRuntime) {
         sessionThemePreviewNames[session.id] = theme.name

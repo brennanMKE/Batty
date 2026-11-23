@@ -483,6 +483,211 @@
       "name" : "session remind"
     },
     {
+      "abstract" : "Rename a session, or reset it to its automatic name.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+          {
+            "description" : "give a name or --reset, not both",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "name",
+              "reset"
+            ]
+          }
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the session's title, color and Theme as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "name" : {
+            "cliKind" : "positional",
+            "cliRequired" : false,
+            "description" : "The new name.",
+            "names" : [
+
+            ],
+            "type" : "string"
+          },
+          "reset" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Reset the session to its automatic name.",
+            "names" : [
+              "--reset"
+            ],
+            "type" : "boolean"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "session rename"
+    },
+    {
+      "abstract" : "Set or reset a session's color and Theme.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+          {
+            "description" : "--color and --reset-color can't be used together",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "color",
+              "reset-color"
+            ]
+          },
+          {
+            "description" : "use --theme, --dark-theme/--light-theme or --no-theme, not more than one",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "theme",
+              "dark-theme",
+              "no-theme"
+            ]
+          },
+          {
+            "description" : "use --theme, --dark-theme/--light-theme or --no-theme, not more than one",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "theme",
+              "light-theme",
+              "no-theme"
+            ]
+          }
+        ],
+        "properties" : {
+          "color" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A palette color.",
+            "enum" : [
+              "blue",
+              "orange",
+              "green",
+              "pink",
+              "teal",
+              "red",
+              "violet",
+              "amber",
+              "cyan",
+              "brown"
+            ],
+            "names" : [
+              "--color"
+            ],
+            "type" : "string"
+          },
+          "dark-theme" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "The Theme for Dark appearance.",
+            "names" : [
+              "--dark-theme"
+            ],
+            "type" : "string"
+          },
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the session's title, color and Theme as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "light-theme" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "The Theme for Light appearance.",
+            "names" : [
+              "--light-theme"
+            ],
+            "type" : "string"
+          },
+          "no-theme" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Follow the Settings Theme (clears the session's Theme).",
+            "names" : [
+              "--no-theme"
+            ],
+            "type" : "boolean"
+          },
+          "reset-color" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Return the session to automatic colors.",
+            "names" : [
+              "--reset-color"
+            ],
+            "type" : "boolean"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          },
+          "theme" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A Theme for both Dark and Light appearance.",
+            "names" : [
+              "--theme"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "session set"
+    },
+    {
       "abstract" : "Split the calling/target pane, printing the new pane's id.",
       "aliases" : [
 
@@ -958,6 +1163,118 @@
         "type" : "object"
       },
       "name" : "tab new"
+    },
+    {
+      "abstract" : "Rename a tab, or reset it to its automatic name.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+          {
+            "description" : "give a title or --reset, not both",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "title",
+              "reset"
+            ]
+          }
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the tab id and its shown title as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "reset" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Reset the tab to its automatic name.",
+            "names" : [
+              "--reset"
+            ],
+            "type" : "boolean"
+          },
+          "tab" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.",
+            "names" : [
+              "--tab"
+            ],
+            "type" : "string"
+          },
+          "title" : {
+            "cliKind" : "positional",
+            "cliRequired" : false,
+            "description" : "The new title.",
+            "names" : [
+
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "tab rename"
+    },
+    {
+      "abstract" : "Close a tab.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : true,
+        "idempotentHint" : false,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the tab id and whether its pane and session closed as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "tab" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.",
+            "names" : [
+              "--tab"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "tab close"
     },
     {
       "abstract" : "List the saved Projects.",
@@ -1919,6 +2236,279 @@
         "type" : "object"
       },
       "name" : "background list"
+    },
+    {
+      "abstract" : "Set the background of a live session, pane or tab.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+          {
+            "description" : "use at most one of --session, --pane and --tab",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "session",
+              "pane",
+              "tab"
+            ]
+          },
+          {
+            "description" : "use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --none",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "background-set",
+              "background-id",
+              "background-digest",
+              "background-file",
+              "none"
+            ]
+          },
+          {
+            "description" : "--none can't be used with --opacity or --terminal-opacity",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "none",
+              "opacity"
+            ]
+          },
+          {
+            "description" : "--none can't be used with --opacity or --terminal-opacity",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "none",
+              "terminal-opacity"
+            ]
+          },
+          {
+            "allowsOmission" : false,
+            "description" : "--background-set and --background-image go together",
+            "kind" : "requires",
+            "parameter" : "background-set",
+            "requiresParameter" : "background-image"
+          },
+          {
+            "allowsOmission" : false,
+            "description" : "--background-set and --background-image go together",
+            "kind" : "requires",
+            "parameter" : "background-image",
+            "requiresParameter" : "background-set"
+          }
+        ],
+        "properties" : {
+          "background-digest" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A My Images image by its digest from background list.",
+            "names" : [
+              "--background-digest"
+            ],
+            "type" : "string"
+          },
+          "background-file" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A local image file (absolute, or relative to the CLI's current folder).",
+            "names" : [
+              "--background-file"
+            ],
+            "type" : "string"
+          },
+          "background-id" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A Background Sets image by its id (full URL) from background list.",
+            "names" : [
+              "--background-id"
+            ],
+            "type" : "string"
+          },
+          "background-image" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "The image's title in background-set.",
+            "names" : [
+              "--background-image"
+            ],
+            "type" : "string"
+          },
+          "background-set" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "The Background Sets set of the image (with background-image).",
+            "names" : [
+              "--background-set"
+            ],
+            "type" : "string"
+          },
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the level, id, image path, opacities and whether it follows the next level as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "none" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Remove the level's background so it follows the next level.",
+            "names" : [
+              "--none"
+            ],
+            "type" : "boolean"
+          },
+          "opacity" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "The image's opacity in percent.",
+            "maximum" : 100,
+            "minimum" : 0,
+            "names" : [
+              "--opacity"
+            ],
+            "type" : "integer"
+          },
+          "pane" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A terminal pane id.",
+            "names" : [
+              "--pane"
+            ],
+            "type" : "string"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Session id. The default level; falls back to BATTY_SESSION_ID, then the focused session.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          },
+          "tab" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A tab id.",
+            "names" : [
+              "--tab"
+            ],
+            "type" : "string"
+          },
+          "terminal-opacity" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "The terminal's opacity over the background in percent.",
+            "maximum" : 100,
+            "minimum" : 0,
+            "names" : [
+              "--terminal-opacity"
+            ],
+            "type" : "integer"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "background apply"
+    },
+    {
+      "abstract" : "List pending and due Reminders.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : true
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON (reminders with id, sessionID, sessionName, state, dueAt, note, kind, read).",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only this session's Reminders.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "reminder list"
+    },
+    {
+      "abstract" : "Cancel a pending Reminder or remove a due one.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : true,
+        "idempotentHint" : false,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "id" : {
+            "cliKind" : "positional",
+            "cliRequired" : true,
+            "description" : "The Reminder id from `batty reminder list`.",
+            "names" : [
+
+            ],
+            "type" : "string"
+          },
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the id, session id and state as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "name" : "reminder cancel"
     },
     {
       "abstract" : "Run a dev server in a terminal Pane and list it in the toolbar's Servers, printing the server's id.",

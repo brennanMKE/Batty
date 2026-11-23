@@ -603,7 +603,7 @@ public final class WindowRuntime {
 
     // MARK: - Tab close cascade
 
-    public func closeTab(id tabID: UUID) {
+    public func closeTab(id tabID: UUID, fromCli: Bool = false) {
         let totalTabs = sessions.flatMap { $0.tree.allPanes }.flatMap { $0.tabs }.count
         logger.info("closeTab tab=\(tabID, privacy: .public) sessions=\(self.sessions.count) totalTabs=\(totalTabs)")
         for session in sessions {
@@ -622,7 +622,7 @@ public final class WindowRuntime {
                     let treeEmptied = session.tree.removePane(id: pane.id)
                     if treeEmptied {
                         logger.info("closeTab tree empty for session=\(session.id, privacy: .public); removing session")
-                        removeSession(id: session.id)
+                        removeSession(id: session.id, fromCli: fromCli)
                     } else {
                         // #0337: this cascade had no post-remove focus fixup
                         // at all before — `closePane`'s hidden-pane backstop
