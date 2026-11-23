@@ -290,6 +290,10 @@ public final class WindowRuntime {
     /// free and needs no change there. No-op for an out-of-range index or a
     /// redundant write, per the store idempotence rule (`setSelectedSession`'s
     /// pattern).
+    ///
+    /// A real change on a plain Session is remembered for its anchor
+    /// folder (#0723). Project-backed Sessions record nothing: every Project
+    /// path sets `projectID` before calling this.
     public func setSessionColor(id: UUID, to colorIndex: Int) {
         guard SessionColor.allCases.indices.contains(colorIndex) else {
             logger.warning("setSessionColor: rejected out-of-range colorIndex=\(colorIndex, privacy: .public)")
@@ -299,6 +303,25 @@ public final class WindowRuntime {
         guard session.colorIndex != colorIndex || !session.colorOverride else { return }
         session.colorIndex = colorIndex
         session.colorOverride = true
+        if session.projectID == nil, let cwd = anchorCWD(of: session) {
+            nameCache.recordColor(path: cwd, colorIndex: colorIndex)
+        }
+    }
+
+    /// Pure read for the context menu: whether this Session's folder has a
+    /// remembered color (#0723).
+    public func hasRememberedColor(forSessionID id: UUID) -> Bool {
+        guard let session = sessions.first(where: { $0.id == id }),
+              session.projectID == nil,
+              let cwd = anchorCWD(of: session) else { return false }
+        return nameCache.hasRememberedColor(forPath: cwd)
+    }
+
+    private func anchorCWD(of session: SessionRuntime) -> String? {
+        let anchorTab = session.tree.root.firstLeafPane.tabs[0]
+        let cwd = anchorTab.terminal.workingDirectory ?? anchorTab.terminal.configuration.workingDirectory
+        guard let cwd, !cwd.isEmpty else { return nil }
+        return cwd
     }
 
     /// Returns a Session to automatic assigner control (#0336). Leaves
@@ -308,6 +331,9 @@ public final class WindowRuntime {
     /// isn't explicitly colored.
     public func resetSessionColor(id: UUID) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
+        if session.projectID == nil, let cwd = anchorCWD(of: session) {
+            nameCache.removeColor(forPath: cwd)
+        }
         guard session.colorOverride else { return }
         session.colorOverride = false
     }
@@ -343,7 +369,11 @@ public final class WindowRuntime {
         let resolvedTitle = title ?? cachedName ?? String(localized: "Session \(sessions.count + 1)")
         let firstPane = PaneRuntime(tabs: [TabRuntime(workingDirectory: effectiveCWD)])
         let tree = SplitTree(root: .leaf(firstPane))
-        let session = SessionRuntime(title: resolvedTitle, tree: tree, colorIndex: nextColorIndex())
+        let rememberedColor: Int? = {
+            guard let cwd = effectiveCWD, !cwd.isEmpty else { return nil }
+            return nameCache.rememberedColorIndex(forPath: cwd)
+        }()
+        let session = SessionRuntime(title: resolvedTitle, tree: tree, colorIndex: rememberedColor ?? nextColorIndex())
         if title != nil {
             session.titleOverride = true
         }

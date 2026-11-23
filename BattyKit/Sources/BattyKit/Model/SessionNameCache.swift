@@ -7,20 +7,59 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "SessionNameCache")
 
+/// One remembered folder: the user's chosen Session title and color, and
+/// (reserved for #0724) symbol. Despite the type's name, any field may be
+/// absent on its own.
 public struct SessionNameCacheEntry: Codable, Sendable, Hashable {
     public var path: String
-    public var name: String
+    public var name: String?
+    public var colorIndex: Int?
+    /// Owned by #0724 (Session symbol); unused until then.
+    public var symbolName: String?
     public var lastUsedAt: Date
 
-    public init(path: String, name: String, lastUsedAt: Date) {
+    public init(path: String, name: String?, colorIndex: Int? = nil, symbolName: String? = nil, lastUsedAt: Date) {
         self.path = path
         self.name = name
+        self.colorIndex = colorIndex
+        self.symbolName = symbolName
         self.lastUsedAt = lastUsedAt
+    }
+
+    var isEmpty: Bool {
+        (name ?? "").isEmpty && colorIndex == nil && (symbolName ?? "").isEmpty
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case path, name, colorIndex, symbolName, lastUsedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        let decodedName = try c.decodeIfPresent(String.self, forKey: .name)
+        name = (decodedName?.isEmpty ?? true) ? nil : decodedName
+        colorIndex = try c.decodeIfPresent(Int.self, forKey: .colorIndex)
+        symbolName = try c.decodeIfPresent(String.self, forKey: .symbolName)
+        lastUsedAt = try c.decode(Date.self, forKey: .lastUsedAt)
+    }
+
+    // A missing name is written as "" rather than omitted: 1.4.x decodes
+    // `name` as a non-optional String and skips empty-named entries one by
+    // one, but an absent key fails the whole file and it recovers empty,
+    // losing every remembered name on downgrade.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(path, forKey: .path)
+        try c.encode(name ?? "", forKey: .name)
+        try c.encodeIfPresent(colorIndex, forKey: .colorIndex)
+        try c.encodeIfPresent(symbolName, forKey: .symbolName)
+        try c.encode(lastUsedAt, forKey: .lastUsedAt)
     }
 }
 
 struct SessionNameCacheFile: Codable, Sendable, Hashable {
-    static let currentSchemaVersion: Int = 1
+    static let currentSchemaVersion: Int = 2
 
     var version: Int
     var entries: [SessionNameCacheEntry]
@@ -138,18 +177,62 @@ public final class SessionNameCache {
     }
 
     public func removeName(forPath path: String) {
-        guard entriesByPath[path] != nil else { return }
-        entriesByPath.removeValue(forKey: path)
+        guard var entry = entriesByPath[path], entry.name != nil else { return }
+        entry.name = nil
+        store(entry)
         scheduleSave()
     }
 
     public func record(path: String, name: String) {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty, !trimmedName.isEmpty, isProjectDirectory(path) else { return }
-        let entry = SessionNameCacheEntry(path: path, name: trimmedName, lastUsedAt: clock())
+        var entry = entriesByPath[path] ?? SessionNameCacheEntry(path: path, name: nil, lastUsedAt: clock())
+        entry.name = trimmedName
+        entry.lastUsedAt = clock()
         entriesByPath[path] = entry
         enforceCap()
         scheduleSave()
+    }
+
+    public func recordColor(path: String, colorIndex: Int) {
+        guard !path.isEmpty, isProjectDirectory(path),
+              SessionColor.allCases.indices.contains(colorIndex) else { return }
+        var entry = entriesByPath[path] ?? SessionNameCacheEntry(path: path, name: nil, lastUsedAt: clock())
+        entry.colorIndex = colorIndex
+        entry.lastUsedAt = clock()
+        entriesByPath[path] = entry
+        enforceCap()
+        scheduleSave()
+    }
+
+    public func removeColor(forPath path: String) {
+        guard var entry = entriesByPath[path], entry.colorIndex != nil else { return }
+        entry.colorIndex = nil
+        store(entry)
+        scheduleSave()
+    }
+
+    /// Touches the entry's LRU stamp; call only from event paths, never a view body.
+    public func rememberedColorIndex(forPath path: String) -> Int? {
+        guard !path.isEmpty, var entry = entriesByPath[path], let index = entry.colorIndex else { return nil }
+        entry.lastUsedAt = clock()
+        entriesByPath[path] = entry
+        scheduleSave()
+        return index
+    }
+
+    /// Pure read (no LRU touch, no save) so view bodies may call it.
+    public func hasRememberedColor(forPath path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        return entriesByPath[path]?.colorIndex != nil
+    }
+
+    private func store(_ entry: SessionNameCacheEntry) {
+        if entry.isEmpty {
+            entriesByPath.removeValue(forKey: entry.path)
+        } else {
+            entriesByPath[entry.path] = entry
+        }
     }
 
     public func snapshot() -> [SessionNameCacheEntry] {
@@ -206,7 +289,11 @@ public final class SessionNameCache {
             let decoded = try SessionNameCacheFile.decoder.decode(SessionNameCacheFile.self, from: data)
             var byPath: [String: SessionNameCacheEntry] = [:]
             var dropped = 0
-            for entry in decoded.entries where !entry.path.isEmpty && !entry.name.isEmpty {
+            for var entry in decoded.entries where !entry.path.isEmpty {
+                if let index = entry.colorIndex, !SessionColor.allCases.indices.contains(index) {
+                    entry.colorIndex = nil
+                }
+                if entry.isEmpty { continue }
                 if NonProjectDirectory.contains(entry.path, home: home, temporaryDirectory: temporaryDirectory) {
                     dropped += 1
                     continue

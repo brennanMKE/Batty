@@ -2803,12 +2803,13 @@ public final class AppStateStore {
             for (index, session) in window.sessions.enumerated() {
                 let anchorTab = session.tree.root.firstLeafPane.tabs[0]
                 guard anchorTab.id == tabID else { continue }
-                guard !session.titleOverride else { return }
-                guard session.tree.allPanes.count == 1 else { return }
                 let cwd = cwdOverride
                     ?? anchorTab.terminal.workingDirectory
                     ?? anchorTab.terminal.configuration.workingDirectory
                 guard let cwd, !cwd.isEmpty else { return }
+                applyRememberedColor(to: session, cwd: cwd)
+                guard !session.titleOverride else { return }
+                guard session.tree.allPanes.count == 1 else { return }
                 var resolved = Self.resolveAutoTitle(
                     forCWD: cwd,
                     sessionIndex: index,
@@ -2841,6 +2842,19 @@ public final class AppStateStore {
                 return
             }
         }
+    }
+
+    /// A folder's remembered color (#0723) on an unpinned, single-Pane,
+    /// non-Project Session. Never sets `colorOverride`; a folder with no
+    /// record leaves the color as it is.
+    private func applyRememberedColor(to session: SessionRuntime, cwd: String) {
+        guard session.tree.allPanes.count == 1,
+              session.projectID == nil,
+              !session.colorOverride,
+              nameCache.isProjectDirectory(cwd),
+              let index = nameCache.rememberedColorIndex(forPath: cwd),
+              index != session.colorIndex else { return }
+        session.colorIndex = index
     }
 
     /// The per-Window hooks both wiring sites (`init`, `openWindowRuntime`)

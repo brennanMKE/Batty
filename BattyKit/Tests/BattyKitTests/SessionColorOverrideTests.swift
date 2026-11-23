@@ -8,7 +8,10 @@ import Testing
 struct SessionColorOverrideTests {
 
     private func makeWindow() -> WindowRuntime {
-        WindowRuntime(bellFeed: BellFeedStore(), nameCache: SessionNameCache())
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("batty-color-override-\(UUID().uuidString)")
+            .appendingPathComponent("session-name-cache.json")
+        return WindowRuntime(bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: url, debounce: .zero))
     }
 
     // MARK: - Setting and stickiness

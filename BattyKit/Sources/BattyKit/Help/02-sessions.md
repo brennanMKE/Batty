@@ -13,7 +13,7 @@ New sessions inherit the **working directory** of the currently focused tab. If 
 
 Right-click a session and choose **Rename**, then type a new name and press Return.
 
-Batty also renames sessions automatically. Once you've named a session in a particular directory — say you called one "Batty" while it sat at `~/Developer/Batty` — Batty remembers that pairing. Next time a session's first shell lands in `~/Developer/Batty`, whether by creation, `cd`-ing in, or duplicating, the name "Batty" re-applies. The cache survives quit and relaunch.
+Batty also renames sessions automatically. Once you've named a session in a particular directory — say you called one "Batty" while it sat at `~/Developer/Batty` — Batty remembers that pairing. Next time a session's first shell lands in `~/Developer/Batty`, whether by creation, `cd`-ing in, or duplicating, the name "Batty" re-applies. The same goes for a color you pick with **Set Color…**: Batty remembers it for that folder, and **Reset Color** forgets it. The cache survives quit and relaunch.
 
 ## Reordering sessions
 
@@ -43,6 +43,6 @@ Sessions you aren't looking at stay alive: shells keep running, output keeps str
 
 ## What's saved across launches
 
-By default, Batty starts fresh every time — one session, one pane, one tab, one shell. The list of sessions from your last run is written to disk but isn't read back on launch, matching Terminal.app and Ghostty. The session-name cache (your directory-to-name pairings) does persist, so opening a session in a familiar directory still picks up the name you chose before.
+By default, Batty starts fresh every time — one session, one pane, one tab, one shell. The list of sessions from your last run is written to disk but isn't read back on launch, matching Terminal.app and Ghostty. The session-name cache (your directory-to-name pairings) does persist, so opening a session in a familiar directory still picks up the name and color you chose before.
 
 For more on what lives inside a session, see [Panes and Splits](03-panes.md) and [Tabs](04-tabs.md). The full binding list is in [Keyboard Shortcuts](05-shortcuts.md).

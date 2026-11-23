@@ -344,3 +344,163 @@ struct SessionNameCacheTests {
         #expect(prodURL != betaURL)
     }
 }
+
+@MainActor
+struct SessionNameCacheColorTests {
+    private let widget = "/Users/test/Developer/Widget"
+
+    private func makeTempURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("batty-name-cache-\(UUID().uuidString)")
+            .appendingPathComponent("session-name-cache.json")
+    }
+
+    private func cleanup(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    private func makeCache(_ url: URL, clock: @escaping () -> Date = Date.init) -> SessionNameCache {
+        SessionNameCache(fileURL: url, debounce: .zero, clock: clock, homeDirectory: "/Users/test")
+    }
+
+    private func write(_ json: String, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: url)
+    }
+
+    private struct V1File: Decodable {
+        struct Entry: Decodable { var path: String; var name: String; var lastUsedAt: Date }
+        var version: Int
+        var entries: [Entry]
+    }
+
+    @Test func loadsVersion1FileWithNamesIntact() throws {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        try write("""
+        {"version":1,"entries":[
+          {"path":"/Users/test/Developer/Widget","name":"Widget","lastUsedAt":"2026-01-01T00:00:00Z"},
+          {"path":"/Users/test/Developer/Gadget","name":"Gadget","lastUsedAt":"2026-01-02T00:00:00Z"}
+        ]}
+        """, to: url)
+        let cache = makeCache(url)
+        #expect(cache.lookup(path: widget) == "Widget")
+        #expect(cache.lookup(path: "/Users/test/Developer/Gadget") == "Gadget")
+    }
+
+    @Test func roundTripsColorOnlyEntry() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.save()
+        let fresh = makeCache(url)
+        #expect(fresh.lookup(path: widget) == nil)
+        #expect(fresh.rememberedColorIndex(forPath: widget) == 7)
+    }
+
+    @Test func colorOnlyEntryEncodesEmptyNameForOlderBuilds() throws {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.save()
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let file = try decoder.decode(V1File.self, from: Data(contentsOf: url))
+        #expect(file.entries.count == 1)
+        #expect(file.entries.first?.name == "")
+    }
+
+    @Test func recordNameKeepsColor() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.record(path: widget, name: "Widget")
+        #expect(cache.hasRememberedColor(forPath: widget))
+        #expect(cache.lookup(path: widget) == "Widget")
+    }
+
+    @Test func recordColorKeepsName() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.recordColor(path: widget, colorIndex: 7)
+        #expect(cache.lookup(path: widget) == "Widget")
+        #expect(cache.rememberedColorIndex(forPath: widget) == 7)
+    }
+
+    @Test func removeNameKeepsColorEntry() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.removeName(forPath: widget)
+        #expect(cache.entryCount == 1)
+        #expect(cache.lookup(path: widget) == nil)
+        #expect(cache.hasRememberedColor(forPath: widget))
+    }
+
+    @Test func removeColorKeepsNameEntry() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.removeColor(forPath: widget)
+        #expect(cache.entryCount == 1)
+        #expect(!cache.hasRememberedColor(forPath: widget))
+        #expect(cache.lookup(path: widget) == "Widget")
+    }
+
+    @Test func removingLastFieldDropsEntry() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.removeName(forPath: widget)
+        cache.removeColor(forPath: widget)
+        #expect(cache.entryCount == 0)
+    }
+
+    @Test func loadDropsOutOfRangeColorIndex() throws {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        try write("""
+        {"version":2,"entries":[
+          {"path":"/Users/test/Developer/Widget","name":"Widget","colorIndex":42,"lastUsedAt":"2026-01-01T00:00:00Z"}
+        ]}
+        """, to: url)
+        let cache = makeCache(url)
+        #expect(!cache.hasRememberedColor(forPath: widget))
+        #expect(cache.lookup(path: widget) == "Widget")
+    }
+
+    @Test func savedFileIsVersion2() throws {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let file = try decoder.decode(V1File.self, from: Data(contentsOf: url))
+        #expect(file.version == 2)
+    }
+
+    @Test func hasRememberedColorDoesNotTouchLastUsedAt() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        var now = Date(timeIntervalSince1970: 1_000)
+        let cache = makeCache(url, clock: { now })
+        cache.recordColor(path: widget, colorIndex: 7)
+        let before = cache.snapshot().first?.lastUsedAt
+        now = Date(timeIntervalSince1970: 2_000)
+        #expect(cache.hasRememberedColor(forPath: widget))
+        #expect(cache.snapshot().first?.lastUsedAt == before)
+    }
+}

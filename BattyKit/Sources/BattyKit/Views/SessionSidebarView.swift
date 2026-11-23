@@ -676,7 +676,7 @@ private struct SessionRowMenu: View {
         .disabled(AppStateStore.isDefaultSessionTitle(session.title))
         Divider()
         Button("Set Color\u{2026}") { onSetColor() }
-        if session.colorOverride {
+        if session.colorOverride || windowRuntime.hasRememberedColor(forSessionID: session.id) {
             Button("Reset Color") {
                 windowRuntime.resetSessionColor(id: session.id)
             }
