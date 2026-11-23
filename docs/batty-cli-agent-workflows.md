@@ -121,7 +121,9 @@ done
 `--horizontal` creates a left/right split and the returned ID belongs to the
 new right-hand Pane. `--command` replaces the configured shell for that Pane
 and keeps the Pane open after the command exits so its output remains
-visible. Capture `batty new`'s exit status separately from its output — piping
+visible. `--command` takes one line, with or without `--wait`. For several
+commands, write a script and pass its path, or join them with `;` or `&&`. A
+newline is refused (exit 1). Capture `batty new`'s exit status separately from its output — piping
 straight into `tail -1` (or any consumer) discards the exit code and hides a
 failure, including the degraded case below where stdout is legitimately empty.
 

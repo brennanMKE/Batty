@@ -12,6 +12,15 @@ struct CommandWaitCLITests {
         #expect(CommandWaitCLI.validationError(wait: true, timeout: nil, command: "") == "--wait requires -c/--command")
     }
 
+    @Test nonisolated func multiLineCommandWithoutWaitIsRejected() {
+        #expect(CommandWaitCLI.validationError(wait: false, timeout: nil, command: "a\nb") == LaunchCommandRule.newlineError)
+        #expect(CommandWaitCLI.validationError(wait: false, timeout: nil, command: "a\r\nb") == LaunchCommandRule.newlineError)
+    }
+
+    @Test nonisolated func singleLineCommandWithoutWaitIsAccepted() {
+        #expect(CommandWaitCLI.validationError(wait: false, timeout: nil, command: "echo hi") == nil)
+    }
+
     @Test nonisolated func timeoutWithoutWaitIsRejected() {
         #expect(CommandWaitCLI.validationError(wait: false, timeout: 5, command: "ls") == "--timeout requires --wait")
     }
@@ -54,7 +63,6 @@ struct CommandWaitCLITests {
 
     @Test nonisolated func multiLineCommandIsRejectedWithWait() {
         #expect(CommandWaitCLI.validationError(wait: true, timeout: nil, command: "a\nb") == "--wait needs a single-line command")
-        #expect(CommandWaitCLI.validationError(wait: false, timeout: nil, command: "a\nb") == nil)
         #expect(CommandWaitCLI.validationError(wait: true, timeout: 30, command: "ls") == nil)
     }
 

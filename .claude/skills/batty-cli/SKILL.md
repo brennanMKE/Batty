@@ -67,7 +67,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 "$BATTY" pane split --horizontal --pane "$pane_id" --command "npm test -- --watch"
 ```
 
-- A `--command` Pane or Tab runs through the user's login, interactive shell (`$SHELL -l -i -c`), so it gets their profile PATH, not yours; your environment is never copied. Set the directory with `--cwd` (default: the split Pane's), not `cd … &&`. The rc files' output shows above the command's.
+- A `--command` Pane or Tab runs through the user's login, interactive shell (`$SHELL -l -i -c`), so it gets their profile PATH, not yours; your environment is never copied. Set the directory with `--cwd` (default: the split Pane's), not `cd … &&`. The rc files' output shows above the command's. `--command` takes one line, with or without `--wait`: for several commands, pass a script's path or join them with `;` or `&&`; a newline is refused (exit 1).
 - Prefer explicit ids over `BATTY_*` variables and focus; both can point somewhere else by now.
 - `--unique` makes setup re-runnable: `"$BATTY" pane split --view git-status --unique` returns the existing visible Pane of that kind. A first split may move focus; a `--unique` match never does.
 - `"$BATTY" notify --title "Tests passed" --tab <tab-id>` takes a Tab id, not a Pane id. Omit `--tab` to use your own Tab.

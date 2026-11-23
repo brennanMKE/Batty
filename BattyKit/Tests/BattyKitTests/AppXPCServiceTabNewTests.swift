@@ -1,5 +1,6 @@
 // AppXPCServiceTabNewTests.swift
 
+import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
@@ -61,6 +62,18 @@ struct AppXPCServiceTabNewTests {
 
         #expect(response.ok == false)
         #expect(response.error == "pane is not a terminal pane")
+    }
+
+    @Test func performTabNewRefusesAMultiLineCommand() async throws {
+        let store = AppStateStore()
+        let pane = store.sessions[0].focusedPaneAnyKind
+        let beforeCount = pane.tabs.count
+
+        let response = try await perform(store, TabNewRequest(paneID: pane.id, sourceTabID: nil, command: "echo one\necho two", workingDirectory: nil, background: nil))
+
+        #expect(response.ok == false)
+        #expect(response.error == LaunchCommandRule.newlineError)
+        #expect(pane.tabs.count == beforeCount)
     }
 
     @Test func performTabNewWithAMalformedPayloadFails() async throws {

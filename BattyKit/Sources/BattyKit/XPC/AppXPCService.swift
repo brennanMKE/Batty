@@ -147,6 +147,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed pane split request")))
                     return
                 }
+                if let refusal = LaunchCommandRule.refusal(request.command) {
+                    logger.error("perform paneSplit: refusing a multi-line command")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
+                    return
+                }
                 // A missing/nil paneID means "no explicit target" — same
                 // fallback tier as sessionInfo's nil sessionID, one level
                 // down (the target session's focused pane rather than the
@@ -316,6 +321,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 else {
                     logger.error("perform tabNew: malformed or missing request payload")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed tab new request")))
+                    return
+                }
+                if let refusal = LaunchCommandRule.refusal(request.command) {
+                    logger.error("perform tabNew: refusing a multi-line command")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
                     return
                 }
                 guard let targetPaneID = request.paneID ?? store.focusedPaneIDFallback() else {

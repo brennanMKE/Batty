@@ -14,6 +14,9 @@ nonisolated enum CommandWaitCLI {
             guard wait else { return "--timeout requires --wait" }
             if let error = WaitTimeout.validationError(timeout) { return "--timeout \(error)" }
         }
+        if !wait, let command, LaunchCommandRule.containsLineBreak(command) {
+            return LaunchCommandRule.newlineError
+        }
         guard wait else { return nil }
         guard let command else { return "--wait requires -c/--command" }
         if command.contains("\n") || command.contains("\r") {
