@@ -62,6 +62,8 @@ final class TerminalDelegateProxy: NSObject,
     /// re-renders (#0561, #0563).
     var onTitleChange: ((String) -> Void)?
     var onCommandFinished: ((_ exitCode: Int?, _ durationNanos: UInt64) -> Void)?
+    /// The surface attached: the PTY and a `-c` Tab's command have spawned.
+    var onSurfaceAttached: (() -> Void)?
 
     /// Fires when a terminal program in this tab's Session needs the user's
     /// permission for a clipboard operation (unsafe paste, or a protected
@@ -174,6 +176,7 @@ final class TerminalDelegateProxy: NSObject,
         if pendingStartupCommand != nil, readinessDeadlineTask == nil, startupWaiting == nil {
             startReadinessDeadline()
         }
+        onSurfaceAttached?()
     }
 
     /// Types the waiting command through the same delivery, so it still

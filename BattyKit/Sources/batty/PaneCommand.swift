@@ -7,12 +7,12 @@ import Foundation
 
 /// `batty pane` — the noun #0257's eventual grammar (`pane zoom`) will grow
 /// siblings under. `split` (#0282), `close` (#0283), `focus` (#0381), and
-/// `hide`/`show` (#0382) exist today.
+/// `hide`/`show` (#0382) and `wait`/`state` (#0710) exist today.
 struct PaneNounCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "pane",
         abstract: "Split, close, or otherwise control a Batty pane.",
-        subcommands: [PaneSplitCommand.self, PaneCloseCommand.self, PaneFocusCommand.self, PaneHideCommand.self, PaneShowCommand.self]
+        subcommands: [PaneSplitCommand.self, PaneCloseCommand.self, PaneFocusCommand.self, PaneHideCommand.self, PaneShowCommand.self, PaneWaitCommand.self, PaneStateCommand.self]
     )
 }
 

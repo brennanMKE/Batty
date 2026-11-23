@@ -21,7 +21,7 @@ struct CapabilitiesCommandTests {
     static let roster: Set<String> = [
         "new", "ping", "status", "list",
         "session info", "session focus", "session close", "session remind", "session rename", "session set", "session mute", "session unmute",
-        "pane split", "pane close", "pane focus", "pane hide", "pane show",
+        "pane split", "pane close", "pane focus", "pane hide", "pane show", "pane wait", "pane state",
         "tab focus",
         "tab new", "tab rename", "tab close",
         "project list", "project open", "project create", "project edit", "background list", "background apply",

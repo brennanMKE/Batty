@@ -13,11 +13,11 @@ nonisolated struct CommandPaneLaunchExitReportProcessTests {
         let status: Int32
     }
 
-    private func run(_ command: String, shell: String = "/opt/none/nu", token: UUID) async throws -> Run {
+    private func run(_ command: String, shell: String = "/opt/none/nu", token: UUID, printsExitLine: Bool = true) async throws -> Run {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("exit-report-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let line = CommandPaneLaunch.commandLine(for: command, shell: shell, exitReport: .init(token: token, label: CommandExitNotice.label(for: command)))
+        let line = CommandPaneLaunch.commandLine(for: command, shell: shell, exitReport: .init(token: token, label: CommandExitNotice.label(for: command), printsExitLine: printsExitLine))
         let fixture = ChildProcessFixture()
         defer { fixture.killAndReapAll() }
         let process = Process()
@@ -44,6 +44,15 @@ nonisolated struct CommandPaneLaunchExitReportProcessTests {
         let result = try await run("/bin/sh -c 'exit 3'", token: token)
         #expect(result.output.contains("sh exited 3"))
         #expect(result.output.contains(osc(token, 3)))
+        #expect(result.status == 3)
+    }
+
+    /// #0710: a `-c` Tab without `--notify` still reports, with no visible line.
+    @Test func reportsTheStatusWithoutAVisibleLine() async throws {
+        let token = UUID()
+        let result = try await run("/bin/sh -c 'exit 3'", token: token, printsExitLine: false)
+        #expect(result.output.contains(osc(token, 3)))
+        #expect(!result.output.contains("exited 3"))
         #expect(result.status == 3)
     }
 

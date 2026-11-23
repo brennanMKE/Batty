@@ -126,7 +126,7 @@ struct SplitTreeTargetedSplitTests {
 
         let newPane = tree.splitPane(id: target.id, direction: .horizontal, command: "htop", isSessionSelected: true)!
 
-        #expect(newPane.tabs[0].terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "htop", shell: SettingsPreference.resolvedShell()))"))
+        #expect(newPane.tabs[0].terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "htop", shell: SettingsPreference.resolvedShell(), exitReport: newPane.tabs[0].commandExitReport))"))
         #expect(!newPane.tabs[0].terminal.renderedConfig.contains("command = htop"))
     }
 

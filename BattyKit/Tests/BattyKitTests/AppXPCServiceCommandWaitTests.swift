@@ -251,7 +251,7 @@ struct AppXPCServiceCommandWaitTests {
         let response = await task.value
         #expect(response.ok == false)
         #expect(response.error == "wait cancelled: client disconnected")
-        #expect(fake.finishedObserverCount == 0)
+        #expect(fake.runObserverCount == 0)
         #expect(fake.closedObserverCount == 0)
         #expect(fake.armCount == 1)
     }

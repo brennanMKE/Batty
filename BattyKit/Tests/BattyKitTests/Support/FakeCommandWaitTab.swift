@@ -3,16 +3,22 @@
 import Foundation
 @testable import BattyKit
 
+/// A ``CommandWaitTab`` around a real ``CommandRunTracker``: the test drives
+/// the tracker's transitions instead of a live shell.
 @MainActor
 final class FakeCommandWaitTab: CommandWaitTab {
+    let run: CommandRunTracker
     private(set) var armed: String?
     private(set) var armCount = 0
-    private var events: ((StartupCommandDeliveryEvent) -> Void)?
-    private var finishedObservers: [UUID: (Int?, UInt64) -> Void] = [:]
     private var closedObservers: [UUID: () -> Void] = [:]
     private var armedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var observedWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
-    var finishedObserverCount: Int { finishedObservers.count }
+    init(clock: any SchedulingClock = TestClock()) {
+        self.run = CommandRunTracker(clock: clock)
+    }
+
+    var runObserverCount: Int { run.observerCount }
     var closedObserverCount: Int { closedObservers.count }
 
     /// Every call, in order, so a test can tell what was armed first.
@@ -26,7 +32,7 @@ final class FakeCommandWaitTab: CommandWaitTab {
         calls.append("command:\(line)")
         armed = line
         armCount += 1
-        self.events = events
+        run.beginTyped(command: line)
         let waiters = armedWaiters
         armedWaiters = []
         for waiter in waiters { waiter.resume() }
@@ -38,14 +44,24 @@ final class FakeCommandWaitTab: CommandWaitTab {
         await withCheckedContinuation { armedWaiters.append($0) }
     }
 
-    func addCommandFinishedEventObserver(_ observer: @escaping (Int?, UInt64) -> Void) -> UUID {
-        let id = UUID()
-        finishedObservers[id] = observer
+    /// Returns once `count` run observers are installed.
+    func waitUntilObserved(_ count: Int = 1) async {
+        if run.observerCount >= count { return }
+        await withCheckedContinuation { observedWaiters.append((count, $0)) }
+    }
+
+    var commandRunPhase: CommandRunPhase { run.phase }
+
+    func addCommandRunObserver(_ observer: @escaping (CommandRunPhase) -> Void) -> UUID {
+        let id = run.addObserver(observer)
+        let ready = observedWaiters.filter { run.observerCount >= $0.count }
+        observedWaiters.removeAll { run.observerCount >= $0.count }
+        for waiter in ready { waiter.continuation.resume() }
         return id
     }
 
-    func removeCommandFinishedObserver(_ id: UUID) {
-        finishedObservers.removeValue(forKey: id)
+    func removeCommandRunObserver(_ id: UUID) {
+        run.removeObserver(id)
     }
 
     func addClosedObserver(_ handler: @escaping () -> Void) -> UUID {
@@ -58,12 +74,12 @@ final class FakeCommandWaitTab: CommandWaitTab {
         closedObservers.removeValue(forKey: id)
     }
 
-    func fireWillType() { events?(.willType) }
-    func fireRefused() { events?(.refused) }
-    func fireAbandoned() { events?(.abandoned) }
+    func fireWillType() { run.willType() }
+    func fireRefused() { run.deliveryFailed() }
+    func fireAbandoned() { run.deliveryFailed() }
 
     func fireFinished(_ exitCode: Int?, _ durationNanos: UInt64) {
-        for observer in Array(finishedObservers.values) { observer(exitCode, durationNanos) }
+        run.commandFinished(exitCode: exitCode, durationNanos: durationNanos)
     }
 
     func fireClosed() {

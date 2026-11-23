@@ -509,6 +509,94 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         BattyScreen.expectMatches(threeTabs, in: app)
     }
 
+    // MARK: - pane wait / pane state (#0710)
+
+    /// The value of `"key" : "value"` in pretty-printed `--json` output.
+    private func jsonString(_ key: String, in output: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "\"\(key)\" : \"([^\"]+)\"") else { return nil }
+        let range = NSRange(output.startIndex..., in: output)
+        guard let match = regex.firstMatch(in: output, range: range), let value = Range(match.range(at: 1), in: output) else { return nil }
+        return String(output[value])
+    }
+
+    /// A script that waits on a gate file, then exits 3.
+    private func gatedExit3(_ name: String) throws -> (script: String, gate: String) {
+        let gate = BattyUITestHarness.sentinelPath(named: "\(name)-gate")
+        let script = try BattyCLI.makeScript(in: scratch, named: "\(name).sh", body: "while [ ! -e \(BattyCLI.shellQuoted(gate)) ]; do sleep 0.1; done; exit 3")
+        return (script, gate)
+    }
+
+    /// #0710 AC 1: a `--wait` that timed out can be resumed with `pane wait`,
+    /// which returns the command's real exit status.
+    @MainActor
+    func testPaneWaitAfterATimedOutWaitReturnsTheExitStatus() throws {
+        let (app, _, initial) = try launch(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/zsh"])
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let (script, gate) = try gatedExit3("resume-wait")
+
+        let first = BattyCLI.run(["pane", "split", "--pane", session.focusedPaneID.uuidString, "-c", script, "--wait", "--timeout", "1", "--json"])
+        XCTAssertEqual(first.status, 4, first.summary)
+        XCTAssertTrue(first.output.contains(#""waitResult" : "timedOut""#), first.summary)
+        let paneID = try XCTUnwrap(jsonString("paneID", in: first.output), first.summary)
+
+        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
+        let resumed = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20", "--json"])
+        XCTAssertEqual(resumed.status, 4, resumed.summary)
+        XCTAssertTrue(resumed.output.contains(#""exitCode" : 3"#), resumed.summary)
+        XCTAssertTrue(resumed.output.contains(#""waitResult" : "exited""#), resumed.summary)
+        XCTAssertTrue(resumed.output.contains("command exited 3"), resumed.summary)
+
+        let again = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "5", "--json"])
+        XCTAssertTrue(again.output.contains(#""exitCode" : 3"#), "an exited command should answer again at once: \(again.summary)")
+    }
+
+    /// The always-on wrapper report (#0710 D1) on a plain `-c` Pane, through
+    /// libghostty and the pty.
+    @MainActor
+    func testPaneWaitOnAPlainCommandPaneReturnsItsExitStatus() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let (script, gate) = try gatedExit3("plain-wait")
+        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["--command", script])
+
+        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
+        let result = BattyCLI.run(["pane", "wait", "--pane", paneID.uuidString, "--timeout", "20", "--json"])
+        XCTAssertEqual(result.status, 4, result.summary)
+        XCTAssertTrue(result.output.contains(#""exitCode" : 3"#), result.summary)
+        XCTAssertTrue(result.output.contains(#""waitResult" : "exited""#), result.summary)
+
+        let shell = BattyCLI.run(["pane", "wait", "--pane", session.focusedPaneID.uuidString])
+        XCTAssertEqual(shell.status, 4, shell.summary)
+        XCTAssertTrue(shell.output.contains("has no command tab"), shell.summary)
+        let unknown = BattyCLI.run(["pane", "wait", "--pane", UUID().uuidString])
+        XCTAssertEqual(unknown.status, 4, unknown.summary)
+    }
+
+    @MainActor
+    func testPaneStateReportsRunningThenExited() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let (script, gate) = try gatedExit3("state")
+        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["--command", script]).uuidString
+
+        XCTAssertTrue(BattyUITestHarness.waitFor({
+            BattyCLI.run(["pane", "state", "--pane", paneID]).output.hasPrefix("running since ")
+        }, timeout: 10, description: "pane state reports running"))
+
+        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
+        _ = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20"])
+        let state = BattyCLI.run(["pane", "state", "--pane", paneID])
+        XCTAssertEqual(state.status, 0, state.summary)
+        XCTAssertTrue(state.output.hasPrefix("exited 3 after "), state.summary)
+        let json = BattyCLI.run(["pane", "state", "--pane", paneID, "--json"])
+        for key in [#""state" : "exited""#, #""exitCode" : 3"#, #""durationMs""#, #""startedAt""#, #""endedAt""#] {
+            XCTAssertTrue(json.output.contains(key), "\(key): \(json.summary)")
+        }
+    }
+
     // MARK: - session close
 
     @MainActor

@@ -101,9 +101,14 @@ own child is `/usr/bin/login`, which exits 0 whatever the command did, so
 the status is reported in-band: `TabRuntime` renders the command under a
 `/bin/sh` parent (`CommandPaneLaunch.commandLine(for:shell:exitReport:)`)
 that prints `<label> exited N` on the held screen and then emits an OSC 777
-whose title is `batty-exit-<token>`, a UUID the Tab made. `TabRuntime.receiveDesktopNotification`
-turns only that title into the exit message (`CommandExitNotice`), once;
-any other OSC 777, including a second report, is an ordinary notification.
+whose title is `batty-exit-<token>`, a UUID the Tab made. Every `-c` Tab
+runs under that parent and sends the report (#0710), so `pane wait` and
+`pane state` can read the exit from `TabRuntime.commandRun`; only
+`--notify` adds the visible line and turns the report into a Feed entry.
+`TabRuntime.receiveDesktopNotification` consumes only the Tab's own first
+report (a `--notify` Tab's becomes the exit message, `CommandExitNotice`;
+any other Tab's is dropped silently); any other OSC 777, including a
+second report, is an ordinary notification.
 With `--wait`, the command is typed into a shell instead, and the first
 OSC 133 D after typing gives the status. The notice lives on the Tab, so it
 still rings after a `--wait` timeout or a CLI disconnect. It is an ordinary

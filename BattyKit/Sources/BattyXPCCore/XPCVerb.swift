@@ -272,4 +272,14 @@ public nonisolated enum XPCVerb {
     /// #0704: mutes or unmutes a Session's notifications. Request
     /// `SessionMuteRequest`, reply `SessionMuteReply`.
     public static let sessionMute = "sessionMute"
+
+    /// #0710: waits for the command a Tab was started with (`-c` or
+    /// `--wait`) to exit. Only observes: never types into or signals the
+    /// command. Request `PaneWaitRequest`, reply `PaneWaitReply`.
+    public static let paneWait = "paneWait"
+
+    /// #0710: reports whether a Tab's command is pending, running or
+    /// exited. Only observes. Request `PaneStateRequest`, reply
+    /// `PaneStateReply`.
+    public static let paneState = "paneState"
 }

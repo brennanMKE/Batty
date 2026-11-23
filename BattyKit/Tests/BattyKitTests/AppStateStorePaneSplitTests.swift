@@ -44,7 +44,7 @@ struct AppStateStorePaneSplitTests {
         let newPaneID = store.splitPane(id: target.id, direction: .horizontal, command: "top")
 
         let newPane = store.sessions[0].tree.allPanes.first { $0.id == newPaneID }
-        #expect(newPane?.tabs[0].terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell()))") == true)
+        #expect(newPane?.tabs[0].terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell(), exitReport: newPane?.tabs[0].commandExitReport))") == true)
     }
 
     @Test func splitPaneThreadsTheWorkingDirectoryIntoTheNewPane() {
@@ -55,7 +55,7 @@ struct AppStateStorePaneSplitTests {
 
         let newTab = store.sessions[0].tree.allPanes.first { $0.id == newPaneID }?.tabs[0]
         #expect(newTab?.terminal.configuration.workingDirectory == "/tmp/project")
-        #expect(newTab?.terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell()))") == true)
+        #expect(newTab?.terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell(), exitReport: newTab?.commandExitReport))") == true)
     }
 
     // MARK: - Pane kind (#0315)
@@ -393,13 +393,16 @@ struct AppStateStorePaneSplitTests {
         #expect(newTab?.terminal.renderedConfig.contains("batty-exit-") == true)
     }
 
-    @Test func splitPaneWithoutNotifyRendersNoExitReport() {
+    /// #0710: the token report is on every `-c` Pane; the visible line
+    /// stays `--notify`-only.
+    @Test func splitPaneWithoutNotifyRendersNoVisibleExitLine() {
         let store = AppStateStore()
         let target = store.sessions[0].focusedPaneAnyKind
 
         let newPaneID = store.splitPane(id: target.id, direction: .horizontal, command: "deploy.sh")
 
         let newTab = store.sessions[0].tree.allPanes.first { $0.id == newPaneID }?.tabs[0]
-        #expect(newTab?.terminal.renderedConfig.contains("batty-exit-") == false)
+        #expect(newTab?.terminal.renderedConfig.contains("batty-exit-") == true)
+        #expect(newTab?.terminal.renderedConfig.contains("exited %d") == false)
     }
 }

@@ -37,9 +37,17 @@ public final class TabRuntime: Identifiable {
     /// ``attachContext(paneID:sessionID:)``'s config re-apply.
     private let commandOverride: String?
 
-    /// `--notify` (#0709): the wrapper that reports the command's exit status
-    /// in-band. A `let`, so every config re-apply renders the same token.
-    private let commandExitReport: CommandPaneLaunch.ExitReport?
+    /// The wrapper that reports a `-c` command's exit status in-band, on
+    /// every Tab with a command (#0710); its visible exit line only with
+    /// `--notify` (#0709). A `let`, so every config re-apply renders the
+    /// same token.
+    let commandExitReport: CommandPaneLaunch.ExitReport?
+
+    /// How this Tab's command ran, for `pane wait` and `pane state`. Lives as
+    /// long as the Tab. After `init` it changes only on libghostty callbacks
+    /// and startup-command delivery events (event origin).
+    @ObservationIgnored
+    public let commandRun: CommandRunTracker
 
     enum PendingExitNotice: Equatable {
         /// The wrapper's OSC 777 carries the status.
@@ -205,9 +213,12 @@ public final class TabRuntime: Identifiable {
         paneBackgroundOverride: TerminalBackgroundSettings? = nil,
         sessionBackgroundOverride: TerminalBackgroundSettings? = nil,
         backgroundOverride: TerminalBackgroundSettings? = nil,
-        sessionThemeOverride: ThemePair? = nil
+        sessionThemeOverride: ThemePair? = nil,
+        commandRunClock: any SchedulingClock = SystemClock()
     ) {
         self.id = id
+        let commandRun = CommandRunTracker(clock: commandRunClock)
+        self.commandRun = commandRun
         self.backgroundGate = backgroundGate
         self.backgroundOverride = backgroundOverride
         self.paneBackgroundOverride = paneBackgroundOverride
@@ -215,10 +226,13 @@ public final class TabRuntime: Identifiable {
         self.titleOverride = titleOverride
         self.workingDirectory = workingDirectory
         self.commandOverride = command
-        if notifyOnExit, let command, !command.isEmpty {
-            let report = CommandPaneLaunch.ExitReport(token: UUID(), label: CommandExitNotice.label(for: command))
+        if let command, !command.isEmpty {
+            let report = CommandPaneLaunch.ExitReport(token: UUID(), label: CommandExitNotice.label(for: command), printsExitLine: notifyOnExit)
             self.commandExitReport = report
-            self.pendingExitNotice = .wrapper(token: report.token, label: report.label)
+            if notifyOnExit {
+                self.pendingExitNotice = .wrapper(token: report.token, label: report.label)
+            }
+            commandRun.beginWrapped(command: command, token: report.token)
         } else {
             self.commandExitReport = nil
         }
@@ -246,8 +260,12 @@ public final class TabRuntime: Identifiable {
         terminalDelegate.onTitleChange = { [weak self] title in
             self?.receiveTitleChange(title)
         }
+        terminalDelegate.onSurfaceAttached = { [weak self] in
+            self?.commandRun.surfaceAttached()
+        }
         terminalDelegate.onCommandFinished = { [weak self] exitCode, durationNanos in
             self?.receiveCommandFinished()
+            self?.commandRun.commandFinished(exitCode: exitCode, durationNanos: durationNanos)
             self?.deliverTypedExitNotice(exitCode: exitCode)
             self?.notifyCommandFinishedObservers(exitCode: exitCode, durationNanos: durationNanos)
         }
@@ -324,6 +342,30 @@ public final class TabRuntime: Identifiable {
         let delivery = StartupCommandDelivery(command: command, sink: sink, events: events)
         terminalDelegate.armStartupCommand(delivery, clock: clock)
         return delivery
+    }
+
+    /// ``armStartupCommand(_:events:)`` for a `--wait` command, recorded in
+    /// ``commandRun``: typing starts it and the first OSC 133 D after typing
+    /// ends it.
+    public func armTrackedCommand(_ line: String, events: @escaping (StartupCommandDeliveryEvent) -> Void) {
+        armTrackedCommand(line, sink: TerminalViewStateInputSink(tab: self), events: events)
+    }
+
+    @discardableResult
+    func armTrackedCommand(
+        _ line: String,
+        sink: any TerminalInputSink,
+        clock: any SchedulingClock = SystemClock(),
+        events: ((StartupCommandDeliveryEvent) -> Void)? = nil
+    ) -> StartupCommandDelivery {
+        commandRun.beginTyped(command: line)
+        return armStartupCommand(line, sink: sink, clock: clock) { [weak self] event in
+            switch event {
+            case .willType: self?.commandRun.willType()
+            case .refused, .abandoned: self?.commandRun.deliveryFailed()
+            }
+            events?(event)
+        }
     }
 
     /// Run Now on the waiting indicator. Event-origin only (a button).
@@ -621,10 +663,12 @@ public final class TabRuntime: Identifiable {
     }
 
     func receiveDesktopNotification(title: String, body: String, at: Date) {
-        if case let .wrapper(token, label) = pendingExitNotice, title == CommandExitNotice.reportTitle(token: token) {
-            pendingExitNotice = nil
-            let exitCode = Int(body.trimmingCharacters(in: .whitespacesAndNewlines))
-            deliverNotification(message: CommandExitNotice.message(label: label, exitCode: exitCode), at: at)
+        if commandRun.exitReported(title: title, body: body) {
+            if case let .wrapper(_, label) = pendingExitNotice {
+                pendingExitNotice = nil
+                let exitCode = Int(body.trimmingCharacters(in: .whitespacesAndNewlines))
+                deliverNotification(message: CommandExitNotice.message(label: label, exitCode: exitCode), at: at)
+            }
             return
         }
         deliverNotification(message: Self.formatNotification(title: title, body: body), at: at)

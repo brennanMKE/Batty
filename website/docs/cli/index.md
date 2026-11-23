@@ -290,6 +290,31 @@ Hints: idempotent
 |---|---|---|---|---|---|---|---|
 | `<id>` | positional | string | yes |  |  |  | Pane id to show. Required — no BATTY_PANE_ID/focused-pane fallback (a hidden pane has no shell to run batty from). |
 
+### `batty pane wait`
+
+Wait for the command a Pane's Tab was started with (-c or --wait) to exit, and report its exit status. Only observes: never types into or signals the command. Returns at once if it already exited; after a timeout the command keeps running and pane wait can be called again.
+
+Hints: read-only, idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (sessionID, paneID, tabID, exitCode, durationMs, waitResult). |
+| `--pane` | option | string | no |  |  |  | Pane id whose command tab to read (from pane split). Pass --pane, --tab or both. |
+| `--tab` | option | string | no |  |  |  | Tab id whose command to read (tabID from --json). Pass --pane, --tab or both. |
+| `--timeout` | option | number | no | 600 |  | –86400 | Seconds to wait for the command to exit, counted from this call (or from when it starts, if it hasn't yet), at most 86400. Defaults to 600. A command that hasn't started gets up to 30 seconds more to start. The command keeps running after a timeout. |
+
+### `batty pane state`
+
+Report whether the command a Pane's Tab was started with is pending, running or exited, with its exit status and duration. Only observes; never sends input.
+
+Hints: read-only, idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
+| `--pane` | option | string | no |  |  |  | Pane id whose command tab to read (from pane split). Pass --pane, --tab or both. |
+| `--tab` | option | string | no |  |  |  | Tab id whose command to read (tabID from --json). Pass --pane, --tab or both. |
+
 ## `tab`
 
 ### `batty tab focus`

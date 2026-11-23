@@ -721,6 +721,27 @@ extension CapabilitiesInputSchemaTests {
 
     // MARK: - Bell and mute (#0704)
 
+    @Test func paneWaitCommandSchemaMatchesStoredProperties() throws {
+        let instance = try PaneWaitCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: PaneWaitCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(PaneWaitCommand.capabilitiesInputSchema, helpMessage: PaneWaitCommand.helpMessage())
+    }
+
+    @Test func paneStateCommandSchemaMatchesStoredProperties() throws {
+        let instance = try PaneStateCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: PaneStateCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(PaneStateCommand.capabilitiesInputSchema, helpMessage: PaneStateCommand.helpMessage())
+    }
+
+    @Test func paneWaitAndPaneStateAreReadOnly() {
+        for path in ["pane wait", "pane state"] {
+            let annotations = CapabilitiesCommand.annotations(forVerbPath: path)
+            #expect(annotations.readOnlyHint == true, "\(path)")
+            #expect(annotations.destructiveHint == false, "\(path)")
+            #expect(annotations.openWorldHint == false, "\(path)")
+        }
+    }
+
     @Test func bellListCommandSchemaMatchesStoredProperties() throws {
         let instance = try BellListCommand.parse([])
         assertSchemaMatchesStoredProperties(instance, schema: BellListCommand.capabilitiesInputSchema)

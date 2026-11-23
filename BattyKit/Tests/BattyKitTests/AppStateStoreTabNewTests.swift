@@ -52,8 +52,9 @@ struct AppStateStoreTabNewTests {
 
         let tabID = try #require(createdTabID(store.newTabForXPC(paneID: pane.id, sourceTabID: nil, command: "top", workingDirectory: nil, background: false)))
 
-        let config = try #require(pane.tabs.first { $0.id == tabID }).terminal.renderedConfig
-        #expect(config.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell()))"))
+        let tab = try #require(pane.tabs.first { $0.id == tabID })
+        let config = tab.terminal.renderedConfig
+        #expect(config.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell(), exitReport: tab.commandExitReport))"))
         #expect(config.contains("wait-after-command = true"))
     }
 

@@ -228,6 +228,38 @@ struct MCPToolCatalogTests {
         }
     }
 
+    @Test func paneWaitAndPaneStateAreReadOnlyTools() throws {
+        for name in ["pane_wait", "pane_state"] {
+            let tool = try #require(catalog().tools.first { $0.name == name })
+            #expect(tool.annotations.readOnlyHint == true, "\(name)")
+            #expect(tool.annotations.destructiveHint == false, "\(name)")
+        }
+    }
+
+    @Test func paneWaitDescriptionSaysItOnlyObservesAndNeverSendsInput() throws {
+        let tool = try #require(catalog().tools.first { $0.name == "pane_wait" })
+        #expect(tool.description.contains("Only observes"))
+        #expect(tool.description.contains("never types into or signals"))
+        #expect(tool.description.contains("can be called again"))
+    }
+
+    @Test func paneStateDescriptionSaysItOnlyObserves() throws {
+        let tool = try #require(catalog().tools.first { $0.name == "pane_state" })
+        #expect(tool.description.contains("Only observes"))
+        #expect(tool.description.contains("never sends input"))
+    }
+
+    @Test func paneWaitArgumentsUseLongOptions() throws {
+        let id = UUID().uuidString
+        let argv = try catalog().arguments(forToolName: "pane_wait", callArguments: [
+            "pane": .string(id),
+            "timeout": .int(30),
+        ])
+        #expect(argv.contains("--pane=\(id)") || argv.contains("--pane"))
+        #expect(argv.contains("--timeout=30"))
+        #expect(argv.contains("--json"))
+    }
+
     @Test func catalogIncludesTabNew() {
         #expect(catalog().tools.contains { $0.name == "tab_new" })
     }

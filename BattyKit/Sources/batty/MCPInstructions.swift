@@ -21,6 +21,8 @@ nonisolated enum MCPInstructions {
              line: "Status (git, processes, system metrics, LM Studio): `pane_split` with `view` (`git-status`, `process-status`, `system-metrics`, `lm-studio-dashboard`) and `unique: true`, not printed output."),
         Hint(tools: ["pane_split"], arguments: ["command", "wait"], value: nil,
              line: "A command in a new Pane: `pane_split` with `command` (`wait: true` returns its exit status). If it needs the user's input (y/N, sudo, a password, a login), run it this way and tell the user what to answer; never pipe or type an answer for them."),
+        Hint(tools: ["pane_wait"], arguments: [], value: nil,
+             line: "After a `wait` times out the command keeps running: `pane_wait` with `pane` resumes, `pane_state` checks without blocking; neither sends input."),
         Hint(tools: ["server_start", "server_share"], arguments: [], value: nil,
              line: "Dev servers: `server_start` (or `server_share` if one already runs); don't open a browser yourself."),
         Hint(tools: ["server_serve"], arguments: ["open"], value: nil,

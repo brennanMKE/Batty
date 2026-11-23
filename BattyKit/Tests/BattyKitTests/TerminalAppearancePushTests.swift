@@ -118,7 +118,7 @@ final class TerminalAppearancePushTests {
         let pane = commandPane(gate: gate)
         store([SessionRuntime(tree: SplitTree(root: .leaf(pane)))]).applyAppearanceToAllSurfaces()
         let lines = lines(pane.tabs[0])
-        #expect(lines.contains("command = \(CommandPaneLaunch.commandLine(for: Self.command, shell: SettingsPreference.resolvedShell()))"))
+        #expect(lines.contains("command = \(CommandPaneLaunch.commandLine(for: Self.command, shell: SettingsPreference.resolvedShell(), exitReport: pane.tabs[0].commandExitReport))"))
         #expect(lines.contains("wait-after-command = true"))
         #expect(lines.contains("abnormal-command-exit-runtime = 0"))
     }

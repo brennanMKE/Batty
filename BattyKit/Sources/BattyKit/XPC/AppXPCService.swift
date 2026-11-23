@@ -638,6 +638,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 pendingRequests.resolve(requestID, with: Self.encode(response))
             }
 
+        case XPCVerb.paneState:
+            Task { @MainActor [pendingRequests, storeProvider] in
+                pendingRequests.resolve(requestID, with: Self.encode(Self.paneStateResponse(payload: decoded.payload, store: storeProvider())))
+            }
+
         case XPCVerb.bellList, XPCVerb.bellClear, XPCVerb.bellJump, XPCVerb.sessionMute:
             Task { @MainActor [pendingRequests, storeProvider] in
                 pendingRequests.resolve(requestID, with: Self.encode(Self.bellResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
@@ -654,6 +659,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     private struct WaitProbe: Decodable { let wait: Bool? }
 
     static func isCommandWait(_ request: XPCRequest) -> Bool {
+        if request.verb == XPCVerb.paneWait { return true }
         guard request.verb == XPCVerb.paneSplit || request.verb == XPCVerb.tabNew,
               let payload = request.payload,
               let probe = try? JSONDecoder().decode(WaitProbe.self, from: payload)
@@ -780,8 +786,60 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 logger.info("perform tabNew --wait -> tab=\(tabID, privacy: .public) result=\(outcome.result.rawValue, privacy: .public)")
                 return encodeReply(TabNewReply(sessionID: sessionID, paneID: paneID, tabID: tabID, exitCode: outcome.exitCode, durationMs: outcome.durationMs, waitResult: outcome.result))
             }
+        case XPCVerb.paneWait:
+            guard let payload, let request = try? decoder.decode(PaneWaitRequest.self, from: payload) else {
+                return XPCResponse(ok: false, error: "malformed pane wait request")
+            }
+            guard let timeout = commandWaitTimeout(request.waitTimeoutSeconds) else {
+                return XPCResponse(ok: false, error: invalidWaitTimeoutError(request.waitTimeoutSeconds))
+            }
+            let found: (sessionID: UUID, paneID: UUID, tab: TabRuntime)
+            switch store.commandTab(paneID: request.paneID, tabID: request.tabID) {
+            case let .success(value): found = value
+            case let .failure(error): return XPCResponse(ok: false, error: error.message)
+            }
+            guard found.tab.commandRun.phase != .none else {
+                return XPCResponse(ok: false, error: "tab \(found.tab.id.uuidString) has no command to wait on")
+            }
+            let outcome = await CommandWaiter.wait(on: makeTab(found.tab), timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
+            guard let fields = waitFields(outcome) else { return XPCResponse(ok: false, error: "wait cancelled: client disconnected") }
+            logger.info("perform paneWait -> tab=\(found.tab.id, privacy: .public) result=\(fields.result.rawValue, privacy: .public)")
+            return encodeReply(PaneWaitReply(sessionID: found.sessionID, paneID: found.paneID, tabID: found.tab.id, exitCode: fields.exitCode, durationMs: fields.durationMs, waitResult: fields.result))
         default:
             return XPCResponse(ok: false, error: "unknown verb: \(verb)")
+        }
+    }
+
+    /// `pane state` (#0710): what `tab.commandRun` holds. Only reads.
+    @MainActor
+    static func paneStateResponse(payload: Data?, store: AppStateStore) -> XPCResponse {
+        guard let payload, let request = try? JSONDecoder().decode(PaneStateRequest.self, from: payload) else {
+            return XPCResponse(ok: false, error: "malformed pane state request")
+        }
+        switch store.commandTab(paneID: request.paneID, tabID: request.tabID, forState: true) {
+        case let .failure(error):
+            return XPCResponse(ok: false, error: error.message)
+        case let .success(found):
+            return encodeReply(paneStateReply(sessionID: found.sessionID, paneID: found.paneID, tab: found.tab))
+        }
+    }
+
+    @MainActor
+    static func paneStateReply(sessionID: UUID, paneID: UUID, tab: TabRuntime) -> PaneStateReply {
+        let format = Date.ISO8601FormatStyle()
+        let command = tab.commandRun.command
+        switch tab.commandRun.phase {
+        case .none:
+            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .none)
+        case .pending:
+            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .pending, command: command)
+        case let .running(startedAt):
+            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .running, command: command, startedAt: startedAt.formatted(format))
+        case let .exited(exitCode, durationNanos, endedAt):
+            let startedAt = durationNanos.map { endedAt.addingTimeInterval(-Double($0) / 1_000_000_000).formatted(format) }
+            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .exited, command: command, exitCode: exitCode, durationMs: durationNanos.map { Int($0 / 1_000_000) }, startedAt: startedAt, endedAt: endedAt.formatted(format))
+        case .notRun:
+            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .notRun, command: command)
         }
     }
 
@@ -805,9 +863,14 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     ) async -> (result: CommandWaitResult, exitCode: Int?, durationMs: Int?)? {
         let line = CommandWaitShell.singleLine(command) ?? command
         let outcome = await CommandWaiter.run(line, on: waitTab, timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
+        return waitFields(outcome)
+    }
+
+    /// The reply fields for a wait outcome; nil when the wait was cancelled.
+    static func waitFields(_ outcome: CommandWaitOutcome) -> (result: CommandWaitResult, exitCode: Int?, durationMs: Int?)? {
         switch outcome {
         case let .exited(exitCode, durationNanos):
-            return (.exited, exitCode, Int(durationNanos / 1_000_000))
+            return (.exited, exitCode, durationNanos.map { Int($0 / 1_000_000) })
         case .timedOut: return (.timedOut, nil, nil)
         case .shellNotReady: return (.shellNotReady, nil, nil)
         case .notStarted: return (.notStarted, nil, nil)

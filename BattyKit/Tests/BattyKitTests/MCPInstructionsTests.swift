@@ -98,6 +98,13 @@ struct MCPInstructionsTests {
         }
     }
 
+    @Test func paneWaitHintAppearsWhenTheToolIsListed() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let line = text.components(separatedBy: "\n").first { $0.contains("`pane_wait`") } ?? ""
+        #expect(line.contains("`pane_state`"))
+        #expect(line.contains("neither sends input"))
+    }
+
     @Test func closeHintNamesTheIdArguments() {
         let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
         let line = text.components(separatedBy: "\n").first { $0.contains("`pane_close`") } ?? ""

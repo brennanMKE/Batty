@@ -33,9 +33,11 @@ public nonisolated enum CommandWaitShell {
 /// The Tab a ``CommandWaiter`` types into and listens to.
 @MainActor
 public protocol CommandWaitTab: AnyObject {
+    /// Types `line` and records it as the Tab's command run.
     func armCommand(_ line: String, events: @escaping (StartupCommandDeliveryEvent) -> Void)
-    func addCommandFinishedEventObserver(_ observer: @escaping (Int?, UInt64) -> Void) -> UUID
-    func removeCommandFinishedObserver(_ id: UUID)
+    var commandRunPhase: CommandRunPhase { get }
+    func addCommandRunObserver(_ observer: @escaping (CommandRunPhase) -> Void) -> UUID
+    func removeCommandRunObserver(_ id: UUID)
     func addClosedObserver(_ handler: @escaping () -> Void) -> UUID
     func removeClosedObserver(_ id: UUID)
     /// `--wait --notify` (#0709): ring the Bell Feed when the typed command
@@ -54,19 +56,21 @@ public final class TabRuntimeCommandWaitTab: CommandWaitTab {
     }
 
     public func armCommand(_ line: String, events: @escaping (StartupCommandDeliveryEvent) -> Void) {
-        tab.armStartupCommand(line, events: events)
+        tab.armTrackedCommand(line, events: events)
     }
 
     public func armCommandExitNotice(for command: String) {
         tab.armTypedCommandExitNotice(for: command)
     }
 
-    public func addCommandFinishedEventObserver(_ observer: @escaping (Int?, UInt64) -> Void) -> UUID {
-        tab.addCommandFinishedEventObserver(observer)
+    public var commandRunPhase: CommandRunPhase { tab.commandRun.phase }
+
+    public func addCommandRunObserver(_ observer: @escaping (CommandRunPhase) -> Void) -> UUID {
+        tab.commandRun.addObserver(observer)
     }
 
-    public func removeCommandFinishedObserver(_ id: UUID) {
-        tab.removeCommandFinishedObserver(id)
+    public func removeCommandRunObserver(_ id: UUID) {
+        tab.commandRun.removeObserver(id)
     }
 
     public func addClosedObserver(_ handler: @escaping () -> Void) -> UUID {
@@ -79,7 +83,8 @@ public final class TabRuntimeCommandWaitTab: CommandWaitTab {
 }
 
 public enum CommandWaitOutcome: Equatable, Sendable {
-    case exited(exitCode: Int?, durationNanos: UInt64)
+    /// `durationNanos` is nil for a wrapped command whose start was never seen.
+    case exited(exitCode: Int?, durationNanos: UInt64?)
     case timedOut
     case shellNotReady
     case notStarted
@@ -105,7 +110,32 @@ public enum CommandWaiter {
         startTimeout: Duration,
         clock: any SchedulingClock
     ) async -> CommandWaitOutcome {
-        let state = WaitState(tab: tab)
+        await observe(tab, timeout: timeout, startTimeout: startTimeout, clock: clock) {
+            tab.armCommand(line) { _ in }
+        }
+    }
+
+    /// Waits on the command `tab` already has (`pane wait`, #0710) and
+    /// never sends it anything. Returns at once if it has exited or never
+    /// ran. A running command gets `timeout` from this call; a pending one
+    /// gets `startTimeout` from this call to start, then `timeout`.
+    public static func wait(
+        on tab: any CommandWaitTab,
+        timeout: Duration,
+        startTimeout: Duration,
+        clock: any SchedulingClock
+    ) async -> CommandWaitOutcome {
+        await observe(tab, timeout: timeout, startTimeout: startTimeout, clock: clock, arm: nil)
+    }
+
+    private static func observe(
+        _ tab: any CommandWaitTab,
+        timeout: Duration,
+        startTimeout: Duration,
+        clock: any SchedulingClock,
+        arm: (() -> Void)?
+    ) async -> CommandWaitOutcome {
+        let state = WaitState(tab: tab, timeout: timeout, startTimeout: startTimeout, clock: clock)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<CommandWaitOutcome, Never>) in
                 state.continuation = continuation
@@ -113,33 +143,14 @@ public enum CommandWaiter {
                     state.finish(.cancelled)
                     return
                 }
-                state.finishedToken = tab.addCommandFinishedEventObserver { [weak state] exitCode, duration in
-                    guard let state, state.typed else { return }
-                    state.finish(.exited(exitCode: exitCode, durationNanos: duration))
+                state.runToken = tab.addCommandRunObserver { [weak state] phase in
+                    state?.apply(phase)
                 }
                 state.closedToken = tab.addClosedObserver { [weak state] in
                     state?.finish(.tabClosed)
                 }
-                state.timer = Task { @MainActor [weak state] in
-                    await clock.sleep(for: startTimeout)
-                    guard !Task.isCancelled, let state, !state.typed else { return }
-                    state.finish(.shellNotReady)
-                }
-                tab.armCommand(line) { [weak state] event in
-                    guard let state else { return }
-                    switch event {
-                    case .willType:
-                        guard !state.typed, !state.resumed else { return }
-                        state.typed = true
-                        state.timer?.cancel()
-                        state.timer = Task { @MainActor [weak state] in
-                            await clock.sleep(for: timeout)
-                            guard !Task.isCancelled, let state else { return }
-                            state.finish(.timedOut)
-                        }
-                    case .refused, .abandoned: state.finish(.notStarted)
-                    }
-                }
+                arm?()
+                state.apply(tab.commandRunPhase)
             }
         } onCancel: {
             Task { @MainActor in state.finish(.cancelled) }
@@ -147,23 +158,62 @@ public enum CommandWaiter {
     }
 
     private final class WaitState: @unchecked Sendable {
-        var continuation: CheckedContinuation<CommandWaitOutcome, Never>?
-        var typed = false
-        var resumed = false
-        var finishedToken: UUID?
-        var closedToken: UUID?
-        var timer: Task<Void, Never>?
-        let tab: any CommandWaitTab
+        private enum Timer { case none, start, run }
 
-        init(tab: any CommandWaitTab) {
+        var continuation: CheckedContinuation<CommandWaitOutcome, Never>?
+        var resumed = false
+        var runToken: UUID?
+        var closedToken: UUID?
+        private var timer: Task<Void, Never>?
+        private var timerKind: Timer = .none
+        let tab: any CommandWaitTab
+        let timeout: Duration
+        let startTimeout: Duration
+        let clock: any SchedulingClock
+
+        init(tab: any CommandWaitTab, timeout: Duration, startTimeout: Duration, clock: any SchedulingClock) {
             self.tab = tab
+            self.timeout = timeout
+            self.startTimeout = startTimeout
+            self.clock = clock
+        }
+
+        /// Called with the phase at the start and on every transition, so
+        /// each step is idempotent.
+        @MainActor
+        func apply(_ phase: CommandRunPhase) {
+            guard !resumed else { return }
+            switch phase {
+            case let .exited(exitCode, durationNanos, _):
+                finish(.exited(exitCode: exitCode, durationNanos: durationNanos))
+            case .none, .notRun:
+                finish(.notStarted)
+            case .pending:
+                guard timerKind == .none else { return }
+                startTimer(.start, after: startTimeout, outcome: .shellNotReady)
+            case .running:
+                guard timerKind != .run else { return }
+                startTimer(.run, after: timeout, outcome: .timedOut)
+            }
+        }
+
+        @MainActor
+        private func startTimer(_ kind: Timer, after duration: Duration, outcome: CommandWaitOutcome) {
+            timer?.cancel()
+            timerKind = kind
+            let clock = clock
+            timer = Task { @MainActor [weak self] in
+                await clock.sleep(for: duration)
+                guard !Task.isCancelled, let self else { return }
+                self.finish(outcome)
+            }
         }
 
         @MainActor
         func finish(_ outcome: CommandWaitOutcome) {
             guard !resumed, let continuation else { return }
             resumed = true
-            if let finishedToken { tab.removeCommandFinishedObserver(finishedToken) }
+            if let runToken { tab.removeCommandRunObserver(runToken) }
             if let closedToken { tab.removeClosedObserver(closedToken) }
             timer?.cancel()
             timer = nil

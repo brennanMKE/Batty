@@ -282,6 +282,29 @@
                 <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>Pane id to show. Required — no BATTY_PANE_ID/focused-pane fallback (a hidden pane has no shell to run batty from).</td></tr>
             </tbody>
         </table>
+        <h3 id="verb-pane-wait"><code>batty pane wait</code></h3>
+        <p>Wait for the command a Pane&#x27;s Tab was started with (-c or --wait) to exit, and report its exit status. Only observes: never types into or signals the command. Returns at once if it already exited; after a timeout the command keeps running and pane wait can be called again.</p>
+        <p>Hints: read-only, idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (sessionID, paneID, tabID, exitCode, durationMs, waitResult).</td></tr>
+                <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id whose command tab to read (from pane split). Pass --pane, --tab or both.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id whose command to read (tabID from --json). Pass --pane, --tab or both.</td></tr>
+                <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>600</td><td></td><td>–86400</td><td>Seconds to wait for the command to exit, counted from this call (or from when it starts, if it hasn&#x27;t yet), at most 86400. Defaults to 600. A command that hasn&#x27;t started gets up to 30 seconds more to start. The command keeps running after a timeout.</td></tr>
+            </tbody>
+        </table>
+        <h3 id="verb-pane-state"><code>batty pane state</code></h3>
+        <p>Report whether the command a Pane&#x27;s Tab was started with is pending, running or exited, with its exit status and duration. Only observes; never sends input.</p>
+        <p>Hints: read-only, idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
+                <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id whose command tab to read (from pane split). Pass --pane, --tab or both.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id whose command to read (tabID from --json). Pass --pane, --tab or both.</td></tr>
+            </tbody>
+        </table>
         <h2 id="noun-tab"><code>tab</code></h2>
         <h3 id="verb-tab-focus"><code>batty tab focus</code></h3>
         <p>Focus a tab by id, selecting it, its pane, and its session, and activating its window.</p>

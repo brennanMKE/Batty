@@ -216,6 +216,8 @@ struct CapabilitiesCommand: ParsableCommand {
         // Each call visits the next unread Tab.
         "jump": .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
         "mute": .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
+        // Observes a Tab's command; sends it nothing.
+        "wait": .init(readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false),
     ]
 
     /// The explicit per-verb-path opt-in into `annotationsByArchetype` — see
@@ -237,6 +239,8 @@ struct CapabilitiesCommand: ParsableCommand {
         "pane focus": "focus",
         "pane hide": "hide",
         "pane show": "show",
+        "pane wait": "wait",
+        "pane state": "info",
         "tab focus": "focus",
         "tab new": "new",
         "tab rename": "edit",

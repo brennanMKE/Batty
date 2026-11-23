@@ -45,10 +45,13 @@ struct TabRuntimeCommandExitNoticeTests {
         #expect(config.contains("wait-after-command = true"))
     }
 
-    @Test func commandTabWithoutNotifyRendersTheUnchangedLine() {
+    /// #0710: every `-c` Tab reports its exit for `pane wait`; only
+    /// `--notify` adds the visible line and the Feed entry.
+    @Test func commandTabWithoutNotifyRendersNoVisibleExitLine() {
         let tab = TabRuntime(command: "make test")
-        #expect(commandLine(tab) == "command = \(CommandPaneLaunch.commandLine(for: "make test", shell: SettingsPreference.resolvedShell()))")
-        #expect(!tab.terminal.renderedConfig.contains("batty-exit-"))
+        let line = commandLine(tab)
+        #expect(line?.contains("batty-exit-") == true)
+        #expect(line?.contains("exited %d") == false)
         #expect(tab.pendingExitNotice == nil)
     }
 
@@ -89,8 +92,8 @@ struct TabRuntimeCommandExitNoticeTests {
         #expect(tab.pendingExitNotice != nil)
     }
 
-    @Test func exitReportOnATabWithoutNotifyIsAnOrdinaryNotification() {
-        let tab = TabRuntime(command: "make")
+    @Test func exitReportOnAShellTabIsAnOrdinaryNotification() {
+        let tab = TabRuntime()
         let events = collect(tab)
         tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: UUID()), body: "2")
         #expect(messages(events()).count == 1)
