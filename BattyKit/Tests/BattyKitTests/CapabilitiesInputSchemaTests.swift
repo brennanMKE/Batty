@@ -168,7 +168,7 @@ struct CapabilitiesInputSchemaTests {
     }
 
     @Test func sessionCloseCommandSchemaMatchesStoredProperties() throws {
-        let instance = try SessionCloseCommand.parse([])
+        let instance = try SessionCloseCommand.parse(["--self"])
         assertSchemaMatchesStoredProperties(instance, schema: SessionCloseCommand.capabilitiesInputSchema)
         assertNamesAreInvocable(SessionCloseCommand.capabilitiesInputSchema, helpMessage: SessionCloseCommand.helpMessage())
     }
@@ -192,7 +192,7 @@ struct CapabilitiesInputSchemaTests {
     }
 
     @Test func paneCloseCommandSchemaMatchesStoredProperties() throws {
-        let instance = try PaneCloseCommand.parse([])
+        let instance = try PaneCloseCommand.parse(["--self"])
         assertSchemaMatchesStoredProperties(instance, schema: PaneCloseCommand.capabilitiesInputSchema)
         assertNamesAreInvocable(PaneCloseCommand.capabilitiesInputSchema, helpMessage: PaneCloseCommand.helpMessage())
     }

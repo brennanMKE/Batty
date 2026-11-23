@@ -35,8 +35,8 @@ nonisolated enum MCPInstructions {
              line: "Something for later: `session_remind`."),
         Hint(tools: ["bell_list", "bell_jump"], arguments: [], value: nil,
              line: "What rang: `bell_list`; go there: `bell_jump`."),
-        Hint(tools: ["pane_close", "session_close"], arguments: [], value: nil,
-             line: "Close the Panes and Sessions you open when done (`pane_close`, `session_close`)."),
+        Hint(tools: ["pane_close", "session_close"], arguments: ["pane"], value: nil,
+             line: "Close the Panes and Sessions you open when done: `pane_close` with `pane`, `session_close` with `session`, the ids `pane_split` and `new` return."),
     ]
 
     static func applicableHints(catalog: MCPToolCatalog) -> [Hint] {
@@ -58,7 +58,7 @@ nonisolated enum MCPInstructions {
         switch AgentContextNote.resolve(environment: environment) {
         case let .inBatty(context):
             lines = AgentContextNote.identityLines(context: context)
-            lines.append("Tools given no Session, Tab or Pane act on this Pane.")
+            lines.append("Tools given no Session, Tab or Pane act on this Pane, except the close tools, which need an id or `self: true`.")
         case .notInBatty:
             lines = [outside]
         case let .incomplete(description):

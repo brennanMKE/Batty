@@ -183,7 +183,7 @@ If you shared it, run `batty server tailnet --port 8080 --off`, then `batty serv
 
 ## Close what you open
 
-When you are done, close the Panes and Sessions you created, and only those: `batty pane close --pane <id>` (MCP: `pane_close`) and `batty session close` (MCP: `session_close`).
+When you are done, close the Panes and Sessions you created, and only those: `batty pane close --pane <id>` (MCP: `pane_close`) and `batty session close --session <id>` (MCP: `session_close`), or `--self` for your own.
 
 ## Global instructions
 
@@ -212,7 +212,7 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
-- Close the Panes and Sessions you open when you are done with them.
+- Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
 If those variables are not set, you are not in Batty; ignore this section.
 ```

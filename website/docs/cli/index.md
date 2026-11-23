@@ -125,7 +125,10 @@ Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `--session` | option | string | no |  |  |  | Session id to close. Falls back to BATTY_SESSION_ID, then the focused session, when omitted. |
+| `--self` | flag | boolean | no | false |  |  | Close the session this command runs in (BATTY_SESSION_ID). |
+| `--session` | option | string | no |  |  |  | Session id to close (from `new` or `list --json`). Required unless --self. |
+
+- pass --session <id>, or --self to close the session this command runs in
 
 ### `batty session remind`
 
@@ -246,7 +249,10 @@ Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `--pane` | option | string | no |  |  |  | Pane id to close. Falls back to BATTY_PANE_ID, then the focused pane, when omitted. |
+| `--pane` | option | string | no |  |  |  | Pane id to close (from `pane split` or `list --json`). Required unless --self. |
+| `--self` | flag | boolean | no | false |  |  | Close the pane this command runs in (BATTY_PANE_ID). |
+
+- pass --pane <id>, or --self to close the pane this command runs in
 
 ### `batty pane focus`
 
@@ -333,7 +339,10 @@ Hints: destructive
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit the tab id and whether its pane and session closed as JSON. |
-| `--tab` | option | string | no |  |  |  | Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted. |
+| `--self` | flag | boolean | no | false |  |  | Close the tab this command runs in (BATTY_TAB_ID). |
+| `--tab` | option | string | no |  |  |  | Tab id to close (from `list --json`). Required unless --self. |
+
+- pass --tab <id>, or --self to close the tab this command runs in
 
 ## `project`
 

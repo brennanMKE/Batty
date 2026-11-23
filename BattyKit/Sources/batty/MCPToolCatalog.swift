@@ -32,6 +32,7 @@ nonisolated enum MCPArgumentError: Error, Equatable, CustomStringConvertible {
     case belowMinimum(String, minimum: Int)
     case aboveMaximum(String, maximum: Int)
     case missingRequired(String)
+    case missingOneOf([String])
 
     var description: String {
         switch self {
@@ -41,6 +42,7 @@ nonisolated enum MCPArgumentError: Error, Equatable, CustomStringConvertible {
         case let .belowMinimum(name, minimum): "argument \"\(name)\" must be at least \(minimum)"
         case let .aboveMaximum(name, maximum): "argument \"\(name)\" must be at most \(maximum)"
         case let .missingRequired(name): "missing required argument \"\(name)\""
+        case let .missingOneOf(names): "pass exactly one of \(names.map { "\"\($0)\"" }.joined(separator: " or "))"
         }
     }
 }
@@ -147,6 +149,12 @@ nonisolated struct MCPToolCatalog: Sendable {
         }
         for key in verb.inputSchema.required where key != Self.jsonProperty && callArguments[key] == nil {
             throw .missingRequired(key)
+        }
+        for conflict in verb.inputSchema.conflicts where conflict.kind == .exactlyOne {
+            let parameters = conflict.parameters ?? []
+            if parameters.filter({ callArguments[$0]?.isSet ?? false }).count != 1 {
+                throw .missingOneOf(parameters)
+            }
         }
 
         var argv = verb.name.split(separator: " ").map(String.init)

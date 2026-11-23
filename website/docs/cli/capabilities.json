@@ -322,13 +322,30 @@
       },
       "inputSchema" : {
         "conflicts" : [
-
+          {
+            "description" : "pass --session <id>, or --self to close the session this command runs in",
+            "kind" : "exactlyOne",
+            "parameters" : [
+              "session",
+              "self"
+            ]
+          }
         ],
         "properties" : {
+          "self" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Close the session this command runs in (BATTY_SESSION_ID).",
+            "names" : [
+              "--self"
+            ],
+            "type" : "boolean"
+          },
           "session" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Session id to close. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.",
+            "description" : "Session id to close (from `new` or `list --json`). Required unless --self.",
             "names" : [
               "--session"
             ],
@@ -1008,17 +1025,34 @@
       },
       "inputSchema" : {
         "conflicts" : [
-
+          {
+            "description" : "pass --pane <id>, or --self to close the pane this command runs in",
+            "kind" : "exactlyOne",
+            "parameters" : [
+              "pane",
+              "self"
+            ]
+          }
         ],
         "properties" : {
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Pane id to close. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.",
+            "description" : "Pane id to close (from `pane split` or `list --json`). Required unless --self.",
             "names" : [
               "--pane"
             ],
             "type" : "string"
+          },
+          "self" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Close the pane this command runs in (BATTY_PANE_ID).",
+            "names" : [
+              "--self"
+            ],
+            "type" : "boolean"
           }
         },
         "required" : [
@@ -1351,7 +1385,14 @@
       },
       "inputSchema" : {
         "conflicts" : [
-
+          {
+            "description" : "pass --tab <id>, or --self to close the tab this command runs in",
+            "kind" : "exactlyOne",
+            "parameters" : [
+              "tab",
+              "self"
+            ]
+          }
         ],
         "properties" : {
           "json" : {
@@ -1364,10 +1405,20 @@
             ],
             "type" : "boolean"
           },
+          "self" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Close the tab this command runs in (BATTY_TAB_ID).",
+            "names" : [
+              "--self"
+            ],
+            "type" : "boolean"
+          },
           "tab" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.",
+            "description" : "Tab id to close (from `list --json`). Required unless --self.",
             "names" : [
               "--tab"
             ],

@@ -68,26 +68,42 @@ struct TabCloseCommand: ParsableCommand {
         last tab closes the session. A tab with a running process is \
         refused, since the CLI can't show the confirmation the app would; \
         there is no --force. The app's last tab is refused too. Refusals and \
-        an unknown tab id exit 4. Prints nothing unless --json.
+        an unknown tab id exit 4. Prints nothing unless --json. Takes --tab \
+        <id> or --self and never falls back, so a missing id can't close \
+        the tab this command runs in.
         """
     )
 
-    @Option(name: .long, help: "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.")
+    static let missingTargetMessage = "pass --tab <id>, or --self to close the tab this command runs in"
+    static let bothMessage = "pass --tab <id> or --self, not both"
+
+    @Option(name: .long, help: "Tab id to close (from `list --json`). Required unless --self.")
     var tab: String?
+
+    @Flag(name: .customLong("self"), help: "Close the tab this command runs in (BATTY_TAB_ID).")
+    var `self` = false
 
     @Flag(name: .long, help: "Emit the tab id and whether its pane and session closed as JSON.")
     var json = false
 
+    nonisolated func validate() throws {
+        try validateCloseTarget(flag: tab, isSelf: self.`self`, missing: Self.missingTargetMessage, both: Self.bothMessage)
+    }
+
     nonisolated func run() throws {
-        try runEditVerb(verb: XPCVerb.tabClose, request: TabCloseRequest(tabID: try resolveTabFlag(tab)), replyType: TabCloseReply.self, json: json)
+        let tabID = try resolveCloseTarget(flag: tab, isSelf: self.`self`, flagName: "tab", environmentKey: .tabID)
+        try runEditVerb(verb: XPCVerb.tabClose, request: TabCloseRequest(tabID: tabID), replyType: TabCloseReply.self, json: json)
     }
 }
 
 extension TabCloseCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.", required: false),
+            "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id to close (from `list --json`). Required unless --self.", required: false),
+            "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the tab this command runs in (BATTY_TAB_ID).", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the tab id and whether its pane and session closed as JSON.", required: false, defaultValue: "false"),
+        ], conflicts: [
+            .exactlyOne(["tab", "self"], description: missingTargetMessage),
         ])
     }
 }

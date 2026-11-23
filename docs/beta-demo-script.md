@@ -272,7 +272,7 @@ environment, and `id` inside and outside a Pane. **[not covered by the VM suite:
 focused-element fallback; the `BATTY_*` env path is what you're exercising
 here.]**
 
-Clean up in the same Pane: `batty-beta session close` (falls back to
+Clean up in the same Pane: `batty-beta session close --self` (reads
 `BATTY_SESSION_ID`). It closes the Pane you're typing in, so run it last.
 
 ## 8. Install the agent skill

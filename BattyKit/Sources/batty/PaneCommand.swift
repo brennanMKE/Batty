@@ -283,15 +283,26 @@ struct PaneCloseCommand: ParsableCommand {
         one, and collapses the pane's region into its sibling subtree. This \
         is pane-level close, not tab-level: closing a single tab (removing \
         the pane only if that tab was its last) is a different, smaller \
-        operation.
+        operation. Takes --pane <id> or --self and never falls back, so a \
+        missing id can't close the pane this command runs in.
         """
     )
 
-    @Option(name: .long, help: "Pane id to close. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.")
+    static let missingTargetMessage = "pass --pane <id>, or --self to close the pane this command runs in"
+    static let bothMessage = "pass --pane <id> or --self, not both"
+
+    @Option(name: .long, help: "Pane id to close (from `pane split` or `list --json`). Required unless --self.")
     var pane: String?
 
+    @Flag(name: .customLong("self"), help: "Close the pane this command runs in (BATTY_PANE_ID).")
+    var `self` = false
+
+    nonisolated func validate() throws {
+        try validateCloseTarget(flag: pane, isSelf: self.`self`, missing: Self.missingTargetMessage, both: Self.bothMessage)
+    }
+
     nonisolated func run() throws {
-        let targetPaneID = try resolveTargetPaneID(flag: pane)
+        let targetPaneID = try resolveCloseTarget(flag: pane, isSelf: self.`self`, flagName: "pane", environmentKey: .paneID)
 
         switch AppConnectDance.resolveEndpoint() {
         case .failure(.brokerUnreachable):
@@ -626,7 +637,10 @@ extension PaneSplitCommand: CapabilitiesDescribable {
 extension PaneCloseCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to close. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.", required: false),
+            "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to close (from `pane split` or `list --json`). Required unless --self.", required: false),
+            "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the pane this command runs in (BATTY_PANE_ID).", required: false, defaultValue: "false"),
+        ], conflicts: [
+            .exactlyOne(["pane", "self"], description: missingTargetMessage),
         ])
     }
 }

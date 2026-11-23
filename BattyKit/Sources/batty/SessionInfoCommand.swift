@@ -16,7 +16,7 @@ struct SessionNounCommand: ParsableCommand {
 }
 
 /// Shared `--session` resolution for the `--session`-flag subcommands
-/// (`info`, `close`, `remind`): explicit flag → `BATTY_SESSION_ID` env → `nil` (let
+/// (`info`, `remind`; `close` uses `resolveCloseTarget`, #0734): explicit flag → `BATTY_SESSION_ID` env → `nil` (let
 /// the app resolve the focused session). Mirrors `PaneCommand.swift`'s
 /// `resolveTargetPaneID(flag:)` — review round 1 (#0382) found this exact
 /// chain duplicated verbatim across `SessionInfoCommand`/`SessionCloseCommand`
@@ -276,15 +276,27 @@ struct SessionCloseCommand: ParsableCommand {
         in the session needs confirmation to close and XPC has no UI to \
         give it (no --force flag exists to bypass this); or closing it \
         would leave Batty with zero sessions. Does not select the \
-        session's window or activate it.
+        session's window or activate it. Takes --session <id> or --self \
+        and never falls back, so a missing id can't close the session this \
+        command runs in.
         """
     )
 
-    @Option(name: .long, help: "Session id to close. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.")
+    static let missingTargetMessage = "pass --session <id>, or --self to close the session this command runs in"
+    static let bothMessage = "pass --session <id> or --self, not both"
+
+    @Option(name: .long, help: "Session id to close (from `new` or `list --json`). Required unless --self.")
     var session: String?
 
+    @Flag(name: .customLong("self"), help: "Close the session this command runs in (BATTY_SESSION_ID).")
+    var `self` = false
+
+    nonisolated func validate() throws {
+        try validateCloseTarget(flag: session, isSelf: self.`self`, missing: Self.missingTargetMessage, both: Self.bothMessage)
+    }
+
     nonisolated func run() throws {
-        let targetSessionID = try resolveTargetSessionID(flag: session)
+        let targetSessionID = try resolveCloseTarget(flag: session, isSelf: self.`self`, flagName: "session", environmentKey: .sessionID)
 
         switch AppConnectDance.resolveEndpoint() {
         case .failure(.brokerUnreachable):
@@ -320,7 +332,10 @@ struct SessionCloseCommand: ParsableCommand {
 extension SessionCloseCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to close. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.", required: false),
+            "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to close (from `new` or `list --json`). Required unless --self.", required: false),
+            "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the session this command runs in (BATTY_SESSION_ID).", required: false, defaultValue: "false"),
+        ], conflicts: [
+            .exactlyOne(["session", "self"], description: missingTargetMessage),
         ])
     }
 }

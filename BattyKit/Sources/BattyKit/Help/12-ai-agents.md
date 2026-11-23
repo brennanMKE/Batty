@@ -35,7 +35,7 @@ Click **Remove…** on an agent's row. Removed files move to `AgentGuidanceBacku
 - Post to the Bell Feed: `batty notify --title "Tests passed"`.
 - Set a Reminder: `batty session remind`.
 - See what rang and go there: `batty bell list --unread`, `batty bell jump`.
-- Close what they opened: `batty pane close` and `batty session close`.
+- Close what they opened, by id: `batty pane close --pane <id>` and `batty session close --session <id>`.
 
 Each command has a matching MCP tool. `batty capabilities` lists them all.
 

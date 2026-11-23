@@ -62,9 +62,9 @@ The CLI now has five execution paths:
 | `batty list [sessions\|panes\|tabs] [--json]` | Print live topology; JSON always contains the full topology | XPC |
 | `batty session info [--session <id>] [--json]` | Print one Session; target is flag → `BATTY_SESSION_ID` → focused Session | XPC |
 | `batty session focus <id>` | Select a Session and activate its window; id-based targeting only (no `<name>`) | XPC |
-| `batty session close [--session <id>]` | Close a Session, ending every Tab's Terminal Session across its panes | XPC |
+| `batty session close [--session <id> \| --self]` | Close a Session, ending every Tab's Terminal Session across its panes | XPC |
 | `batty pane split [-h\|-v] [-c <command> [--wait [--timeout S]]] [--pane <id>] [--view <kind>] [--unique] [--json]` | Split a Pane (or, with `--unique`, find-or-create) and print the Pane id; `--wait` blocks until the command exits | XPC |
-| `batty pane close [--pane <id>]` | Close every Tab in a Pane and remove the Pane | XPC |
+| `batty pane close [--pane <id> \| --self]` | Close every Tab in a Pane and remove the Pane | XPC |
 | `batty pane focus <id>` | Focus a Pane, leaving its selected Tab unchanged; directional targeting (`up\|down\|left\|right`) is deferred | XPC |
 | `batty pane hide [--pane <id>]` | Hide a Pane (the eye-toggle's CLI equivalent); idempotent | XPC |
 | `batty pane show <pane-id>` | Show (un-hide) a Pane by id; idempotent; no env/focused-element fallback | XPC |

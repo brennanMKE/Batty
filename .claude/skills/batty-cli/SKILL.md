@@ -111,13 +111,13 @@ Stop or unshare only the servers you started or shared.
 "$BATTY" session close --session "$session_id"
 ```
 
-`session close` may refuse with exit `4`: check `list --json`, don't loop.
+`pane close`, `session close` and `tab close` need the id; `--self` closes your own Pane, Session or Tab. `session close` may refuse with exit `4`: check `list --json`, don't loop.
 
 ## 9. MCP
 
 `batty mcp` serves the `capabilities` verbs minus `mcp`, `agent install` and `agent context`.
 A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`.
-Errors start `exit <code>:` (see §6). Omitted targets resolve through `BATTY_*`.
+Errors start `exit <code>:` (see §6). Omitted targets resolve through `BATTY_*`, except `pane_close`, `session_close` and `tab_close`: pass the id, or `self: true`.
 
 ## 10. Adding Batty to your global instructions
 
@@ -145,7 +145,7 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
-- Close the Panes and Sessions you open when you are done with them.
+- Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
 If those variables are not set, you are not in Batty; ignore this section.
 ```

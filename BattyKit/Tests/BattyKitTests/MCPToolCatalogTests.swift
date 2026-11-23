@@ -324,6 +324,44 @@ struct MCPToolCatalogTests {
         #expect(names.isSuperset(of: ["project_create", "project_edit", "background_list"]))
     }
 
+    // MARK: - Close verbs need an id or self (#0734)
+
+    @Test(arguments: [("pane_close", "pane"), ("session_close", "session"), ("tab_close", "tab")])
+    func closeWithoutIdOrSelfIsRejected(tool: String, id: String) {
+        #expect(throws: MCPArgumentError.missingOneOf([id, "self"])) {
+            try catalog().arguments(forToolName: tool, callArguments: [:])
+        }
+        #expect(throws: MCPArgumentError.missingOneOf([id, "self"])) {
+            try catalog().arguments(forToolName: tool, callArguments: ["self": .bool(false)])
+        }
+    }
+
+    @Test func paneCloseWithPaneAndSelfIsRejected() {
+        #expect(throws: MCPArgumentError.missingOneOf(["pane", "self"])) {
+            try catalog().arguments(forToolName: "pane_close", callArguments: ["pane": .string(UUID().uuidString), "self": .bool(true)])
+        }
+    }
+
+    @Test func paneCloseSelfBuildsSelfFlag() throws {
+        #expect(try catalog().arguments(forToolName: "pane_close", callArguments: ["self": .bool(true)]) == ["pane", "close", "--self"])
+    }
+
+    @Test func paneCloseWithPaneBuildsLongOption() throws {
+        let id = UUID().uuidString
+        #expect(try catalog().arguments(forToolName: "pane_close", callArguments: ["pane": .string(id)]) == ["pane", "close", "--pane=\(id)"])
+    }
+
+    @Test(arguments: ["pane_close", "session_close", "tab_close"])
+    func closeToolsExposeSelfBoolean(tool: String) throws {
+        let found = try #require(catalog().tool(named: tool))
+        guard case let .object(field)? = properties(found)["self"] else {
+            Issue.record("\(tool) has no self property")
+            return
+        }
+        #expect(field["type"] == .string("boolean"))
+        #expect(found.description.contains("--self"))
+    }
+
     @Test func bellAndMuteToolsAreListed() {
         let names = Set(catalog().tools.map(\.name))
         #expect(names.isSuperset(of: ["bell_list", "bell_clear", "bell_jump", "session_mute", "session_unmute"]))

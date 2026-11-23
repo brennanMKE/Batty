@@ -302,13 +302,16 @@ git_pane=$(batty pane split --view git-status --unique)
 # ... work happens ...
 batty pane hide --pane "$git_pane"        # tuck it away without destroying it
 batty pane show "$git_pane"               # bring it back later
-batty session close                       # done — falls back to BATTY_SESSION_ID
+batty pane close --pane "$git_pane"       # done — always pass the id
 ```
 
-`session close` and `pane hide` resolve their target through the same
-chain as every other targeted verb (explicit flag → `BATTY_*` env → the
-focused element). `pane show` is the one exception in the whole CLI:
-**it requires an explicit `<pane-id>` and never falls back to
+`pane hide` resolves its target through the same chain as every other
+targeted verb (explicit flag → `BATTY_*` env → the focused element). The
+close verbs (`pane close`, `session close`, `tab close`) don't: they need
+`--pane`/`--session`/`--tab <id>`, or `--self` to close the one this command
+runs in, and exit `64` with neither, so a forgotten id can't close the
+agent's own Pane or Session (`#0734`). `pane show` also
+**requires an explicit `<pane-id>` and never falls back to
 `BATTY_PANE_ID` or the focused Pane** — a hidden Pane has no shell a
 `batty` call could be running from, so there is no "focused element" to
 resolve. Get hidden Pane ids from `batty list --json`, which already flags
@@ -584,7 +587,7 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
-- Close the Panes and Sessions you open when you are done with them.
+- Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
 If those variables are not set, you are not in Batty; ignore this section.
 ```
@@ -748,6 +751,7 @@ output in automation. Use `list --json`; the plain-text forms are for people.
   required or the Pane is the last one in the app. `session close` (`#0382`)
   has the same confirmation/last-remaining refusal one tier up, applied to
   Sessions instead of Panes — see "Cleaning up what you created" above.
+  Both need an explicit id or `--self` (`#0734`).
 - Since `#0379`, each Pane object in `list --json` / `session info --json`
   carries a `kind` field (`terminal`, `git-status`, `process-status`,
   `lm-studio-dashboard`, or `system-metrics`) — an agent can `jq

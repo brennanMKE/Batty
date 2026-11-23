@@ -118,7 +118,7 @@ photon --help</code></pre>
         <h3 id="5-clean-up">5. Clean up</h3>
         <p>If you shared it, run <code>batty server tailnet --port 8080 --off</code>, then <code>batty server stop --port 8080</code> (MCP: <code>server_stop</code>). Batty removes only the tailnet mappings it added.</p>
         <h2 id="close-what-you-open">Close what you open</h2>
-        <p>When you are done, close the Panes and Sessions you created, and only those: <code>batty pane close --pane &lt;id&gt;</code> (MCP: <code>pane_close</code>) and <code>batty session close</code> (MCP: <code>session_close</code>).</p>
+        <p>When you are done, close the Panes and Sessions you created, and only those: <code>batty pane close --pane &lt;id&gt;</code> (MCP: <code>pane_close</code>) and <code>batty session close --session &lt;id&gt;</code> (MCP: <code>session_close</code>), or <code>--self</code> for your own.</p>
         <h2 id="global-instructions">Global instructions</h2>
         <p>Give this prompt to your agent once, so every new session knows about Batty:</p>
         <pre><code class="language-text">Add Batty to your global instructions, the file you read at the start of every session:
@@ -142,7 +142,7 @@ At the start of a session, run `env | grep &#x27;^BATTY&#x27;`. If `BATTY_SESSIO
 - Preview static pages with `batty server serve &lt;dir&gt; --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user&#x27;s attention.
 - Run a command that needs the user&#x27;s input (y/N, sudo, a password, a login) with `batty pane split --command &lt;cmd&gt; --wait`; tell the user what to answer, never answer it for them.
-- Close the Panes and Sessions you open when you are done with them.
+- Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane &lt;id&gt;`).
 
 If those variables are not set, you are not in Batty; ignore this section.
 ```</code></pre>

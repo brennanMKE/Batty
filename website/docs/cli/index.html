@@ -121,9 +121,13 @@
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id to close. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.</td></tr>
+                <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Close the session this command runs in (BATTY_SESSION_ID).</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id to close (from `new` or `list --json`). Required unless --self.</td></tr>
             </tbody>
         </table>
+        <ul>
+            <li>pass --session &lt;id&gt;, or --self to close the session this command runs in</li>
+        </ul>
         <h3 id="verb-session-remind"><code>batty session remind</code></h3>
         <p>Set, replace or cancel a session&#x27;s Reminder.</p>
         <p>Hints: none</p>
@@ -238,9 +242,13 @@
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id to close. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.</td></tr>
+                <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id to close (from `pane split` or `list --json`). Required unless --self.</td></tr>
+                <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Close the pane this command runs in (BATTY_PANE_ID).</td></tr>
             </tbody>
         </table>
+        <ul>
+            <li>pass --pane &lt;id&gt;, or --self to close the pane this command runs in</li>
+        </ul>
         <h3 id="verb-pane-focus"><code>batty pane focus</code></h3>
         <p>Focus a pane by id, selecting its session and activating its window.</p>
         <p>Hints: idempotent</p>
@@ -319,9 +327,13 @@
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the tab id and whether its pane and session closed as JSON.</td></tr>
-                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.</td></tr>
+                <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Close the tab this command runs in (BATTY_TAB_ID).</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id to close (from `list --json`). Required unless --self.</td></tr>
             </tbody>
         </table>
+        <ul>
+            <li>pass --tab &lt;id&gt;, or --self to close the tab this command runs in</li>
+        </ul>
         <h2 id="noun-project"><code>project</code></h2>
         <h3 id="verb-project-list"><code>batty project list</code></h3>
         <p>List the saved Projects.</p>

@@ -91,7 +91,8 @@ defaults CLI flags to them (supacode `SUPACODE_SURFACE_ID`, cmux
 - Every context-sensitive verb resolves target as: explicit `--session/--pane/--tab`
   flag → else the `BATTY_*` env → else the app's focused element. **Landed in
   #0281** as `BattyTargetResolver` (`BattyCLICore`), retrofitted onto
-  `batty session info`.
+  `batty session info`. Except the close verbs (`pane close`, `session close`,
+  `tab close`), which take an explicit id or `--self` and never fall back (#0734).
 - `batty id` (alias `whoami`) prints the current context **from env alone** —
   no app round-trip, no socket. **Landed in #0281**; `id` is the primary
   name, `whoami` a supported alias. (cmux calls this `identify`.)

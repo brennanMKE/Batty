@@ -105,4 +105,11 @@ struct MCPInstructionsTests {
             #expect(text.contains(token), "\(token)")
         }
     }
+
+    @Test func closeHintNamesTheIdArguments() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let line = text.components(separatedBy: "\n").first { $0.contains("`pane_close`") } ?? ""
+        #expect(line.contains("`pane`"))
+        #expect(line.contains("`session`"))
+    }
 }

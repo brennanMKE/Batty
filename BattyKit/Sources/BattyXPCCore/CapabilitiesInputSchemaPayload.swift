@@ -154,6 +154,8 @@ public nonisolated struct CapabilitiesConstraintPayload: Codable, Sendable, Equa
         /// No more than one name in `parameters` may be set at the same
         /// time.
         case mutuallyExclusive
+        /// Exactly one name in `parameters` must be set.
+        case exactlyOne
     }
 
     public let kind: Kind
@@ -167,7 +169,7 @@ public nonisolated struct CapabilitiesConstraintPayload: Codable, Sendable, Equa
     public let allowedValues: [String]?
     /// `.requires` only: see `Kind.requires`'s doc comment.
     public let allowsOmission: Bool?
-    /// `.mutuallyExclusive` only: the parameters that cannot all be set
+    /// `.mutuallyExclusive` / `.exactlyOne` only: the parameters that cannot all be set
     /// together.
     public let parameters: [String]?
     /// Agent/human-readable statement modeling the runtime validation this
@@ -216,6 +218,10 @@ public nonisolated struct CapabilitiesConstraintPayload: Codable, Sendable, Equa
 
     public static func mutuallyExclusive(_ parameters: [String], description: String) -> Self {
         .init(kind: .mutuallyExclusive, parameters: parameters, description: description)
+    }
+
+    public static func exactlyOne(_ parameters: [String], description: String) -> Self {
+        .init(kind: .exactlyOne, parameters: parameters, description: description)
     }
 }
 

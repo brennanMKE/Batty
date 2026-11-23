@@ -12,7 +12,7 @@ public nonisolated enum AgentContextNote {
             "- Preview static pages with `\(cliName) server serve <dir> --open`, never `python3 -m http.server`.",
             "- Use `\(cliName) notify` to get the user's attention.",
             "- Run a command that needs the user's input (y/N, sudo, a password, a login) with `\(cliName) pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.",
-            "- Close the Panes and Sessions you open when you are done with them.",
+            "- Close the Panes and Sessions you open when done, by the id `\(cliName) pane split` or `\(cliName) new` printed (`\(cliName) pane close --pane <id>`).",
         ]
     }
 
@@ -27,7 +27,7 @@ public nonisolated enum AgentContextNote {
 
     public static func header(context: BattyIdentityContext, cliName: String) -> String {
         identityLines(context: context).joined(separator: "\n") + "\n" + """
-        Drive Batty with the `\(cliName)` MCP tools when they are available, otherwise the `\(cliName)` CLI (run `\(cliName) capabilities` first). Tools and commands given no Session, Tab or Pane act on this Pane.
+        Drive Batty with the `\(cliName)` MCP tools when they are available, otherwise the `\(cliName)` CLI (run `\(cliName) capabilities` first). Tools and commands given no Session, Tab or Pane act on this Pane, except close, which needs an id or `--self`.
         """
     }
 

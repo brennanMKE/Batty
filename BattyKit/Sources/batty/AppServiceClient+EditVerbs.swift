@@ -56,6 +56,29 @@ nonisolated func resolveTabFlag(_ flag: String?) throws -> UUID? {
     }
 }
 
+/// The close verbs' target (#0734): `--<flagName> <id>` or `--self`, never a
+/// fallback. Neither or both is caught earlier by `validateCloseTarget`.
+nonisolated func resolveCloseTarget(flag: String?, isSelf: Bool, flagName: String, environmentKey: BattyContextEnvironmentKey) throws -> UUID {
+    switch BattyTargetResolver.resolveCloseTarget(flag: flag, isSelf: isSelf, environmentKey: environmentKey) {
+    case let .success(id):
+        return id
+    case let .failure(.malformedFlag(raw)):
+        fputs("batty: invalid --\(flagName) id: \(raw)\n", stderr)
+        throw ExitCode.failure
+    case .failure(.selfOutsideBatty):
+        fputs("batty: --self needs \(environmentKey.rawValue); run it inside a Batty pane or pass --\(flagName) <id>\n", stderr)
+        throw ExitCode.validationFailure
+    case .failure(.missingTarget), .failure(.flagAndSelf):
+        fputs("batty: pass --\(flagName) <id> or --self\n", stderr)
+        throw ExitCode.validationFailure
+    }
+}
+
+nonisolated func validateCloseTarget(flag: String?, isSelf: Bool, missing: String, both: String) throws {
+    if flag == nil && !isSelf { throw ValidationError(missing) }
+    if flag != nil && isSelf { throw ValidationError(both) }
+}
+
 nonisolated func parseUUIDFlag(_ raw: String?, name: String) throws -> UUID? {
     guard let raw else { return nil }
     guard let id = UUID(uuidString: raw) else {
