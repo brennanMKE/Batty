@@ -135,7 +135,9 @@ Notes on the layout:
   `.allowsHitTesting(false)`. They keep their `SplitContainerView`
   mounted so their placeholders keep reporting frames; their terminals
   stay hidden (`isHidden = true`) because the selection action marked
-  them not shown (#0605).
+  them not shown (#0605). A frame reported for a Tab that isn't shown is
+  only recorded, so mounting alone never sizes, and so never starts, a
+  background terminal; see §3 for what does (#0736).
 - The placeholder is a `Color.clear` view inside a `GeometryReader`. It
   does **not** host the terminal. It emits geometry through a
   `PreferenceKey` so the host can place the terminal NSView over it.
@@ -224,6 +226,21 @@ and kill the shell. The persistent-host design moves ownership of the
   `TerminalHostStore.terminalView(for:windowID:)`, added to **that
   window's host** once, and **never reparented** — not even to another
   window's host (amendment 1 in §4 below).
+- libghostty creates the surface (PTY, shell, any `--command`) only once
+  the view has a window **and** a non-zero size. The view is created at
+  `.zero` and only a shown Tab's `reportFrame` gives it a frame, so a
+  Tab that isn't shown would not start until it was first shown (#0736).
+  So the actions that create a Tab (`SplitTree`'s splits and
+  `PaneRuntime.addTab`, through `SplitTree.terminalStarter`, which
+  `WindowRuntime` wires for every Session it holds) call
+  `TerminalHostStore.startTerminal(for:windowID:seed:)`. It creates the
+  view and gives a never-sized one a **seed size**: half the split
+  source's recorded frame, a sibling Tab's, the host's bounds, or a fixed
+  fallback. It records no frame and reveals nothing, so a shown Tab is
+  still revealed at its placeholder's first frame and a Tab that isn't
+  shown keeps the seed size until it is shown. When the window's host is
+  not in a window yet (launch, windowless tests) it does nothing and the
+  placeholder creates the view, as the fallback creator.
 - `TerminalPlaceholderView` reads its `windowID` from the SwiftUI
   environment (set by `SessionDetailView`) and passes it to
   `terminalView(for:windowID:)`. Geometry reporting goes directly to
@@ -376,21 +393,30 @@ each step).
    |    terminalNSView = nil
    |    [no AppTerminalView yet; no PTY yet]
    |
-   |  First mount of TerminalPlaceholderView for this tab
-   |    reads windowID from SwiftUI environment (set by SessionDetailView)
-   |    body calls TerminalHostStore.shared.terminalView(for:windowID:)
-   |    store lazily creates AppTerminalView
-   |    store sets isHidden = true on the new view
-   |    store calls hostView(forWindowID:).addSubview(view)
-   |    store records terminalViews[tab.id] = view
-   |    store records tabWindowMap[tab.id] = windowID
+   |  The view is created by whichever comes first:
+   |    (a) the action that created the Tab (split, addTab), when the
+   |        window's host is on screen:
+   |        TerminalHostStore.startTerminal(for:windowID:seed:)
+   |    (b) the first mount of TerminalPlaceholderView for this tab, which
+   |        reads windowID from the SwiftUI environment (set by
+   |        SessionDetailView) and calls terminalView(for:windowID:) from body
+   |    either way the store lazily creates the AppTerminalView at .zero,
+   |    sets isHidden = true, calls hostView(forWindowID:).addSubview(view),
+   |    records terminalViews[tab.id] and tabWindowMap[tab.id], and sets
    |    tab.terminalNSView = view
    |    log: "created terminal view for tab <UUID> in window <UUID>"
+   |    viewDidMoveToWindow fires, but a .zero view has no surface yet
+   |    (libghostty: "surface rebuild skipped: invalid view size")
    |
-   |  AppKit walks viewDidMoveToWindow up the new subtree
-   |    libghostty observes a non-nil window
+   |  The view gets its first non-zero size, from whichever comes first:
+   |    (a) startTerminal's seed size (setFrameSize), in the same action
+   |        log: "started terminal for tab <UUID> in window <UUID> seed=WxH shown=<bool>"
+   |    (b) the placeholder's first reportFrame for a shown Tab, or
+   |        setTabShown(true) once a frame is recorded; a Tab that isn't
+   |        shown and wasn't started by an action waits for this
+   |    libghostty sees a window and a valid size and creates the surface:
    |    PTY spawns, IO/render threads start, display link binds
-   |    log (libghostty): "io_exec: started subcommand"
+   |    log (libghostty): "surface rebuild succeeded", "io_exec: started subcommand"
    |    log: "attached host to window"  (first mount for this window only)
    |
    |  Selection actions (Tab / Session switch, hide / show Pane, split)
@@ -507,7 +533,8 @@ is what *normal* looks like.
 
 | Signal | Category | What "good" looks like |
 |---|---|---|
-| `created terminal view for tab <UUID> in window <UUID>` | `TerminalHostStore` | Fires **exactly once per tab**, at first appearance. |
+| `created terminal view for tab <UUID> in window <UUID>` | `TerminalHostStore` | Fires **exactly once per tab**, from the action that created it or at first appearance. |
+| `started terminal for tab <UUID> in window <UUID> seed=WxH shown=<bool>` | `TerminalHostStore` | Fires once per Tab a split or `addTab` created while its window's host was on screen, in that action, followed by libghostty's `surface rebuild succeeded`. Missing for such a Tab means its terminal waits for its first reveal (#0736). |
 | `released terminal view for tab <UUID>: surface and PTY freed synchronously` | `TerminalHostStore` | Fires **exactly once per closed tab**, from `releaseTerminalView(forTabID:)` — the single choke point every close path funnels through. **This is now trustworthy for the surface and PTY** (#0289): by the time this logs, `view.controller = nil` has already run `ghostty_surface_free` synchronously. It does **not** confirm the ghostty app was freed — that's a separate, independent chain; see the two diagnostic signals below. |
 | `AppTerminalView for tab <UUID> still referenced 0.5s after release` (debug) | `TerminalHostStore` | Diagnostic only, not a teardown problem — the surface and PTY are already gone by the time this could fire. Persistent occurrences across many tabs might be worth a look at reference hygiene, but nothing depends on this clearing. |
 | `TabRuntime for tab <UUID> still referenced 0.5s after release` (notice) | `TerminalHostStore` | **A transient, occasional hit is expected**, not a bug — SwiftUI can hold a just-closed tab's `TabRuntime` alive for a render pass or two. This is the signal for the ghostty app (`ghostty_app_t` + its glyph atlas, #0285), which frees only when `TabRuntime` deallocates — independent of the surface, which is already gone. **Repeated notices across multiple, unrelated tab closes** — not one — is the actual leak signal: something is holding a `TabRuntime` reference past its tab's close. |

@@ -104,9 +104,14 @@ struct CommandWaitCLITests {
         #expect(outcome.message == nil)
     }
 
-    @Test nonisolated func clientTimeoutAddsSlackToTheWait() {
+    @Test nonisolated func shellNotReadyNamesTheStartBound() {
+        let message = CommandWaitCLI.exit(for: .shellNotReady, exitCode: nil, timeoutSeconds: 5).message
+        #expect(message?.hasPrefix("not started after 30 seconds") == true)
+    }
+
+    @Test nonisolated func clientTimeoutAddsTheStartBoundAndSlack() {
         #expect(CommandWaitCLI.clientTimeout(wait: false, timeout: nil) == 3.0)
-        #expect(CommandWaitCLI.clientTimeout(wait: true, timeout: nil) == 610)
-        #expect(CommandWaitCLI.clientTimeout(wait: true, timeout: 30) == 40)
+        #expect(CommandWaitCLI.clientTimeout(wait: true, timeout: nil) == 640)
+        #expect(CommandWaitCLI.clientTimeout(wait: true, timeout: 30) == 70)
     }
 }

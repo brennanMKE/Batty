@@ -293,6 +293,7 @@ public final class PaneRuntime: Identifiable {
         }
         let cwd = workingDirectory ?? source?.terminal.workingDirectory
         let tab = TabRuntime(workingDirectory: cwd, command: command, backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride)
+        let sibling = activeTabID
         tabs.append(tab)
         if select {
             activeTabID = tab.id
@@ -300,6 +301,7 @@ public final class PaneRuntime: Identifiable {
         if let sessionID {
             tab.attachContext(paneID: id, sessionID: sessionID)
         }
+        tree?.terminalTabAdded(tab, sibling: sibling)
         return tab
     }
 

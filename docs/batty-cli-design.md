@@ -64,7 +64,11 @@ and `stop`/`restart` act on a running process rather than a Pane. #0649 adds
 `serve` (a static file server inside Batty) under the same noun, so it shares
 its flag gate.
 `tab` gains `new` (#0667): open a terminal Tab, optionally running a command
-and, with `--wait` (#0668), waiting for its exit status.
+and, with `--wait` (#0668), waiting for its exit status. `--timeout` counts
+from when the command is typed; the shell gets a separate 30 s start bound,
+and a shell that hasn't reported ready by then ends the wait as
+`shellNotReady` ("not started after 30 seconds"). The command starts in the
+action that creates its Pane or Tab, whether or not it is on screen (#0736).
 No `workspace`, no `worktree`; `surface` is not a noun, but it is an
 accepted **alias** for `tab` (see §1.2).
 
@@ -138,7 +142,7 @@ only if needed · **[skip]** off-mission for Batty.
 - `batty pane split [-h|-v]` — split the focused/target pane. **Shipped over XPC**; also supports `-c/--command`, `--cwd` (#0707), `--pane`, `--view`, and `--view`'s find-or-create companion `--unique` (#0383). *(all three: `pane.split` / `surface.split`)* — panes distribute evenly (1/n, #0255).
   - *Environment of a `--command` Pane or Tab* (#0733): the command runs through the user's login, interactive shell (`$SHELL -l -i -c '<cmd>'`, or the Settings default shell), so PATH comes from their profile and rc files, not from the caller's environment, which is never copied. `BATTY_SESSION_ID`, `BATTY_PANE_ID`, `BATTY_TAB_ID`, `TERM=xterm-ghostty` and `TERM_PROGRAM=ghostty` are set. The working directory is `--cwd`, else the split Pane's. Because the rc files run, their output and any prompts they show appear above the command. Shells other than zsh, bash, fish, sh and dash run the command directly with Batty's own PATH. With `--wait` the command is typed into an ordinary shell Tab instead (same profile, plus the OSC 133 exit status; bash and zsh only).
 - `batty pane hide` / `batty pane show <id>` — hide/restore a pane (**#0256 shipped**: surface kept alive, slot retained). `hide` targets the calling/focused pane; `show` needs an id (a hidden pane has no calling context). *(no direct competitor equivalent — Batty-specific)*
-- `batty tab new [--pane] [-c <cmd> [--wait]] [--cwd] [--background]` — new tab in the calling pane, optionally running a command and waiting for its exit status. **Shipped over XPC (#0667, #0668).** *(supacode `tab new -i`, herdr `tab.create`)*
+- `batty tab new [--pane] [-c <cmd> [--wait]] [--cwd] [--background]` — new tab in the calling pane, optionally running a command and waiting for its exit status (`--timeout` counts from command start, plus a 30 s start bound; works in a hidden Pane, #0736). **Shipped over XPC (#0667, #0668).** *(supacode `tab new -i`, herdr `tab.create`)*
 - `batty pane close` and `batty session close` **shipped over XPC**. `batty tab close [--tab <id>] [--json]` **[XPC, shipped, #0703]**: an emptied Pane or Session closes with it; a Tab with a running process and the app's last Tab are refused (exit `4`), with no `--force`. *(all three)*
 - `batty window new` — new window. *(Batty-specific; #0234)*
 - `batty server start --port N [--name S] [--url U] [--split right|down] [--pane P] [--no-process-view] [--wait [--timeout S]] -- <command…>` — run a dev server in a new terminal Pane split from the calling Pane and list it in the toolbar's Servers; once the port listens, a Process Status Pane on the listener opens below the terminal Pane. Re-running for the same port reuses the entry and its terminal and restarts; on a port a still-listening shared server holds it fails. Prints the server id (`serverID` in `--json`). **Shipped over XPC (#0648, #0692, 1.5.0).**

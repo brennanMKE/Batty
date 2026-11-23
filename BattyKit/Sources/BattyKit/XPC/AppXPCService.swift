@@ -739,9 +739,6 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             guard let targetPaneID = request.paneID ?? store.focusedPaneIDFallback() else {
                 return XPCResponse(ok: false, error: "no pane to target")
             }
-            if let pane = store.terminalPane(id: targetPaneID), pane.isHidden {
-                return XPCResponse(ok: false, error: "pane is hidden; show it with batty pane show before using --wait")
-            }
             let created = store.newTabForXPC(paneID: targetPaneID, sourceTabID: request.sourceTabID, command: nil, workingDirectory: request.workingDirectory, background: request.background ?? false)
             switch created {
             case .unknownPane:
@@ -782,7 +779,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         makeTab: @MainActor (TabRuntime) -> any CommandWaitTab
     ) async -> (result: CommandWaitResult, exitCode: Int?, durationMs: Int?)? {
         let line = CommandWaitShell.singleLine(command) ?? command
-        let outcome = await CommandWaiter.run(line, on: makeTab(tab), timeout: timeout, clock: clock)
+        let outcome = await CommandWaiter.run(line, on: makeTab(tab), timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
         switch outcome {
         case let .exited(exitCode, durationNanos):
             return (.exited, exitCode, Int(durationNanos / 1_000_000))

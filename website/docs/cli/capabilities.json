@@ -1036,7 +1036,7 @@
             "cliKind" : "option",
             "cliRequired" : false,
             "default" : "600",
-            "description" : "Seconds --wait waits, at most 86400. Defaults to 600. The command keeps running after a timeout.",
+            "description" : "Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout.",
             "maximum" : 86400,
             "names" : [
               "--timeout"
@@ -1354,7 +1354,7 @@
             "cliKind" : "option",
             "cliRequired" : false,
             "default" : "600",
-            "description" : "Seconds --wait waits, at most 86400. Defaults to 600. The command keeps running after a timeout.",
+            "description" : "Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout.",
             "maximum" : 86400,
             "names" : [
               "--timeout"

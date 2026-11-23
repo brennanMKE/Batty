@@ -126,7 +126,7 @@ final class TerminalDelegateProxy: NSObject,
     /// The pending deadline, exposed so a test can await it after advancing
     /// its clock instead of guessing when the Task has run.
     private(set) var readinessDeadlineTask: Task<Void, Never>?
-    private var hasAttachedSurface = false
+    private(set) var hasAttachedSurface = false
 
     /// Set by the owning ``TabRuntime``; carried only into log lines.
     var tabID: UUID?

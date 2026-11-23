@@ -7,6 +7,17 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "TerminalHostStore")
 
+/// Where ``TerminalHostStore/startTerminal(for:windowID:seed:)`` takes a
+/// never-sized terminal view's seed size from.
+public enum TerminalSeedSource: Equatable, Sendable {
+    /// A new Pane split from the Pane whose active Tab is `sourceTabID`.
+    case split(sourceTabID: UUID, direction: SplitDirection)
+    /// A new Tab beside `tabID` in the same Pane.
+    case sibling(tabID: UUID)
+    /// No source: the host's bounds, else the fallback size.
+    case none
+}
+
 /// Process-wide registry of per-window `TerminalHostView`s and every
 /// `AppTerminalView` created for a still-living tab.
 ///
@@ -26,6 +37,10 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 ///     `nsviewrepresentable-state-persistence.md`).
 ///   * Lazily create one `AppTerminalView` per `TabRuntime.id` on first
 ///     request and add it to the owning window's host with `isHidden = true`.
+///     A Tab created by an action while its window is on screen is created
+///     and started right away by ``startTerminal(for:windowID:seed:)``, which
+///     gives the view a seed size so its surface starts whether or not the
+///     Tab is shown; every other view is created by its placeholder.
 ///   * Track which window each tab's view was installed into
 ///     (`tabWindowMap`) so occlusion and reconciles stay scoped to one window.
 ///   * Show a tab's view when two separately owned facts both hold: the
@@ -174,9 +189,16 @@ public final class TerminalHostStore {
     /// creating one on first request, unless the tab has been released
     /// (then it returns `nil` and creates nothing). The view is added to the window's
     /// host with `isHidden = true` so it's part of the window's view
-    /// hierarchy from the moment it exists — libghostty's surface (PTY +
-    /// scrollback) starts up the first time it sees a non-nil `window`, and
-    /// `viewDidMoveToWindow` never fires again for the life of the view.
+    /// hierarchy from the moment it exists. libghostty's surface (PTY +
+    /// scrollback) starts once the view has a window *and* a non-zero size;
+    /// the view is created at `.zero`, so it starts when
+    /// ``startTerminal(for:windowID:seed:)`` seeds its size or a shown Tab's
+    /// placeholder reports its first frame.
+    ///
+    /// Two callers create views: ``startTerminal(for:windowID:seed:)``, from
+    /// the action that creates a Tab, when the window's host is on screen;
+    /// and `TerminalPlaceholderView`, the fallback for every other Tab
+    /// (Tabs that exist before the window's host is on screen).
     ///
     /// After creation, the view's `windowID` association is permanently
     /// locked. Calling this again for the same tab in a *different*
@@ -216,6 +238,69 @@ public final class TerminalHostStore {
         tab.terminalNSView = view
         logger.debug("created terminal view for tab \(tab.id, privacy: .public) in window \(windowID.value, privacy: .public); host has \(self.terminalViews.count, privacy: .public) view(s)")
         return view
+    }
+
+    /// The size given to a terminal view that has never been sized when
+    /// ``startTerminal(for:windowID:seed:)`` has no recorded frame and no
+    /// host bounds to derive one from.
+    static let fallbackSeedSize = CGSize(width: 800, height: 600)
+
+    /// Starts `tab`'s terminal in the action that created the Tab, without
+    /// waiting for SwiftUI. libghostty creates the surface (and with it the
+    /// PTY and any `--command`) only once the view has a window *and* a
+    /// non-zero size, and only the placeholder's ``reportFrame(_:forTabID:)``
+    /// for a shown Tab ever sizes a view, so without this a Tab that isn't
+    /// shown (a background Session, `tab new --background`, a hidden Pane)
+    /// would not start until it is first shown.
+    ///
+    /// Creates the view as ``terminalView(for:windowID:)`` does and gives a
+    /// never-sized view a seed size from `seed`. It records no frame and
+    /// reveals nothing: a shown Tab is still revealed at its placeholder's
+    /// first reported frame, and a Tab that isn't shown keeps the seed size
+    /// until it is shown. Does nothing when `windowID`'s host is not in a
+    /// window yet (launch, windowless tests); the placeholder creates the
+    /// view then, as before.
+    ///
+    /// Called only from model actions (`SplitTree`'s splits and
+    /// `PaneRuntime.addTab`, through `SplitTree.terminalStarter`), never
+    /// from a view, so the `addSubview` and the frame write happen outside
+    /// SwiftUI's update and layout passes.
+    public func startTerminal(for tab: TabRuntime, windowID: WindowID, seed: TerminalSeedSource) {
+        guard !releasedTabIDs.contains(tab.id), hosts[windowID]?.window != nil,
+              let view = terminalView(for: tab, windowID: windowID) else { return }
+        guard view.frame.size == .zero else { return }
+        let size = seedSize(seed, windowID: windowID)
+        view.setFrameSize(size)
+        applySurfaceVisibility(forTabID: tab.id, view: view, caller: "startTerminal")
+        syncOccludedTicker()
+        logger.info("started terminal for tab \(tab.id, privacy: .public) in window \(windowID.value, privacy: .public) seed=\(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public) shown=\(self.shownTabIDs.contains(tab.id), privacy: .public)")
+    }
+
+    /// The size ``startTerminal(for:windowID:seed:)`` gives a never-sized
+    /// view: half the split source's reported frame along the split axis
+    /// (`.horizontal` lays Panes side by side), or a sibling Tab's reported
+    /// size, else the host's bounds, else ``fallbackSeedSize``.
+    func seedSize(_ seed: TerminalSeedSource, windowID: WindowID) -> CGSize {
+        var size: CGSize?
+        switch seed {
+        case .split(let sourceTabID, let direction):
+            if let frame = frames[sourceTabID], !frame.isEmpty {
+                size = direction == .horizontal
+                    ? CGSize(width: frame.width / 2, height: frame.height)
+                    : CGSize(width: frame.width, height: frame.height / 2)
+            }
+        case .sibling(let tabID):
+            if let frame = frames[tabID], !frame.isEmpty {
+                size = frame.size
+            }
+        case .none:
+            break
+        }
+        if size == nil, let bounds = hosts[windowID]?.bounds, !bounds.isEmpty {
+            size = bounds.size
+        }
+        let resolved = size ?? Self.fallbackSeedSize
+        return CGSize(width: max(1, resolved.width.rounded(.down)), height: max(1, resolved.height.rounded(.down)))
     }
 
     /// Look up the `tab.id` whose `AppTerminalView` is `view`. Returns
@@ -632,7 +717,8 @@ public final class TerminalHostStore {
     ///
     /// Called at the end of every method that can change the two inputs
     /// (view visibility, window occlusion) or the view set itself:
-    /// ``reportFrame(_:forTabID:)``, ``setTabShown(_:forTabID:)``, ``updatePlacements(_:forWindowID:)``,
+    /// ``startTerminal(for:windowID:seed:)``, ``reportFrame(_:forTabID:)``,
+    /// ``setTabShown(_:forTabID:)``, ``updatePlacements(_:forWindowID:)``,
     /// ``setWindowOcclusionVisible(_:forWindowID:)``, and
     /// ``releaseTerminalView(forTabID:)`` (so a closed tab's id drops out
     /// immediately rather than lingering until the next unrelated update).

@@ -7,10 +7,11 @@ import Testing
 @MainActor
 struct CommandWaiterTests {
     private let timeout: Duration = .seconds(600)
+    private let startTimeout: Duration = .seconds(30)
 
     private func start(_ tab: FakeCommandWaitTab, clock: TestClock) async -> Task<CommandWaitOutcome, Never> {
         let task = Task { @MainActor in
-            await CommandWaiter.run("make test", on: tab, timeout: timeout, clock: clock)
+            await CommandWaiter.run("make test", on: tab, timeout: timeout, startTimeout: startTimeout, clock: clock)
         }
         await tab.waitUntilArmed()
         return task
@@ -53,13 +54,38 @@ struct CommandWaiterTests {
         #expect(await task.value == .timedOut)
     }
 
-    @Test func timeoutBeforeTypingReportsShellNotReady() async {
+    @Test func startBoundBeforeTypingReportsShellNotReady() async {
         let tab = FakeCommandWaitTab()
         let clock = TestClock()
         let task = await start(tab, clock: clock)
         #expect(await clock.waitForSleepers(1))
-        await clock.advance(by: timeout)
+        await clock.advance(by: startTimeout)
         #expect(await task.value == .shellNotReady)
+    }
+
+    @Test func timeoutCountsFromWhenTheCommandIsTyped() async {
+        let tab = FakeCommandWaitTab()
+        let clock = TestClock()
+        let task = await start(tab, clock: clock)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: startTimeout - .milliseconds(1)) == 0)
+        tab.fireWillType()
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: timeout - .milliseconds(1)) == 0)
+        #expect(await clock.advance(by: .milliseconds(1)) == 1)
+        #expect(await task.value == .timedOut)
+    }
+
+    @Test func theStartBoundIsCancelledOnceTheCommandIsTyped() async {
+        let tab = FakeCommandWaitTab()
+        let clock = TestClock()
+        let task = await start(tab, clock: clock)
+        #expect(await clock.waitForSleepers(1))
+        tab.fireWillType()
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: startTimeout) == 0)
+        tab.fireFinished(0, 1)
+        #expect(await task.value == .exited(exitCode: 0, durationNanos: 1))
     }
 
     @Test func closingTheTabEndsTheWait() async {

@@ -443,6 +443,8 @@ struct TerminalHostStoreTabVisibilityTests {
         let mounted = try #require(pane.activeTab)
         harness.mount(mounted)
         harness.report(mounted, frame: harness.nextFrame())
+        // Without the starter `addTab` creates the view in the action (#0736).
+        pane.tree?.terminalStarter = nil
         let neverMounted = pane.addTab()
         harness.report(neverMounted, frame: harness.nextFrame())
         #expect(harness.hostStore.isTabShown(neverMounted.id))

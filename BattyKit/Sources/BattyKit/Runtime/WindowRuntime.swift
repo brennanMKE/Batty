@@ -44,7 +44,9 @@ public enum PaneCloseOutcome: Equatable, Sendable {
 @Observable
 public final class WindowRuntime {
     public let id: WindowID
-    public private(set) var sessions: [SessionRuntime]
+    public private(set) var sessions: [SessionRuntime] {
+        didSet { wireTerminalStarters() }
+    }
     /// The model-level choke point for a selection change. Every write —
     /// `setSelectedSession(id:)` (sidebar click, and the CLI focus verbs),
     /// `selectSession(at:)` (Cmd-1..9), `addSession`/`addProjectSession`/
@@ -230,6 +232,20 @@ public final class WindowRuntime {
         }
         focusTerminal = { [id] tab in TerminalSurfaceFocuser.focusWhenReady(tab: tab, in: id) }
         applyTerminalVisibility(deselecting: nil, selecting: selectedSessionID)
+        wireTerminalStarters()
+    }
+
+    /// Points every held Session's `SplitTree.terminalStarter` at this
+    /// window, so a Tab a split or `addTab` creates starts its terminal in
+    /// that action, selected Session or not. Rewires all of them on each
+    /// change to `sessions`; assigning the closure again is harmless.
+    private func wireTerminalStarters() {
+        for session in sessions {
+            session.tree.terminalStarter = { [weak self] tab, seed in
+                guard let self else { return }
+                TerminalHostStore.shared.startTerminal(for: tab, windowID: self.id, seed: seed)
+            }
+        }
     }
 
     /// The single writer of model-initiated terminal focus (#0611). Reached

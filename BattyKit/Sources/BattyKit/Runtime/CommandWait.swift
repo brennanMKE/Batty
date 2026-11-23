@@ -86,10 +86,16 @@ public enum CommandWaiter {
     /// after typing arrives, or another outcome ends the wait first. Never
     /// sends anything to the Tab after arming; the command keeps running on
     /// timeout and cancellation.
+    ///
+    /// `startTimeout` bounds how long the shell may take to become ready
+    /// before the command is typed (`.shellNotReady`); `timeout` counts from
+    /// when the command is typed (`.timedOut`), so a slow start never uses
+    /// up the caller's timeout.
     public static func run(
         _ line: String,
         on tab: any CommandWaitTab,
         timeout: Duration,
+        startTimeout: Duration,
         clock: any SchedulingClock
     ) async -> CommandWaitOutcome {
         let state = WaitState(tab: tab)
@@ -108,14 +114,22 @@ public enum CommandWaiter {
                     state?.finish(.tabClosed)
                 }
                 state.timer = Task { @MainActor [weak state] in
-                    await clock.sleep(for: timeout)
-                    guard !Task.isCancelled, let state else { return }
-                    state.finish(state.typed ? .timedOut : .shellNotReady)
+                    await clock.sleep(for: startTimeout)
+                    guard !Task.isCancelled, let state, !state.typed else { return }
+                    state.finish(.shellNotReady)
                 }
                 tab.armCommand(line) { [weak state] event in
                     guard let state else { return }
                     switch event {
-                    case .willType: state.typed = true
+                    case .willType:
+                        guard !state.typed, !state.resumed else { return }
+                        state.typed = true
+                        state.timer?.cancel()
+                        state.timer = Task { @MainActor [weak state] in
+                            await clock.sleep(for: timeout)
+                            guard !Task.isCancelled, let state else { return }
+                            state.finish(.timedOut)
+                        }
                     case .refused, .abandoned: state.finish(.notStarted)
                     }
                 }

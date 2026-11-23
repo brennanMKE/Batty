@@ -249,4 +249,108 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count >= 2 }, timeout: 10))
         XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 2, "the refused notify must not add an entry")
     }
+
+    // MARK: - #0736 a --command starts without its Pane being on screen
+
+    /// The start bound a `--command` must meet whether or not its Pane,
+    /// Session or window is on screen.
+    private static let commandStartBound: TimeInterval = 5
+
+    @MainActor
+    private func sentinelScript(_ name: String) throws -> (sentinel: String, script: String) {
+        let sentinel = BattyUITestHarness.sentinelPath(named: name)
+        let script = try BattyCLI.makeScript(in: scratch, named: "\(name).sh", body: "touch \(BattyCLI.shellQuoted(sentinel))")
+        return (sentinel, script)
+    }
+
+    @MainActor
+    func testSplitCommandIntoABackgroundSessionStartsWithoutSelectingIt() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+
+        let first = try XCTUnwrap(initial.selectedSession)
+        let (_, backgroundPane) = try BattyCLI.newSession(at: try makeDirectory("split-command-background"))
+        try focusSession(first.id)
+
+        let (sentinel, script) = try sentinelScript("background-split-command")
+        BattyCLI.runExpectingSuccess(["pane", "split", "--pane", backgroundPane.uuidString, "-c", script])
+        XCTAssertTrue(
+            BattyUITestHarness.waitForFile(at: sentinel, timeout: Self.commandStartBound),
+            "a --command split into a background Session did not start within \(Self.commandStartBound) s"
+        )
+        XCTAssertEqual(BattyCLI.topology()?.selectedSessionID, first.id, "the split must not select the background Session")
+    }
+
+    @MainActor
+    func testBackgroundTabNewCommandStartsWithoutSelectingTheTab() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+
+        let session = try XCTUnwrap(initial.selectedSession)
+        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
+
+        let (sentinel, script) = try sentinelScript("background-tab-new-command")
+        BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--background", "-c", script])
+        XCTAssertTrue(
+            BattyUITestHarness.waitForFile(at: sentinel, timeout: Self.commandStartBound),
+            "a tab new --background --command did not start within \(Self.commandStartBound) s"
+        )
+        XCTAssertEqual(BattyCLI.topology()?.pane(pane.id)?.activeTabID, pane.activeTabID, "--background must leave the active Tab alone")
+    }
+
+    @MainActor
+    func testSplitCommandStartsWhileTheWindowIsMinimized() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+
+        let session = try XCTUnwrap(initial.selectedSession)
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitFor({ window.exists && window.isHittable }, timeout: 10), "the window should start on screen")
+        window.buttons[XCUIIdentifierMinimizeWindow].click()
+        XCTAssertTrue(waitFor({ !window.isHittable }, timeout: 10), "the window did not miniaturize")
+
+        let (sentinel, script) = try sentinelScript("minimized-split-command")
+        BattyCLI.runExpectingSuccess(["pane", "split", "--pane", session.focusedPaneID.uuidString, "-c", script])
+        XCTAssertTrue(
+            BattyUITestHarness.waitForFile(at: sentinel, timeout: Self.commandStartBound),
+            "a --command split while the window is minimized did not start within \(Self.commandStartBound) s"
+        )
+    }
+
+    @MainActor
+    func testSplitCommandStartsWhileBattyIsHidden() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer {
+            app.activate()
+            app.terminate()
+        }
+
+        let session = try XCTUnwrap(initial.selectedSession)
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitFor({ window.exists && window.isHittable }, timeout: 10), "the window should start on screen")
+        app.typeKey("h", modifierFlags: [.command])
+        XCTAssertTrue(waitFor({ app.state == .runningBackground }, timeout: 10), "Cmd-H did not hide Batty")
+
+        let (sentinel, script) = try sentinelScript("hidden-split-command")
+        BattyCLI.runExpectingSuccess(["pane", "split", "--pane", session.focusedPaneID.uuidString, "-c", script])
+        XCTAssertTrue(
+            BattyUITestHarness.waitForFile(at: sentinel, timeout: Self.commandStartBound),
+            "a --command split while Batty is hidden did not start within \(Self.commandStartBound) s"
+        )
+    }
+
+    @MainActor
+    func testCommandWaitIntoABackgroundSessionReportsTheExitStatus() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self, extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/zsh"])
+        defer { app.terminate() }
+
+        let first = try XCTUnwrap(initial.selectedSession)
+        let (_, backgroundPane) = try BattyCLI.newSession(at: try makeDirectory("wait-background"))
+        try focusSession(first.id)
+
+        let waited = BattyCLI.run(["pane", "split", "--pane", backgroundPane.uuidString, "-c", "true", "--wait", "--timeout", "20", "--json"])
+        XCTAssertEqual(waited.status, 0, waited.summary)
+        XCTAssertTrue(waited.output.contains(#""waitResult" : "exited""#), waited.summary)
+        XCTAssertEqual(BattyCLI.topology()?.selectedSessionID, first.id, "the waited split must not select the background Session")
+    }
 }

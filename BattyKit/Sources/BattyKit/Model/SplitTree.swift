@@ -196,6 +196,14 @@ public final class SplitTree {
     @ObservationIgnored
     var focusIntentHandler: ((TabRuntime) -> Void)?
 
+    /// Starts a new Tab's terminal in the action that created it, with the
+    /// seed its size comes from. Unlike ``focusIntentHandler`` it is set for
+    /// every Session's tree, selected or not, by `WindowRuntime` whenever its
+    /// `sessions` change; it forwards to `TerminalHostStore.startTerminal`.
+    /// `nil` for a tree no window holds.
+    @ObservationIgnored
+    var terminalStarter: ((TabRuntime, TerminalSeedSource) -> Void)?
+
     /// Held so a Pane created later starts in the Session's Theme. Only seeds
     /// new Tabs; existing ones are re-themed by whoever writes the override.
     @ObservationIgnored
@@ -308,6 +316,22 @@ public final class SplitTree {
         }
     }
 
+    /// Starts the terminals of a Pane a split just inserted into the tree.
+    /// Called after the insertion, so a split that fails creates no view.
+    private func startTerminals(of newPane: PaneRuntime, splitFrom source: PaneRuntime?, direction: SplitDirection) {
+        guard newPane.kind == .terminal, let terminalStarter else { return }
+        let seed: TerminalSeedSource = source.flatMap { $0.kind == .terminal ? .split(sourceTabID: $0.activeTabID, direction: direction) : nil } ?? .none
+        for tab in newPane.tabs {
+            terminalStarter(tab, seed)
+        }
+    }
+
+    /// Called by `PaneRuntime.addTab` once the new Tab is attached. `sibling`
+    /// is the Pane's active Tab before the add.
+    func terminalTabAdded(_ tab: TabRuntime, sibling: UUID?) {
+        terminalStarter?(tab, sibling.map { .sibling(tabID: $0) } ?? .none)
+    }
+
     public var focusedPane: PaneRuntime {
         root.findPane(id: focusedPaneID) ?? root.firstLeafPane
     }
@@ -334,6 +358,7 @@ public final class SplitTree {
         ratio: Double = 0.5,
         inheritingFrom source: PaneRuntime? = nil
     ) -> PaneRuntime {
+        let focusedPaneBeforeSplit = focusedPane
         let newPane = Self.makePane(inheritingFrom: source, in: self, isSessionSelected: true, tabLookup: Self.tabLookup(for: self))
         adopt(newPane)
         if let newRoot = SplitTreeNode.inserting(
@@ -353,6 +378,7 @@ public final class SplitTree {
             )
             root = result.updatedNode ?? newRoot
             focusedPaneID = newPane.id
+            startTerminals(of: newPane, splitFrom: focusedPaneBeforeSplit, direction: direction)
         }
         return newPane
     }
@@ -381,6 +407,7 @@ public final class SplitTree {
         adopt(newPane)
         root = .split(id: UUID(), direction: direction, ratio: SplitRatio(ratio), left: root, right: .leaf(newPane))
         focusedPaneID = newPane.id
+        startTerminals(of: newPane, splitFrom: nil, direction: direction)
         return newPane
     }
 
@@ -704,6 +731,7 @@ public final class SplitTree {
         if focusedPaneID == targetPaneID {
             focusedPaneID = newPane.id
         }
+        startTerminals(of: newPane, splitFrom: targetPane, direction: direction)
         return newPane
     }
 

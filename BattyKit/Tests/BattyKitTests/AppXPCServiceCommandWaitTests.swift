@@ -97,15 +97,22 @@ struct AppXPCServiceCommandWaitTests {
         #expect(session.tree.allPanes.count == before)
     }
 
-    @Test func tabNewWaitRefusesAHiddenPane() async throws {
+    @Test func tabNewWaitRunsInAHiddenPane() async throws {
         let store = AppStateStore()
         let pane = store.sessions[0].focusedPaneAnyKind
         pane.isHidden = true
         let before = pane.tabs.count
-        let response = try await start(makeService(store, factory: FakeTabFactory()), verb: XPCVerb.tabNew, payload: tabNew(pane.id)).value
-        #expect(response.ok == false)
-        #expect(response.error?.contains("hidden") == true)
-        #expect(pane.tabs.count == before)
+        let factory = FakeTabFactory()
+        let task = try start(makeService(store, factory: factory), verb: XPCVerb.tabNew, payload: tabNew(pane.id))
+        let fake = await factory.armedTab()
+        #expect(fake.armed == "make test")
+        fake.fireWillType()
+        fake.fireFinished(0, 1)
+        let response = await task.value
+        #expect(response.ok == true)
+        let reply = try JSONDecoder().decode(TabNewReply.self, from: try #require(response.payload))
+        #expect(reply.waitResult == .exited)
+        #expect(pane.tabs.count == before + 1)
     }
 
     @Test func waitRefusesAMultiLineCommand() async throws {

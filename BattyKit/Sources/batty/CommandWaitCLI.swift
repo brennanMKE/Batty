@@ -6,7 +6,7 @@ import Foundation
 /// `--wait`/`--timeout` on `pane split -c` and `tab new -c` (#0668).
 nonisolated enum CommandWaitCLI {
     static let waitDescription = "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit."
-    static let timeoutDescription = "Seconds --wait waits, at most 86400. Defaults to 600. The command keeps running after a timeout."
+    static let timeoutDescription = "Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout."
 
     static func validationError(wait: Bool, timeout: Double?, command: String?) -> String? {
         let command = command.flatMap { $0.isEmpty ? nil : $0 }
@@ -37,7 +37,7 @@ nonisolated enum CommandWaitCLI {
         case .timedOut:
             return (failed, "still running after \(format(timeoutSeconds)) seconds")
         case .shellNotReady:
-            return (failed, "not started after \(format(timeoutSeconds)) seconds: the shell has not reported ready (shell integration missing?)")
+            return (failed, "not started after \(format(CommandWaitDefaults.startTimeoutSeconds)) seconds: the shell has not reported ready (shell integration missing?)")
         case .notStarted:
             return (failed, "the command was not run")
         case .tabClosed:
@@ -46,7 +46,7 @@ nonisolated enum CommandWaitCLI {
     }
 
     static func clientTimeout(wait: Bool, timeout: Double?) -> TimeInterval {
-        wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) + 10 : 3.0
+        wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) + CommandWaitDefaults.startTimeoutSeconds + 10 : 3.0
     }
 
     static func waitProperties() -> [String: CapabilitiesPropertyPayload] {
