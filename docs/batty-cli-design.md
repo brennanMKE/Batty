@@ -10,8 +10,9 @@ Session via the `batty://` URL scheme. The shipped XPC broker supports `ping`,
 `status`, `list`, `session info`, `pane split`, `pane close`, and `notify`;
 `batty id` / `whoami` reads the injected `BATTY_*` context locally. The full
 noun/verb catalog below is still a proposal, not a claim that every listed
-command exists. For the exact as-built surface, use `docs/batty-cli-install.md`
-or `batty --help`.
+command exists. For the exact as-built surface, use `docs/batty-cli-install.md`,
+`batty capabilities` (`--json` for the schema), or `batty <noun> <verb> --help` /
+`batty help <noun> <verb>` for one verb's flags.
 
 ---
 

@@ -32,8 +32,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 struct NewSessionCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "new",
-        abstract: "Create a new Batty session rooted at a directory, printing its id and focused pane id.",
-        helpNames: .long
+        abstract: "Create a new Batty session rooted at a directory, printing its id and focused pane id."
     )
 
     @Argument(help: "Directory for the new session. Defaults to the current directory.")

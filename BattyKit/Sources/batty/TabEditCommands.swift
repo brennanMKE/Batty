@@ -12,8 +12,7 @@ struct TabRenameCommand: ParsableCommand {
         discussion: """
         Give a new title, or --reset to return the tab to its automatic name. \
         Prints nothing unless --json. An unknown tab id exits 4.
-        """,
-        helpNames: .long
+        """
     )
 
     static let nameOrResetMessage = "give a title or --reset, not both"
@@ -70,8 +69,7 @@ struct TabCloseCommand: ParsableCommand {
         refused, since the CLI can't show the confirmation the app would; \
         there is no --force. The app's last tab is refused too. Refusals and \
         an unknown tab id exit 4. Prints nothing unless --json.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.")

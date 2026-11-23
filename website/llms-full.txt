@@ -337,7 +337,7 @@ Hints: read-only, idempotent
 |---|---|---|---|---|---|---|---|
 | `--include-dimensions` | flag | boolean | no | false |  |  | Include `frame` and `visibleRect` dimensions in pane objects. Not included by default. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of a plain-text summary. |
-| `--session` | option | string | no |  |  |  | Session id to inspect. Falls back to the focused session when omitted. |
+| `--session` | option | string | no |  |  |  | Session id to inspect. Falls back to BATTY_SESSION_ID, then the focused session, when omitted. |
 
 ### `batty session focus`
 

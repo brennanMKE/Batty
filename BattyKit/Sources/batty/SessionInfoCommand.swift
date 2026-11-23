@@ -52,7 +52,7 @@ struct SessionInfoCommand: ParsableCommand {
         abstract: "Report the calling/target session's topology slice."
     )
 
-    @Option(name: .long, help: "Session id to inspect. Falls back to the focused session when omitted.")
+    @Option(name: .long, help: "Session id to inspect. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.")
     var session: String?
 
 
@@ -152,7 +152,7 @@ struct SessionInfoCommand: ParsableCommand {
 extension SessionInfoCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to inspect. Falls back to the focused session when omitted.", required: false),
+            "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to inspect. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.", required: false),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text summary.", required: false, defaultValue: "false"),
             "include-dimensions": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--include-dimensions"], type: "boolean", description: "Include `frame` and `visibleRect` dimensions in pane objects. Not included by default.", required: false, defaultValue: "false"),
         ])
@@ -182,8 +182,7 @@ struct SessionFocusCommand: ParsableCommand {
         focus verbs exist specifically to bring what an agent did to the \
         human's attention. Only id-based targeting is implemented; \
         name-based targeting (`<name>`) is not.
-        """,
-        helpNames: .long
+        """
     )
 
     @Argument(help: "Session id to focus. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.")
@@ -278,8 +277,7 @@ struct SessionCloseCommand: ParsableCommand {
         give it (no --force flag exists to bypass this); or closing it \
         would leave Batty with zero sessions. Does not select the \
         session's window or activate it.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "Session id to close. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.")

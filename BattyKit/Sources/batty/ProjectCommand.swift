@@ -58,8 +58,7 @@ struct ProjectListCommand: ParsableCommand {
         order Batty lists them: most recently opened first, then Projects never \
         opened in the order saved. Projects with an open Session are listed last. \
         Read-only.
-        """,
-        helpNames: .long
+        """
     )
 
     @Flag(name: .long, help: "Emit JSON instead of a plain-text table. Root paths stay absolute.")
@@ -145,8 +144,7 @@ struct ProjectOpenCommand: ParsableCommand {
         prompt). If nobody answers within \(ProjectOpenRequest.confirmationBoundSeconds) \
         seconds Batty withdraws the prompt, nothing is opened, and the exit \
         status is 8. Answer the prompt in Batty and run the command again.
-        """,
-        helpNames: .long
+        """
     )
 
     @Argument(help: "Name of the saved Project (case-insensitive).")

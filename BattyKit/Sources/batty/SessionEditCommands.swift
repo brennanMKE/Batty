@@ -14,8 +14,7 @@ struct SessionRenameCommand: ParsableCommand {
         Give a new name, or --reset to return the session to its automatic \
         name. A name pins the title, as renaming in the Sidebar does. Prints \
         nothing unless --json. An unknown session id exits 4.
-        """,
-        helpNames: .long
+        """
     )
 
     static let nameOrResetMessage = "give a name or --reset, not both"
@@ -76,8 +75,7 @@ struct SessionSetCommand: ParsableCommand {
         other; --no-theme follows the Settings Theme again. Theme names \
         ignore case. Every value is checked before anything changes. Prints \
         nothing unless --json. An unknown session id or Theme exits 4.
-        """,
-        helpNames: .long
+        """
     )
 
     static let needsOptionMessage = "give at least one of --color, --reset-color, --theme, --dark-theme, --light-theme or --no-theme"

@@ -24,8 +24,7 @@ struct ReminderListCommand: ParsableCommand {
         first), the Reminders popover's order, with each one's id for \
         `batty reminder cancel`. --session narrows the list to one session; \
         unlike other verbs it never falls back to BATTY_SESSION_ID. Read-only.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "Only this session's Reminders.")
@@ -73,8 +72,7 @@ struct ReminderCancelCommand: ParsableCommand {
         Takes a Reminder id from `batty reminder list`. A pending Reminder is \
         cancelled; a due one is removed, as Done does in the Reminders \
         popover. Prints nothing unless --json. An unknown id exits 4.
-        """,
-        helpNames: .long
+        """
     )
 
     static let idMessage = "the Reminder id must be a UUID from `batty reminder list`"

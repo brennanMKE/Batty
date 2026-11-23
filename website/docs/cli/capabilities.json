@@ -262,7 +262,7 @@
           "session" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Session id to inspect. Falls back to the focused session when omitted.",
+            "description" : "Session id to inspect. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.",
             "names" : [
               "--session"
             ],

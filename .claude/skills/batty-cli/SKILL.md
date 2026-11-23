@@ -25,7 +25,7 @@ Fallback: `env | grep '^BATTY'`. Resolve `$BATTY` once and use `"$BATTY"` everyw
 "$BATTY" status --json         # .status.appVersion
 ```
 
-`capabilities --json` is the only authority for verbs, parameters, defaults and conflicts.
+`capabilities --json` is the only authority for verbs, parameters, defaults and conflicts; `batty <noun> <verb> --help` prints one verb's flags.
 If `cliVersion` is below 1.5.0, or `.status.appVersion` differs from `cliVersion`, tell the human once and use only what `inputSchema` lists.
 Never hard-fail on a version mismatch. `cliVersion == "unknown"` means a SwiftPM-built binary.
 

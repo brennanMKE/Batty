@@ -21,8 +21,7 @@ struct SessionRemindCommand: ParsableCommand {
         until one is chosen. Setting a Reminder replaces any existing one; \
         --cancel succeeds quietly when none is pending. An unknown session id \
         exits 4.
-        """,
-        helpNames: .long
+        """
     )
 
     static let exactlyOneMessage = "specify exactly one of --in, --tomorrow, --at or --cancel"

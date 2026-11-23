@@ -52,8 +52,7 @@ struct BellListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
         abstract: "List the Bell Feed's rows, newest first.",
-        discussion: "Lists the rows the Bell Feed shows, read and unread. Marks nothing read. An unknown session id exits 4.",
-        helpNames: .long
+        discussion: "Lists the rows the Bell Feed shows, read and unread. Marks nothing read. An unknown session id exits 4."
     )
 
     @Option(name: .long, help: "Only this session's rows.")
@@ -101,8 +100,7 @@ struct BellClearCommand: ParsableCommand {
         Mark All Read. Rows stay in the Feed and focus doesn't move. With no \
         target it uses the calling session (BATTY_SESSION_ID). An unknown id \
         exits 4.
-        """,
-        helpNames: .long
+        """
     )
 
     static let moreThanOneTargetMessage = "specify only one of --session, --tab or --all"
@@ -155,8 +153,7 @@ struct BellJumpCommand: ParsableCommand {
         Does what clicking the row does: brings Batty forward on its session, \
         pane and tab, and marks it read. Repeated calls walk unread rows newest \
         to oldest. With nothing unread it prints nothing and exits 0.
-        """,
-        helpNames: .long
+        """
     )
 
     @Flag(name: .long, help: "Emit JSON instead of plain text.")

@@ -307,8 +307,7 @@ struct ProjectCreateCommand: ParsableCommand {
         open` asks the user.
 
         \(projectLayoutSchemaText)
-        """,
-        helpNames: .long
+        """
     )
 
     @OptionGroup var options: ProjectWriteOptions
@@ -340,8 +339,7 @@ struct ProjectEditCommand: ParsableCommand {
         unknown name exits 4 and lists the close matches.
 
         \(projectLayoutSchemaText)
-        """,
-        helpNames: .long
+        """
     )
 
     @Argument(help: "The saved Project's name (case-insensitive) or id.")

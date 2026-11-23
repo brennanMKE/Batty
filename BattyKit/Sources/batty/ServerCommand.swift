@@ -118,8 +118,7 @@ struct ServerStartCommand: ParsableCommand {
         (--no-process-view skips it). --wait waits until something listens \
         on the port (exit 0), the command exits (exit 4) or --timeout passes \
         (exit 4).
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "TCP port the server listens on (1-65535).")
@@ -190,8 +189,7 @@ struct ServerShareCommand: ParsableCommand {
         reuses its Process Status Pane. --tailnet also runs batty server \
         tailnet; if that step fails the share stands and the command exits \
         nonzero.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "TCP port the server listens on (1-65535).")
@@ -237,8 +235,7 @@ struct ServerShareCommand: ParsableCommand {
 struct ServerListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
-        abstract: "List the servers in the toolbar's Servers, one per line: id, name, port, kind (terminal, external, static or photon), state, url.",
-        helpNames: .long
+        abstract: "List the servers in the toolbar's Servers, one per line: id, name, port, kind (terminal, external, static or photon), state, url."
     )
 
     @Flag(name: .long, help: "Emit JSON ({ servers: [...] }) instead of lines.")
@@ -278,8 +275,7 @@ struct ServerServeCommand: ParsableCommand {
         (--no-inject turns that off); photon doesn't. Both bind 127.0.0.1 \
         only. Running serve again on the same folder reuses its server. \
         batty server stop stops it.
-        """,
-        helpNames: .long
+        """
     )
 
     @Argument(help: "Folder to serve. Defaults to this directory.")
@@ -337,8 +333,7 @@ private nonisolated func controlRequest(id: String?, port: Int?, pane: String?) 
 struct ServerStopCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "stop",
-        abstract: "Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.",
-        helpNames: .long
+        abstract: "Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server."
     )
 
     @Argument(help: "Server id. Omit to name it by --port.")
@@ -365,8 +360,7 @@ struct ServerStopCommand: ParsableCommand {
 struct ServerRestartCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "restart",
-        abstract: "Stop a server Batty started and run its command again. Refused for a shared server.",
-        helpNames: .long
+        abstract: "Stop a server Batty started and run its command again. Refused for a shared server."
     )
 
     @Argument(help: "Server id. Omit to name it by --port.")
@@ -393,8 +387,7 @@ struct ServerRestartCommand: ParsableCommand {
 struct ServerUnshareCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "unshare",
-        abstract: "Remove a shared server from the toolbar's Servers without signalling it. Refused for a server Batty started.",
-        helpNames: .long
+        abstract: "Remove a shared server from the toolbar's Servers without signalling it. Refused for a server Batty started."
     )
 
     @Argument(help: "Server id. Omit to name it by --port.")
@@ -431,8 +424,7 @@ struct ServerTailnetCommand: ParsableCommand {
         certificates on. Batty turns off only the mappings it made: on \
         --off, when the server leaves the list, and when Batty quits. A \
         port already served by a mapping Batty didn't make is left alone.
-        """,
-        helpNames: .long
+        """
     )
 
     @Argument(help: "Server id. Omit to name it by --port.")

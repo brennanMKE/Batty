@@ -16,6 +16,21 @@ struct BattyCLI: ParsableCommand {
         defaultSubcommand: NewSessionCommand.self
     )
 
+    static func main() {
+        switch HelpRouting.route(Array(CommandLine.arguments.dropFirst())) {
+        case .passThrough:
+            main(nil)
+        case .help(let arguments):
+            main(arguments)
+        case .unknownCommand(let name):
+            fputs(HelpRouting.unknownCommandMessage(name) + "\n", stderr)
+            exit(withError: ExitCode.validationFailure)
+        case .unknownOption(let option):
+            fputs(HelpRouting.unknownOptionMessage(option) + "\n", stderr)
+            exit(withError: ExitCode.validationFailure)
+        }
+    }
+
     /// The CLI's variant is fixed at compile time, so production only passes
     /// `.current`; taking the flags lets tests build both trees. A flagged
     /// noun (`server`, with the `servers` flag) is not in the tree at all when its flag is off, so

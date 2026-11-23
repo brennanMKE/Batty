@@ -41,8 +41,7 @@ struct TabFocusCommand: ParsableCommand {
         which tab is selected — that's the whole point of focusing a tab \
         rather than a pane. Only id-based targeting is implemented; \
         index-based targeting (`<n>`) is not.
-        """,
-        helpNames: .long
+        """
     )
 
     @Argument(help: "Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.")
@@ -111,8 +110,7 @@ extension TabFocusCommand: CapabilitiesDescribable {
 struct TabNewCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "new",
-        abstract: "Open a new terminal tab in the calling/target pane, printing the tab's id.",
-        helpNames: .long
+        abstract: "Open a new terminal tab in the calling/target pane, printing the tab's id."
     )
 
     @Option(name: .long, help: "Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.")

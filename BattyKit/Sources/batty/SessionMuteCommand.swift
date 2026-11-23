@@ -11,8 +11,7 @@ struct SessionMuteCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mute",
         abstract: "Mute a session's notifications.",
-        discussion: "New bells from the session add no Bell Feed row; existing rows stay. Muting a muted session succeeds. An unknown session id exits 4.",
-        helpNames: .long
+        discussion: "New bells from the session add no Bell Feed row; existing rows stay. Muting a muted session succeeds. An unknown session id exits 4."
     )
 
     static let noSessionOutsideBattyMessage = "run inside a Batty Pane or pass --session"
@@ -43,8 +42,7 @@ struct SessionUnmuteCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "unmute",
         abstract: "Unmute a session's notifications.",
-        discussion: "Bells dropped while muted don't come back. An unknown session id exits 4.",
-        helpNames: .long
+        discussion: "Bells dropped while muted don't come back. An unknown session id exits 4."
     )
 
     @Option(name: .long, help: "Session id. Defaults to BATTY_SESSION_ID.")

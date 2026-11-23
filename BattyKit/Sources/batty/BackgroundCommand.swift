@@ -27,8 +27,7 @@ struct BackgroundListCommand: ParsableCommand {
         fetches the built-in catalog before Background Sets has been opened \
         once; until then only a saved copy is listed. Catalog problems are \
         warnings on stderr; nothing to list exits 4. Read-only.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "Only this set (case-insensitive, exact). \"My Images\" lists My Images.")
@@ -108,8 +107,7 @@ struct BackgroundApplyCommand: ParsableCommand {
         its tabs' own backgrounds, as the sheet does. A Background Sets image \
         may be downloaded first. An image that can't be fetched or copied \
         changes nothing and exits 4. Never changes a Project.
-        """,
-        helpNames: .long
+        """
     )
 
     static let levelMessage = "use at most one of --session, --pane and --tab"

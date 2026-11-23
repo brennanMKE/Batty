@@ -40,8 +40,7 @@ struct NotifyCommand: ParsableCommand {
         summarization pipeline. Requires a resolvable tab: an explicit \
         --tab, BATTY_TAB_ID (injected into every Batty pane at spawn), or \
         the app's currently focused tab.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "Notification title.")

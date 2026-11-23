@@ -262,8 +262,7 @@ struct PaneCloseCommand: ParsableCommand {
         is pane-level close, not tab-level: closing a single tab (removing \
         the pane only if that tab was its last) is a different, smaller \
         operation.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "Pane id to close. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.")
@@ -330,8 +329,7 @@ struct PaneFocusCommand: ParsableCommand {
         moving focus between panes never re-selects tabs. Directional \
         targeting (up/down/left/right) is deferred; only id-based targeting \
         is implemented.
-        """,
-        helpNames: .long
+        """
     )
 
     @Argument(help: "Pane id to focus. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.")
@@ -410,8 +408,7 @@ struct PaneHideCommand: ParsableCommand {
         Refused when the pane is its session's only visible pane (a \
         session must always have at least one visible pane). Does not \
         select the pane's session or activate the window.
-        """,
-        helpNames: .long
+        """
     )
 
     @Option(name: .long, help: "Pane id to hide. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.")
@@ -476,8 +473,7 @@ struct PaneShowCommand: ParsableCommand {
         hidden pane has no shell to run `batty` from. Find hidden pane ids \
         with `batty list --json`. Does not select the pane's session or \
         activate the window.
-        """,
-        helpNames: .long
+        """
     )
 
     // `valueName: "pane-id"` (review round 1, N7): the issue and both docs
