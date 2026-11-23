@@ -390,4 +390,22 @@ nonisolated enum AppServiceClient {
         connection.invalidate()
         return outcome
     }
+
+    // MARK: - Bell Feed and mute (#0704)
+
+    static func bellList(endpoint: NSXPCListenerEndpoint, request: BellListRequest, timeout: TimeInterval) -> Outcome<BellListReply> {
+        perform(verb: XPCVerb.bellList, requestPayload: try? JSONEncoder().encode(request), endpoint: endpoint, timeout: timeout, logLabel: "bellList")
+    }
+
+    static func bellClear(endpoint: NSXPCListenerEndpoint, request: BellClearRequest, timeout: TimeInterval) -> Outcome<BellClearReply> {
+        perform(verb: XPCVerb.bellClear, requestPayload: try? JSONEncoder().encode(request), endpoint: endpoint, timeout: timeout, logLabel: "bellClear")
+    }
+
+    static func bellJump(endpoint: NSXPCListenerEndpoint, timeout: TimeInterval) -> Outcome<BellJumpReply> {
+        perform(verb: XPCVerb.bellJump, requestPayload: nil, endpoint: endpoint, timeout: timeout, logLabel: "bellJump")
+    }
+
+    static func sessionMute(endpoint: NSXPCListenerEndpoint, request: SessionMuteRequest, timeout: TimeInterval) -> Outcome<SessionMuteReply> {
+        perform(verb: XPCVerb.sessionMute, requestPayload: try? JSONEncoder().encode(request), endpoint: endpoint, timeout: timeout, logLabel: "sessionMute")
+    }
 }

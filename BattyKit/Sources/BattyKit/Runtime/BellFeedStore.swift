@@ -50,6 +50,10 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
     /// `init(from:)` forward-compatibility treatment as `repeatCount`:
     /// missing in older-shaped data, defaults to `timestamp`.
     public var firstOccurrenceAt: Date
+    /// Where the row came from. Not part of the collapse rule: a collapsed
+    /// repeat keeps the existing row's source. Missing in older-shaped data,
+    /// it decodes as `.bell` without a message and `.osc` with one.
+    public var source: BellSource
 
     /// Sentinel `windowID`/`sessionID`/`paneID`/`tabID`/`surfaceID` for
     /// entries that don't originate from a real Terminal Session — currently
@@ -74,7 +78,8 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
         summary: String? = nil,
         seen: Bool = false,
         repeatCount: Int = 1,
-        firstOccurrenceAt: Date? = nil
+        firstOccurrenceAt: Date? = nil,
+        source: BellSource? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -88,10 +93,11 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
         self.seen = seen
         self.repeatCount = repeatCount
         self.firstOccurrenceAt = firstOccurrenceAt ?? timestamp
+        self.source = source ?? (message == nil ? .bell : .osc)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, timestamp, windowID, sessionID, paneID, tabID, surfaceID, message, summary, seen, repeatCount, firstOccurrenceAt
+        case id, timestamp, windowID, sessionID, paneID, tabID, surfaceID, message, summary, seen, repeatCount, firstOccurrenceAt, source
     }
 
     /// Manual `Decodable` so a `repeatCount`/`firstOccurrenceAt` key missing
@@ -116,6 +122,7 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
         seen = try container.decode(Bool.self, forKey: .seen)
         repeatCount = try container.decodeIfPresent(Int.self, forKey: .repeatCount) ?? 1
         firstOccurrenceAt = try container.decodeIfPresent(Date.self, forKey: .firstOccurrenceAt) ?? timestamp
+        source = try container.decodeIfPresent(BellSource.self, forKey: .source) ?? (message == nil ? .bell : .osc)
     }
 }
 
@@ -181,6 +188,12 @@ public final class BellFeedStore {
     public private(set) var unseenCount: Int = 0
     /// Every read row: what Clear Read would remove.
     public private(set) var readCount: Int = 0
+
+    /// The newest unread row that belongs to a Terminal Session (the system
+    /// entry has nowhere to go). `entries` is newest-first.
+    public var latestUnreadEntry: BellFeedEntry? {
+        entries.first { !$0.seen && $0.windowID != BellFeedEntry.systemID }
+    }
 
     private func refreshAggregates() {
         let unseen = entries.lazy.filter { !$0.seen }.count

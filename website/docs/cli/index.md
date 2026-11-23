@@ -186,6 +186,28 @@ Hints: idempotent
 - use --theme, --dark-theme/--light-theme or --no-theme, not more than one
 - use --theme, --dark-theme/--light-theme or --no-theme, not more than one
 
+### `batty session mute`
+
+Mute a session's notifications.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
+| `--session` | option | string | no |  |  |  | Session id. Defaults to BATTY_SESSION_ID. |
+
+### `batty session unmute`
+
+Unmute a session's notifications.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
+| `--session` | option | string | no |  |  |  | Session id. Defaults to BATTY_SESSION_ID. |
+
 ## `pane`
 
 ### `batty pane split`
@@ -492,6 +514,45 @@ Hints: destructive
 |---|---|---|---|---|---|---|---|
 | `<id>` | positional | string | yes |  |  |  | The Reminder id from `batty reminder list`. |
 | `--json` | flag | boolean | no | false |  |  | Emit the id, session id and state as JSON. |
+
+## `bell`
+
+### `batty bell list`
+
+List the Bell Feed's rows, newest first.
+
+Hints: read-only, idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
+| `--session` | option | string | no |  |  |  | Only this session's rows. |
+| `--unread` | flag | boolean | no | false |  |  | Only unread rows. |
+
+### `batty bell clear`
+
+Mark Bell Feed rows read.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--all` | flag | boolean | no | false |  |  | Mark every row read, including Batty's own. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
+| `--session` | option | string | no |  |  |  | Session id whose rows to mark read. Defaults to BATTY_SESSION_ID. |
+| `--tab` | option | string | no |  |  |  | Tab id whose rows to mark read. |
+
+- specify only one of --session, --tab or --all
+
+### `batty bell jump`
+
+Go to the newest unread Bell Feed row.
+
+Hints: none
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
 
 ## `server`
 

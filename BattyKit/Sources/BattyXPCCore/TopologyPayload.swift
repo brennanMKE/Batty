@@ -208,8 +208,10 @@ public nonisolated struct TopologySessionPayload: Codable, Sendable, Equatable {
     public let root: TopologySplitNodePayload
     /// The pending Reminder (#0567), omitted from the JSON when there is none.
     public let reminder: TopologyReminderPayload?
+    /// `true` when the Session's notifications are muted; omitted otherwise.
+    public let muted: Bool?
 
-    public init(id: UUID, name: String, path: String?, isActive: Bool, focusedPaneID: UUID, root: TopologySplitNodePayload, reminder: TopologyReminderPayload? = nil) {
+    public init(id: UUID, name: String, path: String?, isActive: Bool, focusedPaneID: UUID, root: TopologySplitNodePayload, reminder: TopologyReminderPayload? = nil, muted: Bool? = nil) {
         self.id = id
         self.name = name
         self.path = path
@@ -217,6 +219,7 @@ public nonisolated struct TopologySessionPayload: Codable, Sendable, Equatable {
         self.focusedPaneID = focusedPaneID
         self.root = root
         self.reminder = reminder
+        self.muted = muted
     }
 }
 

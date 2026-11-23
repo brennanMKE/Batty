@@ -315,4 +315,9 @@ struct MCPToolCatalogTests {
         let names = Set(catalog(Self.flagOff).tools.map(\.name))
         #expect(names.isSuperset(of: ["project_create", "project_edit", "background_list"]))
     }
+
+    @Test func bellAndMuteToolsAreListed() {
+        let names = Set(catalog().tools.map(\.name))
+        #expect(names.isSuperset(of: ["bell_list", "bell_clear", "bell_jump", "session_mute", "session_unmute"]))
+    }
 }

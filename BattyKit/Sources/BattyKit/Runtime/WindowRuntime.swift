@@ -1321,6 +1321,14 @@ public final class WindowRuntime {
         visitFocusedTab()
     }
 
+    /// Whether `jumpToBellEntry` would find the row's Session, Pane and Tab.
+    func canJumpToBellEntry(_ entry: BellFeedEntry) -> Bool {
+        guard let session = sessions.first(where: { $0.id == entry.sessionID }),
+              let pane = session.tree.allPanes.first(where: { $0.id == entry.paneID })
+        else { return false }
+        return pane.tabs.contains(where: { $0.id == entry.tabID })
+    }
+
     public func jumpToBellEntry(_ entry: BellFeedEntry) {
         guard let session = sessions.first(where: { $0.id == entry.sessionID }),
               let pane = session.tree.allPanes.first(where: { $0.id == entry.paneID }),

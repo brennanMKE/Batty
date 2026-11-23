@@ -33,6 +33,8 @@ nonisolated enum MCPInstructions {
              line: "Get the user's attention: `notify`."),
         Hint(tools: ["session_remind"], arguments: [], value: nil,
              line: "Something for later: `session_remind`."),
+        Hint(tools: ["bell_list", "bell_jump"], arguments: [], value: nil,
+             line: "What rang: `bell_list`; go there: `bell_jump`."),
         Hint(tools: ["pane_close", "session_close"], arguments: [], value: nil,
              line: "Close the Panes and Sessions you open when done (`pane_close`, `session_close`)."),
     ]

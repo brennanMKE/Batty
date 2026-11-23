@@ -688,6 +688,92 @@
       "name" : "session set"
     },
     {
+      "abstract" : "Mute a session's notifications.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON instead of plain text.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Session id. Defaults to BATTY_SESSION_ID.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "session mute"
+    },
+    {
+      "abstract" : "Unmute a session's notifications.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON instead of plain text.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Session id. Defaults to BATTY_SESSION_ID.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "session unmute"
+    },
+    {
       "abstract" : "Split the calling/target pane, printing the new pane's id. --command runs a command in it; --wait reports its exit status.",
       "aliases" : [
 
@@ -2509,6 +2595,163 @@
         "type" : "object"
       },
       "name" : "reminder cancel"
+    },
+    {
+      "abstract" : "List the Bell Feed's rows, newest first.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : true
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON instead of plain text.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only this session's rows.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          },
+          "unread" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Only unread rows.",
+            "names" : [
+              "--unread"
+            ],
+            "type" : "boolean"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "bell list"
+    },
+    {
+      "abstract" : "Mark Bell Feed rows read.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+          {
+            "description" : "specify only one of --session, --tab or --all",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "session",
+              "tab",
+              "all"
+            ]
+          }
+        ],
+        "properties" : {
+          "all" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Mark every row read, including Batty's own.",
+            "names" : [
+              "--all"
+            ],
+            "type" : "boolean"
+          },
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON instead of plain text.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "session" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Session id whose rows to mark read. Defaults to BATTY_SESSION_ID.",
+            "names" : [
+              "--session"
+            ],
+            "type" : "string"
+          },
+          "tab" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Tab id whose rows to mark read.",
+            "names" : [
+              "--tab"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "bell clear"
+    },
+    {
+      "abstract" : "Go to the newest unread Bell Feed row.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : false,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON instead of plain text.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "bell jump"
     },
     {
       "abstract" : "Run a dev server in a terminal Pane and list it in the toolbar's Servers, printing the server's id.",

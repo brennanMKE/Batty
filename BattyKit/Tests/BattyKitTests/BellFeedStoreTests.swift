@@ -382,3 +382,76 @@ extension BellFeedStoreTests {
         #expect(ReadStateHeaderActions.selection(nil, afterRemovalIn: []) == nil)
     }
 }
+
+// MARK: - Source and latest unread (#0704, #0699)
+
+extension BellFeedStoreTests {
+    @Test func entrySourceDecodesFromDataWithoutSource() throws {
+        for (message, expected) in [(nil, BellSource.bell), ("hi", BellSource.osc)] as [(String?, BellSource)] {
+            var entry = makeEntry()
+            entry.message = message
+            var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(entry)) as? [String: Any])
+            #expect(object.removeValue(forKey: "source") != nil, "precondition")
+            let decoded = try JSONDecoder().decode(BellFeedEntry.self, from: JSONSerialization.data(withJSONObject: object))
+            #expect(decoded.source == expected)
+        }
+    }
+
+    @Test func collapseIgnoresSource() {
+        let store = BellFeedStore()
+        let tabID = UUID()
+        let now = Date()
+        let osc = BellFeedEntry(timestamp: now, windowID: UUID(), sessionID: UUID(), paneID: UUID(), tabID: tabID,
+                                surfaceID: UUID(), message: "same", source: .osc)
+        var cli = osc
+        cli.id = UUID()
+        cli.timestamp = now.addingTimeInterval(1)
+        cli.firstOccurrenceAt = cli.timestamp
+        cli.source = .cli
+        _ = store.recordOrCollapse(osc)
+        _ = store.recordOrCollapse(cli)
+        #expect(store.entries.count == 1)
+        #expect(store.entries.first?.source == .osc)
+        #expect(store.entries.first?.repeatCount == 2)
+    }
+
+    @Test func latestUnreadEntryIsNewestUnseen() {
+        let store = BellFeedStore()
+        let unread = makeEntry(timestamp: Date(timeIntervalSince1970: 100))
+        let newerRead = makeEntry(seen: true, timestamp: Date(timeIntervalSince1970: 200))
+        store.record(unread)
+        store.record(newerRead)
+        #expect(store.latestUnreadEntry?.id == unread.id)
+    }
+
+    @Test func latestUnreadEntrySkipsSystemEntry() {
+        let store = BellFeedStore()
+        let unread = makeEntry(timestamp: Date(timeIntervalSince1970: 100))
+        let id = BellFeedEntry.systemID
+        store.record(unread)
+        store.record(BellFeedEntry(timestamp: Date(timeIntervalSince1970: 200), windowID: id, sessionID: id, paneID: id,
+                                   tabID: id, surfaceID: id, message: "mem", source: .system))
+        #expect(store.latestUnreadEntry?.id == unread.id)
+    }
+
+    @Test func latestUnreadEntryIsNilWhenAllSeen() {
+        let store = BellFeedStore()
+        store.record(makeEntry(seen: true))
+        #expect(store.latestUnreadEntry == nil)
+    }
+
+    @Test func latestUnreadEntryFollowsCollapsedRepeatToTop() {
+        let store = BellFeedStore()
+        let tabID = UUID()
+        let first = makeEntry(tabID: tabID, timestamp: Date(timeIntervalSince1970: 100))
+        let other = makeEntry(timestamp: Date(timeIntervalSince1970: 200))
+        _ = store.recordOrCollapse(first)
+        _ = store.recordOrCollapse(other)
+        var repeatEntry = makeEntry(tabID: tabID, timestamp: Date(timeIntervalSince1970: 300))
+        repeatEntry.sessionID = first.sessionID
+        repeatEntry.windowID = first.windowID
+        repeatEntry.paneID = first.paneID
+        _ = store.recordOrCollapse(repeatEntry)
+        #expect(store.latestUnreadEntry?.id == first.id)
+    }
+}

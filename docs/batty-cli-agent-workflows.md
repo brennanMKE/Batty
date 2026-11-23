@@ -265,6 +265,12 @@ Session must not switch the active Session" (#0257's 2026-07-27 terminology
 amendment). `pane focus`/`tab focus` also un-hide their target if it was
 hidden — focus must never land on a Pane the human can't see (#0256).
 
+To check what else rang while you worked, `batty bell list --unread --json`
+reads the Bell Feed without marking anything read; rows you posted have
+`"source": "cli"`. `batty bell clear` then marks your Session's rows read
+(rows stay in the Feed, focus doesn't move), and `batty bell jump` takes the
+human to the newest unread row.
+
 A `batty watch` subscriber should read the `session_focused`/`pane_focused`/
 `tab_focused` events as "a `batty {session,pane,tab} focus` call ran", not as
 "the focused Session/Pane/Tab changed" — they fire only from these CLI

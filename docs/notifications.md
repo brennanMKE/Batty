@@ -103,8 +103,14 @@ see `AppStateStore.recordCLINotification(tabID:title:body:playSound:)`
 in section 10. It always resolves to a real tab (an explicit `--tab`,
 `BATTY_TAB_ID` env, or the app's focused tab) and records a plain
 `BellFeedEntry`, the same as a BEL/OSC-9 entry.
-Nothing marks a CLI-originated row except its message text (`title`, or
-`title\nbody` when `--body` is given).
+Each row records its `source` (`bell`, `osc`, `cli` or `system`, #0704);
+the message text is `title`, or `title\nbody` when `--body` is given.
+
+**From the CLI (#0704).** `batty bell list` reads the rows back (marking
+nothing read). `batty bell clear` is a scoped Mark All Read (a Session, a
+Tab, or `--all`; rows stay). `batty bell jump` is a row click on the newest
+unread row. `batty session mute|unmute` is the Sidebar's Mute/Unmute
+Notifications toggle.
 
 A fourth source is not a terminal event at all: a **Session Reminder**
 (#0514), a timer the user set on a Session. `ReminderScheduler` fires it

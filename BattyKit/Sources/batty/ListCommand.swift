@@ -109,7 +109,7 @@ struct ListCommand: ParsableCommand {
     }
 
     private static func sessionLine(_ session: TopologySessionPayload) -> String {
-        let flags = session.isActive ? " active" : ""
+        let flags = (session.isActive ? " active" : "") + (session.muted == true ? " muted" : "")
         let path = session.path.map { " path=\($0)" } ?? ""
         let paneCount = session.allPanes.count
         let reminder = session.reminder?.dueAt.map { " reminder=\($0)" } ?? ""

@@ -161,22 +161,7 @@ public struct BellFeedView: View {
     }
 
     private func pathLabel(for entry: BellFeedEntry) -> String {
-        if entry.sessionID == BellFeedEntry.systemID {
-            return String(localized: "Batty")
-        }
-        // Search all windows' sessions to find the owning session (#0239:
-        // entries can belong to any window's sessions, not just windows[0]).
-        let allSessions = store.windows.flatMap { $0.sessions }
-        guard let session = allSessions.first(where: { $0.id == entry.sessionID }),
-              let pane = session.tree.allPanes.first(where: { $0.id == entry.paneID }),
-              let tab = pane.tabs.first(where: { $0.id == entry.tabID })
-        else {
-            return String(localized: "(closed)")
-        }
-        let paneIndex = (session.tree.allPanes.firstIndex(where: { $0.id == pane.id }) ?? 0) + 1
-        let tabIndex = (pane.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0) + 1
-        let tabLabel = AppStateStore.tabLabel(for: tab, tabIndex: tabIndex)
-        return BellFeedEntry.pathLabel(sessionTitle: session.title, paneIndex: paneIndex, tabLabel: tabLabel)
+        store.bellFeedPathLabel(for: entry)
     }
 }
 

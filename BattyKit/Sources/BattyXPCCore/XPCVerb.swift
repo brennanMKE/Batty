@@ -256,4 +256,20 @@ public nonisolated enum XPCVerb {
     /// Pane. Request `ServerServeRequest`, reply `ServerReply`. Fails with
     /// the `servers` flag off.
     public static let serverServe = "serverServe"
+
+    /// #0704: lists Bell Feed rows. Request `BellListRequest`, reply
+    /// `BellListReply`. Marks nothing read.
+    public static let bellList = "bellList"
+
+    /// #0704: marks a Session's, a Tab's or every row read; rows stay.
+    /// Request `BellClearRequest`, reply `BellClearReply`.
+    public static let bellClear = "bellClear"
+
+    /// #0704: visits the newest unread row like a row click. No request
+    /// payload; reply `BellJumpReply`.
+    public static let bellJump = "bellJump"
+
+    /// #0704: mutes or unmutes a Session's notifications. Request
+    /// `SessionMuteRequest`, reply `SessionMuteReply`.
+    public static let sessionMute = "sessionMute"
 }

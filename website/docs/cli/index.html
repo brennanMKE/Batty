@@ -183,6 +183,26 @@
             <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
             <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
         </ul>
+        <h3 id="verb-session-mute"><code>batty session mute</code></h3>
+        <p>Mute a session&#x27;s notifications.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id. Defaults to BATTY_SESSION_ID.</td></tr>
+            </tbody>
+        </table>
+        <h3 id="verb-session-unmute"><code>batty session unmute</code></h3>
+        <p>Unmute a session&#x27;s notifications.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id. Defaults to BATTY_SESSION_ID.</td></tr>
+            </tbody>
+        </table>
         <h2 id="noun-pane"><code>pane</code></h2>
         <h3 id="verb-pane-split"><code>batty pane split</code></h3>
         <p>Split the calling/target pane, printing the new pane&#x27;s id. --command runs a command in it; --wait reports its exit status.</p>
@@ -472,6 +492,42 @@
             <tbody>
                 <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>The Reminder id from `batty reminder list`.</td></tr>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the id, session id and state as JSON.</td></tr>
+            </tbody>
+        </table>
+        <h2 id="noun-bell"><code>bell</code></h2>
+        <h3 id="verb-bell-list"><code>batty bell list</code></h3>
+        <p>List the Bell Feed&#x27;s rows, newest first.</p>
+        <p>Hints: read-only, idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only this session&#x27;s rows.</td></tr>
+                <tr><td><code>--unread</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Only unread rows.</td></tr>
+            </tbody>
+        </table>
+        <h3 id="verb-bell-clear"><code>batty bell clear</code></h3>
+        <p>Mark Bell Feed rows read.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--all</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Mark every row read, including Batty&#x27;s own.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id whose rows to mark read. Defaults to BATTY_SESSION_ID.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id whose rows to mark read.</td></tr>
+            </tbody>
+        </table>
+        <ul>
+            <li>specify only one of --session, --tab or --all</li>
+        </ul>
+        <h3 id="verb-bell-jump"><code>batty bell jump</code></h3>
+        <p>Go to the newest unread Bell Feed row.</p>
+        <p>Hints: none</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
             </tbody>
         </table>
         <h2 id="noun-server"><code>server</code></h2>

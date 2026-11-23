@@ -362,4 +362,12 @@ struct TopologyPayloadTests {
         #expect(XPCVerb.list == "list")
         #expect(XPCVerb.sessionInfo == "sessionInfo")
     }
+
+    @Test func mutedIsOmittedFromJSONWhenNil() throws {
+        let pane = Self.leafPane()
+        let unmuted = TopologySessionPayload(id: UUID(), name: "S", path: nil, isActive: true, focusedPaneID: pane.id, root: .leaf(pane: pane))
+        #expect(!String(decoding: try JSONEncoder().encode(unmuted), as: UTF8.self).contains("muted"))
+        let muted = TopologySessionPayload(id: UUID(), name: "S", path: nil, isActive: true, focusedPaneID: pane.id, root: .leaf(pane: pane), muted: true)
+        #expect(try JSONDecoder().decode(TopologySessionPayload.self, from: JSONEncoder().encode(muted)).muted == true)
+    }
 }

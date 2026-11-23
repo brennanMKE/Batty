@@ -717,4 +717,69 @@ extension CapabilitiesInputSchemaTests {
         assertSchemaMatchesStoredProperties(try ServerRestartCommand.parse(["--port", "1"]), schema: ServerRestartCommand.capabilitiesInputSchema)
         assertNamesAreInvocable(ServerRestartCommand.capabilitiesInputSchema, helpMessage: ServerRestartCommand.helpMessage())
     }
+
+    // MARK: - Bell and mute (#0704)
+
+    @Test func bellListCommandSchemaMatchesStoredProperties() throws {
+        let instance = try BellListCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: BellListCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(BellListCommand.capabilitiesInputSchema, helpMessage: BellListCommand.helpMessage())
+    }
+
+    @Test func bellClearCommandSchemaMatchesStoredProperties() throws {
+        let instance = try BellClearCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: BellClearCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(BellClearCommand.capabilitiesInputSchema, helpMessage: BellClearCommand.helpMessage())
+    }
+
+    @Test func bellJumpCommandSchemaMatchesStoredProperties() throws {
+        let instance = try BellJumpCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: BellJumpCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(BellJumpCommand.capabilitiesInputSchema, helpMessage: BellJumpCommand.helpMessage())
+    }
+
+    @Test func sessionMuteCommandSchemaMatchesStoredProperties() throws {
+        let instance = try SessionMuteCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: SessionMuteCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(SessionMuteCommand.capabilitiesInputSchema, helpMessage: SessionMuteCommand.helpMessage())
+    }
+
+    @Test func sessionUnmuteCommandSchemaMatchesStoredProperties() throws {
+        let instance = try SessionUnmuteCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: SessionUnmuteCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(SessionUnmuteCommand.capabilitiesInputSchema, helpMessage: SessionUnmuteCommand.helpMessage())
+    }
+
+    @Test func bellListIsReadOnly() throws {
+        #expect(CapabilitiesCommand.annotations(forVerbPath: "bell list").readOnlyHint)
+    }
+
+    @Test func bellClearIsIdempotentAndNotDestructive() {
+        #expect(CapabilitiesCommand.annotations(forVerbPath: "bell clear") == .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false))
+    }
+
+    @Test func bellJumpIsNotIdempotent() {
+        #expect(CapabilitiesCommand.annotations(forVerbPath: "bell jump") == .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false))
+    }
+
+    @Test func sessionMuteIsIdempotent() {
+        let mute = CapabilitiesAnnotationsPayload(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
+        #expect(CapabilitiesCommand.annotations(forVerbPath: "session mute") == mute)
+        #expect(CapabilitiesCommand.annotations(forVerbPath: "session unmute") == mute)
+    }
+
+    @Test func bellClearConflictsMatchValidate() throws {
+        let values: [String: [String]] = ["session": ["--session", UUID().uuidString], "tab": ["--tab", UUID().uuidString], "all": ["--all"]]
+        let conflicts = BellClearCommand.capabilitiesInputSchema.conflicts
+        #expect(conflicts.count == 1)
+        for conflict in conflicts {
+            let parameters = try #require(conflict.parameters)
+            #expect(Set(parameters) == Set(values.keys))
+            for (i, a) in parameters.enumerated() {
+                for b in parameters[(i + 1)...] {
+                    #expect(throws: (any Error).self) { try BellClearCommand.parse((values[a] ?? []) + (values[b] ?? [])) }
+                }
+            }
+        }
+    }
 }

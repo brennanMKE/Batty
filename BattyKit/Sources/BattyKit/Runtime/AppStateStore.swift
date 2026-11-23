@@ -2398,7 +2398,8 @@ public final class AppStateStore {
                     tabID: location.tab.id,
                     surfaceID: surfaceID,
                     message: nil,
-                    seen: effectivelySeen
+                    seen: effectivelySeen,
+                    source: .bell
                 )
                 routeRealTabBell(entry, in: window, at: location, trigger: .bel)
             }
@@ -2426,7 +2427,8 @@ public final class AppStateStore {
                 tabID: location.tab.id,
                 surfaceID: surfaceID,
                 message: message,
-                seen: effectivelySeen
+                seen: effectivelySeen,
+                source: .osc
             )
             routeRealTabBell(entry, in: window, at: location, trigger: .oscNotification)
             return
@@ -2482,7 +2484,8 @@ public final class AppStateStore {
                 tabID: location.tab.id,
                 surfaceID: location.tab.id,
                 message: Self.formatNotifyMessage(title: title, body: body),
-                seen: effectivelySeen
+                seen: effectivelySeen,
+                source: .cli
             )
             routeRealTabBell(entry, in: window, at: location, trigger: .cliNotification, playSound: playSound)
             return .posted
@@ -2521,7 +2524,8 @@ public final class AppStateStore {
             tabID: BellFeedEntry.systemID,
             surfaceID: BellFeedEntry.systemID,
             message: message,
-            seen: false
+            seen: false,
+            source: .system
         )
         bellFeed.record(entry)
         notifier?.postFootprintWarning(
@@ -2643,6 +2647,28 @@ public final class AppStateStore {
             nsWindow.makeKeyAndOrderFront(nil)
         }
         owningWindow.jumpToBellEntry(entry)
+    }
+
+    /// Visits the newest unread row the way a row click does (mark read, then
+    /// jump), and brings its Window forward. Rows whose Window, Session, Pane
+    /// or Tab is gone are marked read and skipped. Returns the visited row, or
+    /// nil when nothing was unread. Event-origin only (XPC dispatch, a key
+    /// event); shared by `batty bell jump` and the #0699 shortcut.
+    @discardableResult
+    public func jumpToLatestUnreadBell() -> BellFeedEntry? {
+        for _ in 0..<bellFeed.entries.count {
+            guard let entry = bellFeed.latestUnreadEntry else { return nil }
+            guard let window = windows.first(where: { $0.id.value == entry.windowID }),
+                  window.canJumpToBellEntry(entry) else {
+                markBellSeen(id: entry.id)
+                continue
+            }
+            markBellSeen(id: entry.id)
+            window.jumpToBellEntry(entry)
+            activateWindow(window)
+            return entry
+        }
+        return nil
     }
 
     /// Returns the `NSWindow` registered for `windowID`, if any.

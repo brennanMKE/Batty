@@ -59,7 +59,8 @@ extension SessionRuntime {
             isActive: isActive,
             focusedPaneID: tree.focusedPaneID,
             root: tree.root.topologyPayload(focusedPaneID: tree.focusedPaneID, includeDimensions: includeDimensions),
-            reminder: reminder?.topologyPayload(calendar: reminderCalendar)
+            reminder: reminder?.topologyPayload(calendar: reminderCalendar),
+            muted: notificationsMuted ? true : nil
         )
     }
 

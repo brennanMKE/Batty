@@ -46,6 +46,8 @@ and neither approves startup commands. There is still no `delete` verb.
 **`background`** is a noun with one read-only verb, `list` (#0700, 1.5.0): the
 Background Sets images (by their full-size URL) and My Images (by digest) a
 Project can use.
+**`bell`** is the eighth noun (1.5.0, #0704), with `list`, `clear` and `jump`:
+read the Bell Feed back, mark rows read, and visit the newest unread row.
 **`agent`** is a deliberate sixth noun, scoped to agent integration (#0647, ships in 1.5.0). It has two verbs: `install`, which
 installs the bundled skill, the MCP server entry and optionally a project
 snippet, so it is not named `mcp install`; and `context` (#0661), which prints
@@ -157,6 +159,7 @@ only if needed · **[skip]** off-mission for Batty.
 - `batty reminder list [--session <id>] [--json]` · `batty reminder cancel <id> [--json]` **[XPC, shipped, #0703]** — `reminder` is its own noun because the list spans every Session in every Window, like the Reminders popover. `cancel` cancels a pending Reminder or removes a due one (Done).
 - `batty background apply [--session <id> | --pane <id> | --tab <id>] (<source> | --none | --opacity N | --terminal-opacity N) [--json]` **[XPC, shipped, #0703]** — the Set Session/Pane/Tab Background sheet for a live level, with the same image sources as `project create`; it never changes a Project or a Tab's Project seed.
 - `batty session remind [<text>] [--session <id>] (--in <5m|2h|1h30m> | --at HH:MM | --tomorrow [--at HH:MM] | --cancel) [--note <text>] [--json]` — set, replace or cancel the Session's Reminder **[XPC, shipped, #0567; text argument and `--at` for later today, #0631]**. The text is the positional argument or `--note`, not both. `--tomorrow` without `--at` uses the app's Tomorrow time (the last Tomorrow time chosen in the Reminder bar's Pick Date & Time…, 9:00 AM until one is chosen; the CLI never changes it); cancel is idempotent; an unknown Session exits `4`. Like a GUI-set Reminder, its notification is scheduled with macOS and still arrives after a quit (#0566).
+- `batty session mute|unmute [--session <id>] [--json]` — the Sidebar's Mute/Unmute Notifications **[XPC, shipped, #0704]**. Defaults to `BATTY_SESSION_ID`, with no focused-Session fallback; outside Batty with no `--session` it is a usage error. Idempotent; existing rows stay; in-memory like the Sidebar toggle (not written back to a Project). An unknown Session exits `4`.
 - `batty tab color <color>` — per-tab tint (the Session color shipped as `session set --color`, #0703). *(supacode & cmux have per-tab/repo color)* — optional polish.
 
 ### D. Activity display for agents  [activity, 1-way]  ← the "present agent activity" ask
@@ -166,6 +169,9 @@ renders them in the session sidebar / pane chrome / bell feed it already has.
 - `batty notify --title <t> [--body <b>] [--sound] [--tab <id>]` — post a
   notification into Batty's **Bell Feed** (and optional system notification).
   **Shipped over XPC.** *(herdr `notification.show`, cmux `notify`)*
+- `batty bell list [--session <id>] [--unread] [--json]` — the Feed's rows, newest first, read and unread, with `source` (`bell`, `osc`, `cli`, `system`), `title`/`body` split from the message, and ISO 8601 UTC `time`/`firstTime`. Marks nothing read **[XPC, shipped, #0704]**.
+- `batty bell clear [--session <id> | --tab <id> | --all] [--json]` — Mark All Read, scoped: rows stay in the Feed, counters drop, focus doesn't move. Defaults to `BATTY_SESSION_ID`; only `--all` marks the system entry. `--json` returns `{"marked": N}` **[XPC, shipped, #0704]**.
+- `batty bell jump [--json]` — does what clicking the newest unread row does (Window forward, Session/Pane/Tab selected, the Tab visited so its rows leave). Dead rows are marked read and skipped. With nothing unread it prints nothing and exits 0 (`{"jumped": false}`) **[XPC, shipped, #0704]**.
 - A future activity-status command (originally sketched as
   `batty status <key> <text>` / `batty status clear <key>`) — a live status
   pill on the Session's Sidebar row
@@ -189,7 +195,7 @@ renders them in the session sidebar / pane chrome / bell feed it already has.
 - `batty ping` — check whether the broker is reachable **[XPC, shipped]**. *(all three)*
 - `batty status [--json]` — live process and topology counts **[XPC, shipped]**. `--json` also reports every failure state as JSON (**#0384**).
 - `batty list [sessions|panes|tabs] [--json]` — enumerate live state **[XPC, shipped]**. *(all three: `*.list`)*
-- `batty session info [--session <id>] [--json]` — one Session's topology slice **[XPC, shipped]**. Both this and `list` carry a `reminder` object (`id`, `dueAt`, `note`, `kind`, `createdAt`; ISO 8601 UTC dates) on a Session with a pending Reminder, omitted otherwise; plain text appends `reminder=<dueAt>` (#0567).
+- `batty session info [--session <id>] [--json]` — one Session's topology slice **[XPC, shipped]**. Both this and `list` carry a `reminder` object (`id`, `dueAt`, `note`, `kind`, `createdAt`; ISO 8601 UTC dates) on a Session with a pending Reminder, omitted otherwise; plain text appends `reminder=<dueAt>` (#0567). A muted Session carries `muted: true` (omitted otherwise) and plain text appends `muted` (#0704).
 - `batty capabilities [--json]` — list supported verbs **[static, no XPC round trip]**. **Landed (#0384).** *(cmux)*
 
 ### F. App / window / theme  [core, 1-way]

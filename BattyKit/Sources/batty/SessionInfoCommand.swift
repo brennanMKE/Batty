@@ -11,7 +11,7 @@ struct SessionNounCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "session",
         abstract: "Inspect or control a Batty session.",
-        subcommands: [SessionInfoCommand.self, SessionFocusCommand.self, SessionCloseCommand.self, SessionRemindCommand.self, SessionRenameCommand.self, SessionSetCommand.self]
+        subcommands: [SessionInfoCommand.self, SessionFocusCommand.self, SessionCloseCommand.self, SessionRemindCommand.self, SessionRenameCommand.self, SessionSetCommand.self, SessionMuteCommand.self, SessionUnmuteCommand.self]
     )
 }
 
@@ -118,7 +118,7 @@ struct SessionInfoCommand: ParsableCommand {
 
 
     private static func printPlainText(_ payload: TopologySessionPayload, includeDimensions: Bool) {
-        let flags = payload.isActive ? " active" : ""
+        let flags = (payload.isActive ? " active" : "") + (payload.muted == true ? " muted" : "")
         let path = payload.path.map { " path=\($0)" } ?? ""
         let reminder = payload.reminder?.dueAt.map { " reminder=\($0)" } ?? ""
         print("session \(payload.id) \"\(payload.name)\"\(flags)\(path)\(reminder)")

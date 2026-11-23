@@ -24,7 +24,7 @@ struct BattyCLI: ParsableCommand {
         var commands: [ParsableCommand.Type] = [
             NewSessionCommand.self, PingCommand.self, StatusCommand.self, ListCommand.self,
             SessionNounCommand.self, PaneNounCommand.self, TabNounCommand.self, ProjectNounCommand.self,
-            BackgroundNounCommand.self, ReminderNounCommand.self,
+            BackgroundNounCommand.self, ReminderNounCommand.self, BellNounCommand.self,
         ]
         if flags.servers {
             commands.append(ServerNounCommand.self)

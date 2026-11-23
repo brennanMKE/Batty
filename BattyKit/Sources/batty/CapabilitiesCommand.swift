@@ -211,6 +211,11 @@ struct CapabilitiesCommand: ParsableCommand {
         "edit": .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
         // Removes a Reminder for good; a second cancel finds no such id.
         "cancel": .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
+        // Rows stay in the Bell Feed; marks them read.
+        "clear": .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
+        // Each call visits the next unread Tab.
+        "jump": .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
+        "mute": .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
     ]
 
     /// The explicit per-verb-path opt-in into `annotationsByArchetype` — see
@@ -258,6 +263,11 @@ struct CapabilitiesCommand: ParsableCommand {
         "server unshare": "unshare",
         "server tailnet": "tailnet",
         "server serve": "start",
+        "bell list": "list",
+        "bell clear": "clear",
+        "bell jump": "jump",
+        "session mute": "mute",
+        "session unmute": "mute",
     ]
 
     static func annotations(forVerbPath verbPath: String) -> CapabilitiesAnnotationsPayload {

@@ -617,6 +617,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 pendingRequests.resolve(requestID, with: Self.encode(response))
             }
 
+        case XPCVerb.bellList, XPCVerb.bellClear, XPCVerb.bellJump, XPCVerb.sessionMute:
+            Task { @MainActor [pendingRequests, storeProvider] in
+                pendingRequests.resolve(requestID, with: Self.encode(Self.bellResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
+            }
+
         default:
             logger.error("perform: unknown verb \(decoded.verb, privacy: .public)")
             pendingRequests.resolve(requestID, with: Self.unknownVerbResponse(decoded.verb))

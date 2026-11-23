@@ -34,6 +34,7 @@ Click **Remove…** on an agent's row. Removed files move to `AgentGuidanceBacku
 - Run a command that needs your answer (a y/N prompt, `sudo`, a login) in a new Pane you can type into: `batty pane split -c "scripts/deploy.sh" --wait`. The agent tells you what to answer and never answers for you.
 - Post to the Bell Feed: `batty notify --title "Tests passed"`.
 - Set a Reminder: `batty session remind`.
+- See what rang and go there: `batty bell list --unread`, `batty bell jump`.
 - Close what they opened: `batty pane close` and `batty session close`.
 
 Each command has a matching MCP tool. `batty capabilities` lists them all.
