@@ -51,7 +51,7 @@ public nonisolated enum AgentInstallAction: Sendable, Equatable {
     public var summary: String {
         switch self {
         case let .stageMarketplace(directory):
-            "Stage the Claude Code plugin marketplace in \(directory.path(percentEncoded: false))"
+            "Stage the Claude Code plugin (skill, MCP server, SessionStart hook running `agent context`) in \(directory.path(percentEncoded: false))"
         case let .runClaude(executable, arguments):
             "Run \(executable.path(percentEncoded: false)) \(arguments.joined(separator: " "))"
         case let .printClaudeCommands(commands):

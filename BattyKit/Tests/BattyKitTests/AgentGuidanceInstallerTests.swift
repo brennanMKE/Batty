@@ -104,6 +104,44 @@ nonisolated struct AgentGuidanceInstallerTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.home.path(percentEncoded: false)) == before)
     }
 
+    @Test func dryRunSummaryNamesTheSessionStartHook() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let runner = RecordingCommandRunner()
+        let plan = fixture.installer(runner: runner, executables: ["claude": claude]).plan(identity: try fixture.identity())
+        let stage = try #require(plan.actions.first { if case .stageMarketplace = $0 { true } else { false } })
+        #expect(stage.summary.contains("SessionStart hook"))
+        #expect(stage.summary.contains("agent context"))
+        #expect(plan.render().contains("SessionStart hook"))
+        #expect(plan.render().contains("agent context"))
+        #expect(runner.calls.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: fixture.home.appending(path: "Library/Application Support").path(percentEncoded: false)))
+    }
+
+    @Test(arguments: [
+        "{ \"hooks\" :{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo mine\"}]}]},\n\t\"model\":\"opus\"  }\n",
+        "",
+        "{\"hooks\":",
+    ])
+    func claudeInstallLeavesSettingsJSONByteForByte(contents: String) throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        try fixture.mkdir(".claude")
+        let settings = fixture.home.appending(path: ".claude/settings.json")
+        let original = Data(contents.utf8)
+        try original.write(to: settings)
+        let installer = fixture.installer(executables: ["claude": claude])
+        let identity = try fixture.identity()
+        for _ in 0..<2 {
+            #expect(!installer.apply(installer.plan(identity: identity)).hasFailures)
+            #expect(try Data(contentsOf: settings) == original)
+        }
+        _ = installer.apply(installer.removalPlan(identity: identity, hosts: [.claudeCode]))
+        #expect(try Data(contentsOf: settings) == original)
+        let names = try FileManager.default.contentsOfDirectory(atPath: fixture.home.appending(path: ".claude").path(percentEncoded: false))
+        #expect(names.filter { $0.hasPrefix("settings.json") } == ["settings.json"])
+    }
+
     @Test func detectsHostsFromHomeDirectoriesAndEnvironment() throws {
         let fixture = try AgentInstallFixture()
         defer { fixture.cleanUp() }

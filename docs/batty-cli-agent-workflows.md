@@ -541,7 +541,8 @@ The app bundle carries this skill at
   `batty` or `batty-beta`, with the skill and an MCP server running the
   bundled CLI by absolute path, and a `SessionStart` hook that runs `agent
   context`, so a session started in a Pane learns which Pane before its first
-  turn), then runs `claude plugin marketplace add` and
+  turn, plus the shared rules (status Panes, servers, interactive commands in a
+  `--wait` Pane, closing what it opens)), then runs `claude plugin marketplace add` and
   `claude plugin install`. Both are safe to re-run. When `claude` isn't found
   it prints the two commands instead.
 - **Cursor and OpenCode:** the skill, plus an MCP entry merged into

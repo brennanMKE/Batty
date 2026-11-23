@@ -4,7 +4,7 @@ Everything on this page is optional and stays off until you set it up; Batty wor
 
 ## What an agent knows
 
-Every terminal Pane sets `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID`. `batty agent context` prints which Session, Tab and Pane the agent is in, plus the rules for driving Batty; outside Batty it prints nothing. The MCP server's instructions name the same Pane, and a command or tool given no target acts on the caller's own Pane.
+Every terminal Pane sets `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID`. `batty agent context` prints which Session, Tab and Pane the agent is in, plus the rules for driving Batty; outside Batty it prints nothing. The MCP server's instructions name the same Pane, and a command or tool given no target acts on the caller's own Pane. For Claude Code, the plugin's SessionStart hook adds this note to every new session started in a Pane, so you don't need a Batty note in `CLAUDE.md`; other agents get the Pane and the key rules from the MCP server's instructions.
 
 ## Setting it up
 
