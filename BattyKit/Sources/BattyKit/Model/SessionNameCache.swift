@@ -7,14 +7,13 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "SessionNameCache")
 
-/// One remembered folder: the user's chosen Session title and color, and
-/// (reserved for #0724) symbol. Despite the type's name, any field may be
+/// One remembered folder: the user's chosen Session title, color and symbol. Despite the type's name, any field may be
 /// absent on its own.
 public struct SessionNameCacheEntry: Codable, Sendable, Hashable {
     public var path: String
     public var name: String?
     public var colorIndex: Int?
-    /// Owned by #0724 (Session symbol); unused until then.
+    /// A user-chosen Session SF Symbol (#0724).
     public var symbolName: String?
     public var lastUsedAt: Date
 
@@ -225,6 +224,40 @@ public final class SessionNameCache {
     public func hasRememberedColor(forPath path: String) -> Bool {
         guard !path.isEmpty else { return false }
         return entriesByPath[path]?.colorIndex != nil
+    }
+
+    public func recordSymbol(path: String, symbolName: String) {
+        let trimmed = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty, !trimmed.isEmpty, isProjectDirectory(path) else { return }
+        var entry = entriesByPath[path] ?? SessionNameCacheEntry(path: path, name: nil, lastUsedAt: clock())
+        entry.symbolName = trimmed
+        entry.lastUsedAt = clock()
+        entriesByPath[path] = entry
+        enforceCap()
+        scheduleSave()
+    }
+
+    public func removeSymbol(forPath path: String) {
+        guard var entry = entriesByPath[path], entry.symbolName != nil else { return }
+        entry.symbolName = nil
+        store(entry)
+        scheduleSave()
+    }
+
+    /// Touches the entry's LRU stamp; call only from event paths, never a view body.
+    public func rememberedSymbolName(forPath path: String) -> String? {
+        guard !path.isEmpty, var entry = entriesByPath[path],
+              let name = entry.symbolName, !name.isEmpty else { return nil }
+        entry.lastUsedAt = clock()
+        entriesByPath[path] = entry
+        scheduleSave()
+        return name
+    }
+
+    /// Pure read (no LRU touch, no save) so view bodies may call it.
+    public func hasRememberedSymbol(forPath path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        return !(entriesByPath[path]?.symbolName ?? "").isEmpty
     }
 
     private func store(_ entry: SessionNameCacheEntry) {

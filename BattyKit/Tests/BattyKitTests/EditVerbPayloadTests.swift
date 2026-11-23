@@ -9,6 +9,22 @@ nonisolated struct EditVerbPayloadTests {
         try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value)) == value
     }
 
+    @Test func sessionSetRequestWithSymbolRoundTrips() throws {
+        #expect(try roundTrips(SessionSetRequest(sessionID: UUID(), symbolName: "leaf.fill")))
+        #expect(try roundTrips(SessionSetRequest(sessionID: nil, symbol: "hammer")))
+        #expect(try roundTrips(SessionSetRequest(sessionID: nil, resetSymbol: true)))
+        #expect(try roundTrips(SessionEditReply(sessionID: UUID(), title: "t", color: "green", symbolName: "leaf.fill")))
+    }
+
+    @Test func sessionSetRequestDecodesWithoutSymbolKeys() throws {
+        let json = #"{"color":"green","resetColor":false,"clearTheme":false}"#
+        let request = try JSONDecoder().decode(SessionSetRequest.self, from: Data(json.utf8))
+        #expect(request.color == "green")
+        #expect(request.symbol == nil)
+        #expect(request.symbolName == nil)
+        #expect(!request.resetSymbol)
+    }
+
     @Test func everyRequestRoundTripsOffTheMainActor() throws {
         let id = UUID()
         #expect(try roundTrips(SessionRenameRequest(sessionID: id, name: "Build")))

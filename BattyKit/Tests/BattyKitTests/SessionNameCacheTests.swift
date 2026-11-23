@@ -504,3 +504,90 @@ struct SessionNameCacheColorTests {
         #expect(cache.snapshot().first?.lastUsedAt == before)
     }
 }
+
+@MainActor
+struct SessionNameCacheSymbolTests {
+    private let widget = "/Users/test/Developer/Widget"
+
+    private func makeTempURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("batty-name-cache-\(UUID().uuidString)")
+            .appendingPathComponent("session-name-cache.json")
+    }
+
+    private func cleanup(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    private func makeCache(_ url: URL, clock: @escaping () -> Date = Date.init) -> SessionNameCache {
+        SessionNameCache(fileURL: url, debounce: .zero, clock: clock, homeDirectory: "/Users/test")
+    }
+
+    @Test func recordSymbolKeepsNameAndColor() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget Work")
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.recordSymbol(path: widget, symbolName: "leaf.fill")
+        let entry = cache.snapshot().first
+        #expect(entry?.name == "Widget Work")
+        #expect(entry?.colorIndex == 7)
+        #expect(entry?.symbolName == "leaf.fill")
+    }
+
+    @Test func removeSymbolKeepsOtherFields() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget Work")
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.recordSymbol(path: widget, symbolName: "leaf.fill")
+        cache.removeSymbol(forPath: widget)
+        let entry = cache.snapshot().first
+        #expect(entry?.name == "Widget Work")
+        #expect(entry?.colorIndex == 7)
+        #expect(entry?.symbolName == nil)
+    }
+
+    @Test func removingLastFieldDropsEntry() throws {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.recordSymbol(path: widget, symbolName: "leaf.fill")
+        try #require(cache.entryCount == 1)
+        cache.removeSymbol(forPath: widget)
+        #expect(cache.entryCount == 0)
+    }
+
+    @Test func roundTripsSymbolOnlyEntry() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.recordSymbol(path: widget, symbolName: "leaf.fill")
+        cache.save()
+        let reloaded = makeCache(url)
+        #expect(reloaded.rememberedSymbolName(forPath: widget) == "leaf.fill")
+        #expect(reloaded.lookup(path: widget) == nil)
+    }
+
+    @Test func homeNeverRecordsSymbol() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let cache = makeCache(url)
+        cache.recordSymbol(path: "/Users/test", symbolName: "leaf.fill")
+        #expect(cache.snapshot().isEmpty)
+    }
+
+    @Test func hasRememberedSymbolDoesNotTouchLastUsedAt() {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        var now = Date(timeIntervalSince1970: 1_000)
+        let cache = makeCache(url, clock: { now })
+        cache.recordSymbol(path: widget, symbolName: "leaf.fill")
+        let before = cache.snapshot().first?.lastUsedAt
+        now = Date(timeIntervalSince1970: 2_000)
+        #expect(cache.hasRememberedSymbol(forPath: widget))
+        #expect(cache.snapshot().first?.lastUsedAt == before)
+    }
+}

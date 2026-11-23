@@ -86,6 +86,13 @@ public final class SessionRuntime: Identifiable {
     /// The backing Project's arbitrary SF Symbol name, when it has one;
     /// wins over `projectSymbol` when drawing.
     public internal(set) var projectSymbolName: String?
+    /// A plain Session's own SF Symbol, drawn in place of the dot (#0724).
+    /// In-memory, like `titleOverride`/`colorOverride`; the folder's choice is
+    /// remembered by `SessionNameCache`. Ignored while `projectID != nil`.
+    public internal(set) var sessionSymbolName: String?
+    /// `true` once the user chose `sessionSymbolName`; `cd` never rewrites a
+    /// pinned symbol. Ignored while `projectID != nil`.
+    public internal(set) var symbolOverride: Bool = false
     @ObservationIgnored public let paneFrames: PaneFrameTracker
 
     /// Clipboard-read confirmation awaiting the user's answer, shown via

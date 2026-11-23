@@ -402,7 +402,7 @@ Hints: idempotent
 
 ### `batty session set`
 
-Set or reset a session's color and Theme.
+Set or reset a session's color, symbol and Theme.
 
 Hints: idempotent
 
@@ -414,10 +414,14 @@ Hints: idempotent
 | `--light-theme` | option | string | no |  |  |  | The Theme for Light appearance. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the session's Theme). |
 | `--reset-color` | flag | boolean | no | false |  |  | Return the session to automatic colors. |
+| `--reset-symbol` | flag | boolean | no | false |  |  | Return the session to its plain dot. |
 | `--session` | option | string | no |  |  |  | Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted. |
+| `--symbol` | option | string | no |  | folder, terminal, code, hammer, tools, package, branch, checklist, extension, macApp, iPhoneApp, web, server, cloud, network, security, link, qrCode, chip, wireless, light, home, art, grid, craft, video, game, document, learning, chart, calendar, social, community, ai, model, map, music |  | A curated symbol. |
+| `--symbol-name` | option | string | no |  |  |  | Any SF Symbol name, exactly as Apple's SF Symbols app shows it (e.g. leaf.fill). |
 | `--theme` | option | string | no |  |  |  | A Theme for both Dark and Light appearance. |
 
 - --color and --reset-color can't be used together
+- use --symbol, --symbol-name or --reset-symbol, not more than one
 - use --theme, --dark-theme/--light-theme or --no-theme, not more than one
 - use --theme, --dark-theme/--light-theme or --no-theme, not more than one
 

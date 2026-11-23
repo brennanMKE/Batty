@@ -11,6 +11,7 @@ public struct SessionSidebarView: View {
     @State private var renameDraft: String = ""
     @State private var themingSessionID: UUID?
     @State private var coloringSessionID: UUID?
+    @State private var symbolSessionID: UUID?
     @State private var backgroundSettingsPaneID: UUID?
     @State private var backgroundSettingsSessionID: UUID?
 
@@ -44,11 +45,15 @@ public struct SessionSidebarView: View {
         iconName: String? = nil,
         projectSymbolName: String? = nil,
         reminder: String? = nil,
-        tint: String? = nil
+        tint: String? = nil,
+        sessionSymbolName: String? = nil
     ) -> String {
         var value = isSelected ? "selected" : "unselected"
         if session.unseenBellCount > 0 { value += ", \(session.unseenBellCount) unseen" }
         if let projectSymbol { value += ", Project, \(ProjectAppearance.displayName(symbol: projectSymbol, customName: projectSymbolName)) symbol" }
+        if projectSymbol == nil, let sessionSymbolName, !sessionSymbolName.isEmpty {
+            value += ", symbol \(ProjectAppearance.legacySymbol(forSystemName: sessionSymbolName)?.displayName ?? sessionSymbolName)"
+        }
         if let tint { value += ", tint \(tint)" }
         if let iconName { value += ", icon \(iconName)" }
         if session.projectBackgroundImageProblem != nil { value += ", background image problem" }
@@ -73,7 +78,11 @@ public struct SessionSidebarView: View {
     fileprivate static func rowIconName(for session: SessionRuntime) -> String? {
         guard exposesRowIcon else { return nil }
         let symbol = session.projectID != nil ? (session.projectSymbol ?? .default) : nil
-        return SessionRowIcon.systemName(projectSymbol: symbol, customName: session.projectSymbolName)
+        return SessionRowIcon.systemName(
+            projectSymbol: symbol,
+            customName: session.projectSymbolName,
+            sessionSymbolName: session.sessionSymbolName
+        )
     }
 
     fileprivate static func rowTint(for session: SessionRuntime) -> String? {
@@ -123,6 +132,7 @@ public struct SessionSidebarView: View {
                 },
                 onTheme: { themingSessionID = $0 },
                 onSetColor: { coloringSessionID = $0 },
+                onSetSymbol: { symbolSessionID = $0 },
                 onBackground: { backgroundSettingsSessionID = $0 },
                 onPaneBackground: { backgroundSettingsPaneID = $0 }
             )
@@ -167,6 +177,19 @@ public struct SessionSidebarView: View {
                 onCancel: { renamingSessionID = nil }
             )
         }
+        .sheet(item: symbolBinding) { session in
+            SymbolPickerSheet(
+                selectedName: session.sessionSymbolName ?? "",
+                color: session.sessionColor.color,
+                identifierPrefix: "session-symbol",
+                usesReturnKeyMonitor: false,
+                choose: {
+                    windowRuntime.setSessionSymbol(id: session.id, to: $0)
+                    symbolSessionID = nil
+                },
+                cancel: { symbolSessionID = nil }
+            )
+        }
         .sheet(item: themingBinding, onDismiss: { store.endSessionThemePreviews(in: windowRuntime) }) { session in
             SessionThemeSelectorView(
                 isPresented: themingPresentedBinding,
@@ -209,6 +232,13 @@ public struct SessionSidebarView: View {
         Binding(
             get: { windowRuntime.sessions.first { $0.id == renamingSessionID } },
             set: { renamingSessionID = $0?.id }
+        )
+    }
+
+    private var symbolBinding: Binding<SessionRuntime?> {
+        Binding(
+            get: { windowRuntime.sessions.first { $0.id == symbolSessionID } },
+            set: { symbolSessionID = $0?.id }
         )
     }
 
@@ -299,6 +329,7 @@ extension SessionSidebarView {
                 onRename: { actions().onRename(session) },
                 onTheme: { actions().onTheme(session.id) },
                 onSetColor: { actions().onSetColor(session.id) },
+                onSetSymbol: { actions().onSetSymbol(session.id) },
                 onBackground: { actions().onBackground(session.id) }
             )
             .environment(\.appStateStore, store)
@@ -323,6 +354,7 @@ extension SessionSidebarView {
                 onRename: { actions().onRename(session) },
                 onTheme: { actions().onTheme(session.id) },
                 onSetColor: { actions().onSetColor(session.id) },
+                onSetSymbol: { actions().onSetSymbol(session.id) },
                 onBackground: { actions().onBackground(session.id) }
             )
             .environment(\.appStateStore, store)
@@ -381,6 +413,7 @@ private struct SessionSidebarRow: View {
     let onRename: () -> Void
     let onTheme: () -> Void
     let onSetColor: () -> Void
+    let onSetSymbol: () -> Void
     let onBackground: () -> Void
 
     /// The row merges every accessibility child into one element, so the
@@ -406,6 +439,7 @@ private struct SessionSidebarRow: View {
                 onRename: onRename,
                 onTheme: onTheme,
                 onSetColor: onSetColor,
+                onSetSymbol: onSetSymbol,
                 onBackground: onBackground
             )
             ReminderBadge(session: session, store: store, accent: accent)
@@ -420,6 +454,7 @@ private struct SessionSidebarRow: View {
                 onRename: onRename,
                 onTheme: onTheme,
                 onSetColor: onSetColor,
+                onSetSymbol: onSetSymbol,
                 onBackground: onBackground
             )
         }
@@ -427,7 +462,7 @@ private struct SessionSidebarRow: View {
         .accessibilityLabel(SessionSidebarView.rowAccessibilityLabel(for: session))
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier("session-row.\(session.title)")
-        .accessibilityValue(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: session.isSelected, projectSymbol: SessionSidebarView.rowProjectSymbol(projectID: session.projectID, symbol: session.projectSymbol), iconName: SessionSidebarView.rowIconName(for: session), projectSymbolName: session.projectSymbolName, reminder: reminderState, tint: SessionSidebarView.rowTint(for: session)))
+        .accessibilityValue(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: session.isSelected, projectSymbol: SessionSidebarView.rowProjectSymbol(projectID: session.projectID, symbol: session.projectSymbol), iconName: SessionSidebarView.rowIconName(for: session), projectSymbolName: session.projectSymbolName, reminder: reminderState, tint: SessionSidebarView.rowTint(for: session), sessionSymbolName: session.projectID == nil ? session.sessionSymbolName : nil))
     }
 }
 
@@ -458,6 +493,7 @@ private struct SessionRailRow: View {
     let onRename: () -> Void
     let onTheme: () -> Void
     let onSetColor: () -> Void
+    let onSetSymbol: () -> Void
     let onBackground: () -> Void
 
     private var cornerGlyph: SessionRailBadge.Glyph? {
@@ -481,6 +517,7 @@ private struct SessionRailRow: View {
             isProjectBacked: session.projectID != nil,
             projectSymbol: session.projectSymbol,
             projectSymbolName: session.projectSymbolName,
+            sessionSymbolName: session.sessionSymbolName,
             color: session.sessionColor
         )
         .imageScale(.large)
@@ -515,6 +552,7 @@ private struct SessionRailRow: View {
                 onRename: onRename,
                 onTheme: onTheme,
                 onSetColor: onSetColor,
+                onSetSymbol: onSetSymbol,
                 onBackground: onBackground
             )
         }
@@ -522,7 +560,7 @@ private struct SessionRailRow: View {
         .accessibilityLabel(SessionSidebarView.rowAccessibilityLabel(for: session))
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier("session-row.\(session.title)")
-        .accessibilityValue(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: session.isSelected, projectSymbol: SessionSidebarView.rowProjectSymbol(projectID: session.projectID, symbol: session.projectSymbol), iconName: SessionSidebarView.rowIconName(for: session), projectSymbolName: session.projectSymbolName, reminder: SessionSidebarView.reminderState(for: session, store: store), tint: SessionSidebarView.rowTint(for: session)))
+        .accessibilityValue(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: session.isSelected, projectSymbol: SessionSidebarView.rowProjectSymbol(projectID: session.projectID, symbol: session.projectSymbol), iconName: SessionSidebarView.rowIconName(for: session), projectSymbolName: session.projectSymbolName, reminder: SessionSidebarView.reminderState(for: session, store: store), tint: SessionSidebarView.rowTint(for: session), sessionSymbolName: session.projectID == nil ? session.sessionSymbolName : nil))
     }
 }
 
@@ -543,8 +581,13 @@ enum SidebarFooter {
 enum SessionRowIcon {
     static let plainSystemName = "circle.fill"
 
-    static func systemName(projectSymbol: ProjectSymbol?, customName: String? = nil) -> String {
-        guard let projectSymbol else { return plainSystemName }
+    static func systemName(projectSymbol: ProjectSymbol?, customName: String? = nil, sessionSymbolName: String? = nil) -> String {
+        guard let projectSymbol else {
+            if let sessionSymbolName, !sessionSymbolName.isEmpty, ProjectSymbol.exists(sessionSymbolName) {
+                return sessionSymbolName
+            }
+            return plainSystemName
+        }
         return ProjectAppearance.systemName(symbol: projectSymbol, customName: customName)
     }
 }
@@ -553,14 +596,15 @@ private struct SessionRowIconView: View {
     let isProjectBacked: Bool
     let projectSymbol: ProjectSymbol?
     let projectSymbolName: String?
+    let sessionSymbolName: String?
     let color: SessionColor
 
     private static let width: CGFloat = 18
 
     var body: some View {
         let symbol = isProjectBacked ? (projectSymbol ?? .default) : nil
-        let name = SessionRowIcon.systemName(projectSymbol: symbol, customName: projectSymbolName)
-        if isProjectBacked {
+        let name = SessionRowIcon.systemName(projectSymbol: symbol, customName: projectSymbolName, sessionSymbolName: sessionSymbolName)
+        if name != SessionRowIcon.plainSystemName {
             Image(systemName: name)
                 .foregroundStyle(color.color)
                 .frame(width: Self.width)
@@ -623,6 +667,7 @@ private struct SessionRow: View {
     let onRename: () -> Void
     let onTheme: () -> Void
     let onSetColor: () -> Void
+    let onSetSymbol: () -> Void
     let onBackground: () -> Void
 
     var body: some View {
@@ -635,6 +680,7 @@ private struct SessionRow: View {
                     isProjectBacked: session.projectID != nil,
                     projectSymbol: session.projectSymbol,
                     projectSymbolName: session.projectSymbolName,
+                    sessionSymbolName: session.sessionSymbolName,
                     color: session.sessionColor
                 )
             }
@@ -666,6 +712,7 @@ private struct SessionRowMenu: View {
     let onRename: () -> Void
     let onTheme: () -> Void
     let onSetColor: () -> Void
+    let onSetSymbol: () -> Void
     let onBackground: () -> Void
 
     var body: some View {
@@ -679,6 +726,16 @@ private struct SessionRowMenu: View {
         if session.colorOverride || windowRuntime.hasRememberedColor(forSessionID: session.id) {
             Button("Reset Color") {
                 windowRuntime.resetSessionColor(id: session.id)
+            }
+        }
+        if session.projectID == nil {
+            Button("Set Symbol\u{2026}") { onSetSymbol() }
+                .accessibilityIdentifier("menu.sidebar.setSymbol")
+            if session.sessionSymbolName != nil || windowRuntime.hasRememberedSymbol(forSessionID: session.id) {
+                Button("Reset Symbol") {
+                    windowRuntime.resetSessionSymbol(id: session.id)
+                }
+                .accessibilityIdentifier("menu.sidebar.resetSymbol")
             }
         }
         Divider()

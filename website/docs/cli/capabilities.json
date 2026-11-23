@@ -569,7 +569,7 @@
       "name" : "session rename"
     },
     {
-      "abstract" : "Set or reset a session's color and Theme.",
+      "abstract" : "Set or reset a session's color, symbol and Theme.",
       "aliases" : [
 
       ],
@@ -587,6 +587,15 @@
             "parameters" : [
               "color",
               "reset-color"
+            ]
+          },
+          {
+            "description" : "use --symbol, --symbol-name or --reset-symbol, not more than one",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "symbol",
+              "symbol-name",
+              "reset-symbol"
             ]
           },
           {
@@ -678,12 +687,79 @@
             ],
             "type" : "boolean"
           },
+          "reset-symbol" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Return the session to its plain dot.",
+            "names" : [
+              "--reset-symbol"
+            ],
+            "type" : "boolean"
+          },
           "session" : {
             "cliKind" : "option",
             "cliRequired" : false,
             "description" : "Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.",
             "names" : [
               "--session"
+            ],
+            "type" : "string"
+          },
+          "symbol" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "A curated symbol.",
+            "enum" : [
+              "folder",
+              "terminal",
+              "code",
+              "hammer",
+              "tools",
+              "package",
+              "branch",
+              "checklist",
+              "extension",
+              "macApp",
+              "iPhoneApp",
+              "web",
+              "server",
+              "cloud",
+              "network",
+              "security",
+              "link",
+              "qrCode",
+              "chip",
+              "wireless",
+              "light",
+              "home",
+              "art",
+              "grid",
+              "craft",
+              "video",
+              "game",
+              "document",
+              "learning",
+              "chart",
+              "calendar",
+              "social",
+              "community",
+              "ai",
+              "model",
+              "map",
+              "music"
+            ],
+            "names" : [
+              "--symbol"
+            ],
+            "type" : "string"
+          },
+          "symbol-name" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Any SF Symbol name, exactly as Apple's SF Symbols app shows it (e.g. leaf.fill).",
+            "names" : [
+              "--symbol-name"
             ],
             "type" : "string"
           },

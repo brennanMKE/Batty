@@ -29,6 +29,19 @@ struct ReminderEntryPointTests {
         #expect(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: true) == "selected, 2 unseen")
     }
 
+    @Test func plainSessionValueNamesItsSymbol() {
+        let session = SessionRuntime(title: "x")
+        #expect(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: false, sessionSymbolName: "leaf.fill")
+                == "unselected, symbol leaf.fill")
+        #expect(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: false, sessionSymbolName: ProjectSymbol.hammer.systemName)
+                == "unselected, symbol Hammer")
+    }
+
+    @Test func plainSessionWithoutSymbolValueUnchanged() {
+        let session = SessionRuntime(title: "x")
+        #expect(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: true, sessionSymbolName: nil) == "selected")
+    }
+
     // MARK: - Palette
 
     private func makeStore(manualClock: Bool = false) -> AppStateStore {

@@ -338,6 +338,43 @@ public final class WindowRuntime {
         session.colorOverride = false
     }
 
+    /// Pins a plain Session's SF Symbol and records it for the anchor folder
+    /// (#0724). Project-backed Sessions are refused: Edit Project owns theirs.
+    @discardableResult
+    public func setSessionSymbol(id: UUID, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let session = sessions.first(where: { $0.id == id }),
+              session.projectID == nil, !trimmed.isEmpty else { return false }
+        if session.sessionSymbolName == trimmed && session.symbolOverride { return true }
+        session.sessionSymbolName = trimmed
+        session.symbolOverride = true
+        if let cwd = anchorCWD(of: session) {
+            nameCache.recordSymbol(path: cwd, symbolName: trimmed)
+        }
+        return true
+    }
+
+    /// Returns a plain Session to the dot and forgets its folder's symbol.
+    @discardableResult
+    public func resetSessionSymbol(id: UUID) -> Bool {
+        guard let session = sessions.first(where: { $0.id == id }),
+              session.projectID == nil else { return false }
+        if let cwd = anchorCWD(of: session) {
+            nameCache.removeSymbol(forPath: cwd)
+        }
+        if session.sessionSymbolName != nil { session.sessionSymbolName = nil }
+        if session.symbolOverride { session.symbolOverride = false }
+        return true
+    }
+
+    /// Pure read for the context menu.
+    public func hasRememberedSymbol(forSessionID id: UUID) -> Bool {
+        guard let session = sessions.first(where: { $0.id == id }),
+              session.projectID == nil,
+              let cwd = anchorCWD(of: session) else { return false }
+        return nameCache.hasRememberedSymbol(forPath: cwd)
+    }
+
     public var selectedSession: SessionRuntime? {
         guard let id = selectedSessionID else { return nil }
         return sessions.first { $0.id == id }
@@ -376,6 +413,9 @@ public final class WindowRuntime {
         let session = SessionRuntime(title: resolvedTitle, tree: tree, colorIndex: rememberedColor ?? nextColorIndex())
         if title != nil {
             session.titleOverride = true
+        }
+        if let cwd = effectiveCWD, !cwd.isEmpty {
+            session.sessionSymbolName = nameCache.rememberedSymbolName(forPath: cwd)
         }
         sessions.append(session)
         selectedSessionID = session.id

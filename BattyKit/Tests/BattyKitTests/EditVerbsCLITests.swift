@@ -32,6 +32,24 @@ struct SessionEditCLITests {
         #expect(throws: (any Error).self) { try SessionSetCommand.parse(["--theme", "A", "--no-theme"]) }
     }
 
+    @Test func sessionSetSymbolOptionsAreExclusive() {
+        #expect(throws: (any Error).self) { try SessionSetCommand.parse(["--symbol", "hammer", "--symbol-name", "leaf.fill"]) }
+        #expect(throws: (any Error).self) { try SessionSetCommand.parse(["--symbol-name", "leaf.fill", "--reset-symbol"]) }
+        #expect(throws: (any Error).self) { try SessionSetCommand.parse(["--symbol", "hammer", "--reset-symbol"]) }
+        #expect(throws: (any Error).self) { try SessionSetCommand.parse(["--symbol", "not-curated"]) }
+    }
+
+    @Test func sessionSetCuratedSymbolPassesTheCuratedName() throws {
+        let request = try SessionSetCommand.parse(["--symbol", "hammer"]).makeRequest(sessionID: nil)
+        #expect(request.symbol == "hammer")
+        #expect(request.symbolName == nil)
+    }
+
+    @Test func sessionSetResetSymbolAloneIsEnough() throws {
+        let request = try SessionSetCommand.parse(["--reset-symbol"]).makeRequest(sessionID: nil)
+        #expect(request.resetSymbol)
+    }
+
     @Test func requestCarriesTheFlags() throws {
         let id = UUID()
         let request = try SessionSetCommand.parse(["--color", "Green", "--dark-theme", "Dracula"]).makeRequest(sessionID: id)

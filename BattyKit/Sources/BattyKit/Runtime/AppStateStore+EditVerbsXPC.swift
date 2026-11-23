@@ -42,6 +42,22 @@ extension AppStateStore {
             }
             colorIndex = index
         }
+        var symbolName: String?
+        if let curated = request.symbol {
+            guard let symbol = ProjectSymbol(rawValue: curated) else {
+                return .failure("unknown symbol \"\(curated)\"; use one of \(ProjectVocabulary.symbolNames.joined(separator: ", "))")
+            }
+            symbolName = symbol.systemName
+        } else if let name = request.symbolName {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, ProjectSymbol.exists(trimmed) else {
+                return .failure("unknown SF Symbol \"\(name)\"")
+            }
+            symbolName = trimmed
+        }
+        if symbolName != nil || request.resetSymbol, session.projectID != nil {
+            return .failure("this session is opened from a Project; change its symbol with batty project edit")
+        }
         var both: GhosttyThemeDefinition?
         var dark: String?
         var light: String?
@@ -57,6 +73,11 @@ extension AppStateStore {
             window.setSessionColor(id: id, to: colorIndex)
         } else if request.resetColor {
             window.resetSessionColor(id: id)
+        }
+        if let symbolName {
+            window.setSessionSymbol(id: id, to: symbolName)
+        } else if request.resetSymbol {
+            window.resetSessionSymbol(id: id)
         }
         if let both {
             setSessionTheme(both, for: session)
@@ -87,7 +108,18 @@ extension AppStateStore {
         let color = colors.indices.contains(session.colorIndex) ? "\(colors[session.colorIndex])" : "\(colors[0])"
         return SessionEditReply(
             sessionID: session.id, title: session.title, color: color,
-            themeDark: session.themeOverride?.dark, themeLight: session.themeOverride?.light)
+            themeDark: session.themeOverride?.dark, themeLight: session.themeOverride?.light,
+            symbolName: Self.drawnSymbolName(of: session))
+    }
+
+    /// The row's glyph: the Project's for a Project-backed Session, the
+    /// Session's own otherwise, nil for the plain dot.
+    private static func drawnSymbolName(of session: SessionRuntime) -> String? {
+        if session.projectID != nil {
+            return ProjectAppearance.systemName(symbol: session.projectSymbol ?? .default, customName: session.projectSymbolName)
+        }
+        let name = SessionRowIcon.systemName(projectSymbol: nil, sessionSymbolName: session.sessionSymbolName)
+        return name == SessionRowIcon.plainSystemName ? nil : name
     }
 
     func tabRenameForXPC(_ request: TabRenameRequest) -> CLIOutcome<TabRenameReply> {

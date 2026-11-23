@@ -2809,6 +2809,7 @@ public final class AppStateStore {
                     ?? anchorTab.terminal.configuration.workingDirectory
                 guard let cwd, !cwd.isEmpty else { return }
                 applyRememberedColor(to: session, cwd: cwd)
+                applyRememberedSymbol(to: session, cwd: cwd)
                 guard !session.titleOverride else { return }
                 guard session.tree.allPanes.count == 1 else { return }
                 var resolved = Self.resolveAutoTitle(
@@ -2856,6 +2857,18 @@ public final class AppStateStore {
               let index = nameCache.rememberedColorIndex(forPath: cwd),
               index != session.colorIndex else { return }
         session.colorIndex = index
+    }
+
+    /// Unlike color, a symbol has a "none" state, so leaving a remembered
+    /// folder returns an unpinned Session to the dot, as the name does.
+    private func applyRememberedSymbol(to session: SessionRuntime, cwd: String) {
+        guard session.tree.allPanes.count == 1,
+              session.projectID == nil,
+              !session.symbolOverride else { return }
+        let remembered = nameCache.isProjectDirectory(cwd) ? nameCache.rememberedSymbolName(forPath: cwd) : nil
+        if session.sessionSymbolName != remembered {
+            session.sessionSymbolName = remembered
+        }
     }
 
     /// The per-Window hooks both wiring sites (`init`, `openWindowRuntime`)

@@ -345,6 +345,16 @@ struct ProjectWriteXPCTests {
         #expect(store.projectStore.project(named: "Captured")?.approvedCommandsHash == nil)
     }
 
+    @Test func cliProjectCreateFromSessionCarriesSessionSymbol() async throws {
+        let f = try ProjectBackgroundFixture()
+        let session = f.session()
+        session.sessionSymbolName = "leaf.fill"
+        let store = f.appStore(sessions: [session])
+        _ = try #require(reply(await create(store, ProjectWriteRequest(name: "Leafy", rootPath: f.root.path, layout: .fromSession(nil), callerSessionID: session.id))))
+        let saved = try #require(store.projectStore.project(named: "Leafy"))
+        #expect(saved.customSymbolName == "leaf.fill")
+    }
+
     @Test func fromSessionWithAnUnknownIDFails() async throws {
         let f = try ProjectBackgroundFixture()
         let store = f.appStore(sessions: [f.session()])

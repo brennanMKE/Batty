@@ -67,10 +67,12 @@ extension SessionRenameCommand: CapabilitiesDescribable {
 struct SessionSetCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "set",
-        abstract: "Set or reset a session's color and Theme.",
+        abstract: "Set or reset a session's color, symbol and Theme.",
         discussion: """
         --color picks a palette color and --reset-color returns the session \
-        to automatic colors. --theme sets one Theme for Dark and Light \
+        to automatic colors. --symbol picks a curated symbol and --symbol-name \
+        any SF Symbol; --reset-symbol returns the session to its dot. A \
+        session opened from a Project takes its symbol from the Project. --theme sets one Theme for Dark and Light \
         appearance; --dark-theme and --light-theme set one slot and keep the \
         other; --no-theme follows the Settings Theme again. Theme names \
         ignore case. Every value is checked before anything changes. Prints \
@@ -78,7 +80,8 @@ struct SessionSetCommand: ParsableCommand {
         """
     )
 
-    static let needsOptionMessage = "give at least one of --color, --reset-color, --theme, --dark-theme, --light-theme or --no-theme"
+    static let needsOptionMessage = "give at least one of --color, --reset-color, --symbol, --symbol-name, --reset-symbol, --theme, --dark-theme, --light-theme or --no-theme"
+    static let symbolMessage = "use --symbol, --symbol-name or --reset-symbol, not more than one"
     static let colorMessage = "--color and --reset-color can't be used together"
     static let themeMessage = "use --theme, --dark-theme/--light-theme or --no-theme, not more than one"
 
@@ -90,6 +93,15 @@ struct SessionSetCommand: ParsableCommand {
 
     @Flag(name: .long, help: "Return the session to automatic colors.")
     var resetColor = false
+
+    @Option(name: .long, help: "A curated symbol: \(ProjectVocabulary.symbolNames.joined(separator: ", ")).")
+    var symbol: String?
+
+    @Option(name: .long, help: "Any SF Symbol name, exactly as Apple's SF Symbols app shows it (e.g. leaf.fill).")
+    var symbolName: String?
+
+    @Flag(name: .long, help: "Return the session to its plain dot.")
+    var resetSymbol = false
 
     @Option(name: .long, help: "A Theme for both Dark and Light appearance.")
     var theme: String?
@@ -107,10 +119,16 @@ struct SessionSetCommand: ParsableCommand {
     var json = false
 
     func validate() throws {
-        guard color != nil || resetColor || theme != nil || darkTheme != nil || lightTheme != nil || noTheme else {
+        guard color != nil || resetColor || symbol != nil || symbolName != nil || resetSymbol || theme != nil || darkTheme != nil || lightTheme != nil || noTheme else {
             throw ValidationError(Self.needsOptionMessage)
         }
         if color != nil, resetColor { throw ValidationError(Self.colorMessage) }
+        if [symbol != nil, symbolName != nil, resetSymbol].filter({ $0 }).count > 1 {
+            throw ValidationError(Self.symbolMessage)
+        }
+        if let symbol, !ProjectVocabulary.symbolNames.contains(symbol) {
+            throw ValidationError("--symbol must be one of \(ProjectVocabulary.symbolNames.joined(separator: ", ")), or use --symbol-name")
+        }
         if [theme != nil, darkTheme != nil || lightTheme != nil, noTheme].filter({ $0 }).count > 1 {
             throw ValidationError(Self.themeMessage)
         }
@@ -120,7 +138,7 @@ struct SessionSetCommand: ParsableCommand {
     }
 
     nonisolated func makeRequest(sessionID: UUID?) -> SessionSetRequest {
-        SessionSetRequest(sessionID: sessionID, color: color?.lowercased(), resetColor: resetColor, theme: theme, darkTheme: darkTheme, lightTheme: lightTheme, clearTheme: noTheme)
+        SessionSetRequest(sessionID: sessionID, color: color?.lowercased(), resetColor: resetColor, theme: theme, darkTheme: darkTheme, lightTheme: lightTheme, clearTheme: noTheme, symbol: symbol, symbolName: symbolName, resetSymbol: resetSymbol)
     }
 
     nonisolated func run() throws {
@@ -141,6 +159,9 @@ extension SessionSetCommand: CapabilitiesDescribable {
                 "session": option("session", "Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted."),
                 "color": option("color", "A palette color.", enumValues: ProjectVocabulary.colorNames),
                 "reset-color": flag("reset-color", "Return the session to automatic colors."),
+                "symbol": option("symbol", "A curated symbol.", enumValues: ProjectVocabulary.symbolNames),
+                "symbol-name": option("symbol-name", "Any SF Symbol name, exactly as Apple's SF Symbols app shows it (e.g. leaf.fill)."),
+                "reset-symbol": flag("reset-symbol", "Return the session to its plain dot."),
                 "theme": option("theme", "A Theme for both Dark and Light appearance."),
                 "dark-theme": option("dark-theme", "The Theme for Dark appearance."),
                 "light-theme": option("light-theme", "The Theme for Light appearance."),
@@ -149,6 +170,7 @@ extension SessionSetCommand: CapabilitiesDescribable {
             ],
             conflicts: [
                 .mutuallyExclusive(["color", "reset-color"], description: colorMessage),
+                .mutuallyExclusive(["symbol", "symbol-name", "reset-symbol"], description: symbolMessage),
                 .mutuallyExclusive(["theme", "dark-theme", "no-theme"], description: themeMessage),
                 .mutuallyExclusive(["theme", "light-theme", "no-theme"], description: themeMessage),
             ]

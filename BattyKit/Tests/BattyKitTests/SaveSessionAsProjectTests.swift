@@ -260,6 +260,47 @@ struct SaveSessionAsProjectEntryTests {
         #expect(store.projectStore.projects.map(\.name) == ["Website"])
     }
 
+    @Test func newDraftCarriesCuratedSessionSymbol() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let session = fixture.session(.leaf(fixture.pane([fixture.tab()])))
+        session.sessionSymbolName = ProjectSymbol.hammer.systemName
+        let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: store)
+        #expect(draft.symbol == .hammer)
+        #expect(draft.customSymbolName == nil)
+    }
+
+    @Test func newDraftCarriesCustomSessionSymbolName() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let session = fixture.session(.leaf(fixture.pane([fixture.tab()])))
+        session.sessionSymbolName = "leaf.fill"
+        let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: store)
+        #expect(draft.symbol == .folder)
+        #expect(draft.customSymbolName == "leaf.fill")
+    }
+
+    @Test func newDraftCarriesNameColorSymbolAndRoot() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let session = SessionRuntime(title: "Widget Work", tree: SplitTree(root: .leaf(fixture.pane([fixture.tab()]))), colorIndex: 7)
+        session.sessionSymbolName = "leaf.fill"
+        let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: store, nameForRoot: { _ in nil })
+        #expect(draft.name == "Widget Work")
+        #expect(draft.color == SessionColor(rawValue: 7))
+        #expect(draft.customSymbolName == "leaf.fill")
+        #expect(draft.rootPath == fixture.root.path)
+    }
+
+    @Test func newDraftWithoutSessionSymbolKeepsFolder() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let session = fixture.session(.leaf(fixture.pane([fixture.tab()])))
+        let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: store)
+        #expect(draft.symbol == .folder)
+        #expect(draft.customSymbolName == nil)
+    }
+
     @Test func aSessionAtHomeCapturesHomeRootWithANoteAndNoSuggestedName() throws {
         let fixture = try Fixture()
         let store = fixture.store()
@@ -469,6 +510,23 @@ struct CopyFromCurrentSessionTests {
         #expect(model.copyFromCurrentSession() == .applied)
         #expect(model.draft?.layout.paneCount == 2)
         #expect(model.draft?.name == "Mine")
+    }
+
+    @Test func copyFromCurrentSessionDoesNotTakeTheSessionSymbol() throws {
+        let fixture = try Fixture()
+        let projectStore = ProjectStore(fileURL: fixture.projectsFile)
+        let model = model(fixture, projectStore) { root in
+            let session = fixture.session(.leaf(fixture.pane([fixture.tab()])))
+            session.sessionSymbolName = "leaf.fill"
+            return SessionProjectCapture.capture(session: session, root: root)
+        }
+        model.requestNewProject()
+        model.setRootPath(fixture.root.path)
+        model.setSymbolName(ProjectSymbol.hammer.systemName)
+        try #require(model.draft?.symbol == .hammer)
+        #expect(model.copyFromCurrentSession(confirmDiscard: true) == .applied)
+        #expect(model.draft?.symbol == .hammer)
+        #expect(model.draft?.customSymbolName == nil)
     }
 
     @Test func noSessionLeavesTheDraftAndSaysSo() throws {
@@ -1000,6 +1058,22 @@ struct SaveSessionAsProjectLinkTests {
     private func ids(_ session: SessionRuntime) -> (panes: [UUID], tabs: [[UUID]]) {
         let panes = session.tree.allPanes
         return (panes.map(\.id), panes.map { $0.tabs.map(\.id) })
+    }
+
+    @Test func linkedSessionKeepsSymbolAfterSave() async throws {
+        let fixture = try ProjectBackgroundFixture()
+        let session = fixture.session(1)
+        let store = fixture.appStore(sessions: [session])
+        let window = try #require(store.windowOwning(sessionID: session.id))
+        try #require(window.setSessionSymbol(id: session.id, to: "leaf.fill"))
+        let model = makeModel(store)
+        let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: store, nameForRoot: { _ in nil })
+        model.requestNavigation(.newDraft(draft))
+        model.setName("Leafy")
+        let saved = try #require(model.save())
+        #expect(session.projectID == saved.id)
+        #expect(session.projectSymbolName == "leaf.fill")
+        #expect(SessionRowIcon.systemName(projectSymbol: session.projectSymbol, customName: session.projectSymbolName) == "leaf.fill")
     }
 
     @Test func savingANewProjectLinksTheSourceSession() async throws {

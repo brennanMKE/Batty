@@ -13,7 +13,7 @@ New sessions inherit the **working directory** of the currently focused tab. If 
 
 Right-click a session and choose **Rename**, then type a new name and press Return.
 
-Batty also renames sessions automatically. Once you've named a session in a particular directory — say you called one "Batty" while it sat at `~/Developer/Batty` — Batty remembers that pairing. Next time a session's first shell lands in `~/Developer/Batty`, whether by creation, `cd`-ing in, or duplicating, the name "Batty" re-applies. The same goes for a color you pick with **Set Color…**: Batty remembers it for that folder, and **Reset Color** forgets it. The cache survives quit and relaunch.
+Batty also renames sessions automatically. Once you've named a session in a particular directory — say you called one "Batty" while it sat at `~/Developer/Batty` — Batty remembers that pairing. Next time a session's first shell lands in `~/Developer/Batty`, whether by creation, `cd`-ing in, or duplicating, the name "Batty" re-applies. The same goes for a color you pick with **Set Color…**: Batty remembers it for that folder, and **Reset Color** forgets it. **Set Symbol…** in the row's menu swaps the session's dot for any SF Symbol; Batty remembers it for the folder too, **Reset Symbol** brings the dot back, and **Save as Project…** takes the symbol along. The cache survives quit and relaunch.
 
 ## Reordering sessions
 

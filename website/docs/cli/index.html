@@ -167,7 +167,7 @@
             <li>give a name or --reset, not both</li>
         </ul>
         <h3 id="verb-session-set"><code>batty session set</code></h3>
-        <p>Set or reset a session&#x27;s color and Theme.</p>
+        <p>Set or reset a session&#x27;s color, symbol and Theme.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -178,12 +178,16 @@
                 <tr><td><code>--light-theme</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Theme for Light appearance.</td></tr>
                 <tr><td><code>--no-theme</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Follow the Settings Theme (clears the session&#x27;s Theme).</td></tr>
                 <tr><td><code>--reset-color</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Return the session to automatic colors.</td></tr>
+                <tr><td><code>--reset-symbol</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Return the session to its plain dot.</td></tr>
                 <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.</td></tr>
+                <tr><td><code>--symbol</code></td><td>option</td><td>string</td><td>no</td><td></td><td>folder, terminal, code, hammer, tools, package, branch, checklist, extension, macApp, iPhoneApp, web, server, cloud, network, security, link, qrCode, chip, wireless, light, home, art, grid, craft, video, game, document, learning, chart, calendar, social, community, ai, model, map, music</td><td></td><td>A curated symbol.</td></tr>
+                <tr><td><code>--symbol-name</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Any SF Symbol name, exactly as Apple&#x27;s SF Symbols app shows it (e.g. leaf.fill).</td></tr>
                 <tr><td><code>--theme</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>A Theme for both Dark and Light appearance.</td></tr>
             </tbody>
         </table>
         <ul>
             <li>--color and --reset-color can&#x27;t be used together</li>
+            <li>use --symbol, --symbol-name or --reset-symbol, not more than one</li>
             <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
             <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
         </ul>

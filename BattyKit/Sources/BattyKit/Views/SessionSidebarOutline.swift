@@ -15,6 +15,7 @@ struct SidebarRowActions {
     var onRename: (SessionRuntime) -> Void = { _ in }
     var onTheme: (UUID) -> Void = { _ in }
     var onSetColor: (UUID) -> Void = { _ in }
+    var onSetSymbol: (UUID) -> Void = { _ in }
     var onBackground: (UUID) -> Void = { _ in }
     var onPaneBackground: (UUID) -> Void = { _ in }
 }
