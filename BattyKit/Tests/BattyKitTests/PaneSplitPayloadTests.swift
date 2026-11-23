@@ -49,6 +49,26 @@ struct PaneSplitPayloadTests {
         #expect(decoded.kind == nil)
     }
 
+    // MARK: - #0707's `workingDirectory` field
+
+    @Test func requestRoundTripsWithWorkingDirectory() throws {
+        let request = PaneSplitRequest(paneID: UUID(), direction: .horizontal, command: "make", workingDirectory: "/tmp/project")
+        let decoded = try JSONDecoder().decode(PaneSplitRequest.self, from: try JSONEncoder().encode(request))
+        #expect(decoded == request)
+        #expect(decoded.workingDirectory == "/tmp/project")
+    }
+
+    @Test func requestDefaultWorkingDirectoryIsNil() {
+        #expect(PaneSplitRequest(paneID: nil, direction: .vertical).workingDirectory == nil)
+    }
+
+    @Test func requestDecodesAPayloadWithoutWorkingDirectory() throws {
+        let data = Data(#"{"direction":"\#(TopologySplitDirection.vertical.rawValue)","command":"top"}"#.utf8)
+        let decoded = try JSONDecoder().decode(PaneSplitRequest.self, from: data)
+        #expect(decoded.workingDirectory == nil)
+        #expect(decoded.command == "top")
+    }
+
     // MARK: - #0315's `kind` field
 
     @Test func requestRoundTripsWithExplicitKind() throws {

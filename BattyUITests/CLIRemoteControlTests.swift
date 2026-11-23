@@ -185,6 +185,41 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         BattyScreen.expectMatches(topology, in: app)
     }
 
+    /// #0733: a `--command` runs through the user's login, interactive shell,
+    /// so `$-` as that shell sees it contains `i`.
+    @MainActor
+    func testCommandPaneRunsInAnInteractiveLoginShell() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+
+        let first = try XCTUnwrap(initial.selectedSession).focusedPaneID
+        let sentinel = BattyUITestHarness.sentinelPath(named: "command-shell-flags")
+        let partial = sentinel + ".partial"
+        let command = "printf %s \"$-\" > \(BattyCLI.shellQuoted(partial)) && mv \(BattyCLI.shellQuoted(partial)) \(BattyCLI.shellQuoted(sentinel))"
+        _ = try splitTerminal("-h", of: first, extra: ["--command", command])
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 20), "--command did not run in the new Pane")
+        let flags = (try? String(contentsOfFile: sentinel, encoding: .utf8)) ?? ""
+        XCTAssertTrue(flags.contains("i"), "the --command shell is not interactive: $- = \(flags)")
+    }
+
+    /// #0707: `pane split --cwd` starts the new Pane's command in that directory.
+    @MainActor
+    func testPaneSplitCwdStartsTheCommandInThatDirectory() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+
+        let first = try XCTUnwrap(initial.selectedSession).focusedPaneID
+        let directory = scratch.appending(path: "cwd-target", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let sentinel = BattyUITestHarness.sentinelPath(named: "split-cwd")
+        let partial = sentinel + ".partial"
+        let command = "pwd -P > \(BattyCLI.shellQuoted(partial)) && mv \(BattyCLI.shellQuoted(partial)) \(BattyCLI.shellQuoted(sentinel))"
+        _ = try splitTerminal("-h", of: first, extra: ["--cwd", directory.path, "--command", command])
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 20), "--command did not run in the new Pane")
+        let printed = ((try? String(contentsOfFile: sentinel, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(printed, directory.resolvingSymlinksInPath().path)
+    }
+
     /// A burst of splits back to back, no waits between: every returned id
     /// must be a Pane on screen.
     @MainActor

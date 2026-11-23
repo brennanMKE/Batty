@@ -116,7 +116,7 @@ struct TabNewCommand: ParsableCommand {
     @Option(name: .long, help: "Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.")
     var pane: String?
 
-    @Option(name: [.customShort("c"), .long], help: "Run this command in the new tab in place of the default shell; the tab stays open after it exits. With --wait it is typed into the shell instead.")
+    @Option(name: [.customShort("c"), .long], help: "Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead.")
     var command: String?
 
     @Option(name: .long, help: "Working directory for the new tab. Defaults to the calling tab's, else the pane's active tab's.")
@@ -133,26 +133,6 @@ struct TabNewCommand: ParsableCommand {
 
     @Option(name: .long, help: ArgumentHelp(stringLiteral: CommandWaitCLI.timeoutDescription))
     var timeout: Double?
-
-    enum CwdError: Error, Equatable {
-        case notADirectory(String)
-    }
-
-    /// Absolute, standardized path, or an error when it isn't an existing
-    /// directory: libghostty would otherwise silently start the shell in
-    /// its default directory.
-    nonisolated static func resolveWorkingDirectory(_ raw: String, currentDirectory: String) -> Result<String, CwdError> {
-        let expanded = (raw as NSString).expandingTildeInPath
-        let url = expanded.hasPrefix("/")
-            ? URL(fileURLWithPath: expanded)
-            : URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: currentDirectory, isDirectory: true))
-        let path = url.standardizedFileURL.path
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return .failure(.notADirectory(path))
-        }
-        return .success(path)
-    }
 
     nonisolated func validate() throws {
         if let timeout, let error = WaitTimeout.validationError(timeout) {
@@ -174,7 +154,7 @@ struct TabNewCommand: ParsableCommand {
         }
         var workingDirectory: String?
         if let cwd {
-            switch Self.resolveWorkingDirectory(cwd, currentDirectory: FileManager.default.currentDirectoryPath) {
+            switch WorkingDirectoryArgument.resolve(cwd, currentDirectory: FileManager.default.currentDirectoryPath) {
             case let .success(path):
                 workingDirectory = path
             case let .failure(.notADirectory(path)):
@@ -229,7 +209,7 @@ extension TabNewCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: ([
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.", required: false),
-            "command": CapabilitiesPropertyPayload(cliKind: .option, names: ["-c", "--command"], type: "string", description: "Run this command in the new tab in place of the default shell; the tab stays open after it exits. With --wait it is typed into the shell instead.", required: false),
+            "command": CapabilitiesPropertyPayload(cliKind: .option, names: ["-c", "--command"], type: "string", description: "Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead.", required: false),
             "cwd": CapabilitiesPropertyPayload(cliKind: .option, names: ["--cwd"], type: "string", description: "Working directory for the new tab. Defaults to the calling tab's, else the pane's active tab's.", required: false),
             "background": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--background"], type: "boolean", description: "Add the tab without selecting it.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (sessionID, paneID, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.", required: false, defaultValue: "false"),

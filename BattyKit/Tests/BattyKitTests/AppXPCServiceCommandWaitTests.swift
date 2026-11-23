@@ -261,6 +261,31 @@ struct AppXPCServiceCommandWaitTests {
         #expect(reply.waitResult == nil)
     }
 
+    @Test func paneSplitWithoutWaitStartsTheNewTabInTheRequestedDirectory() async throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let request = PaneSplitRequest(paneID: session.focusedPaneAnyKind.id, direction: .horizontal, command: "make", workingDirectory: "/tmp/project")
+        let response = try await start(makeService(store, factory: FakeTabFactory()), verb: XPCVerb.paneSplit, payload: request).value
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        let newPane = try #require(session.tree.allPanes.first { $0.id == reply.paneID })
+        #expect(newPane.tabs.first?.terminal.configuration.workingDirectory == "/tmp/project")
+    }
+
+    @Test func paneSplitWaitStartsTheTypedShellInTheRequestedDirectory() async throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let factory = FakeTabFactory()
+        let request = PaneSplitRequest(paneID: session.focusedPaneAnyKind.id, direction: .vertical, command: "make test", workingDirectory: "/tmp/project", wait: true)
+        let task = try start(makeService(store, factory: factory), verb: XPCVerb.paneSplit, payload: request)
+        let fake = await factory.armedTab()
+        let tab = try #require(session.tree.allPanes.flatMap(\.tabs).first { $0.id == factory.tabIDs.first })
+        #expect(tab.terminal.configuration.workingDirectory == "/tmp/project")
+        #expect(!lines(tab).contains("wait-after-command = true"))
+        fake.fireWillType()
+        fake.fireFinished(0, 0)
+        #expect(await task.value.ok == true)
+    }
+
     @Test func tabNewWithoutWaitStillRunsTheCommandInPlaceOfTheShell() async throws {
         let store = AppStateStore()
         let pane = store.sessions[0].focusedPaneAnyKind

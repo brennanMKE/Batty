@@ -53,6 +53,9 @@ public nonisolated struct PaneSplitRequest: Codable, Sendable, Equatable {
     public let paneID: UUID?
     public let direction: TopologySplitDirection
     public let command: String?
+    /// `--cwd` (#0707), already resolved to an absolute directory by the CLI.
+    /// Optional so an older CLI's payload still decodes.
+    public let workingDirectory: String?
     public let kind: PaneContentKind?
     public let viewOptions: [String: String]?
     /// `--unique` (#0383): when `true` and `kind` names a non-terminal
@@ -79,12 +82,13 @@ public nonisolated struct PaneSplitRequest: Codable, Sendable, Equatable {
     public let wait: Bool?
     public let waitTimeoutSeconds: Double?
 
-    public init(paneID: UUID?, direction: TopologySplitDirection, command: String? = nil, kind: PaneContentKind? = nil, viewOptions: [String: String]? = nil, unique: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil) {
+    public init(paneID: UUID?, direction: TopologySplitDirection, command: String? = nil, workingDirectory: String? = nil, kind: PaneContentKind? = nil, viewOptions: [String: String]? = nil, unique: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil) {
         self.wait = wait
         self.waitTimeoutSeconds = waitTimeoutSeconds
         self.paneID = paneID
         self.direction = direction
         self.command = command
+        self.workingDirectory = workingDirectory
         self.kind = kind
         self.viewOptions = viewOptions
         self.unique = unique

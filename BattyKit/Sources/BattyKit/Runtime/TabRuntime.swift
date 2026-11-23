@@ -408,8 +408,8 @@ public final class TabRuntime: Identifiable {
     /// `.standard`, so there is nothing here for a concurrent test run to
     /// race — `SplitTreeTargetedSplitTests` does read `resolvedShell()` in an
     /// assertion, but only to compare production's rendered `command = …`
-    /// line against a second same-process read of the same never-written
-    /// key, which stays self-consistent regardless of what that key holds.
+    /// line against `CommandPaneLaunch.commandLine(for:shell:)` built from a
+    /// second same-process read of the same never-written key, which stays self-consistent regardless of what that key holds.
     ///
     /// `background` is the exception: tests must configure it, and they may
     /// not write `.standard`, so it comes from ``backgroundGate``, which only
@@ -440,9 +440,12 @@ public final class TabRuntime: Identifiable {
             // appending a second `command` line — `command`'s repeat-key
             // behavior in libghostty is unverified (unlike `env`, which
             // #0281 confirmed accumulates), so only one `command` line is
-            // ever emitted.
+            // ever emitted. The command runs through the user's login,
+            // interactive shell so it gets the profile and rc PATH rather
+            // than the app's launchd PATH (#0733); `$SHELL -c` exits with
+            // the command's status.
             if let command, !command.isEmpty {
-                builder.withCustom("command", command)
+                builder.withCustom("command", CommandPaneLaunch.commandLine(for: command, shell: shell))
                 // `-c` panes must survive their command exiting so the
                 // output stays readable until the pane is closed
                 // deliberately (#0282 round 3, user decision). Scoped to

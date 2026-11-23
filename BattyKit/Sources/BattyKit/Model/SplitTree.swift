@@ -445,6 +445,9 @@ public final class SplitTree {
     /// with instead of the single cwd-inheriting one; ignored for every
     /// other kind. They take precedence over `command` and cwd inheritance.
     ///
+    /// `workingDirectory` (`pane split --cwd`) overrides the inherited
+    /// directory for `.terminal` only.
+    ///
     /// `tabLookup` is required (no default): a `.processStatus` pane's
     /// `.followingTab` targets — including ones picked later via
     /// retarget — resolve only through it, so every caller, terminal-kind
@@ -456,6 +459,7 @@ public final class SplitTree {
         inheritingFrom source: PaneRuntime?,
         in tree: SplitTree?,
         command: String? = nil,
+        workingDirectory: String? = nil,
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
         path: String? = nil,
@@ -496,9 +500,9 @@ public final class SplitTree {
             return PaneRuntime(kind: kind, isSessionSelected: isSessionSelected, contentFactory: resolvedFactory)
         }
         guard source != nil else {
-            return command == nil ? PaneRuntime() : PaneRuntime(tabs: [TabRuntime(command: command)])
+            return command == nil && workingDirectory == nil ? PaneRuntime() : PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory, command: command)])
         }
-        return PaneRuntime(tabs: [TabRuntime(workingDirectory: inherited.workingDirectory, command: command)])
+        return PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory ?? inherited.workingDirectory, command: command)])
     }
 
     struct InheritedSource: Equatable {
@@ -658,6 +662,7 @@ public final class SplitTree {
         direction: SplitDirection,
         ratio: Double = 0.5,
         command: String? = nil,
+        workingDirectory: String? = nil,
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
         path: String? = nil,
@@ -670,6 +675,7 @@ public final class SplitTree {
             inheritingFrom: targetPane,
             in: self,
             command: command,
+            workingDirectory: workingDirectory,
             kind: kind,
             processStatusPid: processStatusPid,
             path: path,

@@ -234,6 +234,14 @@ struct MCPToolCatalogTests {
         #expect(catalog().tools.contains { $0.name == "tab_new" })
     }
 
+    @Test func paneSplitArgumentsPassCwd() throws {
+        let argv = try catalog().arguments(forToolName: "pane_split", callArguments: [
+            "command": .string("make"),
+            "cwd": .string("/tmp"),
+        ])
+        #expect(argv.contains { $0.hasPrefix("--cwd") })
+    }
+
     @Test func tabNewArgumentsUseLongOptions() throws {
         let argv = try catalog().arguments(forToolName: "tab_new", callArguments: [
             "command": .string("make test"),

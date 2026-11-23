@@ -17,7 +17,7 @@ struct TabNewCommandTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root.appendingPathComponent("sub"), withIntermediateDirectories: true)
 
-        let result = TabNewCommand.resolveWorkingDirectory("./sub/../sub", currentDirectory: root.path)
+        let result = WorkingDirectoryArgument.resolve("./sub/../sub", currentDirectory: root.path)
 
         #expect(result == .success(root.appendingPathComponent("sub").path))
     }
@@ -27,7 +27,7 @@ struct TabNewCommandTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let missing = root.appendingPathComponent("missing").path
 
-        #expect(TabNewCommand.resolveWorkingDirectory(missing, currentDirectory: "/") == .failure(.notADirectory(missing)))
+        #expect(WorkingDirectoryArgument.resolve(missing, currentDirectory: "/") == .failure(.notADirectory(missing)))
     }
 
     @Test nonisolated func cwdThatIsAFileIsRejected() throws {
@@ -36,6 +36,6 @@ struct TabNewCommandTests {
         let file = root.appendingPathComponent("file.txt")
         try Data("x".utf8).write(to: file)
 
-        #expect(TabNewCommand.resolveWorkingDirectory(file.path, currentDirectory: "/") == .failure(.notADirectory(file.path)))
+        #expect(WorkingDirectoryArgument.resolve(file.path, currentDirectory: "/") == .failure(.notADirectory(file.path)))
     }
 }

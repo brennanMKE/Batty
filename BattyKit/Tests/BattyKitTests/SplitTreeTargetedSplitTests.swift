@@ -126,7 +126,8 @@ struct SplitTreeTargetedSplitTests {
 
         let newPane = tree.splitPane(id: target.id, direction: .horizontal, command: "htop", isSessionSelected: true)!
 
-        #expect(newPane.tabs[0].terminal.renderedConfig.contains("command = htop"))
+        #expect(newPane.tabs[0].terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "htop", shell: SettingsPreference.resolvedShell()))"))
+        #expect(!newPane.tabs[0].terminal.renderedConfig.contains("command = htop"))
     }
 
     @Test func nilCommandLeavesTheDefaultShellPreferenceInPlace() {
@@ -264,6 +265,26 @@ struct SplitTreeTargetedSplitTests {
         #expect(newPane.content == nil)
 
         #expect(newPane.tabs[0].terminal.configuration.workingDirectory != "/tmp/example")
+    }
+
+    @Test func explicitWorkingDirectoryOverridesTheInheritedCWD() {
+        let tree = SplitTree()
+        let target = tree.focusedPane
+        target.activeTab!.terminal.configuration.workingDirectory = "/tmp/example"
+
+        let newPane = tree.splitPane(id: target.id, direction: .horizontal, workingDirectory: "/tmp/other", isSessionSelected: true)!
+
+        #expect(newPane.tabs[0].terminal.configuration.workingDirectory == "/tmp/other")
+    }
+
+    @Test func explicitWorkingDirectoryIsIgnoredForNonTerminalKinds() {
+        let tree = SplitTree()
+        let target = tree.focusedPane
+
+        let newPane = tree.splitPane(id: target.id, direction: .horizontal, workingDirectory: "/tmp/other", kind: .processStatus, contentFactory: { _ in nil }, isSessionSelected: true)!
+
+        #expect(newPane.content == nil)
+        #expect(newPane.tabs[0].terminal.configuration.workingDirectory != "/tmp/other")
     }
 
     // MARK: - Session attachment carries through the targeted variant too

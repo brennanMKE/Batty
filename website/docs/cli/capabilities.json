@@ -811,6 +811,16 @@
           },
           {
             "allowedValues" : [
+              "terminal"
+            ],
+            "allowsOmission" : true,
+            "description" : "--cwd is not valid with a non-terminal --view <kind> (only terminal panes take --cwd; git-status takes --path)",
+            "kind" : "requires",
+            "parameter" : "cwd",
+            "requiresParameter" : "view"
+          },
+          {
+            "allowedValues" : [
               "process-status"
             ],
             "allowsOmission" : false,
@@ -851,10 +861,19 @@
           "command" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Run this command in the new pane in place of the default shell; with --wait it is typed into the shell instead.",
+            "description" : "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead.",
             "names" : [
               "-c",
               "--command"
+            ],
+            "type" : "string"
+          },
+          "cwd" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory.",
+            "names" : [
+              "--cwd"
             ],
             "type" : "string"
           },
@@ -1186,7 +1205,7 @@
           "command" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Run this command in the new tab in place of the default shell; the tab stays open after it exits. With --wait it is typed into the shell instead.",
+            "description" : "Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead.",
             "names" : [
               "-c",
               "--command"

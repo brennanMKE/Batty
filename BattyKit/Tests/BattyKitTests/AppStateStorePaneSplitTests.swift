@@ -44,7 +44,18 @@ struct AppStateStorePaneSplitTests {
         let newPaneID = store.splitPane(id: target.id, direction: .horizontal, command: "top")
 
         let newPane = store.sessions[0].tree.allPanes.first { $0.id == newPaneID }
-        #expect(newPane?.tabs[0].terminal.renderedConfig.contains("command = top") == true)
+        #expect(newPane?.tabs[0].terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell()))") == true)
+    }
+
+    @Test func splitPaneThreadsTheWorkingDirectoryIntoTheNewPane() {
+        let store = AppStateStore()
+        let target = store.sessions[0].focusedPaneAnyKind
+
+        let newPaneID = store.splitPane(id: target.id, direction: .horizontal, command: "top", workingDirectory: "/tmp/project")
+
+        let newTab = store.sessions[0].tree.allPanes.first { $0.id == newPaneID }?.tabs[0]
+        #expect(newTab?.terminal.configuration.workingDirectory == "/tmp/project")
+        #expect(newTab?.terminal.renderedConfig.contains("command = \(CommandPaneLaunch.commandLine(for: "top", shell: SettingsPreference.resolvedShell()))") == true)
     }
 
     // MARK: - Pane kind (#0315)

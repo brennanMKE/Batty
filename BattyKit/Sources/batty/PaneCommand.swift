@@ -55,8 +55,11 @@ struct PaneSplitCommand: ParsableCommand {
     @Flag(help: "Split direction. Defaults to horizontal.")
     var direction: SplitDirectionFlag = .horizontal
 
-    @Option(name: [.customShort("c"), .long], help: "Run this command in the new pane in place of the default shell; with --wait it is typed into the shell instead.")
+    @Option(name: [.customShort("c"), .long], help: "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead.")
     var command: String?
+
+    @Option(name: .long, help: "Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory.")
+    var cwd: String?
 
     @Option(name: .long, help: "Pane id to split. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.")
     var pane: String?
@@ -117,6 +120,11 @@ struct PaneSplitCommand: ParsableCommand {
         }
     }
 
+    nonisolated static func cwdValidationError(cwd: String?, view: PaneContentKind?) -> String? {
+        guard cwd != nil, let view, view != .terminal else { return nil }
+        return "--cwd is not valid with --view \(view.rawValue) (only terminal panes take --cwd; git-status takes --path)"
+    }
+
     nonisolated func run() throws {
         if let message = CommandWaitCLI.validationError(wait: wait, timeout: timeout, command: command) {
             fputs("batty: \(message)\n", stderr)
@@ -144,6 +152,20 @@ struct PaneSplitCommand: ParsableCommand {
         if let resolvedKind, resolvedKind != .terminal, commandOverride != nil {
             fputs("batty: --command is not valid with --view \(resolvedKind.rawValue) (non-terminal panes have no shell)\n", stderr)
             throw ExitCode.failure
+        }
+        if let message = Self.cwdValidationError(cwd: cwd, view: resolvedKind) {
+            fputs("batty: \(message)\n", stderr)
+            throw ExitCode.failure
+        }
+        var workingDirectory: String?
+        if let cwd {
+            switch WorkingDirectoryArgument.resolve(cwd, currentDirectory: FileManager.default.currentDirectoryPath) {
+            case let .success(path):
+                workingDirectory = path
+            case let .failure(.notADirectory(path)):
+                fputs("batty: --cwd is not a directory: \(path)\n", stderr)
+                throw ExitCode.failure
+            }
         }
         if pid != nil, resolvedKind != .processStatus {
             fputs("batty: --pid is only valid with --view process-status\n", stderr)
@@ -199,7 +221,7 @@ struct PaneSplitCommand: ParsableCommand {
             throw ExitCode(XPCExitCode.appBundleUnresolved)
         case .success(let endpoint):
             let wireUnique: Bool? = unique ? true : nil
-            switch AppServiceClient.paneSplit(endpoint: endpoint, paneID: targetPaneID, direction: wireDirection, command: commandOverride, kind: resolvedKind, viewOptions: wireViewOptions, unique: wireUnique, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil, timeout: CommandWaitCLI.clientTimeout(wait: wait, timeout: timeout)) {
+            switch AppServiceClient.paneSplit(endpoint: endpoint, paneID: targetPaneID, direction: wireDirection, command: commandOverride, workingDirectory: workingDirectory, kind: resolvedKind, viewOptions: wireViewOptions, unique: wireUnique, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil, timeout: CommandWaitCLI.clientTimeout(wait: wait, timeout: timeout)) {
             case .success(let reply):
                 // No `batty: ` prefix (N1, #0383 review round 1): every
                 // other `batty: ` line in this file sits on a path that
@@ -566,7 +588,8 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 // spellings, one per logical value, so each value's own
                 // invocation is in `enumValueNames` instead.
                 "direction": CapabilitiesPropertyPayload(cliKind: .flag, type: "string", description: "Split direction. Defaults to horizontal.", required: false, enumValues: SplitDirectionFlag.allCases.map { String(describing: $0) }, enumValueNames: ["horizontal": ["-h", "--horizontal"], "vertical": ["-v", "--vertical"]], defaultValue: "horizontal"),
-                "command": CapabilitiesPropertyPayload(cliKind: .option, names: ["-c", "--command"], type: "string", description: "Run this command in the new pane in place of the default shell; with --wait it is typed into the shell instead.", required: false),
+                "cwd": CapabilitiesPropertyPayload(cliKind: .option, names: ["--cwd"], type: "string", description: "Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory.", required: false),
+                "command": CapabilitiesPropertyPayload(cliKind: .option, names: ["-c", "--command"], type: "string", description: "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead.", required: false),
                 "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (paneID, created, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.", required: false, defaultValue: "false"),
                 "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to split. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.", required: false),
                 "view": CapabilitiesPropertyPayload(cliKind: .option, names: ["--view"], type: "string", description: "Pane content kind for the new pane. Defaults to terminal.", required: false, enumValues: PaneContentKind.paneSplitKinds.map(\.rawValue), defaultValue: PaneContentKind.terminal.rawValue),
@@ -592,6 +615,7 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 // — no `--view` at all — is the common case, not an
                 // exception).
                 .requires(parameter: "command", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--command is not valid with a non-terminal --view <kind> (non-terminal panes have no shell); omitting --view (which defaults to terminal) is fine"),
+                .requires(parameter: "cwd", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--cwd is not valid with a non-terminal --view <kind> (only terminal panes take --cwd; git-status takes --path)"),
                 .requires(parameter: "pid", requiresParameter: "view", allowedValues: [PaneContentKind.processStatus.rawValue], allowsOmission: false, description: "--pid is only valid with --view process-status"),
                 .requires(parameter: "path", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus.rawValue], allowsOmission: false, description: "--path is not valid with --view <kind> (only git-status accepts --path)"),
             ] + CommandWaitCLI.waitConflicts

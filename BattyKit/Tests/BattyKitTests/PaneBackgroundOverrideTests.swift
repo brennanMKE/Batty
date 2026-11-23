@@ -185,7 +185,7 @@ final class PaneBackgroundOverrideTests {
         for expected in [
             "keybind = clear",
             "copy-on-select = false",
-            "command = /bin/cat",
+            "command = \(CommandPaneLaunch.commandLine(for: "/bin/cat", shell: SettingsPreference.resolvedShell()))",
             "wait-after-command = true",
             "env = BATTY_TAB_ID=\(tab.id.uuidString)",
             "env = BATTY_PANE_ID=\(pane.id.uuidString)",

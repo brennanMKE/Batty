@@ -182,7 +182,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // already rejected the mismatched combination client-side).
                 let path = request.viewOptions?["path"]
                 let processStatusPid = request.viewOptions?["pid"].flatMap { Int32($0) }
-                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, kind: kind, processStatusPid: processStatusPid, path: path) else {
+                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path) else {
                     logger.error("perform paneSplit: unknown pane id \(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
                     return
@@ -706,7 +706,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 return XPCResponse(ok: false, error: "no pane to split")
             }
             let direction = SplitDirection(rawValue: request.direction.rawValue) ?? .horizontal
-            guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: nil, kind: .terminal),
+            guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: nil, workingDirectory: request.workingDirectory, kind: .terminal),
                   let tab = store.terminalPane(id: newPaneID)?.tabs.first
             else {
                 return XPCResponse(ok: false, error: "unknown pane id")

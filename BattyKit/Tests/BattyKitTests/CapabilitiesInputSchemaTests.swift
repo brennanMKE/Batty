@@ -400,7 +400,7 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func paneSplitConflictsCoverEveryImperativeRule() throws {
         let conflicts = PaneSplitCommand.capabilitiesInputSchema.conflicts
-        #expect(conflicts.count == 6)
+        #expect(conflicts.count == 7)
         let byParameter = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.parameter, $0) })
 
         let unique = try #require(byParameter["unique"])
@@ -414,6 +414,12 @@ struct CapabilitiesInputSchemaTests {
         #expect(command.requiresParameter == "view")
         #expect(command.allowedValues == ["terminal"])
         #expect(command.allowsOmission == true)
+
+        let cwd = try #require(byParameter["cwd"])
+        #expect(cwd.kind == .requires)
+        #expect(cwd.requiresParameter == "view")
+        #expect(cwd.allowedValues == ["terminal"])
+        #expect(cwd.allowsOmission == true)
 
         let pid = try #require(byParameter["pid"])
         #expect(pid.kind == .requires)
@@ -454,11 +460,12 @@ struct CapabilitiesInputSchemaTests {
     // three (all `allowsOmission: false`) would misdescribe the most common
     // non-default invocation, `batty pane split -c "npm test"` (no `--view`
     // at all, `docs/batty-cli-agent-workflows.md:102`), as a violation.
-    @Test func onlyCommandAllowsOmittingView() throws {
+    // `cwd` (#0707) is terminal-only too, so omitting `--view` is legal.
+    @Test func onlyCommandAndCwdAllowOmittingView() throws {
         let conflicts = PaneSplitCommand.capabilitiesInputSchema.conflicts
         let byParameter = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.parameter, $0) })
         for (parameter, constraint) in byParameter {
-            let expected = (parameter == "command")
+            let expected = (parameter == "command" || parameter == "cwd")
             #expect(constraint.allowsOmission == expected, "\(parameter ?? "?").allowsOmission should be \(expected)")
         }
     }

@@ -218,7 +218,8 @@ Hints: none
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `-c, --command` | option | string | no |  |  |  | Run this command in the new pane in place of the default shell; with --wait it is typed into the shell instead. |
+| `-c, --command` | option | string | no |  |  |  | Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead. |
+| `--cwd` | option | string | no |  |  |  | Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory. |
 | `direction` | flag | string | no | horizontal | horizontal (-h, --horizontal), vertical (-v, --vertical) |  | Split direction. Defaults to horizontal. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (paneID, created, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id. |
 | `--pane` | option | string | no |  |  |  | Pane id to split. Falls back to BATTY_PANE_ID, then the focused pane, when omitted. |
@@ -231,6 +232,7 @@ Hints: none
 
 - --unique requires a non-terminal --view <kind> (there is no sensible "the terminal pane" to find)
 - --command is not valid with a non-terminal --view <kind> (non-terminal panes have no shell); omitting --view (which defaults to terminal) is fine
+- --cwd is not valid with a non-terminal --view <kind> (only terminal panes take --cwd; git-status takes --path)
 - --pid is only valid with --view process-status
 - --path is not valid with --view <kind> (only git-status accepts --path)
 - --wait requires -c/--command
@@ -297,7 +299,7 @@ Hints: none
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--background` | flag | boolean | no | false |  |  | Add the tab without selecting it. |
-| `-c, --command` | option | string | no |  |  |  | Run this command in the new tab in place of the default shell; the tab stays open after it exits. With --wait it is typed into the shell instead. |
+| `-c, --command` | option | string | no |  |  |  | Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead. |
 | `--cwd` | option | string | no |  |  |  | Working directory for the new tab. Defaults to the calling tab's, else the pane's active tab's. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (sessionID, paneID, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id. |
 | `--pane` | option | string | no |  |  |  | Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted. |
