@@ -456,6 +456,8 @@ struct CommandPaletteView: View {
             NotificationCenter.default.post(name: .battyToggleReminders, object: nil)
         case .toggleSidebarStyle:
             NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
+        case .jumpToLatestBell:
+            runAfterDismiss { BellJumpAction.run(store: store) }
         }
     }
 }

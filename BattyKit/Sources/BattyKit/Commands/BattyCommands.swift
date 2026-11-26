@@ -330,6 +330,14 @@ public struct BattyCommands: Commands {
             .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleBellFeed))
 
             Button {
+                BellJumpAction.run(store: store)
+            } label: {
+                Label("Jump to Latest Unread Bell", systemImage: "bell.badge")
+            }
+            .keyboardShortcut(shortcuts.keyboardShortcut(for: .jumpToLatestBell))
+            .disabled(store.bellFeed.unseenCount == 0)
+
+            Button {
                 postToContentWindow(.battyToggleReminders)
             } label: {
                 Label("Show Reminders", systemImage: "alarm")

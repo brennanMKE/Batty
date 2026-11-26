@@ -37,7 +37,21 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.toggleReminders.defaultBinding
             == ShortcutBinding(key: "r", modifiers: EventModifiers([.command, .option]).rawValue))
         #expect(ShortcutAction.toggleReminders.displayName == "Show Reminders")
-        #expect(ShortcutAction.allCases.last == .toggleSidebarStyle, "the catalog is append-only")
+    }
+
+    @Test func jumpToLatestBellDefaultsToOptionCommandJ() {
+        #expect(ShortcutAction.jumpToLatestBell.defaultBinding
+            == ShortcutBinding(key: "j", modifiers: EventModifiers([.command, .option]).rawValue))
+        #expect(ShortcutAction.jumpToLatestBell.displayName == "Jump to Latest Unread Bell")
+        #expect(ShortcutAction.allCases.last == .jumpToLatestBell, "the catalog is append-only")
+    }
+
+    @Test func jumpToLatestBellDefaultCollidesWithNoOtherDefault() {
+        let binding = ShortcutAction.jumpToLatestBell.defaultBinding
+        for action in ShortcutAction.allCases where action != .jumpToLatestBell {
+            #expect(action.defaultBinding != binding, "\(action.rawValue)")
+        }
+        #expect(!ShortcutsStore.reservedShortcuts.contains(binding))
     }
 
     @Test func toggleRemindersDefaultCollidesWithNoOtherDefault() {

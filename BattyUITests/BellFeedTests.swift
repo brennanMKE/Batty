@@ -303,5 +303,59 @@ nonisolated final class BellFeedTests: XCTestCase {
         return element.title
     }
 
+    // MARK: - Jump to Latest Unread Bell (#0699)
+
+    private func makeBackgroundSessions(_ names: [String]) throws -> [(session: CLITopology.Session, tab: UUID)] {
+        let scratch = try BattyCLI.makeScratchDirectory()
+        return try names.map { name in
+            let dir = scratch.appending(path: name)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let (session, pane) = try BattyCLI.newSession(at: dir)
+            return (session, try XCTUnwrap(session.pane(pane)?.activeTabID))
+        }
+    }
+
+    @MainActor
+    func testJumpToLatestBellShortcutFocusesRingingTab() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let first = try XCTUnwrap(initial.selectedSession)
+        let b = try XCTUnwrap(makeBackgroundSessions(["jump-b"]).first)
+        BattyCLI.runExpectingSuccess(["session", "focus", first.id.uuidString])
+        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == first.id }, "session focus did not select the first Session")
+
+        BattyCLI.runExpectingSuccess(["notify", "--title", "jump me", "--tab", b.tab.uuidString])
+        app.typeKey("j", modifierFlags: [.command, .option])
+
+        _ = try XCTUnwrap(BattyCLI.waitForTopology {
+            $0.selectedSessionID == b.session.id && $0.session(b.session.id)?.panes.contains { $0.activeTabID == b.tab } == true
+        }, "Cmd-Option-J did not select the ringing Tab")
+        BattyScreen.openBellFeed(in: app)
+        XCTAssertTrue(waitFor({ app.staticTexts["No bell events"].exists && BattyScreen.bellEntryIDs(in: app).isEmpty }, timeout: 10),
+                      "the jump did not remove the visited Tab's row")
+    }
+
+    @MainActor
+    func testJumpToLatestBellWalksUnreadThenNoOps() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let first = try XCTUnwrap(initial.selectedSession)
+        let sessions = try makeBackgroundSessions(["walk-b", "walk-c"])
+        let b = sessions[0], c = sessions[1]
+        BattyCLI.runExpectingSuccess(["session", "focus", first.id.uuidString])
+        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == first.id }, "session focus did not select the first Session")
+
+        BattyCLI.runExpectingSuccess(["notify", "--title", "older", "--tab", b.tab.uuidString])
+        BattyCLI.runExpectingSuccess(["notify", "--title", "newer", "--tab", c.tab.uuidString])
+
+        app.typeKey("j", modifierFlags: [.command, .option])
+        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == c.session.id }, "the first press did not select the newest bell's Session")
+        app.typeKey("j", modifierFlags: [.command, .option])
+        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == b.session.id }, "the second press did not select the older bell's Session")
+        app.typeKey("j", modifierFlags: [.command, .option])
+        BattyCLI.runExpectingSuccess(["list"])
+        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == b.session.id }, "the third press moved the selection")
+    }
+
     // MARK: - Helpers
 }

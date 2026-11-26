@@ -381,6 +381,7 @@ Two paths, split by *what flipped focus* (`docs/swiftui-observation-rules.md`):
 | Next/previous Tab, Cmd-Option-1..9 | `WindowRuntime.selectTabInFocusedPane(at:)`, `selectNextTabInFocusedPane()`, `selectPreviousTabInFocusedPane()` |
 | Open Quickly Tab row | `WindowRuntime.jumpToTab(sessionID:tabID:)` |
 | Feed row click / Return, notification tap | `WindowRuntime.jumpToBellEntry(_:)` |
+| Jump to Latest Unread Bell (⌥⌘J, menu, palette) / `batty bell jump` | `AppStateStore.jumpToLatestUnreadBell()` |
 | `batty session/pane/tab focus` | `AppStateStore.focusSessionForXPC` / `focusPaneForXPC` / `focusTabForXPC` |
 | Open Project on an already-open Project | `AppStateStore.openProject` (`.focusExistingOrOpen`) |
 

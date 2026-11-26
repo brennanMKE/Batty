@@ -61,6 +61,7 @@ views.
 | Toggle Sidebar | `Cmd-B` |
 | Toggle Symbols-Only Sidebar | `Cmd-Option-B` |
 | Toggle Bell Feed | `Cmd-Shift-B` |
+| Jump to Latest Unread Bell | `Cmd-Option-J` |
 | Open Command Palette | `Cmd-Shift-P` |
 | Open Quickly | `Cmd-Shift-O` |
 | Open Layout Picker | `Cmd-Shift-L` |

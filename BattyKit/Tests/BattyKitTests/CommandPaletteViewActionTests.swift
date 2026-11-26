@@ -218,4 +218,26 @@ struct CommandPaletteViewActionTests {
         window.sidebarStyle = .symbols
         #expect(view.allCommands.first { $0.id == id }?.title == "Show Session Names")
     }
+
+    @Test func jumpToLatestBellCommandIsListed() throws {
+        let id = "action:\(ShortcutAction.jumpToLatestBell.rawValue)"
+        let view = CommandPaletteView(isPresented: .constant(true), store: paletteStore())
+        let command = try #require(view.allCommands.first { $0.id == id })
+        #expect(command.title == "Jump to Latest Unread Bell")
+        #expect(command.keyHint == ShortcutsStore.shared.binding(for: .jumpToLatestBell).displayString)
+    }
+
+    @Test func jumpToLatestBellCommandVisitsNewestUnread() throws {
+        let f = try AppStateStoreBellCLITests.makeFixture()
+        let view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        let id = "action:\(ShortcutAction.jumpToLatestBell.rawValue)"
+        let command = try #require(view.allCommands.first { $0.id == id })
+
+        command.action()
+
+        #expect(f.window.selectedSessionID == f.target.id)
+        #expect(f.target.tree.focusedPaneID == f.paneA.id)
+        #expect(f.paneA.activeTabID == f.a2)
+        #expect(!f.store.bellFeed.entries.contains { $0.tabID == f.a2 })
+    }
 }

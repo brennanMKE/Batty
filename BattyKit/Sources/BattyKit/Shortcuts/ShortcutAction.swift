@@ -56,6 +56,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     case remindMe
     case toggleReminders
     case toggleSidebarStyle
+    case jumpToLatestBell
 
     public var id: String { rawValue }
 
@@ -97,6 +98,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
         case .remindMe:         return String(localized: "Remind Me…")
         case .toggleReminders:  return String(localized: "Show Reminders")
         case .toggleSidebarStyle: return String(localized: "Toggle Symbols-Only Sidebar")
+        case .jumpToLatestBell: return String(localized: "Jump to Latest Unread Bell")
         }
     }
 
@@ -190,6 +192,8 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
             return ShortcutBinding(key: "r", modifiers: EventModifiers([.command, .option]).rawValue)
         case .toggleSidebarStyle:
             return ShortcutBinding(key: "b", modifiers: EventModifiers([.command, .option]).rawValue)
+        case .jumpToLatestBell:
+            return ShortcutBinding(key: "j", modifiers: EventModifiers([.command, .option]).rawValue)
         }
     }
 }

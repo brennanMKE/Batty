@@ -43,6 +43,11 @@ public struct SessionDetailView: View {
             guard isKeyWindow else { return }
             bellFeedShown.toggle()
         }
+        // Not key-guarded: a jump can move key to another Window, and at
+        // most one popover is open, so every Window closes its own.
+        .onReceive(NotificationCenter.default.publisher(for: .battyCloseBellFeed)) { _ in
+            bellFeedShown = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleReminders)) { _ in
             guard RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remindersShown) else { return }
             remindersShown.toggle()

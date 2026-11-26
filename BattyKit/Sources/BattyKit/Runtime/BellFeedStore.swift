@@ -5,6 +5,7 @@ import Observation
 
 extension Notification.Name {
     public static let battyToggleBellFeed = Notification.Name("co.sstools.Batty.toggleBellFeed")
+    public static let battyCloseBellFeed = Notification.Name("co.sstools.Batty.closeBellFeed")
 }
 
 public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {

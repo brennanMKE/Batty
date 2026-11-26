@@ -212,6 +212,8 @@ public enum BattyShortcuts {
             NotificationCenter.default.post(name: .battyToggleReminders, object: nil)
         case .toggleSidebarStyle:
             NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
+        case .jumpToLatestBell:
+            BellJumpAction.run(store: appStore)
         case .newWindow:
             // Already handled above; unreachable.
             break
