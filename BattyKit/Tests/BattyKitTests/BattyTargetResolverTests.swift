@@ -1,5 +1,6 @@
 // BattyTargetResolverTests.swift
 
+import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
@@ -121,5 +122,33 @@ struct BattyTargetResolverTests {
             }
             #expect(resolved == expected)
         }
+    }
+}
+
+private enum ResolverForeignFixture {
+    static let session = "11111111-1111-1111-1111-111111111111"
+    static let tab = "22222222-2222-2222-2222-222222222222"
+    static let pane = "33333333-3333-3333-3333-333333333333"
+    static func env(bundleID: String?) -> [String: String] {
+        var env = [
+            BattyContextEnvironmentKey.sessionID.rawValue: session,
+            BattyContextEnvironmentKey.tabID.rawValue: tab,
+            BattyContextEnvironmentKey.paneID.rawValue: pane,
+        ]
+        if let bundleID { env[BattyContextEnvironment.bundleIDKey] = bundleID }
+        return env
+    }
+}
+
+extension BattyTargetResolverTests {
+    @Test func foreignEnvironmentFallsThroughToFocused() {
+        let env = ResolverForeignFixture.env(bundleID: ServiceNames.Variant.prod.appBundleIdentifier)
+        #expect(BattyTargetResolver.resolve(flag: nil, environmentKey: .paneID, environment: env, own: .beta) == .success(nil))
+    }
+
+    @Test func explicitFlagWinsInAForeignPane() {
+        let env = ResolverForeignFixture.env(bundleID: ServiceNames.Variant.prod.appBundleIdentifier)
+        let flag = UUID()
+        #expect(BattyTargetResolver.resolve(flag: flag.uuidString, environmentKey: .paneID, environment: env, own: .beta) == .success(flag))
     }
 }

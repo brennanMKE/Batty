@@ -1,5 +1,6 @@
 // AgentContextNote.swift
 
+import BattyXPCCore
 import Foundation
 
 /// The note telling an AI agent it is in a Batty Pane, built from `BATTY_*`
@@ -37,13 +38,17 @@ public nonisolated enum AgentContextNote {
 
     public enum Resolution: Equatable, Sendable {
         case inBatty(BattyIdentityContext)
+        case otherApp(bundleID: String)
         case notInBatty
         case incomplete(String)
     }
 
     /// No default environment, so a test can never read the runner's own.
-    public static func resolve(environment: [String: String]) -> Resolution {
-        switch BattyIdentityContext.resolve(from: environment) {
+    public static func resolve(environment: [String: String], own: ServiceNames.Variant = ServiceNames.current) -> Resolution {
+        if case let .other(bundleID) = BattyContextEnvironment.ownership(in: environment, own: own) {
+            return .otherApp(bundleID: bundleID)
+        }
+        switch BattyIdentityContext.resolve(from: environment, own: own) {
         case let .success(context):
             return .inBatty(context)
         case let .failure(error):
@@ -54,8 +59,27 @@ public nonisolated enum AgentContextNote {
         }
     }
 
+    /// The note for a Pane that another Batty app spawned: name the app that
+    /// owns it and its CLI, never its ids.
+    public static func otherAppLines(bundleID: String, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
+        let ownApp = own.appProductName
+        let ownCLI = own.cliCommandName
+        guard let other = ServiceNames.Variant(bundleIdentifier: bundleID) else {
+            return [
+                "You are running in a terminal Pane of another Batty app (`\(bundleID)`), not \(ownApp).",
+                "`\(ownCLI)` controls \(ownApp) only: its commands and tools act on \(ownApp)'s focused Session, Tab or Pane unless you pass ids, so use them only when the user asks for \(ownApp).",
+            ]
+        }
+        return [
+            "You are running in a terminal Pane of \(other.appProductName), not \(ownApp). Drive this Pane with `\(other.cliCommandName)` (its MCP tools or CLI).",
+            "`\(ownCLI)` controls \(ownApp) only: its commands and tools act on \(ownApp)'s focused Session, Tab or Pane unless you pass ids, so use them only when the user asks for \(ownApp).",
+        ]
+    }
+
     public struct Payload: Codable, Equatable, Sendable {
         public var inBatty: Bool
+        public var otherApp: String?
+        public var otherCLI: String?
         public var sessionID: UUID?
         public var tabID: UUID?
         public var paneID: UUID?
@@ -75,10 +99,14 @@ public nonisolated enum AgentContextNote {
 
     /// The whole `agent context` command as a pure function. Never an error
     /// exit: a session-start hook must not fail the agent's startup.
-    public static func render(environment: [String: String], cliName: String, json: Bool) -> Output {
+    public static func render(environment: [String: String], cliName: String, json: Bool, own: ServiceNames.Variant = ServiceNames.current) -> Output {
         let payload: Payload
         var stderr: String?
-        switch resolve(environment: environment) {
+        switch resolve(environment: environment, own: own) {
+        case let .otherApp(bundleID):
+            let note = otherAppLines(bundleID: bundleID, own: own).joined(separator: "\n")
+            if !json { return Output(stdout: note, stderr: nil) }
+            payload = Payload(inBatty: false, otherApp: bundleID, otherCLI: ServiceNames.Variant(bundleIdentifier: bundleID)?.cliCommandName, cli: cliName, note: note)
         case let .inBatty(context):
             if !json { return Output(stdout: text(context: context, cliName: cliName), stderr: nil) }
             payload = Payload(inBatty: true, sessionID: context.sessionID, tabID: context.tabID, paneID: context.paneID, cli: cliName, note: text(context: context, cliName: cliName))

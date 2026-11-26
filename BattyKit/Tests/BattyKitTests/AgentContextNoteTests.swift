@@ -1,6 +1,7 @@
 // AgentContextNoteTests.swift
 
 import BattyCLICore
+import BattyXPCCore
 import Foundation
 import Testing
 
@@ -118,5 +119,70 @@ nonisolated struct AgentContextNoteTests {
         let output = AgentContextNote.render(environment: env, cliName: "batty", json: true)
         #expect(Set(try keys(output.stdout).keys) == ["inBatty"])
         #expect(output.stderr != nil)
+    }
+}
+
+private enum NoteForeignFixture {
+    static let session = "11111111-1111-1111-1111-111111111111"
+    static let tab = "22222222-2222-2222-2222-222222222222"
+    static let pane = "33333333-3333-3333-3333-333333333333"
+    static func env(bundleID: String?) -> [String: String] {
+        var env = [
+            BattyContextEnvironmentKey.sessionID.rawValue: session,
+            BattyContextEnvironmentKey.tabID.rawValue: tab,
+            BattyContextEnvironmentKey.paneID.rawValue: pane,
+        ]
+        if let bundleID { env[BattyContextEnvironment.bundleIDKey] = bundleID }
+        return env
+    }
+}
+
+extension AgentContextNoteTests {
+    @Test(arguments: [(ServiceNames.Variant.prod, ServiceNames.Variant.beta), (.beta, .prod)])
+    func foreignEnvironmentResolvesOtherApp(marker: ServiceNames.Variant, own: ServiceNames.Variant) {
+        let env = NoteForeignFixture.env(bundleID: marker.appBundleIdentifier)
+        #expect(AgentContextNote.resolve(environment: env, own: own) == .otherApp(bundleID: marker.appBundleIdentifier))
+    }
+
+    @Test func foreignNoteNamesTheOtherCLIAndNoIDs() throws {
+        let env = NoteForeignFixture.env(bundleID: ServiceNames.Variant.prod.appBundleIdentifier)
+        let note = try #require(AgentContextNote.render(environment: env, cliName: "batty-beta", json: false, own: .beta).stdout)
+        #expect(note.contains("`batty`"))
+        #expect(note.contains("not Batty Beta"))
+        for absent in [NoteForeignFixture.session, NoteForeignFixture.tab, NoteForeignFixture.pane, "act on this Pane"] {
+            #expect(!note.contains(absent))
+        }
+    }
+
+    @Test func unknownBundleIDNoteNamesNoCLI() {
+        let lines = AgentContextNote.otherAppLines(bundleID: "com.example.Other", own: .prod).joined(separator: "\n")
+        #expect(lines.contains("`com.example.Other`"))
+        #expect(!lines.contains("Drive this Pane"))
+        #expect(!lines.contains("`batty-beta`"))
+    }
+
+    @Test func foreignJSONHasOtherAppAndInBattyFalse() throws {
+        let env = NoteForeignFixture.env(bundleID: ServiceNames.Variant.beta.appBundleIdentifier)
+        let stdout = try #require(AgentContextNote.render(environment: env, cliName: "batty", json: true, own: .prod).stdout)
+        let payload = try JSONDecoder().decode(AgentContextNote.Payload.self, from: Data(stdout.utf8))
+        #expect(payload.inBatty == false)
+        #expect(payload.otherApp == "co.sstools.Batty.beta")
+        #expect(payload.otherCLI == "batty-beta")
+        #expect(payload.cli == "batty")
+        #expect(payload.paneID == nil)
+        #expect(payload.note?.contains("`batty-beta`") == true)
+    }
+
+    @Test func ownMarkerStillPrintsTheNote() throws {
+        let env = NoteForeignFixture.env(bundleID: ServiceNames.Variant.beta.appBundleIdentifier)
+        let note = try #require(AgentContextNote.render(environment: env, cliName: "batty-beta", json: false, own: .beta).stdout)
+        #expect(note.contains(NoteForeignFixture.pane))
+        #expect(note.contains("act on this Pane"))
+    }
+
+    @Test func unmarkedEnvironmentKeepsTodaysNote() {
+        let context = BattyIdentityContext(sessionID: Self.sessionID, paneID: Self.paneID, tabID: Self.tabID)
+        let output = AgentContextNote.render(environment: Self.full, cliName: "batty", json: false, own: .beta)
+        #expect(output.stdout == AgentContextNote.text(context: context, cliName: "batty"))
     }
 }

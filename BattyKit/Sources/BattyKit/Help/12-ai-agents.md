@@ -4,7 +4,7 @@ Everything on this page is optional and stays off until you set it up; Batty wor
 
 ## What an agent knows
 
-Every terminal Pane sets `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID`. `batty agent context` prints which Session, Tab and Pane the agent is in, plus the rules for driving Batty; outside Batty it prints nothing. The MCP server's instructions name the same Pane, and a command or tool given no target acts on the caller's own Pane. For Claude Code, the plugin's SessionStart hook adds this note to every new session started in a Pane, so you don't need a Batty note in `CLAUDE.md`; other agents get the Pane and the key rules from the MCP server's instructions.
+Every terminal Pane sets `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID`, plus `BATTY_BUNDLE_ID`, which names the app that owns the Pane. In a Pane of the other app (Batty or Batty Beta), the CLI and MCP server ignore those ids and say which CLI drives that Pane. `batty agent context` prints which Session, Tab and Pane the agent is in, plus the rules for driving Batty; outside Batty it prints nothing. The MCP server's instructions name the same Pane, and a command or tool given no target acts on the caller's own Pane. For Claude Code, the plugin's SessionStart hook adds this note to every new session started in a Pane, so you don't need a Batty note in `CLAUDE.md`; other agents get the Pane and the key rules from the MCP server's instructions.
 
 ## Setting it up
 
@@ -15,7 +15,7 @@ Open **Settings → Advanced → Command Line and AI Agents**. There you can ins
 ## What is written where
 
 - **Claude Code** — a local plugin named `batty`, staged in `~/Library/Application Support/Batty/AgentPlugin/`, with the skill, the MCP server and a SessionStart hook that runs `batty agent context`. It is installed with `claude plugin`.
-- **Codex** — the skill, and a marked block in `~/.codex/config.toml` that passes the three `BATTY_*` variables. The file is backed up first, and later installs replace only that block.
+- **Codex** — the skill, and a marked block in `~/.codex/config.toml` that passes the four `BATTY_*` variables. The file is backed up first, and later installs replace only that block.
 - **Cursor** and **OpenCode** — the skill, and Batty's entry in `~/.cursor/mcp.json` or `opencode.json`. The file is backed up first and only Batty's key changes.
 - The skill is also placed in `~/.agents/skills`.
 

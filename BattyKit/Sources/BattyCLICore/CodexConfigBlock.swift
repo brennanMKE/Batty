@@ -13,7 +13,7 @@ public nonisolated enum CodexConfigBlock {
 
     /// Codex starts stdio MCP servers with a filtered environment; `env_vars` lets the
     /// calling Pane's ids through so tools default to that Pane, not the focused one.
-    public static let forwardedVariables = ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID"]
+    public static let forwardedVariables = ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID", "BATTY_BUNDLE_ID"]
 
     public static func block(identity: AgentGuidanceIdentity, lineEnding: String = "\n") -> String {
         AgentMCPConfigSnippets.codexBlock(key: identity.pluginName, cliCommandName: identity.cliCommandName, command: identity.cliExecutablePath, lineEnding: lineEnding)

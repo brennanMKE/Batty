@@ -30,7 +30,7 @@
         <p class="meta">Generated from <a href="index.md">index.md</a>, which agents can read as plain Markdown.</p>
         <p>Batty is a native macOS terminal multiplexer: a window of Sessions, each with Tabs, each Tab split into Panes. An agent running in one of its terminal Panes can drive Batty from the <code>batty</code> command-line tool or its MCP server: open Panes beside its work, run commands and wait for them, serve a page, and get the user&#x27;s attention. Everything on this page is optional. Nothing here happens unless the user or their agent asks for it, and the setup lives in Batty&#x27;s Settings.</p>
         <h2 id="are-you-in-batty">Are you in Batty?</h2>
-        <p>Batty sets <code>BATTY_SESSION_ID</code>, <code>BATTY_TAB_ID</code> and <code>BATTY_PANE_ID</code> in every terminal Pane:</p>
+        <p>Batty sets <code>BATTY_SESSION_ID</code>, <code>BATTY_TAB_ID</code>, <code>BATTY_PANE_ID</code> and <code>BATTY_BUNDLE_ID</code> (which app owns the Pane) in every terminal Pane:</p>
         <pre><code class="language-sh">env | grep &#x27;^BATTY&#x27;</code></pre>
         <p>If they are set, <code>batty agent context</code> prints which Session, Tab and Pane you are in and the rules for driving Batty. Add <code>--json</code> for a machine-readable reply.</p>
         <h2 id="mcp-or-cli">MCP or CLI</h2>
@@ -52,7 +52,7 @@
 [mcp_servers.batty]
 command = &quot;batty&quot;
 args = [&quot;mcp&quot;]
-env_vars = [&quot;BATTY_SESSION_ID&quot;, &quot;BATTY_TAB_ID&quot;, &quot;BATTY_PANE_ID&quot;]
+env_vars = [&quot;BATTY_SESSION_ID&quot;, &quot;BATTY_TAB_ID&quot;, &quot;BATTY_PANE_ID&quot;, &quot;BATTY_BUNDLE_ID&quot;]
 # batty:end</code></pre>
         <h3 id="cursor">Cursor</h3>
         <p>Merge this into <code>~/.cursor/mcp.json</code>:</p>
@@ -135,6 +135,7 @@ If the file does not exist, create it. If it already has a `## Batty` section, r
 
 At the start of a session, run `env | grep &#x27;^BATTY&#x27;`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:
 
+- `BATTY_BUNDLE_ID` says which app owns the Pane: `co.sstools.Batty` is driven by `batty`, `co.sstools.Batty.beta` by `batty-beta`; use that one.
 - Prefer the `batty` MCP tools (`batty-beta` in Batty Beta) when they are available (`batty mcp`, installed by `batty agent install`). Otherwise use the CLI: `batty` (or `batty-beta` in Batty Beta). Run `batty capabilities` to see the available commands.
 - Use Batty to split Panes and set reminders (`batty session remind`) when they help the user follow your work.
 - Show status in Batty Panes (`batty pane split --view git-status --unique`) rather than printing it.

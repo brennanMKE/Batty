@@ -7,6 +7,8 @@ import Observation
 
 @Observable
 public final class TabRuntime: Identifiable {
+    static let appBundleIdentifier: String? = Bundle.main.bundleIdentifier
+
     public let id: UUID
     public var titleOverride: String?
     public let terminal: TerminalViewState
@@ -561,7 +563,12 @@ public final class TabRuntime: Identifiable {
             // shell-quoting hazard. paneID/sessionID are nil here at
             // `TabRuntime.init` time and filled in by `attachContext`
             // before the surface can spawn — see that method's doc.
+            // BATTY_BUNDLE_ID names this app, so the other variant's CLI
+            // doesn't adopt these ids as its own.
             builder.withCustom("env", "BATTY_TAB_ID=\(tabID.uuidString)")
+            if let entry = BattyContextEnvironment.bundleIDEntry(Self.appBundleIdentifier) {
+                builder.withCustom("env", entry)
+            }
             if let paneID {
                 builder.withCustom("env", "BATTY_PANE_ID=\(paneID.uuidString)")
             }

@@ -188,3 +188,14 @@ struct BattyContextInjectionTests {
         #expect(tab.terminal.controller.lastConfigurationIssue == nil)
     }
 }
+
+extension BattyContextInjectionTests {
+    @Test func freshTabCarriesTheBundleIDMarker() {
+        let config = TabRuntime().terminal.renderedConfig
+        if let bundleID = TabRuntime.appBundleIdentifier, !bundleID.isEmpty {
+            #expect(config.contains("env = BATTY_BUNDLE_ID=\(bundleID)"))
+        } else {
+            #expect(!config.contains("BATTY_BUNDLE_ID"))
+        }
+    }
+}

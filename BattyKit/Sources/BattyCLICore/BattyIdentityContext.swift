@@ -1,5 +1,6 @@
 // BattyIdentityContext.swift
 
+import BattyXPCCore
 import Foundation
 
 /// The `batty id` payload (alias `whoami`) — this pane's session/pane/tab
@@ -45,14 +46,15 @@ public nonisolated struct BattyIdentityContext: Codable, Sendable, Equatable {
     /// vars present and well-formed — `batty id`'s entire value is a
     /// complete identity triple, so a partial result would be misleading.
     public static func resolve(
-        from environment: [String: String] = ProcessInfo.processInfo.environment
+        from environment: [String: String] = ProcessInfo.processInfo.environment,
+        own: ServiceNames.Variant = ServiceNames.current
     ) -> Result<BattyIdentityContext, ResolutionError> {
         var values: [BattyContextEnvironmentKey: UUID] = [:]
         var missing: [BattyContextEnvironmentKey] = []
         var malformed: [BattyContextEnvironmentKey: String] = [:]
 
         for key in BattyContextEnvironmentKey.allCases {
-            switch BattyContextEnvironment.lookup(key, in: environment) {
+            switch BattyContextEnvironment.lookup(key, in: environment, own: own) {
             case .absent:
                 missing.append(key)
             case let .malformed(raw):

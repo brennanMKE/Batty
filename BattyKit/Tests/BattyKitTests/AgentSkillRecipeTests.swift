@@ -68,7 +68,7 @@ struct AgentSkillRecipeTests {
 
     @Test func skillStaysThin() throws {
         let markdown = try Self.skillMarkdown()
-        #expect(markdown.components(separatedBy: "\n").count <= 165)
+        #expect(markdown.components(separatedBy: "\n").count <= 166)
         #expect(markdown.contains("capabilities --json"))
         #expect(markdown.contains("agent context"))
     }

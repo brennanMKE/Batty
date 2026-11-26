@@ -40,12 +40,13 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
     ],
     targets: [
-        // Dependency-free core shared by the GUI app and the `batty` CLI.
-        // Keeping it free of Sparkle/libghostty/etc. lets the CLI link only
-        // this — otherwise the CLI transitively drags in Sparkle and crashes
+        // Foundation-only core (plus BattyXPCCore, also Foundation-only)
+        // shared by the GUI app and the `batty` CLI. Keeping it free of
+        // Sparkle/libghostty/etc. lets the CLI link only these — otherwise the CLI transitively drags in Sparkle and crashes
         // at launch from the app bundle (no rpath to Contents/Frameworks).
         .target(
             name: "BattyCLICore",
+            dependencies: ["BattyXPCCore"],
             swiftSettings: swiftSettings
         ),
         // Dependency-free shared XPC contract (protocol trio, JSON-in-Data

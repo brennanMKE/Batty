@@ -22,6 +22,10 @@ struct IDCommand: ParsableCommand {
     var json = false
 
     nonisolated func run() throws {
+        if case let .other(bundleID) = BattyContextEnvironment.ownership(in: ProcessInfo.processInfo.environment) {
+            fputs(Self.foreignMessage(bundleID: bundleID) + "\n", stderr)
+            throw ExitCode.failure
+        }
         switch BattyIdentityContext.resolve() {
         case let .success(context):
             if json {
@@ -33,6 +37,13 @@ struct IDCommand: ParsableCommand {
             fputs("batty: \(error.description)\n", stderr)
             throw ExitCode.failure
         }
+    }
+
+    nonisolated static func foreignMessage(bundleID: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
+        guard let other = ServiceNames.Variant(bundleIdentifier: bundleID) else {
+            return "batty: this Pane belongs to another Batty app (\(bundleID)), not \(own.appProductName)"
+        }
+        return "batty: this Pane belongs to \(other.appProductName) (\(bundleID)); run `\(other.cliCommandName) id`"
     }
 
     private static func printJSON(_ context: BattyIdentityContext) throws {

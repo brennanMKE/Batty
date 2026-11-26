@@ -138,6 +138,7 @@ If the file does not exist, create it. If it already has a `## Batty` section, r
 
 At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:
 
+- `BATTY_BUNDLE_ID` says which app owns the Pane: `co.sstools.Batty` is driven by `batty`, `co.sstools.Batty.beta` by `batty-beta`; use that one.
 - Prefer the `batty` MCP tools (`batty-beta` in Batty Beta) when they are available (`batty mcp`, installed by `batty agent install`). Otherwise use the CLI: `batty` (or `batty-beta` in Batty Beta). Run `batty capabilities` to see the available commands.
 - Use Batty to split Panes and set reminders (`batty session remind`) when they help the user follow your work.
 - Show status in Batty Panes (`batty pane split --view git-status --unique`) rather than printing it.

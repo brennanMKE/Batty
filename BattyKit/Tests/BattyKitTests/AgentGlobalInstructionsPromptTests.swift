@@ -67,4 +67,11 @@ nonisolated struct AgentGlobalInstructionsPromptTests {
         let contents = try String(contentsOf: url, encoding: .utf8)
         #expect(contents.contains(AgentGlobalInstructionsPrompt.text))
     }
+
+    @Test func noteExplainsTheBundleIDMarker() {
+        let note = AgentGlobalInstructionsPrompt.note
+        for needle in ["BATTY_BUNDLE_ID", "co.sstools.Batty.beta", "batty-beta"] {
+            #expect(note.contains(needle))
+        }
+    }
 }

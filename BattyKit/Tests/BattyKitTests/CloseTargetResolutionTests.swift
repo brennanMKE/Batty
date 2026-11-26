@@ -1,5 +1,6 @@
 // CloseTargetResolutionTests.swift
 
+import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
@@ -50,5 +51,28 @@ struct CloseTargetResolutionTests {
 
     @Test func flagAndSelfIsRejected() {
         #expect(resolve(flag: own.uuidString, isSelf: true, env: ["BATTY_PANE_ID": own.uuidString]) == .failure(.flagAndSelf))
+    }
+}
+
+private enum CloseForeignFixture {
+    static let session = "11111111-1111-1111-1111-111111111111"
+    static let tab = "22222222-2222-2222-2222-222222222222"
+    static let pane = "33333333-3333-3333-3333-333333333333"
+    static func env(bundleID: String?) -> [String: String] {
+        var env = [
+            BattyContextEnvironmentKey.sessionID.rawValue: session,
+            BattyContextEnvironmentKey.tabID.rawValue: tab,
+            BattyContextEnvironmentKey.paneID.rawValue: pane,
+        ]
+        if let bundleID { env[BattyContextEnvironment.bundleIDKey] = bundleID }
+        return env
+    }
+}
+
+extension CloseTargetResolutionTests {
+    @Test func selfInAForeignPaneIsSelfOutsideBatty() {
+        let env = CloseForeignFixture.env(bundleID: ServiceNames.Variant.beta.appBundleIdentifier)
+        let result = BattyTargetResolver.resolveCloseTarget(flag: nil, isSelf: true, environmentKey: .paneID, environment: env, own: .prod)
+        #expect(result == .failure(.selfOutsideBatty))
     }
 }

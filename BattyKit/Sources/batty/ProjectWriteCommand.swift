@@ -1,6 +1,7 @@
 // ProjectWriteCommand.swift
 
 import ArgumentParser
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 
@@ -171,7 +172,9 @@ struct ProjectWriteOptions: ParsableArguments {
                 throw ProjectWriteCLIError(error.message)
             }
         }
-        let sessionID = session.flatMap(UUID.init(uuidString:)) ?? environment["BATTY_SESSION_ID"].flatMap(UUID.init(uuidString:))
+        var environmentSessionID: UUID?
+        if case let .value(id) = BattyContextEnvironment.lookup(.sessionID, in: environment) { environmentSessionID = id }
+        let sessionID = session.flatMap(UUID.init(uuidString:)) ?? environmentSessionID
         if fromSession { layoutSource = .fromSession(session.flatMap(UUID.init(uuidString:))) }
         var background: ProjectWriteRequest.BackgroundChoice?
         if let backgroundSet, let backgroundImage { background = .hosted(set: backgroundSet, title: backgroundImage) }

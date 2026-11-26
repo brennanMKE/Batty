@@ -112,3 +112,46 @@ struct MCPInstructionsTests {
         #expect(line.contains("`session`"))
     }
 }
+
+extension MCPInstructionsTests {
+    private static func marked(_ variant: ServiceNames.Variant) -> [String: String] {
+        var env = MCPServerTests.inBatty
+        env[BattyContextEnvironment.bundleIDKey] = variant.appBundleIdentifier
+        return env
+    }
+
+    @Test func foreignPaneInstructionsNameTheOtherCLIAndNoPane() {
+        let text = MCPInstructions.text(environment: Self.marked(.prod), catalog: catalog(), cliName: "batty-beta", own: .beta)
+        #expect(text.contains("`batty`"))
+        #expect(text.contains("Batty Beta"))
+        for absent in [MCPServerTests.sessionID, MCPServerTests.tabID, MCPServerTests.paneID, "act on this Pane"] {
+            #expect(!text.contains(absent))
+        }
+    }
+
+    @Test func foreignPaneBacktickedNamesAreKnown() {
+        let catalog = catalog()
+        let text = MCPInstructions.text(environment: Self.marked(.prod), catalog: catalog, cliName: "batty-beta", own: .beta)
+        let known = Set(catalog.tools.map(\.name)).union(catalog.tools.flatMap { $0.verb.inputSchema.properties.keys })
+        let parts = text.components(separatedBy: "`")
+        let tokens = stride(from: 1, to: parts.count, by: 2).map { parts[$0] }
+        let names = tokens.filter { !["batty", "batty-beta"].contains($0) && $0.range(of: "^[a-z][a-z_]*$", options: .regularExpression) != nil }
+        #expect(!names.isEmpty)
+        for name in names {
+            #expect(known.contains(name), "unknown name \(name)")
+        }
+    }
+
+    @Test func ownMarkerKeepsActOnThisPane() {
+        let text = MCPInstructions.text(environment: Self.marked(.beta), catalog: catalog(), cliName: "batty-beta", own: .beta)
+        #expect(text.contains(MCPServerTests.paneID))
+        #expect(text.contains("act on this Pane"))
+    }
+
+    @Test func foreignMessageNamesTheOwningAppAndCLI() {
+        let message = IDCommand.foreignMessage(bundleID: "co.sstools.Batty", own: .beta)
+        #expect(message.contains("Batty (co.sstools.Batty)"))
+        #expect(message.contains("`batty id`"))
+        #expect(IDCommand.foreignMessage(bundleID: "com.example.Other", own: .beta).contains("another Batty app"))
+    }
+}

@@ -32,7 +32,7 @@ nonisolated struct CodexConfigBlockTests {
         #expect(text.hasPrefix("# batty:begin"))
         #expect(text.contains("\n[mcp_servers.batty]\n"))
         #expect(text.contains("\nargs = [\"mcp\"]\n"))
-        #expect(text.contains("\nenv_vars = [\"BATTY_SESSION_ID\", \"BATTY_TAB_ID\", \"BATTY_PANE_ID\"]\n"))
+        #expect(text.contains("\nenv_vars = [\"BATTY_SESSION_ID\", \"BATTY_TAB_ID\", \"BATTY_PANE_ID\", \"BATTY_BUNDLE_ID\"]\n"))
         #expect(text.hasSuffix("# batty:end\n"))
     }
 

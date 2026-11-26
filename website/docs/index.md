@@ -4,7 +4,7 @@ Batty is a native macOS terminal multiplexer: a window of Sessions, each with Ta
 
 ## Are you in Batty?
 
-Batty sets `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` in every terminal Pane:
+Batty sets `BATTY_SESSION_ID`, `BATTY_TAB_ID`, `BATTY_PANE_ID` and `BATTY_BUNDLE_ID` (which app owns the Pane) in every terminal Pane:
 
 ```sh
 env | grep '^BATTY'
@@ -59,7 +59,7 @@ Add this to `~/.codex/config.toml`. `batty agent install` writes this marked blo
 [mcp_servers.batty]
 command = "batty"
 args = ["mcp"]
-env_vars = ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID"]
+env_vars = ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID", "BATTY_BUNDLE_ID"]
 # batty:end
 ```
 <!-- /generated -->
@@ -205,6 +205,7 @@ If the file does not exist, create it. If it already has a `## Batty` section, r
 
 At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:
 
+- `BATTY_BUNDLE_ID` says which app owns the Pane: `co.sstools.Batty` is driven by `batty`, `co.sstools.Batty.beta` by `batty-beta`; use that one.
 - Prefer the `batty` MCP tools (`batty-beta` in Batty Beta) when they are available (`batty mcp`, installed by `batty agent install`). Otherwise use the CLI: `batty` (or `batty-beta` in Batty Beta). Run `batty capabilities` to see the available commands.
 - Use Batty to split Panes and set reminders (`batty session remind`) when they help the user follow your work.
 - Show status in Batty Panes (`batty pane split --view git-status --unique`) rather than printing it.

@@ -1,6 +1,7 @@
 // MCPInstructions.swift
 
 import BattyCLICore
+import BattyXPCCore
 import Foundation
 
 /// The `instructions` an MCP host receives on `initialize`: who the agent is
@@ -54,10 +55,12 @@ nonisolated enum MCPInstructions {
         }
     }
 
-    static func text(environment: [String: String], catalog: MCPToolCatalog, cliName: String) -> String {
+    static func text(environment: [String: String], catalog: MCPToolCatalog, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
         let outside = "You are not running in a Batty Pane (no BATTY_* environment). These tools act on Batty's focused Session, Tab or Pane unless you pass ids; use them only when the user asks for Batty."
         var lines: [String]
-        switch AgentContextNote.resolve(environment: environment) {
+        switch AgentContextNote.resolve(environment: environment, own: own) {
+        case let .otherApp(bundleID):
+            lines = AgentContextNote.otherAppLines(bundleID: bundleID, own: own)
         case let .inBatty(context):
             lines = AgentContextNote.identityLines(context: context)
             lines.append("Tools given no Session, Tab or Pane act on this Pane, except the close tools, which need an id or `self: true`.")

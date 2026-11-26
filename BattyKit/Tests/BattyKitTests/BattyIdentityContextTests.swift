@@ -1,5 +1,6 @@
 // BattyIdentityContextTests.swift
 
+import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
@@ -91,5 +92,31 @@ struct BattyIdentityContextTests {
     @Test func malformedErrorDescriptionListsKeyAndValue() {
         let error = BattyIdentityContext.ResolutionError.malformed([.paneID: "xyz"])
         #expect(error.description.contains("BATTY_PANE_ID=xyz"))
+    }
+}
+
+private enum IdentityForeignFixture {
+    static let session = "11111111-1111-1111-1111-111111111111"
+    static let tab = "22222222-2222-2222-2222-222222222222"
+    static let pane = "33333333-3333-3333-3333-333333333333"
+    static func env(bundleID: String?) -> [String: String] {
+        var env = [
+            BattyContextEnvironmentKey.sessionID.rawValue: session,
+            BattyContextEnvironmentKey.tabID.rawValue: tab,
+            BattyContextEnvironmentKey.paneID.rawValue: pane,
+        ]
+        if let bundleID { env[BattyContextEnvironment.bundleIDKey] = bundleID }
+        return env
+    }
+}
+
+extension BattyIdentityContextTests {
+    @Test func foreignMarkerResolvesAsMissing() {
+        let env = IdentityForeignFixture.env(bundleID: ServiceNames.Variant.prod.appBundleIdentifier)
+        guard case let .failure(.missing(keys)) = BattyIdentityContext.resolve(from: env, own: .beta) else {
+            Issue.record("expected missing")
+            return
+        }
+        #expect(Set(keys) == Set(BattyContextEnvironmentKey.allCases))
     }
 }

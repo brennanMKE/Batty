@@ -46,7 +46,9 @@ Commands that accept a target resolve it in this order:
 
 1. Explicit `--session`, `--pane`, or `--tab` flag.
 2. The matching `BATTY_SESSION_ID`, `BATTY_PANE_ID`, or `BATTY_TAB_ID`
-   inherited by a process running inside a Batty terminal.
+   inherited by a process running inside a Batty terminal. These are skipped
+   when `BATTY_BUNDLE_ID` names the other app (a `batty-beta` command in a
+   Prod Pane, or `batty` in a Beta Pane): those ids belong to that app.
 3. Batty's currently focused element.
 
 Agents should prefer explicit IDs. Environment IDs are useful inside an
@@ -526,7 +528,8 @@ can't drift from the CLI:
   server's environment, so omitted targets resolve through `BATTY_*` as usual.
 - The `initialize` result's `instructions` are built from the server's `BATTY_*`
   at start-up: in a Pane they name its Session, Tab and Pane; outside Batty
-  they say so. A short tool-per-task map follows, filtered to the tools the
+  they say so. In a Pane of the other app (`BATTY_BUNDLE_ID`) they name that
+  app's CLI and no ids. A short tool-per-task map follows, filtered to the tools the
   catalog has.
 - Exit `0` returns stdout as text. Any other exit is a tool error whose text
   starts `exit <code>: <meaning>`, then stderr, then stdout; the
@@ -554,7 +557,7 @@ The app bundle carries this skill at
   `~/.cursor/mcp.json` or `opencode.json`. Only Batty's key changes, the old
   file is backed up first, and a file that isn't strict JSON is left alone with
   the entry printed.
-- **Codex:** the skill, and a marked `[mcp_servers.<key>]` block written into `config.toml` (backed up first; re-runs replace only that block), with `env_vars` forwarding `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID`.
+- **Codex:** the skill, and a marked `[mcp_servers.<key>]` block written into `config.toml` (backed up first; re-runs replace only that block), with `env_vars` forwarding `BATTY_SESSION_ID`, `BATTY_TAB_ID`, `BATTY_PANE_ID` and `BATTY_BUNDLE_ID`.
 - **`~/.agents/skills`:** always.
 - Beta uses `batty-beta` names throughout, so Prod and Beta installs never
   collide. Moving the app means running the install again.
@@ -582,6 +585,7 @@ If the file does not exist, create it. If it already has a `## Batty` section, r
 
 At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:
 
+- `BATTY_BUNDLE_ID` says which app owns the Pane: `co.sstools.Batty` is driven by `batty`, `co.sstools.Batty.beta` by `batty-beta`; use that one.
 - Prefer the `batty` MCP tools (`batty-beta` in Batty Beta) when they are available (`batty mcp`, installed by `batty agent install`). Otherwise use the CLI: `batty` (or `batty-beta` in Batty Beta). Run `batty capabilities` to see the available commands.
 - Use Batty to split Panes and set reminders (`batty session remind`) when they help the user follow your work.
 - Show status in Batty Panes (`batty pane split --view git-status --unique`) rather than printing it.

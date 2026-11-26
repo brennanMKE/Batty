@@ -1,5 +1,6 @@
 // BattyTargetResolver.swift
 
+import BattyXPCCore
 import Foundation
 
 /// The shared target-resolution chain (#0257 Foundation §2, built by
@@ -39,7 +40,8 @@ public nonisolated enum BattyTargetResolver {
     public static func resolve(
         flag: String?,
         environmentKey: BattyContextEnvironmentKey,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        own: ServiceNames.Variant = ServiceNames.current
     ) -> Result<UUID?, ResolutionError> {
         if let flag {
             guard let parsed = UUID(uuidString: flag) else {
@@ -48,7 +50,7 @@ public nonisolated enum BattyTargetResolver {
             return .success(parsed)
         }
 
-        if case let .value(uuid) = BattyContextEnvironment.lookup(environmentKey, in: environment) {
+        if case let .value(uuid) = BattyContextEnvironment.lookup(environmentKey, in: environment, own: own) {
             return .success(uuid)
         }
 
@@ -72,7 +74,8 @@ public nonisolated enum BattyTargetResolver {
         flag: String?,
         isSelf: Bool,
         environmentKey: BattyContextEnvironmentKey,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        own: ServiceNames.Variant = ServiceNames.current
     ) -> Result<UUID, CloseTargetError> {
         switch (flag, isSelf) {
         case (.some, true):
@@ -81,7 +84,7 @@ public nonisolated enum BattyTargetResolver {
             guard let parsed = UUID(uuidString: raw) else { return .failure(.malformedFlag(raw)) }
             return .success(parsed)
         case (nil, true):
-            if case let .value(uuid) = BattyContextEnvironment.lookup(environmentKey, in: environment) {
+            if case let .value(uuid) = BattyContextEnvironment.lookup(environmentKey, in: environment, own: own) {
                 return .success(uuid)
             }
             return .failure(.selfOutsideBatty)
