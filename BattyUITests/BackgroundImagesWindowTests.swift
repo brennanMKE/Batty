@@ -101,7 +101,7 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
     }
 
     /// The picker opens on Background Sets unless the current image is in
-    /// My Images. The segment's action also focuses the grid.
+    /// My Images. The grid focuses itself when it appears.
     @MainActor
     private func showMyImages(in app: XCUIApplication) {
         let tab = app.radioButtons["My Images"].firstMatch

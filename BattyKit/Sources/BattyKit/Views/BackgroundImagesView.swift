@@ -83,9 +83,6 @@ struct BackgroundImagesView: View {
         // Touches no observed state: the generation is observation-ignored and
         // a cancelled fetch clears its cell from its own task.
         .onDisappear { model.hosted.supersedePicks() }
-        // Writes here, outside the GeometryReader. On the first open of a launch
-        // the grid doesn't exist until the scan's `await` writes `entries`, so
-        // that flip is an event, not layout.
         .defaultFocus($gridFocused, true, priority: .userInitiated)
         // The sheet is presented by a button or menu action, so these writes
         // are event-origin.
@@ -96,10 +93,6 @@ struct BackgroundImagesView: View {
                 tab = decided.tab
                 BackgroundImagesDiagnostics.shared.tab = Self.diagnosticsName(decided.tab)
             }
-            if tab == .myImages { gridFocused = true }
-        }
-        .onChange(of: model.entries.isEmpty) { _, isEmpty in
-            if !isEmpty, tab == .myImages { gridFocused = true }
         }
         .confirmationDialog(
             removal.map(Self.dialogTitle) ?? "",
@@ -186,6 +179,10 @@ struct BackgroundImagesView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($gridFocused)
+        // A focus write made in the transaction that inserts the grid could be
+        // lost: the grid exists only after its GeometryReader is laid out.
+        // Insertion always follows an event.
+        .onAppear { gridFocused = true }
         .onKeyPress(.leftArrow) { move(.left, columns: columns); return .handled }
         .onKeyPress(.rightArrow) { move(.right, columns: columns); return .handled }
         .onKeyPress(.upArrow) { move(.up, columns: columns); return .handled }
@@ -200,7 +197,7 @@ struct BackgroundImagesView: View {
         .onDeleteCommand(perform: requestRemovalOfSelection)
     }
 
-    /// The segment's own action is the event that moves focus back to the grid.
+    /// Switching to My Images inserts the grid, whose `onAppear` focuses it.
     private var tabBinding: Binding<Tab> {
         Binding(
             get: { tab ?? .backgroundSets },
@@ -208,7 +205,6 @@ struct BackgroundImagesView: View {
                 guard newValue != tab else { return }
                 tab = newValue
                 BackgroundImagesDiagnostics.shared.tab = Self.diagnosticsName(newValue)
-                if newValue == .myImages { gridFocused = true }
             }
         )
     }
