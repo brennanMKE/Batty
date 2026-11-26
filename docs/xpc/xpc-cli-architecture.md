@@ -405,7 +405,10 @@ status` work as the first thing a user types after a reboot.
 > and launches that exact path with `open -g <path>`
 > (`AppLauncher.swift`, no `-b`) — and also checks whether a process at that
 > exact path is already running before deciding to launch at all
-> (`RunningAppChecker.swift`), rather than launching unconditionally on
+> (`RunningAppChecker.swift`); since `#0741`, an app of the same variant
+> already running from a *different* bundle is targeted instead of the
+> resolved path (`AppBundleLocator.resolveTarget()`), so it is never launched
+> twice, rather than launching unconditionally on
 > every "no endpoint registered" broker reply as this section's generic
 > advice describes. Also unlike this section: exhausting the poll bound
 > reports a distinct exit `6` rather than `3` when the app is already

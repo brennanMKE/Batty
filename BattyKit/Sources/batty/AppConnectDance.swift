@@ -121,7 +121,7 @@ nonisolated enum AppConnectDance {
         reregistrationPollMaxAttempts: Int = 13,
         reregistrationPollInterval: TimeInterval = 0.5,
         fetchEndpoint: (TimeInterval) -> BrokerAppEndpointClient.Result = { BrokerAppEndpointClient.fetchEndpoint(timeout: $0) },
-        resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolve() },
+        resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolveTarget() },
         launch: (URL) -> Bool = { AppLauncher.launch(bundleURL: $0) },
         isAppRunning: (URL) -> Bool = { RunningAppChecker.isRunning(atBundleURL: $0) },
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }

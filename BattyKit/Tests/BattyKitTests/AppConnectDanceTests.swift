@@ -365,4 +365,33 @@ struct AppConnectDanceTests {
         expectSuccess(result, isIdenticalTo: endpoint)
         #expect(fetchCallCount == 13)
     }
+
+    // MARK: - #0741 running instance from another bundle
+
+    @Test func instanceRunningFromAnotherBundleWaitsForReregistrationInsteadOfLaunching() {
+        let betaBuildURL = URL(fileURLWithPath: "/private/var/empty/beta-build/Products/Batty Beta.app", isDirectory: true)
+        let runningURL = URL(fileURLWithPath: "/Applications/Batty Beta.app", isDirectory: true)
+        var launchCalls = 0
+        var checkedURLs: [URL] = []
+
+        let result = AppConnectDance.resolveEndpoint(
+            reregistrationPollMaxAttempts: 2,
+            reregistrationPollInterval: 0,
+            fetchEndpoint: { _ in .endpoint(nil) },
+            resolveAppBundle: { AppBundleLocator.resolveTarget(resolve: { .success(betaBuildURL) }, runningBundleURLs: { [runningURL] }) },
+            launch: { _ in
+                launchCalls += 1
+                return true
+            },
+            isAppRunning: { url in
+                checkedURLs.append(url)
+                return url.path == runningURL.path
+            },
+            sleep: neverSleeps
+        )
+
+        #expect(launchCalls == 0)
+        #expect(checkedURLs.map(\.path) == [runningURL.path])
+        expectFailure(result, .appRunningUnregistered)
+    }
 }

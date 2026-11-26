@@ -148,7 +148,12 @@ broker → app-endpoint handoff described in `docs/xpc/`.
    every other verb uses (see `## 2. The CLI's actual current behavior`
    below, and `#0361`'s round-3 fix). On a resolution failure it prints the
    locator's diagnostic message to stderr and exits with
-   `XPCExitCode.appBundleUnresolved` (`7`) — no `open` is spawned. On
+   `XPCExitCode.appBundleUnresolved` (`7`) — no `open` is spawned. Since
+   `#0741` the resolver is `AppBundleLocator.resolveTarget()`: if an app of
+   this CLI's variant is already running, the URL goes to that running
+   bundle, even when it isn't the one this CLI copy is embedded in. If
+   several are running and none is this CLI's own bundle, it exits `7` with
+   a message naming every running path and launches nothing. On
    success it spawns `/usr/bin/open -a <bundlePath> <url-string>` via
    `Foundation.Process`, waits for it to exit synchronously, and propagates
    failure: a non-zero `open` exit status or a spawn error both produce a

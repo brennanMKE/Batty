@@ -153,4 +153,15 @@ struct FetchPreDispatchStateTests {
         expect(state, isDegraded: true)
         #expect(isAppRunningCalls == 0)
     }
+
+    @Test func noEndpointWithInstanceRunningFromAnotherBundleIsDegraded() {
+        let betaBuildURL = URL(fileURLWithPath: "/private/var/empty/beta-build/Products/Batty.app", isDirectory: true)
+        let state = NewSessionCommand.fetchPreDispatchState(
+            fetchEndpoint: { _ in .endpoint(nil) },
+            resolveAppBundle: { AppBundleLocator.resolveTarget(resolve: { .success(betaBuildURL) }, runningBundleURLs: { [Self.fakeBundleURL] }) },
+            isAppRunning: { $0.path == Self.fakeBundleURL.path }
+        )
+
+        expect(state, isDegraded: true)
+    }
 }

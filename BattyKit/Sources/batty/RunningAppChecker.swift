@@ -35,4 +35,18 @@ nonisolated enum RunningAppChecker {
         logger.info("isRunning(atBundleURL: \(bundleURL.path, privacy: .public)) -> \(running, privacy: .public)")
         return running
     }
+
+    /// The bundles of every running app with `bundleIdentifier`, symlinks
+    /// resolved and duplicates removed. Used only to find an instance of
+    /// this CLI's variant that is already running (#0741), never to choose
+    /// which bundle to launch when none is.
+    static func runningBundleURLs(bundleIdentifier: String) -> [URL] {
+        var urls: [URL] = []
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier) {
+            guard let url = app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL else { continue }
+            if !urls.contains(url) { urls.append(url) }
+        }
+        logger.info("runningBundleURLs(\(bundleIdentifier, privacy: .public)) -> \(urls.map(\.path), privacy: .public)")
+        return urls
+    }
 }

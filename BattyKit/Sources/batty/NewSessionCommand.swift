@@ -293,7 +293,7 @@ struct NewSessionCommand: ParsableCommand {
     /// every branch with no live broker or app connection.
     static func fetchPreDispatchState(
         fetchEndpoint: (TimeInterval) -> BrokerAppEndpointClient.Result = { BrokerAppEndpointClient.fetchEndpoint(timeout: $0) },
-        resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolve() },
+        resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolveTarget() },
         isAppRunning: (URL) -> Bool = { RunningAppChecker.isRunning(atBundleURL: $0) },
         fetchTopology: (NSXPCListenerEndpoint) -> AppServiceClient.Outcome<TopologyPayload> = {
             AppServiceClient.list(endpoint: $0, includeDimensions: false, timeout: snapshotTimeout)

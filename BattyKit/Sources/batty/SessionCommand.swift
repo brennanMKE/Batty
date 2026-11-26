@@ -70,9 +70,13 @@ nonisolated func resolvePath(_ input: String) throws -> String {
 /// the wrong variant): a path names one exact bundle, so it can never
 /// resolve to the other variant's, or to a stale/DerivedData one, the way
 /// an unqualified `open <url>` or an ambiguous `-b <id>` can.
+///
+/// #0741: the default resolver is `AppBundleLocator.resolveTarget()`, so
+/// when an app of this variant is already running from another bundle the
+/// URL goes to that running app instead of launching this CLI's own bundle.
 nonisolated func openURL(
     _ url: URL,
-    resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolve() },
+    resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolveTarget() },
     runProcess: (URL, [String]) throws -> Int32 = { executableURL, arguments in
         let process = Process()
         process.executableURL = executableURL

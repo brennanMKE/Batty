@@ -22,6 +22,10 @@ nonisolated enum AppBundleLocator {
         /// bundles Spotlight knows claim the same identifier — exactly the
         /// #0361 symptom, surfaced to the user instead of guessed past.
         case expectedBundleMissing(expectedPath: String, otherClaimants: [String])
+        /// Several apps of this variant are running from different bundles
+        /// and none of them is the bundle this CLI copy resolved to, so
+        /// there is no safe one to pick (#0741).
+        case multipleInstancesRunning(resolvedPath: String?, runningPaths: [String])
 
         var diagnosticMessage: String {
             switch self {
@@ -32,16 +36,61 @@ nonisolated enum AppBundleLocator {
                 }
                 message += ". Reinstall the CLI from Batty's Settings, or run the copy embedded in the app you want to control."
                 return message
+            case .multipleInstancesRunning(let resolvedPath, let runningPaths):
+                let appName = ServiceNames.current.appProductName
+                let own = resolvedPath.map { "this CLI belongs to neither (\($0))" } ?? "this CLI copy doesn't belong to any of them"
+                return "more than one \(appName) is running (\(runningPaths.joined(separator: ", "))) and \(own); quit the extra copies and retry"
             }
         }
     }
 
-    /// Resolves the one app bundle this CLI invocation should target.
-    /// `ownExecutablePath` defaults to `CommandLine.arguments[0]` — read at
-    /// each call so a fake path can be injected in tests without touching
-    /// the process's real argv.
+    /// The bundle to launch or send a URL to (#0741): the app of this
+    /// variant that is already running, when there is one, and otherwise
+    /// the bundle `resolve()` derives. Launching the resolved bundle while
+    /// another bundle of the variant runs would start a second instance.
+    static func resolveTarget(
+        resolve: () -> Swift.Result<URL, Failure> = { AppBundleLocator.resolve() },
+        runningBundleURLs: () -> [URL] = { RunningAppChecker.runningBundleURLs(bundleIdentifier: ServiceNames.appBundleIdentifier) }
+    ) -> Swift.Result<URL, Failure> {
+        let resolved = resolve()
+        let resolvedPath: String?
+        switch resolved {
+        case .success(let url): resolvedPath = normalizedPath(url)
+        case .failure: resolvedPath = nil
+        }
+        var runningPaths: [String] = []
+        for url in runningBundleURLs() {
+            let path = normalizedPath(url)
+            if !runningPaths.contains(path) { runningPaths.append(path) }
+        }
+        switch RunningInstanceTarget.decide(resolvedBundlePath: resolvedPath, runningBundlePaths: runningPaths) {
+        case .launchResolved(let path):
+            return .success(URL(fileURLWithPath: path, isDirectory: true))
+        case .useRunning(let path):
+            if path != resolvedPath {
+                logger.notice("resolveTarget: using the running app at \(path, privacy: .public) instead of the resolved bundle \(resolvedPath ?? "<none>", privacy: .public)")
+            }
+            return .success(URL(fileURLWithPath: path, isDirectory: true))
+        case .ambiguous(let resolvedBundlePath, let runningBundlePaths):
+            if runningBundlePaths.isEmpty, case .failure(let failure) = resolved {
+                return .failure(failure)
+            }
+            logger.error("resolveTarget: several instances running (\(runningBundlePaths, privacy: .public)), none is \(resolvedBundlePath ?? "<none>", privacy: .public)")
+            return .failure(.multipleInstancesRunning(resolvedPath: resolvedBundlePath, runningPaths: runningBundlePaths))
+        }
+    }
+
+    private static func normalizedPath(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Resolves the app bundle this CLI copy belongs to.
+    /// `ownExecutablePath` defaults to `Bundle.main.executableURL`, which is
+    /// absolute even when the CLI was run by `PATH` lookup (when `argv[0]`
+    /// is a bare name and its symlink can't be followed); it is read at each
+    /// call so a fake path can be injected in tests.
     static func resolve(
-        ownExecutablePath: String = CommandLine.arguments[0],
+        ownExecutablePath: String = Bundle.main.executableURL?.path ?? CommandLine.arguments[0],
         variant: ServiceNames.Variant = ServiceNames.current,
         fileManager: FileManager = .default,
         findOtherClaimants: (String) -> [String] = { mdfindClaimants(bundleIdentifier: $0) }

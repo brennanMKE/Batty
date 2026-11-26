@@ -72,4 +72,37 @@ struct SessionCommandOpenURLTests {
             try openURL(fakeURL, resolveAppBundle: { .success(fakeBundleURL) }, runProcess: { _, _ in throw SpawnFailure() })
         }
     }
+
+    // MARK: - #0741 running instance from another bundle
+
+    @Test func openTargetsTheRunningBundleNotTheResolvedOne() throws {
+        let betaBuildURL = URL(fileURLWithPath: "/private/var/empty/beta-build/Products/Batty Beta.app", isDirectory: true)
+        var captured: [String] = []
+        try openURL(
+            fakeURL,
+            resolveAppBundle: { AppBundleLocator.resolveTarget(resolve: { .success(betaBuildURL) }, runningBundleURLs: { [fakeBundleURL] }) },
+            runProcess: { _, arguments in
+                captured = arguments
+                return 0
+            }
+        )
+        #expect(captured == ["-a", fakeBundleURL.path(percentEncoded: false), fakeURL.absoluteString])
+    }
+
+    @Test func multipleInstancesRunningExitsWithAppBundleUnresolvedWithoutSpawningOpen() {
+        let other = URL(fileURLWithPath: "/private/var/empty/beta-build/Products/Batty Beta.app", isDirectory: true)
+        let own = URL(fileURLWithPath: "/private/var/empty/DerivedData/Batty Beta.app", isDirectory: true)
+        var runProcessCalls = 0
+        #expect(throws: ExitCode(XPCExitCode.appBundleUnresolved)) {
+            try openURL(
+                fakeURL,
+                resolveAppBundle: { AppBundleLocator.resolveTarget(resolve: { .success(own) }, runningBundleURLs: { [fakeBundleURL, other] }) },
+                runProcess: { _, _ in
+                    runProcessCalls += 1
+                    return 0
+                }
+            )
+        }
+        #expect(runProcessCalls == 0)
+    }
 }
