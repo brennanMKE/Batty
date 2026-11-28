@@ -617,7 +617,7 @@ public final class SplitTree {
                     break
                 }
             }
-            let fallbackTab = tree.flatMap(mostRecentTerminalPane(in:))?.activeTab
+            let fallbackTab = tree?.mostRecentTerminalPane(includingHidden: true)?.activeTab
             if directoryPath == nil {
                 directoryPath = fallbackTab.flatMap(directory(of:))
                 step = directoryPath == nil ? .none : .recentTerminal
@@ -633,9 +633,12 @@ public final class SplitTree {
         return result
     }
 
-    private static func mostRecentTerminalPane(in tree: SplitTree) -> PaneRuntime? {
-        let panes = tree.allPanes
-        for id in tree.focusHistory {
+    /// The most recently focused terminal Pane (`focusHistory` order), else
+    /// the first terminal Pane in depth-first order. Never a non-terminal
+    /// Pane, whose `activeTabID` is a placeholder Tab no view renders (#0332).
+    func mostRecentTerminalPane(includingHidden: Bool) -> PaneRuntime? {
+        let panes = includingHidden ? allPanes : visiblePanes
+        for id in focusHistory {
             if let pane = panes.first(where: { $0.id == id }), pane.kind == .terminal {
                 return pane
             }
@@ -664,7 +667,9 @@ public final class SplitTree {
     /// where the user left it (#0257) rather than jump to a pane they never
     /// asked to look at. This is symmetric for foreground and background
     /// targets — same rule either way, no special-casing on which session
-    /// is selected.
+    /// is selected. `movesFocus: false` leaves focus alone even when the
+    /// target was focused; `pane split --view` from the CLI uses it so a
+    /// status view doesn't take focus from the terminal the agent runs in.
     /// `isSessionSelected` (#0349) is the caller's answer to "is the Session
     /// this tree belongs to the one currently selected, in a window that can
     /// be seen" (its effective visibility at creation) — `SplitTree` has
@@ -697,6 +702,7 @@ public final class SplitTree {
         path: String? = nil,
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
+        movesFocus: Bool = true,
         isSessionSelected: Bool
     ) -> PaneRuntime? {
         guard let targetPane = root.findPane(id: targetPaneID) else { return nil }
@@ -731,7 +737,7 @@ public final class SplitTree {
             parentIsDSplit: false
         )
         root = result.updatedNode ?? newRoot
-        if focusedPaneID == targetPaneID {
+        if movesFocus && focusedPaneID == targetPaneID {
             focusedPaneID = newPane.id
         }
         startTerminals(of: newPane, splitFrom: targetPane, direction: direction)

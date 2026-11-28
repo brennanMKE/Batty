@@ -192,7 +192,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // already rejected the mismatched combination client-side).
                 let path = request.viewOptions?["path"]
                 let processStatusPid = request.viewOptions?["pid"].flatMap { Int32($0) }
-                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path) else {
+                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, keepsFocus: kind != .terminal) else {
                     logger.error("perform paneSplit: unknown pane id \(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
                     return
@@ -246,7 +246,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed notify request")))
                     return
                 }
-                guard let targetTabID = request.tabID ?? AppStateStore.shared.focusedTabIDFallback() else {
+                guard let targetTabID = request.tabID ?? AppStateStore.shared.terminalTabIDFallback() else {
                     logger.error("perform notify: no tab to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no tab to target")))
                     return
@@ -376,7 +376,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed tab focus request")))
                     return
                 }
-                guard let targetTabID = request.tabID ?? AppStateStore.shared.focusedTabIDFallback() else {
+                guard let targetTabID = request.tabID ?? AppStateStore.shared.terminalTabIDFallback() else {
                     logger.error("perform tabFocus: no tab to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no tab to target")))
                     return

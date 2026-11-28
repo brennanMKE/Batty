@@ -123,7 +123,10 @@ extension AppStateStore {
     }
 
     func tabRenameForXPC(_ request: TabRenameRequest) -> CLIOutcome<TabRenameReply> {
-        guard let id = request.tabID ?? focusedTabIDFallback(), let tab = tabRuntime(id: id) else {
+        guard let id = request.tabID ?? focusedTabIDFallback() else {
+            return .failure("no tab to target")
+        }
+        guard let tab = tabRuntime(id: id) else {
             return .failure("unknown tab id")
         }
         renameTab(tab, to: request.title)

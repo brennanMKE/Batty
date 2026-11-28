@@ -247,4 +247,87 @@ struct AppStateStoreNotifyTests {
         }
         #expect(store.bellFeed.entries.count == BellFeedStore.cap)
     }
+
+    // MARK: - terminalTabIDFallback (#0744): notify / tab focus with a
+    // status view focused
+
+    /// Tree order B, A, status; history B then A. Returns (A, B, status).
+    private func makeHistoryFixture(_ store: AppStateStore) throws -> (a: PaneRuntime, b: PaneRuntime, status: PaneRuntime) {
+        let session = store.sessions[0]
+        let b = session.focusedPaneAnyKind
+        let a = try #require(session.tree.splitPane(id: b.id, direction: .horizontal, isSessionSelected: true))
+        session.tree.focusedPaneID = b.id
+        session.tree.focusedPaneID = a.id
+        let statusResult = session.tree.splitPane(id: a.id, direction: .vertical, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+        let status = try #require(statusResult)
+        #expect(session.tree.focusedPaneID == status.id, "test setup: the status view is focused")
+        #expect(session.tree.allPanes.map(\.id) == [b.id, a.id, status.id], "test setup: B is first in tree order")
+        return (a, b, status)
+    }
+
+    @Test func terminalTabIDFallbackIsTheFocusedTerminalPanesActiveTab() {
+        let store = AppStateStore()
+        let pane = store.sessions[0].focusedPaneAnyKind
+        let second = pane.addTab()
+        #expect(pane.activeTabID == second.id)
+        #expect(pane.tabs[0].id != second.id)
+
+        #expect(store.terminalTabIDFallback() == second.id)
+    }
+
+    @Test func terminalTabIDFallbackUsesTheMostRecentlyFocusedTerminalPaneWhenAStatusViewIsFocused() throws {
+        let store = AppStateStore()
+        let fixture = try makeHistoryFixture(store)
+
+        #expect(store.terminalTabIDFallback() == fixture.a.activeTabID)
+        #expect(store.terminalTabIDFallback() != fixture.status.activeTabID)
+    }
+
+    @Test func terminalTabIDFallbackSkipsHiddenTerminalPanes() throws {
+        let store = AppStateStore()
+        let fixture = try makeHistoryFixture(store)
+        fixture.a.isHidden = true
+
+        #expect(store.terminalTabIDFallback() == fixture.b.activeTabID)
+    }
+
+    @Test func mostRecentTerminalPaneFallsBackToFirstTerminalInTreeOrderWithoutHistory() {
+        let status = PaneRuntime(kind: .gitStatus, contentFactory: { _ in nil })
+        let first = PaneRuntime()
+        let second = PaneRuntime()
+        let root = SplitTreeNode.split(
+            id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5),
+            left: .leaf(status),
+            right: .split(id: UUID(), direction: .vertical, ratio: SplitRatio(0.5), left: .leaf(first), right: .leaf(second))
+        )
+        let tree = SplitTree(root: root)
+        #expect(tree.focusedPaneID == status.id)
+
+        #expect(tree.mostRecentTerminalPane(includingHidden: false)?.id == first.id)
+    }
+
+    @Test func terminalTabIDFallbackIsNilWhenNoVisibleTerminalPaneExists() throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let terminal = session.focusedPaneAnyKind
+        let statusResult = session.tree.splitPane(id: terminal.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+        let status = try #require(statusResult)
+        terminal.isHidden = true
+
+        let result = store.terminalTabIDFallback()
+        #expect(result == nil)
+        #expect(result != status.activeTabID)
+    }
+
+    @Test func notifyWithoutATabFilesOnTheRecentTerminalTabWhenAStatusViewIsFocused() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let fixture = try makeHistoryFixture(store)
+        #expect(store.focusedTabIDFallback() == nil, "the strict fallback still refuses")
+
+        let tabID = try #require(store.terminalTabIDFallback())
+        #expect(store.recordCLINotification(tabID: tabID, title: "x", body: nil, playSound: false) == .posted)
+
+        #expect(store.bellFeed.entries.first?.tabID == fixture.a.activeTabID)
+    }
 }

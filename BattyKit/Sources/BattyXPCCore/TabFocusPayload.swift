@@ -14,8 +14,8 @@ import Foundation
 
 /// `tabID == nil` means "no explicit target" — the CLI's own
 /// `BattyTargetResolver` chain (`--tab`/positional flag → `BATTY_TAB_ID`
-/// env) came up empty, so the app falls back to its own focused-tab
-/// resolution (`AppStateStore.focusedTabIDFallback()`), the same fallback
+/// env) came up empty, so the app falls back to its own terminal-tab
+/// resolution (`AppStateStore.terminalTabIDFallback()`), the same fallback
 /// `NotifyRequest.tabID` uses.
 public nonisolated struct TabFocusRequest: Codable, Sendable, Equatable {
     public let tabID: UUID?

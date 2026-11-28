@@ -21,7 +21,7 @@ struct TabRenameCommand: ParsableCommand {
     @Argument(help: "The new title.")
     var title: String?
 
-    @Option(name: .long, help: "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.")
+    @Option(name: .long, help: "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted; fails when the focused pane is not a terminal.")
     var tab: String?
 
     @Flag(name: .long, help: "Reset the tab to its automatic name.")
@@ -48,7 +48,7 @@ extension TabRenameCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(
             properties: [
                 "title": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "The new title.", required: false),
-                "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.", required: false),
+                "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted; fails when the focused pane is not a terminal.", required: false),
                 "reset": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--reset"], type: "boolean", description: "Reset the tab to its automatic name.", required: false, defaultValue: "false"),
                 "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the tab id and its shown title as JSON.", required: false, defaultValue: "false"),
             ],

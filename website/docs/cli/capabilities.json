@@ -1074,7 +1074,7 @@
             "cliKind" : "option",
             "cliRequired" : false,
             "default" : "terminal",
-            "description" : "Pane content kind for the new pane. Defaults to terminal.",
+            "description" : "Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus.",
             "enum" : [
               "terminal",
               "git-status",
@@ -1388,7 +1388,7 @@
           "id" : {
             "cliKind" : "positional",
             "cliRequired" : false,
-            "description" : "Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.",
+            "description" : "Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.",
             "names" : [
 
             ],
@@ -1574,7 +1574,7 @@
           "tab" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.",
+            "description" : "Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted; fails when the focused pane is not a terminal.",
             "names" : [
               "--tab"
             ],
@@ -3742,7 +3742,7 @@
           "tab" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.",
+            "description" : "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.",
             "names" : [
               "--tab"
             ],

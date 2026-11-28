@@ -865,9 +865,12 @@ fixed at the root):
   plain `focusedPane` left to reach for by accident), and the kind gate was
   additionally pushed down to the mutation itself —
   `PaneRuntime.addTab(inheritingCWDFrom:)`/`.closeActiveTab()` and
-  `AppStateStore.focusedTabIDFallback()` (the XPC `notify` verb's no-`--tab`
-  fallback — a fourth ungated consumer #0332 found live) all no-op/return
-  `nil` on a non-terminal pane internally, so the invariant holds even for
+  `AppStateStore.focusedTabIDFallback()` (then the XPC `notify` verb's
+  no-`--tab` fallback — a fourth ungated consumer #0332 found live; since
+  #0744 it backs `tab rename`/`tab close`, and `notify`/`tab focus` use
+  `terminalTabIDFallback()`, which falls back to the most recently focused
+  visible terminal Pane) all no-op/return `nil` on a non-terminal pane
+  internally, so the invariant holds even for
   a caller that never touches a focused-pane accessor at all. See
   `AppStateStore.focusedTerminalTab`'s doc comment for the single shared
   resolver `ExitDispatcher`/`PasteDispatcher` both call.

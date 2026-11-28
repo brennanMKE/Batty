@@ -18,10 +18,12 @@ import Foundation
 ///
 /// `tabID == nil` means "no explicit target" — the CLI's own
 /// `BattyTargetResolver` chain (`--tab` flag → `BATTY_TAB_ID` env) came up
-/// empty, so the app falls back to its own focused-tab resolution
-/// (`AppStateStore.focusedTabIDFallback()`), the tab-level counterpart of
-/// `PaneSplitRequest`/`PaneCloseRequest`'s `paneID` fallback — a
-/// `BellFeedEntry` requires a real tab, not merely a real pane, so
+/// empty, so the app falls back to its own terminal-tab resolution
+/// (`AppStateStore.terminalTabIDFallback()`): the focused Pane's active Tab
+/// when it is a terminal, otherwise the active Tab of the Session's most
+/// recently focused visible terminal Pane (#0744). It is the tab-level
+/// counterpart of `PaneSplitRequest`/`PaneCloseRequest`'s `paneID` fallback
+/// — a `BellFeedEntry` requires a real tab, not merely a real pane, so
 /// resolution goes one tier further than the pane verbs'.
 public nonisolated struct NotifyRequest: Codable, Sendable, Equatable {
     public let tabID: UUID?

@@ -405,4 +405,29 @@ struct AppStateStorePaneSplitTests {
         #expect(newTab?.terminal.renderedConfig.contains("batty-exit-") == true)
         #expect(newTab?.terminal.renderedConfig.contains("exited %d") == false)
     }
+
+    // MARK: - keepsFocus (#0744)
+
+    @Test func splitPaneWithKeepsFocusLeavesTheFocusedPaneFocused() throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let target = session.tree.focusedPaneID
+
+        let newIDResult = store.splitPane(id: target, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, keepsFocus: true)
+        let newID = try #require(newIDResult)
+
+        #expect(session.tree.allPanes.contains { $0.id == newID })
+        #expect(session.tree.focusedPaneID == target)
+    }
+
+    @Test func splitPaneWithoutKeepsFocusStillMovesFocusToTheNewPane() throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let target = session.tree.focusedPaneID
+
+        let newIDResult = store.splitPane(id: target, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil })
+        let newID = try #require(newIDResult)
+
+        #expect(session.tree.focusedPaneID == newID)
+    }
 }

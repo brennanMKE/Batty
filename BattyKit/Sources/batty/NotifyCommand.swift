@@ -52,7 +52,7 @@ struct NotifyCommand: ParsableCommand {
     @Flag(name: .long, help: "Request sound, subject to Settings → Notifications → \"Play sound\".")
     var sound = false
 
-    @Option(name: .long, help: "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.")
+    @Option(name: .long, help: "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.")
     var tab: String?
 
     nonisolated func run() throws {
@@ -115,7 +115,7 @@ extension NotifyCommand: CapabilitiesDescribable {
                 "title": CapabilitiesPropertyPayload(cliKind: .option, names: ["--title"], type: "string", description: "Notification title.", required: true),
                 "body": CapabilitiesPropertyPayload(cliKind: .option, names: ["--body"], type: "string", description: "Notification body.", required: false),
                 "sound": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--sound"], type: "boolean", description: "Request sound, subject to Settings → Notifications → \"Play sound\".", required: false, defaultValue: "false"),
-                "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.", required: false),
+                "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.", required: false),
             ],
             required: ["title"]
         )

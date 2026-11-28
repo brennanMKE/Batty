@@ -110,4 +110,29 @@ struct AppXPCServicePaneSplitUniqueTests {
         #expect(secondReply.created == true)
         #expect(session.tree.allPanes.count == beforeCount + 2)
     }
+
+    // MARK: - focus (#0744)
+
+    @Test func performPaneSplitWithAViewKeepsFocusOnTheTargetPane() async throws {
+        let session = AppStateStore.shared.addSession(title: "AppXPCServicePaneSplitUniqueTests-view-focus")!
+        let target = session.tree.focusedPaneID
+
+        let response = try await performPaneSplit(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .gitStatus))
+
+        #expect(response.ok == true)
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        #expect(reply.paneID != target)
+        #expect(session.tree.focusedPaneID == target)
+    }
+
+    @Test func performPaneSplitOfATerminalStillMovesFocus() async throws {
+        let session = AppStateStore.shared.addSession(title: "AppXPCServicePaneSplitUniqueTests-terminal-focus")!
+        let target = session.tree.focusedPaneID
+
+        let response = try await performPaneSplit(PaneSplitRequest(paneID: target, direction: .horizontal))
+
+        #expect(response.ok == true)
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        #expect(session.tree.focusedPaneID == reply.paneID)
+    }
 }

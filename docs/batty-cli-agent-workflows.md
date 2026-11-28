@@ -235,12 +235,12 @@ pointed at a different `--path`; see `docs/batty-cli-install.md`'s
 flags are ignored on a match; an app predating this flag ignores `--unique`
 entirely and always creates, though the CLI warns on stderr when it detects
 that case). "Safe to run any number of times" describes the Pane it returns,
-not necessarily the rest of the layout: an ordinary (non-`--unique`) split
-moves focus to the new Pane only when the split target was already focused,
-so the first run of a setup script can yank focus to the new dashboard while
-a second run — hitting `--unique`'s match path, which creates nothing —
-leaves focus exactly where it was. Chaining is unaffected either way, since
-a following command targets by `--pane`/env, never by focus.
+not necessarily the rest of the layout: a non-terminal `--view` split never
+moves focus (#0744), so a dashboard appears without taking focus on the first
+run or any later one, while a terminal split moves focus to the new Pane only
+when the split target was already focused. A `--unique` match creates
+nothing and leaves focus exactly where it was. Chaining is unaffected either
+way, since a following command targets by `--pane`/env, never by focus.
 
 ## Showing the human what you did: `notify` tells, `focus` shows
 

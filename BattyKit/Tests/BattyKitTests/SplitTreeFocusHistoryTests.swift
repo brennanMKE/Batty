@@ -219,4 +219,18 @@ struct SplitTreeFocusHistoryTests {
         #expect(tree.focusedPaneID == main.id)
         #expect(!tree.allPanes.contains { $0.id == paneA.id })
     }
+
+    @Test func splitPaneWithMovesFocusFalseDoesNotFireAFocusIntent() throws {
+        let start = PaneRuntime()
+        let tree = SplitTree(root: .leaf(start))
+        tree.isInSelectedSession = true
+        var intents = 0
+        tree.focusIntentHandler = { _ in intents += 1 }
+
+        let split = tree.splitPane(id: start.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, movesFocus: false, isSessionSelected: true)
+        _ = try #require(split)
+
+        #expect(tree.focusedPaneID == start.id)
+        #expect(intents == 0)
+    }
 }

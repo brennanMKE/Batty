@@ -44,7 +44,7 @@ struct TabFocusCommand: ParsableCommand {
         """
     )
 
-    @Argument(help: "Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.")
+    @Argument(help: "Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.")
     var id: String?
 
     nonisolated func run() throws {
@@ -99,7 +99,7 @@ struct TabFocusCommand: ParsableCommand {
 extension TabFocusCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab, when omitted.", required: false),
+            "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.", required: false),
         ])
     }
 }

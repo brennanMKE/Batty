@@ -71,7 +71,7 @@ struct PaneSplitCommand: ParsableCommand {
     /// unknown kind before `run()` ever sees it (exit `64`) and lists the
     /// valid set in `--help` automatically via `allValueStrings` — no
     /// hand-rolled check or hand-typed value list needed here anymore.
-    @Option(name: .long, help: "Pane content kind for the new pane. Defaults to terminal.")
+    @Option(name: .long, help: "Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus.")
     var view: PaneContentKind?
 
     /// `#0305`: pins a `.processStatus` pane to a literal pid (mode A,
@@ -610,7 +610,7 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 "command": CapabilitiesPropertyPayload(cliKind: .option, names: ["-c", "--command"], type: "string", description: "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file.", required: false),
                 "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (paneID, created, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.", required: false, defaultValue: "false"),
                 "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to split. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.", required: false),
-                "view": CapabilitiesPropertyPayload(cliKind: .option, names: ["--view"], type: "string", description: "Pane content kind for the new pane. Defaults to terminal.", required: false, enumValues: PaneContentKind.paneSplitKinds.map(\.rawValue), defaultValue: PaneContentKind.terminal.rawValue),
+                "view": CapabilitiesPropertyPayload(cliKind: .option, names: ["--view"], type: "string", description: "Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus.", required: false, enumValues: PaneContentKind.paneSplitKinds.map(\.rawValue), defaultValue: PaneContentKind.terminal.rawValue),
                 "pid": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pid"], type: "integer", description: "Pin a process-status pane to this pid instead of following a terminal's foreground process. Only valid with --view process-status.", required: false, minimum: 1),
                 "path": CapabilitiesPropertyPayload(cliKind: .option, names: ["--path"], type: "string", description: "Directory for the new pane to monitor (only valid with --view git-status). Resolved to an absolute path.", required: false),
                 "unique": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--unique"], type: "boolean", description: "With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view.", required: false, defaultValue: "false"),

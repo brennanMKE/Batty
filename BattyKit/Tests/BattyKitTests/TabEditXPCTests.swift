@@ -29,6 +29,18 @@ struct TabRenameXPCTests {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         #expect(EditVerbsTestSupport.failure(store.tabRenameForXPC(TabRenameRequest(tabID: UUID(), title: "X"))) == "unknown tab id")
     }
+
+    @Test func renameWithoutATabWhenAStatusViewIsFocusedFailsNoTabToTarget() throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let session = store.sessions[0]
+        let terminal = session.focusedPaneAnyKind
+        let statusResult = session.tree.splitPane(id: terminal.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+        let status = try #require(statusResult)
+        #expect(session.tree.focusedPaneID == status.id)
+
+        #expect(EditVerbsTestSupport.failure(store.tabRenameForXPC(TabRenameRequest(tabID: nil, title: "X"))) == "no tab to target")
+        #expect(terminal.tabs[0].titleOverride == nil)
+    }
 }
 
 @MainActor
@@ -80,5 +92,21 @@ struct TabCloseXPCTests {
     @Test func unknownTabExits4() {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         #expect(store.closeTabForXPC(id: UUID()) == .unknownTab)
+    }
+
+    @Test func closeWithoutATabWhenAStatusViewIsFocusedFailsNoTabToTargetAndClosesNothing() async throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let session = store.sessions[0]
+        let terminal = session.focusedPaneAnyKind
+        let statusResult = session.tree.splitPane(id: terminal.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+        let status = try #require(statusResult)
+        #expect(session.tree.focusedPaneID == status.id)
+        let tabCounts = session.tree.allPanes.map(\.tabs.count)
+
+        let response = await AppXPCService.editVerbResponse(verb: XPCVerb.tabClose, payload: try JSONEncoder().encode(TabCloseRequest(tabID: nil)), store: store)
+
+        #expect(response.ok == false)
+        #expect(response.error == "no tab to target")
+        #expect(session.tree.allPanes.map(\.tabs.count) == tabCounts)
     }
 }

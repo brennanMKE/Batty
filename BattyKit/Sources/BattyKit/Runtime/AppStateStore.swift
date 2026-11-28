@@ -838,21 +838,20 @@ public final class AppStateStore {
         return session.tree.focusedPaneID
     }
 
-    /// The tab to target when the XPC `notify` verb (#0284) receives no
-    /// explicit `--tab` id and no `BATTY_TAB_ID` env — one tier below
-    /// `focusedPaneIDFallback()`, since a `BellFeedEntry` needs a real tab,
-    /// not merely a real pane: the focused pane's active tab. `nil` when
-    /// there is no window/session/pane to fall back to (unreachable in
-    /// practice, mirroring `focusedPaneIDFallback()`'s own note), **and
-    /// also when the focused pane is not `.terminal`-kind** (#0332): a
-    /// non-terminal pane's `activeTabID` names a structural placeholder Tab
-    /// no view ever renders (`PaneRuntime.kind`'s doc comment), so filing a
-    /// `BellFeedEntry` against it would be visible nowhere and its unseen
-    /// counts would never clear (`WindowRuntime.markActiveTabSeen()` only
-    /// walks tabs a session's tree actually surfaces to the user). Callers
-    /// that receive `nil` here fall back to the CLI's existing "no tab to
-    /// target" failure reply (`AppXPCService`'s notify handler) rather than
-    /// silently accepting a tab that can never be seen or cleared.
+    /// The tab `tab rename` (`tabRenameForXPC`) and `tab close`
+    /// (`AppXPCService+EditVerbs`) target when they receive no explicit
+    /// `--tab` id and no `BATTY_TAB_ID` env — one tier below
+    /// `focusedPaneIDFallback()`: the focused pane's active tab. Both verbs
+    /// change a Tab, so they never guess one the user isn't looking at;
+    /// `notify` and `tab focus` use the more lenient
+    /// `terminalTabIDFallback()` instead (#0744). `nil` when there is no
+    /// window/session/pane to fall back to (unreachable in practice,
+    /// mirroring `focusedPaneIDFallback()`'s own note), **and also when the
+    /// focused pane is not `.terminal`-kind** (#0332): a non-terminal pane's
+    /// `activeTabID` names a structural placeholder Tab no view ever renders
+    /// (`PaneRuntime.kind`'s doc comment), so acting on it would change a
+    /// Tab the user can't see. Both callers turn `nil` into a "no tab to
+    /// target" failure reply rather than silently accepting such a Tab.
     public func focusedTabIDFallback() -> UUID? {
         guard let paneID = focusedPaneIDFallback(),
               let window = defaultTargetWindow()
@@ -864,6 +863,24 @@ public final class AppStateStore {
             }
         }
         return nil
+    }
+
+    /// The tab `notify` and `tab focus` target with no `--tab` and no
+    /// `BATTY_TAB_ID` (#0744): the focused Pane's active Tab when it is a
+    /// terminal, otherwise the active Tab of the Session's most recently
+    /// focused visible terminal Pane, so a focused status view doesn't make
+    /// these verbs fail. Hidden Panes are skipped because a bell on them is
+    /// seen nowhere, and a non-terminal Pane's placeholder Tab is never
+    /// returned (#0332).
+    public func terminalTabIDFallback() -> UUID? {
+        guard let window = defaultTargetWindow(),
+              let session = window.selectedSession ?? window.sessions.first
+        else { return nil }
+        let tree = session.tree
+        if let focused = tree.root.findPane(id: tree.focusedPaneID), focused.kind == .terminal {
+            return focused.activeTabID
+        }
+        return tree.mostRecentTerminalPane(includingHidden: false)?.activeTabID
     }
 
     /// Splits `paneID`'s owning session, adjacent to that pane — #0282's
@@ -881,7 +898,8 @@ public final class AppStateStore {
     /// not steal focus or switch the active session (#0257). See
     /// `SplitTree.splitPane(id:direction:ratio:command:)` for the
     /// tree-focus decision (moves only when `paneID` was already that
-    /// tree's focused pane).
+    /// tree's focused pane), and `keepsFocus: true` to leave focus where
+    /// it is even then (`pane split --view`, #0744).
     /// `contentFactory` is `nil` by default (not the concrete
     /// `PaneRuntime.makeContent`), forwarded unchanged from whatever the
     /// caller passed — see `SplitTree.makePane`'s doc comment for why `nil`
@@ -911,12 +929,13 @@ public final class AppStateStore {
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
         path: String? = nil,
-        contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil
+        contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
+        keepsFocus: Bool = false
     ) -> UUID? {
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
                 let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
-                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, isSessionSelected: isSessionSelected) {
+                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
                     let event = WatchEventPayload(type: "pane_split", sessionID: session.id, targetPaneID: newPane.id)
                     AppEventWatcher.shared.send(eventType: event.type, payload: event)
 

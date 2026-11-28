@@ -403,4 +403,20 @@ struct AppStateStoreXPCFocusTests {
         #expect(store.focusedSessionIDFallback() == second.id)
         #expect(store.focusedSessionIDFallback() != store.sessions[0].id)
     }
+
+    // MARK: - tab focus without an id while a status view is focused (#0744)
+
+    @Test func tabFocusWithoutAnIdFocusesTheRecentTerminalTabWhenAStatusViewIsFocused() throws {
+        let store = AppStateStore()
+        let session = store.sessions[0]
+        let terminal = session.focusedPaneAnyKind
+        let statusResult = session.tree.splitPane(id: terminal.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+        let status = try #require(statusResult)
+        #expect(session.tree.focusedPaneID == status.id)
+
+        let tabID = try #require(store.terminalTabIDFallback())
+        #expect(tabID == terminal.activeTabID)
+        #expect(store.focusTabForXPC(id: tabID) == .focused)
+        #expect(session.tree.focusedPaneID == terminal.id)
+    }
 }
