@@ -98,6 +98,12 @@ struct CommandWaitCLITests {
         }
     }
 
+    @Test nonisolated func tabClosedMessageSaysThereIsNoExitStatus() {
+        let message = CommandWaitCLI.exit(for: .tabClosed, exitCode: nil, timeoutSeconds: 10).message ?? ""
+        #expect(message.contains("no exit status"))
+        #expect(CommandWaitCLI.waitDescription.contains("`exit N`"))
+    }
+
     @Test nonisolated func noWaitResultIsSuccess() {
         let outcome = CommandWaitCLI.exit(for: nil, exitCode: nil, timeoutSeconds: 600)
         #expect(outcome.status == 0)

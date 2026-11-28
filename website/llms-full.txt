@@ -458,7 +458,7 @@ Hints: none
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `-c, --command` | option | string | no |  |  |  | Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file. |
+| `-c, --command` | option | string | no |  |  |  | Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead, in a subshell. One line only: for several commands, run a script file. |
 | `--cwd` | option | string | no |  |  |  | Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory. |
 | `direction` | flag | string | no | horizontal | horizontal (-h, --horizontal), vertical (-v, --vertical) |  | Split direction. Defaults to horizontal. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (paneID, created, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id. |
@@ -469,7 +469,7 @@ Hints: none
 | `--timeout` | option | number | no | 600 |  | –86400 | Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout. |
 | `--unique` | flag | boolean | no | false |  |  | With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view. |
 | `--view` | option | string | no | terminal | terminal, git-status, process-status, lm-studio-dashboard, system-metrics |  | Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus. |
-| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. |
+| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. |
 
 - --unique requires a non-terminal --view <kind> (there is no sensible "the terminal pane" to find)
 - --command is not valid with a non-terminal --view <kind> (non-terminal panes have no shell); omitting --view (which defaults to terminal) is fine
@@ -569,13 +569,13 @@ Hints: none
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--background` | flag | boolean | no | false |  |  | Add the tab without selecting it. |
-| `-c, --command` | option | string | no |  |  |  | Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file. |
+| `-c, --command` | option | string | no |  |  |  | Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead, in a subshell. One line only: for several commands, run a script file. |
 | `--cwd` | option | string | no |  |  |  | Working directory for the new tab. Defaults to the calling tab's, else the pane's active tab's. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (sessionID, paneID, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id. |
 | `--notify` | flag | boolean | no | false |  |  | Ring the Bell Feed when the command exits, naming it and its exit status (e.g. "deploy.sh exited 0"). Needs -c/--command. Works with or without --wait. |
 | `--pane` | option | string | no |  |  |  | Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted. |
 | `--timeout` | option | number | no | 600 |  | –86400 | Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout. |
-| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. |
+| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. |
 
 - --wait requires -c/--command
 - --timeout requires --wait

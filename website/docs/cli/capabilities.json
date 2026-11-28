@@ -961,7 +961,7 @@
           "command" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file.",
+            "description" : "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead, in a subshell. One line only: for several commands, run a script file.",
             "names" : [
               "-c",
               "--command"
@@ -1091,7 +1091,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit.",
+            "description" : "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell.",
             "names" : [
               "--wait"
             ],
@@ -1454,7 +1454,7 @@
           "command" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file.",
+            "description" : "Run this command in the new tab in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the tab stays open after it exits. With --wait it is typed into the shell instead, in a subshell. One line only: for several commands, run a script file.",
             "names" : [
               "-c",
               "--command"
@@ -1514,7 +1514,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit.",
+            "description" : "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell.",
             "names" : [
               "--wait"
             ],

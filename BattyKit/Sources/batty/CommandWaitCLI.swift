@@ -5,7 +5,7 @@ import Foundation
 
 /// `--wait`/`--timeout` on `pane split -c` and `tab new -c` (#0668).
 nonisolated enum CommandWaitCLI {
-    static let waitDescription = "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit."
+    static let waitDescription = "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell."
     static let timeoutDescription = "Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout."
 
     static func validationError(wait: Bool, timeout: Double?, command: String?) -> String? {
@@ -41,7 +41,7 @@ nonisolated enum CommandWaitCLI {
         case .notStarted:
             return (failed, "the command was not run")
         case .tabClosed:
-            return (failed, "the tab closed before the command finished")
+            return (failed, "the tab closed before the command finished, so there is no exit status (its shell exited or the tab was closed)")
         }
     }
 

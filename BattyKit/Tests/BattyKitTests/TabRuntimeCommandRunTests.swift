@@ -110,6 +110,26 @@ struct TabRuntimeCommandRunTests {
         #expect(tab.commandRun.phase == .exited(exitCode: 2, durationNanos: 700, endedAt: clock.now))
     }
 
+    @Test func armTrackedCommandTypesTheSubshellLineAndRecordsTheOriginal() async {
+        let tab = TabRuntime(commandRunClock: TestClock())
+        let sink = RecordingTerminalInputSink()
+        let delivery = tab.armTrackedCommand("echo hi; exit 3", sink: sink)
+        tab.terminalDelegate.terminalDidChangeWorkingDirectory("/work")
+        #expect(await awaitBounded { await delivery.waitUntilFinished() })
+        #expect(sink.events.first == .paste("( echo hi; exit 3 )"))
+        #expect(tab.commandRun.command == "echo hi; exit 3")
+    }
+
+    @Test func armTrackedCommandTypesTheParenOnItsOwnLineAfterAHash() async {
+        let tab = TabRuntime(commandRunClock: TestClock())
+        let sink = RecordingTerminalInputSink()
+        let delivery = tab.armTrackedCommand("gh issue view #12", sink: sink)
+        tab.terminalDelegate.terminalDidChangeWorkingDirectory("/work")
+        #expect(await awaitBounded { await delivery.waitUntilFinished() })
+        #expect(sink.events == [.paste("( gh issue view #12"), .pressReturn, .paste(")"), .pressReturn])
+        #expect(tab.commandRun.command == "gh issue view #12")
+    }
+
     @Test func armTrackedCommandRecordsARefusedDeliveryAsNotRun() async {
         let tab = TabRuntime(commandRunClock: TestClock())
         var seen: [StartupCommandDeliveryEvent] = []

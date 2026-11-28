@@ -55,7 +55,7 @@ struct PaneSplitCommand: ParsableCommand {
     @Flag(help: "Split direction. Defaults to horizontal.")
     var direction: SplitDirectionFlag = .horizontal
 
-    @Option(name: [.customShort("c"), .long], help: "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file.")
+    @Option(name: [.customShort("c"), .long], help: "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead, in a subshell. One line only: for several commands, run a script file.")
     var command: String?
 
     @Option(name: .long, help: "Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory.")
@@ -607,7 +607,7 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 // invocation is in `enumValueNames` instead.
                 "direction": CapabilitiesPropertyPayload(cliKind: .flag, type: "string", description: "Split direction. Defaults to horizontal.", required: false, enumValues: SplitDirectionFlag.allCases.map { String(describing: $0) }, enumValueNames: ["horizontal": ["-h", "--horizontal"], "vertical": ["-v", "--vertical"]], defaultValue: "horizontal"),
                 "cwd": CapabilitiesPropertyPayload(cliKind: .option, names: ["--cwd"], type: "string", description: "Working directory for the new terminal pane. Defaults to the split pane's. Resolved to an absolute path; must be an existing directory.", required: false),
-                "command": CapabilitiesPropertyPayload(cliKind: .option, names: ["-c", "--command"], type: "string", description: "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead. One line only: for several commands, run a script file.", required: false),
+                "command": CapabilitiesPropertyPayload(cliKind: .option, names: ["-c", "--command"], type: "string", description: "Run this command in the new pane in place of the default shell, through your login shell ($SHELL -l -i -c) so your profile's PATH applies; the pane stays open after it exits. With --wait it is typed into the shell instead, in a subshell. One line only: for several commands, run a script file.", required: false),
                 "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (paneID, created, tabID, and with --wait exitCode, durationMs, waitResult) instead of the id.", required: false, defaultValue: "false"),
                 "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to split. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.", required: false),
                 "view": CapabilitiesPropertyPayload(cliKind: .option, names: ["--view"], type: "string", description: "Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus.", required: false, enumValues: PaneContentKind.paneSplitKinds.map(\.rawValue), defaultValue: PaneContentKind.terminal.rawValue),

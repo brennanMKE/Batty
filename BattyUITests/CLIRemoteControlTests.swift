@@ -627,6 +627,35 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
     }
 
     @MainActor
+    func testCommandWaitThatCallsExitReportsItsStatusAndKeepsTheTab() throws {
+        let (app, _, initial) = try launch(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/zsh"])
+        defer { app.terminate() }
+
+        let session = try XCTUnwrap(initial.selectedSession)
+        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
+
+        let tab = BattyCLI.run(["tab", "new", "--pane", pane.id.uuidString, "-c", "echo hi; exit 3", "--wait", "--timeout", "60", "--json"])
+        XCTAssertEqual(tab.status, 4, tab.summary)
+        XCTAssertTrue(tab.output.contains(#""exitCode" : 3"#), tab.summary)
+        XCTAssertTrue(tab.output.contains(#""waitResult" : "exited""#), tab.summary)
+        XCTAssertEqual(BattyCLI.topology()?.pane(pane.id)?.tabIDs.count, pane.tabIDs.count + 1, "exit should end only the subshell")
+
+        let tabID = try XCTUnwrap(tab.output.firstMatch(of: /"tabID" : "([0-9A-Fa-f-]{36})"/)?.1, tab.summary)
+        let state = BattyCLI.run(["pane", "state", "--tab", String(tabID), "--json"])
+        XCTAssertEqual(state.status, 0, state.summary)
+        XCTAssertTrue(state.output.contains(#""command" : "echo hi; exit 3""#), state.summary)
+
+        let hash = BattyCLI.run(["tab", "new", "--pane", pane.id.uuidString, "-c", ##"[ "#" = "#" ] && exit 6"##, "--wait", "--timeout", "60", "--json"])
+        XCTAssertEqual(hash.status, 4, hash.summary)
+        XCTAssertTrue(hash.output.contains(#""exitCode" : 6"#), "a line with # types its ) on a second line: \(hash.summary)")
+        XCTAssertEqual(BattyCLI.topology()?.pane(pane.id)?.tabIDs.count, pane.tabIDs.count + 2, hash.summary)
+
+        let split = BattyCLI.run(["pane", "split", "--pane", pane.id.uuidString, "-c", "exit 2", "--wait", "--timeout", "60", "--json"])
+        XCTAssertEqual(split.status, 4, split.summary)
+        XCTAssertTrue(split.output.contains(#""exitCode" : 2"#), split.summary)
+    }
+
+    @MainActor
     func testCommandWaitRefusesAShellWithoutIntegration() throws {
         let (app, _, initial) = try launch(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/sh"])
         defer { app.terminate() }

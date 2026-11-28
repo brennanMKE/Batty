@@ -361,7 +361,7 @@ public final class TabRuntime: Identifiable {
         events: ((StartupCommandDeliveryEvent) -> Void)? = nil
     ) -> StartupCommandDelivery {
         commandRun.beginTyped(command: line)
-        return armStartupCommand(line, sink: sink, clock: clock) { [weak self] event in
+        return armStartupCommand(CommandWaitShell.subshellLine(line), sink: sink, clock: clock) { [weak self] event in
             switch event {
             case .willType: self?.commandRun.willType()
             case .refused, .abandoned: self?.commandRun.deliveryFailed()

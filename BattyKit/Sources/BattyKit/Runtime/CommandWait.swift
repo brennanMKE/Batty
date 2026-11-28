@@ -14,6 +14,23 @@ public nonisolated enum CommandWaitShell {
         return name == "bash" || name == "zsh"
     }
 
+    /// The line `--wait` types: `line` in a subshell, so an `exit` (or
+    /// `exec`, `set -e`) in it ends only the subshell. Unwrapped it would end
+    /// the Tab's shell, which sends no OSC 133 D and loses the status.
+    ///
+    /// A line with a `#` or a trailing `\` puts the `)` on a second line
+    /// instead, typed after the first one's Return. On the same line a `#`
+    /// that starts a comment (bash; zsh with `interactivecomments`) would
+    /// swallow the `)`, and a trailing `\` would escape the space before it.
+    /// On its own line the comment ends at the newline, as it would unwrapped,
+    /// and a trailing `\` joins the `)` harmlessly. In default zsh the `#` stays
+    /// a literal word, also as unwrapped. `eval '…'` is no substitute: zsh's
+    /// `eval` treats `#` as a comment even with `interactivecomments` off.
+    public static func subshellLine(_ line: String) -> String {
+        guard line.contains("#") || line.hasSuffix("\\") else { return "( \(line) )" }
+        return "( \(line)\n)"
+    }
+
     public static func basename(_ shell: String) -> String {
         guard let first = shell.split(whereSeparator: \.isWhitespace).first else { return shell }
         var token = String(first)
