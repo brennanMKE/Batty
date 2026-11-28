@@ -1,19 +1,21 @@
 #!/usr/bin/env zsh
-# Push the website/ tree to the EC2 host that serves https://batty.sstools.co/.
+# Push the website/ tree to photon:/var/www/vhosts/batty.sstools.co/, which
+# serves https://batty.sstools.co/ (target set in scripts/website-target.sh).
+# User-run, or run with the user's go-ahead each time. Run -n first and read
+# the list.
 #
-# Reads:
-#   BATTY_EC2_HOST   user@host or user@public-dns (e.g. ec2-user@batty.sstools.co),
-#                    or just an SSH config alias.
-#   BATTY_EC2_PATH   Absolute path on the remote, e.g. /var/www/batty.
-#   BATTY_EC2_PORT   (optional) SSH port; defaults to whatever ~/.ssh/config says,
-#                    falling back to 22.
-#   BATTY_EC2_KEY    (optional) Path to a .pem file. Permissions must be 400/600.
-#                    Leave unset to let SSH pick the right key from ~/.ssh/config
-#                    or the default identity files.
+# Usage: deploy-website.sh [-n|--dry-run] [--dest <rsync-destination>] [-h]
+#   -n, --dry-run   rsync -n: list what would be sent, change nothing
+#   --dest DEST     rsync destination instead of the photon target
+#                   (host:path, or a local directory)
 #
-# Idempotent. No rsync --delete: the server holds files that exist only
-# there (older DMGs, catalog images), so a file removed from website/ must
-# be removed on the server by hand. Excludes .DS_Store and editor cruft.
+# Runs tools/check-website-hold.py first and stops if it fails. Paths in
+# website/.deploy-hold, every README.md and .deploy-hold itself are never
+# sent. No env vars: ssh options come from ~/.ssh/config.
+#
+# No rsync --delete: the server holds files that exist only there (older
+# DMGs, catalog images), so a file removed from website/ must be removed on
+# the server by hand. Excludes .DS_Store and editor cruft.
 #
 # Run after a release pipeline completes and after appcast.xml has been
 # regenerated for the new <item>. Does NOT bump versions, sign, notarize,
@@ -24,36 +26,33 @@ set -euo pipefail
 SCRIPT_DIR="${0:A:h}"
 REPO_ROOT="${SCRIPT_DIR:h}"
 SITE_DIR="$REPO_ROOT/website"
+source "$SCRIPT_DIR/website-target.sh"
 
-# --- Preflight ---------------------------------------------------------------
+DRY_RUN=0
+DEST="$BATTY_WEBSITE_HOST:$BATTY_WEBSITE_PATH/"
 
-require_env() {
-    local name="$1"
-    local value
-    value="${(P)name:-}"
-    if [[ -z "$value" ]]; then
-        print -u2 "error: env var $name is not set"
-        print -u2 "       export $name=... before re-running"
-        exit 1
-    fi
+usage() {
+    print -u2 "usage: deploy-website.sh [-n|--dry-run] [--dest <rsync-destination>] [-h]"
 }
 
-require_env BATTY_EC2_HOST
-require_env BATTY_EC2_PATH
+while (( $# )); do
+    case "$1" in
+        -n|--dry-run) DRY_RUN=1 ;;
+        --dest)
+            if (( $# < 2 )) || [[ -z "$2" ]]; then
+                usage; exit 2
+            fi
+            DEST="$2"; shift ;;
+        -h|--help)
+            sed -n '2,/^set -euo/p' "$0" | sed '/^set -euo/d' | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *) print -u2 "deploy-website: unknown argument $1"; usage; exit 2 ;;
+    esac
+    shift
+done
 
-if [[ -n "${BATTY_EC2_KEY:-}" ]]; then
-    if [[ ! -f "$BATTY_EC2_KEY" ]]; then
-        print -u2 "error: key file not found at $BATTY_EC2_KEY"
-        exit 1
-    fi
-
-    KEY_PERMS=$(stat -f '%Lp' "$BATTY_EC2_KEY" 2>/dev/null || stat -c '%a' "$BATTY_EC2_KEY")
-    if [[ "$KEY_PERMS" != "400" && "$KEY_PERMS" != "600" ]]; then
-        print -u2 "error: $BATTY_EC2_KEY has permissions $KEY_PERMS — SSH will refuse it."
-        print -u2 "       chmod 600 \"$BATTY_EC2_KEY\""
-        exit 1
-    fi
-fi
+# --- Preflight ---------------------------------------------------------------
 
 if [[ ! -d "$SITE_DIR" ]]; then
     print -u2 "error: $SITE_DIR does not exist; nothing to deploy"
@@ -69,42 +68,44 @@ if [[ ! -f "$SITE_DIR/appcast.xml" ]]; then
     print -u2 "warning: $SITE_DIR/appcast.xml is missing — Sparkle clients will 404 on update checks"
 fi
 
-# --- Deploy ------------------------------------------------------------------
+[[ -f "$SITE_DIR/.deploy-hold" ]] || { print -u2 "error: $SITE_DIR/.deploy-hold missing; nothing deployed"; exit 1; }
 
-# Build SSH option list: -i and -p are only added if explicitly configured.
-# Otherwise, defer to ~/.ssh/config and the user's default identity files.
-SSH_OPTS=(-o StrictHostKeyChecking=accept-new)
-if [[ -n "${BATTY_EC2_KEY:-}" ]]; then
-    SSH_OPTS+=(-i "$BATTY_EC2_KEY")
-fi
-if [[ -n "${BATTY_EC2_PORT:-}" ]]; then
-    SSH_OPTS+=(-p "$BATTY_EC2_PORT")
-fi
-
-print "==> Deploying website to $BATTY_EC2_HOST:$BATTY_EC2_PATH"
-if [[ -n "${BATTY_EC2_KEY:-}" ]]; then
-    print "    Key:    $BATTY_EC2_KEY"
-else
-    print "    Key:    (ssh default — from ~/.ssh/config / identity files)"
-fi
-print "    Port:   ${BATTY_EC2_PORT:-(ssh default)}"
-print "    Source: $SITE_DIR"
-
-# Confirm the remote path exists before pushing — rsync will create files
-# but not the leaf directory. Fail loudly if the user mistyped the path.
-if ! ssh "${SSH_OPTS[@]}" "$BATTY_EC2_HOST" "test -d \"$BATTY_EC2_PATH\""; then
-    print -u2 "error: remote directory $BATTY_EC2_PATH does not exist on $BATTY_EC2_HOST"
-    print -u2 "       ssh in and create it, then re-run"
+if ! (cd "$REPO_ROOT" && python3 -I tools/check-website-hold.py); then
+    print -u2 "error: tools/check-website-hold.py failed; nothing deployed"
     exit 1
 fi
 
-rsync \
-    -avz \
-    --exclude '.DS_Store' \
-    --exclude '*.swp' \
-    --exclude '*.bak' \
-    -e "ssh ${SSH_OPTS[*]}" \
-    "$SITE_DIR/" \
-    "$BATTY_EC2_HOST:$BATTY_EC2_PATH/"
+# --- Deploy ------------------------------------------------------------------
 
-print "==> Done. Verify https://batty.sstools.co/ in a browser."
+print "==> Deploying website to $DEST"
+print "    Source: $SITE_DIR/"
+(( DRY_RUN )) && print "    DRY RUN (rsync -n): nothing is changed"
+
+# rsync creates files but not the leaf directory; fail loudly on a mistyped path.
+if [[ "$DEST" == *:* ]]; then
+    dest_host="${DEST%%:*}"
+    dest_path="${DEST#*:}"
+    if ! ssh "$dest_host" "test -d \"$dest_path\""; then
+        print -u2 "error: remote directory $dest_path does not exist on $dest_host"
+        print -u2 "       ssh in and create it, then re-run"
+        exit 1
+    fi
+elif [[ ! -d "$DEST" ]]; then
+    print -u2 "error: directory $DEST does not exist"
+    exit 1
+fi
+
+dry_flag=()
+(( DRY_RUN )) && dry_flag=(-n)
+
+rsync -avz "${dry_flag[@]}" \
+    --exclude-from="$SITE_DIR/.deploy-hold" --exclude=README.md --exclude=.deploy-hold \
+    --exclude '.DS_Store' --exclude '*.swp' --exclude '*.bak' \
+    "$SITE_DIR/" "$DEST"
+
+if (( DRY_RUN )); then
+    print "==> Dry run only. Read the list: no held path, no README.md."
+else
+    print "==> Done. Verify https://batty.sstools.co/ in a browser, and run the"
+    print "    post-deploy curl -sI checks in website/README.md \"Deployment\"."
+fi

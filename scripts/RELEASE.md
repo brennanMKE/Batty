@@ -30,12 +30,10 @@ refuses to start on a machine that fails it — see "Gate" in that doc.
 - **Sparkle EdDSA key**: `generate_keys` stores the private key in your
   keychain; the public key goes into `Info.plist` as `SUPublicEDKey`.
   See `scripts/SPARKLE.md`.
-- **EC2 website deploy env vars** in your shell init:
-  - `export BATTY_EC2_KEY=~/keys/batty.pem` — path to your AWS .pem
-    (must be `chmod 600`).
-  - `export BATTY_EC2_HOST=ec2-user@batty.sstools.co` — SSH login.
-  - `export BATTY_EC2_PATH=/var/www/batty` — remote document root.
-  - `export BATTY_EC2_PORT=22` — optional, defaults to 22.
+- **Website deploy access**: an `~/.ssh/config` entry for `photon` that can
+  write `/var/www/vhosts/batty.sstools.co` (target set in
+  `scripts/website-target.sh`). `scripts/preflight.sh` checks it unless
+  `--skip-ssh-check`.
 
 Setting up a **second** release-capable Mac? Don't repeat the above by hand —
 see "Replicate" in `scripts/RELEASE-CREDENTIALS.md` for
@@ -185,18 +183,17 @@ private key) in one pair of commands, non-destructively.
 7. **Deploy the website**
 
    ```bash
+   scripts/deploy-website.sh -n    # dry run: read the list
    scripts/deploy-website.sh
    ```
 
-   Pushes `website/` to `$BATTY_EC2_HOST:$BATTY_EC2_PATH` via rsync over
-   SSH using `$BATTY_EC2_KEY`, without `--delete` (older DMGs and catalog
-   images exist only on the server). Verifies the env vars and key
-   permissions before pushing. `website/README.md` "Deployment" is the
-   canonical process: pre-deploy checks including
-   `tools/check-website-hold.py`, a dry run, the user's go-ahead each
-   time, and the post-deploy `curl -sI` checks. Paths listed in
-   `website/.deploy-hold` must not reach the server until their release;
-   follow that section's hand-run rsync, which excludes them. Sparkle clients poll the appcast on a
+   Runs `tools/check-website-hold.py` first, then rsyncs `website/` to
+   `photon:/var/www/vhosts/batty.sstools.co/` over SSH without `--delete`
+   (older DMGs and catalog images exist only on the server), excluding
+   the paths in `website/.deploy-hold`, every `README.md` and
+   `.deploy-hold` itself. `website/README.md` "Deployment" lists the
+   other pre-deploy checks and the post-deploy `curl -sI` checks. Run it
+   only with the user's go-ahead each time. Sparkle clients poll the appcast on a
    schedule, so the new version appears in "Check for Updates…" within
    a few hours.
 

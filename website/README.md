@@ -35,7 +35,7 @@ Pages to spot-check:
 
 ## Deployment
 
-The site is served from `photon:/var/www/vhosts/batty.sstools.co/`. Deploying is user-run, or done with the user's go-ahead each time.
+The site is served from `photon:/var/www/vhosts/batty.sstools.co/` (defined in `scripts/website-target.sh`). Deploying is user-run, or done with the user's go-ahead each time.
 
 **Pre-deploy checks.** Run from the repo root; all must exit 0:
 
@@ -67,11 +67,11 @@ Later generators add their `--check` here.
 **Deploy**, from the repo root:
 
 ```bash
-rsync -avzn --exclude-from=website/.deploy-hold --exclude=README.md --exclude=.deploy-hold \
-    website/ photon:/var/www/vhosts/batty.sstools.co/   # dry run: read it; no held path, no README.md
-rsync -avz  --exclude-from=website/.deploy-hold --exclude=README.md --exclude=.deploy-hold \
-    website/ photon:/var/www/vhosts/batty.sstools.co/
+scripts/deploy-website.sh -n   # dry run: read it; no held path, no README.md
+scripts/deploy-website.sh
 ```
+
+The script runs `tools/check-website-hold.py` and stops if it fails, then rsyncs with `--exclude-from=website/.deploy-hold --exclude=README.md --exclude=.deploy-hold`. A hand-run rsync must use the same flags.
 
 Never add `--delete`: older DMGs and catalog images exist only on the server, and it would remove them. A file removed from `website/` stays on the server until deleted there by hand.
 

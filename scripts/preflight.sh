@@ -12,7 +12,7 @@
 #   --strict             warnings become failures
 #   --allow-dirty        skip the "working tree clean" failure
 #   --allow-no-sparkle   skip the SUFeedURL plist check
-#   --skip-ssh-check     don't actually SSH to the EC2 host
+#   --skip-ssh-check     don't SSH to the website host (photon)
 #   --skip-build         don't re-run xcodebuild / tests (faster ad-hoc check)
 #   --credentials-only   answer ONLY "can this machine sign/notarize/publish a
 #                        release right now" (#0306) — Product variant gate +
@@ -27,6 +27,7 @@ set -uo pipefail
 SCRIPT_DIR="${0:A:h}"
 REPO_ROOT="${SCRIPT_DIR:h}"
 source "$SCRIPT_DIR/build-number.sh"
+source "$SCRIPT_DIR/website-target.sh"
 XCCONFIG="$REPO_ROOT/Configuration/Build.xcconfig"
 APP_XCCONFIG="$REPO_ROOT/Configuration/App.xcconfig"
 INFO_PLIST_SRC="$REPO_ROOT/Configuration/Info.plist"
@@ -679,34 +680,14 @@ if [[ -f "$APPCAST" ]]; then
     fi
 fi
 
-if [[ -n "${BATTY_EC2_KEY:-}" && -n "${BATTY_EC2_HOST:-}" && -n "${BATTY_EC2_PATH:-}" ]]; then
-    pass "EC2 deploy env vars exported (BATTY_EC2_KEY / HOST / PATH)"
-
-    if [[ -f "${BATTY_EC2_KEY}" ]]; then
-        KEY_PERMS=$(stat -f '%Lp' "${BATTY_EC2_KEY}" 2>/dev/null || stat -c '%a' "${BATTY_EC2_KEY}")
-        if [[ "$KEY_PERMS" == "400" || "$KEY_PERMS" == "600" ]]; then
-            pass "deploy key has $KEY_PERMS perms"
-        else
-            fail "deploy key $BATTY_EC2_KEY has $KEY_PERMS perms (need 400/600)"
-        fi
-    else
-        fail "BATTY_EC2_KEY points at $BATTY_EC2_KEY which does not exist"
-    fi
-
-    if (( SKIP_SSH )); then
-        pass "SSH liveness skipped (--skip-ssh-check)"
-    elif [[ -f "${BATTY_EC2_KEY:-}" ]]; then
-        PORT="${BATTY_EC2_PORT:-22}"
-        if ssh -i "$BATTY_EC2_KEY" -p "$PORT" \
-            -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-            "$BATTY_EC2_HOST" true 2>/dev/null; then
-            pass "ssh to $BATTY_EC2_HOST works"
-        else
-            warn "ssh to $BATTY_EC2_HOST failed; deploy-website.sh will fail too"
-        fi
-    fi
+pass "website deploy target: $BATTY_WEBSITE_HOST:$BATTY_WEBSITE_PATH"
+if (( SKIP_SSH )); then
+    pass "SSH liveness skipped (--skip-ssh-check)"
+elif ssh -o ConnectTimeout=5 -o BatchMode=yes "$BATTY_WEBSITE_HOST" \
+        test -d "$BATTY_WEBSITE_PATH" 2>/dev/null; then
+    pass "ssh to $BATTY_WEBSITE_HOST works and $BATTY_WEBSITE_PATH exists"
 else
-    pass "EC2 deploy env vars not set — manual upload path (deploy-website.sh disabled)"
+    warn "ssh to $BATTY_WEBSITE_HOST failed or $BATTY_WEBSITE_PATH missing; deploy-website.sh will fail too"
 fi
 
 # --- Fork gate ---------------------------------------------------------------

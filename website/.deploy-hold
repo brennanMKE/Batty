@@ -1,6 +1,6 @@
 # website/.deploy-hold — paths on main that must not be deployed yet.
 #
-# rsync --exclude-from format, read by the documented deploy commands
+# rsync --exclude-from format, read by scripts/deploy-website.sh
 # (website/README.md "Deployment") and checked by tools/check-website-hold.py.
 #
 # Rules:
