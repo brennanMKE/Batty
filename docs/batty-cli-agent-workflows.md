@@ -389,7 +389,7 @@ batty session remind --tomorrow --at 09:00 --note "check PRs"
 batty session info --json | jq .reminder      # null/absent when none
 batty session remind --cancel                 # idempotent
 batty reminder list --json                    # every Session's pending and due Reminders
-batty reminder cancel <id>                    # cancel a pending one or remove a due one
+batty reminder cancel <id>                    # cancel a pending one or remove a due one; --json result: cancelled / removed
 ```
 
 The target resolves like `session close`: `--session`, then

@@ -305,7 +305,7 @@ Hints: none
 |---|---|---|---|---|---|---|---|
 | `--body` | option | string | no |  |  |  | Notification body. |
 | `--sound` | flag | boolean | no | false |  |  | Request sound, subject to Settings → Notifications → "Play sound". |
-| `--tab` | option | string | no |  |  |  | Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab, when omitted. |
+| `--tab` | option | string | no |  |  |  | Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted. |
 | `--title` | option | string | yes |  |  |  | Notification title. |
 
 ### `batty mcp`
@@ -468,7 +468,7 @@ Hints: none
 | `--pid` | option | integer | no |  |  | 1– | Pin a process-status pane to this pid instead of following a terminal's foreground process. Only valid with --view process-status. |
 | `--timeout` | option | number | no | 600 |  | –86400 | Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout. |
 | `--unique` | flag | boolean | no | false |  |  | With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view. |
-| `--view` | option | string | no | terminal | terminal, git-status, process-status, lm-studio-dashboard, system-metrics |  | Pane content kind for the new pane. Defaults to terminal. |
+| `--view` | option | string | no | terminal | terminal, git-status, process-status, lm-studio-dashboard, system-metrics |  | Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus. |
 | `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. |
 
 - --unique requires a non-terminal --view <kind> (there is no sensible "the terminal pane" to find)
@@ -558,7 +558,7 @@ Hints: idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `<id>` | positional | string | no |  |  |  | Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab, when omitted. |
+| `<id>` | positional | string | no |  |  |  | Tab id to focus. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted. |
 
 ### `batty tab new`
 
@@ -591,7 +591,7 @@ Hints: idempotent
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit the tab id and its shown title as JSON. |
 | `--reset` | flag | boolean | no | false |  |  | Reset the tab to its automatic name. |
-| `--tab` | option | string | no |  |  |  | Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted. |
+| `--tab` | option | string | no |  |  |  | Tab id. Falls back to BATTY_TAB_ID, then the focused tab, when omitted; fails when the focused pane is not a terminal. |
 | `<title>` | positional | string | no |  |  |  | The new title. |
 
 - give a title or --reset, not both
@@ -790,7 +790,7 @@ Hints: destructive
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `<id>` | positional | string | yes |  |  |  | The Reminder id from `batty reminder list`. |
-| `--json` | flag | boolean | no | false |  |  | Emit the id, session id and state as JSON. |
+| `--json` | flag | boolean | no | false |  |  | Emit the id, session id and result (cancelled or removed) as JSON. |
 
 ## `bell`
 

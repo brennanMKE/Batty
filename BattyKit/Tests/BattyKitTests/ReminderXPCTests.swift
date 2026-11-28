@@ -74,7 +74,7 @@ struct ReminderCancelXPCTests {
         let session = try #require(store.addSession(title: "B"))
         let reminder = try #require(store.setReminder(.after(minutes: 10), forSessionID: session.id))
         let reply = EditVerbsTestSupport.reply(store.reminderCancelForXPC(ReminderCancelRequest(id: reminder.id)))
-        #expect(reply == ReminderCancelReply(id: reminder.id, sessionID: session.id, state: .pending))
+        #expect(reply == ReminderCancelReply(id: reminder.id, sessionID: session.id, result: .cancelled))
         #expect(session.reminder == nil)
     }
 
@@ -83,8 +83,18 @@ struct ReminderCancelXPCTests {
         let session = try #require(store.addSession(title: "B"))
         let id = try fire(store, session, minutes: 5)
         let reply = EditVerbsTestSupport.reply(store.reminderCancelForXPC(ReminderCancelRequest(id: id)))
-        #expect(reply?.state == .due)
+        #expect(reply?.result == .removed)
         #expect(store.firedReminders.items.isEmpty)
+    }
+
+    @Test func cancelReplyNeverSaysPending() throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let session = try #require(store.addSession(title: "B"))
+        let reminder = try #require(store.setReminder(.after(minutes: 10), forSessionID: session.id))
+        let reply = try #require(EditVerbsTestSupport.reply(store.reminderCancelForXPC(ReminderCancelRequest(id: reminder.id))))
+        let object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(reply)) as? [String: Any])
+        #expect(object["result"] as? String == "cancelled")
+        #expect(object["state"] == nil)
     }
 
     @Test func unknownIdExits4() {

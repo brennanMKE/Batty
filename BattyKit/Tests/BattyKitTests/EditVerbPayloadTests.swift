@@ -38,7 +38,8 @@ nonisolated struct EditVerbPayloadTests {
         #expect(try roundTrips(ReminderListRequest(sessionID: id)))
         #expect(try roundTrips(ReminderListReply(reminders: [ReminderListEntry(id: id, sessionID: id, sessionName: "A", state: .pending, dueAt: "2026-11-20T10:00:00Z", note: "x", kind: .instant, read: nil)])))
         #expect(try roundTrips(ReminderCancelRequest(id: id)))
-        #expect(try roundTrips(ReminderCancelReply(id: id, sessionID: id, state: .due)))
+        #expect(try roundTrips(ReminderCancelReply(id: id, sessionID: id, result: .removed)))
+        #expect(try roundTrips(ReminderCancelReply(id: id, sessionID: id, result: .cancelled)))
         #expect(try roundTrips(BackgroundApplyRequest(level: .session(nil), source: .hostedID("https://x/y.png"), imageOpacityPercent: 20, terminalOpacityPercent: nil)))
         #expect(try roundTrips(BackgroundApplyReply(level: "tab", id: id, imagePath: "/tmp/a.png", imageOpacityPercent: 20, terminalOpacityPercent: 90, followsNextLevel: false)))
     }

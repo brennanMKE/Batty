@@ -2877,7 +2877,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit the id, session id and state as JSON.",
+            "description" : "Emit the id, session id and result (cancelled or removed) as JSON.",
             "names" : [
               "--json"
             ],

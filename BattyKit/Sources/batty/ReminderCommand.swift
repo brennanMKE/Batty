@@ -80,7 +80,7 @@ struct ReminderCancelCommand: ParsableCommand {
     @Argument(help: "The Reminder id from `batty reminder list`.")
     var id: String
 
-    @Flag(name: .long, help: "Emit the id, session id and state as JSON.")
+    @Flag(name: .long, help: "Emit the id, session id and result (cancelled or removed) as JSON.")
     var json = false
 
     func validate() throws {
@@ -98,7 +98,7 @@ extension ReminderCancelCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(
             properties: [
                 "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "The Reminder id from `batty reminder list`.", required: true),
-                "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the id, session id and state as JSON.", required: false, defaultValue: "false"),
+                "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the id, session id and result (cancelled or removed) as JSON.", required: false, defaultValue: "false"),
             ],
             required: ["id"]
         )

@@ -177,12 +177,12 @@ extension AppStateStore {
 
     func reminderCancelForXPC(_ request: ReminderCancelRequest) -> CLIOutcome<ReminderCancelReply> {
         if let session = windows.flatMap(\.sessions).first(where: { $0.reminder?.id == request.id }) {
-            _ = cancelReminder(id: request.id, forSessionID: session.id)
-            return .success(ReminderCancelReply(id: request.id, sessionID: session.id, state: .pending))
+            guard cancelReminder(id: request.id, forSessionID: session.id) else { return .failure("unknown reminder id") }
+            return .success(ReminderCancelReply(id: request.id, sessionID: session.id, result: .cancelled))
         }
         if let fired = firedReminders.items.first(where: { $0.id == request.id }) {
             markFiredReminderDone(id: request.id)
-            return .success(ReminderCancelReply(id: request.id, sessionID: fired.sessionID, state: .due))
+            return .success(ReminderCancelReply(id: request.id, sessionID: fired.sessionID, result: .removed))
         }
         return .failure("unknown reminder id")
     }

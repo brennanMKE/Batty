@@ -63,11 +63,17 @@ public nonisolated struct ReminderCancelRequest: Codable, Sendable, Equatable {
 public nonisolated struct ReminderCancelReply: Codable, Sendable, Equatable {
     public let id: UUID
     public let sessionID: UUID
-    public let state: ReminderListEntry.State
+    /// `cancelled` when a pending Reminder was cancelled, `removed` when a due one was removed.
+    public let result: Result
 
-    public init(id: UUID, sessionID: UUID, state: ReminderListEntry.State) {
+    public enum Result: String, Codable, Sendable {
+        case cancelled
+        case removed
+    }
+
+    public init(id: UUID, sessionID: UUID, result: Result) {
         self.id = id
         self.sessionID = sessionID
-        self.state = state
+        self.result = result
     }
 }

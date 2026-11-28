@@ -557,7 +557,7 @@ Hints: destructive
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `<id>` | positional | string | yes |  |  |  | The Reminder id from `batty reminder list`. |
-| `--json` | flag | boolean | no | false |  |  | Emit the id, session id and state as JSON. |
+| `--json` | flag | boolean | no | false |  |  | Emit the id, session id and result (cancelled or removed) as JSON. |
 
 ## `bell`
 
