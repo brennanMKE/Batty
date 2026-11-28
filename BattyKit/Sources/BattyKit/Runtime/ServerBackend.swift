@@ -5,6 +5,9 @@ import Foundation
 public nonisolated enum ServerBackendEvent: Equatable, Sendable {
     case commandFinished(exitCode: Int?)
     case terminalGone
+    /// The Tab's shell reported it is ready, right before the command is
+    /// typed.
+    case shellReady
 }
 
 public nonisolated enum ServerBackendKind: Equatable, Sendable {
@@ -76,8 +79,9 @@ public protocol InProcessServerBackend: ServerBackend {
 /// never need a live surface.
 @MainActor
 public protocol ServerTerminalSink: AnyObject {
-    /// Types `line` once the shell reports it is ready.
-    func armStartupCommand(_ line: String)
+    /// Types `line` once the shell reports it is ready, calling `onWillType`
+    /// right before it does.
+    func armStartupCommand(_ line: String, onWillType: @escaping () -> Void)
     @discardableResult func runLine(_ line: String) -> Bool
     func addCommandFinishedObserver(_ observer: @escaping (Int?) -> Void) -> UUID
     func removeCommandFinishedObserver(_ id: UUID)
@@ -91,8 +95,8 @@ public final class TabRuntimeServerTerminalSink: ServerTerminalSink {
         self.tab = tab
     }
 
-    public func armStartupCommand(_ line: String) {
-        tab?.armStartupCommand(line)
+    public func armStartupCommand(_ line: String, onWillType: @escaping () -> Void) {
+        tab?.armStartupCommand(line, events: { if $0 == .willType { onWillType() } })
     }
 
     public func runLine(_ line: String) -> Bool {
@@ -146,7 +150,9 @@ public final class TerminalTabServerBackend: ServerBackend {
             events(.terminalGone)
             return
         }
-        if let command { sink.armStartupCommand(command) }
+        if let command {
+            sink.armStartupCommand(command, onWillType: { [weak self] in self?.events?(.shellReady) })
+        }
     }
 
     public func rerun() -> Bool {
@@ -177,6 +183,16 @@ public final class TerminalTabServerBackend: ServerBackend {
     /// pick a newer Tab's shell that also started after the baseline.
     private var shellStamp: ProcessStamp?
 
+    /// Looks the Tab's shell up while it is likely the only one started
+    /// since the baseline, and keeps it when the lookup is unambiguous.
+    public func pinShell(table: ProcessTableReading) {
+        guard shellStamp == nil else { return }
+        let snapshot = table.snapshot()
+        if let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, snapshot: snapshot, table: table) {
+            shellStamp = found.stamp
+        }
+    }
+
     /// The listener's job group, only when the listener descends from this
     /// Tab's own shell and its group is not the shell's.
     public func stopDecision(listenerPid: pid_t?, table: ProcessTableReading) -> ServerStopDecision {
@@ -189,7 +205,7 @@ public final class TerminalTabServerBackend: ServerBackend {
             }
             shell = record
         } else {
-            guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, snapshot: snapshot, table: table) else {
+            guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, listener: listenerPid, snapshot: snapshot, table: table) else {
                 return .refused("the shell of this server's terminal was not found")
             }
             shellStamp = found.stamp

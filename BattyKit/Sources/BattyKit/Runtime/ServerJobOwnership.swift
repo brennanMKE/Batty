@@ -153,10 +153,14 @@ public nonisolated enum ServerJobResolver {
     /// same-user children, or the same-user children of Batty's root-owned
     /// `login` children. A shell whose environment is readable is matched by
     /// the Tab's `BATTY_TAB_ID`. The kernel hides the environment of platform
-    /// binaries such as `/bin/zsh`, so otherwise the shell must be the only
-    /// one whose Batty child started after `baseline`, the moment before the
-    /// Tab was created. Anything ambiguous is nil, so Stop refuses.
-    public static func locateTabShell(tabID: UUID, spawnedAfter baseline: ShellSpawnBaseline?, snapshot: ProcessSnapshot, table: ProcessTableReading) -> ProcessRecord? {
+    /// binaries such as `/bin/zsh`. For a hidden-environment shell, given a
+    /// `listener`, the shell is the first candidate among the listener's
+    /// ancestors when its Batty child started after `baseline` and the
+    /// readable environments between them name this Tab, and no other.
+    /// Otherwise the shell must be the only hidden-environment one whose Batty
+    /// child started after `baseline`, the moment before the Tab was created.
+    /// Anything ambiguous is nil, so Stop refuses.
+    public static func locateTabShell(tabID: UUID, spawnedAfter baseline: ShellSpawnBaseline?, listener: pid_t? = nil, snapshot: ProcessSnapshot, table: ProcessTableReading) -> ProcessRecord? {
         let selfPid = table.selfPid
         let uid = getuid()
         let entry = tabEnvironmentEntry(tabID)
@@ -178,7 +182,35 @@ public nonisolated enum ServerJobResolver {
         }
         guard let baseline else { return nil }
         let fresh = unknown.filter { baseline.precedes($0.battyChild) }
+        if let listener, let shell = shellNamedByListener(listener, tabEntry: entry, candidates: shells, fresh: fresh, snapshot: snapshot, table: table) {
+            return shell
+        }
         return fresh.count == 1 ? fresh[0].shell : nil
+    }
+
+    static func tabIDEntries(_ environment: [String]) -> [String] {
+        environment.filter { $0.hasPrefix("BATTY_TAB_ID=") }
+    }
+
+    private static func shellNamedByListener(_ listener: pid_t, tabEntry: String, candidates: [(shell: ProcessRecord, battyChild: ProcessRecord)], fresh: [(shell: ProcessRecord, battyChild: ProcessRecord)], snapshot: ProcessSnapshot, table: ProcessTableReading) -> ProcessRecord? {
+        let candidatePids = Set(candidates.map(\.shell.pid))
+        var path: [pid_t] = [listener]
+        var shellPid: pid_t?
+        if candidatePids.contains(listener) { return nil }
+        for ancestor in snapshot.ancestors(of: listener) {
+            if candidatePids.contains(ancestor) {
+                shellPid = ancestor
+                break
+            }
+            path.append(ancestor)
+        }
+        guard let shellPid, let match = fresh.first(where: { $0.shell.pid == shellPid }) else { return nil }
+        var entries: [String] = []
+        for pid in path {
+            entries += tabIDEntries(table.environment(of: pid) ?? [])
+        }
+        guard !entries.isEmpty, entries.allSatisfy({ $0 == tabEntry }) else { return nil }
+        return match.shell
     }
 
     /// Batty and every ancestor of Batty.

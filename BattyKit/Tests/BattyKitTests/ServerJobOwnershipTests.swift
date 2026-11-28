@@ -114,6 +114,60 @@ struct ServerJobOwnershipTests {
         #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: baseline, snapshot: table.snapshot(), table: table) == nil)
     }
 
+    /// The Tab's hidden shell and a newer hidden shell, both started after
+    /// the baseline.
+    func twoFreshHiddenShells() -> FakeProcessTable {
+        let table = FakeProcessTable(tabID: tabID)
+        table.environments[FakeProcessTable.shell] = []
+        table.add(ProcessRecord(pid: FakeProcessTable.login, ppid: FakeProcessTable.batty, pgid: FakeProcessTable.login, uid: 0, startSeconds: 50))
+        table.add(ProcessRecord(pid: 100_210, ppid: FakeProcessTable.batty, pgid: 100_210, uid: 0, startSeconds: 51))
+        table.add(ProcessRecord(pid: 100_610, ppid: 100_210, pgid: 100_610, startSeconds: 51))
+        return table
+    }
+
+    let freshBaseline = ShellSpawnBaseline(seconds: 40, microseconds: 0)
+
+    @Test func aHiddenShellIsFoundThroughTheListenersTabIDWhenTwoShellsStartedAfterTheBaseline() {
+        let table = twoFreshHiddenShells()
+        table.environments[FakeProcessTable.listener] = [ServerJobResolver.tabEnvironmentEntry(tabID)]
+        let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, snapshot: table.snapshot(), table: table)
+        #expect(found?.pid == FakeProcessTable.shell)
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func aListenerNamingAnotherTabNeverPicksAShell() {
+        let table = twoFreshHiddenShells()
+        table.add(ProcessRecord(pid: 100_710, ppid: 100_610, pgid: 100_710, startSeconds: 61))
+        table.add(ProcessRecord(pid: 100_910, ppid: 100_710, pgid: 100_710, startSeconds: 62))
+        table.environments[100_910] = [ServerJobResolver.tabEnvironmentEntry(UUID())]
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: 100_910, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func aMixedTabIDChainIsAmbiguous() {
+        let table = twoFreshHiddenShells()
+        table.environments[FakeProcessTable.listener] = [ServerJobResolver.tabEnvironmentEntry(tabID)]
+        table.environments[FakeProcessTable.jobLeader] = [ServerJobResolver.tabEnvironmentEntry(UUID())]
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func listenerEvidenceStillRequiresAShellStartedAfterTheBaseline() {
+        let table = twoFreshHiddenShells()
+        table.add(ProcessRecord(pid: FakeProcessTable.login, ppid: FakeProcessTable.batty, pgid: FakeProcessTable.login, uid: 0, startSeconds: 30))
+        table.records.removeValue(forKey: 100_210)
+        table.records.removeValue(forKey: 100_610)
+        table.environments[FakeProcessTable.listener] = [ServerJobResolver.tabEnvironmentEntry(tabID)]
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func aListenerWithAHiddenEnvironmentFallsBackToTheOnlyFreshShellRule() {
+        let table = twoFreshHiddenShells()
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, snapshot: table.snapshot(), table: table) == nil)
+        table.records.removeValue(forKey: 100_210)
+        table.records.removeValue(forKey: 100_610)
+        let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, snapshot: table.snapshot(), table: table)
+        #expect(found?.pid == FakeProcessTable.shell)
+    }
+
     @Test func aShellNamingAnotherTabIsNeverChosenByStartTime() {
         let table = FakeProcessTable(tabID: UUID())
         let baseline = ShellSpawnBaseline(seconds: 0, microseconds: 0)

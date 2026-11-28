@@ -68,10 +68,15 @@ final class FakeHTTPProbe: HTTPProbing, @unchecked Sendable {
 @MainActor
 final class FakeServerTerminalSink: ServerTerminalSink {
     var armed: [String] = []
+    var willType: [() -> Void] = []
     var ran: [String] = []
     var observers: [UUID: (Int?) -> Void] = [:]
 
-    func armStartupCommand(_ line: String) { armed.append(line) }
+    func armStartupCommand(_ line: String, onWillType: @escaping () -> Void) {
+        armed.append(line)
+        willType.append(onWillType)
+    }
+    func fireWillType() { for callback in willType { callback() } }
     func runLine(_ line: String) -> Bool { ran.append(line); return true }
     func addCommandFinishedObserver(_ observer: @escaping (Int?) -> Void) -> UUID {
         let id = UUID()
@@ -436,6 +441,67 @@ struct ServerEntryTests {
         #expect(content.stopRefusal == nil)
         _ = await content.performStop()
         #expect(signaller.sent.first?.0 == .processGroup(FakeProcessTable.jobLeader))
+    }
+
+    /// The Tab's hidden-environment shell, started after a baseline of 40 s.
+    func hideShellStartedAfterBaseline() -> TerminalTabServerBackend {
+        table.environments[FakeProcessTable.shell] = []
+        table.add(ProcessRecord(pid: FakeProcessTable.login, ppid: FakeProcessTable.batty, pgid: FakeProcessTable.login, uid: 0, startSeconds: 50))
+        return terminalBackend(spawnBaseline: ShellSpawnBaseline(seconds: 40, microseconds: 0))
+    }
+
+    func addNewerHiddenShell() {
+        table.add(ProcessRecord(pid: 100_210, ppid: FakeProcessTable.batty, pgid: 100_210, uid: 0, startSeconds: 60))
+        table.add(ProcessRecord(pid: 100_610, ppid: 100_210, pgid: 100_610, startSeconds: 60))
+        table.environments[100_610] = []
+    }
+
+    @Test func shellReadyPinsTheTabShellBeforeANewerTabStarts() async {
+        let content = content(backend: hideShellStartedAfterBaseline())
+        await active(content)
+        sink.fireWillType()
+        addNewerHiddenShell()
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        _ = await content.performStop()
+        #expect(signaller.sent.map(\.0) == [.processGroup(FakeProcessTable.jobLeader)])
+    }
+
+    @Test func shellReadyWithTwoFreshShellsPinsNothing() async {
+        let content = content(backend: hideShellStartedAfterBaseline())
+        addNewerHiddenShell()
+        await active(content)
+        sink.fireWillType()
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("not found") == true)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+    }
+
+    @Test func aServeListenerCarryingTheTabIDIsStoppableAfterANewerTabStarted() async {
+        let content = content(backend: hideShellStartedAfterBaseline())
+        addNewerHiddenShell()
+        table.environments[FakeProcessTable.listener] = [ServerJobResolver.tabEnvironmentEntry(tabID)]
+        scanner.listener = FakeProcessTable.listener
+        await active(content)
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        _ = await content.performStop()
+        #expect(signaller.sent.first?.0 == .processGroup(FakeProcessTable.jobLeader))
+        #expect(signaller.sent.allSatisfy { $0.0 == .processGroup(FakeProcessTable.jobLeader) })
+    }
+
+    @Test func aNewerTabsListenerIsNeverSignalledThroughListenerEvidence() async {
+        let content = content(backend: hideShellStartedAfterBaseline())
+        addNewerTabServingThePort()
+        table.environments[100_910] = [ServerJobResolver.tabEnvironmentEntry(UUID())]
+        await active(content)
+        await content.performTick()
+        #expect(content.stopRefusal != nil)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
     }
 
     @Test func listenerChangeFiresOnListenerChangeOncePerPid() async {

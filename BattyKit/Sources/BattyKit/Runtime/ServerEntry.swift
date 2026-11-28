@@ -310,6 +310,8 @@ public final class ServerEntry {
             listenerPid = nil
             stopRefusal = nil
             setState(.stopped(exitCode: nil, reason: .terminalClosed))
+        case .shellReady:
+            (backend as? TerminalTabServerBackend)?.pinShell(table: processTable)
         }
     }
 
