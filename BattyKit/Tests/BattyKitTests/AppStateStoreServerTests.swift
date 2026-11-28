@@ -91,6 +91,12 @@ struct AppStateStoreServerTests {
         #expect(fixture.session.tree.allPanes.allSatisfy { $0.kind == .terminal })
     }
 
+    @Test func serverTerminalBaselineIsTheTabsOwn() throws {
+        let fixture = ServerStoreFixture()
+        let made = try #require(fixture.store.makeServerTerminal(from: fixture.callingPaneID, direction: .horizontal, workingDirectory: "/tmp"))
+        #expect(made.spawnBaseline == made.tab.spawnBaseline)
+    }
+
     @Test func startHonorsSplitDownOverride() throws {
         let fixture = ServerStoreFixture()
         let caller = fixture.callingPaneID

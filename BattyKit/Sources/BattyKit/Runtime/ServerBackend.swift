@@ -180,16 +180,23 @@ public final class TerminalTabServerBackend: ServerBackend {
     }
 
     /// The Tab's shell, found once and never replaced: a later lookup could
-    /// pick a newer Tab's shell that also started after the baseline.
+    /// pick a newer Tab's shell that also started after the baseline. Only a
+    /// shell found by this Tab's `BATTY_TAB_ID`, or a hidden-environment shell
+    /// the listener descends from, is kept here. `planGroupStop` still checks
+    /// that the listener descends from it.
     private var shellStamp: ProcessStamp?
 
+    /// A hint from `pinShell`, kept only once the first listener that
+    /// descends from it confirms it.
+    private var tentativeShell: ProcessStamp?
+
     /// Looks the Tab's shell up while it is likely the only one started
-    /// since the baseline, and keeps it when the lookup is unambiguous.
+    /// since the baseline, and keeps the answer as a hint for Stop.
     public func pinShell(table: ProcessTableReading) {
-        guard shellStamp == nil else { return }
+        guard shellStamp == nil, tentativeShell == nil else { return }
         let snapshot = table.snapshot()
         if let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, snapshot: snapshot, table: table) {
-            shellStamp = found.stamp
+            tentativeShell = found.stamp
         }
     }
 
@@ -205,7 +212,7 @@ public final class TerminalTabServerBackend: ServerBackend {
             }
             shell = record
         } else {
-            guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, listener: listenerPid, snapshot: snapshot, table: table) else {
+            guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, listener: listenerPid, tentative: tentativeShell, snapshot: snapshot, table: table) else {
                 return .refused("the shell of this server's terminal was not found")
             }
             shellStamp = found.stamp

@@ -168,6 +168,65 @@ struct ServerJobOwnershipTests {
         #expect(found?.pid == FakeProcessTable.shell)
     }
 
+    /// The Tab's own hidden shell started before the baseline, and another
+    /// Tab's hidden shell after it.
+    func staleOwnShellAndOneFreshShell() -> FakeProcessTable {
+        let table = FakeProcessTable(tabID: tabID)
+        table.environments[FakeProcessTable.shell] = []
+        table.add(ProcessRecord(pid: FakeProcessTable.login, ppid: FakeProcessTable.batty, pgid: FakeProcessTable.login, uid: 0, startSeconds: 30))
+        table.add(ProcessRecord(pid: 100_210, ppid: FakeProcessTable.batty, pgid: 100_210, uid: 0, startSeconds: 51))
+        table.add(ProcessRecord(pid: 100_610, ppid: 100_210, pgid: 100_610, startSeconds: 51))
+        return table
+    }
+
+    @Test func aListenerUnderAShellOlderThanTheBaselineNeverFallsBackToTheOnlyFreshShell() {
+        let table = staleOwnShellAndOneFreshShell()
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, snapshot: table.snapshot(), table: table) == nil)
+        table.environments[FakeProcessTable.listener] = [ServerJobResolver.tabEnvironmentEntry(tabID)]
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, snapshot: table.snapshot(), table: table) == nil)
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, snapshot: table.snapshot(), table: table)?.pid == 100_610)
+    }
+
+    @Test func aListenerOutsideEveryTabShellNeverFallsBack() {
+        let table = twoFreshHiddenShells()
+        table.records.removeValue(forKey: 100_210)
+        table.records.removeValue(forKey: 100_610)
+        table.add(ProcessRecord(pid: 100_950, ppid: 1, pgid: 100_950, startSeconds: 60))
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: 100_950, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func aListenerUnderAShellNamingAnotherTabNeverFallsBack() {
+        let table = twoFreshHiddenShells()
+        table.environments[100_610] = [ServerJobResolver.tabEnvironmentEntry(UUID())]
+        table.add(ProcessRecord(pid: 100_710, ppid: 100_610, pgid: 100_710, startSeconds: 61))
+        table.add(ProcessRecord(pid: 100_910, ppid: 100_710, pgid: 100_710, startSeconds: 62))
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, snapshot: table.snapshot(), table: table)?.pid == FakeProcessTable.shell)
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: 100_910, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func aTentativeShellIsAcceptedOnlyAsTheListenersNearestTabShell() throws {
+        let table = twoFreshHiddenShells()
+        let own = try #require(table.records[FakeProcessTable.shell]).stamp
+        let other = try #require(table.records[100_610]).stamp
+        let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, tentative: own, snapshot: table.snapshot(), table: table)
+        #expect(found?.pid == FakeProcessTable.shell)
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, tentative: other, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func aTentativeShellIsRejectedWhenThePathNamesAnotherTab() throws {
+        let table = twoFreshHiddenShells()
+        let own = try #require(table.records[FakeProcessTable.shell]).stamp
+        table.environments[FakeProcessTable.listener] = [ServerJobResolver.tabEnvironmentEntry(UUID())]
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, tentative: own, snapshot: table.snapshot(), table: table) == nil)
+    }
+
+    @Test func aTentativeStampWithAnotherStartTimeIsNotAccepted() throws {
+        let table = twoFreshHiddenShells()
+        var stale = try #require(table.records[FakeProcessTable.shell]).stamp
+        stale.startSeconds += 1
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: freshBaseline, listener: FakeProcessTable.listener, tentative: stale, snapshot: table.snapshot(), table: table) == nil)
+    }
+
     @Test func aShellNamingAnotherTabIsNeverChosenByStartTime() {
         let table = FakeProcessTable(tabID: UUID())
         let baseline = ShellSpawnBaseline(seconds: 0, microseconds: 0)

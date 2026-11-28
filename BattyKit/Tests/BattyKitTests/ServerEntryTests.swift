@@ -504,6 +504,39 @@ struct ServerEntryTests {
         #expect(signaller.sent.isEmpty)
     }
 
+    @Test func aShellOlderThanTheBaselineIsNeverCachedFromTheOnlyFreshShell() async {
+        table.environments[FakeProcessTable.shell] = []
+        table.add(ProcessRecord(pid: FakeProcessTable.login, ppid: FakeProcessTable.batty, pgid: FakeProcessTable.login, uid: 0, startSeconds: 30))
+        addNewerHiddenShell()
+        let content = content(backend: terminalBackend(spawnBaseline: ShellSpawnBaseline(seconds: 40, microseconds: 0)))
+        await active(content)
+        sink.fireWillType()
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("not found") == true)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("not found") == true)
+    }
+
+    @Test func aPinnedShellTheListenerDoesNotDescendFromIsNeverCached() async {
+        let content = content(backend: hideShellStartedAfterBaseline())
+        await active(content)
+        sink.fireWillType()
+        addNewerTabServingThePort()
+        await content.performTick()
+        #expect(content.stopRefusal != nil)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        _ = await content.performStop()
+        #expect(signaller.sent.map(\.0).allSatisfy { $0 == .processGroup(FakeProcessTable.jobLeader) })
+        #expect(signaller.sent.isEmpty == false)
+    }
+
     @Test func listenerChangeFiresOnListenerChangeOncePerPid() async {
         let content = content(backend: ExternalProcessServerBackend())
         var seen: [pid_t] = []

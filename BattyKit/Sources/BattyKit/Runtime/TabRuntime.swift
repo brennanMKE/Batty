@@ -201,6 +201,10 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     var needsConfirmCloseOverride: Bool?
 
+    /// Taken when the Tab is created, before its shell can start, so a
+    /// server backend for this Tab always has a baseline its shell follows.
+    @ObservationIgnored public let spawnBaseline: ShellSpawnBaseline
+
     public init(
         id: UUID = UUID(),
         titleOverride: String? = nil,
@@ -218,6 +222,7 @@ public final class TabRuntime: Identifiable {
         sessionThemeOverride: ThemePair? = nil,
         commandRunClock: any SchedulingClock = SystemClock()
     ) {
+        self.spawnBaseline = ShellSpawnBaseline.now()
         self.id = id
         let commandRun = CommandRunTracker(clock: commandRunClock)
         self.commandRun = commandRun

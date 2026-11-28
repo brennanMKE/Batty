@@ -130,14 +130,13 @@ extension AppStateStore {
     func makeServerTerminal(from anchorPaneID: UUID, direction: SplitDirection, workingDirectory: String?) -> (paneID: UUID, tab: TabRuntime, spawnBaseline: ShellSpawnBaseline)? {
         guard let (window, session) = locate(paneID: anchorPaneID) else { return nil }
         let focused = session.tree.focusedPaneID
-        let spawnBaseline = ShellSpawnBaseline.now()
         let tab = TabRuntime(workingDirectory: workingDirectory)
         let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
         guard let pane = session.tree.splitPane(id: anchorPaneID, direction: direction, tabs: [tab], isSessionSelected: isSessionSelected) else { return nil }
         session.tree.focusedPaneID = focused
         let event = WatchEventPayload(type: "pane_split", sessionID: session.id, targetPaneID: pane.id)
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
-        return (pane.id, tab, spawnBaseline)
+        return (pane.id, tab, tab.spawnBaseline)
     }
 
     /// A terminal backend in a new terminal Pane split from the entry's
