@@ -59,6 +59,7 @@ public final class ServerRegistry {
                     continuation.resume(returning: [])
                 } else {
                     entryWaiters[id] = (predicate, continuation)
+                    resumeWaiterCountWatchers()
                 }
             }
         } onCancel: {
@@ -70,8 +71,24 @@ public final class ServerRegistry {
 
     var pendingEntryWaiterCount: Int { entryWaiters.count }
 
-    /// Re-checks the `waitForEntries` waiters, after an entry's name, port
-    /// or served folder is set.
+    @ObservationIgnored private var waiterCountWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    /// Resumes once at least `count` `waitForEntries` calls are pending, so a
+    /// test knows a wait is registered before it changes an entry.
+    func waitForPendingEntryWaiters(_ count: Int) async {
+        if entryWaiters.count >= count { return }
+        await withCheckedContinuation { waiterCountWatchers.append((count, $0)) }
+    }
+
+    private func resumeWaiterCountWatchers() {
+        let count = entryWaiters.count
+        let ready = waiterCountWatchers.filter { $0.count <= count }
+        waiterCountWatchers.removeAll { $0.count <= count }
+        for watcher in ready { watcher.continuation.resume() }
+    }
+
+    /// Re-checks the `waitForEntries` waiters, after an entry's name, served
+    /// folder or listener (whose command line names a shared server) is set.
     public func noteEntriesChanged() {
         for (id, waiter) in entryWaiters {
             let matches = entries.filter(waiter.predicate)

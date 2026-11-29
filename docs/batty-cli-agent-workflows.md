@@ -696,7 +696,11 @@ batty server wait --name api --timeout 60 --json
 `--port` or `--name` (either may appear later). It returns at once for a
 server already listening, refuses a name more than one server has, and
 exits `0`, `9` or `10` like `--wait` above; with no matching server by the
-timeout the reply has `waitResult: timedOut` and no `server`.
+timeout the reply has `waitResult: timedOut` and no `server`. `--name`
+matches the name `server list` shows. For a server shared without `--name`,
+that is `Port N` until Batty finds the listener, then the listener's program
+(for example `python3`), and it can change if a different process takes the
+port; pass `--name` to `share` or `start` for a stable name.
 
 Share a server that is already running:
 

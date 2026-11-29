@@ -1004,6 +1004,26 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         return !state.isRunning
     }
 
+    /// The reply once the bound passes. A single match that reached an
+    /// ending state in the same turn is reported as ended, so a timed-out
+    /// reply never carries a listening server.
+    @MainActor
+    static func serverWaitTimedOutReply(store: AppStateStore, matcher: (ServerEntry) -> Bool) -> ServerWaitReply {
+        let matches = store.servers.entries.filter(matcher)
+        if matches.count == 1, let entry = matches.first, serverWaitEnds(entry.state) {
+            return ServerWaitReply(waitResult: waitResult(for: entry.state), server: store.serverListItem(entry), exitCode: exitCode(for: entry.state))
+        }
+        return ServerWaitReply(waitResult: .timedOut, server: matches.first.map(store.serverListItem))
+    }
+
+    static func exitCode(for state: ServerEntryState) -> Int? {
+        switch state {
+        case .crashed(let code): code
+        case .stopped(let code, _): code
+        default: nil
+        }
+    }
+
     /// The reply's `waitResult` for the state a wait ended in. A server that
     /// left the list is `stopped` unless it crashed; nil (the bound passed)
     /// and a still-running state are `timedOut`.
@@ -1072,17 +1092,10 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         case .ambiguous(let entries):
             return XPCResponse(ok: false, error: ServerXPCError.ambiguousName(request.name ?? "", entries.map(\.id)).message)
         case .timedOut:
-            let entry = store.servers.entries.first(where: matcher)
-            reply = ServerWaitReply(waitResult: .timedOut, server: entry.map(store.serverListItem))
+            reply = Self.serverWaitTimedOutReply(store: store, matcher: matcher)
         case .ended(let entry, let state):
             let result = Self.waitResult(for: state, listed: store.servers.entry(id: entry.id) != nil)
-            var exitCode: Int?
-            switch state {
-            case .crashed(let code): exitCode = code
-            case .stopped(let code, _): exitCode = code
-            default: break
-            }
-            reply = ServerWaitReply(waitResult: result, server: store.serverListItem(entry), exitCode: exitCode)
+            reply = ServerWaitReply(waitResult: result, server: store.serverListItem(entry), exitCode: Self.exitCode(for: state))
         }
         logger.info("perform serverWait -> \(reply.waitResult.rawValue, privacy: .public)")
         return encodeReply(reply)

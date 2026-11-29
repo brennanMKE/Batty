@@ -204,8 +204,11 @@ extension AppStateStore {
 
     /// Runs from the entry's tick. Retargets an open Process Status Pane;
     /// opens one only on a started server's first listener, below its
-    /// terminal Pane, and never reopens a Pane the user closed.
+    /// terminal Pane, and never reopens a Pane the user closed. Also
+    /// re-checks `server wait` waiters, since a shared server's name comes
+    /// from its listener's command line.
     func serverListenerChanged(_ entry: ServerEntry, pid: pid_t) {
+        servers.noteEntriesChanged()
         if entry.opensBrowserOnFirstListener {
             entry.opensBrowserOnFirstListener = false
             openURLInBrowser(entry.url)

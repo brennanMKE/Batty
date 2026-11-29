@@ -20,6 +20,8 @@ final class ServerStoreFixture {
     /// True gives a terminal server a process table whose listener descends
     /// from its own Tab's shell, so Stop signals instead of refusing.
     var ownsListener = false
+    /// The command line every entry reports for its listener.
+    var commandLine: String?
     /// Every process table handed to an entry, in creation order.
     private(set) var processTables: [FakeProcessTable] = []
 
@@ -32,7 +34,7 @@ final class ServerStoreFixture {
             self.processTables.append(processTable)
             return ServerEntry(
                 port: port, url: url, backend: backend, clock: clock, scanner: scanner,
-                probe: probe, commandLineProvider: { _ in nil },
+                probe: probe, commandLineProvider: { [unowned self] _ in self.commandLine },
                 signaller: signaller, processTable: processTable, opener: { _ in }, startsBackendOnSetUp: false
             )
         }
@@ -1177,6 +1179,65 @@ struct AppXPCServiceServerTests {
         let reply = try decodeWait(response)
         #expect(reply.waitResult == .stopped)
         #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(2))) func serverWaitByNameResolvesWhenAnUnnamedShareTakesItsProgramName() async throws {
+        let fixture = ServerStoreFixture()
+        let payload = try waitPayload(ServerWaitRequest(name: "python3", waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
+        await fixture.store.servers.waitForPendingEntryWaiters(1)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
+        fixture.commandLine = "python3 -m http.server 8083"
+        fixture.scanner.listener = FakeProcessTable.listener
+        let shared = try await fixture.share(processView: false)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
+        await shared.entry.performTick()
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.server?.serverID == shared.entry.id)
+        #expect(reply.server?.pid == FakeProcessTable.listener)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
+    }
+
+    @Test(.timeLimit(.minutes(2))) func serverWaitByNameFollowsANewListenersProgramName() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.commandLine = "node server.js"
+        fixture.scanner.listener = FakeProcessTable.listener
+        let shared = try await fixture.share(processView: false)
+        await shared.entry.performTick()
+        let payload = try waitPayload(ServerWaitRequest(name: "python3", waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
+        await fixture.clock.waitForSleepers(1)
+        await fixture.store.servers.waitForPendingEntryWaiters(1)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
+        fixture.commandLine = "python3 -m http.server 8083"
+        fixture.scanner.listener = FakeProcessTable.listener + 1
+        await shared.entry.performTick()
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.server?.pid == FakeProcessTable.listener + 1)
+    }
+
+    @Test func serverWaitTimedOutReplyReportsAListeningMatch() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let reply = AppXPCService.serverWaitTimedOutReply(store: fixture.store, matcher: { $0.port == 8083 })
+        #expect(reply.waitResult == .listening)
+        #expect(reply.server?.serverID == result.entry.id)
+    }
+
+    @Test func serverWaitTimedOutReplyStaysTimedOutForAStartingMatch() throws {
+        let fixture = ServerStoreFixture()
+        let started = try fixture.start()
+        let reply = AppXPCService.serverWaitTimedOutReply(store: fixture.store, matcher: { $0.port == 8083 })
+        #expect(reply.waitResult == .timedOut)
+        #expect(reply.server?.serverID == started.entry.id)
     }
 
     @Test func serverWaitTimesOutWithNoMatchingServer() async throws {
