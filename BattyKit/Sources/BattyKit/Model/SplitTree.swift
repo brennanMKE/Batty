@@ -537,6 +537,7 @@ public final class SplitTree {
         enum Step: String {
             case none
             case terminal
+            case siblingTab
             case gitStatusDirectory
             case followedTab
             case recentTerminal
@@ -549,7 +550,10 @@ public final class SplitTree {
     }
 
     /// The single owner of "what does a Pane split from `source` inherit".
-    /// Precedence, per directory: a terminal source's active Tab; a Git Status
+    /// Precedence, per directory: a terminal source's active Tab, else another
+    /// Tab in that Pane with a folder (a Tab added before its source shell
+    /// reported one can have none), else the most recent other terminal Pane;
+    /// a Git Status
     /// source's `directoryPath` (not its repository toplevel, so a subdirectory
     /// stays a subdirectory); a Process Status source following a Tab that
     /// still resolves, that Tab's directory; otherwise the most recently
@@ -587,11 +591,21 @@ public final class SplitTree {
         let result: InheritedSource
         switch source.kind {
         case .terminal:
+            var directoryPath = source.activeTab.flatMap(directory(of:))
+            var step = InheritedSource.Step.terminal
+            if directoryPath == nil, let sibling = source.tabs.lazy.compactMap(directory(of:)).first {
+                directoryPath = sibling
+                step = .siblingTab
+            }
+            if directoryPath == nil {
+                directoryPath = tree?.mostRecentTerminalPane(includingHidden: true, excluding: source.id)?.activeTab.flatMap(directory(of:))
+                step = directoryPath == nil ? .terminal : .recentTerminal
+            }
             result = InheritedSource(
-                workingDirectory: source.activeTab.flatMap(directory(of:)),
+                workingDirectory: directoryPath,
                 followedTabID: source.activeTabID,
                 processTarget: nil,
-                step: .terminal
+                step: step
             )
         default:
             var directoryPath: String?
@@ -636,8 +650,8 @@ public final class SplitTree {
     /// The most recently focused terminal Pane (`focusHistory` order), else
     /// the first terminal Pane in depth-first order. Never a non-terminal
     /// Pane, whose `activeTabID` is a placeholder Tab no view renders (#0332).
-    func mostRecentTerminalPane(includingHidden: Bool) -> PaneRuntime? {
-        let panes = includingHidden ? allPanes : visiblePanes
+    func mostRecentTerminalPane(includingHidden: Bool, excluding excludedID: UUID? = nil) -> PaneRuntime? {
+        let panes = (includingHidden ? allPanes : visiblePanes).filter { $0.id != excludedID }
         for id in focusHistory {
             if let pane = panes.first(where: { $0.id == id }), pane.kind == .terminal {
                 return pane

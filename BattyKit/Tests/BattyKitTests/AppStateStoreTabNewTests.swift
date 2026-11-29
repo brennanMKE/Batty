@@ -79,6 +79,19 @@ struct AppStateStoreTabNewTests {
         #expect(tab.terminal.configuration.workingDirectory == "/tmp/tab-new-cwd")
     }
 
+    @Test func newTabInheritsTheSourcesConfiguredFolderBeforeItsShellReports() throws {
+        let store = AppStateStore()
+        let pane = store.sessions[0].focusedPaneAnyKind
+        pane.tabs[0].terminal.configuration.workingDirectory = "/tmp/tab-new-src"
+        #expect(pane.tabs[0].terminal.workingDirectory == nil)
+
+        let tabID = try #require(createdTabID(store.newTabForXPC(paneID: pane.id, sourceTabID: nil, command: nil, workingDirectory: nil, background: false)))
+
+        let tab = try #require(pane.tabs.first { $0.id == tabID })
+        #expect(tab.workingDirectory == "/tmp/tab-new-src")
+        #expect(tab.terminal.configuration.workingDirectory == "/tmp/tab-new-src")
+    }
+
     @Test func tabNewSourcePrefersTheCallersTabInThePane() {
         let store = AppStateStore()
         let pane = store.sessions[0].focusedPaneAnyKind

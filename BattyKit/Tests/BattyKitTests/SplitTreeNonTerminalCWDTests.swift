@@ -234,6 +234,49 @@ struct SplitTreeNonTerminalCWDTests {
         #expect((second?.content as? GitStatusPaneContent)?.directoryPath == "/Users/test/explicit")
     }
 
+    @Test func gitStatusFromATerminalWhoseActiveTabHasNoFolderUsesASiblingTabsFolder() {
+        let source = PaneRuntime(tabs: [TabRuntime(workingDirectory: "/Users/test/Developer/Repo"), TabRuntime()])
+        source.activeTabID = source.tabs[1].id
+        let tree = SplitTree(root: .leaf(source))
+
+        let git = tree.splitPane(id: source.id, direction: .vertical, kind: .gitStatus, isSessionSelected: false)
+
+        #expect((git?.content as? GitStatusPaneContent)?.directoryPath == "/Users/test/Developer/Repo")
+    }
+
+    @Test func terminalSplitFromAFolderlessActiveTabUsesASiblingTabsFolder() {
+        let source = PaneRuntime(tabs: [TabRuntime(workingDirectory: "/Users/test/Developer/Repo"), TabRuntime()])
+        source.activeTabID = source.tabs[1].id
+        let tree = SplitTree(root: .leaf(source))
+
+        let split = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: source)
+
+        #expect(cwd(of: split) == "/Users/test/Developer/Repo")
+    }
+
+    @Test func aFolderlessTerminalPaneFallsBackToTheMostRecentTerminal() {
+        let source = PaneRuntime(tabs: [TabRuntime(), TabRuntime()])
+        let other = PaneRuntime(tabs: [TabRuntime(workingDirectory: "/Users/test/other")])
+        let tree = SplitTree(root: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(source), right: .leaf(other)))
+        tree.focusedPaneID = other.id
+        tree.focusedPaneID = source.id
+
+        let git = tree.splitPane(id: source.id, direction: .vertical, kind: .gitStatus, isSessionSelected: false)
+
+        #expect((git?.content as? GitStatusPaneContent)?.directoryPath == "/Users/test/other")
+    }
+
+    @Test func processStatusFromAFolderlessActiveTabStillFollowsThatTab() {
+        let source = PaneRuntime(tabs: [TabRuntime(workingDirectory: "/Users/test/Developer/Repo"), TabRuntime()])
+        let active = source.tabs[1]
+        source.activeTabID = active.id
+        let tree = SplitTree(root: .leaf(source))
+
+        let process = tree.splitPane(id: source.id, direction: .vertical, kind: .processStatus, isSessionSelected: false)
+
+        #expect((process?.content as? ProcessStatusPaneContent)?.target == .followingTab(active.id))
+    }
+
     @Test func gitStatusFromSystemMetricsMonitorsTheMostRecentTerminalDirectory() {
         let tree = SplitTree()
         let only = tree.focusedPane

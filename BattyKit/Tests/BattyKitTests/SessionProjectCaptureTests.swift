@@ -56,6 +56,25 @@ struct SessionProjectCaptureHomeRootTests {
         #expect(captured.rootPath == home)
         #expect(captured.notes[.root] == nil)
     }
+
+    @Test func privateAndPublicTmpSpellingsOfOneFolderCompareEqual() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plain = folder.path.hasPrefix("/private/") ? String(folder.path.dropFirst("/private".count)) : folder.path
+        let prefixed = "/private" + plain
+
+        #expect(SessionProjectCapture.relativePath(of: prefixed, in: plain) == ".")
+        #expect(SessionProjectCapture.relativePath(of: plain, in: prefixed) == ".")
+
+        for (rootSpelling, gitSpelling) in [(plain, prefixed), (prefixed, plain)] {
+            let git = pane(.gitStatus)
+            let node = split(.horizontal, .leaf(pane(tabs: [tab(rootSpelling)])), .leaf(git))
+            let captured = SessionProjectCapture.capture(session: session(node), root: rootSpelling, homeDirectory: home, gitDirectory: { $0 === git ? gitSpelling : nil })
+            #expect(captured.notes[.repository(slot: 1)] == nil)
+            #expect(captured.notes.isEmpty)
+        }
+    }
 }
 
 @MainActor
