@@ -341,6 +341,7 @@ extension AppStateStore {
         } else {
             entry = registerServer(port: port, url: request.url.flatMap(URL.init(string:)), backend: ExternalProcessServerBackend(), anchorPaneID: request.paneID)
             entry.startBackend()
+            entry.adoptListener(pid)
             created = true
         }
         if let name = request.name, entry.customName != name { entry.customName = name }

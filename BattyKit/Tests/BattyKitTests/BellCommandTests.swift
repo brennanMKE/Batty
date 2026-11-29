@@ -34,6 +34,53 @@ struct BellCommandTests {
         #expect(target == .all)
     }
 
+    @Test func listJSONIsAnObjectEchoingTheFilter() throws {
+        let entry = BellListEntryPayload(id: UUID(), time: "2026-11-29T00:00:00Z", firstTime: "2026-11-29T00:00:00Z", windowID: nil, sessionID: id, paneID: nil, tabID: nil, path: "p", title: "t", body: nil, summary: nil, source: .cli, repeatCount: 1, seen: false)
+        let object = try Self.jsonObject(BellListReply(entries: [entry], sessionID: id, unreadOnly: true))
+        #expect(Set(object.keys) == ["entries", "sessionID", "unreadOnly"])
+        #expect(object["sessionID"] as? String == id.uuidString)
+        #expect(object["unreadOnly"] as? Bool == true)
+    }
+
+    @Test func listJSONOmitsSessionIDWhenUnfiltered() throws {
+        let object = try Self.jsonObject(BellListReply(entries: []))
+        #expect(Set(object.keys) == ["entries", "unreadOnly"])
+    }
+
+    private static func jsonObject<T: Encodable>(_ value: T) throws -> [String: Any] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try #require(try JSONSerialization.jsonObject(with: encoder.encode(value)) as? [String: Any])
+    }
+
+    @Test func listParsesSelf() throws {
+        #expect(try BellListCommand.parse(["--self"]).`self`)
+    }
+
+    @Test func listSessionAndSelfTogetherFailValidation() {
+        #expect(throws: (any Error).self) { try BellListCommand.parse(["--session", id.uuidString, "--self"]) }
+    }
+
+    @Test func listSelfResolvesBattySessionID() throws {
+        #expect(try listSessionFilter(session: nil, isSelf: true, environment: ["BATTY_SESSION_ID": id.uuidString]) == id)
+    }
+
+    @Test func listSelfOutsideBattyFails() {
+        #expect(throws: (any Error).self) { try listSessionFilter(session: nil, isSelf: true, environment: [:]) }
+    }
+
+    @Test func listWithNeitherFlagHasNoSessionFilter() throws {
+        #expect(try listSessionFilter(session: nil, isSelf: false, environment: ["BATTY_SESSION_ID": id.uuidString]) == nil)
+    }
+
+    @Test func reminderListParsesSelf() throws {
+        #expect(try ReminderListCommand.parse(["--self"]).`self`)
+    }
+
+    @Test func reminderListSessionAndSelfTogetherFailValidation() {
+        #expect(throws: (any Error).self) { try ReminderListCommand.parse(["--session", id.uuidString, "--self"]) }
+    }
+
     @Test func listPlainTextShowsReadState() {
         func payload(seen: Bool, repeatCount: Int) -> BellListEntryPayload {
             BellListEntryPayload(id: id, time: "2027-01-15T08:00:00Z", firstTime: "2027-01-15T08:00:00Z", windowID: nil, sessionID: nil,

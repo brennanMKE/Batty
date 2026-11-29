@@ -308,6 +308,7 @@
         </table>
         <h3 id="verb-pane-state"><code>batty pane state</code></h3>
         <p>Report whether the command a Pane&#x27;s Tab was started with is pending, running or exited, with its exit status and duration. Only observes; never sends input.</p>
+        <p>state is about the command the Tab was started with (-c or --wait). A server&#x27;s terminal Tab reports none, with its server in server; use server_wait or server_list for it.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -530,15 +531,19 @@
         <h2 id="noun-reminder"><code>reminder</code></h2>
         <h3 id="verb-reminder-list"><code>batty reminder list</code></h3>
         <p>List pending and due Reminders.</p>
-        <p>session never falls back to BATTY_SESSION_ID.</p>
+        <p>Lists every Session&#x27;s Reminders unless session or self is given (no BATTY_SESSION_ID fallback); the reply echoes sessionID when filtered.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (reminders with id, sessionID, sessionName, state, dueAt, note, kind, read).</td></tr>
+                <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Only the Session this command runs in (BATTY_SESSION_ID).</td></tr>
                 <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only this session&#x27;s Reminders.</td></tr>
             </tbody>
         </table>
+        <ul>
+            <li>pass --session &lt;id&gt; or --self, not both</li>
+        </ul>
         <h3 id="verb-reminder-cancel"><code>batty reminder cancel</code></h3>
         <p>Cancel a pending Reminder or remove a due one.</p>
         <p>Hints: destructive</p>
@@ -552,18 +557,23 @@
         <h2 id="noun-bell"><code>bell</code></h2>
         <h3 id="verb-bell-list"><code>batty bell list</code></h3>
         <p>List the Bell Feed&#x27;s rows, newest first.</p>
+        <p>Lists every Session&#x27;s rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (entries, sessionID, unreadOnly) instead of plain text.</td></tr>
+                <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Only the Session this command runs in (BATTY_SESSION_ID).</td></tr>
                 <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only this session&#x27;s rows.</td></tr>
                 <tr><td><code>--unread</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Only unread rows.</td></tr>
             </tbody>
         </table>
+        <ul>
+            <li>pass --session &lt;id&gt; or --self, not both</li>
+        </ul>
         <h3 id="verb-bell-clear"><code>batty bell clear</code></h3>
         <p>Mark Bell Feed rows read.</p>
-        <p>Rows stay in the Feed and focus doesn&#x27;t move. With no target, the calling Session.</p>
+        <p>Rows stay in the Feed and focus doesn&#x27;t move. With no target, the calling Session. The reply names the target it marked: sessionID, tabID or all.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -609,7 +619,7 @@
         </table>
         <h3 id="verb-server-share"><code>batty server share</code></h3>
         <p>List a server already listening on 127.0.0.1 in the toolbar&#x27;s Servers and watch its process, printing the server&#x27;s id.</p>
-        <p>Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server.</p>
+        <p>Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server. Closing its Process Status Pane keeps it listed; no-process-view skips the Pane.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>

@@ -235,6 +235,24 @@ struct AppStateStoreServerTests {
         #expect(fixture.session.tree.focusedPaneID == caller)
     }
 
+    @Test func shareReplyIsListeningWithThePidOfAnAlreadyListeningPort() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let reply = fixture.store.serverReply(try await fixture.share())
+        #expect(reply.state == .listening)
+        #expect(reply.pid == FakeProcessTable.listener)
+    }
+
+    @Test func shareOfAnAlreadySharedPortKeepsItsState() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let first = try await fixture.share()
+        let second = try await fixture.share()
+        #expect(!second.created)
+        #expect(second.entry.state == first.entry.state)
+        #expect(fixture.store.serverReply(second).pid == FakeProcessTable.listener)
+    }
+
     @Test func repeatedShareReusesTheEntryAndTheProcessStatusPane() async throws {
         let fixture = ServerStoreFixture()
         fixture.scanner.listener = FakeProcessTable.listener

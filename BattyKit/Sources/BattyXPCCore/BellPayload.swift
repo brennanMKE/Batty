@@ -55,11 +55,17 @@ public nonisolated struct BellListEntryPayload: Codable, Sendable, Equatable {
     }
 }
 
+/// `sessionID` and `unreadOnly` echo the request's filters, so an empty
+/// `entries` can't be mistaken for the wrong Session.
 public nonisolated struct BellListReply: Codable, Sendable, Equatable {
     public let entries: [BellListEntryPayload]
+    public let sessionID: UUID?
+    public let unreadOnly: Bool
 
-    public init(entries: [BellListEntryPayload]) {
+    public init(entries: [BellListEntryPayload], sessionID: UUID? = nil, unreadOnly: Bool = false) {
         self.entries = entries
+        self.sessionID = sessionID
+        self.unreadOnly = unreadOnly
     }
 }
 
@@ -77,11 +83,31 @@ public nonisolated struct BellClearRequest: Codable, Sendable, Equatable {
     }
 }
 
+/// Names the resolved target: exactly one of `sessionID`, `tabID` or
+/// `all` is set when built from a target; nil keys are omitted.
 public nonisolated struct BellClearReply: Codable, Sendable, Equatable {
     public let marked: Int
+    public let sessionID: UUID?
+    public let tabID: UUID?
+    public let all: Bool?
 
     public init(marked: Int) {
         self.marked = marked
+        self.sessionID = nil
+        self.tabID = nil
+        self.all = nil
+    }
+
+    public init(marked: Int, target: BellClearTarget) {
+        self.marked = marked
+        switch target {
+        case .session(let id):
+            self.sessionID = id; self.tabID = nil; self.all = nil
+        case .tab(let id):
+            self.sessionID = nil; self.tabID = id; self.all = nil
+        case .all:
+            self.sessionID = nil; self.tabID = nil; self.all = true
+        }
     }
 }
 

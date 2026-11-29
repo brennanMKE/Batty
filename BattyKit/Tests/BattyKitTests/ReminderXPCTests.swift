@@ -63,6 +63,21 @@ struct ReminderListXPCTests {
         #expect(reply?.reminders.map(\.id) == [rb.id])
         #expect(EditVerbsTestSupport.failure(store.reminderListForXPC(ReminderListRequest(sessionID: UUID()))) == "unknown session id")
     }
+
+    @Test func sessionFilterIsEchoedInTheReply() throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let b = try #require(store.addSession(title: "B"))
+        let reply = EditVerbsTestSupport.reply(store.reminderListForXPC(ReminderListRequest(sessionID: b.id)))
+        #expect(reply?.sessionID == b.id)
+    }
+
+    @Test func unfilteredListHasNoSessionID() throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let reply = try #require(EditVerbsTestSupport.reply(store.reminderListForXPC(ReminderListRequest(sessionID: nil))))
+        #expect(reply.sessionID == nil)
+        let object = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(reply)) as? [String: Any])
+        #expect(object["sessionID"] == nil)
+    }
 }
 
 @MainActor

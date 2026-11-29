@@ -177,6 +177,18 @@ struct MCPToolCatalogTests {
         #expect(argv == ["list", "--self", "--json", "--", "panes"])
     }
 
+    @Test func paneStateDescriptionExplainsServerTabs() throws {
+        let tool = try #require(catalog().tools.first { $0.name == "pane_state" })
+        #expect(tool.description.contains("server"))
+    }
+
+    @Test(arguments: [("bell_list", ["bell", "list"]), ("reminder_list", ["reminder", "list"])])
+    func bellListAndReminderListPassSelf(tool: String, verb: [String]) throws {
+        let argv = try catalog().arguments(forToolName: tool, callArguments: ["self": .bool(true)])
+        #expect(argv.starts(with: verb))
+        #expect(argv.contains("--self"))
+    }
+
     @Test func listScopeHasNoAdvertisedDefault() throws {
         let list = try #require(catalog().tools.first { $0.name == "list" })
         guard case let .object(scope)? = properties(list)["scope"] else {

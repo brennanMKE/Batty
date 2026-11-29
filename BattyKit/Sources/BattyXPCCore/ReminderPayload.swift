@@ -46,9 +46,12 @@ public nonisolated struct ReminderListEntry: Codable, Sendable, Equatable {
 
 public nonisolated struct ReminderListReply: Codable, Sendable, Equatable {
     public let reminders: [ReminderListEntry]
+    /// The request's session filter, echoed; omitted when unfiltered.
+    public let sessionID: UUID?
 
-    public init(reminders: [ReminderListEntry]) {
+    public init(reminders: [ReminderListEntry], sessionID: UUID? = nil) {
         self.reminders = reminders
+        self.sessionID = sessionID
     }
 }
 

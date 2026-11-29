@@ -670,7 +670,7 @@ extension ServerStartCommand: CapabilitiesDescribable {
 }
 
 extension ServerShareCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server." }
+    nonisolated static var agentNotes: String? { "Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server. Closing its Process Status Pane keeps it listed; no-process-view skips the Pane." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [

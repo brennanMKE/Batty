@@ -553,6 +553,30 @@ struct ServerEntryTests {
         #expect(seen == [FakeProcessTable.listener, 100_950])
     }
 
+    @Test func adoptListenerMovesStartingToListeningWithoutTheListenerCallback() async {
+        let content = content(backend: ExternalProcessServerBackend())
+        var seen: [pid_t] = []
+        content.onListenerChange = { _, pid in seen.append(pid) }
+        await active(content)
+        #expect(content.state == .starting, "precondition")
+        content.adoptListener(FakeProcessTable.listener)
+        #expect(content.state == .listening(pid: FakeProcessTable.listener))
+        #expect(content.listenerPid == FakeProcessTable.listener)
+        #expect(seen.isEmpty)
+    }
+
+    @Test func firstTickAfterAdoptListenerDoesNotReportAListenerChange() async {
+        let content = content(backend: ExternalProcessServerBackend())
+        var seen: [pid_t] = []
+        content.onListenerChange = { _, pid in seen.append(pid) }
+        await active(content)
+        content.adoptListener(FakeProcessTable.listener)
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        #expect(seen.isEmpty)
+        #expect(content.state == .listening(pid: FakeProcessTable.listener))
+    }
+
     @Test func tailnetMenuActionCoversShareStopAndAdopted() {
         #expect(ServerEntryDisplay.tailnetMenuAction(hasURL: false, adopted: false, offersSharing: true) == .share)
         #expect(ServerEntryDisplay.tailnetMenuAction(hasURL: false, adopted: false, offersSharing: false) == nil)

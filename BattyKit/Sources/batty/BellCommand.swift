@@ -52,17 +52,29 @@ struct BellListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
         abstract: "List the Bell Feed's rows, newest first.",
-        discussion: "Lists the rows the Bell Feed shows, read and unread. Marks nothing read. An unknown session id exits 4."
+        discussion: """
+        Lists the rows the Bell Feed shows, read and unread. Marks nothing \
+        read. Lists every session's rows unless --session or --self is given \
+        (no BATTY_SESSION_ID fallback). --json prints an object: entries, \
+        sessionID (when filtered) and unreadOnly. An unknown session id exits 4.
+        """
     )
 
     @Option(name: .long, help: "Only this session's rows.")
     var session: String?
 
+    @Flag(name: .customLong("self"), help: ArgumentHelp(stringLiteral: ListCommand.selfHelp))
+    var `self` = false
+
     @Flag(name: .long, help: "Only unread rows.")
     var unread = false
 
-    @Flag(name: .long, help: "Emit JSON instead of plain text.")
+    @Flag(name: .long, help: "Emit JSON (entries, sessionID, unreadOnly) instead of plain text.")
     var json = false
+
+    func validate() throws {
+        if session != nil && self.`self` { throw ValidationError(ListCommand.bothMessage) }
+    }
 
     /// `<id>  <local time>  unread|read  <path>  <summary ?? title>  ×N`.
     nonisolated static func plainTextLine(_ entry: BellListEntryPayload, calendar: Calendar, locale: Locale) -> String {
@@ -77,12 +89,12 @@ struct BellListCommand: ParsableCommand {
     }
 
     nonisolated func run() throws {
-        let sessionID = try session.map { try parseBellUUID($0, flag: "--session") }
+        let sessionID = try listSessionFilter(session: session, isSelf: self.`self`, environment: ProcessInfo.processInfo.environment)
         let endpoint = try resolveProjectAppEndpoint()
         let reply = try unwrapBellOutcome(AppServiceClient.bellList(
             endpoint: endpoint, request: BellListRequest(sessionID: sessionID, unreadOnly: unread), timeout: 3.0))
         if json {
-            try printBellJSON(reply.entries, what: "bell list")
+            try printBellJSON(reply, what: "bell list")
         } else {
             for entry in reply.entries {
                 print(Self.plainTextLine(entry, calendar: .current, locale: .current))
@@ -177,19 +189,25 @@ struct BellJumpCommand: ParsableCommand {
 }
 
 extension BellListCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
             properties: [
                 "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Only this session's rows.", required: false),
+                "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: ListCommand.selfHelp, required: false, defaultValue: "false"),
                 "unread": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--unread"], type: "boolean", description: "Only unread rows.", required: false, defaultValue: "false"),
-                "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of plain text.", required: false, defaultValue: "false"),
+                "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (entries, sessionID, unreadOnly) instead of plain text.", required: false, defaultValue: "false"),
+            ],
+            conflicts: [
+                .mutuallyExclusive(["session", "self"], description: ListCommand.bothMessage),
             ]
         )
     }
 }
 
 extension BellClearCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Rows stay in the Feed and focus doesn't move. With no target, the calling Session." }
+    nonisolated static var agentNotes: String? { "Rows stay in the Feed and focus doesn't move. With no target, the calling Session. The reply names the target it marked: sessionID, tabID or all." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(

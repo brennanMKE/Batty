@@ -274,10 +274,14 @@ hidden — focus must never land on a Pane the human can't see (#0256).
 `recorded` or `collapsed` with the row's `bellID` (the `id` in `bell list`),
 or `dropped` with `dropReason` `muted` or `focused` when no row was added.
 
-To check what else rang while you worked, `batty bell list --unread --json`
-reads the Bell Feed without marking anything read; rows you posted have
+To check what else rang while you worked, `batty bell list --self --unread --json`
+reads your Session's Bell Feed rows without marking anything read (without
+`--self` or `--session`, every Session's). It returns
+`{"entries": [...], "sessionID": ..., "unreadOnly": true}`, so an empty
+`entries` still names the Session it looked at; rows you posted have
 `"source": "cli"`. `batty bell clear` then marks your Session's rows read
-(rows stay in the Feed, focus doesn't move), and `batty bell jump` takes the
+(rows stay in the Feed, focus doesn't move; `--json` names the `sessionID`,
+`tabID` or `all` it marked), and `batty bell jump` takes the
 human to the newest unread row.
 
 A `batty watch` subscriber should read the `session_focused`/`pane_focused`/
@@ -707,7 +711,9 @@ and opens a Process Status Pane on its process beside yours
 (`--no-process-view` skips it). Batty never stops or restarts a shared
 server: `stop` and `restart` exit non-zero, and `unshare` removes it from the
 list without signalling it and closes its Process Status Pane (`--json`
-lists it in `closedPaneIDs`). `server start` also opens a Process Status Pane,
+lists it in `closedPaneIDs`). Closing that Pane yourself keeps the server
+listed (`server list` just drops its `processPaneID`); `--no-process-view`
+lists it without one. `server start` also opens a Process Status Pane,
 below the terminal Pane, once the port listens; until then the `--json`
 reply has `"processPanePending": true` instead of `processPaneID`, and
 `server list --json` shows the id once it opens. `server serve` with photon

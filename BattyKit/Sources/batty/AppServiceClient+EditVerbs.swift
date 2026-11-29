@@ -87,3 +87,23 @@ nonisolated func parseUUIDFlag(_ raw: String?, name: String) throws -> UUID? {
     }
     return id
 }
+
+/// The list verbs' optional Session filter (`reminder list`, `bell list`):
+/// nil with neither `--session` nor `--self`, never a BATTY_SESSION_ID
+/// fallback. Both together is caught earlier by `validate()`.
+nonisolated func listSessionFilter(session: String?, isSelf: Bool, environment: [String: String]) throws -> UUID? {
+    guard session != nil || isSelf else { return nil }
+    switch BattyTargetResolver.resolveCloseTarget(flag: session, isSelf: isSelf, environmentKey: .sessionID, environment: environment) {
+    case let .success(id):
+        return id
+    case let .failure(.malformedFlag(raw)):
+        fputs("batty: invalid --session id: \(raw)\n", stderr)
+        throw ExitCode.failure
+    case .failure(.selfOutsideBatty):
+        fputs("batty: --self needs \(BattyContextEnvironmentKey.sessionID.rawValue); run it inside a Batty pane or pass --session <id>\n", stderr)
+        throw ExitCode.validationFailure
+    case .failure(.missingTarget), .failure(.flagAndSelf):
+        fputs("batty: \(ListCommand.bothMessage)\n", stderr)
+        throw ExitCode.validationFailure
+    }
+}

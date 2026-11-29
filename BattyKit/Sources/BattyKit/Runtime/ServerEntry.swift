@@ -249,9 +249,7 @@ public final class ServerEntry {
 
         if let found {
             if listenerPid != found {
-                listenerPid = found
-                if backend.kind == .external { recoveredCommandLine = commandLineProvider(found) }
-                refreshStopRefusal()
+                recordListener(found)
                 onListenerChange?(self, found)
             } else if stopRefusal != nil {
                 refreshStopRefusal()
@@ -269,6 +267,22 @@ public final class ServerEntry {
         if justBecameListening || state == .starting || tick % Self.probeEveryTicks == 1 {
             await runProbe(generationAtStart)
         }
+    }
+
+    private func recordListener(_ pid: pid_t) {
+        listenerPid = pid
+        if backend.kind == .external { recoveredCommandLine = commandLineProvider(pid) }
+        refreshStopRefusal()
+    }
+
+    /// Takes a listener the caller already found (`server share`), so the
+    /// first reply is `listening`, not `starting`. Skips `onListenerChange`:
+    /// the caller handles its own Process Status Pane. The first tick then
+    /// finds the same pid and reports no change.
+    func adoptListener(_ pid: pid_t) {
+        guard state == .starting, controller.phase != .tornDown else { return }
+        recordListener(pid)
+        setState(.listening(pid: pid))
     }
 
     private func refreshStopRefusal() {

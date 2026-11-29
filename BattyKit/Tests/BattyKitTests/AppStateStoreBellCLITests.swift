@@ -72,6 +72,16 @@ struct AppStateStoreBellCLITests {
         #expect(f.store.bellFeed.unseenCount == 5)
     }
 
+    @Test func listEchoesSessionAndUnreadOnly() throws {
+        let f = try Self.makeFixture()
+        let filtered = try f.store.bellListForXPC(BellListRequest(sessionID: f.other.id, unreadOnly: true)).get()
+        #expect(filtered.sessionID == f.other.id)
+        #expect(filtered.unreadOnly)
+        let unfiltered = try f.store.bellListForXPC(BellListRequest(sessionID: nil, unreadOnly: false)).get()
+        #expect(unfiltered.sessionID == nil)
+        #expect(!unfiltered.unreadOnly)
+    }
+
     @Test func listUnknownSessionFails() throws {
         let f = try Self.makeFixture()
         #expect(f.store.bellListForXPC(BellListRequest(sessionID: UUID(), unreadOnly: false)) == .failure(.unknownSession))
@@ -280,6 +290,38 @@ struct AppXPCServiceBellTests {
         let reply = try JSONDecoder().decode(BellListReply.self, from: try #require(response.payload))
         #expect(reply.entries.map(\.title) == ["o1"])
         #expect(reply.entries.first?.source == .cli)
+    }
+
+    private func clearReply(_ target: BellClearTarget, _ store: AppStateStore) throws -> BellClearReply {
+        let response = respond(XPCVerb.bellClear, try JSONEncoder().encode(BellClearRequest(target: target)), store)
+        #expect(response.ok)
+        return try JSONDecoder().decode(BellClearReply.self, from: try #require(response.payload))
+    }
+
+    @Test func clearReplyNamesTheSessionTarget() throws {
+        let f = try AppStateStoreBellCLITests.makeFixture()
+        let reply = try clearReply(.session(f.target.id), f.store)
+        #expect(reply == BellClearReply(marked: reply.marked, target: .session(f.target.id)))
+        #expect(reply.sessionID == f.target.id && reply.tabID == nil && reply.all == nil)
+    }
+
+    @Test func clearReplyNamesTheTabTarget() throws {
+        let f = try AppStateStoreBellCLITests.makeFixture()
+        let reply = try clearReply(.tab(f.a1), f.store)
+        #expect(reply.tabID == f.a1 && reply.sessionID == nil && reply.all == nil)
+        #expect(reply.marked == 1)
+    }
+
+    @Test func clearReplyNamesAllTarget() throws {
+        let f = try AppStateStoreBellCLITests.makeFixture()
+        let reply = try clearReply(.all, f.store)
+        #expect(reply.all == true && reply.sessionID == nil && reply.tabID == nil)
+    }
+
+    @Test func bellClearReplyOmitsUnsetTargetKeys() throws {
+        let data = try JSONEncoder().encode(BellClearReply(marked: 2, target: .tab(UUID())))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(object.keys) == ["marked", "tabID"])
     }
 
     @Test func bellListMalformedPayloadFails() {

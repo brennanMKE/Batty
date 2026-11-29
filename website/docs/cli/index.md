@@ -325,6 +325,8 @@ Hints: read-only, idempotent
 
 Report whether the command a Pane's Tab was started with is pending, running or exited, with its exit status and duration. Only observes; never sends input.
 
+state is about the command the Tab was started with (-c or --wait). A server's terminal Tab reports none, with its server in server; use server_wait or server_list for it.
+
 Hints: read-only, idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -561,14 +563,17 @@ Hints: idempotent
 
 List pending and due Reminders.
 
-session never falls back to BATTY_SESSION_ID.
+Lists every Session's Reminders unless session or self is given (no BATTY_SESSION_ID fallback); the reply echoes sessionID when filtered.
 
 Hints: read-only, idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (reminders with id, sessionID, sessionName, state, dueAt, note, kind, read). |
+| `--self` | flag | boolean | no | false |  |  | Only the Session this command runs in (BATTY_SESSION_ID). |
 | `--session` | option | string | no |  |  |  | Only this session's Reminders. |
+
+- pass --session <id> or --self, not both
 
 ### `batty reminder cancel`
 
@@ -587,19 +592,24 @@ Hints: destructive
 
 List the Bell Feed's rows, newest first.
 
+Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session.
+
 Hints: read-only, idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (entries, sessionID, unreadOnly) instead of plain text. |
+| `--self` | flag | boolean | no | false |  |  | Only the Session this command runs in (BATTY_SESSION_ID). |
 | `--session` | option | string | no |  |  |  | Only this session's rows. |
 | `--unread` | flag | boolean | no | false |  |  | Only unread rows. |
+
+- pass --session <id> or --self, not both
 
 ### `batty bell clear`
 
 Mark Bell Feed rows read.
 
-Rows stay in the Feed and focus doesn't move. With no target, the calling Session.
+Rows stay in the Feed and focus doesn't move. With no target, the calling Session. The reply names the target it marked: sessionID, tabID or all.
 
 Hints: idempotent
 
@@ -651,7 +661,7 @@ Hints: none
 
 List a server already listening on 127.0.0.1 in the toolbar's Servers and watch its process, printing the server's id.
 
-Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server.
+Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server. Closing its Process Status Pane keeps it listed; no-process-view skips the Pane.
 
 Hints: idempotent
 

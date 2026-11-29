@@ -111,7 +111,7 @@ Stop or unshare only the servers you started or shared.
 "$BATTY" session close --session "$session_id"
 ```
 
-`pane close`, `session close` and `tab close` need the id, and with `--json` (MCP always) report the ids they closed; `server stop` and `server unshare` close the server's Process Status Pane (so does the server exiting by itself), `--close-terminal` its terminal Tab too (don't close the `closedPaneIDs`/`closedTabIDs` it reports again); `--self` closes your own Pane, Session or Tab. `session close` may refuse with exit `4`: check `list --json`, don't loop.
+`pane close`, `session close` and `tab close` need the id, and with `--json` (MCP always) report the ids they closed; `server stop` and `server unshare` close the server's Process Status Pane (so does the server exiting by itself; closing it by hand keeps the server listed), `--close-terminal` its terminal Tab too (don't close the `closedPaneIDs`/`closedTabIDs` it reports again); `--self` closes your own Pane, Session or Tab. `session close` may refuse with exit `4`: check `list --json`, don't loop.
 
 ## 9. MCP
 

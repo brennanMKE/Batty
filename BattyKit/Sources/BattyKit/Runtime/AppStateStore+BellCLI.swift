@@ -46,7 +46,7 @@ extension AppStateStore {
             unreadOnly: request.unreadOnly,
             pathLabel: { bellFeedPathLabel(for: $0) }
         )
-        return .success(BellListReply(entries: entries))
+        return .success(BellListReply(entries: entries, sessionID: request.sessionID, unreadOnly: request.unreadOnly))
     }
 
     /// Mark All Read, scoped: rows stay in the Feed and nothing moves focus.

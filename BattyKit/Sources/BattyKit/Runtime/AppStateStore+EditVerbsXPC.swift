@@ -173,7 +173,7 @@ extension AppStateStore {
         }
         var entries = due + pending
         if let id = request.sessionID { entries = entries.filter { $0.sessionID == id } }
-        return .success(ReminderListReply(reminders: entries))
+        return .success(ReminderListReply(reminders: entries, sessionID: request.sessionID))
     }
 
     func reminderCancelForXPC(_ request: ReminderCancelRequest) -> CLIOutcome<ReminderCancelReply> {

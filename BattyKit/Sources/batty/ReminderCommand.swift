@@ -22,19 +22,26 @@ struct ReminderListCommand: ParsableCommand {
         discussion: """
         Lists due Reminders (newest first) and then pending ones (soonest \
         first), the Reminders popover's order, with each one's id for \
-        `batty reminder cancel`. --session narrows the list to one session; \
-        unlike other verbs it never falls back to BATTY_SESSION_ID. Read-only.
+        `batty reminder cancel`. Lists every session's Reminders unless \
+        --session or --self is given (no BATTY_SESSION_ID fallback). Read-only.
         """
     )
 
     @Option(name: .long, help: "Only this session's Reminders.")
     var session: String?
 
+    @Flag(name: .customLong("self"), help: ArgumentHelp(stringLiteral: ListCommand.selfHelp))
+    var `self` = false
+
     @Flag(name: .long, help: "Emit JSON (reminders with id, sessionID, sessionName, state, dueAt, note, kind, read).")
     var json = false
 
+    func validate() throws {
+        if session != nil && self.`self` { throw ValidationError(ListCommand.bothMessage) }
+    }
+
     nonisolated func run() throws {
-        let request = ReminderListRequest(sessionID: try parseUUIDFlag(session, name: "session"))
+        let request = ReminderListRequest(sessionID: try listSessionFilter(session: session, isSelf: self.`self`, environment: ProcessInfo.processInfo.environment))
         try runEditVerb(verb: XPCVerb.reminderList, request: request, replyType: ReminderListReply.self, json: json) { reply in
             print(Self.table(reply.reminders))
         }
@@ -56,12 +63,15 @@ struct ReminderListCommand: ParsableCommand {
 }
 
 extension ReminderListCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "session never falls back to BATTY_SESSION_ID." }
+    nonisolated static var agentNotes: String? { "Lists every Session's Reminders unless session or self is given (no BATTY_SESSION_ID fallback); the reply echoes sessionID when filtered." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Only this session's Reminders.", required: false),
+            "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: ListCommand.selfHelp, required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (reminders with id, sessionID, sessionName, state, dueAt, note, kind, read).", required: false, defaultValue: "false"),
+        ], conflicts: [
+            .mutuallyExclusive(["session", "self"], description: ListCommand.bothMessage),
         ])
     }
 }

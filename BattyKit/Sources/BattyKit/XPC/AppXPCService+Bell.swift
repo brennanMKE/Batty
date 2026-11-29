@@ -18,7 +18,7 @@ extension AppXPCService {
             guard let payload, let request = try? decoder.decode(BellClearRequest.self, from: payload) else {
                 return XPCResponse(ok: false, error: "malformed bell clear request")
             }
-            return reply(store.markBellsSeenForXPC(request.target).map { BellClearReply(marked: $0) })
+            return reply(store.markBellsSeenForXPC(request.target).map { BellClearReply(marked: $0, target: request.target) })
         case XPCVerb.bellJump:
             guard let entry = store.jumpToLatestUnreadBell() else {
                 return reply(Result<BellJumpReply, BellCLIError>.success(BellJumpReply(jumped: false)))
