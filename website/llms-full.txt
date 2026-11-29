@@ -873,14 +873,15 @@ Hints: none
 
 Run a dev server in a terminal Pane and list it in the toolbar's Servers, printing the server's id.
 
-The command runs in a new terminal Pane split from the calling Pane; the keyboard stays there. The same port again reuses that server and terminal, replaces the command and restarts. Once the port listens, a Process Status Pane opens on it (no-process-view skips it).
+Runs in a new terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process's directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port again reuses and restarts the server. Other Sessions find it by --name with `server list` or `server wait`.
 
 Hints: none
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `<command>` | positional | array | yes |  |  |  | The server command, after --. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id. |
+| `--cwd` | option | string | no |  |  |  | Directory the command runs in, absolute or relative to this one. Defaults to this command's working directory. Must be an existing directory. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, name, kind, terminalPaneID, terminalTabID, processPaneID or processPanePending, url, pid, state) instead of the id. |
 | `--name` | option | string | no |  |  |  | Name shown in the Servers list and on the terminal Tab. |
 | `--no-process-view` | flag | boolean | no | false |  |  | Don't open a Process Status Pane on the server's process. |
 | `--pane` | option | string | no |  |  |  | Pane the terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
@@ -923,7 +924,7 @@ Hints: none
 |---|---|---|---|---|---|---|---|
 | `<dir>` | positional | string | no |  |  |  | Folder to serve. Defaults to this directory. |
 | `--engine` | option | string | no |  | builtin, photon |  | builtin or photon. Defaults to photon when PhotonHTTP's photon is installed, else builtin. photon fails when it isn't installed. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id. |
 | `--no-inject` | flag | boolean | no | false |  |  | Built-in server only: serve files byte-for-byte, with no live-reload script in HTML. |
 | `--no-process-view` | flag | boolean | no | false |  |  | photon only: don't open a Process Status Pane on the server's process. |
 | `--open` | flag | boolean | no | false |  |  | Also open the site in the default browser. |

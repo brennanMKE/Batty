@@ -181,6 +181,40 @@ struct ServerCommandParsingTests {
         #expect(try command.request(currentDirectory: "/tmp/site/../web").workingDirectory == "/tmp/web")
     }
 
+    private nonisolated func makeTempDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ServerCommandParsingTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.resolvingSymlinksInPath()
+    }
+
+    @Test func cwdResolvesRelativeToTheCurrentDirectory() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("web"), withIntermediateDirectories: true)
+        let command = try ServerStartCommand.parse(["--port", "8083", "--cwd", "web", "--", "x"])
+        #expect(try command.request(currentDirectory: root.path).workingDirectory == root.appendingPathComponent("web").path)
+    }
+
+    @Test func absoluteCwdOverridesTheCurrentDirectory() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let command = try ServerStartCommand.parse(["--port", "8083", "--cwd", root.path, "--", "x"])
+        #expect(try command.request(currentDirectory: "/").workingDirectory == root.path)
+    }
+
+    @Test func missingCwdIsRefusedBeforeTheRequest() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let command = try ServerStartCommand.parse(["--port", "8083", "--cwd", root.appendingPathComponent("missing").path, "--", "x"])
+        #expect(throws: ExitCode.failure) { try command.request(currentDirectory: "/") }
+    }
+
+    @Test func startJSONHelpNamesTerminalTabID() {
+        let help = ServerStartCommand.helpMessage()
+        #expect(help.contains("terminalTabID"))
+        #expect(!help.contains(", tabID"))
+    }
+
     @Test func splitAcceptsRightAndDownOnly() throws {
         #expect(try ServerStartCommand.parse(["--port", "1", "--split", "right", "--", "x"]).split == .right)
         #expect(try ServerStartCommand.parse(["--port", "1", "--split", "down", "--", "x"]).split == .down)

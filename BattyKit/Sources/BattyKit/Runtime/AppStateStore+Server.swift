@@ -532,7 +532,7 @@ extension AppStateStore {
         let processPaneID = liveProcessPaneID(entry)
         let closedPaneIDs = entry.closedOnStop.paneIDs + (entry.closedOnRemove.map { [$0] } ?? [])
         return ServerReply(
-            serverID: entry.id, terminalPaneID: tabID.flatMap(paneID(holdingTab:)), tabID: tabID,
+            serverID: entry.id, terminalPaneID: tabID.flatMap(paneID(holdingTab:)), terminalTabID: tabID,
             url: entry.url.absoluteString, pid: wire.pid, state: wire.state, exitCode: wire.exitCode, created: result.created,
             root: entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root,
             name: ServerEntryDisplay.name(for: entry), kind: ServerEntryDisplay.kind(for: entry),

@@ -178,6 +178,22 @@ struct MCPToolCatalogTests {
         #expect(argv == ["list", "--self", "--json", "--", "panes"])
     }
 
+    @Test func serverStartPassesCwd() throws {
+        let argv = try catalog().arguments(forToolName: "server_start", callArguments: [
+            "port": .int(8083),
+            "cwd": .string("web"),
+            "command": .array([.string("x")]),
+        ])
+        #expect(argv.contains("--cwd=web"))
+    }
+
+    @Test func serverStartNotesNameTheDirectoryAndTheHandoff() throws {
+        let tool = try #require(catalog().tools.first { $0.name == "server_start" })
+        for phrase in ["`cwd`", "`batty mcp`", "`name`", "`server wait`"] {
+            #expect(tool.description.contains(phrase), "\(phrase)")
+        }
+    }
+
     @Test func paneStateDescriptionExplainsServerTabs() throws {
         let tool = try #require(catalog().tools.first { $0.name == "pane_state" })
         #expect(tool.description.contains("server"))

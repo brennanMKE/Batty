@@ -39,6 +39,7 @@ public nonisolated struct ServerStartRequest: Codable, Sendable, Equatable {
     public var port: Int
     /// Shell text typed into the terminal.
     public var command: String
+    /// Where the command runs: `--cwd` resolved by the CLI, else the CLI's own working directory.
     public var workingDirectory: String
     public var url: String?
     /// Overrides the Servers list row's name.
@@ -173,7 +174,8 @@ public nonisolated struct ServerControlRequest: Codable, Sendable, Equatable {
 public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     public var serverID: UUID
     public var terminalPaneID: UUID?
-    public var tabID: UUID?
+    /// The terminal Pane's Tab (the server's terminal); nil for a shared server.
+    public var terminalTabID: UUID?
     public var url: String
     public var pid: Int32?
     public var state: ServerState
@@ -203,7 +205,7 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     /// didn't wait (#0756, #0768).
     public var waitResult: ServerWaitResult?
 
-    public init(serverID: UUID, terminalPaneID: UUID? = nil, tabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil) {
+    public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil) {
         self.waitResult = waitResult
         self.processPanePending = processPanePending
         self.closedPaneIDs = closedPaneIDs
@@ -217,7 +219,7 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
         self.processPaneID = processPaneID
         self.serverID = serverID
         self.terminalPaneID = terminalPaneID
-        self.tabID = tabID
+        self.terminalTabID = terminalTabID
         self.url = url
         self.pid = pid
         self.state = state

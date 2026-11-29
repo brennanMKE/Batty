@@ -131,7 +131,7 @@ struct AppStateStoreServerTests {
         #expect(fixture.store.servers.entries.map(\.id) == [result.entry.id])
         #expect(reply.serverID == result.entry.id)
         let terminalID = try #require(reply.terminalPaneID)
-        #expect(fixture.pane(terminalID)?.tabs.map(\.id) == reply.tabID.map { [$0] })
+        #expect(fixture.pane(terminalID)?.tabs.map(\.id) == reply.terminalTabID.map { [$0] })
         #expect(splitDirection(between: caller, and: terminalID, in: fixture.session.tree.root) == .horizontal)
         #expect(fixture.session.tree.allPanes.count == 2)
         #expect(fixture.session.tree.allPanes.allSatisfy { $0.kind == .terminal })
@@ -168,7 +168,7 @@ struct AppStateStoreServerTests {
         await second.entry.awaitPendingWork()
         #expect(!second.created)
         #expect(second.entry === first.entry)
-        #expect(fixture.store.serverReply(second).tabID == firstReply.tabID)
+        #expect(fixture.store.serverReply(second).terminalTabID == firstReply.terminalTabID)
         #expect(fixture.session.tree.allPanes.count == paneCount)
     }
 
@@ -427,7 +427,7 @@ struct AppStateStoreServerTests {
     @Test func stopWithCloseTerminalClosesTheTerminalTabAndPane() async throws {
         let fixture = ServerStoreFixture()
         let (result, terminal, processPane) = try await fixture.listeningServer()
-        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
         let reply = try await fixture.stop(result.entry, closeTerminal: true)
         #expect(fixture.pane(processPane) == nil)
         #expect(fixture.pane(terminal) == nil)
@@ -439,7 +439,7 @@ struct AppStateStoreServerTests {
     @Test func stopWithCloseTerminalKeepsAPaneThatHasOtherTabs() async throws {
         let fixture = ServerStoreFixture()
         let (result, terminal, processPane) = try await fixture.listeningServer()
-        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
         let extra = try #require(fixture.store.addTab(toPaneID: terminal))
         let reply = try await fixture.stop(result.entry, closeTerminal: true)
         #expect(fixture.pane(terminal)?.tabs.map(\.id) == [extra.id])
@@ -526,7 +526,7 @@ struct AppStateStoreServerTests {
     @Test func closingTheServerTerminalClosesItsProcessStatusPane() async throws {
         let fixture = ServerStoreFixture()
         let (result, _, processPane) = try await fixture.listeningServer()
-        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
         _ = fixture.store.closeTabForXPC(id: tabID)
         await result.entry.performTick()
         #expect(result.entry.state == .stopped(exitCode: nil, reason: .terminalClosed))
@@ -595,7 +595,7 @@ struct AppStateStoreServerTests {
         let result = try fixture.start()
         let entry = result.entry
         let terminal = try #require(fixture.store.serverReply(result).terminalPaneID)
-        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
         fixture.scanner.listener = FakeProcessTable.listener
         await entry.performTick()
         let processPane = try #require(fixture.processStatusPanes.first?.id)
@@ -626,7 +626,7 @@ struct AppStateStoreServerTests {
         let result = try fixture.start()
         let entry = result.entry
         let terminal = try #require(fixture.store.serverReply(result).terminalPaneID)
-        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
         fixture.scanner.listener = FakeProcessTable.listener
         await entry.performTick()
         entry.stop()
@@ -884,7 +884,7 @@ struct ServerEntryActionsTests {
         #expect(fixture.session.tree.focusedPaneID == caller)
         fixture.store.showServerTerminal(result.entry)
         #expect(fixture.session.tree.focusedPaneID == terminalID)
-        #expect(fixture.pane(terminalID)?.activeTabID == reply.tabID)
+        #expect(fixture.pane(terminalID)?.activeTabID == reply.terminalTabID)
     }
 
     @Test func showTerminalIsANoOpForASharedServer() async throws {
@@ -914,7 +914,7 @@ struct AppXPCServiceServerTests {
         try JSONEncoder().encode(ServerStartRequest(paneID: fixture.callingPaneID, port: 8083, command: "go run .", workingDirectory: "/tmp", wait: wait, waitTimeoutSeconds: 30))
     }
 
-    @Test func serverStartReplyCarriesServerIDTerminalPaneAndTabIDs() async throws {
+    @Test func serverStartReplyCarriesServerIDTerminalPaneAndTerminalTabIDs() async throws {
         let fixture = ServerStoreFixture()
         let response = await respond(fixture, verb: XPCVerb.serverStart, payload: try startPayload(fixture))
         #expect(response.ok)
@@ -922,7 +922,7 @@ struct AppXPCServiceServerTests {
         #expect(reply.created)
         #expect(reply.serverID == fixture.store.servers.entries.first?.id)
         #expect(reply.terminalPaneID != nil)
-        #expect(reply.tabID != nil)
+        #expect(reply.terminalTabID != nil)
         #expect(reply.url == "http://127.0.0.1:8083/")
         #expect(reply.state == .starting)
         #expect(reply.waitResult == nil)
@@ -943,7 +943,7 @@ struct AppXPCServiceServerTests {
         #expect(reply.pid == 4321)
         #expect(reply.waitResult == .listening)
         #expect(reply.terminalPaneID != nil)
-        #expect(reply.tabID != nil)
+        #expect(reply.terminalTabID != nil)
     }
 
     @Test func startWaitRepliesExitedWithExitCode() async throws {
@@ -1012,7 +1012,7 @@ struct AppXPCServiceServerTests {
     @Test func serverStopReplyListsClosedPaneIDs() async throws {
         let fixture = ServerStoreFixture()
         let (result, terminal, processPane) = try await fixture.listeningServer()
-        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
         let payload = try JSONEncoder().encode(ServerControlRequest(serverID: result.entry.id, closeTerminal: true))
         let response = await respond(fixture, verb: XPCVerb.serverStop, payload: payload)
         #expect(response.ok)

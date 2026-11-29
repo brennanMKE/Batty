@@ -2,7 +2,7 @@
 
 import Foundation
 
-/// `--cwd` resolution shared by `tab new` and `pane split`.
+/// `--cwd` resolution shared by `tab new`, `pane split` and `server start`.
 nonisolated enum WorkingDirectoryArgument {
     enum Failure: Error, Equatable {
         case notADirectory(String)

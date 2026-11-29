@@ -16,8 +16,16 @@ struct ServerPayloadTests {
         #expect(try roundTripOffActor(share) == share)
         let control = ServerControlRequest(paneID: UUID(), port: 8083)
         #expect(try roundTripOffActor(control) == control)
-        let reply = ServerReply(serverID: UUID(), terminalPaneID: UUID(), tabID: UUID(), url: "http://localhost:8083/", pid: 42, state: .listening, exitCode: nil, created: true, name: "go", kind: .terminal, processPaneID: UUID())
+        let reply = ServerReply(serverID: UUID(), terminalPaneID: UUID(), terminalTabID: UUID(), url: "http://localhost:8083/", pid: 42, state: .listening, exitCode: nil, created: true, name: "go", kind: .terminal, processPaneID: UUID())
         #expect(try roundTripOffActor(reply) == reply)
+    }
+
+    @Test func serverReplyEncodesTerminalTabIDNotTabID() throws {
+        let tab = UUID()
+        let reply = ServerReply(serverID: UUID(), terminalPaneID: UUID(), terminalTabID: tab, url: "u", state: .listening, created: true)
+        let object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(reply)) as? [String: Any])
+        #expect(object["terminalTabID"] as? String == tab.uuidString)
+        #expect(object["tabID"] == nil)
     }
 
     @Test func listReplyRoundTrips() throws {

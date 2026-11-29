@@ -3154,7 +3154,7 @@
     },
     {
       "abstract" : "Run a dev server in a terminal Pane and list it in the toolbar's Servers, printing the server's id.",
-      "agentNotes" : "The command runs in a new terminal Pane split from the calling Pane; the keyboard stays there. The same port again reuses that server and terminal, replaces the command and restarts. Once the port listens, a Process Status Pane opens on it (no-process-view skips it).",
+      "agentNotes" : "Runs in a new terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process's directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port again reuses and restarts the server. Other Sessions find it by --name with `server list` or `server wait`.",
       "aliases" : [
 
       ],
@@ -3178,11 +3178,20 @@
             ],
             "type" : "array"
           },
+          "cwd" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Directory the command runs in, absolute or relative to this one. Defaults to this command's working directory. Must be an existing directory.",
+            "names" : [
+              "--cwd"
+            ],
+            "type" : "string"
+          },
           "json" : {
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.",
+            "description" : "Emit JSON (serverID, name, kind, terminalPaneID, terminalTabID, processPaneID or processPanePending, url, pid, state) instead of the id.",
             "names" : [
               "--json"
             ],
@@ -3445,7 +3454,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.",
+            "description" : "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id.",
             "names" : [
               "--json"
             ],

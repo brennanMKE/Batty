@@ -159,7 +159,7 @@ struct ServerStartCommand: ParsableCommand {
         Example: batty server start --port 8083 -- go run .
 
         The command runs in a new terminal Pane split from the calling Pane, in this \
-        directory; the keyboard stays in the calling Pane. One argument after \
+        command's working directory or --cwd; the keyboard stays in the calling Pane. One argument after \
         `--` is used verbatim as shell text; several are quoted and joined. \
         Running it again for the same port reuses that server and its \
         terminal, replaces the command and restarts. Once the port listens, a \
@@ -186,6 +186,9 @@ struct ServerStartCommand: ParsableCommand {
     @Option(name: .long, help: "Pane the terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane.")
     var pane: String?
 
+    @Option(name: .long, help: "Directory the command runs in, absolute or relative to this one. Defaults to this command's working directory. Must be an existing directory.")
+    var cwd: String?
+
     @Flag(name: .long, help: "Don't open a Process Status Pane on the server's process.")
     var noProcessView = false
 
@@ -195,7 +198,7 @@ struct ServerStartCommand: ParsableCommand {
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double = 60
 
-    @Flag(name: .long, help: "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.")
+    @Flag(name: .long, help: "Emit JSON (serverID, name, kind, terminalPaneID, terminalTabID, processPaneID or processPanePending, url, pid, state) instead of the id.")
     var json = false
 
     @Argument(parsing: .postTerminator, help: "The server command, after --.")
@@ -208,9 +211,21 @@ struct ServerStartCommand: ParsableCommand {
     }
 
     nonisolated func request(currentDirectory: String = FileManager.default.currentDirectoryPath) throws -> ServerStartRequest {
-        ServerStartRequest(
+        let workingDirectory: String
+        if let cwd {
+            switch WorkingDirectoryArgument.resolve(cwd, currentDirectory: currentDirectory) {
+            case .success(let resolved):
+                workingDirectory = resolved
+            case .failure(.notADirectory(let path)):
+                fputs("batty: --cwd is not a directory: \(path)\n", stderr)
+                throw ExitCode.failure
+            }
+        } else {
+            workingDirectory = URL(fileURLWithPath: currentDirectory).standardizedFileURL.path
+        }
+        return ServerStartRequest(
             paneID: try resolveCallingPaneID(flag: pane), port: port, command: ShellCommandJoiner.join(command),
-            workingDirectory: URL(fileURLWithPath: currentDirectory).standardizedFileURL.path,
+            workingDirectory: workingDirectory,
             url: url, name: name, split: split, processView: noProcessView ? false : nil, wait: wait ? true : nil, waitTimeoutSeconds: wait ? timeout : nil
         )
     }
@@ -383,7 +398,7 @@ struct ServerServeCommand: ParsableCommand {
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double?
 
-    @Flag(name: .long, help: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.")
+    @Flag(name: .long, help: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
@@ -655,7 +670,7 @@ private nonisolated let portProperty = CapabilitiesPropertyPayload(cliKind: .opt
 private nonisolated let timeoutProperty = CapabilitiesPropertyPayload(cliKind: .option, names: ["--timeout"], type: "number", description: "Seconds --wait waits, at most 86400. Defaults to 60.", required: false, defaultValue: "60", maximum: Int(WaitTimeout.maximumSeconds))
 
 extension ServerStartCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "The command runs in a new terminal Pane split from the calling Pane; the keyboard stays there. The same port again reuses that server and terminal, replaces the command and restarts. Once the port listens, a Process Status Pane opens on it (no-process-view skips it)." }
+    nonisolated static var agentNotes: String? { "Runs in a new terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process's directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port again reuses and restarts the server. Other Sessions find it by --name with `server list` or `server wait`." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -664,10 +679,11 @@ extension ServerStartCommand: CapabilitiesDescribable {
             "name": CapabilitiesPropertyPayload(cliKind: .option, names: ["--name"], type: "string", description: "Name shown in the Servers list and on the terminal Tab.", required: false),
             "split": splitProperty,
             "pane": paneProperty,
+            "cwd": CapabilitiesPropertyPayload(cliKind: .option, names: ["--cwd"], type: "string", description: "Directory the command runs in, absolute or relative to this one. Defaults to this command's working directory. Must be an existing directory.", required: false),
             "no-process-view": noProcessViewProperty,
             "wait": waitProperty,
             "timeout": timeoutProperty,
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, terminalPaneID, terminalTabID, processPaneID or processPanePending, url, pid, state) instead of the id.", required: false, defaultValue: "false"),
             "command": CapabilitiesPropertyPayload(cliKind: .positional, type: "array", description: "The server command, after --.", required: true),
         ], required: ["port", "command"])
     }
@@ -718,7 +734,7 @@ extension ServerServeCommand: CapabilitiesDescribable {
             "no-process-view": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-process-view"], type: "boolean", description: "photon only: don't open a Process Status Pane on the server's process.", required: false, defaultValue: "false"),
             "wait": waitProperty,
             "timeout": timeoutProperty,
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id.", required: false, defaultValue: "false"),
         ])
     }
 }

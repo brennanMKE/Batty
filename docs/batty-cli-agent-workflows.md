@@ -648,11 +648,13 @@ Start a Go dev server and wait for it:
 
 ```bash
 batty server start --port 8083 --wait --json -- go run .
-# {"serverID": "...", "terminalPaneID": "...", "tabID": "...", "url": "http://127.0.0.1:8083/", "pid": 41823, "state": "listening", "created": true, "waitResult": "listening"}
+# {"serverID": "...", "terminalPaneID": "...", "terminalTabID": "...", "url": "http://127.0.0.1:8083/", "pid": 41823, "state": "listening", "created": true, "waitResult": "listening"}
 ```
 
-- The command runs in a new terminal Pane split from yours, in your current
-  directory; your Pane keeps the keyboard. One argument after `--` is shell
+- The command runs in a new terminal Pane split from yours, in the directory
+  `batty` runs in (over MCP, the directory `batty mcp` started in; a later
+  `cd` in your Pane doesn't change it), or `--cwd <dir>`; relative paths
+  work. Your Pane keeps the keyboard. One argument after `--` is shell
   text as written (`-- "go run . | tee log"`); several are quoted and joined.
 - `--wait` replies once the server listens, its command exits, it stops,
   or `--timeout` seconds pass (default 60); see the exit codes below.
@@ -671,6 +673,8 @@ batty server start --port 8083 --wait --json -- go run .
   `closedTabIDs`.
 - `--name api` titles the terminal Tab "api" as well, unless the user
   renamed the Tab.
+- Other agents find the server by `--name` (`server list --name`,
+  `server wait --name`), even before it is started.
 - `server start`, `server restart`, `server serve` and `server share` take
   `--wait [--timeout S]`. Their outcome is in the reply's `waitResult`
   (`listening`, `exited`, `stopped`, `timedOut`), printed in every case, and

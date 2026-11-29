@@ -91,7 +91,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 ## 7. Dev servers and looking at a page
 
 ```sh
-"$BATTY" server start --port 8083 --wait --json -- go run .
+"$BATTY" server start --port 8083 --cwd ./api --wait --json -- go run .   # --cwd defaults to yours
 "$BATTY" server serve ./dist --json
 "$BATTY" server list --json            # --name X; or server wait --name X --json for another agent's server
 ```
