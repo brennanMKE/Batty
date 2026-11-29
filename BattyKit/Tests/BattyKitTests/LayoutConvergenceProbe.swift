@@ -23,8 +23,11 @@ import Testing
 /// leaves a settle that did not converge. Request counts are not pass
 /// counts (a converging Session switch makes more requests than the window
 /// has views), so the breaker is for controls only.
+///
+/// It is an `OffscreenTestWindow`, so a presentation in the hosted tree
+/// (a clipboard confirmation dialog) is intercepted instead of shown.
 @MainActor
-final class ProbeWindow: NSWindow {
+final class ProbeWindow: OffscreenTestWindow {
     var postBreakerLimit: Int?
 
     private(set) var updateConstraintsCalls = 0
@@ -252,10 +255,12 @@ final class LayoutConvergenceProbe {
     }
 
     /// Runs layout and one main-queue turn per round until no view in the
-    /// window is dirty. `maxRounds` is the hang guard.
-    func settle() async -> SettleResult {
+    /// window is dirty. `maxRounds` is the hang guard. Also checks that
+    /// nothing the test hosts reached the screen.
+    func settle(sourceLocation: SourceLocation = #_sourceLocation) async -> SettleResult {
         root.resetCounts()
         window.resetCounts()
+        defer { ScreenSentinel.expectNothingOnScreen(sourceLocation: sourceLocation) }
         for round in 1...Self.maxRounds {
             window.layoutIfNeeded()
             await mainTurn()
@@ -273,6 +278,7 @@ final class LayoutConvergenceProbe {
         maxTurns: Int = 400,
         sourceLocation: SourceLocation = #_sourceLocation
     ) async {
+        defer { ScreenSentinel.expectNothingOnScreen(sourceLocation: sourceLocation) }
         for _ in 0..<maxTurns {
             window.layoutIfNeeded()
             if condition() { return }

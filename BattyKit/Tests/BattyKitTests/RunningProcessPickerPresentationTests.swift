@@ -14,9 +14,14 @@ import Testing
 /// action fetched.
 ///
 /// The probes use the production anchor (`Menu` with `.menuStyle(.button)`).
-/// A popover needs an on-screen anchor, so each window is ordered front, and is
-/// closed only after its popover was dismissed by state: closing a window while
-/// its popover is up crashes.
+/// A popover needs an ordered-in anchor, so each window is ordered in off every
+/// screen (`OffscreenTestWindow.orderInOffscreen()`), and is closed only after
+/// its popover was dismissed by state: closing a window while its popover is up
+/// crashes.
+///
+/// Both tests are disabled: AppKit places the popover's own window on a screen
+/// even when its anchor window is off every screen, and unit tests run on the
+/// host while the user works (#0762).
 @MainActor
 struct RunningProcessPickerPresentationTests {
 
@@ -95,15 +100,15 @@ struct RunningProcessPickerPresentationTests {
         let size = CGSize(width: 320, height: 200)
         let hostingView = NSHostingView(rootView: content)
         hostingView.frame = CGRect(origin: .zero, size: size)
-        let window = NSWindow(
-            contentRect: CGRect(origin: CGPoint(x: 80, y: 80), size: size),
-            styleMask: [.titled],
+        let window = OffscreenTestWindow(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
         window.contentView = hostingView
-        window.orderFrontRegardless()
+        window.orderInOffscreen()
         return window
     }
 
@@ -119,7 +124,10 @@ struct RunningProcessPickerPresentationTests {
     ) async {
         window.contentView?.layoutSubtreeIfNeeded()
         for _ in 0..<maxTurns {
-            if condition() { return }
+            if condition() {
+                ScreenSentinel.expectNothingOnScreen(sourceLocation: sourceLocation)
+                return
+            }
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.main.async { continuation.resume() }
             }
@@ -155,7 +163,8 @@ struct RunningProcessPickerPresentationTests {
         return recorder.appearedCounts
     }
 
-    @Test func separateCacheAndIsPresentedShowsAnEmptyListOnFirstOpen() async {
+    @Test(.disabled("presents a real popover on screen (#0762)"))
+    func separateCacheAndIsPresentedShowsAnEmptyListOnFirstOpen() async {
         let recorder = Recorder()
         let counts = await presentTwice(
             SeparateStateProbe(recorder: recorder),
@@ -166,7 +175,8 @@ struct RunningProcessPickerPresentationTests {
         #expect(counts == [0, 6], "the action wrote 3 items; the first presentation read the previous, empty list")
     }
 
-    @Test func requestCarriesItsListToTheFirstOpen() async {
+    @Test(.disabled("presents a real popover on screen (#0762)"))
+    func requestCarriesItsListToTheFirstOpen() async {
         let recorder = Recorder()
         let counts = await presentTwice(
             RequestProbe(recorder: recorder),

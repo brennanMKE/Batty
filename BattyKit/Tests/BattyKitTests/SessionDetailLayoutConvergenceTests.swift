@@ -128,7 +128,10 @@ struct SessionDetailLayoutConvergenceTests {
     /// back into layout without failing on run-to-run noise. A strict
     /// majority of the four switches must be under the ceiling
     /// (`LayoutConvergenceProbe.mostlyWithin`). `.serialized` because two
-    /// cases settling at once interleave their counts.
+    /// cases settling at once interleave their counts. Session 0 starts with
+    /// a pending clipboard read, so its confirmation dialog is up while the
+    /// first settles run; the probe window intercepts that sheet, so it is
+    /// never shown, and the switch away denies it.
     private static let switchRequestCeiling: [Int: Int] = [0: 405, 12: 475]
 
     @Test(.serialized, arguments: [0, 12])
@@ -166,6 +169,7 @@ struct SessionDetailLayoutConvergenceTests {
         _ = await fixture.probe.settle()
         let first = await fixture.probe.settle()
         #expect(first.converged, "first settle: \(first)")
+        #expect(fixture.probe.window.interceptedSheets.count == 1, "the clipboard dialog was not presented through the probe window")
 
         var perSwitch: [Int] = []
         var paletteAfter: [Int: ChromePalette] = [:]
@@ -183,6 +187,7 @@ struct SessionDetailLayoutConvergenceTests {
         #expect(paletteAfter[2] == ChromePalette(theme: sessionTheme), "the Session Theme did not reach the chrome")
         #expect(paletteAfter[3] == ChromePalette(theme: global), "the chrome did not return to the global Theme")
         #expect(decisions == [false], "Session 0's clipboard request was not denied")
+        #expect(fixture.probe.window.interceptedSheets.isEmpty, "the clipboard dialog was not dismissed")
         let ceiling = try #require(Self.switchRequestCeiling[extraSessions])
         #expect(
             LayoutConvergenceProbe.mostlyWithin(perSwitch, ceiling: ceiling),
