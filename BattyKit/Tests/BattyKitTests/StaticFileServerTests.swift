@@ -200,14 +200,21 @@ nonisolated struct FSEventsDirectoryWatcherTests {
         let (events, continuation) = AsyncStream<[String]>.makeStream()
         watcher.start { continuation.yield($0) }
         defer { watcher.stop() }
+        let target = root + "/sub/page.html"
+        let coversTarget: @Sendable ([String]) -> Bool = { batch in
+            batch.contains { path in
+                let trimmed = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+                return target == trimmed || target.hasPrefix(trimmed + "/")
+            }
+        }
         try Data("changed".utf8).write(to: fixture.root.appendingPathComponent("sub/page.html"))
         let paths = await boundedValue { () -> [String] in
-            for await batch in events where batch.contains(where: { $0.hasSuffix("/sub/page.html") }) {
+            for await batch in events where coversTarget(batch) {
                 return batch
             }
             return []
         }
-        #expect(paths?.contains { $0.hasSuffix("/sub/page.html") } == true)
+        #expect(paths.map(coversTarget) == true)
     }
 }
 

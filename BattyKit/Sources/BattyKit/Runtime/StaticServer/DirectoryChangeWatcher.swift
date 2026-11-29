@@ -19,6 +19,34 @@ public nonisolated enum StaticChangeFilter {
         guard trimmed == root || trimmed.hasPrefix(root + "/") else { return false }
         return !trimmed.dropFirst(root.count).split(separator: "/").contains { $0.hasPrefix(".") }
     }
+
+    /// Paths to report for one FSEvents callback. A `MustScanSubDirs`
+    /// event, coalesced or dropped, may carry an ancestor of the root
+    /// (`FSEvents.h`), so it reports the root itself.
+    public static func relevantPaths(_ paths: [String], flags: [FSEventStreamEventFlags], root: String) -> [String] {
+        let rescan = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
+                | kFSEventStreamEventFlagKernelDropped)
+        var result: [String] = []
+        for (index, path) in paths.enumerated() {
+            let flag = index < flags.count ? flags[index] : 0
+            let candidate: String?
+            if isRelevant(path: path, root: root) {
+                candidate = path
+            } else if flag & rescan != 0 && !isUnder(path: path, root: root) {
+                candidate = root
+            } else {
+                candidate = nil
+            }
+            if let candidate, !result.contains(candidate) { result.append(candidate) }
+        }
+        return result
+    }
+
+    private static func isUnder(path: String, root: String) -> Bool {
+        let trimmed = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+        return trimmed == root || trimmed.hasPrefix(root + "/")
+    }
 }
 
 /// FSEvents on one root, delivered on the watcher's own queue (never the
@@ -47,12 +75,13 @@ public nonisolated final class FSEventsDirectoryWatcher: DirectoryChangeWatching
                 | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagUseCFTypes)
         guard let created = FSEventStreamCreate(
             kCFAllocatorDefault,
-            { _, info, count, paths, _, _ in
+            { _, info, count, paths, eventFlags, _ in
                 guard let info else { return }
                 let watcher = Unmanaged<FSEventsDirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
                 let array = unsafeBitCast(paths, to: NSArray.self)
                 let list = (0..<count).compactMap { array[$0] as? String }
-                watcher.deliver(list)
+                let flagList = (0..<count).map { eventFlags[$0] }
+                watcher.deliver(list, flags: flagList)
             },
             &context,
             [root] as CFArray,
@@ -80,11 +109,11 @@ public nonisolated final class FSEventsDirectoryWatcher: DirectoryChangeWatching
         FSEventStreamRelease(current)
     }
 
-    private func deliver(_ paths: [String]) {
+    private func deliver(_ paths: [String], flags: [FSEventStreamEventFlags]) {
         lock.lock()
         let handler = onChange
         lock.unlock()
-        let relevant = paths.filter { StaticChangeFilter.isRelevant(path: $0, root: root) }
+        let relevant = StaticChangeFilter.relevantPaths(paths, flags: flags, root: root)
         if !relevant.isEmpty { handler?(relevant) }
     }
 

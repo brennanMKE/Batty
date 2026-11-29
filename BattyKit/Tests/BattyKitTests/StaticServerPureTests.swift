@@ -1,5 +1,6 @@
 // StaticServerPureTests.swift
 
+import CoreServices
 import Foundation
 import Testing
 @testable import BattyKit
@@ -349,5 +350,45 @@ nonisolated struct StaticChangeFilterTests {
     @Test func ignoresPathsOutsideTheRoot() {
         #expect(!StaticChangeFilter.isRelevant(path: "/r/site2/index.html", root: "/r/site"))
         #expect(!StaticChangeFilter.isRelevant(path: "/r/other", root: "/r/site"))
+    }
+
+    private static let mustScan = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
+    private static let userDropped = FSEventStreamEventFlags(kFSEventStreamEventFlagUserDropped) | mustScan
+    private static let kernelDropped = FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped) | mustScan
+
+    @Test func relevantPathsKeepsOrdinaryEventsUnderTheRoot() {
+        let paths = ["/r/site/a.html", "/r/site/.git/index", "/r/other"]
+        #expect(StaticChangeFilter.relevantPaths(paths, flags: [0, 0, 0], root: "/r/site") == ["/r/site/a.html"])
+    }
+
+    @Test func droppedEventsReportTheRoot() {
+        #expect(StaticChangeFilter.relevantPaths(["/"], flags: [Self.userDropped], root: "/r/site") == ["/r/site"])
+        #expect(StaticChangeFilter.relevantPaths(["/"], flags: [Self.kernelDropped], root: "/r/site") == ["/r/site"])
+    }
+
+    @Test func mustScanSubDirsOnAnAncestorReportsTheRoot() {
+        #expect(StaticChangeFilter.relevantPaths(["/r"], flags: [Self.mustScan], root: "/r/site") == ["/r/site"])
+    }
+
+    @Test func mustScanSubDirsUnderTheRootKeepsItsPath() {
+        #expect(StaticChangeFilter.relevantPaths(["/r/site/sub/"], flags: [Self.mustScan], root: "/r/site") == ["/r/site/sub/"])
+    }
+
+    @Test func mustScanSubDirsOnADotDirectoryStaysIgnored() {
+        #expect(StaticChangeFilter.relevantPaths(["/r/site/.git"], flags: [Self.mustScan], root: "/r/site").isEmpty)
+    }
+
+    @Test func unflaggedPathOutsideTheRootStaysIgnored() {
+        #expect(StaticChangeFilter.relevantPaths(["/r/other/x"], flags: [0], root: "/r/site").isEmpty)
+    }
+
+    @Test func severalDroppedEventsReportTheRootOnce() {
+        let flags = [Self.userDropped, Self.kernelDropped]
+        #expect(StaticChangeFilter.relevantPaths(["/", "/"], flags: flags, root: "/r/site") == ["/r/site"])
+    }
+
+    @Test func missingFlagsCountAsZero() {
+        let paths = ["/r/site/a.html", "/"]
+        #expect(StaticChangeFilter.relevantPaths(paths, flags: [0], root: "/r/site") == ["/r/site/a.html"])
     }
 }
