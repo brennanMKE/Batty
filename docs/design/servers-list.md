@@ -51,8 +51,10 @@ scans.
   ownership check refuses. A successful Stop (here or `batty server stop`)
   closes the Process Status Pane Batty opened, while it still watches the
   pid Batty pinned and isn't its Session's only Pane; the terminal Pane
-  stays unless `server stop --close-terminal` (#0755). Restart never
-  closes it. Shared servers never offer Stop or Restart in
+  stays unless `server stop --close-terminal` (#0755). The same rule
+  applies on every exit from the list: unshare, Remove from List, a crash,
+  a self-exit or a closed terminal (`serverRemoved`, via
+  `ServerRegistry.onRemove`, #0765). Restart never closes it. Shared servers never offer Stop or Restart in
   the list; instead they offer Remove from List (`servers.row.unshare`,
   #0692), the GUI form of `batty server unshare`. A shared server never
   leaves the list on its own, since its process may re-bind under a file

@@ -231,13 +231,7 @@ extension AppStateStore {
     func serverStopped(_ entry: ServerEntry, closingTerminal: Bool) {
         var closed = ServerStopClosures()
         entry.wantsProcessStatus = false
-        if let id = entry.processStatusPaneID, let content = processStatusContent(paneID: id),
-           let pinned = entry.processStatusPinnedPid, content.target == .pinned(pinned),
-           let (_, session) = locate(paneID: id), session.tree.allPanes.count > 1,
-           closeNonTerminalPane(id: id) == .closed {
-            closed.paneIDs.append(id)
-            entry.processStatusPaneID = nil
-        }
+        if let id = closeServerProcessStatusPane(entry) { closed.paneIDs.append(id) }
         if closingTerminal, let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID,
            let paneID = paneID(holdingTab: tabID), let (_, session) = locate(paneID: paneID),
            let pane = session.tree.allPanes.first(where: { $0.id == paneID }),
@@ -248,6 +242,28 @@ extension AppStateStore {
         }
         entry.closedOnStop = closed
         logger.info("server stop: server \(entry.id, privacy: .public) closed panes=\(closed.paneIDs.count, privacy: .public) tabs=\(closed.tabIDs.count, privacy: .public)")
+    }
+
+    /// Runs from `ServerRegistry.onRemove` (unshare, Remove from List, a
+    /// crash, a self-exit, a closed terminal, or after a Stop). Closes the
+    /// Process Status Pane under the same guards as Stop; after a
+    /// successful Stop the Pane is already closed, so this does nothing.
+    func serverRemoved(_ entry: ServerEntry) {
+        entry.wantsProcessStatus = false
+        guard let id = closeServerProcessStatusPane(entry) else { return }
+        entry.closedOnRemove = id
+        logger.info("server removed: server \(entry.id, privacy: .public) closed its Process Status Pane")
+    }
+
+    /// Closes the Process Status Pane Batty opened while it still watches
+    /// the pid Batty pinned, and never a Session's only Pane.
+    private func closeServerProcessStatusPane(_ entry: ServerEntry) -> UUID? {
+        guard let id = entry.processStatusPaneID, let content = processStatusContent(paneID: id),
+              let pinned = entry.processStatusPinnedPid, content.target == .pinned(pinned),
+              let (_, session) = locate(paneID: id), session.tree.allPanes.count > 1,
+              closeNonTerminalPane(id: id) == .closed else { return nil }
+        entry.processStatusPaneID = nil
+        return id
     }
 
     // MARK: - Verbs
@@ -510,6 +526,7 @@ extension AppStateStore {
         let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID
         let wire = wireState(entry)
         let processPaneID = liveProcessPaneID(entry)
+        let closedPaneIDs = entry.closedOnStop.paneIDs + (entry.closedOnRemove.map { [$0] } ?? [])
         return ServerReply(
             serverID: entry.id, terminalPaneID: tabID.flatMap(paneID(holdingTab:)), tabID: tabID,
             url: entry.url.absoluteString, pid: wire.pid, state: wire.state, exitCode: wire.exitCode, created: result.created,
@@ -519,7 +536,7 @@ extension AppStateStore {
             tailnetURL: entry.tailnetURL?.absoluteString, tailnetError: result.tailnetError,
             engine: entry.served?.engine,
             processPanePending: processPaneID == nil && entry.wantsProcessStatus ? true : nil,
-            closedPaneIDs: entry.closedOnStop.paneIDs.isEmpty ? nil : entry.closedOnStop.paneIDs,
+            closedPaneIDs: closedPaneIDs.isEmpty ? nil : closedPaneIDs,
             closedTabIDs: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.tabIDs
         )
     }

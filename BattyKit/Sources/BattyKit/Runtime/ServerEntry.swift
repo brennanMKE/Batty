@@ -102,6 +102,9 @@ public final class ServerEntry {
     @ObservationIgnored var onStopped: ((ServerEntry, _ closingTerminal: Bool) -> Void)?
     /// The Panes and Tabs the last Stop closed, for the stop reply.
     @ObservationIgnored public internal(set) var closedOnStop = ServerStopClosures()
+    /// The Process Status Pane Batty closed as the entry left the list,
+    /// for the unshare reply.
+    @ObservationIgnored public internal(set) var closedOnRemove: UUID?
     /// The folder and engine of a `server serve` entry. The store sets it
     /// right after `registerServer`, with no suspension in between, and
     /// never changes it.

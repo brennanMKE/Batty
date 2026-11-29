@@ -969,6 +969,8 @@ Hints: destructive
 
 Remove a shared server from the toolbar's Servers without signalling it. Refused for a server Batty started.
 
+Closes the server's Process Status Pane unless it watches another process or is its Session's only Pane; the reply lists it in closedPaneIDs.
+
 Hints: none
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |

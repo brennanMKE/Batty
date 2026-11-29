@@ -308,7 +308,8 @@ struct AppStateStoreServerTests {
         #expect(fixture.store.serverReply(result).state == .listening)
         #expect(fixture.store.servers.entries.isEmpty)
         #expect(fixture.signaller.sent.isEmpty)
-        #expect(fixture.processStatusPanes.map(\.id) == processPane.map { [$0] })
+        #expect(processPane != nil)
+        #expect(fixture.processStatusPanes.isEmpty)
     }
 
     @Test func unshareRefusesAStartedServer() throws {
@@ -451,6 +452,100 @@ struct AppStateStoreServerTests {
         #expect(reply.closedPaneIDs == nil)
     }
 
+    @Test func unshareClosesTheProcessStatusPane() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let processPane = try #require(fixture.store.serverReply(try await fixture.share()).processPaneID)
+        let result = try fixture.store.unshareServerForXPC(ServerControlRequest(port: 8083)).get()
+        #expect(fixture.pane(processPane) == nil)
+        #expect(fixture.pane(fixture.callingPaneID) != nil)
+        #expect(fixture.store.serverReply(result).closedPaneIDs == [processPane])
+    }
+
+    @Test func removeFromListClosesTheProcessStatusPane() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let shared = try await fixture.share()
+        let processPane = try #require(fixture.store.serverReply(shared).processPaneID)
+        fixture.store.unshareServer(shared.entry)
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(fixture.pane(processPane) == nil)
+        #expect(fixture.pane(fixture.callingPaneID) != nil)
+    }
+
+    @Test func unshareKeepsAProcessStatusPaneTheUserRetargeted() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let processPane = try #require(fixture.store.serverReply(try await fixture.share()).processPaneID)
+        let content = try #require(fixture.pane(processPane)?.content as? ProcessStatusPaneContent)
+        content.watchInstead(pid: 100_950)
+        let result = try fixture.store.unshareServerForXPC(ServerControlRequest(port: 8083)).get()
+        #expect(fixture.pane(processPane) != nil)
+        #expect(fixture.store.serverReply(result).closedPaneIDs == nil)
+    }
+
+    @Test func aCrashedServerClosesItsProcessStatusPane() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, terminal, processPane) = try await fixture.listeningServer()
+        result.entry.receive(.commandFinished(exitCode: 1))
+        #expect(result.entry.state == .crashed(exitCode: 1))
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(fixture.pane(processPane) == nil)
+        #expect(fixture.pane(terminal) != nil)
+    }
+
+    @Test func aServerThatExitsByItselfClosesItsProcessStatusPane() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, terminal, processPane) = try await fixture.listeningServer()
+        result.entry.receive(.commandFinished(exitCode: 0))
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(fixture.pane(processPane) == nil)
+        #expect(fixture.pane(terminal) != nil)
+    }
+
+    @Test func closingTheServerTerminalClosesItsProcessStatusPane() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, processPane) = try await fixture.listeningServer()
+        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        _ = fixture.store.closeTabForXPC(id: tabID)
+        await result.entry.performTick()
+        #expect(result.entry.state == .stopped(exitCode: nil, reason: .terminalClosed))
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(fixture.pane(processPane) == nil)
+    }
+
+    @Test func aCrashKeepsAProcessStatusPaneThatIsTheOnlyPaneInItsSession() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, processPane) = try await fixture.listeningServer()
+        let other = try #require(fixture.store.addSession(title: "Other"))
+        let otherTerminal = other.tree.focusedPaneID
+        let lone = try #require(fixture.store.splitPane(id: otherTerminal, direction: .vertical, kind: .processStatus, processStatusPid: FakeProcessTable.listener))
+        other.tree.removePane(id: otherTerminal)
+        fixture.session.tree.removePane(id: processPane)
+        result.entry.processStatusPaneID = lone
+        result.entry.receive(.commandFinished(exitCode: 1))
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(other.tree.allPanes.map(\.id) == [lone])
+    }
+
+    @Test func aCrashKeepsAProcessStatusPaneTheUserRetargeted() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, processPane) = try await fixture.listeningServer()
+        let content = try #require(fixture.pane(processPane)?.content as? ProcessStatusPaneContent)
+        content.watchInstead(pid: 100_950)
+        result.entry.receive(.commandFinished(exitCode: 1))
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(fixture.pane(processPane) != nil)
+    }
+
+    @Test func aStopReplyDoesNotListTheProcessStatusPaneTwice() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, processPane) = try await fixture.listeningServer()
+        let reply = try await fixture.stop(result.entry)
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(reply.closedPaneIDs == [processPane])
+    }
+
     @Test func stopFromTheServersListClosesTheProcessStatusPane() async throws {
         let fixture = ServerStoreFixture()
         let (result, terminal, processPane) = try await fixture.listeningServer()
@@ -534,7 +629,7 @@ struct AppStateStoreServerTests {
 
     @Test func restartKeepsTheProcessStatusPane() async throws {
         let fixture = ServerStoreFixture()
-        let (result, _, processPane) = try await fixture.listeningServer()
+        let (result, processPane) = try await fixture.rerunnableListeningServer()
         _ = try fixture.store.restartServerForXPC(ServerControlRequest(serverID: result.entry.id)).get()
         await result.entry.awaitPendingWork()
         #expect(fixture.signaller.signals == [SIGINT])

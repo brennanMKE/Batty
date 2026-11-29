@@ -1667,7 +1667,10 @@ public final class AppStateStore {
             }
         }
         tailnet.hasTrackedServers = { [weak self] in !(self?.servers.entries.isEmpty ?? true) }
-        servers.onRemove = { [weak self] entry in self?.tailnet.entryRemoved(port: entry.port) }
+        servers.onRemove = { [weak self] entry in
+            self?.tailnet.entryRemoved(port: entry.port)
+            self?.serverRemoved(entry)
+        }
     }
 
     deinit {

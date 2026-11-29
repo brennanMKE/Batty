@@ -762,6 +762,8 @@ extension ServerWaitCommand: CapabilitiesDescribable {
 }
 
 extension ServerUnshareCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Closes the server's Process Status Pane unless it watches another process or is its Session's only Pane; the reply lists it in closedPaneIDs." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { controlSchema() }
 }
 
