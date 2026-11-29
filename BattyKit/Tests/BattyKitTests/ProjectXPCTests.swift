@@ -598,8 +598,83 @@ struct ProjectXPCTests {
         #expect(Set(object.keys) == ["name", "openNew"])
     }
 
+    private static let digest = String(repeating: "ab", count: 32)
+
+    private func listedLook(_ project: Project, fixture: Fixture) async throws -> ProjectLookPayload {
+        let store = fixture.store()
+        try store.projectStore.upsert(project)
+        let response = try await perform(makeService(store), verb: XPCVerb.projectList)
+        let list = try JSONDecoder().decode(ProjectListReply.self, from: try #require(response.payload))
+        return try #require(list.projects.first?.look)
+    }
+
+    @Test func listCarriesEachProjectsLook() async throws {
+        let fixture = try Fixture()
+        let path = fixture.base.appendingPathComponent("\(Self.digest)/Cityscape.png").path
+        var project = fixture.project("Look", command: "make")
+        project.customColorHex = "#12AB34"
+        project.customSymbolName = "hammer.circle"
+        project.theme = ThemePair(dark: "Batty Dark", light: "Batty Light")
+        project.background = TerminalBackgroundSettings(imagePath: path, imageOpacity: 0.15, terminalOpacity: 0.9)
+        let look = try await listedLook(project, fixture: fixture)
+        #expect(look.colorHex == "#12AB34")
+        #expect(look.symbolName == "hammer.circle")
+        #expect(look.themeDark == "Batty Dark" && look.themeLight == "Batty Light")
+        let background = try #require(look.background)
+        #expect(background.digest == Self.digest && background.id == Self.digest)
+        #expect(background.name == "Cityscape")
+        #expect(background.opacity == 15 && background.terminalOpacity == 90)
+        #expect(look.startupCommandCount == 1 && look.runStartupCommandsOnOpen)
+        #expect(look.tabCount == 1)
+    }
+
+    @Test func listLookOfADefaultProjectFollowsSettings() async throws {
+        let fixture = try Fixture()
+        let look = try await listedLook(Project(name: "Plain", rootPath: fixture.root.path), fixture: fixture)
+        #expect(look.color == "blue" && look.symbol == "folder")
+        #expect(look.colorHex == nil && look.symbolName == nil)
+        #expect(look.themeDark == nil && look.themeLight == nil)
+        #expect(look.background == nil)
+        #expect(look.startupCommandCount == 0)
+    }
+
+    @Test func aBackgroundWithNoImageReportsOnlyTerminalOpacity() async throws {
+        let fixture = try Fixture()
+        var project = fixture.project("Dim")
+        project.background = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.8)
+        let background = try #require(try await listedLook(project, fixture: fixture).background)
+        #expect(background == ProjectBackgroundLookPayload(id: nil, digest: nil, name: nil, opacity: nil, terminalOpacity: 80))
+    }
+
+    @Test func aBackgroundOutsideADigestFolderReportsOnlyItsFileName() async throws {
+        let fixture = try Fixture()
+        let path = fixture.base.appendingPathComponent("Legacy/Sunset.png").path
+        var project = fixture.project("Legacy")
+        project.background = TerminalBackgroundSettings(imagePath: path, imageOpacity: 0.4, terminalOpacity: 1.0)
+        let background = try #require(try await listedLook(project, fixture: fixture).background)
+        #expect(background == ProjectBackgroundLookPayload(id: nil, digest: nil, name: "Sunset", opacity: 40, terminalOpacity: 100))
+    }
+
+    @Test func listEntryAndWriteReplyWithoutLookDecode() throws {
+        let id = UUID().uuidString
+        let listJSON = #"{"projects":[{"id":"\#(id)","name":"A","rootPath":"/a","paneCount":1,"isOpen":false}]}"#
+        let writeJSON = #"{"id":"\#(id)","name":"A","rootPath":"/a","paneCount":1,"tabCount":1,"created":true,"warnings":[],"appliesOnNextOpen":[]}"#
+        let list = try JSONDecoder().decode(ProjectListReply.self, from: Data(listJSON.utf8))
+        let write = try JSONDecoder().decode(ProjectWriteReply.self, from: Data(writeJSON.utf8))
+        #expect(list.projects.first?.look == nil)
+        #expect(write.look == nil)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        #expect(!String(decoding: try encoder.encode(list), as: UTF8.self).contains("\"look\""))
+        #expect(!String(decoding: try encoder.encode(write), as: UTF8.self).contains("\"look\""))
+    }
+
     @Test func payloadsRoundTripOffTheMainActor() async throws {
-        let entry = ProjectListEntry(id: UUID(), name: "A", rootPath: "/a", paneCount: 2, isOpen: true)
+        let look = ProjectLookPayload(
+            color: "green", colorHex: nil, symbol: "hammer", symbolName: nil, themeDark: "D", themeLight: nil,
+            background: ProjectBackgroundLookPayload(id: "x", digest: "x", name: "n", opacity: 15, terminalOpacity: 100),
+            tabCount: 2, startupCommandCount: 1, runStartupCommandsOnOpen: true)
+        let entry = ProjectListEntry(id: UUID(), name: "A", rootPath: "/a", paneCount: 2, isOpen: true, look: look)
         let list = ProjectListReply(projects: [entry])
         let opened = ProjectOpenReply(status: .opened, name: "A", sessionID: UUID(), paneID: UUID(), created: true)
         let waiting = ProjectOpenReply(status: .awaitingConfirmation, name: "A", sessionID: nil, paneID: nil, created: false)

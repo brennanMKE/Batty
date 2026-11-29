@@ -92,7 +92,7 @@ struct ProjectWriteOptions: ParsableArguments {
     @Option(name: .long, help: "A startup command for the next terminal Tab in slot order. Repeatable. Commands still need the user's approval at the first open.")
     var startupCommand: [String] = []
 
-    @Flag(name: .long, help: "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen) instead of a sentence.")
+    @Flag(name: .long, help: "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.")
     var json = false
 
     var imageSourceCount: Int {
@@ -269,7 +269,7 @@ struct ProjectWriteOptions: ParsableArguments {
             "opacity": option("opacity", "The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image.", type: "integer", minimum: 0, maximum: 100),
             "terminal-opacity": option("terminal-opacity", "The terminal's opacity over the background in percent. Default 100.", type: "integer", minimum: 0, maximum: 100),
             "startup-command": CapabilitiesPropertyPayload(cliKind: .option, names: ["--startup-command"], type: "array", description: "Startup commands, one per terminal Tab in slot order. They still need the user's approval at the first open.", required: false),
-            "json": flag("json", "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen) instead of a sentence."),
+            "json": flag("json", "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it."),
         ]
     }
 

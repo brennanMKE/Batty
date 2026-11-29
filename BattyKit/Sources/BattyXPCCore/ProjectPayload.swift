@@ -7,7 +7,8 @@ import Foundation
 
 /// One saved Project as `batty project list` shows it. `rootPath` is the
 /// absolute path as stored; the human-readable listing abbreviates the home
-/// directory to `~` on the CLI side, `--json` keeps it absolute.
+/// directory to `~` on the CLI side, `--json` keeps it absolute. `look` is
+/// nil from an app older than the field, so `--json` then omits it.
 public nonisolated struct ProjectListEntry: Codable, Sendable, Equatable {
     public let id: UUID
     public let name: String
@@ -15,13 +16,75 @@ public nonisolated struct ProjectListEntry: Codable, Sendable, Equatable {
     public let paneCount: Int
     /// A Session opened from this Project exists in some Window.
     public let isOpen: Bool
+    public let look: ProjectLookPayload?
 
-    public init(id: UUID, name: String, rootPath: String, paneCount: Int, isOpen: Bool) {
+    public init(id: UUID, name: String, rootPath: String, paneCount: Int, isOpen: Bool, look: ProjectLookPayload? = nil) {
         self.id = id
         self.name = name
         self.rootPath = rootPath
         self.paneCount = paneCount
         self.isOpen = isOpen
+        self.look = look
+    }
+}
+
+/// A saved Project's look, in the units the `project create`/`edit` flags
+/// take, so an agent can check a save against what it asked for.
+public nonisolated struct ProjectLookPayload: Codable, Sendable, Equatable {
+    /// Palette name, as `--color` takes it.
+    public let color: String
+    /// `#RRGGBB`; wins over `color` when set.
+    public let colorHex: String?
+    /// As `--symbol` takes it.
+    public let symbol: String
+    /// Wins over `symbol` when set.
+    public let symbolName: String?
+    /// Nil follows Settings for that appearance.
+    public let themeDark: String?
+    public let themeLight: String?
+    /// Nil follows Settings.
+    public let background: ProjectBackgroundLookPayload?
+    public let tabCount: Int
+    public let startupCommandCount: Int
+    public let runStartupCommandsOnOpen: Bool
+
+    public init(
+        color: String, colorHex: String?, symbol: String, symbolName: String?,
+        themeDark: String?, themeLight: String?, background: ProjectBackgroundLookPayload?,
+        tabCount: Int, startupCommandCount: Int, runStartupCommandsOnOpen: Bool
+    ) {
+        self.color = color
+        self.colorHex = colorHex
+        self.symbol = symbol
+        self.symbolName = symbolName
+        self.themeDark = themeDark
+        self.themeLight = themeLight
+        self.background = background
+        self.tabCount = tabCount
+        self.startupCommandCount = startupCommandCount
+        self.runStartupCommandsOnOpen = runStartupCommandsOnOpen
+    }
+}
+
+/// The image fields are nil when the Project sets only terminal opacity.
+public nonisolated struct ProjectBackgroundLookPayload: Codable, Sendable, Equatable {
+    /// The `id` `batty background list` shows: the Background Sets URL of a
+    /// hosted image, otherwise the digest.
+    public let id: String?
+    public let digest: String?
+    /// The image's file name without its extension.
+    public let name: String?
+    /// Percent, as `--opacity` takes it.
+    public let opacity: Int?
+    /// Percent, as `--terminal-opacity` takes it.
+    public let terminalOpacity: Int
+
+    public init(id: String?, digest: String?, name: String?, opacity: Int?, terminalOpacity: Int) {
+        self.id = id
+        self.digest = digest
+        self.name = name
+        self.opacity = opacity
+        self.terminalOpacity = terminalOpacity
     }
 }
 
@@ -164,8 +227,13 @@ public nonisolated struct ProjectWriteReply: Codable, Sendable, Equatable {
     /// Changed fields an open Session picks up only the next time the
     /// Project opens (today only `layout`).
     public let appliesOnNextOpen: [String]
+    /// What is now stored; nil from an app older than the field.
+    public let look: ProjectLookPayload?
 
-    public init(id: UUID, name: String, rootPath: String, paneCount: Int, tabCount: Int, created: Bool, warnings: [String], appliesOnNextOpen: [String]) {
+    public init(
+        id: UUID, name: String, rootPath: String, paneCount: Int, tabCount: Int, created: Bool,
+        warnings: [String], appliesOnNextOpen: [String], look: ProjectLookPayload? = nil
+    ) {
         self.id = id
         self.name = name
         self.rootPath = rootPath
@@ -174,5 +242,6 @@ public nonisolated struct ProjectWriteReply: Codable, Sendable, Equatable {
         self.created = created
         self.warnings = warnings
         self.appliesOnNextOpen = appliesOnNextOpen
+        self.look = look
     }
 }

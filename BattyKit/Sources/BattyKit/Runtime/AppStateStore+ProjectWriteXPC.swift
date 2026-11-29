@@ -127,7 +127,8 @@ extension AppStateStore {
         return .success(ProjectWriteReply(
             id: saved.id, name: saved.name, rootPath: saved.rootPath,
             paneCount: saved.layout.paneCount, tabCount: saved.layout.tabCount,
-            created: stored == nil, warnings: warnings, appliesOnNextOpen: appliesOnNextOpen))
+            created: stored == nil, warnings: warnings, appliesOnNextOpen: appliesOnNextOpen,
+            look: projectLooksBuilder()(saved)))
     }
 
     private static func lines(_ messages: [ProjectEditorField: String]) -> [String] {

@@ -132,6 +132,21 @@ struct ProjectCLITests {
             == lines[0].distance(from: lines[0].startIndex, to: rootColumn))
     }
 
+    @Test func tableIsUnchangedByALook() {
+        let look = ProjectLookPayload(
+            color: "green", colorHex: "#123456", symbol: "hammer", symbolName: nil, themeDark: nil, themeLight: nil,
+            background: nil, tabCount: 1, startupCommandCount: 0, runStartupCommandsOnOpen: false)
+        let id = UUID()
+        let plain = ProjectListEntry(id: id, name: "Batty", rootPath: "/Users/me/Batty", paneCount: 3, isOpen: true)
+        let withLook = ProjectListEntry(id: id, name: "Batty", rootPath: "/Users/me/Batty", paneCount: 3, isOpen: true, look: look)
+        #expect(ProjectListCommand.table([withLook], home: "/Users/me") == ProjectListCommand.table([plain], home: "/Users/me"))
+    }
+
+    @Test func writeJSONHelpNamesLook() {
+        #expect(ProjectCreateCommand.helpMessage().contains("look"))
+        #expect(ProjectListCommand.helpMessage().contains("look"))
+    }
+
     @Test func tableKeepsStoreOrder() {
         let table = ProjectListCommand.table([entry("Zed", "/a", 1), entry("Alpha", "/b", 1)], home: "/h")
         #expect(table.range(of: "Zed")!.lowerBound < table.range(of: "Alpha")!.lowerBound)

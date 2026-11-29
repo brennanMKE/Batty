@@ -66,4 +66,4 @@ On a Mac still waiting for the image, the Project opens without the picture and 
 
 ## From the command line
 
-`batty project list` prints your Projects, and `batty project open <name> [--new]` opens one, or focuses its session if it is open. `--new` always opens another copy. If the Project has startup commands that need your approval, the prompt appears in Batty and the command waits for your answer. See the command-line docs for the full list of verbs and exit codes.
+`batty project list` prints your Projects (`--json` includes each Project's look), and `batty project open <name> [--new]` opens one, or focuses its session if it is open. `--new` always opens another copy. If the Project has startup commands that need your approval, the prompt appears in Batty and the command waits for your answer. See the command-line docs for the full list of verbs and exit codes.

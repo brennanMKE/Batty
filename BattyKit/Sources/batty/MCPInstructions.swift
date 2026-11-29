@@ -31,7 +31,7 @@ nonisolated enum MCPInstructions {
         Hint(tools: ["project_create", "background_list"], arguments: ["layout-json"], value: nil,
              line: "Save a setup for the user: `background_list`, then `project_create` with `layout-json`, then `project_open`."),
         Hint(tools: ["project_create", "background_list"], arguments: ["from-session"], value: nil,
-             line: "Save the user's Session as a Project: `project_create` with `from-session`; pick any SF Symbol (`symbol-name`), a `color-hex` from the folder's accent color, and an image from `background_list`."),
+             line: "Save a Session as a Project: `project_create` with `from-session`, any SF Symbol (`symbol-name`), a `color-hex` from the folder's accent and an image from `background_list`; check the reply's look."),
         Hint(tools: ["notify"], arguments: [], value: nil,
              line: "Get the user's attention: `notify`."),
         Hint(tools: ["session_remind"], arguments: [], value: nil,

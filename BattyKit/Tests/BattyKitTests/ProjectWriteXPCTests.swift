@@ -219,6 +219,45 @@ struct ProjectWriteXPCTests {
         #expect(saved.background?.fit == stored.background?.fit)
     }
 
+    @Test func editOpacityAloneReplyShowsTheNewOpacity() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        _ = try await rich(f, store: store)
+        let edited = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Rich", imageOpacityPercent: 20))))
+        #expect(edited.look?.background?.opacity == 20)
+    }
+
+    @Test func createReplyEchoesTheSavedLook() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let source = try await f.copy(in: f.appWideFolder, width: 300)
+        let digest = try #require(TerminalBackgroundImageImporter.digest(ofPath: source))
+        let made = try #require(reply(await create(store, ProjectWriteRequest(
+            name: "Agent Sweep S1", rootPath: f.root.path, color: "green", symbol: "hammer",
+            background: .myImage(digest: digest), imageOpacityPercent: 15))))
+        let look = try #require(made.look)
+        #expect(look.color == "green" && look.symbol == "hammer")
+        #expect(look.background?.digest == digest && look.background?.id == digest)
+        #expect(look.background?.opacity == 15)
+        #expect(store.projectListReplyForXPC().projects.first { $0.id == made.id }?.look == look)
+    }
+
+    @Test func hostedBackgroundLookCarriesTheBackgroundListID() async throws {
+        let f = try ProjectBackgroundFixture()
+        try HostedCatalogFixture.serve(f)
+        let store = f.appStore()
+        let made = try #require(reply(await create(store, ProjectWriteRequest(
+            name: "Space", rootPath: f.root.path, background: .hosted(set: "set ONE", title: "title one-01")))))
+        guard case .success(let listed) = await store.backgroundListForXPC(BackgroundListRequest()) else {
+            Issue.record("background list failed"); return
+        }
+        let listedID = try #require(listed.images.first {
+            $0.source == .hosted && $0.set == HostedCatalogFixture.setName && $0.title == HostedCatalogFixture.title
+        }?.id)
+        #expect(made.look?.background?.id == listedID)
+        #expect(listedID == HostedCatalogFixture.imageURL.absoluteString)
+    }
+
     @Test func opacityWithoutAnImageFails() async throws {
         let f = try ProjectBackgroundFixture()
         let store = f.appStore()
@@ -230,9 +269,10 @@ struct ProjectWriteXPCTests {
         let f = try ProjectBackgroundFixture()
         let store = f.appStore()
         let stored = try await rich(f, store: store)
-        _ = reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Rich", background: ProjectWriteRequest.BackgroundChoice.none)))
+        let edited = reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Rich", background: ProjectWriteRequest.BackgroundChoice.none)))
         let saved = try #require(store.projectStore.project(id: stored.id))
         #expect(saved.background == nil)
+        #expect(edited?.look != nil && edited?.look?.background == nil)
         #expect(saved.layout.panes[0].background == stored.layout.panes[0].background)
     }
 

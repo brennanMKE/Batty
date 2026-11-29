@@ -2003,7 +2003,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen) instead of a sentence.",
+            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.",
             "names" : [
               "--json"
             ],
@@ -2415,7 +2415,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen) instead of a sentence.",
+            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.",
             "names" : [
               "--json"
             ],

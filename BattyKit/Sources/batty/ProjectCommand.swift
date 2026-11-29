@@ -57,7 +57,11 @@ struct ProjectListCommand: ParsableCommand {
         `~`), Pane count, and `open` when a Session from it is open, in the \
         order Batty lists them: most recently opened first, then Projects never \
         opened in the order saved. Projects with an open Session are listed last. \
-        Read-only.
+        Read-only. `--json` adds each Project's `look`: color/colorHex, \
+        symbol/symbolName, themeDark/themeLight, background (id and digest as \
+        `batty background list` shows them, name, opacity and terminalOpacity \
+        in percent), tabCount, startupCommandCount and runStartupCommandsOnOpen. \
+        Use it to check a save.
         """
     )
 

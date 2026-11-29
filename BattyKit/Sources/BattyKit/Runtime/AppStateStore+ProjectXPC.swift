@@ -19,10 +19,11 @@ extension AppStateStore {
     /// The `projectList` verb's reply.
     public func projectListReplyForXPC() -> ProjectListReply {
         let open = openProjectIDs
+        let look = projectLooksBuilder()
         return ProjectListReply(projects: ProjectRecency.ranked(projectStore.projects, openProjectIDs: open).map {
             ProjectListEntry(
                 id: $0.id, name: $0.name, rootPath: $0.rootPath,
-                paneCount: $0.layout.paneCount, isOpen: open.contains($0.id))
+                paneCount: $0.layout.paneCount, isOpen: open.contains($0.id), look: look($0))
         })
     }
 
