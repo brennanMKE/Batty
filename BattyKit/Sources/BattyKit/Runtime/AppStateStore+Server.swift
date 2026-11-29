@@ -157,8 +157,8 @@ extension AppStateStore {
         entry.onListenerChange = { [weak self] entry, pid in
             self?.serverListenerChanged(entry, pid: pid)
         }
-        entry.onStopped = { [weak self] entry in
-            self?.serverStopped(entry)
+        entry.onStopped = { [weak self] entry, closingTerminal in
+            self?.serverStopped(entry, closingTerminal: closingTerminal)
         }
         servers.register(entry)
         tailnet.refreshStatusIfStale()
@@ -223,9 +223,9 @@ extension AppStateStore {
 
     /// Runs from a successful Stop's task (event origin). Closes the
     /// Process Status Pane Batty opened while it still watches the pid
-    /// Batty pinned, and with `closesTerminalOnStop` the terminal Tab.
+    /// Batty pinned, and with `closingTerminal` the terminal Tab.
     /// Never closes a Session's only Pane.
-    func serverStopped(_ entry: ServerEntry) {
+    func serverStopped(_ entry: ServerEntry, closingTerminal: Bool) {
         var closed = ServerStopClosures()
         entry.wantsProcessStatus = false
         if let id = entry.processStatusPaneID, let content = processStatusContent(paneID: id),
@@ -235,7 +235,7 @@ extension AppStateStore {
             closed.paneIDs.append(id)
             entry.processStatusPaneID = nil
         }
-        if entry.closesTerminalOnStop, let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID,
+        if closingTerminal, let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID,
            let paneID = paneID(holdingTab: tabID), let (_, session) = locate(paneID: paneID),
            let pane = session.tree.allPanes.first(where: { $0.id == paneID }),
            pane.tabs.count > 1 || session.tree.allPanes.count > 1,
@@ -383,8 +383,7 @@ extension AppStateStore {
 
     public func stopServerForXPC(_ request: ServerControlRequest) -> Result<ServerXPCResult, ServerXPCError> {
         resolveManagedServer(request).map { entry in
-            entry.closesTerminalOnStop = request.closeTerminal == true
-            entry.stop()
+            entry.stop(closingTerminal: request.closeTerminal == true)
             return ServerXPCResult(entry: entry, created: false)
         }
     }

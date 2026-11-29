@@ -93,11 +93,10 @@ public final class ServerEntry {
     /// The pid Batty last pinned the Process Status Pane to. Stop closes
     /// that Pane only while it still watches this pid.
     @ObservationIgnored var processStatusPinnedPid: pid_t?
-    /// `server stop --close-terminal`: Stop also closes the terminal Tab.
-    @ObservationIgnored var closesTerminalOnStop = false
     /// Called after a Stop succeeded, before the entry finishes. Restart
-    /// never calls it.
-    @ObservationIgnored var onStopped: ((ServerEntry) -> Void)?
+    /// never calls it. `closingTerminal` is the value that Stop was called
+    /// with.
+    @ObservationIgnored var onStopped: ((ServerEntry, _ closingTerminal: Bool) -> Void)?
     /// The Panes and Tabs the last Stop closed, for the stop reply.
     @ObservationIgnored public internal(set) var closedOnStop = ServerStopClosures()
     /// The folder and engine of a `server serve` entry. The store sets it
@@ -338,10 +337,10 @@ public final class ServerEntry {
         return backend.canRestart || (backend.command != nil && makeTerminalBackend != nil)
     }
 
-    public func stop() {
+    public func stop(closingTerminal: Bool = false) {
         guard canStop, stopTask == nil else { return }
         stopTask = Task { [weak self] in
-            if await self?.performStop() == true, let self { self.onStopped?(self) }
+            if await self?.performStop() == true, let self { self.onStopped?(self, closingTerminal) }
             self?.finishPendingWork()
         }
     }

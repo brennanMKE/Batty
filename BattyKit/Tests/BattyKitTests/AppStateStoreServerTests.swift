@@ -20,16 +20,20 @@ final class ServerStoreFixture {
     /// True gives a terminal server a process table whose listener descends
     /// from its own Tab's shell, so Stop signals instead of refusing.
     var ownsListener = false
+    /// Every process table handed to an entry, in creation order.
+    private(set) var processTables: [FakeProcessTable] = []
 
     init() {
         store = AppStateStore(preferences: defaults, featureFlags: FeatureFlags(sharedProjectImages: false))
         let clock = clock, scanner = scanner, probe = probe, signaller = signaller
         store.makeServerEntry = { [unowned self] port, url, backend in
             let tabID = self.ownsListener ? (backend as? TerminalTabServerBackend)?.tabID : nil
+            let processTable = FakeProcessTable(tabID: tabID ?? UUID())
+            self.processTables.append(processTable)
             return ServerEntry(
                 port: port, url: url, backend: backend, clock: clock, scanner: scanner,
                 probe: probe, commandLineProvider: { _ in nil },
-                signaller: signaller, processTable: FakeProcessTable(tabID: tabID ?? UUID()), opener: { _ in }, startsBackendOnSetUp: false
+                signaller: signaller, processTable: processTable, opener: { _ in }, startsBackendOnSetUp: false
             )
         }
         store.serverPortScanner = scanner
@@ -458,6 +462,63 @@ struct AppStateStoreServerTests {
         #expect(fixture.pane(terminal) != nil)
         #expect(reply.closedPaneIDs == nil)
         #expect(reply.closedTabIDs == nil)
+    }
+
+    @Test func aRefusedCloseTerminalStopDoesNotCarryOverToAServersListStop() async throws {
+        let fixture = ServerStoreFixture()
+        let result = try fixture.start()
+        let entry = result.entry
+        let terminal = try #require(fixture.store.serverReply(result).terminalPaneID)
+        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        fixture.scanner.listener = FakeProcessTable.listener
+        await entry.performTick()
+        let processPane = try #require(fixture.processStatusPanes.first?.id)
+        _ = try await fixture.stop(entry, closeTerminal: true)
+        #expect(entry.stopRefusal != nil)
+        #expect(fixture.pane(processPane) != nil)
+        #expect(fixture.pane(terminal) != nil)
+
+        let table = try #require(fixture.processTables.last)
+        table.environments[FakeProcessTable.shell] = ["HOME=/tmp", ServerJobResolver.tabEnvironmentEntry(tabID)]
+        await entry.performTick()
+        try #require(entry.stopRefusal == nil)
+        try #require(entry.canStop)
+
+        entry.stop()
+        await entry.awaitPendingWork()
+        guard case .stopped(_, .requested) = entry.state else {
+            Issue.record("expected a requested stop, got \(entry.state)")
+            return
+        }
+        #expect(fixture.pane(processPane) == nil)
+        #expect(fixture.pane(terminal)?.tabs.contains { $0.id == tabID } == true)
+        #expect(entry.closedOnStop.tabIDs.isEmpty)
+    }
+
+    @Test func aCloseTerminalStopThatReturnedEarlyDoesNotCarryOverToAServersListStop() async throws {
+        let fixture = ServerStoreFixture()
+        let result = try fixture.start()
+        let entry = result.entry
+        let terminal = try #require(fixture.store.serverReply(result).terminalPaneID)
+        let tabID = try #require(fixture.store.serverReply(result).tabID)
+        fixture.scanner.listener = FakeProcessTable.listener
+        await entry.performTick()
+        entry.stop()
+        await entry.awaitPendingWork()
+        try #require(entry.stopRefusal != nil)
+        try #require(!entry.canStop)
+        _ = try await fixture.stop(entry, closeTerminal: true)
+        #expect(fixture.pane(terminal) != nil)
+
+        let table = try #require(fixture.processTables.last)
+        table.environments[FakeProcessTable.shell] = ["HOME=/tmp", ServerJobResolver.tabEnvironmentEntry(tabID)]
+        await entry.performTick()
+        try #require(entry.canStop)
+        entry.stop()
+        await entry.awaitPendingWork()
+        #expect(fixture.signaller.signals == [SIGINT])
+        #expect(fixture.pane(terminal)?.tabs.contains { $0.id == tabID } == true)
+        #expect(entry.closedOnStop.tabIDs.isEmpty)
     }
 
     @Test func restartKeepsTheProcessStatusPane() async throws {
