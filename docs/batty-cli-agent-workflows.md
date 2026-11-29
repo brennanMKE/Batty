@@ -65,6 +65,7 @@ batty list sessions
 batty list panes
 batty list tabs
 batty list --json        # complete topology for scripts
+batty list panes --self --json  # only your own Session's Panes, flat, with parent ids
 ```
 
 ## Create a project Session with command Panes to its right
@@ -742,7 +743,9 @@ a second Session. Refresh topology and look for the one that was (very
 likely) already created instead.
 
 Never parse human-readable `list sessions`, `list panes`, or `list tabs`
-output in automation. Use `list --json`; the plain-text forms are for people.
+output in automation. Use `list --json` (full tree) or `list <scope> --json`
+(flat, with parent ids; add `--self` or `--session <id>` for one Session); the
+plain-text forms are for people.
 
 ## Current limitations relevant to agents
 

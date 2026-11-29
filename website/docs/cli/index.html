@@ -56,9 +56,14 @@
             <tbody>
                 <tr><td><code>--include-dimensions</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Include `frame` and `visibleRect` dimensions in pane objects. Not included by default.</td></tr>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of a plain-text summary.</td></tr>
-                <tr><td><code>&lt;scope&gt;</code></td><td>positional</td><td>string</td><td>no</td><td>sessions</td><td>sessions, panes, tabs</td><td></td><td>Restrict the plain-text listing to sessions, panes, or tabs. Defaults to sessions. Ignored by --json, which always reports the full topology — slice it with a tool like jq instead.</td></tr>
+                <tr><td><code>&lt;scope&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td>sessions, panes, tabs</td><td></td><td>Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: plain text lists sessions, and --json returns the full Window/Session/Pane/Tab tree.</td></tr>
+                <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Only the Session this command runs in (BATTY_SESSION_ID).</td></tr>
+                <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only this Session (an id from `list` or `new`).</td></tr>
             </tbody>
         </table>
+        <ul>
+            <li>pass --session &lt;id&gt; or --self, not both</li>
+        </ul>
         <h3 id="verb-id"><code>batty id</code></h3>
         <p>Print this pane&#x27;s session/pane/tab id from environment.</p>
         <p>Aliases: <code>whoami</code></p>

@@ -172,6 +172,22 @@ struct MCPToolCatalogTests {
 
     // MARK: - argv
 
+    @Test func listPassesScopeSelfAndJSON() throws {
+        let argv = try catalog().arguments(forToolName: "list", callArguments: ["scope": .string("panes"), "self": .bool(true)])
+        #expect(argv == ["list", "--self", "--json", "--", "panes"])
+    }
+
+    @Test func listScopeHasNoAdvertisedDefault() throws {
+        let list = try #require(catalog().tools.first { $0.name == "list" })
+        guard case let .object(scope)? = properties(list)["scope"] else {
+            Issue.record("list has no scope property")
+            return
+        }
+        #expect(scope["default"] == nil)
+        #expect(properties(list)["self"] != nil)
+        #expect(properties(list)["session"] != nil)
+    }
+
     @Test func paneSplitArgumentsUseLongOptionsAndEnumFlagSpelling() throws {
         let argv = try catalog().arguments(forToolName: "pane_split", callArguments: [
             "direction": .string("vertical"),

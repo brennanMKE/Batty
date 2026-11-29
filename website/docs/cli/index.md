@@ -48,7 +48,11 @@ Hints: read-only, idempotent
 |---|---|---|---|---|---|---|---|
 | `--include-dimensions` | flag | boolean | no | false |  |  | Include `frame` and `visibleRect` dimensions in pane objects. Not included by default. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of a plain-text summary. |
-| `<scope>` | positional | string | no | sessions | sessions, panes, tabs |  | Restrict the plain-text listing to sessions, panes, or tabs. Defaults to sessions. Ignored by --json, which always reports the full topology — slice it with a tool like jq instead. |
+| `<scope>` | positional | string | no |  | sessions, panes, tabs |  | Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: plain text lists sessions, and --json returns the full Window/Session/Pane/Tab tree. |
+| `--self` | flag | boolean | no | false |  |  | Only the Session this command runs in (BATTY_SESSION_ID). |
+| `--session` | option | string | no |  |  |  | Only this Session (an id from `list` or `new`). |
+
+- pass --session <id> or --self, not both
 
 ### `batty id`
 

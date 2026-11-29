@@ -204,7 +204,7 @@ renders them in the session sidebar / pane chrome / bell feed it already has.
 - `batty id` (alias `whoami`) — current session/pane/tab **[1-way / local env]** (no socket). **Landed (#0281).** *(cmux `identify`)*
 - `batty ping` — check whether the broker is reachable **[XPC, shipped]**. *(all three)*
 - `batty status [--json]` — live process and topology counts **[XPC, shipped]**. `--json` also reports every failure state as JSON (**#0384**).
-- `batty list [sessions|panes|tabs] [--json]` — enumerate live state **[XPC, shipped]**. *(all three: `*.list`)*
+- `batty list [sessions|panes|tabs] [--session <id> | --self] [--json]` — enumerate live state **[XPC, shipped]**. *(all three: `*.list`)* Bare `--json` is the full Window/Session/Pane/Tab tree; `--json` with a scope returns a flat `{"sessions": [...]}`, `{"panes": [...]}` or `{"tabs": [...]}`, each entry carrying its parent ids (`windowID`, `sessionID`, `paneID`). `--session`/`--self` keep only one Session (unknown id: exit 4) (#0751).
 - `batty session info [--session <id>] [--json]` — one Session's topology slice **[XPC, shipped]**. Both this and `list` carry a `reminder` object (`id`, `dueAt`, `note`, `kind`, `createdAt`; ISO 8601 UTC dates) on a Session with a pending Reminder, omitted otherwise; plain text appends `reminder=<dueAt>` (#0567). A muted Session carries `muted: true` (omitted otherwise) and plain text appends `muted` (#0704).
 - `batty capabilities [--json]` — list supported verbs **[static, no XPC round trip]**. **Landed (#0384).** *(cmux)*
 

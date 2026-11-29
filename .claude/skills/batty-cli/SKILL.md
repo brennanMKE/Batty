@@ -81,7 +81,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 | `1` | Client-side problem. Fix the invocation; don't retry unchanged. |
 | `2` | Broker unreachable. Ask the human to check the broker Login Item. |
 | `3` | App unavailable. Retry once, then report it. |
-| `4` | App rejected the request; refresh `list --json` before retrying. From `new` it is a poll timeout: **don't re-run `new`**, look for the Session by path. |
+| `4` | App rejected the request; refresh `list --json` (only your own Session: `list panes --self --json`; MCP `list` with `scope` + `self`) before retrying. From `new` it is a poll timeout: **don't re-run `new`**, look for the Session by path. |
 | `5` | App terminated mid-request. Restart from a fresh `list --json`. |
 | `6` | App running but unregistered. Ask the human to relaunch it. |
 | `7` | Can't tell which app bundle to target. A local install problem; stop. |
