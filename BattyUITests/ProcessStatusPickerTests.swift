@@ -14,6 +14,9 @@ import XCTest
 /// `sleep`. Batty is unsandboxed and shares the runner's uid, so the picker
 /// lists the fixture. Its pid is read from the picker's row identifier, and
 /// it is stopped by closing its Pane.
+///
+/// `testFirstOpenListsRunningProcesses` pins #0626's first-open behaviour: the
+/// picker's first open lists the processes its own action fetched.
 nonisolated final class ProcessStatusPickerTests: XCTestCase {
     private var fixtureName: String!
     private var fixturePath: String!
@@ -198,6 +201,22 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
     }
 
     // MARK: - Tests
+
+    @MainActor
+    func testFirstOpenListsRunningProcesses() throws {
+        let (app, _) = try launchWithProcessStatusPane()
+        defer { app.terminate() }
+
+        openPicker(app)
+        XCTAssertTrue(
+            waitFor({ self.rows(app).count > 0 }, timeout: 10),
+            "the first open of Pick a Running Process… listed no processes; the popover was built from a stale list (#0626)"
+        )
+        XCTAssertFalse(
+            BattyScreen.element("process-status.picker.empty", in: app).exists,
+            "the first open of Pick a Running Process… showed the empty state; the popover was built from a stale list (#0626)"
+        )
+    }
 
     @MainActor
     func testFilterByNameNarrowsToTheFixtureAndReturnPinsIt() throws {

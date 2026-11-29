@@ -7,10 +7,19 @@ import SwiftUI
 /// `.popover(item:)`, so the popover's content can only read this open's list:
 /// a list kept in separate `@State` beside an `isPresented` flag is read at its
 /// previous value on the first presentation (#0626). Each open is a new
-/// identity, so a reopen always presents fresh content.
+/// identity, so a reopen always presents fresh content. `ProcessStatusPaneView`
+/// builds every request through `open(listing:)`.
 struct RunningProcessPickerRequest: Identifiable {
     let id = UUID()
     let processes: [ProcessInspector.RunningProcess]
+
+    /// One open: fetches the list once from `source` and sorts it by
+    /// `RunningProcess.listOrder`.
+    static func open(
+        listing source: () -> [ProcessInspector.RunningProcess] = { ProcessInspector.allSameUserProcesses() }
+    ) -> RunningProcessPickerRequest {
+        RunningProcessPickerRequest(processes: source().sorted(by: ProcessInspector.RunningProcess.listOrder))
+    }
 }
 
 /// Popover content for "Pick a Running Process…". Owns the filter query,

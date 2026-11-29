@@ -38,7 +38,9 @@ struct ProcessStatusPaneView: View {
     /// The list travels in the `.popover(item:)` value rather than in its own
     /// `@State` beside an `isPresented` flag: the first presentation reads such
     /// a separate list at its previous value, so the picker opened empty
-    /// (#0626, pinned by `RunningProcessPickerPresentationTests`).
+    /// (#0626). `RunningProcessPickerRequestTests` pins this shape;
+    /// `ProcessStatusPickerTests.testFirstOpenListsRunningProcesses` (VM only)
+    /// pins the first presentation.
     @State private var pickerRequest: RunningProcessPickerRequest?
 
     var body: some View {
@@ -262,10 +264,7 @@ struct ProcessStatusPaneView: View {
     /// stays attached to `chooseProcessMenu` alone; every entry point sets the
     /// same `pickerRequest`.
     private func pickRunningProcess() {
-        pickerRequest = RunningProcessPickerRequest(
-            processes: ProcessInspector.allSameUserProcesses()
-                .sorted(by: ProcessInspector.RunningProcess.listOrder)
-        )
+        pickerRequest = .open()
     }
 
     /// A `.popover`, not a nested `Menu`, so the list is fetched once per open
