@@ -34,8 +34,9 @@ public struct NotificationSummarizationResult: Sendable, Equatable {
     }
 }
 
-/// Produces a short, human-readable summary of a bell notification given its
-/// OSC 9 message and optional location context. The caller sanitizes
+/// Produces a short, human-readable summary of a program's notification given
+/// its message and optional location context. Called only for program
+/// notifications that carry a message. The caller sanitizes
 /// `rawReply`; a reply that does not survive sanitizing (or a `failure`)
 /// means "no good summary" and the feed falls back to `entry.message` /
 /// "Bell". Implementations must never throw to the caller.
@@ -77,7 +78,7 @@ public final class FoundationModelsNotificationSummarizer: NotificationSummarizi
         (at most one sentence, no punctuation at the end) that describes what \
         happened — for example "build failed: 3 errors", "tests passed", \
         "npm install finished", "deploy succeeded". \
-        Use the OSC 9 message and any provided context to produce a concise, \
+        Use the notification's message and any provided context to produce a concise, \
         human-readable description. \
         If you cannot determine anything meaningful, respond with just: NONE
         """

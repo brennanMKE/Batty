@@ -67,6 +67,8 @@ public nonisolated enum BellCaptureSummarization: String, Codable, Sendable, Equ
     case scheduled
     case skippedNoSummarizer
     case skippedDisabled
+    case skippedNoMessage
+    case skippedAuthoredText
     case notApplicableCollapsed
     case notApplicableNotRecorded
 }

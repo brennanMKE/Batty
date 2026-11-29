@@ -89,6 +89,11 @@ final class BellFeedRatingTests {
         return try #require(f.store.bellFeed.entries.first)
     }
 
+    private func programNotify(_ f: Fixture, _ message: String) throws -> BellFeedEntry {
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: message, at: Date())
+        return try #require(f.store.bellFeed.entries.first)
+    }
+
     @Test func verdictsAppendRecordsAndLatestWins() async throws {
         let f = makeFixture()
         let entry = try notify(f)
@@ -120,7 +125,7 @@ final class BellFeedRatingTests {
     @Test func suggestionUsesTheSnapshotTakenWhenTheEditorOpened() async throws {
         let summarizer = RatingStubSummarizer(.init(prompt: "p", rawReply: "Tests passed"))
         let f = makeFixture(summarizer: summarizer)
-        let entry = try notify(f, "CI", "all green")
+        let entry = try programNotify(f, "CI\nall green")
         let snapshot = try #require(f.store.bellRatingSnapshot(forEntryID: entry.id))
         let task = try #require(f.store.summarizationTaskForTesting(entryID: entry.id))
         #expect(await awaitBounded { await task.value }, "summarization Task did not complete")
@@ -225,7 +230,7 @@ final class BellFeedRatingTests {
     @Test func shownTextTracksSummaryOrMessageAtRatingTime() async throws {
         let summarizer = RatingStubSummarizer(.init(prompt: "p", rawReply: "Tests passed"))
         let f = makeFixture(summarizer: summarizer)
-        let entry = try notify(f, "CI", "all green")
+        let entry = try programNotify(f, "CI\nall green")
         let task = try #require(f.store.summarizationTaskForTesting(entryID: entry.id))
 
         // The summarization Task is main-actor isolated and cannot have

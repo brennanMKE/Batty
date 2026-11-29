@@ -172,7 +172,7 @@ final class BellFeedSeenDropTests {
         let dropped = try #require(store.bellDecisionHistory.records.last)
         #expect(store.summarizationTaskForTesting(entryID: dropped.entryID) == nil)
 
-        store.recordCLINotification(tabID: second.focusedPaneAnyKind.activeTabID, title: "Other", body: nil, playSound: false)
+        store.recordDesktopNotification(forTabID: second.focusedPaneAnyKind.activeTabID, message: "Other", at: Date())
         let kept = try #require(store.bellFeed.entries.first)
         let task = try #require(store.summarizationTaskForTesting(entryID: kept.id))
         #expect(await awaitBounded { await task.value })

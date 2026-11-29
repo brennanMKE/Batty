@@ -80,7 +80,7 @@ the current file; analysis should ignore a `summary` with no matching `event`.
 | `feedRecorded` | bool | `false` when the bell was seen at creation while Batty was active, so no row was added (#0555), or when the Session was muted (#0558); `feedRowPath` and `feedRowText` are then what the row would have shown |
 | `feedRowPath` | string | Row path label |
 | `feedRowText` | string, null | `summary ?? message` at record time (the summary is not there yet for a new entry); null when empty, as the row shows nothing then |
-| `summarization` | string | `scheduled`, `skippedNoSummarizer`, `skippedDisabled`, `notApplicableCollapsed`, `notApplicableNotRecorded` (no row was added) |
+| `summarization` | string | `scheduled`, `skippedNoSummarizer`, `skippedDisabled`, `skippedNoMessage` (plain BEL or blank message), `skippedAuthoredText` (`batty notify`), `notApplicableCollapsed`, `notApplicableNotRecorded` (no row was added) |
 
 `notification` is taken from the same `BellDecisionRecord` that goes into the
 in-memory decision history; the gates are not recomputed.

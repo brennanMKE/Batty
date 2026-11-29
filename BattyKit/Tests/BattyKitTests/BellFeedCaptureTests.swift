@@ -402,7 +402,7 @@ final class AppStateStoreBellCaptureTests {
     @Test func summaryRecordCarriesPromptRawReplyAndJoinsByEntryID() async throws {
         let summarizer = StubSummarizer(.init(instructions: "the instructions", prompt: "the prompt", rawReply: "  \"build failed\"  "))
         let f = makeFixture(capture: true, summarizer: summarizer)
-        f.store.recordCLINotification(tabID: f.tabID, title: "Build", body: "boom", playSound: false)
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: "Build\nboom", at: Date())
         let entryID = try #require(f.store.bellFeed.entries.first?.id)
         let task = try #require(f.store.summarizationTaskForTesting(entryID: entryID))
         await awaitTask(task)
@@ -429,12 +429,12 @@ final class AppStateStoreBellCaptureTests {
     @Test func noneAndRejectedRepliesAreRecordedWithoutUpdatingTheFeed() async throws {
         let summarizer = StubSummarizer(.init(prompt: "p", rawReply: "NONE"))
         let f = makeFixture(capture: true, summarizer: summarizer)
-        f.store.recordCLINotification(tabID: f.tabID, title: "one", body: nil, playSound: false)
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: "one", at: Date())
         let first = try #require(f.store.bellFeed.entries.first?.id)
         await awaitTask(try #require(f.store.summarizationTaskForTesting(entryID: first)))
 
         summarizer.result = .init(prompt: "p", rawReply: String(repeating: "x", count: NotificationSummary.maxLength + 1))
-        f.store.recordCLINotification(tabID: f.tabID, title: "two", body: nil, playSound: false)
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: "two", at: Date())
         let second = try #require(f.store.bellFeed.entries.first?.id)
         await awaitTask(try #require(f.store.summarizationTaskForTesting(entryID: second)))
 
@@ -452,7 +452,7 @@ final class AppStateStoreBellCaptureTests {
     @Test func failureStatusAndErrorDescriptionReachTheCapture() async throws {
         let summarizer = StubSummarizer(.init(prompt: "p", failure: .error("model exploded")))
         let f = makeFixture(capture: true, summarizer: summarizer)
-        f.store.recordCLINotification(tabID: f.tabID, title: "x", body: nil, playSound: false)
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: "x", at: Date())
         let id = try #require(f.store.bellFeed.entries.first?.id)
         await awaitTask(try #require(f.store.summarizationTaskForTesting(entryID: id)))
 
@@ -468,7 +468,7 @@ final class AppStateStoreBellCaptureTests {
     @Test func noSummaryRecordWhenCaptureWasOffAtEventTime() async throws {
         let summarizer = StubSummarizer(.init(prompt: "p", rawReply: "done"))
         let f = makeFixture(capture: false, summarizer: summarizer)
-        f.store.recordCLINotification(tabID: f.tabID, title: "x", body: nil, playSound: false)
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: "x", at: Date())
         let id = try #require(f.store.bellFeed.entries.first?.id)
         f.store.preferences.set(true, forKey: SettingsPreference.captureBellFeedDataKey)
         await awaitTask(try #require(f.store.summarizationTaskForTesting(entryID: id)))
@@ -481,7 +481,7 @@ final class AppStateStoreBellCaptureTests {
     @Test func summaryInFlightAcrossClearIsDropped() async throws {
         let summarizer = StubSummarizer(.init(prompt: "p", rawReply: "late summary"))
         let f = makeFixture(capture: true, summarizer: summarizer)
-        f.store.recordCLINotification(tabID: f.tabID, title: "x", body: nil, playSound: false)
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: "x", at: Date())
         let id = try #require(f.store.bellFeed.entries.first?.id)
         let task = try #require(f.store.summarizationTaskForTesting(entryID: id))
 
@@ -508,6 +508,25 @@ final class AppStateStoreBellCaptureTests {
         off.store.recordCLINotification(tabID: off.tabID, title: "x", body: nil, playSound: false)
         let offEvents = try await records(BellCaptureEvent.self, off.writer)
         #expect(offEvents.map(\.summarization) == [.skippedDisabled])
+
+        let bell = makeFixture(capture: true, summarizer: StubSummarizer(.init(rawReply: "invented")))
+        bell.store.preferences.set(true, forKey: SettingsPreference.summarizeNotificationsWithAIKey)
+        let bellTab = try #require(bell.store.sessions.flatMap { $0.tree.allPanes.flatMap(\.tabs) }.first { $0.id == bell.tabID })
+        bell.store.ringBell(in: bellTab)
+        let bellWriter = bell.writer
+        #expect(await awaitBounded { await bellWriter.flush() })
+        let cli = makeFixture(capture: true, summarizer: StubSummarizer(.init(rawReply: "rewritten")))
+        cli.store.recordCLINotification(tabID: cli.tabID, title: "Done", body: "Earlier: deploy", playSound: false)
+
+        let writer = cli.writer
+        #expect(await awaitBounded { await writer.flush() })
+        let objects = try readLines(cli.writer.currentFileURL)
+            .map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] ?? [:] }
+        #expect(objects.allSatisfy { $0["type"] as? String == "event" }, "a skipped row must not be followed by a summary record")
+        let reasons = objects.compactMap { $0["summarization"] as? String }
+        #expect(reasons.count == 3, "\(reasons)")
+        #expect(reasons.dropFirst().first == "skippedNoMessage", "\(reasons)")
+        #expect(reasons.last == "skippedAuthoredText", "\(reasons)")
     }
 
     @Test func droppedBellWritesAnEventWithFeedRecordedFalse() async throws {
@@ -558,7 +577,7 @@ final class AppStateStoreBellCaptureTests {
     @Test func summaryForARowVisitedBeforeTheModelRepliesIsWrittenAsCancelledWithNullRowText() async throws {
         let summarizer = GatedSummarizer(.init(prompt: "p", rawReply: "late summary"))
         let f = makeFixture(capture: true, summarizer: summarizer)
-        f.store.recordCLINotification(tabID: f.tabID, title: "Visited", body: nil, playSound: false)
+        f.store.recordDesktopNotification(forTabID: f.tabID, message: "Visited", at: Date())
         let entryID = try #require(f.store.bellFeed.entries.first?.id)
         let task = try #require(f.store.summarizationTaskForTesting(entryID: entryID))
 

@@ -342,25 +342,50 @@ final class AppStateStoreSummarizationTests {
         #expect(entry1?.summary == "tests failed")
     }
 
-    @Test func bellTickSummarizationAlsoRuns() async throws {
-        let summarizer = RecordingSummarizer(result: "bell rang")
+    @Test func plainBellIsNotSummarized() throws {
+        let summarizer = RecordingSummarizer(result: "OSC 9 message: session ended")
         let store = makeStore(summarizer: summarizer)
         store.selectedSessionID = nil
-
-        let session = store.sessions[0]
-        let tab = session.tree.allPanes[0].tabs[0]
+        let tab = store.sessions[0].tree.allPanes[0].tabs[0]
 
         store.preferences.set(true, forKey: SettingsPreference.summarizeNotificationsWithAIKey)
         store.ringBell(in: tab)
-        let entryID = store.bellFeed.entries.first!.id
+        let entry = try #require(store.bellFeed.entries.first)
 
-        let task = try #require(store.summarizationTaskForTesting(entryID: entryID),
-                                 "toggle on with a summarizer must schedule a summarization Task")
-        let result = await awaitSummarizationTask(task)
-        #expect(result == .completed, "summarization Task did not complete within the hang-guard bound")
+        #expect(store.summarizationTaskForTesting(entryID: entry.id) == nil)
+        #expect(summarizer.calls.isEmpty)
+        #expect(entry.summary == nil)
+        #expect(entry.displayText == nil)
+    }
 
-        #expect(store.bellFeed.entries.first != nil)
-        #expect(store.bellFeed.entries.first?.summary == "bell rang")
+    @Test func cliNotifyIsNotSummarized() throws {
+        let summarizer = RecordingSummarizer(result: "deploy cancelled")
+        let store = makeStore(summarizer: summarizer)
+        store.selectedSessionID = nil
+        let tab = store.sessions[0].tree.allPanes[0].tabs[0]
+
+        store.preferences.set(true, forKey: SettingsPreference.summarizeNotificationsWithAIKey)
+        store.recordCLINotification(tabID: tab.id, title: "longtask.sh finished (exit 0)",
+                                    body: "Earlier: deploy.sh exited 2", playSound: false)
+        let entry = try #require(store.bellFeed.entries.first)
+
+        #expect(store.summarizationTaskForTesting(entryID: entry.id) == nil)
+        #expect(summarizer.calls.isEmpty)
+        #expect(entry.displayText == "longtask.sh finished (exit 0)\nEarlier: deploy.sh exited 2")
+    }
+
+    @Test func blankOSCMessageIsNotSummarized() throws {
+        let summarizer = RecordingSummarizer(result: "invented")
+        let store = makeStore(summarizer: summarizer)
+        store.selectedSessionID = nil
+        let tab = store.sessions[0].tree.allPanes[0].tabs[0]
+
+        store.preferences.set(true, forKey: SettingsPreference.summarizeNotificationsWithAIKey)
+        store.recordDesktopNotification(forTabID: tab.id, message: "   ", at: Date())
+        let entry = try #require(store.bellFeed.entries.first)
+
+        #expect(store.summarizationTaskForTesting(entryID: entry.id) == nil)
+        #expect(summarizer.calls.isEmpty)
     }
 }
 
@@ -403,6 +428,10 @@ struct BellFeedStoreUpdateSummaryTests {
 // MARK: - FoundationModelsNotificationSummarizer prompt
 
 struct NotificationSummarizerPromptTests {
+
+    @Test func instructionsDoNotNameAProtocol() {
+        #expect(!FoundationModelsNotificationSummarizer.instructions.contains("OSC"))
+    }
 
     @Test func promptIncludesMessageAndContext() {
         let prompt = FoundationModelsNotificationSummarizer.prompt(
@@ -499,5 +528,40 @@ struct BellFeedStoreRemovalHookTests {
         if case .collapsed = outcome {} else { Issue.record("expected a collapse") }
         #expect(calls().isEmpty)
         #expect(store.entries.count == 1)
+    }
+}
+
+// MARK: - AppStateStore.summarizationSkipReason
+
+@MainActor
+struct SummarizationSkipReasonTests {
+
+    private func entry(_ source: BellSource, _ message: String?) -> BellFeedEntry {
+        BellFeedEntry(timestamp: Date(timeIntervalSince1970: 1_000), windowID: UUID(), sessionID: UUID(),
+                      paneID: UUID(), tabID: UUID(), surfaceID: UUID(), message: message, source: source)
+    }
+
+    @Test func plainBellSkipsForNoMessage() {
+        #expect(AppStateStore.summarizationSkipReason(for: entry(.bell, nil)) == .skippedNoMessage)
+    }
+
+    @Test func emptyOSCSkipsForNoMessage() {
+        #expect(AppStateStore.summarizationSkipReason(for: entry(.osc, "")) == .skippedNoMessage)
+    }
+
+    @Test func whitespaceOSCSkipsForNoMessage() {
+        #expect(AppStateStore.summarizationSkipReason(for: entry(.osc, "\n ")) == .skippedNoMessage)
+    }
+
+    @Test func cliSkipsForAuthoredText() {
+        #expect(AppStateStore.summarizationSkipReason(for: entry(.cli, "Done")) == .skippedAuthoredText)
+    }
+
+    @Test func emptyCLISkipsForAuthoredText() {
+        #expect(AppStateStore.summarizationSkipReason(for: entry(.cli, "")) == .skippedAuthoredText)
+    }
+
+    @Test func oscWithMessageIsSummarized() {
+        #expect(AppStateStore.summarizationSkipReason(for: entry(.osc, "build failed")) == nil)
     }
 }

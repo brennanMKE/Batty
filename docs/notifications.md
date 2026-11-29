@@ -457,6 +457,12 @@ Wired in:
 | `WindowRuntime.removeSession(id:)` | Union of every `tab.id` across every pane in the session |
 | `WindowRuntime.tearDownForWindowClose()` (called by `RootWindowView.windowWillClose`) | Every Tab in the Window |
 
+With "Summarize notifications with AI" on, only rows from a program's
+OSC 9 / OSC 777 notification that carry text are summarized; command exit
+rows (`<label> exited N`) arrive the same way and are summarized too. A
+plain BEL has no message and keeps its path-only row, and a `batty notify`
+row keeps the title and body the sender wrote (#0761).
+
 Any row leaving the Feed (a close, a visit's prune, Clear Read, or cap
 eviction) cancels its in-flight AI summarization: `BellFeedStore` reports the
 removed row ids through `onEntriesRemoved`, and `AppStateStore` cancels those

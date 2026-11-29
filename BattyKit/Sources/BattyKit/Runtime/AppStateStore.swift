@@ -3511,6 +3511,7 @@ public final class AppStateStore {
     ) -> BellCaptureSummarization {
         guard let summarizer = notificationSummarizer else { return .skippedNoSummarizer }
         guard SettingsPreference.resolvedSummarizeNotificationsWithAI(defaults: preferences) else { return .skippedDisabled }
+        if let skip = Self.summarizationSkipReason(for: entry) { return skip }
         let entryID = entry.id
         let message = entry.message
         let tabTitleCopy = tabTitle
@@ -3549,11 +3550,23 @@ public final class AppStateStore {
         return .scheduled
     }
 
+    /// Only program notifications with text are summarized. A row with no
+    /// message gives the model nothing but titles and its own instructions,
+    /// so any reply is invented; `batty notify` text was written on purpose.
+    static func summarizationSkipReason(for entry: BellFeedEntry) -> BellCaptureSummarization? {
+        if entry.source == .cli { return .skippedAuthoredText }
+        guard let message = entry.message,
+              !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .skippedNoMessage
+        }
+        return nil
+    }
+
     /// Test-only. The summarization `Task` `scheduleSummarization` started
-    /// for `entryID`, if it started one at all. `nil` means a nil summarizer
-    /// or a disabled toggle made `scheduleSummarization` return before ever
-    /// creating a `Task` — a synchronous "was this skipped" answer, not "not
-    /// found yet". A plain read accessor rather than an awaited helper: the
+    /// for `entryID`, if it started one at all. `nil` means a nil summarizer,
+    /// a disabled toggle, or a row `summarizationSkipReason(for:)` skips made
+    /// `scheduleSummarization` return before ever creating a `Task` — a
+    /// synchronous "was this skipped" answer, not "not found yet". A plain read accessor rather than an awaited helper: the
     /// bounded await belongs in the test target, on the shared `ResumeOnce`
     /// (`BattyKit/Tests/BattyKitTests/ResumeOnce.swift`), not duplicated here
     /// in production source.

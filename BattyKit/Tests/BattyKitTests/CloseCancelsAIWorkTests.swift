@@ -517,7 +517,7 @@ final class CloseCancelsAIWorkTests {
     // MARK: - Summarization
 
     private func scheduleRow(_ store: AppStateStore, tabID: UUID, _ title: String) throws -> Task<Void, Never> {
-        store.recordCLINotification(tabID: tabID, title: title, body: nil, playSound: false)
+        store.recordDesktopNotification(forTabID: tabID, message: title, at: Date())
         let entry = try #require(store.bellFeed.entries.first { $0.message == title })
         return try #require(store.summarizationTaskForTesting(entryID: entry.id))
     }

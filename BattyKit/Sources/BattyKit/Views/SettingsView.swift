@@ -463,7 +463,7 @@ private struct NotificationsSettingsView: View {
                 Toggle("Use Apple Intelligence to summarize notifications", isOn: $summarizeWithAI)
                     .disabled(!aiSummarySupported)
                 if aiSummarySupported {
-                    Text("Generates a short description of each bell so bursts of notifications are distinguishable. On-device only.")
+                    Text("Generates a short description of each notification a program sends, so bursts are distinguishable. Plain bells and `batty notify` keep their own text. On-device only.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
