@@ -189,6 +189,8 @@ extension BellListCommand: CapabilitiesDescribable {
 }
 
 extension BellClearCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Rows stay in the Feed and focus doesn't move. With no target, the calling Session." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
             properties: [
@@ -205,6 +207,8 @@ extension BellClearCommand: CapabilitiesDescribable {
 }
 
 extension BellJumpCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Brings Batty forward on the row's Session, Pane and Tab and marks it read; repeated calls walk older unread rows. Nothing unread: nothing happens." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
             properties: [

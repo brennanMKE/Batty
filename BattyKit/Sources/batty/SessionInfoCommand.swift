@@ -330,6 +330,8 @@ struct SessionCloseCommand: ParsableCommand {
 }
 
 extension SessionCloseCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Refused when a Tab needs confirmation to close (there is no force) or when it would leave Batty with no Session." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to close (from `new` or `list --json`). Required unless --self.", required: false),

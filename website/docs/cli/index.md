@@ -125,6 +125,8 @@ Hints: idempotent
 
 Close a session, ending every Tab's Terminal Session across its panes.
 
+Refused when a Tab needs confirmation to close (there is no force) or when it would leave Batty with no Session.
+
 Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -137,6 +139,8 @@ Hints: destructive
 ### `batty session remind`
 
 Set, replace or cancel a session's Reminder.
+
+Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one).
 
 Hints: none
 
@@ -152,9 +156,7 @@ Hints: none
 | `--tomorrow` | flag | boolean | no | false |  |  | Fire tomorrow, at --at or the app's default Tomorrow time. |
 
 - specify exactly one of --in, --tomorrow, --at or --cancel
-- specify exactly one of --in, --tomorrow, --at or --cancel
 - give the text once: as an argument or with --note
-- the text or --note is not valid with --cancel
 - the text or --note is not valid with --cancel
 
 ### `batty session rename`
@@ -176,6 +178,8 @@ Hints: idempotent
 
 Set or reset a session's color, symbol and Theme.
 
+Every value is checked before anything changes. Theme names ignore case. A Session opened from a Project takes its symbol from the Project.
+
 Hints: idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -195,11 +199,12 @@ Hints: idempotent
 - --color and --reset-color can't be used together
 - use --symbol, --symbol-name or --reset-symbol, not more than one
 - use --theme, --dark-theme/--light-theme or --no-theme, not more than one
-- use --theme, --dark-theme/--light-theme or --no-theme, not more than one
 
 ### `batty session mute`
 
 Mute a session's notifications.
+
+New bells from the Session add no Bell Feed row and no notification; rows already in the Feed stay. Muting a muted Session succeeds.
 
 Hints: idempotent
 
@@ -211,6 +216,8 @@ Hints: idempotent
 ### `batty session unmute`
 
 Unmute a session's notifications.
+
+Bells dropped while muted don't come back.
 
 Hints: idempotent
 
@@ -278,6 +285,8 @@ Hints: idempotent
 
 Hide a pane (the eye-toggle's CLI equivalent), leaving it in the split but out of view.
 
+Idempotent. Refused for a Session's only visible Pane.
+
 Hints: idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -287,6 +296,8 @@ Hints: idempotent
 ### `batty pane show`
 
 Show (un-hide) a pane by id, printing nothing on success.
+
+Needs the Pane's id (a hidden Pane has no shell to call from); find it with `list` (`isHidden`).
 
 Hints: idempotent
 
@@ -371,6 +382,8 @@ Hints: idempotent
 
 Close a tab.
 
+Closing a Pane's last Tab closes the Pane, and a Session's last Tab closes the Session. Refused for a Tab with a running process and for the app's last Tab.
+
 Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -397,6 +410,8 @@ Hints: read-only, idempotent
 
 Open a saved Project as a Session, or focus its Session if one is open.
 
+The name matches case-insensitively. New or changed startup commands need the user's approval in Batty; unanswered within 120 seconds, nothing opens (exit 8).
+
 Hints: none
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -408,6 +423,8 @@ Hints: none
 ### `batty project create`
 
 Save a new Project: its root, look, layout and background.
+
+Needs name and path unless from-session. Defaults: blue, folder symbol, the Settings Theme, one terminal Pane, no background. A name already in use fails. Startup commands are approved on first open, not here.
 
 Hints: none
 
@@ -442,18 +459,17 @@ Hints: none
 - --color and --color-hex can't be used together
 - --symbol and --symbol-name can't be used together
 - use one of --theme, --theme-dark/--theme-light and --no-theme
-- use one of --theme, --theme-dark/--theme-light and --no-theme
 - use one of --preset, --layout, --layout-json and --from-session
 - use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --no-background
 - --no-background can't be used with --opacity or --terminal-opacity
-- --no-background can't be used with --opacity or --terminal-opacity
-- --background-set and --background-image go together
 - --background-set and --background-image go together
 - --session needs --from-session
 
 ### `batty project edit`
 
 Change the given fields of a saved Project.
+
+Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout; open Sessions get a layout change the next time the Project opens.
 
 Hints: idempotent
 
@@ -489,12 +505,9 @@ Hints: idempotent
 - --color and --color-hex can't be used together
 - --symbol and --symbol-name can't be used together
 - use one of --theme, --theme-dark/--theme-light and --no-theme
-- use one of --theme, --theme-dark/--theme-light and --no-theme
 - use one of --preset, --layout, --layout-json and --from-session
 - use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --no-background
 - --no-background can't be used with --opacity or --terminal-opacity
-- --no-background can't be used with --opacity or --terminal-opacity
-- --background-set and --background-image go together
 - --background-set and --background-image go together
 - --session needs --from-session
 
@@ -514,6 +527,8 @@ Hints: read-only, idempotent
 ### `batty background apply`
 
 Set the background of a live session, pane or tab.
+
+A new image starts at 30% opacity unless opacity is given; replacing an image keeps its opacity. Only opacity/terminal-opacity changes the current image. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project.
 
 Hints: idempotent
 
@@ -535,8 +550,6 @@ Hints: idempotent
 - use at most one of --session, --pane and --tab
 - use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --none
 - --none can't be used with --opacity or --terminal-opacity
-- --none can't be used with --opacity or --terminal-opacity
-- --background-set and --background-image go together
 - --background-set and --background-image go together
 
 ## `reminder`
@@ -544,6 +557,8 @@ Hints: idempotent
 ### `batty reminder list`
 
 List pending and due Reminders.
+
+session never falls back to BATTY_SESSION_ID.
 
 Hints: read-only, idempotent
 
@@ -581,6 +596,8 @@ Hints: read-only, idempotent
 
 Mark Bell Feed rows read.
 
+Rows stay in the Feed and focus doesn't move. With no target, the calling Session.
+
 Hints: idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -596,6 +613,8 @@ Hints: idempotent
 
 Go to the newest unread Bell Feed row.
 
+Brings Batty forward on the row's Session, Pane and Tab and marks it read; repeated calls walk older unread rows. Nothing unread: nothing happens.
+
 Hints: none
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -607,6 +626,8 @@ Hints: none
 ### `batty server start`
 
 Run a dev server in a terminal Pane and list it in the toolbar's Servers, printing the server's id.
+
+The command runs in a new terminal Pane split from the calling Pane; the keyboard stays there. The same port again reuses that server and terminal, replaces the command and restarts. Once the port listens, a Process Status Pane opens on it (no-process-view skips it).
 
 Hints: none
 
@@ -627,6 +648,8 @@ Hints: none
 
 List a server already listening on 127.0.0.1 in the toolbar's Servers and watch its process, printing the server's id.
 
+Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server.
+
 Hints: idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -644,6 +667,8 @@ Hints: idempotent
 
 Serve a folder on 127.0.0.1, printing the server's id.
 
+Uses photon when installed, else Batty's built-in server (which reloads open pages on file changes unless no-inject). Binds 127.0.0.1 only. The same folder again reuses its server.
+
 Hints: none
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
@@ -660,7 +685,7 @@ Hints: none
 
 ### `batty server list`
 
-List the servers in the toolbar's Servers, one per line: id, name, port, kind (terminal, external, static or photon), state, url.
+List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url.
 
 Hints: read-only, idempotent
 
@@ -671,6 +696,8 @@ Hints: read-only, idempotent
 ### `batty server stop`
 
 Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.
+
+A stop closes the server's Process Status Pane unless it watches another process or is its Session's only Pane. The terminal Pane stays; close-terminal also closes its Tab. The reply lists what closed in closedPaneIDs and closedTabIDs.
 
 Hints: destructive, idempotent
 
@@ -711,6 +738,8 @@ Hints: none
 ### `batty server tailnet`
 
 Share a listed server on your tailnet with tailscale serve, printing its id and tailnet URL; --off stops.
+
+Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made: on off, when the server leaves the list, and when Batty quits.
 
 Hints: idempotent, open-world
 

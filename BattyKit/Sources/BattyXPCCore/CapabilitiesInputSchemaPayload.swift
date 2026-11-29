@@ -89,6 +89,9 @@ public nonisolated struct CapabilitiesPropertyPayload: Codable, Sendable, Equata
     /// JSON Schema `maximum` — the upper bound of a numeric parameter
     /// (`--timeout`, bounded by `WaitTimeout.maximumSeconds`).
     public let maximum: Int?
+    /// JSON Schema `deprecated`: still accepted on the CLI for old scripts,
+    /// but has no effect, so MCP leaves it out of the tool's parameters.
+    public let deprecated: Bool?
 
     enum CodingKeys: String, CodingKey {
         case cliKind
@@ -101,6 +104,7 @@ public nonisolated struct CapabilitiesPropertyPayload: Codable, Sendable, Equata
         case defaultValue = "default"
         case minimum
         case maximum
+        case deprecated
     }
 
     public init(
@@ -113,7 +117,8 @@ public nonisolated struct CapabilitiesPropertyPayload: Codable, Sendable, Equata
         enumValueNames: [String: [String]]? = nil,
         defaultValue: String? = nil,
         minimum: Int? = nil,
-        maximum: Int? = nil
+        maximum: Int? = nil,
+        deprecated: Bool? = nil
     ) {
         self.cliKind = cliKind
         self.names = names
@@ -125,6 +130,7 @@ public nonisolated struct CapabilitiesPropertyPayload: Codable, Sendable, Equata
         self.defaultValue = defaultValue
         self.minimum = minimum
         self.maximum = maximum
+        self.deprecated = deprecated
     }
 }
 
@@ -186,6 +192,12 @@ public nonisolated struct CapabilitiesConstraintPayload: Codable, Sendable, Equa
     /// trailing newline; where it isn't (`command`, `path`), this is a
     /// paraphrase using a `<kind>` placeholder instead of an interpolated
     /// value.
+    ///
+    /// One rule can span several entries that share one description (a
+    /// conflict between one parameter and two others is two
+    /// `mutuallyExclusive` entries); renderers list each distinct
+    /// description once (`CapabilitiesInputSchemaPayload
+    /// .constraintDescriptions(excluding:)`).
     public let description: String
 
     public init(
@@ -251,6 +263,19 @@ public nonisolated struct CapabilitiesInputSchemaPayload: Codable, Sendable, Equ
     /// A verb with no parameters at all (`ping`) — still a well-formed,
     /// empty JSON Schema object, not an absent field.
     public static let empty = CapabilitiesInputSchemaPayload()
+
+    /// Each distinct constraint description once, in first-seen order,
+    /// leaving out any constraint that names a parameter in `hidden`.
+    public func constraintDescriptions(excluding hidden: Set<String> = []) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for conflict in conflicts {
+            let named = (conflict.parameters ?? []) + [conflict.parameter, conflict.requiresParameter].compactMap { $0 }
+            guard !named.contains(where: hidden.contains), seen.insert(conflict.description).inserted else { continue }
+            result.append(conflict.description)
+        }
+        return result
+    }
 }
 
 /// MCP `tools/list`'s behavioral hints (spec since rev 2025-03-26): hints,

@@ -76,9 +76,9 @@ struct MCPToolCatalogTests {
         }
     }
 
-    @Test func toolPropertiesMatchVerbPropertiesExceptJSON() {
+    @Test func toolPropertiesMatchVerbPropertiesExceptJSONAndDeprecated() {
         for tool in catalog().tools {
-            let verbProperties = tool.verb.inputSchema.properties.filter { $0.key != "json" }
+            let verbProperties = tool.verb.inputSchema.properties.filter { $0.key != "json" && $0.value.deprecated != true }
             let toolProperties = properties(tool)
             #expect(Set(toolProperties.keys) == Set(verbProperties.keys), "\(tool.name)")
             for (key, property) in verbProperties {
@@ -421,5 +421,78 @@ struct MCPToolCatalogTests {
     @Test func tabNewArgumentsPassNotify() throws {
         let argv = try catalog().arguments(forToolName: "tab_new", callArguments: ["command": .string("deploy.sh"), "notify": .bool(true)])
         #expect(argv.contains("--notify"))
+    }
+
+    // MARK: - Descriptions (#0752)
+
+    private func constraintLines(_ description: String) -> [String] {
+        guard let range = description.range(of: "Constraints:\n") else { return [] }
+        return description[range.upperBound...].split(separator: "\n").map(String.init).filter { $0.hasPrefix("- ") }
+    }
+
+    private func occurrences(of text: String, in description: String) -> Int {
+        description.components(separatedBy: text).count - 1
+    }
+
+    @Test func eachConstraintLineAppearsOnce() throws {
+        for tool in catalog().tools {
+            let lines = constraintLines(tool.description)
+            #expect(Set(lines).count == lines.count, "\(tool.name)")
+        }
+        let remind = try #require(catalog().tool(named: "session_remind"))
+        #expect(occurrences(of: "specify exactly one of --in, --tomorrow, --at or --cancel", in: remind.description) == 1)
+        let set = try #require(catalog().tool(named: "session_set"))
+        #expect(occurrences(of: "use --theme, --dark-theme/--light-theme or --no-theme, not more than one", in: set.description) == 1)
+        for name in ["background_apply", "project_create"] {
+            let tool = try #require(catalog().tool(named: name))
+            #expect(occurrences(of: "--background-set and --background-image go together", in: tool.description) == 1, "\(name)")
+        }
+    }
+
+    @Test func constraintsNamingHiddenParametersAreLeftOut() throws {
+        let new = try #require(catalog().tool(named: "new"))
+        #expect(!new.description.contains("--json"))
+        #expect(new.verb.inputSchema.conflicts.contains { $0.parameters?.contains("json") ?? false })
+    }
+
+    @Test func agentNotesFollowTheAbstract() throws {
+        let mute = try #require(catalog().tool(named: "session_mute"))
+        let notes = try #require(mute.verb.agentNotes)
+        #expect(mute.description.hasPrefix(mute.verb.abstract + "\n\n" + notes))
+        #expect(mute.description.contains("rows already in the Feed stay"))
+        let remind = try #require(catalog().tool(named: "session_remind"))
+        let remindNotes = try #require(remind.verb.agentNotes)
+        let notesRange = try #require(remind.description.range(of: remindNotes))
+        let constraintsRange = try #require(remind.description.range(of: "Constraints:"))
+        #expect(notesRange.upperBound <= constraintsRange.lowerBound)
+    }
+
+    @Test func toolDescriptionsDescribeNoTextLayout() {
+        let banned = ["one per line", "per line", "plain text", "plain-text", "prints one line", "unless --json", "example: batty"]
+        for tool in catalog().tools {
+            let text = tool.description.lowercased()
+            for phrase in banned {
+                #expect(!text.contains(phrase), "\(tool.name): \(phrase)")
+            }
+        }
+    }
+
+    @Test func deprecatedParametersAreNotToolParameters() throws {
+        for name in ["server_stop", "server_restart", "server_unshare", "server_tailnet"] {
+            let tool = try #require(catalog().tool(named: name))
+            #expect(properties(tool)["pane"] == nil, "\(name)")
+            #expect(tool.verb.inputSchema.properties["pane"]?.deprecated == true, "\(name)")
+        }
+        #expect(throws: MCPArgumentError.unknownArgument("pane")) {
+            try catalog().arguments(forToolName: "server_stop", callArguments: ["port": .int(8080), "pane": .string("x")])
+        }
+    }
+
+    @Test func toolDescriptionsStayWithinBudget() {
+        let tools = catalog().tools
+        #expect(tools.reduce(0) { $0 + $1.description.count } <= 11_000)
+        for tool in tools {
+            #expect((tool.verb.agentNotes?.count ?? 0) <= 300, "\(tool.name)")
+        }
     }
 }

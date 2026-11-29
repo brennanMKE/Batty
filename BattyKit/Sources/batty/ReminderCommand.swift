@@ -56,6 +56,8 @@ struct ReminderListCommand: ParsableCommand {
 }
 
 extension ReminderListCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "session never falls back to BATTY_SESSION_ID." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Only this session's Reminders.", required: false),

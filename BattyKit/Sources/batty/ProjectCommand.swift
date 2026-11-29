@@ -210,6 +210,8 @@ struct ProjectOpenCommand: ParsableCommand {
 }
 
 extension ProjectOpenCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "The name matches case-insensitively. New or changed startup commands need the user's approval in Batty; unanswered within \(ProjectOpenRequest.confirmationBoundSeconds) seconds, nothing opens (exit 8)." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "name": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Name of the saved Project (case-insensitive).", required: true),

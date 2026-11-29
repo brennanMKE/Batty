@@ -364,12 +364,16 @@ struct ProjectEditCommand: ParsableCommand {
 }
 
 extension ProjectCreateCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Needs name and path unless from-session. Defaults: blue, folder symbol, the Settings Theme, one terminal Pane, no background. A name already in use fails. Startup commands are approved on first open, not here." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: ProjectWriteOptions.properties(edit: false), conflicts: ProjectWriteOptions.conflicts)
     }
 }
 
 extension ProjectEditCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout; open Sessions get a layout change the next time the Project opens." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         var properties = ProjectWriteOptions.properties(edit: true)
         properties["target"] = CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "The saved Project's name (case-insensitive) or id.", required: true)

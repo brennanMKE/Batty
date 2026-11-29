@@ -41,8 +41,10 @@ PAYLOAD = {
                                "enumValueNames": {"horizontal": ["-h"], "vertical": ["-v"]}, "names": [], "type": "string"},
                  "path": {"cliKind": "positional", "cliRequired": False, "description": "Where.", "names": [], "type": "string"},
              },
-             "conflicts": [{"description": "--a and --b clash", "kind": "mutuallyExclusive", "parameters": ["a", "b"]}],
-         }},
+             "conflicts": [{"description": "--a and --b clash", "kind": "mutuallyExclusive", "parameters": ["a", "b"]},
+                           {"description": "--c pairs <d>", "kind": "mutuallyExclusive", "parameters": ["c", "d"]},
+                           {"description": "--a and --b clash", "kind": "mutuallyExclusive", "parameters": ["a", "c"]}],
+         }, "agentNotes": "Notes <here> & there."},
         {"name": "pane close", "abstract": "Close.", "aliases": [], "annotations": HINTS, "inputSchema": EMPTY},
         {"name": "id", "abstract": "Id.", "aliases": [], "annotations": HINTS, "inputSchema": EMPTY},
     ],
@@ -82,6 +84,13 @@ check("| `<path>` | positional |" in md, "positional rendered as <name>")
 check("horizontal (-h), vertical (-v)" in md, "enum aliases")
 check("1–9" in md, "range")
 check("- --a and --b clash" in md, "conflicts listed")
+check(md.count("- --a and --b clash") == 1, "md lists a repeated conflict once")
+check(md.index("- --a and --b clash") < md.index("- --c pairs <d>"), "conflicts keep first-seen order")
+check(page.count("--a and --b clash") == 1, "html lists a repeated conflict once")
+check("\n\nNotes <here> & there.\n" in md, "md renders agentNotes")
+check(md.index("Split <the> pane") < md.index("Notes <here>") < md.index("Aliases: `sp`"), "md agentNotes follow the abstract")
+check("<p>Notes &lt;here&gt; &amp; there.</p>" in page, "html renders agentNotes escaped")
+check("Notes" not in md.split("### `batty ping`")[1].split("###")[0], "no notes paragraph without agentNotes")
 check("Hints: read-only, idempotent" in md and "Hints: none" in md, "hints")
 check("No parameters." in md, "empty schema")
 

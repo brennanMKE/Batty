@@ -222,4 +222,14 @@ struct CapabilitiesCommandTests {
         #expect(!json.contains("agent skill"))
         #expect(!json.contains("git clone"))
     }
+
+    @Test func agentNotesReachTheVerbPayload() throws {
+        let verbs = CapabilitiesCommand.verbs(flags: .allOnForTests)
+        let mute = try #require(verbs.first { $0.name == "session mute" })
+        #expect(mute.agentNotes != nil)
+        let ping = try #require(verbs.first { $0.name == "ping" })
+        #expect(ping.agentNotes == nil)
+        let raw = try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(ping)) as? [String: Any])
+        #expect(raw["agentNotes"] == nil)
+    }
 }

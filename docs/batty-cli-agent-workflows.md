@@ -520,10 +520,13 @@ can't drift from the CLI:
 
 - One tool per verb, except `mcp`, `agent install` and `agent context`. The tool name is the
   verb path with spaces as underscores (`pane_split`, `session_remind`).
-- Parameters are the verb's `inputSchema` properties without `json`; the
+- Parameters are the verb's `inputSchema` properties without `json` and
+  without properties marked `deprecated` (accepted on the CLI but no-ops); the
   Batty-only keys (`cliKind`, `names`, `enumValueNames`, `cliRequired`,
-  `conflicts`) are dropped, and each conflict's description is appended to the
-  tool description under "Constraints:".
+  `conflicts`) are dropped.
+- The tool description is the verb's `abstract`, then its `agentNotes` when it
+  has them, then under "Constraints:" each distinct conflict description once,
+  leaving out conflicts that name a hidden parameter.
 - A call re-runs the same `batty` binary with the verb's argv, adding `--json`
   when the verb has it (not with `new --no-wait`). The child inherits the
   server's environment, so omitted targets resolve through `BATTY_*` as usual.

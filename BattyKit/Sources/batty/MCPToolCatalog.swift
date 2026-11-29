@@ -82,12 +82,17 @@ nonisolated struct MCPToolCatalog: Sendable {
     }
 
     private static func tool(for verb: CapabilitiesVerbPayload) -> MCPTool {
+        let hidden = hiddenKeys(verb)
         var description = verb.abstract
-        if !verb.inputSchema.conflicts.isEmpty {
-            description += "\n\nConstraints:\n" + verb.inputSchema.conflicts.map { "- \($0.description)" }.joined(separator: "\n")
+        if let notes = verb.agentNotes {
+            description += "\n\n" + notes
+        }
+        let constraints = verb.inputSchema.constraintDescriptions(excluding: hidden)
+        if !constraints.isEmpty {
+            description += "\n\nConstraints:\n" + constraints.map { "- \($0)" }.joined(separator: "\n")
         }
         var properties: [String: MCPJSONValue] = [:]
-        for (key, property) in verb.inputSchema.properties where key != jsonProperty {
+        for (key, property) in verb.inputSchema.properties where !hidden.contains(key) {
             var schema: [String: MCPJSONValue] = [
                 "type": .string(property.type),
                 "description": .string(property.description),
@@ -109,7 +114,7 @@ nonisolated struct MCPToolCatalog: Sendable {
             }
             properties[key] = .object(schema)
         }
-        let required = verb.inputSchema.required.filter { $0 != jsonProperty }.sorted()
+        let required = verb.inputSchema.required.filter { !hidden.contains($0) }.sorted()
         let inputSchema: MCPJSONValue = .object([
             "type": .string("object"),
             "properties": .object(properties),
@@ -123,6 +128,15 @@ nonisolated struct MCPToolCatalog: Sendable {
             annotations: verb.annotations,
             verb: verb
         )
+    }
+
+    /// Parameters a tool never exposes: `json`, and deprecated no-ops.
+    private static func hiddenKeys(_ verb: CapabilitiesVerbPayload) -> Set<String> {
+        var keys: Set<String> = [jsonProperty]
+        for (key, property) in verb.inputSchema.properties where property.deprecated == true {
+            keys.insert(key)
+        }
+        return keys
     }
 
     private static func typedDefault(_ value: String, type: String) -> MCPJSONValue? {
@@ -143,11 +157,12 @@ nonisolated struct MCPToolCatalog: Sendable {
     func arguments(forToolName name: String, callArguments: [String: MCPJSONValue]) throws(MCPArgumentError) -> [String] {
         guard let verb = verb(forToolName: name) else { throw .unknownArgument(name) }
         let properties = verb.inputSchema.properties
+        let hidden = Self.hiddenKeys(verb)
         for (key, value) in callArguments {
-            guard key != Self.jsonProperty, let property = properties[key] else { throw .unknownArgument(key) }
+            guard !hidden.contains(key), let property = properties[key] else { throw .unknownArgument(key) }
             try Self.validate(value, for: property, named: key)
         }
-        for key in verb.inputSchema.required where key != Self.jsonProperty && callArguments[key] == nil {
+        for key in verb.inputSchema.required where !hidden.contains(key) && callArguments[key] == nil {
             throw .missingRequired(key)
         }
         for conflict in verb.inputSchema.conflicts where conflict.kind == .exactlyOne {

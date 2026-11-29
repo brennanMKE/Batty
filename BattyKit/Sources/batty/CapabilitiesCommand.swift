@@ -31,6 +31,12 @@ import Foundation
 /// exists.
 protocol CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { get }
+    /// See `CapabilitiesVerbPayload.agentNotes` for the writing rules.
+    nonisolated static var agentNotes: String? { get }
+}
+
+extension CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { nil }
 }
 
 /// `batty capabilities` — a static, compiled-in description of this build's
@@ -120,7 +126,8 @@ struct CapabilitiesCommand: ParsableCommand {
                 abstract: config.abstract,
                 aliases: config.aliases,
                 inputSchema: (type as? CapabilitiesDescribable.Type)?.capabilitiesInputSchema ?? .empty,
-                annotations: Self.annotations(forVerbPath: verbPath)
+                annotations: Self.annotations(forVerbPath: verbPath),
+                agentNotes: (type as? CapabilitiesDescribable.Type)?.agentNotes
             )]
         }
         return config.subcommands.flatMap { collectVerbs(from: $0, prefix: path) }

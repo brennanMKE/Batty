@@ -97,6 +97,8 @@ struct TabCloseCommand: ParsableCommand {
 }
 
 extension TabCloseCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Closing a Pane's last Tab closes the Pane, and a Session's last Tab closes the Session. Refused for a Tab with a running process and for the app's last Tab." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id to close (from `list --json`). Required unless --self.", required: false),

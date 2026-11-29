@@ -122,6 +122,7 @@
         </table>
         <h3 id="verb-session-close"><code>batty session close</code></h3>
         <p>Close a session, ending every Tab&#x27;s Terminal Session across its panes.</p>
+        <p>Refused when a Tab needs confirmation to close (there is no force) or when it would leave Batty with no Session.</p>
         <p>Hints: destructive</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -135,6 +136,7 @@
         </ul>
         <h3 id="verb-session-remind"><code>batty session remind</code></h3>
         <p>Set, replace or cancel a session&#x27;s Reminder.</p>
+        <p>Setting a Reminder replaces the Session&#x27;s existing one; cancel succeeds when none is pending. tomorrow without at fires at the app&#x27;s Tomorrow time (9:00 AM until the user picks one).</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -151,9 +153,7 @@
         </table>
         <ul>
             <li>specify exactly one of --in, --tomorrow, --at or --cancel</li>
-            <li>specify exactly one of --in, --tomorrow, --at or --cancel</li>
             <li>give the text once: as an argument or with --note</li>
-            <li>the text or --note is not valid with --cancel</li>
             <li>the text or --note is not valid with --cancel</li>
         </ul>
         <h3 id="verb-session-rename"><code>batty session rename</code></h3>
@@ -173,6 +173,7 @@
         </ul>
         <h3 id="verb-session-set"><code>batty session set</code></h3>
         <p>Set or reset a session&#x27;s color, symbol and Theme.</p>
+        <p>Every value is checked before anything changes. Theme names ignore case. A Session opened from a Project takes its symbol from the Project.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -194,10 +195,10 @@
             <li>--color and --reset-color can&#x27;t be used together</li>
             <li>use --symbol, --symbol-name or --reset-symbol, not more than one</li>
             <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
-            <li>use --theme, --dark-theme/--light-theme or --no-theme, not more than one</li>
         </ul>
         <h3 id="verb-session-mute"><code>batty session mute</code></h3>
         <p>Mute a session&#x27;s notifications.</p>
+        <p>New bells from the Session add no Bell Feed row and no notification; rows already in the Feed stay. Muting a muted Session succeeds.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -208,6 +209,7 @@
         </table>
         <h3 id="verb-session-unmute"><code>batty session unmute</code></h3>
         <p>Unmute a session&#x27;s notifications.</p>
+        <p>Bells dropped while muted don&#x27;t come back.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -271,6 +273,7 @@
         </table>
         <h3 id="verb-pane-hide"><code>batty pane hide</code></h3>
         <p>Hide a pane (the eye-toggle&#x27;s CLI equivalent), leaving it in the split but out of view.</p>
+        <p>Idempotent. Refused for a Session&#x27;s only visible Pane.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -280,6 +283,7 @@
         </table>
         <h3 id="verb-pane-show"><code>batty pane show</code></h3>
         <p>Show (un-hide) a pane by id, printing nothing on success.</p>
+        <p>Needs the Pane&#x27;s id (a hidden Pane has no shell to call from); find it with `list` (`isHidden`).</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -358,6 +362,7 @@
         </ul>
         <h3 id="verb-tab-close"><code>batty tab close</code></h3>
         <p>Close a tab.</p>
+        <p>Closing a Pane&#x27;s last Tab closes the Pane, and a Session&#x27;s last Tab closes the Session. Refused for a Tab with a running process and for the app&#x27;s last Tab.</p>
         <p>Hints: destructive</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -382,6 +387,7 @@
         </table>
         <h3 id="verb-project-open"><code>batty project open</code></h3>
         <p>Open a saved Project as a Session, or focus its Session if one is open.</p>
+        <p>The name matches case-insensitively. New or changed startup commands need the user&#x27;s approval in Batty; unanswered within 120 seconds, nothing opens (exit 8).</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -393,6 +399,7 @@
         </table>
         <h3 id="verb-project-create"><code>batty project create</code></h3>
         <p>Save a new Project: its root, look, layout and background.</p>
+        <p>Needs name and path unless from-session. Defaults: blue, folder symbol, the Settings Theme, one terminal Pane, no background. A name already in use fails. Startup commands are approved on first open, not here.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -428,17 +435,15 @@
             <li>--color and --color-hex can&#x27;t be used together</li>
             <li>--symbol and --symbol-name can&#x27;t be used together</li>
             <li>use one of --theme, --theme-dark/--theme-light and --no-theme</li>
-            <li>use one of --theme, --theme-dark/--theme-light and --no-theme</li>
             <li>use one of --preset, --layout, --layout-json and --from-session</li>
             <li>use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --no-background</li>
             <li>--no-background can&#x27;t be used with --opacity or --terminal-opacity</li>
-            <li>--no-background can&#x27;t be used with --opacity or --terminal-opacity</li>
-            <li>--background-set and --background-image go together</li>
             <li>--background-set and --background-image go together</li>
             <li>--session needs --from-session</li>
         </ul>
         <h3 id="verb-project-edit"><code>batty project edit</code></h3>
         <p>Change the given fields of a saved Project.</p>
+        <p>Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout; open Sessions get a layout change the next time the Project opens.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -475,12 +480,9 @@
             <li>--color and --color-hex can&#x27;t be used together</li>
             <li>--symbol and --symbol-name can&#x27;t be used together</li>
             <li>use one of --theme, --theme-dark/--theme-light and --no-theme</li>
-            <li>use one of --theme, --theme-dark/--theme-light and --no-theme</li>
             <li>use one of --preset, --layout, --layout-json and --from-session</li>
             <li>use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --no-background</li>
             <li>--no-background can&#x27;t be used with --opacity or --terminal-opacity</li>
-            <li>--no-background can&#x27;t be used with --opacity or --terminal-opacity</li>
-            <li>--background-set and --background-image go together</li>
             <li>--background-set and --background-image go together</li>
             <li>--session needs --from-session</li>
         </ul>
@@ -497,6 +499,7 @@
         </table>
         <h3 id="verb-background-apply"><code>batty background apply</code></h3>
         <p>Set the background of a live session, pane or tab.</p>
+        <p>A new image starts at 30% opacity unless opacity is given; replacing an image keeps its opacity. Only opacity/terminal-opacity changes the current image. Setting a Pane replaces its Tabs&#x27; backgrounds. Never changes a Project.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -519,13 +522,12 @@
             <li>use at most one of --session, --pane and --tab</li>
             <li>use one of --background-set/--background-image, --background-id, --background-digest, --background-file and --none</li>
             <li>--none can&#x27;t be used with --opacity or --terminal-opacity</li>
-            <li>--none can&#x27;t be used with --opacity or --terminal-opacity</li>
-            <li>--background-set and --background-image go together</li>
             <li>--background-set and --background-image go together</li>
         </ul>
         <h2 id="noun-reminder"><code>reminder</code></h2>
         <h3 id="verb-reminder-list"><code>batty reminder list</code></h3>
         <p>List pending and due Reminders.</p>
+        <p>session never falls back to BATTY_SESSION_ID.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -558,6 +560,7 @@
         </table>
         <h3 id="verb-bell-clear"><code>batty bell clear</code></h3>
         <p>Mark Bell Feed rows read.</p>
+        <p>Rows stay in the Feed and focus doesn&#x27;t move. With no target, the calling Session.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -573,6 +576,7 @@
         </ul>
         <h3 id="verb-bell-jump"><code>batty bell jump</code></h3>
         <p>Go to the newest unread Bell Feed row.</p>
+        <p>Brings Batty forward on the row&#x27;s Session, Pane and Tab and marks it read; repeated calls walk older unread rows. Nothing unread: nothing happens.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -583,6 +587,7 @@
         <h2 id="noun-server"><code>server</code></h2>
         <h3 id="verb-server-start"><code>batty server start</code></h3>
         <p>Run a dev server in a terminal Pane and list it in the toolbar&#x27;s Servers, printing the server&#x27;s id.</p>
+        <p>The command runs in a new terminal Pane split from the calling Pane; the keyboard stays there. The same port again reuses that server and terminal, replaces the command and restarts. Once the port listens, a Process Status Pane opens on it (no-process-view skips it).</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -601,6 +606,7 @@
         </table>
         <h3 id="verb-server-share"><code>batty server share</code></h3>
         <p>List a server already listening on 127.0.0.1 in the toolbar&#x27;s Servers and watch its process, printing the server&#x27;s id.</p>
+        <p>Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -617,6 +623,7 @@
         </table>
         <h3 id="verb-server-serve"><code>batty server serve</code></h3>
         <p>Serve a folder on 127.0.0.1, printing the server&#x27;s id.</p>
+        <p>Uses photon when installed, else Batty&#x27;s built-in server (which reloads open pages on file changes unless no-inject). Binds 127.0.0.1 only. The same folder again reuses its server.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -633,7 +640,7 @@
             </tbody>
         </table>
         <h3 id="verb-server-list"><code>batty server list</code></h3>
-        <p>List the servers in the toolbar&#x27;s Servers, one per line: id, name, port, kind (terminal, external, static or photon), state, url.</p>
+        <p>List the servers in the toolbar&#x27;s Servers with each one&#x27;s id, name, port, kind (terminal, external, static or photon), state and url.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -643,6 +650,7 @@
         </table>
         <h3 id="verb-server-stop"><code>batty server stop</code></h3>
         <p>Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.</p>
+        <p>A stop closes the server&#x27;s Process Status Pane unless it watches another process or is its Session&#x27;s only Pane. The terminal Pane stays; close-terminal also closes its Tab. The reply lists what closed in closedPaneIDs and closedTabIDs.</p>
         <p>Hints: destructive, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -680,6 +688,7 @@
         </table>
         <h3 id="verb-server-tailnet"><code>batty server tailnet</code></h3>
         <p>Share a listed server on your tailnet with tailscale serve, printing its id and tailnet URL; --off stops.</p>
+        <p>Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made: on off, when the server leaves the list, and when Batty quits.</p>
         <p>Hints: idempotent, open-world</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>

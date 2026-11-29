@@ -19,19 +19,28 @@ public nonisolated struct CapabilitiesVerbPayload: Codable, Sendable, Equatable 
     /// `CapabilitiesAnnotationsPayload`'s doc comment for what "derived"
     /// means here.
     public let annotations: CapabilitiesAnnotationsPayload
+    /// Curated facts from the verb's `discussion` that change what an agent
+    /// does, shown after the abstract in the MCP tool description and the CLI
+    /// reference. Not the discussion itself: true of every reply form (no
+    /// output layout, no `--json`, no `Example:` lines), parameters named by
+    /// their schema key and verbs by path, at most 300 characters. Omitted
+    /// when nil.
+    public let agentNotes: String?
 
     public init(
         name: String,
         abstract: String,
         aliases: [String],
         inputSchema: CapabilitiesInputSchemaPayload,
-        annotations: CapabilitiesAnnotationsPayload
+        annotations: CapabilitiesAnnotationsPayload,
+        agentNotes: String? = nil
     ) {
         self.name = name
         self.abstract = abstract
         self.aliases = aliases
         self.inputSchema = inputSchema
         self.annotations = annotations
+        self.agentNotes = agentNotes
     }
 }
 

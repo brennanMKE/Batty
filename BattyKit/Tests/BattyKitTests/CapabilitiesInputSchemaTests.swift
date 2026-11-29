@@ -493,6 +493,39 @@ struct CapabilitiesInputSchemaTests {
         #expect(Set(raw.keys) == ["kind", "parameters", "description"])
     }
 
+    @Test func constraintDescriptionsDedupeInOrderAndSkipHidden() {
+        let schema = CapabilitiesInputSchemaPayload(conflicts: [
+            .mutuallyExclusive(["a", "b"], description: "first"),
+            .mutuallyExclusive(["json", "c"], description: "names json"),
+            .mutuallyExclusive(["a", "c"], description: "first"),
+            .requires(parameter: "d", requiresParameter: "json", allowedValues: nil, allowsOmission: false, description: "requires json"),
+            .exactlyOne(["b", "c"], description: "second"),
+            .mutuallyExclusive(["b", "d"], description: "second"),
+        ])
+        #expect(schema.constraintDescriptions(excluding: ["json"]) == ["first", "second"])
+        #expect(schema.constraintDescriptions() == ["first", "names json", "requires json", "second"])
+    }
+
+    @Test func serverControlPaneIsDeprecatedButStillParses() throws {
+        let args = ["--port", "1", "--pane", UUID().uuidString]
+        _ = try ServerStopCommand.parse(args)
+        _ = try ServerRestartCommand.parse(args)
+        _ = try ServerUnshareCommand.parse(args)
+        _ = try ServerTailnetCommand.parse(args)
+        for schema in [ServerStopCommand.capabilitiesInputSchema, ServerRestartCommand.capabilitiesInputSchema, ServerUnshareCommand.capabilitiesInputSchema, ServerTailnetCommand.capabilitiesInputSchema] {
+            #expect(schema.properties["pane"]?.deprecated == true)
+        }
+    }
+
+    @Test func deprecatedIsOmittedWhenNilAndABooleanWhenSet() throws {
+        let plain = CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "x", required: false)
+        let plainRaw = try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(plain)) as? [String: Any])
+        #expect(plainRaw["deprecated"] == nil)
+        let deprecated = CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "x", required: false, deprecated: true)
+        let deprecatedRaw = try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(deprecated)) as? [String: Any])
+        #expect(deprecatedRaw["deprecated"] as? Bool == true)
+    }
+
     // MARK: - Annotations coverage (leaf-archetype opt-in table, N4)
 
     /// N4 (round-1 review): the coverage table is keyed by **full verb

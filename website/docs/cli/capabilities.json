@@ -344,6 +344,7 @@
     },
     {
       "abstract" : "Close a session, ending every Tab's Terminal Session across its panes.",
+      "agentNotes" : "Refused when a Tab needs confirmation to close (there is no force) or when it would leave Batty with no Session.",
       "aliases" : [
 
       ],
@@ -394,6 +395,7 @@
     },
     {
       "abstract" : "Set, replace or cancel a session's Reminder.",
+      "agentNotes" : "Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one).",
       "aliases" : [
 
       ],
@@ -603,6 +605,7 @@
     },
     {
       "abstract" : "Set or reset a session's color, symbol and Theme.",
+      "agentNotes" : "Every value is checked before anything changes. Theme names ignore case. A Session opened from a Project takes its symbol from the Project.",
       "aliases" : [
 
       ],
@@ -815,6 +818,7 @@
     },
     {
       "abstract" : "Mute a session's notifications.",
+      "agentNotes" : "New bells from the Session add no Bell Feed row and no notification; rows already in the Feed stay. Muting a muted Session succeeds.",
       "aliases" : [
 
       ],
@@ -858,6 +862,7 @@
     },
     {
       "abstract" : "Unmute a session's notifications.",
+      "agentNotes" : "Bells dropped while muted don't come back.",
       "aliases" : [
 
       ],
@@ -1223,6 +1228,7 @@
     },
     {
       "abstract" : "Hide a pane (the eye-toggle's CLI equivalent), leaving it in the split but out of view.",
+      "agentNotes" : "Idempotent. Refused for a Session's only visible Pane.",
       "aliases" : [
 
       ],
@@ -1256,6 +1262,7 @@
     },
     {
       "abstract" : "Show (un-hide) a pane by id, printing nothing on success.",
+      "agentNotes" : "Needs the Pane's id (a hidden Pane has no shell to call from); find it with `list` (`isHidden`).",
       "aliases" : [
 
       ],
@@ -1632,6 +1639,7 @@
     },
     {
       "abstract" : "Close a tab.",
+      "agentNotes" : "Closing a Pane's last Tab closes the Pane, and a Session's last Tab closes the Session. Refused for a Tab with a running process and for the app's last Tab.",
       "aliases" : [
 
       ],
@@ -1726,6 +1734,7 @@
     },
     {
       "abstract" : "Open a saved Project as a Session, or focus its Session if one is open.",
+      "agentNotes" : "The name matches case-insensitively. New or changed startup commands need the user's approval in Batty; unanswered within 120 seconds, nothing opens (exit 8).",
       "aliases" : [
 
       ],
@@ -1779,6 +1788,7 @@
     },
     {
       "abstract" : "Save a new Project: its root, look, layout and background.",
+      "agentNotes" : "Needs name and path unless from-session. Defaults: blue, folder symbol, the Settings Theme, one terminal Pane, no background. A name already in use fails. Startup commands are approved on first open, not here.",
       "aliases" : [
 
       ],
@@ -2190,6 +2200,7 @@
     },
     {
       "abstract" : "Change the given fields of a saved Project.",
+      "agentNotes" : "Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout; open Sessions get a layout change the next time the Project opens.",
       "aliases" : [
 
       ],
@@ -2653,6 +2664,7 @@
     },
     {
       "abstract" : "Set the background of a live session, pane or tab.",
+      "agentNotes" : "A new image starts at 30% opacity unless opacity is given; replacing an image keeps its opacity. Only opacity/terminal-opacity changes the current image. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project.",
       "aliases" : [
 
       ],
@@ -2840,6 +2852,7 @@
     },
     {
       "abstract" : "List pending and due Reminders.",
+      "agentNotes" : "session never falls back to BATTY_SESSION_ID.",
       "aliases" : [
 
       ],
@@ -2979,6 +2992,7 @@
     },
     {
       "abstract" : "Mark Bell Feed rows read.",
+      "agentNotes" : "Rows stay in the Feed and focus doesn't move. With no target, the calling Session.",
       "aliases" : [
 
       ],
@@ -3049,6 +3063,7 @@
     },
     {
       "abstract" : "Go to the newest unread Bell Feed row.",
+      "agentNotes" : "Brings Batty forward on the row's Session, Pane and Tab and marks it read; repeated calls walk older unread rows. Nothing unread: nothing happens.",
       "aliases" : [
 
       ],
@@ -3083,6 +3098,7 @@
     },
     {
       "abstract" : "Run a dev server in a terminal Pane and list it in the toolbar's Servers, printing the server's id.",
+      "agentNotes" : "The command runs in a new terminal Pane split from the calling Pane; the keyboard stays there. The same port again reuses that server and terminal, replaces the command and restarts. Once the port listens, a Process Status Pane opens on it (no-process-view skips it).",
       "aliases" : [
 
       ],
@@ -3207,6 +3223,7 @@
     },
     {
       "abstract" : "List a server already listening on 127.0.0.1 in the toolbar's Servers and watch its process, printing the server's id.",
+      "agentNotes" : "Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server.",
       "aliases" : [
 
       ],
@@ -3310,6 +3327,7 @@
     },
     {
       "abstract" : "Serve a folder on 127.0.0.1, printing the server's id.",
+      "agentNotes" : "Uses photon when installed, else Batty's built-in server (which reloads open pages on file changes unless no-inject). Binds 127.0.0.1 only. The same folder again reuses its server.",
       "aliases" : [
 
       ],
@@ -3426,7 +3444,7 @@
       "name" : "server serve"
     },
     {
-      "abstract" : "List the servers in the toolbar's Servers, one per line: id, name, port, kind (terminal, external, static or photon), state, url.",
+      "abstract" : "List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url.",
       "aliases" : [
 
       ],
@@ -3461,6 +3479,7 @@
     },
     {
       "abstract" : "Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.",
+      "agentNotes" : "A stop closes the server's Process Status Pane unless it watches another process or is its Session's only Pane. The terminal Pane stays; close-terminal also closes its Tab. The reply lists what closed in closedPaneIDs and closedTabIDs.",
       "aliases" : [
 
       ],
@@ -3507,6 +3526,7 @@
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
+            "deprecated" : true,
             "description" : "Accepted for compatibility; has no effect.",
             "names" : [
               "--pane"
@@ -3568,6 +3588,7 @@
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
+            "deprecated" : true,
             "description" : "Accepted for compatibility; has no effect.",
             "names" : [
               "--pane"
@@ -3629,6 +3650,7 @@
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
+            "deprecated" : true,
             "description" : "Accepted for compatibility; has no effect.",
             "names" : [
               "--pane"
@@ -3654,6 +3676,7 @@
     },
     {
       "abstract" : "Share a listed server on your tailnet with tailscale serve, printing its id and tailnet URL; --off stops.",
+      "agentNotes" : "Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made: on off, when the server leaves the list, and when Batty quits.",
       "aliases" : [
 
       ],
@@ -3700,6 +3723,7 @@
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
+            "deprecated" : true,
             "description" : "Accepted for compatibility; has no effect.",
             "names" : [
               "--pane"

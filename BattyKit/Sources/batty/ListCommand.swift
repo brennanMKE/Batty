@@ -28,10 +28,10 @@ struct ListCommand: ParsableCommand {
     static let selfHelp = "Only the Session this command runs in (BATTY_SESSION_ID)."
     static let bothMessage = "pass --session <id> or --self, not both"
 
-    @Option(name: .long, help: "Only this Session (an id from `list` or `new`).")
+    @Option(name: .long, help: ArgumentHelp(stringLiteral: ListCommand.sessionHelp))
     var session: String?
 
-    @Flag(name: .customLong("self"), help: "Only the Session this command runs in (BATTY_SESSION_ID).")
+    @Flag(name: .customLong("self"), help: ArgumentHelp(stringLiteral: ListCommand.selfHelp))
     var `self` = false
 
     @Flag(name: .long, help: "Emit JSON instead of a plain-text summary.")

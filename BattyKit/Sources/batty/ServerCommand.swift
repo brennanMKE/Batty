@@ -238,7 +238,7 @@ struct ServerShareCommand: ParsableCommand {
 struct ServerListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
-        abstract: "List the servers in the toolbar's Servers, one per line: id, name, port, kind (terminal, external, static or photon), state, url."
+        abstract: "List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url."
     )
 
     @Flag(name: .long, help: "Emit JSON ({ servers: [...] }) instead of lines.")
@@ -493,6 +493,8 @@ private nonisolated let portProperty = CapabilitiesPropertyPayload(cliKind: .opt
 private nonisolated let timeoutProperty = CapabilitiesPropertyPayload(cliKind: .option, names: ["--timeout"], type: "number", description: "Seconds --wait waits, at most 86400. Defaults to 60.", required: false, defaultValue: "60", maximum: Int(WaitTimeout.maximumSeconds))
 
 extension ServerStartCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "The command runs in a new terminal Pane split from the calling Pane; the keyboard stays there. The same port again reuses that server and terminal, replaces the command and restarts. Once the port listens, a Process Status Pane opens on it (no-process-view skips it)." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "port": portProperty,
@@ -510,6 +512,8 @@ extension ServerStartCommand: CapabilitiesDescribable {
 }
 
 extension ServerShareCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "port": portProperty,
@@ -533,6 +537,8 @@ extension ServerListCommand: CapabilitiesDescribable {
 }
 
 extension ServerServeCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Uses photon when installed, else Batty's built-in server (which reloads open pages on file changes unless no-inject). Binds 127.0.0.1 only. The same folder again reuses its server." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "dir": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Folder to serve. Defaults to this directory.", required: false),
@@ -552,12 +558,14 @@ private nonisolated func controlSchema(extra: [String: CapabilitiesPropertyPaylo
     CapabilitiesInputSchemaPayload(properties: extra.merging([
         "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Server id. Omit to name it by --port.", required: false),
         "port": CapabilitiesPropertyPayload(cliKind: .option, names: ["--port"], type: "integer", description: "Port of the server.", required: false),
-        "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Accepted for compatibility; has no effect.", required: false),
+        "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Accepted for compatibility; has no effect.", required: false, deprecated: true),
         "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of the id.", required: false, defaultValue: "false"),
     ]) { mine, _ in mine })
 }
 
 extension ServerStopCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "A stop closes the server's Process Status Pane unless it watches another process or is its Session's only Pane. The terminal Pane stays; close-terminal also closes its Tab. The reply lists what closed in closedPaneIDs and closedTabIDs." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         controlSchema(extra: [
             "close-terminal": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--close-terminal"], type: "boolean", description: "Also close the server's terminal Tab.", required: false, defaultValue: "false"),
@@ -575,12 +583,14 @@ extension ServerUnshareCommand: CapabilitiesDescribable {
 }
 
 extension ServerTailnetCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made: on off, when the server leaves the list, and when Batty quits." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Server id. Omit to name it by --port.", required: false),
             "port": CapabilitiesPropertyPayload(cliKind: .option, names: ["--port"], type: "integer", description: "Port of the server.", required: false),
             "off": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--off"], type: "boolean", description: "Stop sharing the server on the tailnet.", required: false, defaultValue: "false"),
-            "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Accepted for compatibility; has no effect.", required: false),
+            "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Accepted for compatibility; has no effect.", required: false, deprecated: true),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, tailnetURL, state) instead of the id.", required: false, defaultValue: "false"),
         ])
     }

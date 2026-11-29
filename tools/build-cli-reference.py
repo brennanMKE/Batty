@@ -119,7 +119,13 @@ COLUMNS = ["Parameter", "Kind", "Type", "Required", "Default", "Allowed values",
 
 
 def conflicts(schema):
-    return [c["description"] for c in schema.get("conflicts", []) if c.get("description")]
+    # One rule can span several entries sharing one description; list it once.
+    seen = []
+    for c in schema.get("conflicts", []):
+        text = c.get("description")
+        if text and text not in seen:
+            seen.append(text)
+    return seen
 
 
 def md_cell(text):
@@ -141,6 +147,8 @@ def render_md(payload):
         lines += ["", f"## {group_title(noun)}"]
         for verb in verbs:
             lines += ["", f"### `batty {verb['name']}`", "", verb["abstract"]]
+            if verb.get("agentNotes"):
+                lines += ["", verb["agentNotes"]]
             if verb["aliases"]:
                 lines += ["", "Aliases: " + ", ".join(f"`{a}`" for a in verb["aliases"])]
             lines += ["", f"Hints: {hint_line(verb['annotations'])}", ""]
@@ -210,6 +218,8 @@ def render_html(payload):
         for verb in verbs:
             out.append(f'        <h3 id="verb-{slug(verb["name"])}"><code>batty {e(verb["name"])}</code></h3>')
             out.append(f"        <p>{e(verb['abstract'])}</p>")
+            if verb.get("agentNotes"):
+                out.append(f"        <p>{e(verb['agentNotes'])}</p>")
             if verb["aliases"]:
                 out.append("        <p>Aliases: " + ", ".join(f"<code>{e(a)}</code>" for a in verb["aliases"]) + "</p>")
             out.append(f"        <p>Hints: {e(hint_line(verb['annotations']))}</p>")

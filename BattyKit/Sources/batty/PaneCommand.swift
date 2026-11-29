@@ -662,6 +662,8 @@ extension PaneFocusCommand: CapabilitiesDescribable {
 }
 
 extension PaneHideCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Idempotent. Refused for a Session's only visible Pane." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to hide. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.", required: false),
@@ -670,6 +672,8 @@ extension PaneHideCommand: CapabilitiesDescribable {
 }
 
 extension PaneShowCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Needs the Pane's id (a hidden Pane has no shell to call from); find it with `list` (`isHidden`)." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
             properties: [
