@@ -405,7 +405,7 @@
     },
     {
       "abstract" : "Set, replace or cancel a session's Reminder.",
-      "agentNotes" : "Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one).",
+      "agentNotes" : "Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one). `reminder cancel` cancels one by id.",
       "aliases" : [
 
       ],
@@ -444,7 +444,7 @@
             ]
           },
           {
-            "description" : "the text or --note is not valid with --cancel",
+            "description" : "the text is not valid with --cancel",
             "kind" : "mutuallyExclusive",
             "parameters" : [
               "text",
@@ -571,7 +571,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit the session's title, color and Theme as JSON.",
+            "description" : "Emit the session's name (also as title), color and Theme as JSON.",
             "names" : [
               "--json"
             ],
@@ -698,7 +698,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit the session's title, color and Theme as JSON.",
+            "description" : "Emit the session's name (also as title), color and Theme as JSON.",
             "names" : [
               "--json"
             ],
@@ -3553,7 +3553,7 @@
     },
     {
       "abstract" : "List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url.",
-      "agentNotes" : "Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane.",
+      "agentNotes" : "Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp.",
       "aliases" : [
 
       ],
@@ -3696,6 +3696,7 @@
     },
     {
       "abstract" : "Stop a server Batty started and run its command again. Refused for a shared server.",
+      "agentNotes" : "The reply's signal is how Batty's stop ended the previous process; state, pid, exitCode and waitResult describe the new one.",
       "aliases" : [
 
       ],

@@ -35,7 +35,7 @@ public enum ServerXPCError: Error, Equatable, Sendable {
         case .stopRefused(let reason): return "stop refused: \(reason)"
         case .notADirectory(let path): return "not a directory: \(path)"
         case .portInUse(let port): return "port \(port) is in use"
-        case .alreadyServing(let root, let port): return "already serving \(root) on port \(port); stop it first"
+        case .alreadyServing(let root, let port): return "already serving \(ServerEntryDisplay.replyPath(root) ?? root) on port \(port); stop it first"
         case .bindFailed(let reason): return "could not listen on 127.0.0.1: \(reason)"
         case .nothingListening(let port): return "nothing of yours is listening on 127.0.0.1:\(port)"
         case .portShared(let port): return "port \(port) is held by a shared server Batty didn't start; stop that process, then run server start"
@@ -526,8 +526,8 @@ extension AppStateStore {
             engine: entry.served?.engine,
             sessionID: sessionID,
             command: serverCommand(entry),
-            cwd: entry.backend.workingDirectory,
-            root: entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root,
+            cwd: ServerEntryDisplay.replyPath(entry.backend.workingDirectory),
+            root: ServerEntryDisplay.replyPath(entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root),
             startedAt: entry.startedAt.formatted(Date.ISO8601FormatStyle())
         )
     }
@@ -542,7 +542,7 @@ extension AppStateStore {
         return ServerReply(
             serverID: entry.id, terminalPaneID: tabID.flatMap(paneID(holdingTab:)), terminalTabID: tabID,
             url: entry.url.absoluteString, pid: wire.pid, state: wire.state, exitCode: wire.exitCode, created: result.created,
-            root: entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root,
+            root: ServerEntryDisplay.replyPath(entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root),
             name: ServerEntryDisplay.name(for: entry), kind: ServerEntryDisplay.kind(for: entry),
             processPaneID: processPaneID,
             tailnetURL: entry.tailnetURL?.absoluteString, tailnetError: result.tailnetError,
@@ -552,7 +552,7 @@ extension AppStateStore {
             closedTabIDs: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.tabIDs,
             port: Int(entry.port),
             command: serverCommand(entry),
-            cwd: entry.backend.workingDirectory,
+            cwd: ServerEntryDisplay.replyPath(entry.backend.workingDirectory),
             signal: result.reportsStopSignal ? entry.stopSignal.flatMap(ServerStopSignal.init(signalNumber:)) : nil,
             removedBellCount: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.removedBellCount,
             removedUnreadBellCount: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.removedUnreadBellCount

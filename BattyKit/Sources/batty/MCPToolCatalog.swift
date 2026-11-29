@@ -134,9 +134,13 @@ nonisolated struct MCPToolCatalog: Sendable {
         )
     }
 
-    /// Parameters a tool never exposes: `json`, and deprecated no-ops.
+    /// CLI aliases of another parameter, hidden so the tool shows one name.
+    static let cliOnlyAliases: [String: Set<String>] = ["session remind": ["note"]]
+
+    /// Parameters a tool never exposes: `json`, deprecated no-ops and `cliOnlyAliases`.
     static func hiddenKeys(_ verb: CapabilitiesVerbPayload) -> Set<String> {
         var keys: Set<String> = [jsonProperty]
+        keys.formUnion(cliOnlyAliases[verb.name] ?? [])
         for (key, property) in verb.inputSchema.properties where property.deprecated == true {
             keys.insert(key)
         }

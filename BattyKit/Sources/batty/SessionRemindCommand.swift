@@ -26,6 +26,7 @@ struct SessionRemindCommand: ParsableCommand {
 
     static let exactlyOneMessage = "specify exactly one of --in, --tomorrow, --at or --cancel"
     static let noteWithCancelMessage = "the text or --note is not valid with --cancel"
+    static let textWithCancelMessage = "the text is not valid with --cancel"
     static let textTwiceMessage = "give the text once: as an argument or with --note"
     static let inFormatMessage = "--in must be like 5m, 2h or 1h30m, between 1 minute and 7 days"
     static let atFormatMessage = "--at must be HH:MM, 24-hour"
@@ -150,7 +151,7 @@ struct SessionRemindCommand: ParsableCommand {
 }
 
 extension SessionRemindCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one)." }
+    nonisolated static var agentNotes: String? { "Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one). `reminder cancel` cancels one by id." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
@@ -168,7 +169,7 @@ extension SessionRemindCommand: CapabilitiesDescribable {
                 .mutuallyExclusive(["in", "tomorrow", "cancel"], description: exactlyOneMessage),
                 .mutuallyExclusive(["in", "at", "cancel"], description: exactlyOneMessage),
                 .mutuallyExclusive(["text", "note"], description: textTwiceMessage),
-                .mutuallyExclusive(["text", "cancel"], description: noteWithCancelMessage),
+                .mutuallyExclusive(["text", "cancel"], description: textWithCancelMessage),
                 .mutuallyExclusive(["note", "cancel"], description: noteWithCancelMessage),
             ]
         )

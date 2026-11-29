@@ -70,6 +70,8 @@ public nonisolated struct SessionSetRequest: Codable, Sendable, Equatable {
 public nonisolated struct SessionEditReply: Codable, Sendable, Equatable {
     public let sessionID: UUID
     public let title: String
+    /// Same value as `title`, under the key `list` uses for a Session.
+    public let name: String
     public let color: String
     public let themeDark: String?
     public let themeLight: String?
@@ -84,10 +86,27 @@ public nonisolated struct SessionEditReply: Codable, Sendable, Equatable {
     public init(sessionID: UUID, title: String, color: String, themeDark: String? = nil, themeLight: String? = nil, symbol: String? = nil, symbolName: String? = nil) {
         self.sessionID = sessionID
         self.title = title
+        self.name = title
         self.color = color
         self.themeDark = themeDark
         self.themeLight = themeLight
         self.symbol = symbol
         self.symbolName = symbolName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionID, title, name, color, themeDark, themeLight, symbol, symbolName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try c.decode(UUID.self, forKey: .sessionID)
+        title = try c.decode(String.self, forKey: .title)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? title
+        color = try c.decode(String.self, forKey: .color)
+        themeDark = try c.decodeIfPresent(String.self, forKey: .themeDark)
+        themeLight = try c.decodeIfPresent(String.self, forKey: .themeLight)
+        symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+        symbolName = try c.decodeIfPresent(String.self, forKey: .symbolName)
     }
 }

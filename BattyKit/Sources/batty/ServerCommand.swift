@@ -313,7 +313,8 @@ struct ServerListCommand: ParsableCommand {
         discussion: """
         This is how another Session or agent finds a server. --json items \
         also carry sessionID, command, cwd, root, startedAt, pid, \
-        terminalPaneID and processPaneID. --name keeps only the servers with \
+        terminalPaneID and processPaneID; cwd and root use the /tmp \
+        spelling, not /private/tmp. --name keeps only the servers with \
         exactly that name. Lists every server unless --session or --self is \
         given (no BATTY_SESSION_ID fallback). A stopped server leaves the list.
         """
@@ -495,7 +496,7 @@ struct ServerRestartCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "restart",
         abstract: "Stop a server Batty started and run its command again. Refused for a shared server.",
-        discussion: ServerWaitCLI.discussion
+        discussion: ServerWaitCLI.discussion + " The --json reply's signal is how Batty's stop ended the previous process; state and pid are the new one's."
     )
 
     @Argument(help: "Server id. Omit to name it by --port.")
@@ -733,7 +734,7 @@ extension ServerShareCommand: CapabilitiesDescribable {
 private nonisolated let waitProperty = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.", required: false, defaultValue: "false")
 
 extension ServerListCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane." }
+    nonisolated static var agentNotes: String? { "Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -788,6 +789,8 @@ extension ServerStopCommand: CapabilitiesDescribable {
 }
 
 extension ServerRestartCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "The reply's signal is how Batty's stop ended the previous process; state, pid, exitCode and waitResult describe the new one." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         controlSchema(extra: [
             "wait": waitProperty,

@@ -24,6 +24,20 @@ nonisolated struct EditVerbPayloadTests {
         #expect(reply.symbolName == "leaf.fill")
     }
 
+    @Test func sessionEditReplyEncodesNameAndTitle() throws {
+        let data = try JSONEncoder().encode(SessionEditReply(sessionID: UUID(), title: "Build", color: "green"))
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["name"] as? String == "Build")
+        #expect(object["title"] as? String == "Build")
+    }
+
+    @Test func sessionEditReplyDecodesWithoutName() throws {
+        let json = #"{"sessionID":"\#(UUID().uuidString)","title":"Build","color":"green"}"#
+        let reply = try JSONDecoder().decode(SessionEditReply.self, from: Data(json.utf8))
+        #expect(reply.name == "Build")
+        #expect(reply.name == reply.title)
+    }
+
     @Test func sessionSetRequestDecodesWithoutSymbolKeys() throws {
         let json = #"{"color":"green","resetColor":false,"clearTheme":false}"#
         let request = try JSONDecoder().decode(SessionSetRequest.self, from: Data(json.utf8))

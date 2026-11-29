@@ -139,7 +139,7 @@
         </ul>
         <h3 id="verb-session-remind"><code>batty session remind</code></h3>
         <p>Set, replace or cancel a session&#x27;s Reminder.</p>
-        <p>Setting a Reminder replaces the Session&#x27;s existing one; cancel succeeds when none is pending. tomorrow without at fires at the app&#x27;s Tomorrow time (9:00 AM until the user picks one).</p>
+        <p>Setting a Reminder replaces the Session&#x27;s existing one; cancel succeeds when none is pending. tomorrow without at fires at the app&#x27;s Tomorrow time (9:00 AM until the user picks one). `reminder cancel` cancels one by id.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -157,6 +157,7 @@
         <ul>
             <li>specify exactly one of --in, --tomorrow, --at or --cancel</li>
             <li>give the text once: as an argument or with --note</li>
+            <li>the text is not valid with --cancel</li>
             <li>the text or --note is not valid with --cancel</li>
         </ul>
         <h3 id="verb-session-rename"><code>batty session rename</code></h3>
@@ -165,7 +166,7 @@
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the session&#x27;s title, color and Theme as JSON.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the session&#x27;s name (also as title), color and Theme as JSON.</td></tr>
                 <tr><td><code>&lt;name&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The new name.</td></tr>
                 <tr><td><code>--reset</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Reset the session to its automatic name.</td></tr>
                 <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.</td></tr>
@@ -183,7 +184,7 @@
             <tbody>
                 <tr><td><code>--color</code></td><td>option</td><td>string</td><td>no</td><td></td><td>blue, orange, green, pink, teal, red, violet, amber, cyan, brown</td><td></td><td>A palette color.</td></tr>
                 <tr><td><code>--dark-theme</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Theme for Dark appearance.</td></tr>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the session&#x27;s title, color and Theme as JSON.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the session&#x27;s name (also as title), color and Theme as JSON.</td></tr>
                 <tr><td><code>--light-theme</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Theme for Light appearance.</td></tr>
                 <tr><td><code>--no-theme</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Follow the Settings Theme (clears the session&#x27;s Theme).</td></tr>
                 <tr><td><code>--reset-color</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Return the session to automatic colors.</td></tr>
@@ -661,7 +662,7 @@
         </table>
         <h3 id="verb-server-list"><code>batty server list</code></h3>
         <p>List the servers in the toolbar&#x27;s Servers with each one&#x27;s id, name, port, kind (terminal, external, static or photon), state and url.</p>
-        <p>Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item&#x27;s sessionID is the Session holding its terminal Pane.</p>
+        <p>Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item&#x27;s sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -691,6 +692,7 @@
         </table>
         <h3 id="verb-server-restart"><code>batty server restart</code></h3>
         <p>Stop a server Batty started and run its command again. Refused for a shared server.</p>
+        <p>The reply&#x27;s signal is how Batty&#x27;s stop ended the previous process; state, pid, exitCode and waitResult describe the new one.</p>
         <p>Hints: destructive</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>

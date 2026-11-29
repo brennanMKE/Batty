@@ -377,7 +377,7 @@ Hints: destructive
 
 Set, replace or cancel a session's Reminder.
 
-Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one).
+Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one). `reminder cancel` cancels one by id.
 
 Hints: none
 
@@ -394,6 +394,7 @@ Hints: none
 
 - specify exactly one of --in, --tomorrow, --at or --cancel
 - give the text once: as an argument or with --note
+- the text is not valid with --cancel
 - the text or --note is not valid with --cancel
 
 ### `batty session rename`
@@ -404,7 +405,7 @@ Hints: idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `--json` | flag | boolean | no | false |  |  | Emit the session's title, color and Theme as JSON. |
+| `--json` | flag | boolean | no | false |  |  | Emit the session's name (also as title), color and Theme as JSON. |
 | `<name>` | positional | string | no |  |  |  | The new name. |
 | `--reset` | flag | boolean | no | false |  |  | Reset the session to its automatic name. |
 | `--session` | option | string | no |  |  |  | Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted. |
@@ -423,7 +424,7 @@ Hints: idempotent
 |---|---|---|---|---|---|---|---|
 | `--color` | option | string | no |  | blue, orange, green, pink, teal, red, violet, amber, cyan, brown |  | A palette color. |
 | `--dark-theme` | option | string | no |  |  |  | The Theme for Dark appearance. |
-| `--json` | flag | boolean | no | false |  |  | Emit the session's title, color and Theme as JSON. |
+| `--json` | flag | boolean | no | false |  |  | Emit the session's name (also as title), color and Theme as JSON. |
 | `--light-theme` | option | string | no |  |  |  | The Theme for Light appearance. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the session's Theme). |
 | `--reset-color` | flag | boolean | no | false |  |  | Return the session to automatic colors. |
@@ -942,7 +943,7 @@ Hints: none
 
 List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url.
 
-Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane.
+Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp.
 
 Hints: read-only, idempotent
 
@@ -974,6 +975,8 @@ Hints: destructive, idempotent
 ### `batty server restart`
 
 Stop a server Batty started and run its command again. Refused for a shared server.
+
+The reply's signal is how Batty's stop ended the previous process; state, pid, exitCode and waitResult describe the new one.
 
 Hints: destructive
 

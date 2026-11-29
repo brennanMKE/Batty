@@ -76,9 +76,10 @@ struct MCPToolCatalogTests {
         }
     }
 
-    @Test func toolPropertiesMatchVerbPropertiesExceptJSONAndDeprecated() {
+    @Test func toolPropertiesMatchVerbPropertiesExceptHidden() {
         for tool in catalog().tools {
-            let verbProperties = tool.verb.inputSchema.properties.filter { $0.key != "json" && $0.value.deprecated != true }
+            let hidden = MCPToolCatalog.hiddenKeys(tool.verb)
+            let verbProperties = tool.verb.inputSchema.properties.filter { !hidden.contains($0.key) }
             let toolProperties = properties(tool)
             #expect(Set(toolProperties.keys) == Set(verbProperties.keys), "\(tool.name)")
             for (key, property) in verbProperties {
@@ -192,6 +193,24 @@ struct MCPToolCatalogTests {
         for phrase in ["`cwd`", "`batty mcp`", "`name`", "`server wait`"] {
             #expect(tool.description.contains(phrase), "\(phrase)")
         }
+    }
+
+    @Test func sessionRemindShowsTextNotNote() throws {
+        let tool = try #require(catalog().tools.first { $0.name == "session_remind" })
+        #expect(properties(tool)["note"] == nil)
+        #expect(properties(tool)["text"] != nil)
+        #expect(throws: MCPArgumentError.unknownArgument("note")) {
+            try catalog().arguments(forToolName: "session_remind", callArguments: ["note": .string("x"), "in": .string("5m")])
+        }
+        #expect(tool.description.contains("the text is not valid with `cancel`"))
+        #expect(tool.description.contains("`reminder cancel`"))
+        #expect(!tool.description.contains("--note"))
+        #expect(!tool.description.contains("`note`"))
+    }
+
+    @Test func serverRestartNotesExplainSignal() throws {
+        let tool = try #require(catalog().tools.first { $0.name == "server_restart" })
+        #expect(tool.description.contains("previous process"))
     }
 
     @Test func paneStateDescriptionExplainsServerTabs() throws {

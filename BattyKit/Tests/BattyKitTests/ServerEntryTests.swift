@@ -597,3 +597,13 @@ struct ServerEntryTests {
         #expect(ServerEntryDisplay.tailnetMenuAction(hasURL: true, adopted: true, offersSharing: false) == .adoptedNote)
     }
 }
+
+struct ServerEntryDisplayReplyPathTests {
+    @Test func replyPathDropsPrivateForSystemSymlinks() {
+        #expect(ServerEntryDisplay.replyPath("/private/tmp") == "/tmp")
+        #expect(ServerEntryDisplay.replyPath("/tmp") == "/tmp")
+        #expect(ServerEntryDisplay.replyPath(nil) == nil)
+        let missing = "/private/nonexistent-\(UUID().uuidString)"
+        #expect(ServerEntryDisplay.replyPath(missing) == missing)
+    }
+}

@@ -678,8 +678,9 @@ batty server start --port 8083 --wait --json -- go run .
   closes its Tab too. `--json` lists what closed in `closedPaneIDs` and
   `closedTabIDs`, and also carries `exitCode` and `signal` (`SIGINT`,
   `SIGTERM` or `SIGKILL`) when Batty's stop ended the process; that is the
-  requested stop, not a crash. Start, restart and stop replies echo `port`,
-  `command` and `cwd` as `server list` shows them.
+  requested stop, not a crash. On `restart`, `signal` is how the previous
+  process stopped; `state` and `pid` are the new one's. Start, restart and
+  stop replies echo `port`, `command` and `cwd` as `server list` shows them.
 - `--name api` titles the terminal Tab "api" as well, unless the user
   renamed the Tab.
 - Other agents find the server by `--name` (`server list --name`,
@@ -691,7 +692,8 @@ batty server start --port 8083 --wait --json -- go run .
   listening) or `10` (stopped, exited 0, or still starting at the timeout;
   the server keeps running).
 - `server list --json` items carry `sessionID`, `command`, `cwd`, `root` and
-  `startedAt`; `--name api` keeps only the servers named exactly `api`, and
+  `startedAt` (`cwd` and `root` use the `/tmp` spelling, not `/private/tmp`);
+  `--name api` keeps only the servers named exactly `api`, and
   `--session <id>` or `--self` only one Session's servers (every server
   otherwise; no `BATTY_SESSION_ID` fallback). A
   stopped server leaves the list. `pane state` on a server's terminal Pane

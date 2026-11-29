@@ -5,6 +5,12 @@ import Foundation
 
 /// Pure text and visibility rules for the toolbar's Servers list.
 public enum ServerEntryDisplay {
+    /// `server serve` keys on `realpath(3)`, which keeps `/private`, while `server start`'s
+    /// `--cwd` is standardized, which drops it; replies use the standardized spelling.
+    public nonisolated static func replyPath(_ path: String?) -> String? {
+        path.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+    }
+
     public enum TailnetMenuAction: Equatable, Sendable {
         case share, stop, adoptedNote
     }

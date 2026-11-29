@@ -19,6 +19,14 @@ struct SessionRenameXPCTests {
         #expect(store.sessions[0].title != "Build")
     }
 
+    @Test func renameReplyCarriesName() throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let target = try #require(store.addSession(title: "Before"))
+        let reply = EditVerbsTestSupport.reply(store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "Build")))
+        #expect(reply?.name == "Build")
+        #expect(reply?.name == target.title)
+    }
+
     @Test func resetClearsTheName() throws {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         let target = try #require(store.addSession(title: "Before"))

@@ -29,7 +29,7 @@ struct SessionRenameCommand: ParsableCommand {
     @Flag(name: .long, help: "Reset the session to its automatic name.")
     var reset = false
 
-    @Flag(name: .long, help: "Emit the session's title, color and Theme as JSON.")
+    @Flag(name: .long, help: "Emit the session's name (also as title), color and Theme as JSON.")
     var json = false
 
     func validate() throws {
@@ -55,7 +55,7 @@ extension SessionRenameCommand: CapabilitiesDescribable {
                 "name": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "The new name.", required: false),
                 "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id. Falls back to BATTY_SESSION_ID, then the focused session, when omitted.", required: false),
                 "reset": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--reset"], type: "boolean", description: "Reset the session to its automatic name.", required: false, defaultValue: "false"),
-                "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the session's title, color and Theme as JSON.", required: false, defaultValue: "false"),
+                "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the session's name (also as title), color and Theme as JSON.", required: false, defaultValue: "false"),
             ],
             conflicts: [.mutuallyExclusive(["name", "reset"], description: nameOrResetMessage)]
         )
@@ -115,7 +115,7 @@ struct SessionSetCommand: ParsableCommand {
     @Flag(name: .long, help: "Follow the Settings Theme (clears the session's Theme).")
     var noTheme = false
 
-    @Flag(name: .long, help: "Emit the session's title, color and Theme as JSON.")
+    @Flag(name: .long, help: "Emit the session's name (also as title), color and Theme as JSON.")
     var json = false
 
     func validate() throws {
@@ -168,7 +168,7 @@ extension SessionSetCommand: CapabilitiesDescribable {
                 "dark-theme": option("dark-theme", "The Theme for Dark appearance."),
                 "light-theme": option("light-theme", "The Theme for Light appearance."),
                 "no-theme": flag("no-theme", "Follow the Settings Theme (clears the session's Theme)."),
-                "json": flag("json", "Emit the session's title, color and Theme as JSON."),
+                "json": flag("json", "Emit the session's name (also as title), color and Theme as JSON."),
             ],
             conflicts: [
                 .mutuallyExclusive(["color", "reset-color"], description: colorMessage),

@@ -26,6 +26,7 @@ final class PhotonServeFixture {
     var store: AppStateStore { base.store }
     var session: SessionRuntime { base.session }
     var rootPath: String { StaticFilePathResolver.realPath(base.root.path) ?? base.root.path }
+    var replyRootPath: String { URL(fileURLWithPath: rootPath).standardizedFileURL.path }
 
     func serve(engine: ServeEngine? = nil, port: Int? = nil, open: Bool? = nil, searchPath: String? = nil, processView: Bool? = nil) async -> Result<ServerXPCResult, ServerXPCError> {
         await store.serveStaticForXPC(ServerServeRequest(paneID: base.callingPaneID, root: base.root.path, port: port, open: open, engine: engine, searchPath: searchPath, processView: processView))
@@ -134,9 +135,9 @@ struct AppStateStorePhotonServeTests {
         let fixture = try PhotonServeFixture()
         let result = try await fixture.serve().get()
         let item = fixture.store.serverListItem(result.entry)
-        #expect(item.root == fixture.rootPath)
+        #expect(item.root == fixture.replyRootPath)
         #expect(item.command == fixture.expectedCommand(port: 52200))
-        #expect(item.cwd == fixture.rootPath)
+        #expect(item.cwd == fixture.replyRootPath)
         #expect(item.sessionID == fixture.session.id)
     }
 
@@ -250,6 +251,30 @@ struct AppStateStorePhotonServeTests {
         #expect(serveError(result) == .alreadyServing(root: fixture.rootPath, port: Int(first.entry.port)))
     }
 
+    @Test func alreadyServingMessageUsesTheSlashTmpSpelling() async throws {
+        let fixture = try PhotonServeFixture()
+        _ = try await fixture.serve().get()
+        let message = try #require(serveError(await fixture.serve(engine: .builtin))?.message)
+        #expect(message.contains(fixture.replyRootPath))
+        #expect(!message.contains("/private/"))
+    }
+
+    @Test(arguments: [true, false])
+    func serveReplyAndListUseTheSlashTmpSpelling(photon: Bool) async throws {
+        let fixture = try PhotonServeFixture()
+        if !photon { fixture.photon = nil }
+        #expect(fixture.rootPath.hasPrefix("/private/"))
+        let expected = URL(fileURLWithPath: fixture.rootPath).standardizedFileURL.path
+        #expect(!expected.hasPrefix("/private/"))
+        let result = try await fixture.serve().get()
+        let reply = fixture.store.serverReply(result)
+        let item = fixture.store.serverListItem(result.entry)
+        #expect(reply.root == expected)
+        #expect(reply.cwd == expected)
+        #expect(item.root == expected)
+        #expect(item.cwd == expected)
+    }
+
     @Test func openWithPhotonOpensTheBrowserOnFirstListenerOnly() async throws {
         let fixture = try PhotonServeFixture()
         let result = try await fixture.serve(open: true).get()
@@ -275,7 +300,7 @@ struct AppStateStorePhotonServeTests {
         let reply = fixture.store.serverReply(result)
         #expect(reply.kind == .photon)
         #expect(reply.engine == .photon)
-        #expect(reply.root == fixture.rootPath)
+        #expect(reply.root == fixture.replyRootPath)
         let item = try #require(fixture.store.listServersForXPC().get().servers.first)
         #expect(item.kind == .photon)
         #expect(item.engine == .photon)

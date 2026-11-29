@@ -213,7 +213,7 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     public var command: String?
     public var cwd: String?
     /// `server stop` / `restart`: the signal Batty's stop sent that ended the
-    /// process; nil when there was nothing to signal.
+    /// process (on restart, the previous one); nil when there was nothing to signal.
     public var signal: ServerStopSignal?
 
     public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil) {

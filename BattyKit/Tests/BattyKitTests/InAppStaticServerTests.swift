@@ -434,7 +434,7 @@ struct AppStateStoreStaticServerTests {
         #expect(backend.isServing)
         #expect(backend.root == StaticFilePathResolver.realPath(fixture.root.path))
         let reply = fixture.store.serverReply(result)
-        #expect(reply.root == backend.root)
+        #expect(reply.root == ServerEntryDisplay.replyPath(backend.root))
         #expect(reply.state == .listening)
     }
 
@@ -584,7 +584,7 @@ struct AppXPCServiceStaticServerTests {
         #expect(response.ok)
         let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
         #expect(reply.url == "http://127.0.0.1:52144/")
-        #expect(reply.root == StaticFilePathResolver.realPath(fixture.root.path))
+        #expect(reply.root == ServerEntryDisplay.replyPath(StaticFilePathResolver.realPath(fixture.root.path)))
         #expect(reply.serverID == fixture.store.servers.entries.first?.id)
     }
 
