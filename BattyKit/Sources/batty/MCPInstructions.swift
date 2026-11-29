@@ -19,27 +19,27 @@ nonisolated enum MCPInstructions {
 
     static let hints: [Hint] = [
         Hint(tools: ["pane_split"], arguments: ["view"], value: "git-status",
-             line: "Status (git, processes, system metrics, LM Studio): `pane_split` with `view` (`git-status`, `process-status`, `system-metrics`, `lm-studio-dashboard`) and `unique: true`, not printed output."),
-        Hint(tools: ["pane_split"], arguments: ["command", "wait"], value: nil,
-             line: "A command in a new Pane: `pane_split` with `command`; `wait: true` returns `exitCode` (non-zero is not a tool error). If it needs the user's input (y/N, sudo, a login), run it this way and tell the user what to answer; never pipe or type an answer for them."),
-        Hint(tools: ["pane_wait"], arguments: [], value: nil,
-             line: "A timed-out `wait` leaves the command running: `pane_wait` resumes, `pane_state` checks without blocking; neither sends input."),
+             line: "Status views: `pane_split` with `view` and `unique: true`, not printed output."),
+        Hint(tools: ["pane_split", "pane_wait"], arguments: ["command", "wait"], value: nil,
+             line: "A command in a new Pane: `pane_split` with `command`; `wait: true` returns `exitCode` (non-zero is not a tool error). Needs the user's input (y/N, sudo, a login)? Split without `wait`, tell the user which Pane and what to answer, then `pane_wait`; never pipe or type an answer for them."),
+        Hint(tools: ["pane_wait", "pane_state"], arguments: [], value: nil,
+             line: "`pane_wait` also resumes a timed-out `wait`; `pane_state` checks without blocking; neither sends input."),
+        Hint(tools: ["list"], arguments: ["scope", "self"], value: "panes",
+             line: "Your Session's Panes: `list` with `scope` panes and `self: true`."),
         Hint(tools: ["server_start", "server_share"], arguments: [], value: nil,
              line: "Dev servers: `server_start` (or `server_share` if one already runs); don't open a browser yourself."),
+        Hint(tools: ["server_stop"], arguments: ["close-terminal"], value: nil,
+             line: "`server_stop` closes its Process Status Pane (`close-terminal`: the terminal too)."),
+        Hint(tools: ["server_list", "server_wait"], arguments: ["name"], value: nil,
+             line: "Another Session's server: `server_list` (`name`); `server_wait` by `name` or `port` until it listens."),
         Hint(tools: ["server_serve"], arguments: ["open"], value: nil,
-             line: "Static sites: `server_serve` with `open: true`, never `python3 -m http.server`."),
-        Hint(tools: ["project_create", "background_list"], arguments: ["layout-json"], value: nil,
-             line: "Save a setup for the user: `background_list`, then `project_create` with `layout-json`, then `project_open`."),
-        Hint(tools: ["project_create", "background_list"], arguments: ["from-session"], value: nil,
-             line: "Save a Session as a Project: `project_create` with `from-session`, any SF Symbol (`symbol-name`), a `color-hex` from the folder's accent and an image from `background_list`; check the reply's look."),
-        Hint(tools: ["notify"], arguments: [], value: nil,
-             line: "Get the user's attention: `notify`."),
-        Hint(tools: ["session_remind"], arguments: [], value: nil,
-             line: "Something for later: `session_remind`."),
-        Hint(tools: ["bell_list", "bell_jump"], arguments: [], value: nil,
-             line: "What rang: `bell_list`; go there: `bell_jump`."),
+             line: "Static sites: `server_serve` (`open: true`), never `python3 -m http.server`."),
+        Hint(tools: ["project_create", "background_list"], arguments: ["from-session", "opacity"], value: nil,
+             line: "Save this Session as a Project: `project_create` with `from-session`, `symbol-name`, `color-hex` (the folder's accent), a `background_list` image (`opacity` 10-20 for low); check the reply's look."),
+        Hint(tools: ["notify", "session_remind", "bell_list", "bell_jump"], arguments: [], value: nil,
+             line: "Attention: `notify`; later: `session_remind`; what rang: `bell_list`, then `bell_jump`."),
         Hint(tools: ["pane_close", "session_close"], arguments: ["pane"], value: nil,
-             line: "Close the Panes and Sessions you open when done: `pane_close` with `pane`, `session_close` with `session`, the ids `pane_split` and `new` return."),
+             line: "Close what you open: `pane_close` with `pane`, `session_close` with `session`."),
     ]
 
     static func applicableHints(catalog: MCPToolCatalog) -> [Hint] {
@@ -69,7 +69,7 @@ nonisolated enum MCPInstructions {
         case let .incomplete(description):
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }
-        lines.append("These tools mirror the `\(cliName)` CLI (tool name = verb path with underscores); call `capabilities` for the full vocabulary.")
+        lines.append("These tools mirror the `\(cliName)` CLI (tool name = verb path with underscores; a positional parameter is a bare CLI argument: `\(cliName) list panes`); `capabilities` lists them all.")
         lines += applicableHints(catalog: catalog).map { "- " + $0.line }
         return lines.joined(separator: "\n")
     }

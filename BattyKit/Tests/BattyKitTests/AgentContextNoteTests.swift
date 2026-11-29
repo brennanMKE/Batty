@@ -58,7 +58,11 @@ nonisolated struct AgentContextNoteTests {
     @Test func noteTellsAgentsToRunInteractiveCommandsInAPane() {
         let lines = AgentContextNote.ruleLines(cliName: "batty-beta")
         #expect(lines.contains {
-            $0.contains("`batty-beta pane split --command <cmd> --wait`") && $0.contains("never answer it for them")
+            $0.contains("`batty-beta pane split --command <cmd>`")
+                && $0.contains("`batty-beta pane wait --pane <id>`")
+                && $0.contains("which Pane")
+                && $0.contains("not `--wait`")
+                && $0.contains("never answer it for them")
         })
     }
 

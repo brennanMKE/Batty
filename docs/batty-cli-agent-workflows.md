@@ -604,7 +604,7 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Start dev servers with `batty server start --port N -- <command>` (or `batty server share --port N` if one is already running) when `batty capabilities` lists it. Don't open a browser yourself; pass `--split` only when the user asked for a placement.
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
-- Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
+- Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
 If those variables are not set, you are not in Batty; ignore this section.
@@ -745,16 +745,21 @@ no exit status.
 
 A `[y/N]` confirmation, `sudo`, a password prompt, an interactive login such
 as `gh auth login`, or an ssh host-key question needs the user to type. Run
-the command in a new Pane they can type into and tell them what to answer:
+the command in a new Pane they can type into, without `--wait` (which blocks
+until the command exits, so the prompt could time out before you tell them),
+tell them which Pane and what to answer, then wait for it:
 
 ```bash
-batty pane split --vertical --command "scripts/deploy.sh" --wait --json
+pane_id=$(batty pane split --vertical --command "scripts/deploy.sh")
+# tell the user which Pane and what to answer, then:
+batty pane wait --pane "$pane_id" --json
 ```
 
-The MCP form is `pane_split` with `command` and `wait: true`.
+The MCP form is `pane_split` with `command` and no `wait`, then `pane_wait`.
+Use `--wait` on the split only for a command that needs no input.
 
-`--wait` types the command into the new Pane's interactive login shell, which
-stays open with the output afterwards. The JSON carries `paneID`, `exitCode`,
+The command runs in the new Pane's interactive login shell, which stays open
+with the output afterwards. `pane wait`'s JSON carries `paneID`, `exitCode`,
 `durationMs` and `waitResult` (`exited`, `timedOut`, `shellNotReady`,
 `notStarted` or `tabClosed`). A non-zero exit prints the JSON and exits `9`;
 a wait that ended without an exit status (any other `waitResult`) exits

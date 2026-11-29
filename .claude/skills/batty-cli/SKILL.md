@@ -45,15 +45,15 @@ Never hard-fail on a version mismatch. `cliVersion == "unknown"` means a SwiftPM
 
 ## 4. A command that needs the user's input
 
-A `[y/N]` confirmation, `sudo`, a password, an interactive login (`gh auth login`) or an ssh host-key question needs the user to type: run it in a new Pane and tell them what to answer.
+A `[y/N]` confirmation, `sudo`, a password, an interactive login (`gh auth login`) or an ssh host-key question needs the user to type: run it in a new Pane without `--wait` (which blocks until it exits), tell them which Pane and what to answer, then wait. MCP: `pane_split` with `command` and `cwd`, no `wait`; tell the user; then `pane_wait`.
 
 ```sh
-"$BATTY" pane split --vertical --command "scripts/deploy.sh" --cwd <repo> --wait --json
+pane_id=$("$BATTY" pane split --vertical --command "scripts/deploy.sh" --cwd <repo>)   # tell the user, then:
+"$BATTY" pane wait --pane "$pane_id" --json
 ```
 
-MCP: `pane_split` with `command`, `cwd` and `wait: true`.
-`--wait` types the command into a shell in that Pane, in a subshell (so `exit N` is reported); the Pane stays open with its output; the JSON has `paneID`, `exitCode` and `waitResult`. Exit `9` means the command exited non-zero, `10` that the wait ended without a status (`waitResult` says why, e.g. still running). After `--timeout` (default 600 s) the command keeps running: `pane wait --pane <id>` resumes the wait and `pane state --pane <id>` checks without blocking (both only observe); never re-run it.
-Set the directory with `--cwd <dir>` (it works with `--wait`), not `cd <dir> &&` inside `--command`. `--notify` rings the Bell Feed with the exit status when the `--command` exits.
+The command runs in a shell in that Pane, which stays open with its output; `pane wait`'s JSON has `exitCode` and `waitResult`. Exit `9` means the command exited non-zero, `10` that the wait ended without a status (`waitResult` says why, e.g. still running). After `--timeout` (default 600 s) the command keeps running: run `pane wait` again, or `pane state --pane <id>` to check without blocking (both only observe); never re-run it.
+Set the directory with `--cwd <dir>` (it works with `--wait` too), not `cd <dir> &&` inside `--command`. `--notify` rings the Bell Feed with the exit status when the `--command` exits.
 **Never pipe or type an answer to a confirmation for the user**, and don't ask them to run it somewhere they can't type (such as an agent host's `!` shell escape).
 Close that Pane by its id when the user is done: `"$BATTY" pane close --pane "$pane_id"`.
 
@@ -145,7 +145,7 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Start dev servers with `batty server start --port N -- <command>` (or `batty server share --port N` if one is already running) when `batty capabilities` lists it. Don't open a browser yourself; pass `--split` only when the user asked for a placement.
 - Preview static pages with `batty server serve <dir> --open`, never `python3 -m http.server`.
 - Use `batty notify` to get the user's attention.
-- Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd> --wait`; tell the user what to answer, never answer it for them.
+- Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
 If those variables are not set, you are not in Batty; ignore this section.

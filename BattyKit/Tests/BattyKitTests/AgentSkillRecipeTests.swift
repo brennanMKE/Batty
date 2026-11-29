@@ -104,7 +104,8 @@ struct AgentSkillRecipeTests {
         let markdown = try Self.skillMarkdown()
         #expect(markdown.contains("Never pipe or type an answer"))
         #expect(markdown.components(separatedBy: "\n").contains {
-            $0.contains("pane split --vertical --command") && $0.contains("--wait")
+            $0.contains("pane split --vertical --command") && !$0.contains("--wait")
         })
+        #expect(markdown.components(separatedBy: "\n").contains { $0.contains("pane wait --pane") })
     }
 }
