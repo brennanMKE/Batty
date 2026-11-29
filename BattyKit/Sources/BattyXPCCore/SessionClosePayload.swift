@@ -26,16 +26,21 @@ public nonisolated struct SessionCloseRequest: Codable, Sendable, Equatable {
 }
 
 /// Names the closed Session and the Panes (tree order) and Tabs (Pane
-/// order) it took with it. Every field is optional so an older app's empty
+/// order) it took with it, and the Bell Feed rows the close removed (all,
+/// and those still unread). Every field is optional so an older app's empty
 /// reply still decodes.
 public nonisolated struct SessionCloseReply: Codable, Sendable, Equatable {
     public let sessionID: UUID?
     public let closedPaneIDs: [UUID]?
     public let closedTabIDs: [UUID]?
+    public let removedBellCount: Int?
+    public let removedUnreadBellCount: Int?
 
-    public init(sessionID: UUID? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil) {
+    public init(sessionID: UUID? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil) {
         self.sessionID = sessionID
         self.closedPaneIDs = closedPaneIDs
         self.closedTabIDs = closedTabIDs
+        self.removedBellCount = removedBellCount
+        self.removedUnreadBellCount = removedUnreadBellCount
     }
 }

@@ -36,6 +36,22 @@ struct BellFeedStoreTests {
         #expect(store.entries.last?.id == older.id)
     }
 
+    @Test func rowCountsMatchingTabIDsCountsReadAndUnreadRowsOfThoseTabsOnly() {
+        let store = BellFeedStore()
+        let tabA = UUID()
+        let tabB = UUID()
+        store.record(makeEntry(tabID: tabA))
+        store.record(makeEntry(tabID: tabA, seen: true))
+        store.record(makeEntry(tabID: tabB))
+        store.record(makeEntry())
+        let counts = store.rowCounts(matchingTabIDs: [tabA, tabB])
+        #expect(counts.total == 3)
+        #expect(counts.unread == 2)
+        let none = store.rowCounts(matchingTabIDs: [UUID()])
+        #expect(none.total == 0)
+        #expect(none.unread == 0)
+    }
+
     @Test func recordCapsAt200Entries() {
         let store = BellFeedStore()
         for _ in 0..<(BellFeedStore.cap + 5) {

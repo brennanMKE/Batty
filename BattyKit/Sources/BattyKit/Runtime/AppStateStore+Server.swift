@@ -239,12 +239,16 @@ extension AppStateStore {
         var closed = ServerStopClosures()
         entry.wantsProcessStatus = false
         if let id = closeServerProcessStatusPane(entry) { closed.paneIDs.append(id) }
-        if closingTerminal, let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID,
+        let terminalTabID = (entry.backend as? TerminalTabServerBackend)?.tabID
+        let bells = bellFeed.rowCounts(matchingTabIDs: terminalTabID.map { [$0] } ?? [])
+        if closingTerminal, let tabID = terminalTabID,
            let paneID = paneID(holdingTab: tabID), let (_, session) = locate(paneID: paneID),
            let pane = session.tree.allPanes.first(where: { $0.id == paneID }),
            pane.tabs.count > 1 || session.tree.allPanes.count > 1,
            case .closed(let paneClosed, _) = closeTabForXPC(id: tabID) {
             closed.tabIDs.append(tabID)
+            closed.removedBellCount = bells.total
+            closed.removedUnreadBellCount = bells.unread
             if paneClosed { closed.paneIDs.append(paneID) }
         }
         entry.closedOnStop = closed
@@ -549,7 +553,9 @@ extension AppStateStore {
             port: Int(entry.port),
             command: serverCommand(entry),
             cwd: entry.backend.workingDirectory,
-            signal: result.reportsStopSignal ? entry.stopSignal.flatMap(ServerStopSignal.init(signalNumber:)) : nil
+            signal: result.reportsStopSignal ? entry.stopSignal.flatMap(ServerStopSignal.init(signalNumber:)) : nil,
+            removedBellCount: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.removedBellCount,
+            removedUnreadBellCount: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.removedUnreadBellCount
         )
     }
 

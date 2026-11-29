@@ -40,8 +40,10 @@ struct NotifyCommand: ParsableCommand {
         summarization pipeline. Requires a resolvable tab: an explicit \
         --tab, BATTY_TAB_ID (injected into every Batty pane at spawn), or \
         the app's currently focused tab. A muted Session, or a tab the \
-        user is looking at, gets no row (result: dropped). Prints nothing \
-        unless --json.
+        user is looking at, gets no row (result: dropped). Closing the tab \
+        (pane close, tab close, session close) deletes its Bell Feed rows, \
+        so attribute a notification the user must still see to a tab \
+        you'll leave open. Prints nothing unless --json.
         """
     )
 
@@ -93,6 +95,8 @@ struct NotifyCommand: ParsableCommand {
 }
 
 extension NotifyCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Closing the Tab deletes this row, read or not; notify a Tab you'll keep open if the user must still see it." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
             properties: [

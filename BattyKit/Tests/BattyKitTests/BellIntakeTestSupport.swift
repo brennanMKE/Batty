@@ -16,4 +16,10 @@ extension AppStateStore {
         wireBellReporting(for: tab)
         tab.terminalDelegate.terminalDidRequestDesktopNotification(title: title, body: body)
     }
+
+    /// Records a Bell Feed row on `tabID` directly, read or unread.
+    @discardableResult
+    func seedBellRow(tabID: UUID, seen: Bool = false) -> BellFeedEntry {
+        bellFeed.record(BellFeedEntry(timestamp: Date(), windowID: UUID(), sessionID: UUID(), paneID: UUID(), tabID: tabID, surfaceID: UUID(), message: nil, seen: seen))
+    }
 }

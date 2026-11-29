@@ -68,7 +68,8 @@ struct TabCloseCommand: ParsableCommand {
         last tab closes the session. A tab with a running process is \
         refused, since the CLI can't show the confirmation the app would; \
         there is no --force. The app's last tab is refused too. Refusals and \
-        an unknown tab id exit 4. Prints nothing unless --json. Takes --tab \
+        an unknown tab id exit 4. Closing deletes the tab's Bell Feed rows \
+        (removedBellCount in --json). Prints nothing unless --json. Takes --tab \
         <id> or --self and never falls back, so a missing id can't close \
         the tab this command runs in.
         """
@@ -83,7 +84,7 @@ struct TabCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the tab this command runs in (BATTY_TAB_ID).")
     var `self` = false
 
-    @Flag(name: .long, help: "Emit the tab id and whether its pane and session closed as JSON.")
+    @Flag(name: .long, help: "Emit the tab id and whether its pane and session closed and the Bell Feed rows removed as JSON.")
     var json = false
 
     nonisolated func validate() throws {
@@ -103,7 +104,7 @@ extension TabCloseCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id to close (from `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the tab this command runs in (BATTY_TAB_ID).", required: false, defaultValue: "false"),
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the tab id and whether its pane and session closed as JSON.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the tab id and whether its pane and session closed and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["tab", "self"], description: missingTargetMessage),
         ])

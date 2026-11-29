@@ -201,6 +201,10 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     public var closedPaneIDs: [UUID]?
     /// `server stop`: the Tabs the stop closed. Nil when none closed.
     public var closedTabIDs: [UUID]?
+    /// `server stop`: the Bell Feed rows the close removed (all, and those
+    /// still unread). Nil when no Tab closed.
+    public var removedBellCount: Int?
+    public var removedUnreadBellCount: Int?
     /// How a `--wait` on start, restart, serve or share ended; nil when the request
     /// didn't wait (#0756, #0768).
     public var waitResult: ServerWaitResult?
@@ -212,7 +216,7 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     /// process; nil when there was nothing to signal.
     public var signal: ServerStopSignal?
 
-    public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil) {
+    public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil) {
         self.waitResult = waitResult
         self.port = port
         self.command = command
@@ -221,6 +225,8 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
         self.processPanePending = processPanePending
         self.closedPaneIDs = closedPaneIDs
         self.closedTabIDs = closedTabIDs
+        self.removedBellCount = removedBellCount
+        self.removedUnreadBellCount = removedUnreadBellCount
         self.engine = engine
         self.tailnetURL = tailnetURL
         self.tailnetError = tailnetError

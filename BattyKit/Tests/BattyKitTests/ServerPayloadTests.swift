@@ -208,4 +208,11 @@ struct ServerPayloadTests {
         let reply = PaneStateReply(sessionID: UUID(), paneID: UUID(), tabID: UUID(), state: .none, server: item)
         #expect(try roundTripOffActor(reply) == reply)
     }
+
+    @Test func serverReplyRoundTripsRemovedBellCounts() throws {
+        let reply = ServerReply(serverID: UUID(), url: "u", state: .stopped, created: false, closedTabIDs: [UUID()], removedBellCount: 2, removedUnreadBellCount: 1)
+        #expect(try roundTripOffActor(reply) == reply)
+        let raw = try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(ServerReply(serverID: UUID(), url: "u", state: .stopped, created: false))) as? [String: Any])
+        #expect(raw["removedBellCount"] == nil)
+    }
 }

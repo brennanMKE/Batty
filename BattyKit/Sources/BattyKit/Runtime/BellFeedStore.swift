@@ -353,6 +353,16 @@ public final class BellFeedStore {
         entries.lazy.filter { !$0.seen && $0.tabID == tabID }.count
     }
 
+    public func rowCounts(matchingTabIDs tabIDs: Set<UUID>) -> (total: Int, unread: Int) {
+        var total = 0
+        var unread = 0
+        for entry in entries where tabIDs.contains(entry.tabID) {
+            total += 1
+            if !entry.seen { unread += 1 }
+        }
+        return (total, unread)
+    }
+
     public func unseenCount(forPaneID paneID: UUID) -> Int {
         entries.lazy.filter { !$0.seen && $0.paneID == paneID }.count
     }

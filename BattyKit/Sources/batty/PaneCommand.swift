@@ -291,8 +291,9 @@ struct PaneCloseCommand: ParsableCommand {
         is pane-level close, not tab-level: closing a single tab (removing \
         the pane only if that tab was its last) is a different, smaller \
         operation. Takes --pane <id> or --self and never falls back, so a \
-        missing id can't close the pane this command runs in. Prints \
-        nothing unless --json.
+        missing id can't close the pane this command runs in. Deletes the \
+        Bell Feed rows of the pane's tabs; --json reports removedBellCount \
+        and removedUnreadBellCount. Prints nothing unless --json.
         """
     )
 
@@ -305,7 +306,7 @@ struct PaneCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the pane this command runs in (BATTY_PANE_ID).")
     var `self` = false
 
-    @Flag(name: .long, help: "Emit the pane id, its session id, the closed tab ids and whether the session closed as JSON.")
+    @Flag(name: .long, help: "Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON.")
     var json = false
 
     nonisolated func validate() throws {
@@ -620,11 +621,13 @@ extension PaneSplitCommand: CapabilitiesDescribable {
 }
 
 extension PaneCloseCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Deletes its Tabs' Bell Feed rows, your notify rows included; removedBellCount says how many. Leave it open while the user needs them." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to close (from `pane split` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the pane this command runs in (BATTY_PANE_ID).", required: false, defaultValue: "false"),
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the pane id, its session id, the closed tab ids and whether the session closed as JSON.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["pane", "self"], description: missingTargetMessage),
         ])

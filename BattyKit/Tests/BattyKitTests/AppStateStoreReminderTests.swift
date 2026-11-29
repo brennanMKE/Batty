@@ -1041,4 +1041,26 @@ final class AppStateStoreReminderTests {
         #expect(store.bellFeed.entries.isEmpty)
         #expect(store.selectedSessionID == selectedBefore, "Remind Again does not jump")
     }
+
+    @Test func tapOnABellNotificationWhoseTabClosedOnlyActivates() throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        store.isBattyActiveProvider = { false }
+        let selected = store.sessions[0]
+        let background = try #require(store.addSession(title: "Background"))
+        store.selectedSessionID = selected.id
+        let pane = background.tree.allPanes[0]
+        let closing = pane.addTab()
+        pane.activeTabID = pane.tabs[0].id
+        store.ringBell(in: closing)
+        let entryID = try #require(store.bellFeed.entries.first { $0.tabID == closing.id }?.id)
+        let kept = store.seedBellRow(tabID: pane.tabs[0].id)
+        store.closeTab(id: closing.id)
+        let payload = NotificationTapPayload(entryID: entryID)
+
+        #expect(store.notificationTapRoute(for: payload) == .activateOnly)
+        store.handleNotificationTap(payload)
+        #expect(store.selectedSessionID == selected.id)
+        #expect(store.bellFeed.entries.map(\.id) == [kept.id])
+        #expect(store.bellFeed.entries.first?.seen == false)
+    }
 }

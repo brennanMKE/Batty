@@ -257,14 +257,14 @@ The unified, app-wide list of recent **Bell events** across every Terminal Sessi
   - Timestamp (relative: "2m ago", absolute on hover).
   - Path: `<Session> › <Pane> › <Tab>`.
   - Message body (OSC 9) or a short preview line if available.
-  - An unread indicator until it is read (Mark All Read, or focus falling back onto its Tab). Clear Read removes read rows. The entry is removed when its Tab is visited (#0556).
+  - An unread indicator until it is read (Mark All Read, or focus falling back onto its Tab). Clear Read removes read rows. The entry is removed when its Tab is visited (#0556) or closed (#0071).
 - **Click-to-jump (the canonical "bring forward" flow):**
   1. Make the source Window key (`makeKeyAndOrderFront`).
   2. Select the source Session in the Sidebar.
   3. Focus the source Pane in the Session's Split tree.
   4. Activate the source Tab inside that Pane.
   5. Remove the rows of the source Tab (#0556); unseen counters decrement for those still unread.
-- **Same flow** is invoked when the user taps a System notification posted by Batty.
+- **Same flow** is invoked when the user taps a System notification posted by Batty; if the row is gone, the tap only activates Batty.
 - **Lifetime:** in-memory only; does not survive a relaunch.
 - **Capture log (opt-in):** Settings → Advanced → Diagnostics → "Capture Bell Feed data" appends each Bell event's raw input and the text shown for it to a local JSON Lines file. Off by default; see `docs/bell-feed-capture.md`.
 

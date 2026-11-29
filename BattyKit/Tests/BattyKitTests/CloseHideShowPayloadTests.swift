@@ -83,6 +83,13 @@ struct SessionClosePayloadTests {
     @Test func xpcVerbSessionCloseMatchesLiteral() {
         #expect(XPCVerb.sessionClose == "sessionClose")
     }
+
+    @Test func sessionCloseReplyRoundTripsRemovedBellCounts() throws {
+        let reply = SessionCloseReply(sessionID: UUID(), closedPaneIDs: [UUID()], closedTabIDs: [UUID()], removedBellCount: 2, removedUnreadBellCount: 2)
+        let decoded = try JSONDecoder().decode(SessionCloseReply.self, from: try JSONEncoder().encode(reply))
+        #expect(decoded == reply)
+        #expect(decoded.removedBellCount == 2)
+    }
 }
 
 /// Covers `PaneHideRequest`/`PaneHideReply` (#0382) — the request/reply

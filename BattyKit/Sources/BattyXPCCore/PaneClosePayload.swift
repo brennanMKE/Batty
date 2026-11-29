@@ -27,17 +27,22 @@ public nonisolated struct PaneCloseRequest: Codable, Sendable, Equatable {
 
 /// Names what the close removed so an agent can confirm it: the Pane, its
 /// Session, the Pane's Tabs in order, and whether the Session closed with
-/// it. Every field is optional so an older app's empty reply still decodes.
+/// it, and the Bell Feed rows the close removed (all, and those still
+/// unread). Every field is optional so an older app's empty reply still decodes.
 public nonisolated struct PaneCloseReply: Codable, Sendable, Equatable {
     public let paneID: UUID?
     public let sessionID: UUID?
     public let closedTabIDs: [UUID]?
     public let sessionClosed: Bool?
+    public let removedBellCount: Int?
+    public let removedUnreadBellCount: Int?
 
-    public init(paneID: UUID? = nil, sessionID: UUID? = nil, closedTabIDs: [UUID]? = nil, sessionClosed: Bool? = nil) {
+    public init(paneID: UUID? = nil, sessionID: UUID? = nil, closedTabIDs: [UUID]? = nil, sessionClosed: Bool? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil) {
         self.paneID = paneID
         self.sessionID = sessionID
         self.closedTabIDs = closedTabIDs
         self.sessionClosed = sessionClosed
+        self.removedBellCount = removedBellCount
+        self.removedUnreadBellCount = removedUnreadBellCount
     }
 }

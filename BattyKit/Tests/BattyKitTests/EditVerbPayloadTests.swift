@@ -64,4 +64,12 @@ nonisolated struct EditVerbPayloadTests {
         let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(entry)) as? [String: Any])
         #expect(Set(object.keys) == ["id", "sessionID", "state", "read"])
     }
+
+    @Test func tabCloseReplyRoundTripsRemovedBellCounts() throws {
+        let reply = TabCloseReply(tabID: UUID(), paneClosed: false, sessionClosed: false, removedBellCount: 1, removedUnreadBellCount: 0)
+        #expect(try roundTrips(reply))
+        let raw = try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(reply)) as? [String: Any])
+        #expect(raw["removedBellCount"] as? Int == 1)
+        #expect(raw["removedUnreadBellCount"] as? Int == 0)
+    }
 }

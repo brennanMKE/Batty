@@ -36,14 +36,20 @@ public nonisolated struct TabCloseRequest: Codable, Sendable, Equatable {
     }
 }
 
+/// `removedBellCount` / `removedUnreadBellCount`: the Bell Feed rows the
+/// close removed (all, and those still unread).
 public nonisolated struct TabCloseReply: Codable, Sendable, Equatable {
     public let tabID: UUID
     public let paneClosed: Bool
     public let sessionClosed: Bool
+    public let removedBellCount: Int?
+    public let removedUnreadBellCount: Int?
 
-    public init(tabID: UUID, paneClosed: Bool = false, sessionClosed: Bool = false) {
+    public init(tabID: UUID, paneClosed: Bool = false, sessionClosed: Bool = false, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil) {
         self.tabID = tabID
         self.paneClosed = paneClosed
         self.sessionClosed = sessionClosed
+        self.removedBellCount = removedBellCount
+        self.removedUnreadBellCount = removedUnreadBellCount
     }
 }

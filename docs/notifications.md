@@ -457,6 +457,16 @@ Wired in:
 | `WindowRuntime.removeSession(id:)` | Union of every `tab.id` across every pane in the session |
 | `WindowRuntime.tearDownForWindowClose()` (called by `RootWindowView.windowWillClose`) | Every Tab in the Window |
 
+Closes from the CLI and MCP say what they removed (#0776). `pane close`,
+`tab close`, `session close` and `server stop --close-terminal` count the
+closed Tabs' rows just before the close and report them in the `--json`
+reply as `removedBellCount` and `removedUnreadBellCount`
+(`BellFeedStore.rowCounts(matchingTabIDs:)`). An agent's own `notify` rows
+go with its Tab, so the `notify` and `pane_close` tool descriptions tell
+agents to notify a Tab they will keep open. A tap on a macOS banner whose
+row is gone only activates Batty (`notificationTapRoute` returns
+`.activateOnly`); the delivered banner itself is not withdrawn.
+
 With "Summarize notifications with AI" on, only rows from a program's
 OSC 9 / OSC 777 notification that carry text are summarized; command exit
 rows (`<label> exited N`) arrive the same way and are summarized too. A
@@ -694,6 +704,9 @@ selection after a removal.
 - `#0556` — Visits remove rows. `WindowRuntime.visitFocusedTab()`
   removes the visited tab's rows from the feed; fallback focus keeps
   marking them seen through `markActiveTabSeen()`.
+- `#0776` — CLI/MCP close replies report `removedBellCount` and
+  `removedUnreadBellCount`; `notify` and `pane_close` say closing deletes
+  the Tab's rows.
 
 ---
 
@@ -703,6 +716,9 @@ selection after a removal.
   (section 5), its tab closed (section 6), or the 200-entry cap evicted
   it, or you chose Clear Read and it was read. Mark All Bells Read never
   removes rows.
+
+- *Why did an agent's `notify` row vanish?* — The agent closed its Tab
+  (section 6); the close reply's `removedBellCount` counts it.
 
 - *Why didn't my muted session's badge update?* — By design (#0558).
   A muted Session's bells add no feed row and no unseen count. Unmute

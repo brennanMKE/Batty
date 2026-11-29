@@ -94,6 +94,37 @@ struct TabCloseXPCTests {
         #expect(store.closeTabForXPC(id: UUID()) == .unknownTab)
     }
 
+    @Test func closeReplyCountsTheTabsRemovedBellFeedRows() async throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let kept = pane.tabs[0]
+        let closing = pane.addTab()
+        store.seedBellRow(tabID: closing.id)
+        store.seedBellRow(tabID: closing.id, seen: true)
+        let keptRow = store.seedBellRow(tabID: kept.id)
+
+        let response = await AppXPCService.editVerbResponse(verb: XPCVerb.tabClose, payload: try JSONEncoder().encode(TabCloseRequest(tabID: closing.id)), store: store)
+
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(TabCloseReply.self, from: try #require(response.payload))
+        #expect(reply.removedBellCount == 2)
+        #expect(reply.removedUnreadBellCount == 1)
+        #expect(store.bellFeed.entries.map(\.id) == [keptRow.id])
+    }
+
+    @Test func refusedCloseRemovesNoBellRows() async throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let busy = pane.addTab()
+        busy.needsConfirmCloseOverride = true
+        let row = store.seedBellRow(tabID: busy.id)
+
+        let response = await AppXPCService.editVerbResponse(verb: XPCVerb.tabClose, payload: try JSONEncoder().encode(TabCloseRequest(tabID: busy.id)), store: store)
+
+        #expect(response.ok == false)
+        #expect(store.bellFeed.entries.map(\.id) == [row.id])
+    }
+
     @Test func closeWithoutATabWhenAStatusViewIsFocusedFailsNoTabToTargetAndClosesNothing() async throws {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         let session = store.sessions[0]

@@ -67,4 +67,45 @@ struct AppStateStorePaneCloseForXPCTests {
         }
         #expect(last == "refusing to close the app's last pane")
     }
+
+    @Test func replyCountsTheBellFeedRowsTheCloseRemoved() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let pane = session.tree.allPanes[0]
+        let other = session.tree.splitFocusedPane(direction: .horizontal)
+        let second = pane.addTab()
+        store.seedBellRow(tabID: pane.tabs[0].id)
+        store.seedBellRow(tabID: second.id, seen: true)
+        let kept = store.seedBellRow(tabID: other.tabs[0].id)
+        let closedTabIDs = Set(pane.tabs.map(\.id))
+
+        guard case .success(let reply) = store.paneCloseForXPC(id: pane.id) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(reply.removedBellCount == 2)
+        #expect(reply.removedUnreadBellCount == 1)
+        #expect(!store.bellFeed.entries.contains { closedTabIDs.contains($0.tabID) })
+        #expect(store.bellFeed.entries.map(\.id) == [kept.id])
+    }
+
+    @Test func replyReportsZeroRemovedBellsWhenThePaneHadNone() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let pane = session.tree.allPanes[0]
+        let other = session.tree.splitFocusedPane(direction: .horizontal)
+        let kept = store.seedBellRow(tabID: other.tabs[0].id)
+
+        guard case .success(let reply) = store.paneCloseForXPC(id: pane.id) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(reply.removedBellCount == 0)
+        #expect(reply.removedUnreadBellCount == 0)
+        #expect(store.bellFeed.entries.map(\.id) == [kept.id])
+    }
 }

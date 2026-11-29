@@ -24,9 +24,10 @@ extension AppXPCService {
         case XPCVerb.tabClose:
             guard let request = decode(TabCloseRequest.self, payload) else { return malformed("tab close") }
             guard let id = request.tabID ?? store.focusedTabIDFallback() else { return failure(verb, "no tab to target") }
+            let bells = store.bellFeed.rowCounts(matchingTabIDs: [id])
             switch store.closeTabForXPC(id: id) {
             case .closed(let paneClosed, let sessionClosed):
-                return respond(verb, CLIOutcome.success(TabCloseReply(tabID: id, paneClosed: paneClosed, sessionClosed: sessionClosed)))
+                return respond(verb, CLIOutcome.success(TabCloseReply(tabID: id, paneClosed: paneClosed, sessionClosed: sessionClosed, removedBellCount: bells.total, removedUnreadBellCount: bells.unread)))
             case .unknownTab:
                 return failure(verb, "unknown tab id")
             case .needsConfirmation:

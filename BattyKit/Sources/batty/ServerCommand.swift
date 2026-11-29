@@ -458,7 +458,8 @@ struct ServerStopCommand: ParsableCommand {
         Session. The terminal Pane stays, with the server's last output; \
         --close-terminal also closes its terminal Tab (and the Pane when \
         that was its only Tab). The --json reply lists what closed in \
-        closedPaneIDs and closedTabIDs.
+        closedPaneIDs and closedTabIDs, and removedBellCount (the closed \
+        Tab's Bell Feed rows).
         """
     )
 

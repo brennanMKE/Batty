@@ -558,9 +558,13 @@ public final class ServerEntry {
 public struct ServerStopClosures: Equatable, Sendable {
     public var paneIDs: [UUID] = []
     public var tabIDs: [UUID] = []
+    public var removedBellCount = 0
+    public var removedUnreadBellCount = 0
 
-    public init(paneIDs: [UUID] = [], tabIDs: [UUID] = []) {
+    public init(paneIDs: [UUID] = [], tabIDs: [UUID] = [], removedBellCount: Int = 0, removedUnreadBellCount: Int = 0) {
         self.paneIDs = paneIDs
         self.tabIDs = tabIDs
+        self.removedBellCount = removedBellCount
+        self.removedUnreadBellCount = removedUnreadBellCount
     }
 }

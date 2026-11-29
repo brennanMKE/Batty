@@ -127,4 +127,15 @@ struct PaneClosePayloadTests {
         let verbs: Set<String> = [XPCVerb.status, XPCVerb.list, XPCVerb.sessionInfo, XPCVerb.paneSplit, XPCVerb.paneClose]
         #expect(verbs.count == 5)
     }
+
+    @Test func removedBellCountsRoundTripAndAreAbsentFromAnOlderReply() throws {
+        let reply = PaneCloseReply(paneID: UUID(), sessionID: UUID(), closedTabIDs: [UUID()], sessionClosed: false, removedBellCount: 3, removedUnreadBellCount: 1)
+        #expect(try roundTripOffActor(reply) == reply)
+        let raw = try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(reply)) as? [String: Any])
+        #expect(raw["removedBellCount"] as? Int == 3)
+        #expect(raw["removedUnreadBellCount"] as? Int == 1)
+        let older = try JSONDecoder().decode(PaneCloseReply.self, from: Data(#"{"paneID":"\#(UUID().uuidString)"}"#.utf8))
+        #expect(older.removedBellCount == nil)
+        #expect(older.removedUnreadBellCount == nil)
+    }
 }

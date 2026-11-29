@@ -278,7 +278,8 @@ struct SessionCloseCommand: ParsableCommand {
         would leave Batty with zero sessions. Does not select the \
         session's window or activate it. Takes --session <id> or --self \
         and never falls back, so a missing id can't close the session this \
-        command runs in. Prints nothing unless --json.
+        command runs in. Deletes its tabs' Bell Feed rows \
+        (removedBellCount in --json). Prints nothing unless --json.
         """
     )
 
@@ -291,7 +292,7 @@ struct SessionCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the session this command runs in (BATTY_SESSION_ID).")
     var `self` = false
 
-    @Flag(name: .long, help: "Emit the session id and the closed pane and tab ids as JSON.")
+    @Flag(name: .long, help: "Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON.")
     var json = false
 
     nonisolated func validate() throws {
@@ -312,7 +313,7 @@ extension SessionCloseCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to close (from `new` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the session this command runs in (BATTY_SESSION_ID).", required: false, defaultValue: "false"),
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the session id and the closed pane and tab ids as JSON.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["session", "self"], description: missingTargetMessage),
         ])

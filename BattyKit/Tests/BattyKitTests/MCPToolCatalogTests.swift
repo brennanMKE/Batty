@@ -569,7 +569,9 @@ struct MCPToolCatalogTests {
 
     @Test func toolDescriptionsStayWithinBudget() {
         let tools = catalog().tools
-        #expect(tools.reduce(0) { $0 + $1.description.count } <= 11_000)
+        let total = tools.reduce(0) { $0 + $1.description.count }
+        print("MCP tool descriptions total: \(total) characters")
+        #expect(total <= 11_000, "\(total) characters")
         for tool in tools {
             #expect((tool.verb.agentNotes?.count ?? 0) <= 300, "\(tool.name)")
         }
@@ -591,5 +593,14 @@ struct MCPToolCatalogTests {
         #expect(session.last == "--json")
         let notify = try catalog().arguments(forToolName: "notify", callArguments: ["title": .string("t")])
         #expect(notify.last == "--json")
+    }
+
+    @Test func closeAndNotifyDescriptionsSayClosingDeletesBellFeedRows() throws {
+        let tools = catalog().tools
+        let notify = try #require(tools.first { $0.name == "notify" })
+        let paneClose = try #require(tools.first { $0.name == "pane_close" })
+        #expect(notify.description.contains("Closing the Tab deletes this row"))
+        #expect(paneClose.description.contains("Bell Feed rows"))
+        #expect(paneClose.description.contains("removedBellCount"))
     }
 }

@@ -1045,10 +1045,11 @@ public final class AppStateStore {
     func paneCloseForXPC(id paneID: UUID) -> CLIOutcome<PaneCloseReply> {
         let session = windows.flatMap(\.sessions).first { $0.tree.root.contains(paneID: paneID) }
         let tabIDs = session?.tree.allPanes.first { $0.id == paneID }?.tabs.map(\.id) ?? []
+        let bells = bellFeed.rowCounts(matchingTabIDs: Set(tabIDs))
         switch closePane(id: paneID) {
         case .closed:
             let sessionClosed = session.map { windowOwning(sessionID: $0.id) == nil }
-            return .success(PaneCloseReply(paneID: paneID, sessionID: session?.id, closedTabIDs: tabIDs, sessionClosed: sessionClosed))
+            return .success(PaneCloseReply(paneID: paneID, sessionID: session?.id, closedTabIDs: tabIDs, sessionClosed: sessionClosed, removedBellCount: bells.total, removedUnreadBellCount: bells.unread))
         case .unknownPane:
             return .failure("unknown pane id")
         case .needsConfirmation:
@@ -1187,9 +1188,10 @@ public final class AppStateStore {
         let panes = session(id: sessionID)?.tree.allPanes ?? []
         let paneIDs = panes.map(\.id)
         let tabIDs = panes.flatMap { $0.tabs.map(\.id) }
+        let bells = bellFeed.rowCounts(matchingTabIDs: Set(tabIDs))
         switch closeSessionForXPC(id: sessionID) {
         case .closed:
-            return .success(SessionCloseReply(sessionID: sessionID, closedPaneIDs: paneIDs, closedTabIDs: tabIDs))
+            return .success(SessionCloseReply(sessionID: sessionID, closedPaneIDs: paneIDs, closedTabIDs: tabIDs, removedBellCount: bells.total, removedUnreadBellCount: bells.unread))
         case .unknownSession:
             return .failure("unknown session id")
         case .needsConfirmation:

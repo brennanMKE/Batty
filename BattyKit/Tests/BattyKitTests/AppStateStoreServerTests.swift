@@ -436,6 +436,32 @@ struct AppStateStoreServerTests {
         #expect(reply.closedTabIDs == [tabID])
     }
 
+
+    @Test func stopWithCloseTerminalReportsTheTerminalTabsRemovedBellRows() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
+        fixture.store.seedBellRow(tabID: tabID)
+        fixture.store.seedBellRow(tabID: tabID, seen: true)
+        let kept = fixture.store.seedBellRow(tabID: UUID())
+        let reply = try await fixture.stop(result.entry, closeTerminal: true)
+        #expect(reply.closedTabIDs == [tabID])
+        #expect(reply.removedBellCount == 2)
+        #expect(reply.removedUnreadBellCount == 1)
+        #expect(fixture.store.bellFeed.entries.map(\.id) == [kept.id])
+    }
+
+    @Test func stopWithoutCloseTerminalReportsNoRemovedBellRows() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let tabID = try #require(fixture.store.serverReply(result).terminalTabID)
+        let row = fixture.store.seedBellRow(tabID: tabID)
+        let reply = try await fixture.stop(result.entry)
+        #expect(reply.removedBellCount == nil)
+        #expect(reply.removedUnreadBellCount == nil)
+        #expect(fixture.store.bellFeed.entries.map(\.id) == [row.id])
+    }
+
     @Test func stopWithCloseTerminalKeepsAPaneThatHasOtherTabs() async throws {
         let fixture = ServerStoreFixture()
         let (result, terminal, processPane) = try await fixture.listeningServer()

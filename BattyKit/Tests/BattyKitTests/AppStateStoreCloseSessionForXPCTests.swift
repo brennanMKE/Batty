@@ -204,4 +204,26 @@ struct AppStateStoreCloseSessionForXPCTests {
         }
         #expect(last == "refusing to close the app's last session")
     }
+
+    @Test func sessionCloseForXPCCountsTheBellFeedRowsItRemoved() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let first = store.sessions[0]
+        let second = try #require(store.addSession(title: "Second"))
+        let pane = second.tree.allPanes[0]
+        let extra = pane.addTab()
+        store.seedBellRow(tabID: pane.tabs[0].id)
+        store.seedBellRow(tabID: extra.id)
+        store.seedBellRow(tabID: extra.id, seen: true)
+        let kept = store.seedBellRow(tabID: first.tree.allPanes[0].tabs[0].id)
+
+        guard case .success(let reply) = store.sessionCloseForXPC(id: second.id) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(reply.removedBellCount == 3)
+        #expect(reply.removedUnreadBellCount == 2)
+        #expect(store.bellFeed.entries.map(\.id) == [kept.id])
+    }
 }

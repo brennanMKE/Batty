@@ -274,6 +274,12 @@ hidden — focus must never land on a Pane the human can't see (#0256).
 `recorded` or `collapsed` with the row's `bellID` (the `id` in `bell list`),
 or `dropped` with `dropReason` `muted` or `focused` when no row was added.
 
+Closing a Tab (`pane close`, `tab close`, `session close`, `server stop
+--close-terminal`) deletes its Bell Feed rows, read or not, including your
+`notify` rows; the `--json` replies report `removedBellCount` and
+`removedUnreadBellCount`. Notify a Tab you'll leave open, or leave the Pane
+open until the user has seen the row.
+
 To check what else rang while you worked, `batty bell list --self --unread --json`
 reads your Session's Bell Feed rows without marking anything read (without
 `--self` or `--session`, every Session's). It returns
