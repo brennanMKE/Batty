@@ -314,19 +314,32 @@ struct ServerListCommand: ParsableCommand {
         This is how another Session or agent finds a server. --json items \
         also carry sessionID, command, cwd, root, startedAt, pid, \
         terminalPaneID and processPaneID. --name keeps only the servers with \
-        exactly that name. A stopped server leaves the list.
+        exactly that name. Lists every server unless --session or --self is \
+        given (no BATTY_SESSION_ID fallback). A stopped server leaves the list.
         """
     )
 
     @Option(name: .long, help: "Only the servers with exactly this name.")
     var name: String?
 
+    @Option(name: .long, help: "Only the servers in this session.")
+    var session: String?
+
+    @Flag(name: .customLong("self"), help: ArgumentHelp(stringLiteral: ListCommand.selfHelp))
+    var `self` = false
+
     @Flag(name: .long, help: "Emit JSON ({ servers: [...] }) instead of lines.")
     var json = false
 
-    nonisolated static func filtered(_ reply: ServerListReply, name: String?) -> ServerListReply {
-        guard let name else { return reply }
-        return ServerListReply(servers: reply.servers.filter { $0.name == name })
+    func validate() throws {
+        if session != nil && self.`self` { throw ValidationError(ListCommand.bothMessage) }
+    }
+
+    nonisolated static func filtered(_ reply: ServerListReply, name: String?, sessionID: UUID? = nil) -> ServerListReply {
+        guard name != nil || sessionID != nil else { return reply }
+        return ServerListReply(servers: reply.servers.filter { item in
+            (name == nil || item.name == name) && (sessionID == nil || item.sessionID == sessionID)
+        })
     }
 
     nonisolated static func lines(_ reply: ServerListReply) -> [String] {
@@ -338,8 +351,9 @@ struct ServerListCommand: ParsableCommand {
     }
 
     nonisolated func run() throws {
+        let sessionID = try listSessionFilter(session: session, isSelf: self.`self`, environment: ProcessInfo.processInfo.environment)
         let endpoint = try resolveServerEndpoint()
-        let reply = Self.filtered(try failOutcome(AppServiceClient.serverList(endpoint: endpoint, timeout: serverStopTimeout)), name: name)
+        let reply = Self.filtered(try failOutcome(AppServiceClient.serverList(endpoint: endpoint, timeout: serverStopTimeout)), name: name, sessionID: sessionID)
         if json {
             try printJSON(reply)
         } else {
@@ -460,7 +474,7 @@ struct ServerStopCommand: ParsableCommand {
     @Flag(name: .long, help: "Also close the server's terminal Tab.")
     var closeTerminal = false
 
-    @Flag(name: .long, help: "Emit JSON (closedPaneIDs, closedTabIDs, state, ...) instead of the id.")
+    @Flag(name: .long, help: "Emit JSON (closedPaneIDs, closedTabIDs, state, exitCode, signal, ...) instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
@@ -498,7 +512,7 @@ struct ServerRestartCommand: ParsableCommand {
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double?
 
-    @Flag(name: .long, help: "Emit JSON instead of the id.")
+    @Flag(name: .long, help: "Emit JSON (serverID, port, command, cwd, state, signal, waitResult, ...) instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
@@ -567,6 +581,13 @@ struct ServerWaitCommand: ParsableCommand {
         if let error = WaitTimeout.validationError(timeout) { throw ValidationError("--timeout \(error)") }
     }
 
+    nonisolated static func noMatchMessage(id: String?, port: Int?, name: String?, timeout: Double) -> String {
+        let target = if let port { "port \(port)" } else if let name { "name \"\(name)\"" } else { "id \(id ?? "")" }
+        var message = "no server in Batty's Servers list matched \(target) after \(Int(timeout)) seconds"
+        if port != nil { message += "; batty server share adds a server Batty didn't start" }
+        return message
+    }
+
     nonisolated func request() throws -> ServerWaitRequest {
         ServerWaitRequest(serverID: id.flatMap(UUID.init(uuidString:)), port: port, name: name, waitTimeoutSeconds: timeout)
     }
@@ -581,7 +602,7 @@ struct ServerWaitCommand: ParsableCommand {
         }
         let (status, message) = ServerWaitCLI.exit(for: reply.waitResult, exitCode: reply.exitCode, timeout: timeout, waited: true)
         if let message {
-            fputs("batty: \(reply.server == nil && reply.waitResult == .timedOut ? "no matching server after \(Int(timeout)) seconds" : message)\n", stderr)
+            fputs("batty: \(reply.server == nil && reply.waitResult == .timedOut ? Self.noMatchMessage(id: id, port: port, name: name, timeout: timeout) : message)\n", stderr)
         }
         if status != 0 { throw ExitCode(status) }
     }
@@ -711,10 +732,16 @@ extension ServerShareCommand: CapabilitiesDescribable {
 private nonisolated let waitProperty = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.", required: false, defaultValue: "false")
 
 extension ServerListCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane." }
+
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "name": CapabilitiesPropertyPayload(cliKind: .option, names: ["--name"], type: "string", description: "Only the servers with exactly this name.", required: false),
+            "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Only the servers in this session.", required: false),
+            "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: ListCommand.selfHelp, required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON ({ servers: [...] }) instead of lines.", required: false, defaultValue: "false"),
+        ], conflicts: [
+            .mutuallyExclusive(["session", "self"], description: ListCommand.bothMessage),
         ])
     }
 }
@@ -749,19 +776,23 @@ private nonisolated func controlSchema(extra: [String: CapabilitiesPropertyPaylo
 }
 
 extension ServerStopCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "A stop closes the server's Process Status Pane unless it watches another process or is its Session's only Pane. The terminal Pane stays; close-terminal also closes its Tab. The reply lists what closed in closedPaneIDs and closedTabIDs." }
+    nonisolated static var agentNotes: String? { "A stop closes the server's Process Status Pane unless it watches another process or is its Session's only Pane; close-terminal also closes the terminal Tab. closedPaneIDs and closedTabIDs list what closed. An exitCode with signal set is the requested stop, not a crash." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         controlSchema(extra: [
             "close-terminal": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--close-terminal"], type: "boolean", description: "Also close the server's terminal Tab.", required: false, defaultValue: "false"),
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (closedPaneIDs, closedTabIDs, state, ...) instead of the id.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (closedPaneIDs, closedTabIDs, state, exitCode, signal, ...) instead of the id.", required: false, defaultValue: "false"),
         ])
     }
 }
 
 extension ServerRestartCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
-        controlSchema(extra: ["wait": waitProperty, "timeout": timeoutProperty])
+        controlSchema(extra: [
+            "wait": waitProperty,
+            "timeout": timeoutProperty,
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, port, command, cwd, state, signal, waitResult, ...) instead of the id.", required: false, defaultValue: "false"),
+        ])
     }
 }
 

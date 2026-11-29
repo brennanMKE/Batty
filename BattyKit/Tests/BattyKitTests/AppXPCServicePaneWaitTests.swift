@@ -158,6 +158,17 @@ struct AppXPCServicePaneWaitTests {
         #expect(reply.tabID == tab.id)
     }
 
+    @Test func paneWaitReplyCarriesTheSameCommandAsPaneState() async throws {
+        let store = AppStateStore()
+        let factory = ObservedWaitTabFactory()
+        let service = makeService(store, factory: factory)
+        let (paneID, tab) = try await commandPane(store, service, command: "make")
+        try report(tab, 0)
+        let reply = try decode(PaneWaitReply.self, await wait(service, tab: tab.id).value)
+        #expect(reply.command == "make")
+        #expect(reply.command == AppXPCService.paneStateReply(sessionID: reply.sessionID, paneID: paneID, tab: tab).command)
+    }
+
     @Test func paneWaitOnAnExitedTabRepliesAtOnce() async throws {
         let store = AppStateStore()
         let factory = ObservedWaitTabFactory()

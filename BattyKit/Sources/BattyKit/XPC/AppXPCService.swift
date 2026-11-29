@@ -797,7 +797,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             let outcome = await CommandWaiter.wait(on: makeTab(found.tab), timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
             guard let fields = waitFields(outcome) else { return XPCResponse(ok: false, error: "wait cancelled: client disconnected") }
             logger.info("perform paneWait -> tab=\(found.tab.id, privacy: .public) result=\(fields.result.rawValue, privacy: .public)")
-            return encodeReply(PaneWaitReply(sessionID: found.sessionID, paneID: found.paneID, tabID: found.tab.id, exitCode: fields.exitCode, durationMs: fields.durationMs, waitResult: fields.result))
+            return encodeReply(PaneWaitReply(sessionID: found.sessionID, paneID: found.paneID, tabID: found.tab.id, exitCode: fields.exitCode, durationMs: fields.durationMs, waitResult: fields.result, command: found.tab.commandRun.command))
         default:
             return XPCResponse(ok: false, error: "unknown verb: \(verb)")
         }

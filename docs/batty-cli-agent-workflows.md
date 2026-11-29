@@ -648,7 +648,7 @@ Start a Go dev server and wait for it:
 
 ```bash
 batty server start --port 8083 --wait --json -- go run .
-# {"serverID": "...", "terminalPaneID": "...", "terminalTabID": "...", "url": "http://127.0.0.1:8083/", "pid": 41823, "state": "listening", "created": true, "waitResult": "listening"}
+# {"serverID": "...", "terminalPaneID": "...", "terminalTabID": "...", "url": "http://127.0.0.1:8083/", "pid": 41823, "state": "listening", "created": true, "port": 8083, "command": "go run .", "cwd": "/Users/me/app", "waitResult": "listening"}
 ```
 
 - The command runs in a new terminal Pane split from yours, in the directory
@@ -670,7 +670,10 @@ batty server start --port 8083 --wait --json -- go run .
   does `unshare` or the server's command exiting or crashing. The
   terminal Pane stays with the server's last output; `--close-terminal`
   closes its Tab too. `--json` lists what closed in `closedPaneIDs` and
-  `closedTabIDs`.
+  `closedTabIDs`, and also carries `exitCode` and `signal` (`SIGINT`,
+  `SIGTERM` or `SIGKILL`) when Batty's stop ended the process; that is the
+  requested stop, not a crash. Start, restart and stop replies echo `port`,
+  `command` and `cwd` as `server list` shows them.
 - `--name api` titles the terminal Tab "api" as well, unless the user
   renamed the Tab.
 - Other agents find the server by `--name` (`server list --name`,
@@ -682,7 +685,9 @@ batty server start --port 8083 --wait --json -- go run .
   listening) or `10` (stopped, exited 0, or still starting at the timeout;
   the server keeps running).
 - `server list --json` items carry `sessionID`, `command`, `cwd`, `root` and
-  `startedAt`; `--name api` keeps only the servers named exactly `api`. A
+  `startedAt`; `--name api` keeps only the servers named exactly `api`, and
+  `--session <id>` or `--self` only one Session's servers (every server
+  otherwise; no `BATTY_SESSION_ID` fallback). A
   stopped server leaves the list. `pane state` on a server's terminal Pane
   reports `none (server api: listening, pid N)`, with the server in the
   reply's `server` field.
@@ -706,7 +711,9 @@ timeout the reply has `waitResult: timedOut` and no `server`. `--name`
 matches the name `server list` shows. For a server shared without `--name`,
 that is `Port N` until Batty finds the listener, then the listener's program
 (for example `python3`), and it can change if a different process takes the
-port; pass `--name` to `share` or `start` for a stable name.
+port; pass `--name` to `share` or `start` for a stable name. It waits only
+on servers in Batty's Servers list: `server share` a process Batty didn't
+start.
 
 Share a server that is already running:
 
@@ -775,7 +782,7 @@ The MCP form is `pane_split` with `command` and no `wait`, then `pane_wait`.
 Use `--wait` on the split only for a command that needs no input.
 
 The command runs in the new Pane's interactive login shell, which stays open
-with the output afterwards. `pane wait`'s JSON carries `paneID`, `exitCode`,
+with the output afterwards. `pane wait`'s JSON carries `paneID`, `command`, `exitCode`,
 `durationMs` and `waitResult` (`exited`, `timedOut`, `shellNotReady`,
 `notStarted` or `tabClosed`). A non-zero exit prints the JSON and exits `9`;
 a wait that ended without an exit status (any other `waitResult`) exits

@@ -47,6 +47,33 @@ struct ServerPayloadTests {
         #expect(reply.processPaneID == nil)
         #expect(reply.tailnetURL == nil)
         #expect(reply.tailnetError == nil)
+        #expect(reply.port == nil)
+        #expect(reply.command == nil)
+        #expect(reply.cwd == nil)
+        #expect(reply.signal == nil)
+    }
+
+    @Test func serverReplyEncodesPortCommandCwdAndSignalWhenSet() throws {
+        let reply = ServerReply(serverID: UUID(), url: "u", state: .stopped, exitCode: 130, created: false, port: 8090, command: "go run .", cwd: "/tmp", signal: .sigint)
+        let object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(reply)) as? [String: Any])
+        #expect(object["port"] as? Int == 8090)
+        #expect(object["command"] as? String == "go run .")
+        #expect(object["cwd"] as? String == "/tmp")
+        #expect(object["signal"] as? String == "SIGINT")
+        #expect(try roundTripOffActor(reply) == reply)
+    }
+
+    @Test func serverReplyOmitsNewFieldsWhenNil() throws {
+        let reply = ServerReply(serverID: UUID(), url: "u", state: .listening, created: true)
+        let object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(reply)) as? [String: Any])
+        for key in ["port", "command", "cwd", "signal"] { #expect(object[key] == nil) }
+    }
+
+    @Test func serverStopSignalMapsSignalNumbers() {
+        #expect(ServerStopSignal(signalNumber: SIGINT) == .sigint)
+        #expect(ServerStopSignal(signalNumber: SIGTERM) == .sigterm)
+        #expect(ServerStopSignal(signalNumber: SIGKILL) == .sigkill)
+        #expect(ServerStopSignal(signalNumber: SIGHUP) == nil)
     }
 
     @Test func tailnetRequestRoundTrips() throws {

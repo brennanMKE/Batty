@@ -647,6 +647,78 @@ struct AppStateStoreServerTests {
         #expect(entry.closedOnStop.tabIDs.isEmpty)
     }
 
+    @Test func startReplyEchoesPortCommandAndCwd() throws {
+        let fixture = ServerStoreFixture()
+        let result = try fixture.start(port: 8090, command: "go run .")
+        let reply = fixture.store.serverReply(result)
+        let item = fixture.store.serverListItem(result.entry)
+        #expect(reply.port == 8090)
+        #expect(reply.command == "go run .")
+        #expect(reply.cwd == "/tmp")
+        #expect(reply.port == item.port && reply.command == item.command && reply.cwd == item.cwd)
+        #expect(reply.signal == nil)
+    }
+
+    @Test func restartReplyEchoesPortCommandAndCwd() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _) = try await fixture.rerunnableListeningServer()
+        let restarted = try fixture.store.restartServerForXPC(ServerControlRequest(serverID: result.entry.id)).get()
+        await result.entry.awaitPendingWork()
+        let reply = fixture.store.serverReply(restarted)
+        #expect(reply.port == 8083)
+        #expect(reply.command == "go run .")
+        #expect(reply.cwd == "/tmp")
+    }
+
+    @Test func stopReplyCarriesSIGINTWhenBattysStopEndedTheProcess() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let reply = try await fixture.stop(result.entry)
+        #expect(fixture.signaller.signals == [SIGINT])
+        #expect(reply.signal == .sigint)
+    }
+
+    @Test func stopReplyWithNothingToSignalHasNoSignal() async throws {
+        let fixture = ServerStoreFixture()
+        let result = try fixture.start()
+        let reply = try await fixture.stop(result.entry)
+        #expect(fixture.signaller.signals.isEmpty)
+        #expect(reply.signal == nil)
+    }
+
+    @Test func restartReplyCarriesTheStopSignal() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _) = try await fixture.rerunnableListeningServer()
+        let restarted = try fixture.store.restartServerForXPC(ServerControlRequest(serverID: result.entry.id)).get()
+        await result.entry.awaitPendingWork()
+        #expect(fixture.store.serverReply(restarted).signal == .sigint)
+    }
+
+    @Test func shareReplyNeverCarriesAStopSignal() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _) = try await fixture.rerunnableListeningServer()
+        _ = try fixture.store.restartServerForXPC(ServerControlRequest(serverID: result.entry.id)).get()
+        await result.entry.awaitPendingWork()
+        #expect(result.entry.stopSignal == SIGINT)
+        let shared = try await fixture.share()
+        #expect(shared.entry === result.entry)
+        #expect(fixture.store.serverReply(shared).signal == nil)
+    }
+
+    @Test func startReusingARestartedServerCarriesNoStopSignal() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _) = try await fixture.rerunnableListeningServer()
+        _ = try fixture.store.restartServerForXPC(ServerControlRequest(serverID: result.entry.id)).get()
+        await result.entry.awaitPendingWork()
+        await result.entry.performTick()
+        let reused = try fixture.start()
+        await reused.entry.awaitPendingWork()
+        #expect(reused.entry === result.entry)
+        #expect(!reused.created)
+        #expect(reused.entry.stopSignal == SIGINT)
+        #expect(fixture.store.serverReply(reused).signal == nil)
+    }
+
     @Test func restartKeepsTheProcessStatusPane() async throws {
         let fixture = ServerStoreFixture()
         let (result, processPane) = try await fixture.rerunnableListeningServer()

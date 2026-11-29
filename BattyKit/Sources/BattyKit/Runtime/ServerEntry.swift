@@ -359,6 +359,7 @@ public final class ServerEntry {
     }
 
     public func stop(closingTerminal: Bool = false) {
+        stopSignal = nil
         guard canStop, stopTask == nil else { return }
         stopTask = Task { [weak self] in
             if await self?.performStop() == true, let self { self.onStopped?(self, closingTerminal) }
@@ -367,6 +368,7 @@ public final class ServerEntry {
     }
 
     public func restart() {
+        stopSignal = nil
         guard canRestart, stopTask == nil else { return }
         stopTask = Task { [weak self] in
             await self?.performRestart()
@@ -393,6 +395,10 @@ public final class ServerEntry {
     public func awaitPendingWork() async {
         await stopTask?.value
     }
+
+    /// The signal Batty's last Stop or Restart sent that ended the process;
+    /// nil when it had nothing to signal.
+    @ObservationIgnored public private(set) var stopSignal: Int32?
 
     /// False when Stop refused to signal; `stopRefusal` then says why.
     @discardableResult
@@ -429,6 +435,11 @@ public final class ServerEntry {
             check: Self.recheck(plan, table: processTable)
         )
         logger.info("stop on port \(self.port, privacy: .public): \(String(describing: outcome), privacy: .public)")
+        switch outcome {
+        case .exited(let signal): stopSignal = signal
+        case .killed: stopSignal = SIGKILL
+        default: stopSignal = nil
+        }
         if case .refused(let reason) = outcome, !finishedDuringStop {
             stopRequested = false
             stopRefusal = reason

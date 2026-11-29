@@ -77,7 +77,7 @@ struct PaneWaitCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp(stringLiteral: timeoutDescription))
     var timeout: Double?
 
-    @Flag(name: .long, help: "Emit JSON (sessionID, paneID, tabID, exitCode, durationMs, waitResult).")
+    @Flag(name: .long, help: "Emit JSON (sessionID, paneID, tabID, command, exitCode, durationMs, waitResult).")
     var json = false
 
     nonisolated static func timeoutError(_ timeout: Double?) -> String? {
@@ -172,7 +172,7 @@ nonisolated enum PaneStateCLI {
 extension PaneWaitCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         var properties = PaneCommandTargetCLI.targetProperties()
-        properties["json"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (sessionID, paneID, tabID, exitCode, durationMs, waitResult).", required: false, defaultValue: "false")
+        properties["json"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (sessionID, paneID, tabID, command, exitCode, durationMs, waitResult).", required: false, defaultValue: "false")
         properties["timeout"] = CapabilitiesPropertyPayload(cliKind: .option, names: ["--timeout"], type: "number", description: timeoutDescription, required: false, defaultValue: "600", maximum: Int(WaitTimeout.maximumSeconds))
         return CapabilitiesInputSchemaPayload(properties: properties)
     }

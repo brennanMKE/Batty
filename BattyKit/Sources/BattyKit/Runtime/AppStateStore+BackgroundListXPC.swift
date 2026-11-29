@@ -53,6 +53,7 @@ extension AppStateStore {
                 return .failure("no Background Set named \"\(set)\"" + (names.isEmpty ? "" : "; sets: " + names.joined(separator: ", ")))
             }
             entries = filtered
+            if set.lowercased() == Self.myImagesSetName.lowercased() { warnings = [] }
         }
         if entries.isEmpty, unloaded || !warnings.isEmpty {
             return .failure((warnings.isEmpty ? ["no Background Sets are loaded; open Background Sets in Batty once"] : warnings).joined(separator: "; "))

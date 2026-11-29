@@ -54,8 +54,12 @@ public struct ServerXPCResult {
     public let created: Bool
     /// `share --tailnet` shared the server but not on the tailnet.
     public var tailnetError: String?
+    /// Stop and restart replies carry the entry's stop signal; other replies
+    /// never do, so a signal from an earlier restart can't leak into them.
+    public var reportsStopSignal: Bool
 
-    public init(entry: ServerEntry, created: Bool, tailnetError: String? = nil) {
+    public init(entry: ServerEntry, created: Bool, tailnetError: String? = nil, reportsStopSignal: Bool = false) {
+        self.reportsStopSignal = reportsStopSignal
         self.entry = entry
         self.created = created
         self.tailnetError = tailnetError
@@ -433,7 +437,7 @@ extension AppStateStore {
     public func stopServerForXPC(_ request: ServerControlRequest) -> Result<ServerXPCResult, ServerXPCError> {
         resolveManagedServer(request).map { entry in
             entry.stop(closingTerminal: request.closeTerminal == true)
-            return ServerXPCResult(entry: entry, created: false)
+            return ServerXPCResult(entry: entry, created: false, reportsStopSignal: true)
         }
     }
 
@@ -442,7 +446,7 @@ extension AppStateStore {
             if let reason = entry.stopRefusal { return .failure(.stopRefused(reason)) }
             guard entry.canRestart else { return .failure(.cannotRestart) }
             entry.restart()
-            return .success(ServerXPCResult(entry: entry, created: false))
+            return .success(ServerXPCResult(entry: entry, created: false, reportsStopSignal: true))
         }
     }
 
@@ -517,7 +521,7 @@ extension AppStateStore {
             terminalPaneID: terminalPaneID, processPaneID: processPaneID,
             engine: entry.served?.engine,
             sessionID: sessionID,
-            command: entry.backend.command ?? entry.recoveredCommandLine,
+            command: serverCommand(entry),
             cwd: entry.backend.workingDirectory,
             root: entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root,
             startedAt: entry.startedAt.formatted(Date.ISO8601FormatStyle())
@@ -541,7 +545,15 @@ extension AppStateStore {
             engine: entry.served?.engine,
             processPanePending: processPaneID == nil && entry.wantsProcessStatus ? true : nil,
             closedPaneIDs: closedPaneIDs.isEmpty ? nil : closedPaneIDs,
-            closedTabIDs: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.tabIDs
+            closedTabIDs: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.tabIDs,
+            port: Int(entry.port),
+            command: serverCommand(entry),
+            cwd: entry.backend.workingDirectory,
+            signal: result.reportsStopSignal ? entry.stopSignal.flatMap(ServerStopSignal.init(signalNumber:)) : nil
         )
+    }
+
+    private func serverCommand(_ entry: ServerEntry) -> String? {
+        entry.backend.command ?? entry.recoveredCommandLine
     }
 }

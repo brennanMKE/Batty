@@ -562,6 +562,17 @@ struct BackgroundListXPCTests {
         #expect(!json.contains(f.base.lastPathComponent))
     }
 
+    @Test func myImagesFilterDropsTheUnloadedCatalogWarning() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        _ = try await f.copy(in: f.appWideFolder, width: 300)
+        let all = try #require(reply(await store.backgroundListForXPC(BackgroundListRequest())))
+        #expect(all.warnings.contains { $0.contains("hasn't been loaded yet") })
+        let mine = try #require(reply(await store.backgroundListForXPC(BackgroundListRequest(set: "my images"))))
+        #expect(mine.images.count == 1 && mine.images.first?.source == .myImages)
+        #expect(mine.warnings.isEmpty)
+    }
+
     @Test func setFilterIsCaseInsensitiveAndExact() async throws {
         let f = try ProjectBackgroundFixture()
         try HostedCatalogFixture.serve(f)

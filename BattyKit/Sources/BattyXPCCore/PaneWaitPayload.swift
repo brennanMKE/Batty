@@ -16,7 +16,7 @@ public nonisolated struct PaneWaitRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// The same keys and `waitResult` values as `TabNewReply` with `--wait`.
+/// The same keys and `waitResult` values as `TabNewReply` with `--wait`, plus `command`.
 public nonisolated struct PaneWaitReply: Codable, Sendable, Equatable {
     public let sessionID: UUID
     public let paneID: UUID
@@ -24,8 +24,11 @@ public nonisolated struct PaneWaitReply: Codable, Sendable, Equatable {
     public let exitCode: Int?
     public let durationMs: Int?
     public let waitResult: CommandWaitResult
+    /// The same string `pane state` reports for the Tab.
+    public let command: String?
 
-    public init(sessionID: UUID, paneID: UUID, tabID: UUID, exitCode: Int?, durationMs: Int?, waitResult: CommandWaitResult) {
+    public init(sessionID: UUID, paneID: UUID, tabID: UUID, exitCode: Int?, durationMs: Int?, waitResult: CommandWaitResult, command: String? = nil) {
+        self.command = command
         self.sessionID = sessionID
         self.paneID = paneID
         self.tabID = tabID

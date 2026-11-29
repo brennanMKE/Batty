@@ -63,6 +63,35 @@ struct ServerCommandParsingTests {
         #expect(ServerListCommand.filtered(reply, name: "web").servers.isEmpty)
     }
 
+    @Test func listAcceptsSelfAndSession() throws {
+        let id = UUID().uuidString
+        #expect(try ServerListCommand.parse(["--self"]).`self`)
+        #expect(try ServerListCommand.parse(["--session", id]).session == id)
+        let plain = try ServerListCommand.parse([])
+        #expect(plain.session == nil && !plain.`self`)
+    }
+
+    @Test func listRefusesSelfWithSession() {
+        #expect(throws: (any Error).self) { try ServerListCommand.parse(["--self", "--session", UUID().uuidString]) }
+    }
+
+    @Test func listFiltersBySessionID() {
+        let a = UUID(), b = UUID()
+        let item = { (name: String, session: UUID?) in ServerListItem(serverID: UUID(), name: name, port: 1, kind: .terminal, state: .listening, url: "u", sessionID: session) }
+        let reply = ServerListReply(servers: [item("api", a), item("web", b), item("api", b)])
+        #expect(ServerListCommand.filtered(reply, name: nil, sessionID: b).servers.map(\.name) == ["web", "api"])
+        #expect(ServerListCommand.filtered(reply, name: nil, sessionID: nil) == reply)
+        let both = ServerListCommand.filtered(reply, name: "api", sessionID: b).servers
+        #expect(both.count == 1 && both[0].sessionID == b)
+    }
+
+    @Test func waitNoMatchMessageNamesTheServersListAndTarget() {
+        #expect(ServerWaitCommand.noMatchMessage(id: nil, port: 8799, name: nil, timeout: 20) == "no server in Batty's Servers list matched port 8799 after 20 seconds; batty server share adds a server Batty didn't start")
+        #expect(ServerWaitCommand.noMatchMessage(id: nil, port: nil, name: "api", timeout: 5) == "no server in Batty's Servers list matched name \"api\" after 5 seconds")
+        let id = UUID().uuidString
+        #expect(ServerWaitCommand.noMatchMessage(id: id, port: nil, name: nil, timeout: 60) == "no server in Batty's Servers list matched id \(id) after 60 seconds")
+    }
+
     @Test(arguments: [
         (ServerWaitResult.listening as ServerWaitResult?, nil as Int?, Int32(0)),
         (.exited, 2, XPCExitCode.commandFailed),

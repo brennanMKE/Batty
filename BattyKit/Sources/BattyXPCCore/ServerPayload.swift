@@ -204,9 +204,20 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     /// How a `--wait` on start, restart, serve or share ended; nil when the request
     /// didn't wait (#0756, #0768).
     public var waitResult: ServerWaitResult?
+    /// The same values `server list` shows for the entry.
+    public var port: Int?
+    public var command: String?
+    public var cwd: String?
+    /// `server stop` / `restart`: the signal Batty's stop sent that ended the
+    /// process; nil when there was nothing to signal.
+    public var signal: ServerStopSignal?
 
-    public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil) {
+    public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil) {
         self.waitResult = waitResult
+        self.port = port
+        self.command = command
+        self.cwd = cwd
+        self.signal = signal
         self.processPanePending = processPanePending
         self.closedPaneIDs = closedPaneIDs
         self.closedTabIDs = closedTabIDs
@@ -225,6 +236,21 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
         self.state = state
         self.exitCode = exitCode
         self.created = created
+    }
+}
+
+public nonisolated enum ServerStopSignal: String, Codable, Sendable, CaseIterable {
+    case sigint = "SIGINT"
+    case sigterm = "SIGTERM"
+    case sigkill = "SIGKILL"
+
+    public init?(signalNumber: Int32) {
+        switch signalNumber {
+        case SIGINT: self = .sigint
+        case SIGTERM: self = .sigterm
+        case SIGKILL: self = .sigkill
+        default: return nil
+        }
     }
 }
 

@@ -217,6 +217,19 @@ struct ServerEntryTests {
         await content.awaitPendingWork()
         #expect(content.state == .stopped(exitCode: 130, reason: .requested))
         #expect(signaller.signals == [SIGINT])
+        #expect(content.stopSignal == SIGINT)
+    }
+
+    @Test func stopRecordsTheSignalThatEndedTheProcess() async {
+        let content = content()
+        await active(content)
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        signaller.diesOn = [SIGTERM]
+        content.stop()
+        await drive(Task { await content.awaitPendingWork() }, clock: clock)
+        #expect(signaller.signals == [SIGINT, SIGTERM])
+        #expect(content.stopSignal == SIGTERM)
     }
 
     @Test func restartStopsThenRetypesTheSameCommandInTheSameTab() async {
