@@ -1181,7 +1181,29 @@ struct AppXPCServiceServerTests {
         #expect(fixture.store.servers.entries.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(2))) func serverWaitByNameResolvesWhenAnUnnamedShareTakesItsProgramName() async throws {
+    @Test(.timeLimit(.minutes(2))) func serverWaitByNameResolvesWhenAnUnnamedSharesNewListenerTakesTheName() async throws {
+        let fixture = ServerStoreFixture()
+        let payload = try waitPayload(ServerWaitRequest(name: "python3", waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
+        await fixture.store.servers.waitForPendingEntryWaiters(1)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
+        fixture.scanner.listener = FakeProcessTable.listener
+        let shared = try await fixture.share(processView: false)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
+        fixture.commandLine = "python3 -m http.server 8083"
+        fixture.scanner.listener = FakeProcessTable.listener + 1
+        await shared.entry.performTick()
+        try #require(fixture.store.servers.pendingEntryWaiterCount == 0)
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.server?.serverID == shared.entry.id)
+        #expect(reply.server?.pid == FakeProcessTable.listener + 1)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
+    }
+
+    @Test(.timeLimit(.minutes(2))) func serverWaitByNameResolvesWhenAShareAdoptsAListenerWithThatProgramName() async throws {
         let fixture = ServerStoreFixture()
         let payload = try waitPayload(ServerWaitRequest(name: "python3", waitTimeoutSeconds: 30))
         let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
@@ -1190,16 +1212,13 @@ struct AppXPCServiceServerTests {
         fixture.commandLine = "python3 -m http.server 8083"
         fixture.scanner.listener = FakeProcessTable.listener
         let shared = try await fixture.share(processView: false)
-        #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
-        await shared.entry.performTick()
-        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
+        try #require(fixture.store.servers.pendingEntryWaiterCount == 0)
         let response = await task.value
         #expect(response.ok)
         let reply = try decodeWait(response)
         #expect(reply.waitResult == .listening)
         #expect(reply.server?.serverID == shared.entry.id)
         #expect(reply.server?.pid == FakeProcessTable.listener)
-        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
     }
 
     @Test(.timeLimit(.minutes(2))) func serverWaitByNameFollowsANewListenersProgramName() async throws {
@@ -1216,7 +1235,7 @@ struct AppXPCServiceServerTests {
         fixture.commandLine = "python3 -m http.server 8083"
         fixture.scanner.listener = FakeProcessTable.listener + 1
         await shared.entry.performTick()
-        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
+        try #require(fixture.store.servers.pendingEntryWaiterCount == 0)
         let response = await task.value
         #expect(response.ok)
         let reply = try decodeWait(response)
