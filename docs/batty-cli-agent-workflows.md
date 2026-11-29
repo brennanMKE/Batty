@@ -764,7 +764,9 @@ with the output afterwards. `pane wait`'s JSON carries `paneID`, `exitCode`,
 `notStarted` or `tabClosed`). A non-zero exit prints the JSON and exits `9`;
 a wait that ended without an exit status (any other `waitResult`) exits
 `10`. Neither is Batty failing: read `exitCode` and `waitResult` (#0753).
-Over MCP both are normal results carrying the JSON, not tool errors. `--timeout` defaults to 600
+Over MCP both are normal results carrying the JSON, not tool errors; the JSON
+also carries `hint`, a one-line explanation (for example "still running after
+90 seconds"). `--timeout` defaults to 600
 seconds; after it the command keeps running in the Pane, so ask the user
 what happened instead of running it again. Choose the directory with
 `--cwd <dir>` (MCP: `pane_split`'s `cwd`; `tab new --cwd` does the same for a

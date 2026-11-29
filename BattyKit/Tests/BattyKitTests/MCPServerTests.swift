@@ -284,11 +284,12 @@ nonisolated struct MCPServerTests {
             let reply = try await harness.reply("tools/call pane_split")
             #expect(reply["result"]?["isError"] == .bool(false))
             let bodies = texts(reply)
-            #expect(bodies.count == 2)
-            #expect(bodies.first == stdout)
-            let json = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
+            #expect(bodies.count == 1)
+            let json = try JSONSerialization.jsonObject(with: Data((bodies.first ?? "").utf8)) as? [String: Any]
             #expect(json?["exitCode"] as? Int == 2)
-            #expect(bodies.last?.contains("command exited 2") == true)
+            #expect(json?["waitResult"] as? String == "exited")
+            #expect(json?["created"] as? Bool == true)
+            #expect(json?["hint"] as? String == "command exited 2")
             #expect(!bodies.contains { $0.contains("exit 9:") })
         }
     }
@@ -300,8 +301,71 @@ nonisolated struct MCPServerTests {
             harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"pane_wait","arguments":{"pane":"X"}}}"#)
             let reply = try await harness.reply("tools/call pane_wait")
             #expect(reply["result"]?["isError"] == .bool(false))
-            #expect(texts(reply).first == stdout)
+            let bodies = texts(reply)
+            #expect(bodies.count == 1)
+            let json = try JSONSerialization.jsonObject(with: Data((bodies.first ?? "").utf8)) as? [String: Any]
+            #expect(json?["waitResult"] as? String == "timedOut")
+            #expect(json?["hint"] as? String == "still running after 1 seconds")
         }
+    }
+
+    private static func decodedObject(_ text: String?) throws -> [String: MCPJSONValue] {
+        let value = try JSONDecoder().decode(MCPJSONValue.self, from: Data((text ?? "").utf8))
+        guard case let .object(fields) = value else { throw CocoaError(.coderReadCorrupt) }
+        return fields
+    }
+
+    @Test func waitHintStripsTheBattyPrefixAndTrailingNewline() throws {
+        let texts = MCPServer.waitResultTexts(stdout: #"{"waitResult":"tabClosed"}"#, stderr: "batty: the tab closed before the command exited\n")
+        #expect(texts.count == 1)
+        #expect(try Self.decodedObject(texts.first)["hint"] == .string("the tab closed before the command exited"))
+    }
+
+    @Test func waitHintJoinsSeveralStderrLines() throws {
+        let texts = MCPServer.waitResultTexts(stdout: #"{"waitResult":"timedOut"}"#, stderr: "batty: still running after 5 seconds\nbatty: the server keeps running\n")
+        #expect(try Self.decodedObject(texts.first)["hint"] == .string("still running after 5 seconds\nthe server keeps running"))
+    }
+
+    @Test func waitResultWithoutStderrIsStdoutVerbatim() {
+        let stdout = "{ \"waitResult\" : \"exited\", \"exitCode\" : 1 }\n"
+        #expect(MCPServer.waitResultTexts(stdout: stdout, stderr: "") == [stdout])
+    }
+
+    @Test func waitResultWithoutStdoutKeepsStderr() {
+        #expect(MCPServer.waitResultTexts(stdout: "", stderr: "batty: command exited 2\n") == ["batty: command exited 2\n"])
+    }
+
+    @Test func waitResultWithNonJSONStdoutKeepsBothItems() {
+        #expect(MCPServer.waitResultTexts(stdout: "not json", stderr: "batty: command exited 2\n") == ["not json", "batty: command exited 2\n"])
+    }
+
+    @Test func waitResultKeepsAnExistingHintKey() {
+        let stdout = #"{"hint":"original","waitResult":"exited"}"#
+        #expect(MCPServer.waitResultTexts(stdout: stdout, stderr: "batty: command exited 2\n") == [stdout, "batty: command exited 2\n"])
+    }
+
+    @Test func waitResultPreservesNestedFieldsAndNumbers() throws {
+        let stdout = #"{"exitCode":3,"server":{"name":"web","pid":4321,"url":"http://localhost:8080/app"},"waitResult":"exited"}"#
+        let texts = MCPServer.waitResultTexts(stdout: stdout, stderr: "batty: command exited 3\n")
+        #expect(texts.count == 1)
+        var merged = try Self.decodedObject(texts.first)
+        #expect(merged.removeValue(forKey: "hint") == .string("command exited 3"))
+        #expect(merged == (try Self.decodedObject(stdout)))
+        #expect(texts.first?.contains("http://localhost:8080/app") == true)
+    }
+
+    @Test func waitResultKeepsZeroAndOneAsNumbersAndBooleansAsBooleans() throws {
+        let stdout = #"{"created":true,"exitCode":1,"name":"café ✓","retries":0,"unique":false,"waitResult":"exited"}"#
+        let texts = MCPServer.waitResultTexts(stdout: stdout, stderr: "batty: command exited 1\n")
+        #expect(texts.count == 1)
+        let merged = try Self.decodedObject(texts.first)
+        #expect(merged["exitCode"] == .int(1))
+        #expect(merged["retries"] == .int(0))
+        #expect(merged["created"] == .bool(true))
+        #expect(merged["unique"] == .bool(false))
+        #expect(merged["name"] == .string("café ✓"))
+        #expect(texts.first?.contains(#""exitCode" : 1"#) == true)
+        #expect(texts.first?.contains("café ✓") == true)
     }
 
     @Test func requestFailedIsStillAToolErrorWithItsMeaning() async throws {

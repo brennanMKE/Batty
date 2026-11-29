@@ -197,8 +197,7 @@ actor MCPServer {
         if result.exitCode == 0 {
             send(result: Self.toolResult(text: result.stdout, isError: false), id: id, output: output)
         } else if Self.resultExitCodes.contains(result.exitCode) {
-            let texts = [result.stdout, result.stderr].filter { !$0.isEmpty }
-            send(result: Self.toolResult(texts: texts, isError: false), id: id, output: output)
+            send(result: Self.toolResult(texts: Self.waitResultTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
         } else {
             var text = "exit \(result.exitCode): \(catalog.exitCodeMeaning(result.exitCode))"
             if !result.stderr.isEmpty { text += "\n" + result.stderr }
@@ -210,6 +209,31 @@ actor MCPServer {
     /// Wait outcomes that are the command's verdict, not Batty failing: a
     /// normal result carrying the JSON reply, so `isError` stays for refusals.
     static let resultExitCodes: Set<Int32> = [XPCExitCode.commandFailed, XPCExitCode.waitIncomplete]
+
+    /// One JSON text item for a wait result: the CLI's stderr line, without
+    /// `batty: `, goes into the reply as `hint`. Falls back to separate items
+    /// whenever merging could lose or alter something.
+    nonisolated static func waitResultTexts(stdout: String, stderr: String) -> [String] {
+        let hint = stderr.split(whereSeparator: \.isNewline)
+            .map { line -> String in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                return trimmed.hasPrefix("batty: ") ? String(trimmed.dropFirst("batty: ".count)) : trimmed
+            }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        if hint.isEmpty { return stdout.isEmpty ? [] : [stdout] }
+        if stdout.isEmpty { return [stderr] }
+        guard case var .object(fields)? = try? JSONDecoder().decode(MCPJSONValue.self, from: Data(stdout.utf8)),
+              fields["hint"] == nil
+        else { return [stdout, stderr] }
+        fields["hint"] = .string(hint)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(MCPJSONValue.object(fields)),
+              let text = String(data: data, encoding: .utf8)
+        else { return [stdout, stderr] }
+        return [text + "\n"]
+    }
 
     private static func toolResult(text: String, isError: Bool) -> MCPJSONValue {
         toolResult(texts: [text], isError: isError)

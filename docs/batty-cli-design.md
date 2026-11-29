@@ -74,7 +74,10 @@ exit `4`): `9` when the command exited non-zero, `10` when the wait ended
 without an exit status (`timedOut`, `shellNotReady`, `notStarted`,
 `tabClosed`). Both keep `&&` working and leave `4` for real refusals. Over
 MCP, `9` and `10` are normal results carrying the JSON reply, not
-`isError`; MCP decides by exit code alone. `server start --wait` keeps exit
+`isError`; MCP decides by exit code alone. Over MCP the result is a single
+JSON text item: the CLI's stderr line, without `batty: `, is added as `hint`
+(#0769, superseding the second text item in #0753 D2); the CLI's stdout and
+stderr are unchanged. `server start --wait` keeps exit
 `4`: its outcomes are app `ok:false` replies with no JSON.
 No `workspace`, no `worktree`; `surface` is not a noun, but it is an
 accepted **alias** for `tab` (see §1.2).
