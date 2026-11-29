@@ -648,15 +648,14 @@ Start a Go dev server and wait for it:
 
 ```bash
 batty server start --port 8083 --wait --json -- go run .
-# {"serverID": "...", "terminalPaneID": "...", "tabID": "...", "url": "http://127.0.0.1:8083/", "pid": 41823, "state": "listening", "created": true}
+# {"serverID": "...", "terminalPaneID": "...", "tabID": "...", "url": "http://127.0.0.1:8083/", "pid": 41823, "state": "listening", "created": true, "waitResult": "listening"}
 ```
 
 - The command runs in a new terminal Pane split from yours, in your current
   directory; your Pane keeps the keyboard. One argument after `--` is shell
   text as written (`-- "go run . | tee log"`); several are quoted and joined.
-- `--wait` exits `0` once something listens on the port, `4` with
-  `server exited (code N)` if the command exits first, and `4` with
-  `timed out; still starting` after `--timeout` seconds (default 60).
+- `--wait` replies once the server listens, its command exits, it stops,
+  or `--timeout` seconds pass (default 60); see the exit codes below.
 - Running the same `server start --port 8083` again reuses that server
   and terminal, replaces the command and restarts. It never adds Panes.
 - `batty server stop --port 8083` interrupts the job's process group
@@ -672,12 +671,12 @@ batty server start --port 8083 --wait --json -- go run .
   `closedTabIDs`.
 - `--name api` titles the terminal Tab "api" as well, unless the user
   renamed the Tab.
-- `server restart`, `server serve` and `server share` take `--wait
-  [--timeout S]` too. Their outcome is in the reply's `waitResult`
+- `server start`, `server restart`, `server serve` and `server share` take
+  `--wait [--timeout S]`. Their outcome is in the reply's `waitResult`
   (`listening`, `exited`, `stopped`, `timedOut`), printed in every case, and
   the exit code is `0` (listening), `9` (the command exited non-zero before
   listening) or `10` (stopped, exited 0, or still starting at the timeout;
-  the server keeps running). `server start --wait` keeps its exit `4`.
+  the server keeps running).
 - `server list --json` items carry `sessionID`, `command`, `cwd`, `root` and
   `startedAt`; `--name api` keeps only the servers named exactly `api`. A
   stopped server leaves the list. `pane state` on a server's terminal Pane

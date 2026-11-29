@@ -880,8 +880,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         return XPCResponse(ok: true, payload: data)
     }
 
-    /// The `server` verbs (#0648, #0692). `--wait` replies once the state
-    /// leaves Starting or the bound passes on `clock`.
+    /// The `server` verbs (#0648, #0692). A waited verb replies once the
+    /// server listens or stops running, or the bound passes on `clock`,
+    /// with `waitResult` set.
     @MainActor
     static func serverResponse(verb: String, payload: Data?, store: AppStateStore, clock: any SchedulingClock) async -> XPCResponse {
         let decoder = JSONDecoder()
@@ -893,9 +894,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             guard let payload, let request = try? decoder.decode(ServerStartRequest.self, from: payload) else {
                 return XPCResponse(ok: false, error: "malformed server start request")
             }
-            if request.wait == true, let seconds = request.waitTimeoutSeconds, let error = WaitTimeout.validationError(seconds) {
-                return XPCResponse(ok: false, error: "wait timeout \(error)")
-            }
+            if let error = refusedWaitTimeout(request.wait, request.waitTimeoutSeconds) { return error }
             result = store.startServerForXPC(request)
             wait = request.wait ?? false
             timeout = request.waitTimeoutSeconds ?? timeout
@@ -964,22 +963,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             }
         }
         var waitResult: ServerWaitResult?
-        if wait, verb != XPCVerb.serverStart {
+        if wait {
             let state = await Self.firstState(outcome.entry, clock: clock, timeout: timeout, where: Self.serverWaitEnds)
             waitResult = Self.waitResult(for: state, listed: store.servers.entry(id: outcome.entry.id) != nil)
-        } else if wait {
-            let content = outcome.entry
-            let state = await Self.firstStateLeavingStarting(content, clock: clock, timeout: timeout)
-            switch state {
-            case nil, .starting?:
-                return XPCResponse(ok: false, error: "timed out; still starting")
-            case .crashed(let code)?:
-                return XPCResponse(ok: false, error: "server exited (code \(code.map(String.init) ?? "unknown"))")
-            case .stopped(let code, _)?:
-                return XPCResponse(ok: false, error: "server stopped (code \(code.map(String.init) ?? "unknown"))")
-            default:
-                break
-            }
         }
         var reply = store.serverReply(outcome)
         reply.waitResult = waitResult
@@ -988,14 +974,6 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         }
         logger.info("perform \(verb, privacy: .public) -> server=\(outcome.entry.id, privacy: .public) created=\(outcome.created, privacy: .public)")
         return XPCResponse(ok: true, payload: replyData)
-    }
-
-    /// The first state after Starting, or nil once `timeout` passes on
-    /// `clock`, whichever comes first. nil at once for a timeout
-    /// `WaitTimeout` rejects.
-    @MainActor
-    static func firstStateLeavingStarting(_ content: ServerEntry, clock: any SchedulingClock, timeout: Double) async -> ServerEntryState? {
-        await firstState(content, clock: clock, timeout: timeout) { $0 != .starting }
     }
 
     /// A waited server verb ends once the server listens or stops running.

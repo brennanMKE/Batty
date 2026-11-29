@@ -77,8 +77,9 @@ MCP, `9` and `10` are normal results carrying the JSON reply, not
 `isError`; MCP decides by exit code alone. Over MCP the result is a single
 JSON text item: the CLI's stderr line, without `batty: `, is added as `hint`
 (#0769, superseding the second text item in #0753 D2); the CLI's stdout and
-stderr are unchanged. `server start --wait` keeps exit
-`4`: its outcomes are app `ok:false` replies with no JSON.
+stderr are unchanged. The server `--wait` verbs (`start`, `restart`,
+`serve`, `share`) and `server wait` share the same 0/9/10 + `waitResult`
+contract (#0756, and #0768 superseding #0753 D3).
 No `workspace`, no `worktree`; `surface` is not a noun, but it is an
 accepted **alias** for `tab` (see §1.2).
 

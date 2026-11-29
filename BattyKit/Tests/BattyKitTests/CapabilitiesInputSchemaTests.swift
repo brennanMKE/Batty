@@ -713,6 +713,14 @@ struct ServerCapabilitiesTests {
         #expect(schema.required.isEmpty)
     }
 
+    @Test func serverWaitVerbsShareTheWaitProperty() throws {
+        let start = try #require(ServerStartCommand.capabilitiesInputSchema.properties["wait"])
+        #expect(ServerShareCommand.capabilitiesInputSchema.properties["wait"] == start)
+        #expect(ServerServeCommand.capabilitiesInputSchema.properties["wait"] == start)
+        #expect(ServerRestartCommand.capabilitiesInputSchema.properties["wait"] == start)
+        #expect(start.description.contains("(9)"))
+        #expect(start.description.contains("(10)"))
+    }
 }
 
 extension CapabilitiesInputSchemaTests {

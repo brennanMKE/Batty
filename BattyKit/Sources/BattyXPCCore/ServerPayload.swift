@@ -199,8 +199,8 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     public var closedPaneIDs: [UUID]?
     /// `server stop`: the Tabs the stop closed. Nil when none closed.
     public var closedTabIDs: [UUID]?
-    /// How a `--wait` on restart, serve or share ended; nil when the request
-    /// didn't wait (#0756).
+    /// How a `--wait` on start, restart, serve or share ended; nil when the request
+    /// didn't wait (#0756, #0768).
     public var waitResult: ServerWaitResult?
 
     public init(serverID: UUID, terminalPaneID: UUID? = nil, tabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil) {

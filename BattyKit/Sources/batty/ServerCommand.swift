@@ -92,17 +92,18 @@ private nonisolated func sendServer(verb: String, request: some Encodable, json:
 
 /// Sends a waitable `server` verb; after the reply prints, exits by its
 /// `waitResult` (#0756).
-private nonisolated func sendWaitedServer(verb: String, request: some Encodable, json: Bool, timeout: TimeInterval, wait: Bool, waitSeconds: Double) throws {
+private nonisolated func sendWaitedServer(verb: String, request: some Encodable, json: Bool, timeout: TimeInterval, wait: Bool, waitSeconds: Double, result: (ServerReply) -> ServerWaitResult? = { $0.waitResult }) throws {
     let reply = try sendServer(verb: verb, request: request, json: json, timeout: timeout)
     guard wait else { return }
-    let (status, message) = ServerWaitCLI.exit(for: reply.waitResult, exitCode: reply.exitCode, timeout: waitSeconds, waited: true)
+    let (status, message) = ServerWaitCLI.exit(for: result(reply), exitCode: reply.exitCode, timeout: waitSeconds, waited: true)
     if let message { fputs("batty: \(message)\n", stderr) }
     if status != 0 { throw ExitCode(status) }
 }
 
 /// How a waited server verb exits (#0756, #0753 D1): 0 listening; 9 the
 /// command exited non-zero before listening; 10 any other ending; 4 when
-/// the app replied without waiting (an older Batty).
+/// the app replied without waiting (an older Batty), except a start reply
+/// that is listening (`startWaitResult`).
 nonisolated enum ServerWaitCLI {
     static func exit(for result: ServerWaitResult?, exitCode: Int?, timeout: Double, waited: Bool) -> (status: Int32, message: String?) {
         guard waited else { return (0, nil) }
@@ -128,6 +129,11 @@ nonisolated enum ServerWaitCLI {
         guard let timeout else { return }
         guard wait else { throw ValidationError("--timeout requires --wait") }
         if let error = WaitTimeout.validationError(timeout) { throw ValidationError("--timeout \(error)") }
+    }
+
+    /// An older app sent no `waitResult` when start's wait succeeded (#0768).
+    static func startWaitResult(_ reply: ServerReply) -> ServerWaitResult? {
+        reply.waitResult ?? (reply.state == .listening ? .listening : nil)
     }
 
     static let discussion = "--wait waits until the server listens (exit 0), its command exits non-zero first (exit 9), or it stops, exits 0 or is still starting at --timeout (exit 10); the --json reply's waitResult (listening, exited, stopped, timedOut) says which, and is printed in every case."
@@ -161,9 +167,7 @@ struct ServerStartCommand: ParsableCommand {
         (--no-process-view skips it); until then a --json reply has \
         processPanePending: true instead of processPaneID. --name also \
         titles the server's terminal Tab, unless you renamed the Tab. \
-        --wait waits until something listens \
-        on the port (exit 0), the command exits (exit 4) or --timeout passes \
-        (exit 4).
+        \(ServerWaitCLI.discussion)
         """
     )
 
@@ -185,7 +189,7 @@ struct ServerStartCommand: ParsableCommand {
     @Flag(name: .long, help: "Don't open a Process Status Pane on the server's process.")
     var noProcessView = false
 
-    @Flag(name: .long, help: "Wait until the server listens, exits, or --timeout passes.")
+    @Flag(name: .long, help: waitHelp)
     var wait = false
 
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
@@ -212,7 +216,7 @@ struct ServerStartCommand: ParsableCommand {
     }
 
     nonisolated func run() throws {
-        _ = try sendServer(verb: XPCVerb.serverStart, request: try request(), json: json, timeout: (wait ? timeout : 0) + serverStopTimeout)
+        try sendWaitedServer(verb: XPCVerb.serverStart, request: try request(), json: json, timeout: (wait ? timeout : 0) + serverStopTimeout, wait: wait, waitSeconds: timeout, result: ServerWaitCLI.startWaitResult)
     }
 }
 
@@ -661,7 +665,7 @@ extension ServerStartCommand: CapabilitiesDescribable {
             "split": splitProperty,
             "pane": paneProperty,
             "no-process-view": noProcessViewProperty,
-            "wait": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until the server listens, exits, or --timeout passes.", required: false, defaultValue: "false"),
+            "wait": waitProperty,
             "timeout": timeoutProperty,
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.", required: false, defaultValue: "false"),
             "command": CapabilitiesPropertyPayload(cliKind: .positional, type: "array", description: "The server command, after --.", required: true),

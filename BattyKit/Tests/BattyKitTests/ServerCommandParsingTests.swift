@@ -82,6 +82,25 @@ struct ServerCommandParsingTests {
         #expect(ServerWaitCLI.exit(for: nil, exitCode: nil, timeout: 30, waited: false) == (0, nil))
     }
 
+    @Test func startWaitResultFallsBackToListeningForAnOlderApp() {
+        let exited = ServerReply(serverID: UUID(), url: "u", state: .crashed, exitCode: 2, created: true, waitResult: .exited)
+        #expect(ServerWaitCLI.startWaitResult(exited) == .exited)
+        let listening = ServerReply(serverID: UUID(), url: "u", state: .listening, created: true)
+        #expect(ServerWaitCLI.startWaitResult(listening) == .listening)
+        #expect(ServerWaitCLI.exit(for: ServerWaitCLI.startWaitResult(listening), exitCode: nil, timeout: 30, waited: true).status == 0)
+        let starting = ServerReply(serverID: UUID(), url: "u", state: .starting, created: true)
+        #expect(ServerWaitCLI.startWaitResult(starting) == nil)
+        #expect(ServerWaitCLI.exit(for: ServerWaitCLI.startWaitResult(starting), exitCode: nil, timeout: 30, waited: true).status == XPCExitCode.requestFailed)
+    }
+
+    @Test func startUsesTheSharedWaitHelp() {
+        let help = ServerStartCommand.helpMessage()
+        #expect(help.contains("exits 0, 9 or 10"))
+        let discussion = ServerStartCommand.configuration.discussion
+        #expect(discussion.contains(ServerWaitCLI.discussion))
+        #expect(!discussion.contains("(exit 4)"))
+    }
+
     @Test func startRequiresPortAndCommand() {
         #expect(throws: (any Error).self) { try ServerStartCommand.parse(["--", "go", "run", "."]) }
         #expect(throws: (any Error).self) { try ServerStartCommand.parse(["--port", "8083"]) }

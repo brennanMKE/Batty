@@ -888,7 +888,7 @@ Hints: none
 | `--split` | option | string | no |  | right, down |  | Where the terminal Pane goes: right (default) or down. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
 | `--url` | option | string | no |  |  |  | URL to copy and probe. Defaults to http://127.0.0.1:<port>/. |
-| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens, exits, or --timeout passes. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server share`
 

@@ -925,6 +925,7 @@ struct AppXPCServiceServerTests {
         #expect(reply.tabID != nil)
         #expect(reply.url == "http://127.0.0.1:8083/")
         #expect(reply.state == .starting)
+        #expect(reply.waitResult == nil)
     }
 
     @Test func waitRepliesWhenListening() async throws {
@@ -940,9 +941,12 @@ struct AppXPCServiceServerTests {
         let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
         #expect(reply.state == .listening)
         #expect(reply.pid == 4321)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.terminalPaneID != nil)
+        #expect(reply.tabID != nil)
     }
 
-    @Test func waitRepliesCrashedWithExitCode() async throws {
+    @Test func startWaitRepliesExitedWithExitCode() async throws {
         let fixture = ServerStoreFixture()
         let payload = try startPayload(fixture, wait: true)
         let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
@@ -950,19 +954,40 @@ struct AppXPCServiceServerTests {
         let content = try #require(fixture.store.servers.entries.first)
         content.receive(.commandFinished(exitCode: 2))
         let response = await task.value
-        #expect(!response.ok)
-        #expect(response.error == "server exited (code 2)")
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
+        #expect(reply.waitResult == .exited)
+        #expect(reply.exitCode == 2)
+        #expect(reply.serverID == content.id)
     }
 
-    @Test func waitTimesOutOnTheInjectedClock() async throws {
+    @Test func startWaitRepliesStoppedWhenStoppedWhileStarting() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        let payload = try startPayload(fixture, wait: true)
+        let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        let content = try #require(fixture.store.servers.entries.first)
+        _ = try await fixture.stop(content)
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
+        #expect(reply.waitResult == .stopped)
+        #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test func startWaitTimesOutOnTheInjectedClock() async throws {
         let fixture = ServerStoreFixture()
         let payload = try startPayload(fixture, wait: true)
         let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
         await fixture.clock.waitForSleepers(2)
         await fixture.clock.advance(by: .seconds(30))
         let response = await task.value
-        #expect(!response.ok)
-        #expect(response.error == "timed out; still starting")
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
+        #expect(reply.waitResult == .timedOut)
+        #expect(reply.state == .starting)
+        #expect(fixture.store.servers.entries.count == 1)
     }
 
     @Test(arguments: [1e300, Double.greatestFiniteMagnitude, 0, -1, 86_401])
@@ -978,10 +1003,10 @@ struct AppXPCServiceServerTests {
     }
 
     @Test(arguments: [Double.infinity, -Double.infinity, Double.nan, 1e300])
-    func firstStateLeavingStartingReturnsAtOnceForAnInvalidTimeout(_ seconds: Double) async throws {
+    func firstStateReturnsAtOnceForAnInvalidTimeout(_ seconds: Double) async throws {
         let fixture = ServerStoreFixture()
         let content = try fixture.start().entry
-        #expect(await AppXPCService.firstStateLeavingStarting(content, clock: fixture.clock, timeout: seconds) == nil)
+        #expect(await AppXPCService.firstState(content, clock: fixture.clock, timeout: seconds, where: AppXPCService.serverWaitEnds) == nil)
     }
 
     @Test func serverStopReplyListsClosedPaneIDs() async throws {

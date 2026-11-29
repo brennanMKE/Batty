@@ -3262,7 +3262,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Wait until the server listens, exits, or --timeout passes.",
+            "description" : "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.",
             "names" : [
               "--wait"
             ],
