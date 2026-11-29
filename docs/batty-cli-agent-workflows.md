@@ -539,6 +539,9 @@ can't drift from the CLI:
 - The tool description is the verb's `abstract`, then its `agentNotes` when it
   has them, then under "Constraints:" each distinct conflict description once,
   leaving out conflicts that name a hidden parameter.
+- In the tool and parameter descriptions, a reference to one of the tool's own
+  parameters is written as its schema key in backticks (`` `timeout` ``, not
+  `--timeout`); `capabilities --json` keeps the CLI spelling.
 - A call re-runs the same `batty` binary with the verb's argv, adding `--json`
   when the verb has it (not with `new --no-wait`). The child inherits the
   server's environment, so omitted targets resolve through `BATTY_*` as usual.

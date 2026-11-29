@@ -21,7 +21,7 @@ struct ListCommand: ParsableCommand {
         case tabs
     }
 
-    @Argument(help: "Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: plain text lists sessions, and --json returns the full Window/Session/Pane/Tab tree.")
+    @Argument(help: "Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: the whole Window/Session/Pane/Tab tree in the JSON reply; the CLI's text summary lists only sessions.")
     var scope: Scope?
 
     static let sessionHelp = "Only this Session (an id from `list` or `new`)."
@@ -267,7 +267,7 @@ nonisolated struct ListTabsReply: Encodable { let tabs: [ListTabEntry] }
 extension ListCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "scope": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: plain text lists sessions, and --json returns the full Window/Session/Pane/Tab tree.", required: false, enumValues: Scope.allCases.map(\.rawValue)),
+            "scope": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: the whole Window/Session/Pane/Tab tree in the JSON reply; the CLI's text summary lists only sessions.", required: false, enumValues: Scope.allCases.map(\.rawValue)),
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: Self.sessionHelp, required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: Self.selfHelp, required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text summary.", required: false, defaultValue: "false"),

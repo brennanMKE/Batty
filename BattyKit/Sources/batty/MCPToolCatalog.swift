@@ -81,13 +81,17 @@ nonisolated struct MCPToolCatalog: Sendable {
         payload.exitCodes.first { $0.code == code }?.meaning ?? "Unknown exit code."
     }
 
+    /// MCP text names the tool's own parameters by schema key (`` `timeout` ``);
+    /// `capabilities` and `--help` keep the CLI spelling.
     private static func tool(for verb: CapabilitiesVerbPayload) -> MCPTool {
         let hidden = hiddenKeys(verb)
-        var description = verb.abstract
+        let spellings = MCPParameterText.spellings(for: verb, hidden: hidden)
+        let mcpText = { (text: String) in MCPParameterText.rewrite(text, spellings: spellings) }
+        var description = mcpText(verb.abstract)
         if let notes = verb.agentNotes {
-            description += "\n\n" + notes
+            description += "\n\n" + mcpText(notes)
         }
-        let constraints = verb.inputSchema.constraintDescriptions(excluding: hidden)
+        let constraints = verb.inputSchema.constraintDescriptions(excluding: hidden).map(mcpText)
         if !constraints.isEmpty {
             description += "\n\nConstraints:\n" + constraints.map { "- \($0)" }.joined(separator: "\n")
         }
@@ -95,7 +99,7 @@ nonisolated struct MCPToolCatalog: Sendable {
         for (key, property) in verb.inputSchema.properties where !hidden.contains(key) {
             var schema: [String: MCPJSONValue] = [
                 "type": .string(property.type),
-                "description": .string(property.description),
+                "description": .string(mcpText(property.description)),
             ]
             if property.type == "array" {
                 schema["items"] = .object(["type": .string("string")])
@@ -131,7 +135,7 @@ nonisolated struct MCPToolCatalog: Sendable {
     }
 
     /// Parameters a tool never exposes: `json`, and deprecated no-ops.
-    private static func hiddenKeys(_ verb: CapabilitiesVerbPayload) -> Set<String> {
+    static func hiddenKeys(_ verb: CapabilitiesVerbPayload) -> Set<String> {
         var keys: Set<String> = [jsonProperty]
         for (key, property) in verb.inputSchema.properties where property.deprecated == true {
             keys.insert(key)

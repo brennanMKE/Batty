@@ -145,8 +145,9 @@ struct MCPToolCatalogTests {
     @Test func conflictsAreFoldedIntoToolDescription() throws {
         let split = try #require(catalog().tool(named: "pane_split"))
         #expect(split.description.contains("Constraints:"))
+        let spellings = MCPParameterText.spellings(for: split.verb, hidden: MCPToolCatalog.hiddenKeys(split.verb))
         for conflict in split.verb.inputSchema.conflicts {
-            #expect(split.description.contains(conflict.description))
+            #expect(split.description.contains(MCPParameterText.rewrite(conflict.description, spellings: spellings)))
         }
         let ping = try #require(catalog().tool(named: "ping"))
         #expect(!ping.description.contains("Constraints:"))
@@ -417,7 +418,7 @@ struct MCPToolCatalogTests {
             return
         }
         #expect(field["type"] == .string("boolean"))
-        #expect(found.description.contains("--self"))
+        #expect(found.description.contains("`self`"))
     }
 
     @Test func bellAndMuteToolsAreListed() {
@@ -452,13 +453,63 @@ struct MCPToolCatalogTests {
             #expect(Set(lines).count == lines.count, "\(tool.name)")
         }
         let remind = try #require(catalog().tool(named: "session_remind"))
-        #expect(occurrences(of: "specify exactly one of --in, --tomorrow, --at or --cancel", in: remind.description) == 1)
+        #expect(occurrences(of: "specify exactly one of `in`, `tomorrow`, `at` or `cancel`", in: remind.description) == 1)
         let set = try #require(catalog().tool(named: "session_set"))
-        #expect(occurrences(of: "use --theme, --dark-theme/--light-theme or --no-theme, not more than one", in: set.description) == 1)
+        #expect(occurrences(of: "use `theme`, `dark-theme`/`light-theme` or `no-theme`, not more than one", in: set.description) == 1)
         for name in ["background_apply", "project_create"] {
             let tool = try #require(catalog().tool(named: name))
-            #expect(occurrences(of: "--background-set and --background-image go together", in: tool.description) == 1, "\(name)")
+            #expect(occurrences(of: "`background-set` and `background-image` go together", in: tool.description) == 1, "\(name)")
         }
+    }
+
+    private func prose(_ text: String) -> String {
+        text.split(separator: "`", omittingEmptySubsequences: false).enumerated()
+            .filter { $0.offset.isMultiple(of: 2) }.map { String($0.element) }.joined(separator: " ")
+    }
+
+    private func flagTokens(_ text: String) -> [String] {
+        let regex = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_$-])-{1,2}[A-Za-z][A-Za-z0-9-]*(?:/-{1,2}[A-Za-z][A-Za-z0-9-]*)?"#)
+        let source = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: source.length)).map { source.substring(with: $0.range) }
+    }
+
+    @Test(arguments: [flagOn, flagOff])
+    func mcpTextNamesNoOwnParameterByCLISpelling(flags: FeatureFlags) {
+        for tool in catalog(flags).tools {
+            var longNames: Set<String> = []
+            var pairs: Set<String> = []
+            for property in tool.verb.inputSchema.properties.values {
+                let all = property.names + (property.enumValueNames ?? [:]).values.flatMap { $0 }
+                longNames.formUnion(all.filter { $0.hasPrefix("--") })
+                for short in all where !short.hasPrefix("--") {
+                    for long in all where long.hasPrefix("--") { pairs.insert("\(short)/\(long)") }
+                }
+            }
+            var texts = [tool.description]
+            for case let .object(field) in properties(tool).values {
+                if case let .string(text)? = field["description"] { texts.append(text) }
+            }
+            for text in texts {
+                for token in flagTokens(prose(text)) {
+                    let parts = token.split(separator: "/").map(String.init)
+                    let bad = pairs.contains(token) || parts.contains { longNames.contains($0) }
+                    #expect(!bad, "\(tool.name): \(token)")
+                }
+            }
+        }
+    }
+
+    private func propertyDescription(_ tool: String, _ key: String) throws -> String {
+        let found = try #require(catalog().tool(named: tool))
+        guard case let .object(field)? = properties(found)[key], case let .string(text)? = field["description"] else { return "" }
+        return text
+    }
+
+    @Test func paramDescriptionsUseSchemaKeys() throws {
+        #expect(try propertyDescription("server_start", "wait").contains("or `timeout` passes"))
+        #expect(try propertyDescription("pane_split", "timeout").hasPrefix("Seconds `wait` waits"))
+        #expect(try propertyDescription("pane_split", "command").contains("$SHELL -l -i -c"))
+        #expect(try propertyDescription("session_close", "session").contains("`list --json`"))
     }
 
     @Test func constraintsNamingHiddenParametersAreLeftOut() throws {

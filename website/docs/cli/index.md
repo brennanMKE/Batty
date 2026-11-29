@@ -48,7 +48,7 @@ Hints: read-only, idempotent
 |---|---|---|---|---|---|---|---|
 | `--include-dimensions` | flag | boolean | no | false |  |  | Include `frame` and `visibleRect` dimensions in pane objects. Not included by default. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of a plain-text summary. |
-| `<scope>` | positional | string | no |  | sessions, panes, tabs |  | Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: plain text lists sessions, and --json returns the full Window/Session/Pane/Tab tree. |
+| `<scope>` | positional | string | no |  | sessions, panes, tabs |  | Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: the whole Window/Session/Pane/Tab tree in the JSON reply; the CLI's text summary lists only sessions. |
 | `--self` | flag | boolean | no | false |  |  | Only the Session this command runs in (BATTY_SESSION_ID). |
 | `--session` | option | string | no |  |  |  | Only this Session (an id from `list` or `new`). |
 
@@ -318,7 +318,7 @@ Hints: read-only, idempotent
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (sessionID, paneID, tabID, exitCode, durationMs, waitResult). |
 | `--pane` | option | string | no |  |  |  | Pane id whose command tab to read (from pane split). Pass --pane, --tab or both. |
-| `--tab` | option | string | no |  |  |  | Tab id whose command to read (tabID from --json). Pass --pane, --tab or both. |
+| `--tab` | option | string | no |  |  |  | Tab id whose command to read (the tabID from `pane split` or `tab new`). Pass --pane, --tab or both. |
 | `--timeout` | option | number | no | 600 |  | –86400 | Seconds to wait for the command to exit, counted from this call (or from when it starts, if it hasn't yet), at most 86400. Defaults to 600. A command that hasn't started gets up to 30 seconds more to start. The command keeps running after a timeout. |
 
 ### `batty pane state`
@@ -333,7 +333,7 @@ Hints: read-only, idempotent
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of plain text. |
 | `--pane` | option | string | no |  |  |  | Pane id whose command tab to read (from pane split). Pass --pane, --tab or both. |
-| `--tab` | option | string | no |  |  |  | Tab id whose command to read (tabID from --json). Pass --pane, --tab or both. |
+| `--tab` | option | string | no |  |  |  | Tab id whose command to read (the tabID from `pane split` or `tab new`). Pass --pane, --tab or both. |
 
 ## `tab`
 

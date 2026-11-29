@@ -56,7 +56,7 @@
             <tbody>
                 <tr><td><code>--include-dimensions</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Include `frame` and `visibleRect` dimensions in pane objects. Not included by default.</td></tr>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of a plain-text summary.</td></tr>
-                <tr><td><code>&lt;scope&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td>sessions, panes, tabs</td><td></td><td>Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: plain text lists sessions, and --json returns the full Window/Session/Pane/Tab tree.</td></tr>
+                <tr><td><code>&lt;scope&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td>sessions, panes, tabs</td><td></td><td>Return only sessions, panes or tabs, each with its parent ids (positional on the CLI: `batty list panes`). Omitted: the whole Window/Session/Pane/Tab tree in the JSON reply; the CLI&#x27;s text summary lists only sessions.</td></tr>
                 <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Only the Session this command runs in (BATTY_SESSION_ID).</td></tr>
                 <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only this Session (an id from `list` or `new`).</td></tr>
             </tbody>
@@ -302,7 +302,7 @@
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (sessionID, paneID, tabID, exitCode, durationMs, waitResult).</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id whose command tab to read (from pane split). Pass --pane, --tab or both.</td></tr>
-                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id whose command to read (tabID from --json). Pass --pane, --tab or both.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id whose command to read (the tabID from `pane split` or `tab new`). Pass --pane, --tab or both.</td></tr>
                 <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>600</td><td></td><td>–86400</td><td>Seconds to wait for the command to exit, counted from this call (or from when it starts, if it hasn&#x27;t yet), at most 86400. Defaults to 600. A command that hasn&#x27;t started gets up to 30 seconds more to start. The command keeps running after a timeout.</td></tr>
             </tbody>
         </table>
@@ -315,7 +315,7 @@
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of plain text.</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id whose command tab to read (from pane split). Pass --pane, --tab or both.</td></tr>
-                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id whose command to read (tabID from --json). Pass --pane, --tab or both.</td></tr>
+                <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id whose command to read (the tabID from `pane split` or `tab new`). Pass --pane, --tab or both.</td></tr>
             </tbody>
         </table>
         <h2 id="noun-tab"><code>tab</code></h2>
