@@ -303,7 +303,8 @@ struct ProjectCreateCommand: ParsableCommand {
         discussion: """
         Needs --name and --path unless --from-session. Defaults: color blue, \
         symbol folder, the Settings Theme, one terminal Pane, no background. \
-        A name already in use (ignoring case) exits 4 and nothing is saved. \
+        A name already in use (ignoring case) exits 4 and nothing is saved; \
+        change it with `batty project edit`. \
         Errors name the field and exit 4; warnings (a Tab folder that doesn't \
         exist yet, an unknown Theme) go to stderr and don't stop the save. \
         Startup commands are never approved here: the first `batty project \
@@ -364,7 +365,7 @@ struct ProjectEditCommand: ParsableCommand {
 }
 
 extension ProjectCreateCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Needs name and path unless from-session. Defaults: blue, folder symbol, the Settings Theme, one terminal Pane, no background. A name already in use fails. Startup commands are approved on first open, not here." }
+    nonisolated static var agentNotes: String? { "Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Defaults: blue, folder. A name in use fails; use project edit. Startup commands are approved on first open." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: ProjectWriteOptions.properties(edit: false), conflicts: ProjectWriteOptions.conflicts)

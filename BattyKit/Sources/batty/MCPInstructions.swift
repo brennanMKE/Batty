@@ -35,7 +35,7 @@ nonisolated enum MCPInstructions {
         Hint(tools: ["server_serve"], arguments: ["open"], value: nil,
              line: "Static sites: `server_serve` (`open: true`), never `python3 -m http.server`."),
         Hint(tools: ["project_create", "background_list"], arguments: ["from-session", "opacity"], value: nil,
-             line: "Save this Session as a Project: `project_create` with `from-session`, `symbol-name`, `color-hex` (the folder's accent), a `background_list` image (`opacity` 10-20 for low); check the reply's look."),
+             line: "Save this Session as a Project: `project_create` with `from-session`, a symbol and color, a `background_list` image (`opacity` 10-20 for low); check the reply's look."),
         Hint(tools: ["notify", "session_remind", "bell_list", "bell_jump"], arguments: [], value: nil,
              line: "Attention: `notify`; later: `session_remind`; what rang: `bell_list`, then `bell_jump`."),
         Hint(tools: ["pane_close", "session_close"], arguments: ["pane"], value: nil,

@@ -106,10 +106,11 @@ extension AppStateStore {
     private func editReply(for session: SessionRuntime) -> SessionEditReply {
         let colors = SessionColor.allCases
         let color = colors.indices.contains(session.colorIndex) ? "\(colors[session.colorIndex])" : "\(colors[0])"
+        let drawn = Self.drawnSymbolName(of: session)
         return SessionEditReply(
             sessionID: session.id, title: session.title, color: color,
             themeDark: session.themeOverride?.dark, themeLight: session.themeOverride?.light,
-            symbolName: Self.drawnSymbolName(of: session))
+            symbol: drawn.flatMap(ProjectSymbol.curated(systemName:))?.rawValue, symbolName: drawn)
     }
 
     /// The row's glyph: the Project's for a Project-backed Session, the

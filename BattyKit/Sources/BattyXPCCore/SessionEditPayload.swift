@@ -73,15 +73,21 @@ public nonisolated struct SessionEditReply: Codable, Sendable, Equatable {
     public let color: String
     public let themeDark: String?
     public let themeLight: String?
+    /// The `ProjectVocabulary.symbolNames` name whose SF Symbol is
+    /// `symbolName`; nil when `symbolName` is not a curated one.
+    public let symbol: String?
     /// The SF Symbol the row draws: the Session's own, or its Project's.
+    /// Unlike `ProjectLookPayload.symbolName`, this is set for a curated
+    /// symbol too, not only a custom override.
     public let symbolName: String?
 
-    public init(sessionID: UUID, title: String, color: String, themeDark: String? = nil, themeLight: String? = nil, symbolName: String? = nil) {
+    public init(sessionID: UUID, title: String, color: String, themeDark: String? = nil, themeLight: String? = nil, symbol: String? = nil, symbolName: String? = nil) {
         self.sessionID = sessionID
         self.title = title
         self.color = color
         self.themeDark = themeDark
         self.themeLight = themeLight
+        self.symbol = symbol
         self.symbolName = symbolName
     }
 }

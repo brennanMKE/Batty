@@ -91,6 +91,10 @@ public enum ProjectSymbol: String, CaseIterable, Codable, Sendable, Hashable {
 
     public static let `default`: ProjectSymbol = .folder
 
+    public static func curated(systemName: String) -> ProjectSymbol? {
+        allCases.first { $0.systemName == systemName }
+    }
+
     public var systemName: String {
         switch self {
         case .folder: "folder.fill"

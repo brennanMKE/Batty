@@ -56,11 +56,37 @@ struct ProjectWriteXPCTests {
     @Test func createWithAnExistingNameIgnoringCaseFailsAndLeavesTheFileByteIdentical() async throws {
         let f = try ProjectBackgroundFixture()
         let store = f.appStore()
-        try store.projectStore.upsert(f.project(name: "Demo", background: nil))
+        let demo = f.project(name: "Demo", background: nil)
+        try store.projectStore.upsert(demo)
         let before = try Data(contentsOf: f.projectsFile)
-        let message = failure(await create(store, ProjectWriteRequest(name: "demo", rootPath: f.root.path)))
-        #expect(message == "a Project named \"Demo\" already exists")
+        let message = try #require(failure(await create(store, ProjectWriteRequest(name: "demo", rootPath: f.root.path))))
+        #expect(message.hasPrefix("a Project named \"Demo\" already exists"))
+        #expect(message.contains(demo.id.uuidString))
+        #expect(message.contains(demo.rootPath))
+        #expect(message.contains("not open"))
+        #expect(message.contains("batty project edit \(demo.id.uuidString)"))
+        #expect(message.contains("pick another name"))
+        #expect(!message.contains("--from-session"))
         #expect(try Data(contentsOf: f.projectsFile) == before)
+    }
+
+    @Test func createFromSessionWithATakenNameSuggestsEditFromSession() async throws {
+        let f = try ProjectBackgroundFixture()
+        let session = f.session(1)
+        let store = f.appStore(sessions: [session])
+        let demo = f.project(name: "Demo", background: nil)
+        try store.projectStore.upsert(demo)
+        let before = try Data(contentsOf: f.projectsFile)
+        let message = try #require(failure(await create(store, ProjectWriteRequest(name: "Demo", rootPath: f.root.path, layout: .fromSession(nil), callerSessionID: session.id))))
+        #expect(message.contains("batty project edit \(demo.id.uuidString) --from-session"))
+        #expect(try Data(contentsOf: f.projectsFile) == before)
+    }
+
+    @Test func nameClashMessageSaysOpenForAnOpenProject() throws {
+        let f = try ProjectBackgroundFixture()
+        let message = AppStateStore.nameClashMessage(f.project(name: "Demo", background: nil), isOpen: true, creating: true, fromSession: false)
+        #expect(message.contains(", open)"))
+        #expect(!message.contains("not open"))
     }
 
     @Test func createRejectsARelativeOrMissingRoot() async throws {
@@ -159,9 +185,13 @@ struct ProjectWriteXPCTests {
         let f = try ProjectBackgroundFixture()
         let store = f.appStore()
         try store.projectStore.upsert(f.project(name: "One", background: nil))
-        try store.projectStore.upsert(f.project(name: "Two", background: nil))
-        let message = failure(await store.editProjectForXPC(ProjectWriteRequest(target: "One", name: "TWO")))
-        #expect(message == "a Project named \"Two\" already exists")
+        let two = f.project(name: "Two", background: nil)
+        try store.projectStore.upsert(two)
+        let message = try #require(failure(await store.editProjectForXPC(ProjectWriteRequest(target: "One", name: "TWO"))))
+        #expect(message.hasPrefix("a Project named \"Two\" already exists"))
+        #expect(message.contains(two.id.uuidString))
+        #expect(message.hasSuffix("pick another name"))
+        #expect(!message.contains("project edit"))
     }
 
     @Test func editReplacesTheLayoutAndReportsAppliesOnNextOpen() async throws {

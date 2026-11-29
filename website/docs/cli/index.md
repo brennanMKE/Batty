@@ -427,7 +427,7 @@ Hints: none
 
 Save a new Project: its root, look, layout and background.
 
-Needs name and path unless from-session. Defaults: blue, folder symbol, the Settings Theme, one terminal Pane, no background. A name already in use fails. Startup commands are approved on first open, not here.
+Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Defaults: blue, folder. A name in use fails; use project edit. Startup commands are approved on first open.
 
 Hints: none
 

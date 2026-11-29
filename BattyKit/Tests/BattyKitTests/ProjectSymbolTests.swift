@@ -23,6 +23,13 @@ struct ProjectSymbolCatalogTests {
         #expect(ProjectSymbol.allCases.map(\.rawValue) == pinnedKeys)
     }
 
+    @Test func curatedSystemNameRoundTrips() {
+        for symbol in ProjectSymbol.allCases {
+            #expect(ProjectSymbol.curated(systemName: symbol.systemName) == symbol)
+        }
+        #expect(ProjectSymbol.curated(systemName: "leaf.fill") == nil)
+    }
+
     @Test func keysAndSystemNamesAreUnique() {
         #expect(Set(ProjectSymbol.allCases.map(\.rawValue)).count == 37)
         #expect(Set(ProjectSymbol.allCases.map(\.systemName)).count == 37)

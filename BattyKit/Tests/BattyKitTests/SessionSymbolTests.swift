@@ -221,14 +221,17 @@ struct SessionSymbolTests {
         #expect(session.sessionSymbolName == custom)
         #expect(store.nameCache.hasRememberedSymbol(forPath: widget))
         #expect(result?.symbolName == custom)
+        #expect(result?.symbol == nil)
     }
 
     @Test func cliSessionSetCuratedSymbolMapsToSystemName() {
         let (store, url) = makeStore()
         defer { cleanup(url) }
         let session = store.windows[0].sessions[0]
-        _ = store.sessionSetForXPC(SessionSetRequest(sessionID: session.id, symbol: "hammer"))
+        let result = reply(store.sessionSetForXPC(SessionSetRequest(sessionID: session.id, symbol: "hammer")))
         #expect(session.sessionSymbolName == curated)
+        #expect(result?.symbol == "hammer")
+        #expect(result?.symbolName == "hammer.fill")
     }
 
     @Test func cliSessionSetRejectsUnknownSymbolBeforeAnyWrite() throws {
@@ -256,6 +259,7 @@ struct SessionSymbolTests {
         #expect(session.sessionSymbolName == nil)
         let result = reply(store.sessionSetForXPC(SessionSetRequest(sessionID: session.id, color: "red")))
         #expect(result?.symbolName == ProjectSymbol.hammer.systemName)
+        #expect(result?.symbol == "hammer")
     }
 
     @Test func cliResetSymbol() throws {
@@ -271,5 +275,6 @@ struct SessionSymbolTests {
         #expect(!store.nameCache.hasRememberedSymbol(forPath: widget))
         #expect(result != nil)
         #expect(result?.symbolName == nil)
+        #expect(result?.symbol == nil)
     }
 }

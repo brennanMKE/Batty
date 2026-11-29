@@ -496,6 +496,14 @@ struct MCPToolCatalogTests {
         }
     }
 
+    @Test func projectCreateNotesNameBothSymbolFormsAndProjectEdit() throws {
+        let tool = try #require(catalog().tools.first { $0.name == "project_create" })
+        let notes = try #require(tool.verb.agentNotes)
+        for token in ["symbol/color", "symbol-name/color-hex", "project edit"] {
+            #expect(notes.contains(token), "\(token)")
+        }
+    }
+
     @Test func closeAndNotifyToolsAppendJSON() throws {
         let id = UUID().uuidString
         let pane = try catalog().arguments(forToolName: "pane_close", callArguments: ["pane": .string(id)])

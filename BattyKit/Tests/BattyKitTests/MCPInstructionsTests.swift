@@ -70,9 +70,11 @@ struct MCPInstructionsTests {
 
     @Test func projectCreateHintSuggestsSymbolColorAndBackground() {
         let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
-        for token in ["symbol-name", "color-hex", "from-session", "background_list"] {
+        for token in ["from-session", "background_list", "a symbol and color"] {
             #expect(text.contains(token), "\(token)")
         }
+        #expect(!text.contains("symbol-name"))
+        #expect(!text.contains("color-hex"))
         let full = CapabilitiesCommand.buildPayload(flags: MCPToolCatalogTests.flagOn)
         let without = CapabilitiesPayload(
             cliVersion: full.cliVersion, verbs: full.verbs.filter { $0.name != "project create" },
@@ -81,7 +83,7 @@ struct MCPInstructionsTests {
         #expect(!catalogWithout.tools.contains { $0.name == "project_create" })
         let reduced = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalogWithout, cliName: "batty")
         #expect(!reduced.contains("from-session"))
-        #expect(!reduced.contains("symbol-name"))
+        #expect(!reduced.contains("a symbol and color"))
     }
 
     // Margin under Claude Code's 2048-character cap on MCP instructions (#0706).

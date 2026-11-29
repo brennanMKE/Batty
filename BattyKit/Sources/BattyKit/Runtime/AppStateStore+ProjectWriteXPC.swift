@@ -21,6 +21,14 @@ extension AppStateStore {
         return await writeProjectForXPC(request, editing: stored)
     }
 
+    /// A rename must not suggest editing the other Project, so only a create
+    /// points at `project edit`.
+    static func nameClashMessage(_ clash: Project, isOpen: Bool, creating: Bool, fromSession: Bool) -> String {
+        let head = "a Project named \"\(clash.name)\" already exists (id \(clash.id.uuidString), root \(clash.rootPath), \(isOpen ? "open" : "not open"))"
+        guard creating else { return head + "; pick another name" }
+        return head + "; change it with batty project edit \(clash.id.uuidString)\(fromSession ? " --from-session" : ""), or pick another name"
+    }
+
     private func writeProjectForXPC(_ request: ProjectWriteRequest, editing stored: Project?) async -> CLIOutcome<ProjectWriteReply> {
         if let problem = projectFileProblemForXPC() { return .failure(problem) }
 
@@ -95,7 +103,9 @@ extension AppStateStore {
         }
 
         if let clash = projectStore.projects.first(where: { $0.id != project.id && $0.name.lowercased() == project.name.lowercased() }) {
-            return .failure("a Project named \"\(clash.name)\" already exists")
+            var fromSession = false
+            if case .fromSession = request.layout { fromSession = true }
+            return .failure(Self.nameClashMessage(clash, isOpen: openProjectIDs.contains(clash.id), creating: stored == nil, fromSession: fromSession))
         }
         let projectBackgrounds = self.projectBackgrounds
         let validation = ProjectValidator.validate(
