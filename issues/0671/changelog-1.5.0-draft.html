@@ -22,6 +22,7 @@
             </ul>
             <h3>Improvements</h3>
             <ul>
+                <li><code>batty pane close</code>, <code>session close</code> and <code>notify</code> take <code>--json</code> and report what they closed or whether the Bell Feed row was recorded; <code>session remind --cancel</code> says whether a Reminder was pending (#0754).</li>
                 <li><code>batty pane close</code>, <code>session close</code> and <code>tab close</code> need an id or <code>--self</code>, so a cleanup step can't close the agent's own Pane or Session by mistake (#0734).</li>
                 <li>The Web Preview Pane and <code>server preview</code> are gone; agents look at pages with a webdriver such as <code>safaridriver</code> (#0690).</li>
                 <li>A color you pick for a Session is remembered for its folder, like its name, and comes back after relaunch (#0723).</li>

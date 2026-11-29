@@ -39,7 +39,9 @@ struct NotifyCommand: ParsableCommand {
         the macOS system notification, per-session mute, and AI \
         summarization pipeline. Requires a resolvable tab: an explicit \
         --tab, BATTY_TAB_ID (injected into every Batty pane at spawn), or \
-        the app's currently focused tab.
+        the app's currently focused tab. A muted Session, or a tab the \
+        user is looking at, gets no row (result: dropped). Prints nothing \
+        unless --json.
         """
     )
 
@@ -55,6 +57,9 @@ struct NotifyCommand: ParsableCommand {
     @Option(name: .long, help: "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.")
     var tab: String?
 
+    @Flag(name: .long, help: "Emit the Bell Feed row id, whether the row was recorded, collapsed or dropped (muted or focused), and the session, pane and tab ids as JSON.")
+    var json = false
+
     nonisolated func run() throws {
         guard !title.isEmpty else {
             fputs("batty: --title must not be empty\n", stderr)
@@ -63,34 +68,13 @@ struct NotifyCommand: ParsableCommand {
         let targetTabID = try resolveTargetTabID(flag: tab)
         let bodyOverride = body.flatMap { $0.isEmpty ? nil : $0 }
 
-        switch AppConnectDance.resolveEndpoint() {
-        case .failure(.brokerUnreachable):
-            fputs("batty: broker unreachable\n", stderr)
-            throw ExitCode(XPCExitCode.brokerUnreachable)
-        case .failure(.appUnavailable):
-            fputs("batty: app unavailable\n", stderr)
-            throw ExitCode(XPCExitCode.appUnavailable)
-        case .failure(.appRunningUnregistered):
-            fputs("batty: Batty is running but isn't responding to the broker — try relaunching it\n", stderr)
-            throw ExitCode(XPCExitCode.appRunningUnregistered)
-        case .failure(.appBundleUnresolved(let message)):
-            fputs("batty: \(message)\n", stderr)
-            throw ExitCode(XPCExitCode.appBundleUnresolved)
-        case .success(let endpoint):
-            switch AppServiceClient.notify(endpoint: endpoint, tabID: targetTabID, title: title, body: bodyOverride, sound: sound, timeout: 3.0) {
-            case .success:
-                break
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
-            }
-        }
+        try runEditVerb(
+            verb: XPCVerb.notify,
+            request: NotifyRequest(tabID: targetTabID, title: title, body: bodyOverride, sound: sound),
+            replyType: NotifyReply.self,
+            timeout: 3.0,
+            json: json
+        )
     }
 
     /// `--tab` resolution: explicit flag → `BATTY_TAB_ID` env → `nil` (let
@@ -116,6 +100,7 @@ extension NotifyCommand: CapabilitiesDescribable {
                 "body": CapabilitiesPropertyPayload(cliKind: .option, names: ["--body"], type: "string", description: "Notification body.", required: false),
                 "sound": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--sound"], type: "boolean", description: "Request sound, subject to Settings → Notifications → \"Play sound\".", required: false, defaultValue: "false"),
                 "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted.", required: false),
+                "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the Bell Feed row id, whether the row was recorded, collapsed or dropped (muted or focused), and the session, pane and tab ids as JSON.", required: false, defaultValue: "false"),
             ],
             required: ["title"]
         )

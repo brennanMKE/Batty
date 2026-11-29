@@ -270,6 +270,10 @@ Session must not switch the active Session" (#0257's 2026-07-27 terminology
 amendment). `pane focus`/`tab focus` also un-hide their target if it was
 hidden — focus must never land on a Pane the human can't see (#0256).
 
+`notify --json` (always, over MCP) says what became of the post: `result`
+`recorded` or `collapsed` with the row's `bellID` (the `id` in `bell list`),
+or `dropped` with `dropReason` `muted` or `focused` when no row was added.
+
 To check what else rang while you worked, `batty bell list --unread --json`
 reads the Bell Feed without marking anything read; rows you posted have
 `"source": "cli"`. `batty bell clear` then marks your Session's rows read
@@ -309,6 +313,10 @@ batty pane hide --pane "$git_pane"        # tuck it away without destroying it
 batty pane show "$git_pane"               # bring it back later
 batty pane close --pane "$git_pane"       # done — always pass the id
 ```
+
+The close verbs print nothing unless `--json`, which names what closed:
+`pane close` the Pane, its Session, `closedTabIDs` and `sessionClosed`;
+`session close` its `closedPaneIDs` and `closedTabIDs`.
 
 `pane hide` resolves its target through the same chain as every other
 targeted verb (explicit flag → `BATTY_*` env → the focused element). The
@@ -388,7 +396,7 @@ after Batty quits; the Session does not come back.
 batty session remind --in 45m --note "check CI on the PR"
 batty session remind --tomorrow --at 09:00 --note "check PRs"
 batty session info --json | jq .reminder      # null/absent when none
-batty session remind --cancel                 # idempotent
+batty session remind --cancel                 # idempotent; --json says cancelled true|false
 batty reminder list --json                    # every Session's pending and due Reminders
 batty reminder cancel <id>                    # cancel a pending one or remove a due one; --json result: cancelled / removed
 ```

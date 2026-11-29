@@ -172,12 +172,15 @@ struct AppXPCServiceCloseHideShowTests {
         let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-session-close")!
         #expect(AppStateStore.shared.windows.contains { window in window.sessions.contains { $0.id == session.id } },
                 "precondition: the session exists before the close")
+        let tabIDs = session.tree.allPanes.flatMap { $0.tabs.map(\.id) }
 
         let response = try await performSessionClose(SessionCloseRequest(sessionID: session.id))
 
         #expect(response.ok == true)
         #expect(response.error == nil)
-        _ = try JSONDecoder().decode(SessionCloseReply.self, from: try #require(response.payload))
+        let reply = try JSONDecoder().decode(SessionCloseReply.self, from: try #require(response.payload))
+        #expect(reply.sessionID == session.id)
+        #expect(reply.closedTabIDs == tabIDs)
         #expect(!AppStateStore.shared.windows.contains { window in window.sessions.contains { $0.id == session.id } },
                 "the actual mutation must have run through this seam, not just returned success")
     }

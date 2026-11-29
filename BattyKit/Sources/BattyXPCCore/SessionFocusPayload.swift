@@ -26,8 +26,7 @@ public nonisolated struct SessionFocusRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// Empty on success — a focused session leaves nothing to chain on, the
-/// same shape as `PaneCloseReply`/`NotifyReply`.
+/// Empty on success — a focused session leaves nothing to chain on.
 public nonisolated struct SessionFocusReply: Codable, Sendable, Equatable {
     public init() {}
 }

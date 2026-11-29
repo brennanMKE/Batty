@@ -287,7 +287,8 @@ extension AppStateStore {
 
     public enum SessionRemindOutcome: Equatable {
         case set(SessionReminder, sessionID: UUID)
-        case cancelled(sessionID: UUID)
+        /// The Reminder that was pending, nil when none was.
+        case cancelled(SessionReminder?, sessionID: UUID)
         case unknownSession
         case noSessionToTarget
         case invalidSpec
@@ -303,8 +304,9 @@ extension AppStateStore {
         let spec: ReminderSpec
         switch request.action {
         case .cancel:
+            let pending = session(id: sessionID)?.reminder
             cancelReminder(forSessionID: sessionID)
-            return .cancelled(sessionID: sessionID)
+            return .cancelled(pending, sessionID: sessionID)
         case .after(let minutes):
             spec = .after(minutes: minutes)
         case .tomorrow(nil):

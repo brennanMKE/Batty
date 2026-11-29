@@ -218,23 +218,17 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no pane to close")))
                     return
                 }
-                switch AppStateStore.shared.closePane(id: targetPaneID) {
-                case .closed:
-                    guard let replyData = try? JSONEncoder().encode(PaneCloseReply()) else {
+                switch AppStateStore.shared.paneCloseForXPC(id: targetPaneID) {
+                case .success(let reply):
+                    guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane close reply")))
                         return
                     }
                     logger.info("perform paneClose -> pane=\(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
-                case .unknownPane:
-                    logger.error("perform paneClose: unknown pane id \(targetPaneID, privacy: .public)")
-                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
-                case .needsConfirmation:
-                    logger.notice("perform paneClose: refused pane=\(targetPaneID, privacy: .public) reason=needs-confirmation")
-                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "pane has a running process; close refused without confirmation")))
-                case .refusedLastPane:
-                    logger.notice("perform paneClose: refused pane=\(targetPaneID, privacy: .public) reason=last-pane-in-app")
-                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "refusing to close the app's last pane")))
+                case .failure(let message):
+                    logger.notice("perform paneClose: refused pane=\(targetPaneID, privacy: .public) reason=\(message, privacy: .public)")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: message)))
                 }
             }
         case XPCVerb.notify:
@@ -252,12 +246,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     return
                 }
                 switch AppStateStore.shared.recordCLINotification(tabID: targetTabID, title: request.title, body: request.body, playSound: request.sound) {
-                case .posted:
-                    guard let replyData = try? JSONEncoder().encode(NotifyReply()) else {
+                case .posted(let reply):
+                    guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode notify reply")))
                         return
                     }
-                    logger.info("perform notify -> tab=\(targetTabID, privacy: .public)")
+                    logger.info("perform notify -> tab=\(targetTabID, privacy: .public) result=\(reply.result?.rawValue ?? "-", privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
                 case .unknownTab:
                     logger.error("perform notify: unknown tab id \(targetTabID, privacy: .public)")
@@ -408,23 +402,17 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no session to target")))
                     return
                 }
-                switch AppStateStore.shared.closeSessionForXPC(id: targetSessionID) {
-                case .closed:
-                    guard let replyData = try? JSONEncoder().encode(SessionCloseReply()) else {
+                switch AppStateStore.shared.sessionCloseForXPC(id: targetSessionID) {
+                case .success(let reply):
+                    guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode session close reply")))
                         return
                     }
                     logger.info("perform sessionClose -> session=\(targetSessionID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
-                case .unknownSession:
-                    logger.error("perform sessionClose: unknown session id \(targetSessionID, privacy: .public)")
-                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown session id")))
-                case .needsConfirmation:
-                    logger.notice("perform sessionClose: refused session=\(targetSessionID, privacy: .public) reason=needs-confirmation")
-                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "session has a running process; close refused without confirmation")))
-                case .refusedLastSession:
-                    logger.notice("perform sessionClose: refused session=\(targetSessionID, privacy: .public) reason=last-session-in-app")
-                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "refusing to close the app's last session")))
+                case .failure(let message):
+                    logger.notice("perform sessionClose: refused session=\(targetSessionID, privacy: .public) reason=\(message, privacy: .public)")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: message)))
                 }
             }
         case XPCVerb.sessionRemind:
@@ -440,8 +428,13 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 switch AppStateStore.shared.remindSessionForXPC(request) {
                 case .set(let reminder, let sessionID):
                     reply = SessionRemindReply(sessionID: sessionID, reminder: reminder.topologyPayload(calendar: AppStateStore.shared.reminderScheduler.calendar))
-                case .cancelled(let sessionID):
-                    reply = SessionRemindReply(sessionID: sessionID, reminder: nil)
+                case .cancelled(let pending, let sessionID):
+                    reply = SessionRemindReply(
+                        sessionID: sessionID,
+                        reminder: nil,
+                        cancelled: pending != nil,
+                        cancelledReminder: pending?.topologyPayload(calendar: AppStateStore.shared.reminderScheduler.calendar)
+                    )
                 case .unknownSession:
                     logger.error("perform sessionRemind: unknown session id")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown session id")))

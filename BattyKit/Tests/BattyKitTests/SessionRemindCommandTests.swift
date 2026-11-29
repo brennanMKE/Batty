@@ -81,4 +81,23 @@ struct SessionRemindCommandTests {
         #expect(noted?.hasSuffix(" — check PRs") == true)
         #expect(SessionRemindCommand.confirmationText(for: SessionRemindReply(sessionID: UUID(), reminder: nil), calendar: calendar, locale: locale) == nil)
     }
+
+    @Test func cancelConfirmationTextNamesTheCancelledReminder() {
+        let cancelled = TopologyReminderPayload(id: UUID(), dueAt: "2026-10-15T16:00:00Z", note: "check PRs", kind: .instant, createdAt: "2026-10-14T22:00:00Z")
+        let noted = SessionRemindReply(sessionID: UUID(), reminder: nil, cancelled: true, cancelledReminder: cancelled)
+        #expect(SessionRemindCommand.confirmationText(for: noted, calendar: .current, locale: .current) == "Reminder cancelled — check PRs")
+        let bare = TopologyReminderPayload(id: UUID(), dueAt: "2026-10-15T16:00:00Z", note: nil, kind: .instant, createdAt: "2026-10-14T22:00:00Z")
+        let plain = SessionRemindReply(sessionID: UUID(), reminder: nil, cancelled: true, cancelledReminder: bare)
+        #expect(SessionRemindCommand.confirmationText(for: plain, calendar: .current, locale: .current) == "Reminder cancelled")
+    }
+
+    @Test func cancelConfirmationTextSaysNoneWasPending() {
+        let reply = SessionRemindReply(sessionID: UUID(), reminder: nil, cancelled: false)
+        #expect(SessionRemindCommand.confirmationText(for: reply, calendar: .current, locale: .current) == "No Reminder was pending")
+    }
+
+    @Test func cancelReplyFromAnOlderAppPrintsNothing() {
+        let reply = SessionRemindReply(sessionID: UUID(), reminder: nil)
+        #expect(SessionRemindCommand.confirmationText(for: reply, calendar: .current, locale: .current) == nil)
+    }
 }

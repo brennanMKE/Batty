@@ -61,15 +61,15 @@ final class BellFeedSeenDropTests {
         #expect(store.bellFeed.entries.first?.message?.contains("second") == true)
     }
 
-    @Test func cliNotifyToTheFocusedTabWhileActiveAddsNoEntryAndStillReportsPosted() {
+    @Test func cliNotifyToTheFocusedTabWhileActiveAddsNoEntryAndReportsDroppedFocused() {
         let store = makeStore(active: true)
         let tabID = focusedTab(store).id
 
-        #expect(store.recordCLINotification(tabID: tabID, title: "Done", body: nil, playSound: false) == .posted)
+        #expect(store.recordCLINotification(tabID: tabID, title: "Done", body: nil, playSound: false).reply?.dropReason == .focused)
         #expect(store.bellFeed.entries.isEmpty)
 
         store.isBattyActiveProvider = { false }
-        #expect(store.recordCLINotification(tabID: tabID, title: "Done", body: nil, playSound: false) == .posted)
+        #expect(store.recordCLINotification(tabID: tabID, title: "Done", body: nil, playSound: false).reply?.result == .recorded)
         #expect(store.bellFeed.entries.count == 1)
         #expect(store.bellFeed.entries.first?.seen == true)
     }
@@ -194,7 +194,7 @@ final class BellFeedSeenDropTests {
         let muted = makeMutedBackgroundSession(store)
         let tab = muted.focusedPaneAnyKind.activeTab!
 
-        #expect(store.recordCLINotification(tabID: tab.id, title: "Done", body: nil, playSound: false) == .posted)
+        #expect(store.recordCLINotification(tabID: tab.id, title: "Done", body: nil, playSound: false).reply?.dropReason == .muted)
 
         #expect(store.bellFeed.entries.isEmpty)
         #expect(muted.unseenBellCount == 0)

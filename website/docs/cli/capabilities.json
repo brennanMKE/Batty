@@ -366,6 +366,16 @@
           }
         ],
         "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the session id and the closed pane and tab ids as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
           "self" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -1166,6 +1176,16 @@
           }
         ],
         "properties" : {
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the pane id, its session id, the closed tab ids and whether the session closed as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -3805,6 +3825,16 @@
               "--body"
             ],
             "type" : "string"
+          },
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit the Bell Feed row id, whether the row was recorded, collapsed or dropped (muted or focused), and the session, pane and tab ids as JSON.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
           },
           "sound" : {
             "cliKind" : "flag",

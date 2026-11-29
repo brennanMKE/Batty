@@ -25,8 +25,7 @@ public nonisolated struct TabFocusRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// Empty on success — a focused tab leaves nothing to chain on, the same
-/// shape as `PaneCloseReply`/`NotifyReply`.
+/// Empty on success — a focused tab leaves nothing to chain on.
 public nonisolated struct TabFocusReply: Codable, Sendable, Equatable {
     public init() {}
 }

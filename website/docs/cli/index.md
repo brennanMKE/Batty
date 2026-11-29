@@ -75,6 +75,7 @@ Hints: none
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--body` | option | string | no |  |  |  | Notification body. |
+| `--json` | flag | boolean | no | false |  |  | Emit the Bell Feed row id, whether the row was recorded, collapsed or dropped (muted or focused), and the session, pane and tab ids as JSON. |
 | `--sound` | flag | boolean | no | false |  |  | Request sound, subject to Settings → Notifications → "Play sound". |
 | `--tab` | option | string | no |  |  |  | Tab id to attribute the notification to. Falls back to BATTY_TAB_ID, then the focused tab (the Session's most recently focused terminal tab when a status view is focused), when omitted. |
 | `--title` | option | string | yes |  |  |  | Notification title. |
@@ -131,6 +132,7 @@ Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit the session id and the closed pane and tab ids as JSON. |
 | `--self` | flag | boolean | no | false |  |  | Close the session this command runs in (BATTY_SESSION_ID). |
 | `--session` | option | string | no |  |  |  | Session id to close (from `new` or `list --json`). Required unless --self. |
 
@@ -266,6 +268,7 @@ Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
+| `--json` | flag | boolean | no | false |  |  | Emit the pane id, its session id, the closed tab ids and whether the session closed as JSON. |
 | `--pane` | option | string | no |  |  |  | Pane id to close (from `pane split` or `list --json`). Required unless --self. |
 | `--self` | flag | boolean | no | false |  |  | Close the pane this command runs in (BATTY_PANE_ID). |
 

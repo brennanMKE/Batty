@@ -33,7 +33,7 @@ struct AppStateStoreNotifyTests {
 
         let outcome = store.recordCLINotification(tabID: originalTabID, title: "Build finished", body: "0 errors", playSound: false)
 
-        #expect(outcome == .posted)
+        #expect(outcome.reply?.result == .recorded)
         #expect(store.bellFeed.entries.count == 1)
         let entry = try #require(store.bellFeed.entries.first)
         #expect(entry.tabID == originalTabID, "must attribute to the targeted tab")
@@ -140,10 +140,10 @@ struct AppStateStoreNotifyTests {
         #expect(store.focusedTabIDFallback() == nil)
     }
 
-    // MARK: - A muted Session's notify reports success but adds no feed
+    // MARK: - A muted Session's notify reports dropped and adds no feed
     // entry and no banner (#0558)
 
-    @Test func mutedSessionNotifyReportsPostedButAddsNoEntryAndNoBanner() {
+    @Test func mutedSessionNotifyReportsDroppedMutedAndAddsNoEntryOrBanner() {
         let notifier = SpyBellNotifier()
         let store = AppStateStore(notifier: notifier)
         store.isBattyActiveProvider = { false }
@@ -153,7 +153,9 @@ struct AppStateStoreNotifyTests {
 
         let outcome = store.recordCLINotification(tabID: tabID, title: "Done", body: nil, playSound: true)
 
-        #expect(outcome == .posted)
+        #expect(outcome.reply?.result == .dropped)
+        #expect(outcome.reply?.dropReason == .muted)
+        #expect(outcome.reply?.bellID == nil)
         #expect(store.bellFeed.entries.isEmpty)
         #expect(notifier.postedEntries.isEmpty)
     }
@@ -213,7 +215,7 @@ struct AppStateStoreNotifyTests {
 
         let outcome = store.recordCLINotification(tabID: backgroundTabID, title: "Done", body: nil, playSound: false)
 
-        #expect(outcome == .posted)
+        #expect(outcome.reply?.result == .recorded)
         #expect(store.windows[0].selectedSessionID == selectedSessionIDBefore)
         #expect(selected.tree.focusedPaneID == selectedFocusedPaneBefore)
         #expect(store.bellFeed.entries.first?.sessionID == background.id)
@@ -230,7 +232,7 @@ struct AppStateStoreNotifyTests {
 
         let outcome = store.recordCLINotification(tabID: target, title: "Done", body: nil, playSound: false)
 
-        #expect(outcome == .posted)
+        #expect(outcome.reply?.result == .recorded)
         #expect(store.bellFeed.entries.first?.windowID == w2.id.value)
     }
 
@@ -326,8 +328,65 @@ struct AppStateStoreNotifyTests {
         #expect(store.focusedTabIDFallback() == nil, "the strict fallback still refuses")
 
         let tabID = try #require(store.terminalTabIDFallback())
-        #expect(store.recordCLINotification(tabID: tabID, title: "x", body: nil, playSound: false) == .posted)
+        #expect(store.recordCLINotification(tabID: tabID, title: "x", body: nil, playSound: false).reply?.result == .recorded)
 
         #expect(store.bellFeed.entries.first?.tabID == fixture.a.activeTabID)
+    }
+
+    // MARK: - The reply names the row (#0754)
+
+    @Test func notifyReplyCarriesTheNewRowsID() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let pane = session.focusedPaneAnyKind
+        let tabID = pane.activeTabID
+
+        let reply = try #require(store.recordCLINotification(tabID: tabID, title: "Done", body: nil, playSound: false).reply)
+
+        #expect(reply.result == .recorded)
+        #expect(reply.bellID != nil)
+        #expect(reply.bellID == store.bellFeed.entries.first?.id)
+        #expect(reply.dropReason == nil)
+        #expect(reply.sessionID == session.id)
+        #expect(reply.paneID == pane.id)
+        #expect(reply.tabID == tabID)
+    }
+
+    @Test func repeatedUnreadNotifyReportsCollapsedWithTheExistingRowsID() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let background = try #require(store.addSession(title: "Background"))
+        store.windows[0].selectedSessionID = store.sessions[0].id
+        let tabID = background.focusedPaneAnyKind.activeTabID
+
+        let first = try #require(store.recordCLINotification(tabID: tabID, title: "Same", body: nil, playSound: false).reply)
+        let second = try #require(store.recordCLINotification(tabID: tabID, title: "Same", body: nil, playSound: false).reply)
+
+        #expect(first.result == .recorded)
+        #expect(second.result == .collapsed)
+        #expect(second.bellID != nil)
+        #expect(second.bellID == first.bellID)
+        #expect(store.bellFeed.entries.count == 1)
+    }
+
+    @Test func notifyOnTheFocusedTabWhileBattyIsActiveReportsDroppedFocused() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { true }
+        let tabID = store.sessions[0].focusedPaneAnyKind.activeTabID
+
+        let reply = try #require(store.recordCLINotification(tabID: tabID, title: "Done", body: nil, playSound: false).reply)
+
+        #expect(reply.result == .dropped)
+        #expect(reply.dropReason == .focused)
+        #expect(reply.bellID == nil)
+        #expect(reply.tabID == tabID)
+        #expect(store.bellFeed.entries.isEmpty)
+    }
+}
+
+extension AppStateStore.NotifyOutcome {
+    var reply: NotifyReply? {
+        if case .posted(let reply) = self { reply } else { nil }
     }
 }

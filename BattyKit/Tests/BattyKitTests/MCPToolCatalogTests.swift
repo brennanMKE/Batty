@@ -389,12 +389,12 @@ struct MCPToolCatalogTests {
     }
 
     @Test func paneCloseSelfBuildsSelfFlag() throws {
-        #expect(try catalog().arguments(forToolName: "pane_close", callArguments: ["self": .bool(true)]) == ["pane", "close", "--self"])
+        #expect(try catalog().arguments(forToolName: "pane_close", callArguments: ["self": .bool(true)]) == ["pane", "close", "--self", "--json"])
     }
 
     @Test func paneCloseWithPaneBuildsLongOption() throws {
         let id = UUID().uuidString
-        #expect(try catalog().arguments(forToolName: "pane_close", callArguments: ["pane": .string(id)]) == ["pane", "close", "--pane=\(id)"])
+        #expect(try catalog().arguments(forToolName: "pane_close", callArguments: ["pane": .string(id)]) == ["pane", "close", "--pane=\(id)", "--json"])
     }
 
     @Test(arguments: ["pane_close", "session_close", "tab_close"])
@@ -494,5 +494,15 @@ struct MCPToolCatalogTests {
         for tool in tools {
             #expect((tool.verb.agentNotes?.count ?? 0) <= 300, "\(tool.name)")
         }
+    }
+
+    @Test func closeAndNotifyToolsAppendJSON() throws {
+        let id = UUID().uuidString
+        let pane = try catalog().arguments(forToolName: "pane_close", callArguments: ["pane": .string(id)])
+        #expect(pane.last == "--json")
+        let session = try catalog().arguments(forToolName: "session_close", callArguments: ["session": .string(id)])
+        #expect(session.last == "--json")
+        let notify = try catalog().arguments(forToolName: "notify", callArguments: ["title": .string("t")])
+        #expect(notify.last == "--json")
     }
 }

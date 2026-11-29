@@ -25,10 +25,19 @@ public nonisolated struct PaneCloseRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// Empty on success — a closed pane leaves nothing to chain on, unlike
-/// `PaneSplitReply`'s new pane id. Carried as a struct rather than bare
-/// `ok: true` so a future field (e.g. which sibling absorbed the space)
-/// can be added without a wire-shape break.
+/// Names what the close removed so an agent can confirm it: the Pane, its
+/// Session, the Pane's Tabs in order, and whether the Session closed with
+/// it. Every field is optional so an older app's empty reply still decodes.
 public nonisolated struct PaneCloseReply: Codable, Sendable, Equatable {
-    public init() {}
+    public let paneID: UUID?
+    public let sessionID: UUID?
+    public let closedTabIDs: [UUID]?
+    public let sessionClosed: Bool?
+
+    public init(paneID: UUID? = nil, sessionID: UUID? = nil, closedTabIDs: [UUID]? = nil, sessionClosed: Bool? = nil) {
+        self.paneID = paneID
+        self.sessionID = sessionID
+        self.closedTabIDs = closedTabIDs
+        self.sessionClosed = sessionClosed
+    }
 }

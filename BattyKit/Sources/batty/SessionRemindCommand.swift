@@ -19,7 +19,7 @@ struct SessionRemindCommand: ParsableCommand {
         HH:MM, or, when --at is omitted, at the app's Tomorrow time: the last \
         Tomorrow time chosen in the Reminder bar's Pick Date & Time…, 9:00 AM \
         until one is chosen. Setting a Reminder replaces any existing one; \
-        --cancel succeeds quietly when none is pending. An unknown session id \
+        --cancel says whether a Reminder was pending. An unknown session id \
         exits 4.
         """
     )
@@ -83,8 +83,14 @@ struct SessionRemindCommand: ParsableCommand {
         return SessionRemindRequest(sessionID: sessionID, action: action, note: cancel ? nil : text ?? note)
     }
 
-    /// Nil for a cancel reply, which prints nothing.
+    /// Nil only for a cancel reply from an older app, which carries no
+    /// `cancelled` field.
     nonisolated static func confirmationText(for reply: SessionRemindReply, calendar: Calendar, locale: Locale) -> String? {
+        if let cancelled = reply.cancelled {
+            guard cancelled else { return "No Reminder was pending" }
+            guard let note = reply.cancelledReminder?.note else { return "Reminder cancelled" }
+            return "Reminder cancelled — \(note)"
+        }
         guard let reminder = reply.reminder else { return nil }
         var text: String
         if let dueAt = reminder.dueAt, let date = try? Date.ISO8601FormatStyle().parse(dueAt) {

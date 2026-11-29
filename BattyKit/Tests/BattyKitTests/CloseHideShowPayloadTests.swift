@@ -53,10 +53,24 @@ struct SessionClosePayloadTests {
     }
 
     @Test func replyRoundTrips() throws {
-        let reply = SessionCloseReply()
+        let reply = SessionCloseReply(sessionID: UUID(), closedPaneIDs: [UUID()], closedTabIDs: [UUID(), UUID()])
         let data = try JSONEncoder().encode(reply)
         let decoded = try JSONDecoder().decode(SessionCloseReply.self, from: data)
         #expect(decoded == reply)
+    }
+
+    @Test func replyJSONTopLevelKeysAreStable() throws {
+        let reply = SessionCloseReply(sessionID: UUID(), closedPaneIDs: [UUID()], closedTabIDs: [UUID()])
+        let data = try JSONEncoder().encode(reply)
+        let raw = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(raw.keys) == ["sessionID", "closedPaneIDs", "closedTabIDs"])
+    }
+
+    @Test func replyDecodesTheEmptyReplyAnOlderAppSends() throws {
+        let decoded = try JSONDecoder().decode(SessionCloseReply.self, from: Data("{}".utf8))
+        #expect(decoded == SessionCloseReply())
+        #expect(decoded.sessionID == nil)
+        #expect(decoded.closedPaneIDs == nil)
     }
 
     @Test func requestJSONTopLevelKeysAreStable() throws {

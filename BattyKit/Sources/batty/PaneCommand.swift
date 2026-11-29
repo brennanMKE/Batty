@@ -291,7 +291,8 @@ struct PaneCloseCommand: ParsableCommand {
         is pane-level close, not tab-level: closing a single tab (removing \
         the pane only if that tab was its last) is a different, smaller \
         operation. Takes --pane <id> or --self and never falls back, so a \
-        missing id can't close the pane this command runs in.
+        missing id can't close the pane this command runs in. Prints \
+        nothing unless --json.
         """
     )
 
@@ -304,6 +305,9 @@ struct PaneCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the pane this command runs in (BATTY_PANE_ID).")
     var `self` = false
 
+    @Flag(name: .long, help: "Emit the pane id, its session id, the closed tab ids and whether the session closed as JSON.")
+    var json = false
+
     nonisolated func validate() throws {
         try validateCloseTarget(flag: pane, isSelf: self.`self`, missing: Self.missingTargetMessage, both: Self.bothMessage)
     }
@@ -311,34 +315,7 @@ struct PaneCloseCommand: ParsableCommand {
     nonisolated func run() throws {
         let targetPaneID = try resolveCloseTarget(flag: pane, isSelf: self.`self`, flagName: "pane", environmentKey: .paneID)
 
-        switch AppConnectDance.resolveEndpoint() {
-        case .failure(.brokerUnreachable):
-            fputs("batty: broker unreachable\n", stderr)
-            throw ExitCode(XPCExitCode.brokerUnreachable)
-        case .failure(.appUnavailable):
-            fputs("batty: app unavailable\n", stderr)
-            throw ExitCode(XPCExitCode.appUnavailable)
-        case .failure(.appRunningUnregistered):
-            fputs("batty: Batty is running but isn't responding to the broker — try relaunching it\n", stderr)
-            throw ExitCode(XPCExitCode.appRunningUnregistered)
-        case .failure(.appBundleUnresolved(let message)):
-            fputs("batty: \(message)\n", stderr)
-            throw ExitCode(XPCExitCode.appBundleUnresolved)
-        case .success(let endpoint):
-            switch AppServiceClient.paneClose(endpoint: endpoint, paneID: targetPaneID, timeout: 3.0) {
-            case .success:
-                break
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
-            }
-        }
+        try runEditVerb(verb: XPCVerb.paneClose, request: PaneCloseRequest(paneID: targetPaneID), replyType: PaneCloseReply.self, timeout: 3.0, json: json)
     }
 }
 
@@ -647,6 +624,7 @@ extension PaneCloseCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to close (from `pane split` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the pane this command runs in (BATTY_PANE_ID).", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the pane id, its session id, the closed tab ids and whether the session closed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["pane", "self"], description: missingTargetMessage),
         ])

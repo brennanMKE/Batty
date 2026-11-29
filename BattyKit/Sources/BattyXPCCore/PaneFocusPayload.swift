@@ -29,8 +29,7 @@ public nonisolated struct PaneFocusRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// Empty on success — a focused pane leaves nothing to chain on, the same
-/// shape as `PaneCloseReply`/`NotifyReply`.
+/// Empty on success — a focused pane leaves nothing to chain on.
 public nonisolated struct PaneFocusReply: Codable, Sendable, Equatable {
     public init() {}
 }

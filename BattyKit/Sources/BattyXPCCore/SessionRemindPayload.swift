@@ -87,14 +87,27 @@ public nonisolated struct SessionRemindRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// `reminder` is nil after `cancel`.
+/// `reminder` is the Reminder set, nil after `cancel`. `cancelled` and
+/// `cancelledReminder` are set only on a cancel reply: `cancelled` says
+/// whether a Reminder was pending, `cancelledReminder` is the one removed.
+/// A cancel never fills `reminder`, because an older CLI prints "Reminder
+/// set" whenever `reminder` is present.
 public nonisolated struct SessionRemindReply: Codable, Sendable, Equatable {
     public let sessionID: UUID
     public let reminder: TopologyReminderPayload?
+    public let cancelled: Bool?
+    public let cancelledReminder: TopologyReminderPayload?
 
-    public init(sessionID: UUID, reminder: TopologyReminderPayload?) {
+    public init(
+        sessionID: UUID,
+        reminder: TopologyReminderPayload?,
+        cancelled: Bool? = nil,
+        cancelledReminder: TopologyReminderPayload? = nil
+    ) {
         self.sessionID = sessionID
         self.reminder = reminder
+        self.cancelled = cancelled
+        self.cancelledReminder = cancelledReminder
     }
 }
 

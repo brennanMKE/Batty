@@ -94,47 +94,6 @@ nonisolated enum AppServiceClient {
         return outcome
     }
 
-    /// #0283. Reuses #0282's mutating-verb dance. The app either ends every
-    /// Tab's Terminal Session in the target pane and removes it from the
-    /// split tree, or reports a failure (unknown/stale `paneID`, a Tab
-    /// needing confirmation XPC has no UI to give, or a refusal to close
-    /// the app's last remaining pane) via `.requestFailed`, which the CLI
-    /// turns into exit `4`.
-    static func paneClose(
-        endpoint: NSXPCListenerEndpoint,
-        paneID: UUID?,
-        timeout: TimeInterval
-    ) -> Outcome<PaneCloseReply> {
-        let requestPayload = try? JSONEncoder().encode(PaneCloseRequest(paneID: paneID))
-        let outcome: Outcome<PaneCloseReply> = perform(verb: XPCVerb.paneClose, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: "paneClose")
-        if case .success = outcome {
-            logger.info("paneClose -> pane=\(paneID?.uuidString ?? "<focused>", privacy: .public)")
-        }
-        return outcome
-    }
-
-    /// #0284. Reuses #0282/#0283's mutating-verb dance. The app either
-    /// posts a `BellFeedEntry` attributed to the target tab, or reports a
-    /// failure (unknown/stale `tabID`, no tab to target) via
-    /// `.requestFailed`, which the CLI turns into exit `4` — the reason
-    /// `notify` moved to XPC rather than staying on the fire-and-forget
-    /// `batty://` scheme.
-    static func notify(
-        endpoint: NSXPCListenerEndpoint,
-        tabID: UUID?,
-        title: String,
-        body: String?,
-        sound: Bool,
-        timeout: TimeInterval
-    ) -> Outcome<NotifyReply> {
-        let requestPayload = try? JSONEncoder().encode(NotifyRequest(tabID: tabID, title: title, body: body, sound: sound))
-        let outcome: Outcome<NotifyReply> = perform(verb: XPCVerb.notify, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: "notify")
-        if case .success = outcome {
-            logger.info("notify -> tab=\(tabID?.uuidString ?? "<focused>", privacy: .public)")
-        }
-        return outcome
-    }
-
     /// #0381. Reuses #0282/#0283/#0284's mutating-verb dance. The app
     /// either selects the target session and activates its window, or
     /// reports a failure (unknown/stale `sessionID`, no session to target)
@@ -195,25 +154,6 @@ nonisolated enum AppServiceClient {
         let outcome: Outcome<TabFocusReply> = perform(verb: XPCVerb.tabFocus, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: "tabFocus")
         if case .success = outcome {
             logger.info("tabFocus -> tab=\(tabID?.uuidString ?? "<focused>", privacy: .public)")
-        }
-        return outcome
-    }
-
-    /// #0382. Reuses the same mutating-verb dance. The app either ends
-    /// every Tab's Terminal Session across the target session's panes and
-    /// removes the session, or reports a failure (unknown/stale
-    /// `sessionID`, no session to target, a session needing confirmation
-    /// XPC has no UI to give, or a refusal to close the app's last
-    /// session) via `.requestFailed`, which the CLI turns into exit `4`.
-    static func sessionClose(
-        endpoint: NSXPCListenerEndpoint,
-        sessionID: UUID?,
-        timeout: TimeInterval
-    ) -> Outcome<SessionCloseReply> {
-        let requestPayload = try? JSONEncoder().encode(SessionCloseRequest(sessionID: sessionID))
-        let outcome: Outcome<SessionCloseReply> = perform(verb: XPCVerb.sessionClose, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: "sessionClose")
-        if case .success = outcome {
-            logger.info("sessionClose -> session=\(sessionID?.uuidString ?? "<focused>", privacy: .public)")
         }
         return outcome
     }

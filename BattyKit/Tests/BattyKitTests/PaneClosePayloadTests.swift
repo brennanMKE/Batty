@@ -62,18 +62,18 @@ struct PaneClosePayloadTests {
     // MARK: - PaneCloseReply
 
     @Test func replyRoundTrips() throws {
-        let reply = PaneCloseReply()
+        let reply = PaneCloseReply(paneID: UUID(), sessionID: UUID(), closedTabIDs: [UUID(), UUID()], sessionClosed: true)
         let data = try JSONEncoder().encode(reply)
         let decoded = try JSONDecoder().decode(PaneCloseReply.self, from: data)
         #expect(decoded == reply)
     }
 
     @Test func replyRoundTripsOffActor() throws {
-        _ = try roundTripOffActor(PaneCloseReply())
+        _ = try roundTripOffActor(PaneCloseReply(paneID: UUID(), sessionID: UUID(), closedTabIDs: [UUID(), UUID()], sessionClosed: true))
     }
 
     @Test func replyRoundTripsInsideXPCResponsePayload() throws {
-        let reply = PaneCloseReply()
+        let reply = PaneCloseReply(paneID: UUID(), sessionID: UUID(), closedTabIDs: [UUID(), UUID()], sessionClosed: true)
         let payloadData = try JSONEncoder().encode(reply)
         let response = XPCResponse(ok: true, payload: payloadData)
         let responseData = try JSONEncoder().encode(response)
@@ -94,10 +94,27 @@ struct PaneClosePayloadTests {
     }
 
     @Test func replyJSONTopLevelKeysAreStable() throws {
-        let reply = PaneCloseReply()
+        let reply = PaneCloseReply(paneID: UUID(), sessionID: UUID(), closedTabIDs: [UUID(), UUID()], sessionClosed: true)
         let data = try JSONEncoder().encode(reply)
         let raw = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(raw.keys.isEmpty)
+        #expect(Set(raw.keys) == ["paneID", "sessionID", "closedTabIDs", "sessionClosed"])
+    }
+
+    @Test func replyDecodesTheEmptyReplyAnOlderAppSends() throws {
+        let decoded = try JSONDecoder().decode(PaneCloseReply.self, from: Data("{}".utf8))
+        #expect(decoded == PaneCloseReply())
+        #expect(decoded.paneID == nil)
+        #expect(decoded.closedTabIDs == nil)
+        #expect(decoded.sessionClosed == nil)
+    }
+
+    @Test func replyDecodesWhenALaterBuildAddsFields() throws {
+        let paneID = UUID()
+        let json = #"{"paneID":"\#(paneID.uuidString)","closedTabIDs":[],"sessionClosed":false,"futureField":1}"#
+        let decoded = try JSONDecoder().decode(PaneCloseReply.self, from: Data(json.utf8))
+        #expect(decoded.paneID == paneID)
+        #expect(decoded.closedTabIDs == [])
+        #expect(decoded.sessionClosed == false)
     }
 
     // MARK: - XPCVerb

@@ -103,4 +103,22 @@ struct CloseCommandParsingTests {
         ]
         for text in texts { #expect(!text.contains("Falls back"), "\(text)") }
     }
+
+    @Test func paneCloseAcceptsJSON() throws {
+        let command = try PaneCloseCommand.parse(["--pane", id, "--json"])
+        #expect(command.json)
+        #expect(try !PaneCloseCommand.parse(["--pane", id]).json)
+    }
+
+    @Test func sessionCloseAcceptsJSON() throws {
+        let command = try SessionCloseCommand.parse(["--session", id, "--json"])
+        #expect(command.json)
+        #expect(try !SessionCloseCommand.parse(["--session", id]).json)
+    }
+
+    @Test func notifyAcceptsJSON() throws {
+        let command = try NotifyCommand.parse(["--title", "t", "--json"])
+        #expect(command.json)
+        #expect(try !NotifyCommand.parse(["--title", "t"]).json)
+    }
 }

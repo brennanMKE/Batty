@@ -45,8 +45,44 @@ public nonisolated struct NotifyRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// Empty on success — a posted notification leaves nothing to chain on,
-/// the same shape as `PaneCloseReply`.
+/// Says what became of the notification. `bellID` is the Bell Feed row's
+/// `id` as `bell list` reports it: the new row, or for `collapsed` the
+/// unread row it merged into; nil when `dropped`. `dropReason` is set only
+/// when `dropped`. The ids name the Tab it was attributed to, which may be
+/// the app's fallback rather than one the caller named. Every field is
+/// optional so an older app's empty reply still decodes.
 public nonisolated struct NotifyReply: Codable, Sendable, Equatable {
-    public init() {}
+    public enum Result: String, Codable, Sendable {
+        case recorded, collapsed, dropped
+    }
+
+    public enum DropReason: String, Codable, Sendable {
+        /// The Session's notifications are muted.
+        case muted
+        /// Batty is frontmost and the Tab is focused, so the user is looking at it.
+        case focused
+    }
+
+    public let result: Result?
+    public let bellID: UUID?
+    public let dropReason: DropReason?
+    public let sessionID: UUID?
+    public let paneID: UUID?
+    public let tabID: UUID?
+
+    public init(
+        result: Result? = nil,
+        bellID: UUID? = nil,
+        dropReason: DropReason? = nil,
+        sessionID: UUID? = nil,
+        paneID: UUID? = nil,
+        tabID: UUID? = nil
+    ) {
+        self.result = result
+        self.bellID = bellID
+        self.dropReason = dropReason
+        self.sessionID = sessionID
+        self.paneID = paneID
+        self.tabID = tabID
+    }
 }

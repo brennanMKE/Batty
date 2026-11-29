@@ -25,8 +25,17 @@ public nonisolated struct SessionCloseRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// Empty on success — a closed session leaves nothing to chain on, the
-/// same shape as `PaneCloseReply`.
+/// Names the closed Session and the Panes (tree order) and Tabs (Pane
+/// order) it took with it. Every field is optional so an older app's empty
+/// reply still decodes.
 public nonisolated struct SessionCloseReply: Codable, Sendable, Equatable {
-    public init() {}
+    public let sessionID: UUID?
+    public let closedPaneIDs: [UUID]?
+    public let closedTabIDs: [UUID]?
+
+    public init(sessionID: UUID? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil) {
+        self.sessionID = sessionID
+        self.closedPaneIDs = closedPaneIDs
+        self.closedTabIDs = closedTabIDs
+    }
 }

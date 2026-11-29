@@ -1039,6 +1039,25 @@ public final class AppStateStore {
         return .unknownPane
     }
 
+    /// The XPC `paneClose` verb: `closePane(id:)` plus a reply naming the
+    /// Pane, its Session, the Pane's Tabs in order and whether the Session
+    /// closed with it, captured before the close.
+    func paneCloseForXPC(id paneID: UUID) -> CLIOutcome<PaneCloseReply> {
+        let session = windows.flatMap(\.sessions).first { $0.tree.root.contains(paneID: paneID) }
+        let tabIDs = session?.tree.allPanes.first { $0.id == paneID }?.tabs.map(\.id) ?? []
+        switch closePane(id: paneID) {
+        case .closed:
+            let sessionClosed = session.map { windowOwning(sessionID: $0.id) == nil }
+            return .success(PaneCloseReply(paneID: paneID, sessionID: session?.id, closedTabIDs: tabIDs, sessionClosed: sessionClosed))
+        case .unknownPane:
+            return .failure("unknown pane id")
+        case .needsConfirmation:
+            return .failure("pane has a running process; close refused without confirmation")
+        case .refusedLastPane:
+            return .failure("refusing to close the app's last pane")
+        }
+    }
+
     // MARK: - GUI non-terminal pane close (#0378)
 
     /// The GUI counterpart to `closePane(id:)` above: closes a non-terminal
@@ -1159,6 +1178,25 @@ public final class AppStateStore {
         }
         removeSession(id: sessionID, fromCli: true)
         return .closed
+    }
+
+    /// The XPC `sessionClose` verb: `closeSessionForXPC(id:)` plus a reply
+    /// naming the Panes (tree order) and Tabs (Pane order) it closed,
+    /// captured before the close.
+    func sessionCloseForXPC(id sessionID: UUID) -> CLIOutcome<SessionCloseReply> {
+        let panes = session(id: sessionID)?.tree.allPanes ?? []
+        let paneIDs = panes.map(\.id)
+        let tabIDs = panes.flatMap { $0.tabs.map(\.id) }
+        switch closeSessionForXPC(id: sessionID) {
+        case .closed:
+            return .success(SessionCloseReply(sessionID: sessionID, closedPaneIDs: paneIDs, closedTabIDs: tabIDs))
+        case .unknownSession:
+            return .failure("unknown session id")
+        case .needsConfirmation:
+            return .failure("session has a running process; close refused without confirmation")
+        case .refusedLastSession:
+            return .failure("refusing to close the app's last session")
+        }
     }
 
     /// Registers the association between an `NSWindow` and its `WindowID`.
@@ -2466,7 +2504,10 @@ public final class AppStateStore {
 
     /// Outcome of `recordCLINotification` — #0284's XPC `notify` verb.
     public enum NotifyOutcome: Equatable, Sendable {
-        case posted
+        /// The reply says whether the row was recorded, collapsed into an
+        /// unread row, or dropped (muted Session, or a Tab the user is
+        /// looking at).
+        case posted(NotifyReply)
         /// No tab with that id exists in any window — the stale/unknown-id
         /// case `AppXPCService` turns into a failure reply (CLI exit `4`).
         case unknownTab
@@ -2516,8 +2557,16 @@ public final class AppStateStore {
                 seen: effectivelySeen,
                 source: .cli
             )
-            routeRealTabBell(entry, in: window, at: location, trigger: .cliNotification, playSound: playSound)
-            return .posted
+            let route = routeRealTabBell(entry, in: window, at: location, trigger: .cliNotification, playSound: playSound)
+            let ids = (sessionID: location.session.id, paneID: location.pane.id, tabID: location.tab.id)
+            switch route {
+            case .recorded(let row):
+                return .posted(NotifyReply(result: .recorded, bellID: row.id, sessionID: ids.sessionID, paneID: ids.paneID, tabID: ids.tabID))
+            case .collapsed(let row):
+                return .posted(NotifyReply(result: .collapsed, bellID: row.id, sessionID: ids.sessionID, paneID: ids.paneID, tabID: ids.tabID))
+            case .dropped(let reason):
+                return .posted(NotifyReply(result: .dropped, dropReason: reason, sessionID: ids.sessionID, paneID: ids.paneID, tabID: ids.tabID))
+            }
         }
         return .unknownTab
     }
@@ -3257,15 +3306,23 @@ public final class AppStateStore {
         windows.flatMap(\.sessions).first { $0.id == sessionID }
     }
 
+    private enum BellRoute {
+        case recorded(BellFeedEntry)
+        case collapsed(BellFeedEntry)
+        case dropped(NotifyReply.DropReason)
+    }
+
     /// The three real-tab bell paths call this once per bell, after their
-    /// `TabRuntime` delta bookkeeping and entry construction.
+    /// `TabRuntime` delta bookkeeping and entry construction. The result
+    /// names the Bell Feed row, or why there is none; only `notify` reads it.
+    @discardableResult
     private func routeRealTabBell(
         _ entry: BellFeedEntry,
         in window: WindowRuntime,
         at location: WindowRuntime.BellLocation,
         trigger: BellTriggerKind,
         playSound: Bool = true
-    ) {
+    ) -> BellRoute {
         let battyActive = isBattyActiveProvider()
         // An entry is dropped when its Session is muted or when the notifier
         // would decline the banner. Neither posts a banner, so no
@@ -3275,7 +3332,7 @@ public final class AppStateStore {
         guard !location.session.notificationsMuted,
               BellNotifier.evaluateShouldPost(isBattyActive: battyActive, entrySeen: entry.seen) else {
             recordDroppedBell(entry, at: location, trigger: trigger, battyActive: battyActive)
-            return
+            return .dropped(location.session.notificationsMuted ? .muted : .focused)
         }
         // #0298: a seen-at-creation bell always becomes its own entry —
         // collapse only applies to still-unread repeats, so
@@ -3288,6 +3345,10 @@ public final class AppStateStore {
             window.propagateUnseenForced(at: location)
         }
         handleBellOutcome(outcome, incoming: entry, at: location, trigger: trigger, playSound: playSound, battyActive: battyActive)
+        switch outcome {
+        case .recorded(let row): return .recorded(row)
+        case .collapsed(let row): return .collapsed(row)
+        }
     }
 
     private func recordDroppedBell(

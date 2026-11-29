@@ -278,7 +278,7 @@ struct SessionCloseCommand: ParsableCommand {
         would leave Batty with zero sessions. Does not select the \
         session's window or activate it. Takes --session <id> or --self \
         and never falls back, so a missing id can't close the session this \
-        command runs in.
+        command runs in. Prints nothing unless --json.
         """
     )
 
@@ -291,6 +291,9 @@ struct SessionCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the session this command runs in (BATTY_SESSION_ID).")
     var `self` = false
 
+    @Flag(name: .long, help: "Emit the session id and the closed pane and tab ids as JSON.")
+    var json = false
+
     nonisolated func validate() throws {
         try validateCloseTarget(flag: session, isSelf: self.`self`, missing: Self.missingTargetMessage, both: Self.bothMessage)
     }
@@ -298,34 +301,7 @@ struct SessionCloseCommand: ParsableCommand {
     nonisolated func run() throws {
         let targetSessionID = try resolveCloseTarget(flag: session, isSelf: self.`self`, flagName: "session", environmentKey: .sessionID)
 
-        switch AppConnectDance.resolveEndpoint() {
-        case .failure(.brokerUnreachable):
-            fputs("batty: broker unreachable\n", stderr)
-            throw ExitCode(XPCExitCode.brokerUnreachable)
-        case .failure(.appUnavailable):
-            fputs("batty: app unavailable\n", stderr)
-            throw ExitCode(XPCExitCode.appUnavailable)
-        case .failure(.appRunningUnregistered):
-            fputs("batty: Batty is running but isn't responding to the broker — try relaunching it\n", stderr)
-            throw ExitCode(XPCExitCode.appRunningUnregistered)
-        case .failure(.appBundleUnresolved(let message)):
-            fputs("batty: \(message)\n", stderr)
-            throw ExitCode(XPCExitCode.appBundleUnresolved)
-        case .success(let endpoint):
-            switch AppServiceClient.sessionClose(endpoint: endpoint, sessionID: targetSessionID, timeout: 3.0) {
-            case .success:
-                break
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
-            }
-        }
+        try runEditVerb(verb: XPCVerb.sessionClose, request: SessionCloseRequest(sessionID: targetSessionID), replyType: SessionCloseReply.self, timeout: 3.0, json: json)
     }
 }
 
@@ -336,6 +312,7 @@ extension SessionCloseCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to close (from `new` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the session this command runs in (BATTY_SESSION_ID).", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the session id and the closed pane and tab ids as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["session", "self"], description: missingTargetMessage),
         ])

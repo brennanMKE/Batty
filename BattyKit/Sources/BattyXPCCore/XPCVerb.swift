@@ -28,7 +28,7 @@ public nonisolated enum XPCVerb {
 
     /// #0283: the second mutating XPC verb. Ends every Tab's Terminal
     /// Session in the target pane and removes its region from the split
-    /// tree, replying with an empty `PaneCloseReply` on success as
+    /// tree, replying with a `PaneCloseReply` naming what closed as
     /// `XPCResponse.payload`. Request payload is `PaneCloseRequest`. A
     /// failure reply (`ok: false`) covers an unknown/stale
     /// `PaneCloseRequest.paneID`, a pane with a Tab that needs confirmation
@@ -37,8 +37,8 @@ public nonisolated enum XPCVerb {
     public static let paneClose = "paneClose"
 
     /// #0284: the third mutating XPC verb — the agent loop's terminal step.
-    /// Posts a `BellFeedEntry` attributed to a real tab, replying with an
-    /// empty `NotifyReply` on success as `XPCResponse.payload`. Request
+    /// Posts a `BellFeedEntry` attributed to a real tab, replying with a
+    /// `NotifyReply` saying whether the row was recorded on success as `XPCResponse.payload`. Request
     /// payload is `NotifyRequest`. A failure reply (`ok: false`) covers an
     /// unknown/stale `NotifyRequest.tabID` and "no tab to target" (neither
     /// an explicit id nor a resolvable focused tab) — the CLI surfaces both
@@ -95,7 +95,7 @@ public nonisolated enum XPCVerb {
     /// in refusal shape: this verb refuses outright with no UI to confirm
     /// through, the Sidebar raises a confirmation dialog instead. See
     /// `AppStateStore.closeSessionForXPC(id:)`'s doc for detail. Replies with
-    /// an empty `SessionCloseReply` on success as `XPCResponse.payload`.
+    /// a `SessionCloseReply` naming what closed on success as `XPCResponse.payload`.
     /// Request payload is `SessionCloseRequest`. A failure reply (`ok:
     /// false`) covers an unknown/stale `SessionCloseRequest.sessionID`,
     /// "no session to target," a session with a Tab that needs

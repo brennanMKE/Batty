@@ -70,11 +70,36 @@ struct SessionRemindPayloadTests {
 
     @Test func sessionRemindReplyRoundTrips() async throws {
         let reminder = TopologyReminderPayload(id: UUID(), dueAt: "2026-10-15T15:30:00Z", note: "n", kind: .tomorrow, createdAt: "2026-10-14T22:00:00Z")
-        for reply in [SessionRemindReply(sessionID: UUID(), reminder: reminder), SessionRemindReply(sessionID: UUID(), reminder: nil)] {
+        let replies = [
+            SessionRemindReply(sessionID: UUID(), reminder: reminder),
+            SessionRemindReply(sessionID: UUID(), reminder: nil),
+            SessionRemindReply(sessionID: UUID(), reminder: nil, cancelled: true, cancelledReminder: reminder),
+            SessionRemindReply(sessionID: UUID(), reminder: nil, cancelled: false),
+        ]
+        for reply in replies {
             let decoded = try await Task.detached {
                 try JSONDecoder().decode(SessionRemindReply.self, from: try JSONEncoder().encode(reply))
             }.value
             #expect(decoded == reply)
         }
+    }
+
+    @Test func cancelReplyNeverFillsReminder() throws {
+        let reminder = TopologyReminderPayload(id: UUID(), dueAt: "2026-10-15T15:30:00Z", note: "n", kind: .instant, createdAt: "2026-10-14T22:00:00Z")
+        let data = try JSONEncoder().encode(SessionRemindReply(sessionID: UUID(), reminder: nil, cancelled: true, cancelledReminder: reminder))
+        let raw = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(raw["reminder"] == nil)
+        #expect(raw["cancelled"] as? Bool == true)
+        #expect(raw["cancelledReminder"] != nil)
+    }
+
+    @Test func replyFromAnOlderAppDecodesWithoutCancelFields() throws {
+        let sessionID = UUID()
+        let json = #"{"sessionID":"\#(sessionID.uuidString)"}"#
+        let decoded = try JSONDecoder().decode(SessionRemindReply.self, from: Data(json.utf8))
+        #expect(decoded.sessionID == sessionID)
+        #expect(decoded.reminder == nil)
+        #expect(decoded.cancelled == nil)
+        #expect(decoded.cancelledReminder == nil)
     }
 }

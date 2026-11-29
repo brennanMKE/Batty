@@ -121,11 +121,11 @@ final class AppStateStoreRemindSessionForXPCTests {
 
     @Test func xpcSessionRemindCancelIsIdempotent() throws {
         let session = store.sessions[0]
-        try #require(store.setReminder(.after(minutes: 45), note: "x", forSessionID: session.id) != nil)
-        #expect(remind(session.id, .cancel) == .cancelled(sessionID: session.id))
+        let reminder = try #require(store.setReminder(.after(minutes: 45), note: "x", forSessionID: session.id))
+        #expect(remind(session.id, .cancel) == .cancelled(reminder, sessionID: session.id))
         #expect(session.reminder == nil)
         #expect(store.reminderScheduler.pendingCount == 0)
-        #expect(remind(session.id, .cancel) == .cancelled(sessionID: session.id))
+        #expect(remind(session.id, .cancel) == .cancelled(nil, sessionID: session.id))
     }
 
     @Test func xpcSessionRemindOutOfRangeIsInvalidSpec() throws {

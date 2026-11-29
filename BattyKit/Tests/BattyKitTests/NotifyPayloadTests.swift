@@ -66,18 +66,18 @@ struct NotifyPayloadTests {
     // MARK: - NotifyReply
 
     @Test func replyRoundTrips() throws {
-        let reply = NotifyReply()
+        let reply = NotifyReply(result: .recorded, bellID: UUID(), sessionID: UUID(), paneID: UUID(), tabID: UUID())
         let data = try JSONEncoder().encode(reply)
         let decoded = try JSONDecoder().decode(NotifyReply.self, from: data)
         #expect(decoded == reply)
     }
 
     @Test func replyRoundTripsOffActor() throws {
-        _ = try roundTripOffActor(NotifyReply())
+        _ = try roundTripOffActor(NotifyReply(result: .recorded, bellID: UUID(), sessionID: UUID(), paneID: UUID(), tabID: UUID()))
     }
 
     @Test func replyRoundTripsInsideXPCResponsePayload() throws {
-        let reply = NotifyReply()
+        let reply = NotifyReply(result: .recorded, bellID: UUID(), sessionID: UUID(), paneID: UUID(), tabID: UUID())
         let payloadData = try JSONEncoder().encode(reply)
         let response = XPCResponse(ok: true, payload: payloadData)
         let responseData = try JSONEncoder().encode(response)
@@ -107,10 +107,27 @@ struct NotifyPayloadTests {
     }
 
     @Test func replyJSONTopLevelKeysAreStable() throws {
-        let reply = NotifyReply()
+        let reply = NotifyReply(result: .recorded, bellID: UUID(), sessionID: UUID(), paneID: UUID(), tabID: UUID())
         let data = try JSONEncoder().encode(reply)
         let raw = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(raw.keys.isEmpty)
+        #expect(Set(raw.keys) == ["result", "bellID", "sessionID", "paneID", "tabID"])
+    }
+
+    @Test func droppedReplyOmitsBellIDAndCarriesTheReason() throws {
+        let reply = NotifyReply(result: .dropped, dropReason: .muted, sessionID: UUID(), paneID: UUID(), tabID: UUID())
+        let data = try JSONEncoder().encode(reply)
+        let raw = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(raw["result"] as? String == "dropped")
+        #expect(raw["dropReason"] as? String == "muted")
+        #expect(raw["bellID"] == nil)
+        #expect(try JSONDecoder().decode(NotifyReply.self, from: data) == reply)
+    }
+
+    @Test func replyDecodesTheEmptyReplyAnOlderAppSends() throws {
+        let decoded = try JSONDecoder().decode(NotifyReply.self, from: Data("{}".utf8))
+        #expect(decoded == NotifyReply())
+        #expect(decoded.result == nil)
+        #expect(decoded.bellID == nil)
     }
 
     // MARK: - XPCVerb

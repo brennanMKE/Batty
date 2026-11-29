@@ -69,7 +69,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 - A `--command` Pane or Tab runs through the user's login, interactive shell (`$SHELL -l -i -c`), so it gets their profile PATH, not yours; your environment is never copied. Set the directory with `--cwd` (default: the split Pane's), not `cd … &&`. The rc files' output shows above the command's. `--command` takes one line, with or without `--wait`: for several commands, pass a script's path or join them with `;` or `&&`; a newline is refused (exit 1).
 - Prefer explicit ids over `BATTY_*` variables and focus; both can point somewhere else by now.
 - `--unique` makes setup re-runnable: `"$BATTY" pane split --view git-status --unique` returns the existing visible Pane of that kind. A first split may move focus; a `--unique` match never does.
-- `"$BATTY" notify --title "Tests passed" --tab <tab-id>` takes a Tab id, not a Pane id. Omit `--tab` to use your own Tab.
+- `"$BATTY" notify --title "Tests passed" --tab <tab-id>` takes a Tab id, not a Pane id. Omit `--tab` to use your own Tab. `--json` (MCP always) returns the row's `bellID`, or `result: dropped` with `dropReason` when no row was added.
 - `pane show` needs an explicit Pane id (from `list --json`). `pane hide` refuses on a Session's only visible Pane.
 
 ## 6. Exit codes: what to do next
@@ -111,7 +111,7 @@ Stop or unshare only the servers you started or shared.
 "$BATTY" session close --session "$session_id"
 ```
 
-`pane close`, `session close` and `tab close` need the id; `server stop` closes the server's Process Status Pane, `--close-terminal` its terminal Tab too (don't close the `closedPaneIDs`/`closedTabIDs` it reports again); `--self` closes your own Pane, Session or Tab. `session close` may refuse with exit `4`: check `list --json`, don't loop.
+`pane close`, `session close` and `tab close` need the id, and with `--json` (MCP always) report the ids they closed; `server stop` closes the server's Process Status Pane, `--close-terminal` its terminal Tab too (don't close the `closedPaneIDs`/`closedTabIDs` it reports again); `--self` closes your own Pane, Session or Tab. `session close` may refuse with exit `4`: check `list --json`, don't loop.
 
 ## 9. MCP
 

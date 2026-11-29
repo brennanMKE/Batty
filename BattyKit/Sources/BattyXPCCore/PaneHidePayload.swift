@@ -24,7 +24,7 @@ public nonisolated struct PaneHideRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// Empty on success, matching `PaneCloseReply`'s shape.
+/// Empty on success.
 public nonisolated struct PaneHideReply: Codable, Sendable, Equatable {
     public init() {}
 }

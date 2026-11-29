@@ -164,4 +164,44 @@ struct AppStateStoreCloseSessionForXPCTests {
         #expect(store.windows[0].sessions.isEmpty)
         #expect(w2.sessions.count == 1, "the second window's session must be untouched")
     }
+
+    // MARK: - The XPC reply names what closed (#0754)
+
+    @Test func sessionCloseForXPCListsEveryPaneAndTabItClosed() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = try #require(store.addSession(title: "Second"))
+        _ = session.tree.splitFocusedPane(direction: .horizontal)
+        session.tree.allPanes[0].addTab()
+        let paneIDs = session.tree.allPanes.map(\.id)
+        let tabIDs = session.tree.allPanes.flatMap { $0.tabs.map(\.id) }
+        #expect(paneIDs.count == 2 && tabIDs.count == 3, "precondition: split Session with an extra Tab")
+
+        guard case .success(let reply) = store.sessionCloseForXPC(id: session.id) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(reply.sessionID == session.id)
+        #expect(reply.closedPaneIDs == paneIDs)
+        #expect(reply.closedTabIDs == tabIDs)
+        #expect(!store.sessions.contains { $0.id == session.id })
+    }
+
+    @Test func sessionCloseForXPCKeepsTheRefusalMessages() {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+
+        guard case .failure(let unknown) = store.sessionCloseForXPC(id: UUID()) else {
+            Issue.record("expected failure for an unknown id")
+            return
+        }
+        #expect(unknown == "unknown session id")
+
+        guard case .failure(let last) = store.sessionCloseForXPC(id: store.sessions[0].id) else {
+            Issue.record("expected failure for the app's last session")
+            return
+        }
+        #expect(last == "refusing to close the app's last session")
+    }
 }

@@ -64,6 +64,22 @@ struct AppXPCServiceSessionRemindTests {
         #expect(response.ok)
         let reply = try JSONDecoder().decode(SessionRemindReply.self, from: try #require(response.payload))
         #expect(reply.reminder == nil)
+        #expect(reply.cancelled == false)
+        #expect(reply.cancelledReminder == nil)
+        #expect(session.reminder == nil)
+    }
+
+    @Test func performSessionRemindCancelReturnsTheCancelledReminder() async throws {
+        let session = AppStateStore.shared.addSession(title: "AppXPCServiceSessionRemindTests-cancelSet")!
+        defer { AppStateStore.shared.cancelReminder(forSessionID: session.id) }
+        let set = try #require(AppStateStore.shared.setReminder(.after(minutes: 10_080), note: "n", forSessionID: session.id))
+        let response = try await perform(SessionRemindRequest(sessionID: session.id, action: .cancel, note: nil))
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(SessionRemindReply.self, from: try #require(response.payload))
+        #expect(reply.cancelled == true)
+        #expect(reply.cancelledReminder?.id == set.id)
+        #expect(reply.cancelledReminder?.note == "n")
+        #expect(reply.reminder == nil)
         #expect(session.reminder == nil)
     }
 }
