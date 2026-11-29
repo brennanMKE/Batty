@@ -52,8 +52,7 @@ A `[y/N]` confirmation, `sudo`, a password, an interactive login (`gh auth login
 ```
 
 MCP: `pane_split` with `command`, `cwd` and `wait: true`.
-`--wait` types the command into a shell in that Pane, in a subshell (so `exit N` is reported); the Pane stays open with its output; the JSON has `paneID`, `exitCode` and `waitResult`.
-Exit `4` with JSON means the command failed or is still running: read `exitCode`/`waitResult`. After `--timeout` (default 600 s) the command keeps running: `pane wait --pane <id>` resumes the wait and `pane state --pane <id>` checks without blocking (both only observe); never re-run it.
+`--wait` types the command into a shell in that Pane, in a subshell (so `exit N` is reported); the Pane stays open with its output; the JSON has `paneID`, `exitCode` and `waitResult`. Exit `9` means the command exited non-zero, `10` that the wait ended without a status (`waitResult` says why, e.g. still running). After `--timeout` (default 600 s) the command keeps running: `pane wait --pane <id>` resumes the wait and `pane state --pane <id>` checks without blocking (both only observe); never re-run it.
 Set the directory with `--cwd <dir>` (it works with `--wait`), not `cd <dir> &&` inside `--command`. `--notify` rings the Bell Feed with the exit status when the `--command` exits.
 **Never pipe or type an answer to a confirmation for the user**, and don't ask them to run it somewhere they can't type (such as an agent host's `!` shell escape).
 Close that Pane by its id when the user is done: `"$BATTY" pane close --pane "$pane_id"`.
@@ -86,6 +85,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 | `6` | App running but unregistered. Ask the human to relaunch it. |
 | `7` | Can't tell which app bundle to target. A local install problem; stop. |
 | `8` | `project open` only: the startup-command prompt went unanswered. Ask the human, then retry. |
+| `9`, `10` | `--wait`/`pane wait`, not a Batty failure: `9` the command exited non-zero (read `exitCode`); `10` no exit status (read `waitResult`; after a timeout use `pane wait`, never re-run). |
 | `64` | Invalid syntax. Fix the invocation. |
 
 ## 7. Dev servers and looking at a page
@@ -117,7 +117,7 @@ Stop or unshare only the servers you started or shared.
 
 `batty mcp` serves the `capabilities` verbs minus `mcp`, `agent install` and `agent context`.
 A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`.
-Errors start `exit <code>:` (see §6). Omitted targets resolve through `BATTY_*`, except `pane_close`, `session_close` and `tab_close`: pass the id, or `self: true`.
+Errors start `exit <code>:` (see §6); a waited command's failure is a normal result with `exitCode`, not an `exit <code>:` error. Omitted targets resolve through `BATTY_*`, except `pane_close`, `session_close` and `tab_close`: pass the id, or `self: true`.
 
 ## 10. Adding Batty to your global instructions
 

@@ -90,6 +90,8 @@ public nonisolated struct CapabilitiesPayload: Codable, Sendable, Equatable {
             CapabilitiesExitCodePayload(code: XPCExitCode.appBundleUnresolved, meaning: "Could not determine, deterministically, which on-disk app bundle to target."),
             CapabilitiesExitCodePayload(code: validationFailure, meaning: "Invalid CLI syntax (ArgumentParser usage error)."),
             CapabilitiesExitCodePayload(code: XPCExitCode.awaitingConfirmation, meaning: "Reached the app, but the Project's startup commands need approval and the prompt in Batty went unanswered. Nothing was opened."),
+            CapabilitiesExitCodePayload(code: XPCExitCode.commandFailed, meaning: "--wait and pane wait only: the command ran and exited non-zero; the reply's exitCode has its status."),
+            CapabilitiesExitCodePayload(code: XPCExitCode.waitIncomplete, meaning: "--wait and pane wait only: the wait ended without an exit status (still running after --timeout, never started or run, or its Tab closed); the reply's waitResult says which. A timed-out command keeps running."),
         ]
         return codes.sorted { $0.code < $1.code }
     }

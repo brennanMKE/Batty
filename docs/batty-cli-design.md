@@ -69,6 +69,13 @@ from when the command is typed; the shell gets a separate 30 s start bound,
 and a shell that hasn't reported ready by then ends the wait as
 `shellNotReady` ("not started after 30 seconds"). The command starts in the
 action that creates its Pane or Tab, whether or not it is on screen (#0736).
+Wait outcomes exit with their own codes (#0753, superseding #0668 decision 4's
+exit `4`): `9` when the command exited non-zero, `10` when the wait ended
+without an exit status (`timedOut`, `shellNotReady`, `notStarted`,
+`tabClosed`). Both keep `&&` working and leave `4` for real refusals. Over
+MCP, `9` and `10` are normal results carrying the JSON reply, not
+`isError`; MCP decides by exit code alone. `server start --wait` keeps exit
+`4`: its outcomes are app `ok:false` replies with no JSON.
 No `workspace`, no `worktree`; `surface` is not a noun, but it is an
 accepted **alias** for `tab` (see §1.2).
 

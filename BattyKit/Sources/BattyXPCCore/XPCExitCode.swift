@@ -47,4 +47,13 @@ public nonisolated enum XPCExitCode {
     /// commands need the user's approval and the prompt in Batty went
     /// unanswered within the app's bound (#0477). Nothing was opened.
     public static let awaitingConfirmation: Int32 = 8
+
+    /// `--wait` and `pane wait`: the command ran and exited non-zero. The
+    /// reply's `exitCode` carries its status. Batty did not fail.
+    public static let commandFailed: Int32 = 9
+
+    /// `--wait` and `pane wait`: the wait ended without the command's exit
+    /// status (timed out, never started or run, or its Tab closed). The
+    /// reply's `waitResult` says which. Batty did not fail.
+    public static let waitIncomplete: Int32 = 10
 }

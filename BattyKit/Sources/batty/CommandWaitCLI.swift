@@ -5,7 +5,7 @@ import Foundation
 
 /// `--wait`/`--timeout` on `pane split -c` and `tab new -c` (#0668).
 nonisolated enum CommandWaitCLI {
-    static let waitDescription = "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell."
+    static let waitDescription = "Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. Exits 0 when the command exits 0, 9 when it exits non-zero, 10 when the wait ends without an exit status; the reply carries exitCode and waitResult."
     static let timeoutDescription = "Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout."
 
     static func validationError(wait: Bool, timeout: Double?, command: String?) -> String? {
@@ -27,21 +27,22 @@ nonisolated enum CommandWaitCLI {
 
     /// The CLI's exit status and stderr line for a wait outcome.
     static func exit(for result: CommandWaitResult?, exitCode: Int?, timeoutSeconds: Double) -> (status: Int32, message: String?) {
-        let failed = XPCExitCode.requestFailed
+        let failed = XPCExitCode.commandFailed
+        let incomplete = XPCExitCode.waitIncomplete
         switch result {
         case nil:
             return (0, nil)
         case .exited:
-            guard let exitCode else { return (failed, "command finished without an exit status") }
+            guard let exitCode else { return (incomplete, "command finished without an exit status") }
             return exitCode == 0 ? (0, nil) : (failed, "command exited \(exitCode)")
         case .timedOut:
-            return (failed, "still running after \(format(timeoutSeconds)) seconds")
+            return (incomplete, "still running after \(format(timeoutSeconds)) seconds")
         case .shellNotReady:
-            return (failed, "not started after \(format(CommandWaitDefaults.startTimeoutSeconds)) seconds: the shell has not reported ready (shell integration missing?)")
+            return (incomplete, "not started after \(format(CommandWaitDefaults.startTimeoutSeconds)) seconds: the shell has not reported ready (shell integration missing?)")
         case .notStarted:
-            return (failed, "the command was not run")
+            return (incomplete, "the command was not run")
         case .tabClosed:
-            return (failed, "the tab closed before the command finished, so there is no exit status (its shell exited or the tab was closed)")
+            return (incomplete, "the tab closed before the command finished, so there is no exit status (its shell exited or the tab was closed)")
         }
     }
 

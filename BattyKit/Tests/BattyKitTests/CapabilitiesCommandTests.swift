@@ -141,6 +141,8 @@ struct CapabilitiesCommandTests {
         #expect(codes[XPCExitCode.sessionTerminated] != nil)
         #expect(codes[XPCExitCode.appRunningUnregistered] != nil)
         #expect(codes[XPCExitCode.appBundleUnresolved] != nil)
+        #expect(codes[XPCExitCode.commandFailed] != nil)
+        #expect(codes[XPCExitCode.waitIncomplete] != nil)
         #expect(codes[0] != nil, "success (0) must be documented")
         #expect(codes[1] != nil, "CLI-side failure (1) must be documented")
         #expect(codes[64] != nil, "ArgumentParser's invalid-syntax code (64) must be documented")
@@ -152,11 +154,23 @@ struct CapabilitiesCommandTests {
         #expect(Set(codes).count == codes.count)
     }
 
-    @Test func exitCodeTableHasExactlyTenEntries() {
-        // 0, 1, 2, 3, 4, 5, 6, 7, 8, 64 — the full vocabulary (8 is the awaiting-confirmation code).
+    @Test func waitExitCodeMeaningsSayTheCommandNotBattyFailed() throws {
+        let codes = Dictionary(uniqueKeysWithValues: CapabilitiesCommand.buildPayload().exitCodes.map { ($0.code, $0.meaning) })
+        let failed = try #require(codes[XPCExitCode.commandFailed])
+        let incomplete = try #require(codes[XPCExitCode.waitIncomplete])
+        #expect(failed.contains("exitCode"))
+        #expect(incomplete.contains("waitResult"))
+        for meaning in [failed, incomplete] {
+            #expect(!meaning.contains("replied with a failure"))
+        }
+    }
+
+    @Test func exitCodeTableHasExactlyTwelveEntries() {
+        // 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 64 — the full vocabulary (8 is the
+        // awaiting-confirmation code; 9 and 10 are the wait outcomes).
         // A future code added to XPCExitCode should grow this list, so this
         // count is meant to be revisited deliberately, not silently pass.
-        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 10)
+        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 12)
     }
 
     // MARK: - JSON encoding

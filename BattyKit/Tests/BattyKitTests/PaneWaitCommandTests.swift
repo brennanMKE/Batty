@@ -51,10 +51,10 @@ struct PaneWaitCommandTests {
     @Test func exitStatusFollowsCommandWait() {
         #expect(CommandWaitCLI.exit(for: .exited, exitCode: 0, timeoutSeconds: 5).status == 0)
         let failed = CommandWaitCLI.exit(for: .exited, exitCode: 3, timeoutSeconds: 5)
-        #expect(failed.status == XPCExitCode.requestFailed)
+        #expect(failed.status == XPCExitCode.commandFailed)
         #expect(failed.message == "command exited 3")
         let timedOut = CommandWaitCLI.exit(for: .timedOut, exitCode: nil, timeoutSeconds: 5)
-        #expect(timedOut.status == XPCExitCode.requestFailed)
+        #expect(timedOut.status == XPCExitCode.waitIncomplete)
         #expect(timedOut.message == "still running after 5 seconds")
     }
 

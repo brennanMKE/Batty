@@ -412,7 +412,8 @@ Key points, verified against this source:
   could not determine, deterministically, which on-disk app bundle to
   target, so it reports this instead of falling back to an ambiguous
   bundle-identifier lookup (`#0361`); and ArgumentParser's `64` for invalid
-  command syntax. See `BattyKit/Sources/BattyXPCCore/XPCExitCode.swift` for
+  command syntax. `--wait` and `pane wait` add `9` when the command exited
+  non-zero and `10` when the wait ended without an exit status (`#0753`). See `BattyKit/Sources/BattyXPCCore/XPCExitCode.swift` for
   the canonical definitions. `new` also confirms the Session it dispatches
   via `batty://` by polling XPC (`#0380`, unless `--no-wait`) — see
   `### 8. Known limitations` below for its poll-timeout failure modes
@@ -1265,9 +1266,10 @@ Grounded directly in the code above, not aspirational:
   `shellNotReady`, `notStarted`, `tabClosed`), and `PaneSplitReply` gains
   `tabID` on every created terminal Pane. `pane split` gains `--json`.
   The reply is always printed (id, or JSON with `--json`); the CLI exits `0`
-  only for exit status 0, otherwise `4` with `command exited N`, `still
-  running after S seconds` (the command keeps running), or the matching
-  message for the other outcomes. Refused before anything is created (exit
+  only for exit status 0, otherwise `9` with `command exited N` or `10`
+  with `still running after S seconds` (the command keeps running), or
+  the matching message for the other outcomes (#0753 replaced #0668's
+  exit `4` for wait outcomes). Refused before anything is created (exit
   `4`): a default shell other than bash or zsh (no shell integration), a
   hidden target Pane for `tab new`, a multi-line command, a non-terminal
   `--view`, `--unique`. The CLI rejects `--wait` without `-c` and

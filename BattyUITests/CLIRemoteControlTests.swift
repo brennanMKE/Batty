@@ -536,13 +536,13 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         let (script, gate) = try gatedExit3("resume-wait")
 
         let first = BattyCLI.run(["pane", "split", "--pane", session.focusedPaneID.uuidString, "-c", script, "--wait", "--timeout", "1", "--json"])
-        XCTAssertEqual(first.status, 4, first.summary)
+        XCTAssertEqual(first.status, 10, first.summary)
         XCTAssertTrue(first.output.contains(#""waitResult" : "timedOut""#), first.summary)
         let paneID = try XCTUnwrap(jsonString("paneID", in: first.output), first.summary)
 
         XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
         let resumed = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20", "--json"])
-        XCTAssertEqual(resumed.status, 4, resumed.summary)
+        XCTAssertEqual(resumed.status, 9, resumed.summary)
         XCTAssertTrue(resumed.output.contains(#""exitCode" : 3"#), resumed.summary)
         XCTAssertTrue(resumed.output.contains(#""waitResult" : "exited""#), resumed.summary)
         XCTAssertTrue(resumed.output.contains("command exited 3"), resumed.summary)
@@ -563,7 +563,7 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
 
         XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
         let result = BattyCLI.run(["pane", "wait", "--pane", paneID.uuidString, "--timeout", "20", "--json"])
-        XCTAssertEqual(result.status, 4, result.summary)
+        XCTAssertEqual(result.status, 9, result.summary)
         XCTAssertTrue(result.output.contains(#""exitCode" : 3"#), result.summary)
         XCTAssertTrue(result.output.contains(#""waitResult" : "exited""#), result.summary)
 
@@ -613,7 +613,7 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         XCTAssertTrue(succeeded.output.contains(#""waitResult" : "exited""#), succeeded.summary)
 
         let failed = BattyCLI.run(["tab", "new", "--pane", pane.id.uuidString, "-c", "sh -c 'exit 3'", "--wait", "--timeout", "60", "--json"])
-        XCTAssertEqual(failed.status, 4, failed.summary)
+        XCTAssertEqual(failed.status, 9, failed.summary)
         XCTAssertTrue(failed.output.contains(#""exitCode" : 3"#), failed.summary)
         XCTAssertTrue(failed.output.contains("command exited 3"), failed.summary)
 
@@ -635,7 +635,7 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
 
         let tab = BattyCLI.run(["tab", "new", "--pane", pane.id.uuidString, "-c", "echo hi; exit 3", "--wait", "--timeout", "60", "--json"])
-        XCTAssertEqual(tab.status, 4, tab.summary)
+        XCTAssertEqual(tab.status, 9, tab.summary)
         XCTAssertTrue(tab.output.contains(#""exitCode" : 3"#), tab.summary)
         XCTAssertTrue(tab.output.contains(#""waitResult" : "exited""#), tab.summary)
         XCTAssertEqual(BattyCLI.topology()?.pane(pane.id)?.tabIDs.count, pane.tabIDs.count + 1, "exit should end only the subshell")
@@ -646,12 +646,12 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         XCTAssertTrue(state.output.contains(#""command" : "echo hi; exit 3""#), state.summary)
 
         let hash = BattyCLI.run(["tab", "new", "--pane", pane.id.uuidString, "-c", ##"[ "#" = "#" ] && exit 6"##, "--wait", "--timeout", "60", "--json"])
-        XCTAssertEqual(hash.status, 4, hash.summary)
+        XCTAssertEqual(hash.status, 9, hash.summary)
         XCTAssertTrue(hash.output.contains(#""exitCode" : 6"#), "a line with # types its ) on a second line: \(hash.summary)")
         XCTAssertEqual(BattyCLI.topology()?.pane(pane.id)?.tabIDs.count, pane.tabIDs.count + 2, hash.summary)
 
         let split = BattyCLI.run(["pane", "split", "--pane", pane.id.uuidString, "-c", "exit 2", "--wait", "--timeout", "60", "--json"])
-        XCTAssertEqual(split.status, 4, split.summary)
+        XCTAssertEqual(split.status, 9, split.summary)
         XCTAssertTrue(split.output.contains(#""exitCode" : 2"#), split.summary)
     }
 

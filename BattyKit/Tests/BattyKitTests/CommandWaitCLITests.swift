@@ -72,30 +72,40 @@ struct CommandWaitCLITests {
         #expect(outcome.message == nil)
     }
 
-    @Test nonisolated func nonZeroExitIsStatus4WithTheCode() {
+    @Test nonisolated func nonZeroExitIsCommandFailedWithTheCode() {
         let outcome = CommandWaitCLI.exit(for: .exited, exitCode: 3, timeoutSeconds: 600)
-        #expect(outcome.status == 4)
+        #expect(outcome.status == XPCExitCode.commandFailed)
         #expect(outcome.message == "command exited 3")
     }
 
-    @Test nonisolated func missingExitCodeIsStatus4() {
+    @Test nonisolated func missingExitCodeIsWaitIncomplete() {
         let outcome = CommandWaitCLI.exit(for: .exited, exitCode: nil, timeoutSeconds: 600)
-        #expect(outcome.status == 4)
+        #expect(outcome.status == XPCExitCode.waitIncomplete)
         #expect(outcome.message == "command finished without an exit status")
     }
 
     @Test nonisolated func timedOutSaysStillRunningAfterTheTimeout() {
         #expect(CommandWaitCLI.exit(for: .timedOut, exitCode: nil, timeoutSeconds: 3).message == "still running after 3 seconds")
         #expect(CommandWaitCLI.exit(for: .timedOut, exitCode: nil, timeoutSeconds: 2.5).message == "still running after 2.5 seconds")
-        #expect(CommandWaitCLI.exit(for: .timedOut, exitCode: nil, timeoutSeconds: 3).status == 4)
+        #expect(CommandWaitCLI.exit(for: .timedOut, exitCode: nil, timeoutSeconds: 3).status == XPCExitCode.waitIncomplete)
     }
 
-    @Test nonisolated func shellNotReadyNotStartedAndTabClosedAreStatus4() {
+    @Test nonisolated func shellNotReadyNotStartedAndTabClosedAreWaitIncomplete() {
         for result in [CommandWaitResult.shellNotReady, .notStarted, .tabClosed] {
             let outcome = CommandWaitCLI.exit(for: result, exitCode: nil, timeoutSeconds: 10)
-            #expect(outcome.status == 4)
+            #expect(outcome.status == XPCExitCode.waitIncomplete)
             #expect(outcome.message?.isEmpty == false)
         }
+    }
+
+    @Test nonisolated func newWaitCodesAreDistinctFromRequestFailed() {
+        let codes: Set<Int32> = [XPCExitCode.commandFailed, XPCExitCode.waitIncomplete, XPCExitCode.requestFailed, 0]
+        #expect(codes.count == 4)
+    }
+
+    @Test nonisolated func waitDescriptionNamesExitCodes() {
+        #expect(CommandWaitCLI.waitDescription.contains("9"))
+        #expect(CommandWaitCLI.waitDescription.contains("10"))
     }
 
     @Test nonisolated func tabClosedMessageSaysThereIsNoExitStatus() {

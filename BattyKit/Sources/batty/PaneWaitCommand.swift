@@ -59,10 +59,11 @@ struct PaneWaitCommand: ParsableCommand {
         commandName: "wait",
         abstract: abstract,
         discussion: """
-        Exits 0 when the command exited 0. A non-zero exit, a timeout, a \
-        command that never ran or a closed tab exits 4 with a reason on \
-        stderr; --json carries exitCode, durationMs and waitResult, the same \
-        keys --wait uses. A tab without a -c or --wait command, or an unknown \
+        Exits 0 when the command exited 0, 9 when it exited non-zero, and 10 \
+        when the wait ended without an exit status (a timeout, a command \
+        that never ran or a closed tab), with a reason on stderr; --json \
+        carries exitCode, durationMs and waitResult, the same keys --wait \
+        uses. A tab without a -c or --wait command, or an unknown \
         id, exits 4.
         """
     )

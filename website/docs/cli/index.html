@@ -234,7 +234,7 @@
                 <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>600</td><td></td><td>–86400</td><td>Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout.</td></tr>
                 <tr><td><code>--unique</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>With --view &lt;kind&gt;, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view.</td></tr>
                 <tr><td><code>--view</code></td><td>option</td><td>string</td><td>no</td><td>terminal</td><td>terminal, git-status, process-status, lm-studio-dashboard, system-metrics</td><td></td><td>Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus.</td></tr>
-                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client&#x27;s tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don&#x27;t carry over into the Tab&#x27;s shell.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client&#x27;s tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don&#x27;t carry over into the Tab&#x27;s shell. Exits 0 when the command exits 0, 9 when it exits non-zero, 10 when the wait ends without an exit status; the reply carries exitCode and waitResult.</td></tr>
             </tbody>
         </table>
         <ul>
@@ -333,7 +333,7 @@
                 <tr><td><code>--notify</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Ring the Bell Feed when the command exits, naming it and its exit status (e.g. &quot;deploy.sh exited 0&quot;). Needs -c/--command. Works with or without --wait.</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted.</td></tr>
                 <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>600</td><td></td><td>–86400</td><td>Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout.</td></tr>
-                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client&#x27;s tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don&#x27;t carry over into the Tab&#x27;s shell.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client&#x27;s tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don&#x27;t carry over into the Tab&#x27;s shell. Exits 0 when the command exits 0, 9 when it exits non-zero, 10 when the wait ends without an exit status; the reply carries exitCode and waitResult.</td></tr>
             </tbody>
         </table>
         <ul>
@@ -723,6 +723,8 @@
                 <tr><td>6</td><td>The app is running but not registered with the broker, and did not re-register within the poll bound.</td></tr>
                 <tr><td>7</td><td>Could not determine, deterministically, which on-disk app bundle to target.</td></tr>
                 <tr><td>8</td><td>Reached the app, but the Project&#x27;s startup commands need approval and the prompt in Batty went unanswered. Nothing was opened.</td></tr>
+                <tr><td>9</td><td>--wait and pane wait only: the command ran and exited non-zero; the reply&#x27;s exitCode has its status.</td></tr>
+                <tr><td>10</td><td>--wait and pane wait only: the wait ended without an exit status (still running after --timeout, never started or run, or its Tab closed); the reply&#x27;s waitResult says which. A timed-out command keeps running.</td></tr>
                 <tr><td>64</td><td>Invalid CLI syntax (ArgumentParser usage error).</td></tr>
             </tbody>
         </table>

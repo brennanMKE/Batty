@@ -91,6 +91,12 @@ struct MCPInstructionsTests {
         #expect(!text.contains("never pipe"))
     }
 
+    @Test func waitLineSaysAFailedCommandIsANormalResult() throws {
+        let hint = try #require(MCPInstructions.applicableHints(catalog: catalog()).first { $0.arguments == ["command", "wait"] })
+        #expect(hint.line.contains("exitCode"))
+        #expect(hint.line.contains("not a tool error"))
+    }
+
     @Test func interactiveInputHintTellsTheAgentNeverToAnswer() {
         let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
         for token in ["`pane_split`", "`wait: true`", "user's input", "never pipe or type an answer"] {

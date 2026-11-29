@@ -705,9 +705,10 @@ The MCP form is `pane_split` with `command` and `wait: true`.
 `--wait` types the command into the new Pane's interactive login shell, which
 stays open with the output afterwards. The JSON carries `paneID`, `exitCode`,
 `durationMs` and `waitResult` (`exited`, `timedOut`, `shellNotReady`,
-`notStarted` or `tabClosed`). A non-zero exit or any `waitResult` other than
-`exited` prints the JSON and exits `4`: read `exitCode` and `waitResult`
-rather than treating it as a rejected request. `--timeout` defaults to 600
+`notStarted` or `tabClosed`). A non-zero exit prints the JSON and exits `9`;
+a wait that ended without an exit status (any other `waitResult`) exits
+`10`. Neither is Batty failing: read `exitCode` and `waitResult` (#0753).
+Over MCP both are normal results carrying the JSON, not tool errors. `--timeout` defaults to 600
 seconds; after it the command keeps running in the Pane, so ask the user
 what happened instead of running it again. Choose the directory with
 `--cwd <dir>` (MCP: `pane_split`'s `cwd`; `tab new --cwd` does the same for a
@@ -734,6 +735,8 @@ batty pane close --pane "$pane_id"
 | `6` | App is running but hasn't responded to the broker within the poll bound (about 12 s worst case — #0369 gave this arm its own, tighter bound than exit `3`'s ~25 s cold-launch poll) | Do not retry blindly — a retry cannot launch a duplicate, but the app may need a manual relaunch. Report stderr and ask the user to check/relaunch Batty. |
 | `7` | Couldn't determine which on-disk app bundle to target | Stop; this is a local install problem (moved/missing `Batty.app`, or multiple bundles claiming the same identifier), not something a retry fixes. Report stderr, which names the expected path and any other claimant bundles. |
 | `8` | `project open` only: the Project's startup commands need the user's approval and the prompt in Batty went unanswered | Nothing was opened and the prompt was withdrawn. Ask the user to be at Batty and answer it, then run the command again; do not look for a way around the prompt. |
+| `9` | `--wait`/`pane wait` only: the command ran and exited non-zero | Read `exitCode`; the command failed, not Batty. |
+| `10` | `--wait`/`pane wait` only: the wait ended without an exit status | Read `waitResult`. After `timedOut` the command is still running: `pane wait` resumes, don't re-run it. |
 | `64` | Invalid CLI syntax | Correct the invocation; do not retry unchanged. |
 
 **`batty new`'s exit `4` is an exception to the "retry a stale target" advice

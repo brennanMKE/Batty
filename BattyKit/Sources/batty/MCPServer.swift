@@ -1,5 +1,6 @@
 // MCPServer.swift
 
+import BattyXPCCore
 import Foundation
 import os
 
@@ -195,6 +196,9 @@ actor MCPServer {
         guard !cancelled else { return }
         if result.exitCode == 0 {
             send(result: Self.toolResult(text: result.stdout, isError: false), id: id, output: output)
+        } else if Self.resultExitCodes.contains(result.exitCode) {
+            let texts = [result.stdout, result.stderr].filter { !$0.isEmpty }
+            send(result: Self.toolResult(texts: texts, isError: false), id: id, output: output)
         } else {
             var text = "exit \(result.exitCode): \(catalog.exitCodeMeaning(result.exitCode))"
             if !result.stderr.isEmpty { text += "\n" + result.stderr }
@@ -203,9 +207,17 @@ actor MCPServer {
         }
     }
 
+    /// Wait outcomes that are the command's verdict, not Batty failing: a
+    /// normal result carrying the JSON reply, so `isError` stays for refusals.
+    static let resultExitCodes: Set<Int32> = [XPCExitCode.commandFailed, XPCExitCode.waitIncomplete]
+
     private static func toolResult(text: String, isError: Bool) -> MCPJSONValue {
+        toolResult(texts: [text], isError: isError)
+    }
+
+    private static func toolResult(texts: [String], isError: Bool) -> MCPJSONValue {
         .object([
-            "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
+            "content": .array(texts.map { .object(["type": .string("text"), "text": .string($0)]) }),
             "isError": .bool(isError),
         ])
     }

@@ -271,6 +271,49 @@ nonisolated struct MCPServerTests {
         }
     }
 
+    private func texts(_ reply: MCPJSONValue) -> [String] {
+        guard case let .array(content)? = reply["result"]?["content"] else { return [] }
+        return content.compactMap { $0["text"]?.stringValue }
+    }
+
+    @Test func commandFailedExitIsANormalResultCarryingTheReply() async throws {
+        let stdout = #"{"created":true,"exitCode":2,"waitResult":"exited"}"# + "\n"
+        let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: XPCExitCode.commandFailed, stdout: stdout, stderr: "batty: command exited 2\n"))
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"pane_split","arguments":{"command":"./deploy.sh","wait":true}}}"#)
+            let reply = try await harness.reply("tools/call pane_split")
+            #expect(reply["result"]?["isError"] == .bool(false))
+            let bodies = texts(reply)
+            #expect(bodies.count == 2)
+            #expect(bodies.first == stdout)
+            let json = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
+            #expect(json?["exitCode"] as? Int == 2)
+            #expect(bodies.last?.contains("command exited 2") == true)
+            #expect(!bodies.contains { $0.contains("exit 9:") })
+        }
+    }
+
+    @Test func waitIncompleteExitIsANormalResult() async throws {
+        let stdout = #"{"waitResult":"timedOut"}"# + "\n"
+        let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: XPCExitCode.waitIncomplete, stdout: stdout, stderr: "batty: still running after 1 seconds\n"))
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"pane_wait","arguments":{"pane":"X"}}}"#)
+            let reply = try await harness.reply("tools/call pane_wait")
+            #expect(reply["result"]?["isError"] == .bool(false))
+            #expect(texts(reply).first == stdout)
+        }
+    }
+
+    @Test func requestFailedIsStillAToolErrorWithItsMeaning() async throws {
+        let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: XPCExitCode.requestFailed, stdout: "", stderr: "batty: request failed — pane is not a terminal pane\n"))
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"pane_state","arguments":{"pane":"X"}}}"#)
+            let reply = try await harness.reply("tools/call pane_state")
+            #expect(reply["result"]?["isError"] == .bool(true))
+            #expect(text(reply)?.hasPrefix("exit 4: Delivered to the app") == true)
+        }
+    }
+
     @Test func invalidArgumentsAreAToolErrorNotAProtocolError() async throws {
         let runner = ScriptedRunner(result: Self.ok)
         try await MCPHarness.withHarness(runner: runner) { harness in

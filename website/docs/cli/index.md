@@ -240,7 +240,7 @@ Hints: none
 | `--timeout` | option | number | no | 600 |  | –86400 | Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout. |
 | `--unique` | flag | boolean | no | false |  |  | With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view. |
 | `--view` | option | string | no | terminal | terminal, git-status, process-status, lm-studio-dashboard, system-metrics |  | Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus. |
-| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. |
+| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. Exits 0 when the command exits 0, 9 when it exits non-zero, 10 when the wait ends without an exit status; the reply carries exitCode and waitResult. |
 
 - --unique requires a non-terminal --view <kind> (there is no sensible "the terminal pane" to find)
 - --command is not valid with a non-terminal --view <kind> (non-terminal panes have no shell); omitting --view (which defaults to terminal) is fine
@@ -346,7 +346,7 @@ Hints: none
 | `--notify` | flag | boolean | no | false |  |  | Ring the Bell Feed when the command exits, naming it and its exit status (e.g. "deploy.sh exited 0"). Needs -c/--command. Works with or without --wait. |
 | `--pane` | option | string | no |  |  |  | Pane id to add the tab to. Falls back to BATTY_PANE_ID, then the focused pane, when omitted. |
 | `--timeout` | option | number | no | 600 |  | –86400 | Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout. |
-| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. |
+| `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. Exits 0 when the command exits 0, 9 when it exits non-zero, 10 when the wait ends without an exit status; the reply carries exitCode and waitResult. |
 
 - --wait requires -c/--command
 - --timeout requires --wait
@@ -757,6 +757,8 @@ Hints: read-only, idempotent
 | 6 | The app is running but not registered with the broker, and did not re-register within the poll bound. |
 | 7 | Could not determine, deterministically, which on-disk app bundle to target. |
 | 8 | Reached the app, but the Project's startup commands need approval and the prompt in Batty went unanswered. Nothing was opened. |
+| 9 | --wait and pane wait only: the command ran and exited non-zero; the reply's exitCode has its status. |
+| 10 | --wait and pane wait only: the wait ended without an exit status (still running after --timeout, never started or run, or its Tab closed); the reply's waitResult says which. A timed-out command keeps running. |
 | 64 | Invalid CLI syntax (ArgumentParser usage error). |
 
 Every `inputSchema` follows the JSON Schema dialect `https://json-schema.org/draft/2020-12/schema`.
