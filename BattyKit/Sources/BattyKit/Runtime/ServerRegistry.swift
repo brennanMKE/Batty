@@ -15,6 +15,8 @@ public final class ServerRegistry {
     /// Called after an entry leaves the list, before it tears down.
     @ObservationIgnored public var onRemove: ((ServerEntry) -> Void)?
 
+    @ObservationIgnored private var entryWaiters: [UUID: (predicate: (ServerEntry) -> Bool, continuation: CheckedContinuation<[ServerEntry], Never>)] = [:]
+
     public init() {}
 
     public var activeEntries: [ServerEntry] {
@@ -41,6 +43,42 @@ public final class ServerRegistry {
         entry.onFinished = { [weak self] finished in self?.remove(id: finished.id) }
         entries.append(entry)
         entry.setUp(visible: true)
+        noteEntriesChanged()
+    }
+
+    /// Resolves with the entries matching `predicate` the first time there
+    /// is at least one: now, or on a later `register`/`noteEntriesChanged()`.
+    /// Resolves with `[]` when the awaiting task is cancelled.
+    public func waitForEntries(where predicate: @escaping (ServerEntry) -> Bool) async -> [ServerEntry] {
+        let now = entries.filter(predicate)
+        if !now.isEmpty { return now }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: [])
+                } else {
+                    entryWaiters[id] = (predicate, continuation)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.entryWaiters.removeValue(forKey: id)?.continuation.resume(returning: [])
+            }
+        }
+    }
+
+    var pendingEntryWaiterCount: Int { entryWaiters.count }
+
+    /// Re-checks the `waitForEntries` waiters, after an entry's name, port
+    /// or served folder is set.
+    public func noteEntriesChanged() {
+        for (id, waiter) in entryWaiters {
+            let matches = entries.filter(waiter.predicate)
+            guard !matches.isEmpty else { continue }
+            entryWaiters.removeValue(forKey: id)
+            waiter.continuation.resume(returning: matches)
+        }
     }
 
     public func remove(id: UUID) {

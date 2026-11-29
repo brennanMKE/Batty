@@ -78,6 +78,7 @@ extension AppStateStore {
         }
         let entry = registerServer(port: port, url: url, backend: backend, anchorPaneID: request.paneID)
         entry.served = (root, .builtin)
+        servers.noteEntriesChanged()
         entry.startBackend()
         logger.info("server serve: built-in server \(entry.id, privacy: .public) port \(port, privacy: .public)")
         return .success(openIfAsked(ServerXPCResult(entry: entry, created: true), open: request.open))
@@ -117,6 +118,7 @@ extension AppStateStore {
         let backend = terminalBackend(tabID: tab.id, command: command, workingDirectory: root, spawnBaseline: spawnBaseline)
         let entry = registerServer(port: port, url: url, backend: backend, anchorPaneID: callingPaneID)
         entry.served = (root, .photon)
+        servers.noteEntriesChanged()
         entry.stopBounds = .photonServe
         entry.wantsProcessStatus = request.processView != false
         entry.opensBrowserOnFirstListener = request.open == true

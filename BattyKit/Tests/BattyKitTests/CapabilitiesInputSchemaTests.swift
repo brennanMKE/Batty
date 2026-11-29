@@ -690,7 +690,7 @@ extension FeatureFlags {
 }
 
 struct ServerCapabilitiesTests {
-    private let serverVerbs: Set<String> = ["server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet"]
+    private let serverVerbs: Set<String> = ["server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet", "server wait"]
 
     @Test func serverVerbsHaveFullInputSchemas() throws {
         for name in serverVerbs {
@@ -708,7 +708,7 @@ struct ServerCapabilitiesTests {
 
     @Test func serveHasAFullInputSchema() throws {
         let schema = ServerServeCommand.capabilitiesInputSchema
-        #expect(Set(schema.properties.keys) == ["dir", "port", "open", "no-inject", "engine", "split", "pane", "no-process-view", "json"])
+        #expect(Set(schema.properties.keys) == ["dir", "port", "open", "no-inject", "engine", "split", "pane", "no-process-view", "wait", "timeout", "json"])
         #expect(schema.properties["engine"]?.enumValues == ["builtin", "photon"])
         #expect(schema.required.isEmpty)
     }

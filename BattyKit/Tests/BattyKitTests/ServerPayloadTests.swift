@@ -123,5 +123,54 @@ struct ServerPayloadTests {
         #expect(reply.processPanePending == nil)
         #expect(reply.closedPaneIDs == nil)
         #expect(reply.closedTabIDs == nil)
+        #expect(reply.waitResult == nil)
+        #expect(share.wait == nil)
+        #expect(share.waitTimeoutSeconds == nil)
+        #expect(control.wait == nil)
+        #expect(serve.wait == nil)
+        let item = try JSONDecoder().decode(ServerListItem.self, from: Data(#"{"serverID":"\#(UUID().uuidString)","name":"go","port":1,"kind":"terminal","state":"starting","url":"u"}"#.utf8))
+        #expect(item.sessionID == nil)
+        #expect(item.command == nil)
+        #expect(item.cwd == nil)
+        #expect(item.root == nil)
+        #expect(item.startedAt == nil)
+        let state = try JSONDecoder().decode(PaneStateReply.self, from: Data(#"{"sessionID":"\#(UUID().uuidString)","paneID":"\#(UUID().uuidString)","tabID":"\#(UUID().uuidString)","state":"none"}"#.utf8))
+        #expect(state.server == nil)
+    }
+
+    @Test func waitRequestFieldsRoundTrip() throws {
+        let share = ServerShareRequest(port: 9000, wait: true, waitTimeoutSeconds: 12)
+        #expect(try roundTripOffActor(share) == share)
+        let serve = ServerServeRequest(root: "/tmp/site", wait: true, waitTimeoutSeconds: 5)
+        #expect(try roundTripOffActor(serve) == serve)
+        let control = ServerControlRequest(port: 8083, wait: true, waitTimeoutSeconds: 7)
+        #expect(try roundTripOffActor(control) == control)
+    }
+
+    @Test(arguments: ServerWaitResult.allCases)
+    func replyRoundTripsWaitResult(_ result: ServerWaitResult) throws {
+        let reply = ServerReply(serverID: UUID(), url: "u", state: .starting, created: false, waitResult: result)
+        #expect(try roundTripOffActor(reply).waitResult == result)
+    }
+
+    @Test func listItemRoundTripsNewFields() throws {
+        let item = ServerListItem(serverID: UUID(), name: "api", port: 8090, kind: .terminal, state: .listening, url: "u", sessionID: UUID(), command: "go run .", cwd: "/tmp/project", root: "/tmp/site", startedAt: "2027-01-15T08:00:00Z")
+        #expect(try roundTripOffActor(item) == item)
+    }
+
+    @Test func serverWaitRequestAndReplyRoundTrip() throws {
+        let request = ServerWaitRequest(paneID: UUID(), serverID: UUID(), port: 8090, name: "api", waitTimeoutSeconds: 30)
+        #expect(try roundTripOffActor(request) == request)
+        let item = ServerListItem(serverID: UUID(), name: "api", port: 8090, kind: .terminal, state: .crashed, url: "u")
+        let reply = ServerWaitReply(waitResult: .exited, server: item, exitCode: 2)
+        #expect(try roundTripOffActor(reply) == reply)
+        let empty = ServerWaitReply(waitResult: .timedOut)
+        #expect(try roundTripOffActor(empty) == empty)
+    }
+
+    @Test func paneStateReplyRoundTripsServer() throws {
+        let item = ServerListItem(serverID: UUID(), name: "api", port: 8090, kind: .terminal, state: .listening, url: "u", pid: 42)
+        let reply = PaneStateReply(sessionID: UUID(), paneID: UUID(), tabID: UUID(), state: .none, server: item)
+        #expect(try roundTripOffActor(reply) == reply)
     }
 }

@@ -114,6 +114,47 @@ struct AppStateStorePhotonServeTests {
         #expect(result.entry.stopBounds == .photonServe)
     }
 
+    @Test func photonServeWaitRepliesListeningWithProcessPaneID() async throws {
+        let fixture = try PhotonServeFixture()
+        let payload = try JSONEncoder().encode(ServerServeRequest(paneID: fixture.base.callingPaneID, root: fixture.base.root.path, wait: true, waitTimeoutSeconds: 30))
+        let task = Task { await AppXPCService.serverResponse(verb: XPCVerb.serverServe, payload: payload, store: fixture.store, clock: fixture.base.base.clock) }
+        await fixture.base.base.clock.waitForSleepers(2)
+        let entry = try #require(fixture.store.servers.entries.first)
+        fixture.base.base.scanner.listener = FakeProcessTable.listener
+        await entry.performTick()
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
+        #expect(reply.waitResult == .listening)
+        #expect(reply.processPaneID != nil)
+        #expect(reply.engine == .photon)
+    }
+
+    @Test func photonListItemCarriesRootAndCommand() async throws {
+        let fixture = try PhotonServeFixture()
+        let result = try await fixture.serve().get()
+        let item = fixture.store.serverListItem(result.entry)
+        #expect(item.root == fixture.rootPath)
+        #expect(item.command == fixture.expectedCommand(port: 52200))
+        #expect(item.cwd == fixture.rootPath)
+        #expect(item.sessionID == fixture.session.id)
+    }
+
+    @Test func builtinServeWaitRepliesListening() async throws {
+        let fixture = try PhotonServeFixture()
+        let payload = try JSONEncoder().encode(ServerServeRequest(paneID: fixture.base.callingPaneID, root: fixture.base.root.path, engine: .builtin, wait: true, waitTimeoutSeconds: 30))
+        let task = Task { await AppXPCService.serverResponse(verb: XPCVerb.serverServe, payload: payload, store: fixture.store, clock: fixture.base.base.clock) }
+        await fixture.base.base.clock.waitForSleepers(2)
+        let entry = try #require(fixture.store.servers.entries.first)
+        await entry.performTick()
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
+        #expect(reply.waitResult == .listening)
+        #expect(reply.state == .listening)
+        #expect(reply.engine == .builtin)
+    }
+
     @Test func photonEntryRegistersOnItsListenerAndLeavesOnExit() async throws {
         let fixture = try PhotonServeFixture()
         let result = try await fixture.serve().get()

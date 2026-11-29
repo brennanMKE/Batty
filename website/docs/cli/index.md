@@ -664,7 +664,9 @@ Hints: idempotent
 | `--port` | option | integer | yes |  |  |  | TCP port the server listens on (1-65535). |
 | `--split` | option | string | no |  | right, down |  | Where the Process Status Pane goes: right (default) or down. |
 | `--tailnet` | flag | boolean | no | false |  |  | Also share the server on your tailnet with tailscale serve. |
+| `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
 | `--url` | option | string | no |  |  |  | URL to copy and probe. Defaults to http://127.0.0.1:<port>/. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server serve`
 
@@ -685,6 +687,8 @@ Hints: none
 | `--pane` | option | string | no |  |  |  | photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
 | `--port` | option | integer | no |  |  |  | Port to listen on (1-65535). Defaults to a free port. |
 | `--split` | option | string | no |  | right, down |  | photon only: where its terminal Pane goes: right (default) or down. |
+| `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server list`
 
@@ -695,6 +699,7 @@ Hints: read-only, idempotent
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON ({ servers: [...] }) instead of lines. |
+| `--name` | option | string | no |  |  |  | Only the servers with exactly this name. |
 
 ### `batty server stop`
 
@@ -724,6 +729,8 @@ Hints: destructive
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of the id. |
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
+| `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server unshare`
 
@@ -753,6 +760,24 @@ Hints: idempotent, open-world
 | `--off` | flag | boolean | no | false |  |  | Stop sharing the server on the tailnet. |
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
+
+### `batty server wait`
+
+Wait until a server, named by id, port or name, is listening, has ended, or --timeout passes.
+
+For a multi-agent handoff: a port or name may name a server another agent hasn't started yet; an id must exist now. Returns at once for a server already listening. The reply's server has the server list fields.
+
+Hints: read-only, idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `<id>` | positional | string | no |  |  |  | Server id. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (waitResult, exitCode, server) instead of a line. |
+| `--name` | option | string | no |  |  |  | Name of the server, as server list shows it. |
+| `--port` | option | integer | no |  |  |  | Port of the server. |
+| `--timeout` | option | number | no | 60 |  | –86400 | Seconds to wait, at most 86400. Defaults to 60. |
+
+- give exactly one of a server id, --port or --name
 
 ## `agent`
 
@@ -791,8 +816,8 @@ Hints: read-only, idempotent
 | 6 | The app is running but not registered with the broker, and did not re-register within the poll bound. |
 | 7 | Could not determine, deterministically, which on-disk app bundle to target. |
 | 8 | Reached the app, but the Project's startup commands need approval and the prompt in Batty went unanswered. Nothing was opened. |
-| 9 | --wait and pane wait only: the command ran and exited non-zero; the reply's exitCode has its status. |
-| 10 | --wait and pane wait only: the wait ended without an exit status (still running after --timeout, never started or run, or its Tab closed); the reply's waitResult says which. A timed-out command keeps running. |
+| 9 | --wait, pane wait and server wait only: the command ran and exited non-zero (for a server: before listening); the reply's exitCode has its status. |
+| 10 | --wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply's waitResult says which. A timed-out command or server keeps running. |
 | 64 | Invalid CLI syntax (ArgumentParser usage error). |
 
 Every `inputSchema` follows the JSON Schema dialect `https://json-schema.org/draft/2020-12/schema`.

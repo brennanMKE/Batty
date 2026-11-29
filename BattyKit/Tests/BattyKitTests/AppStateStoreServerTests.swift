@@ -70,6 +70,17 @@ final class ServerStoreFixture {
         return (result, terminal, processPane)
     }
 
+    /// A listening server whose terminal backend reruns through a fake sink,
+    /// so a Restart reaches Starting again.
+    func rerunnableListeningServer() async throws -> (result: ServerXPCResult, processPane: UUID) {
+        let (result, _, processPane) = try await listeningServer()
+        let tabID = try #require((result.entry.backend as? TerminalTabServerBackend)?.tabID)
+        let sink = FakeServerTerminalSink()
+        result.entry.replaceBackend(TerminalTabServerBackend(tabID: tabID, command: "go run .", workingDirectory: "/tmp", spawnBaseline: nil, lookup: { _ in sink }))
+        await result.entry.performTick()
+        return (result, processPane)
+    }
+
     func stop(_ entry: ServerEntry, closeTerminal: Bool? = nil) async throws -> ServerReply {
         let result = try store.stopServerForXPC(ServerControlRequest(serverID: entry.id, closeTerminal: closeTerminal)).get()
         await entry.awaitPendingWork()
@@ -603,6 +614,39 @@ struct AppStateStoreServerTests {
         #expect(reply.servers.allSatisfy { $0.tailnetURL == nil })
     }
 
+    @Test func listItemCarriesSessionCommandCwdAndStartedAt() throws {
+        let fixture = ServerStoreFixture()
+        let result = try fixture.store.startServerForXPC(ServerStartRequest(paneID: fixture.callingPaneID, port: 8090, command: "python3 -m http.server 8090", workingDirectory: "/tmp/project")).get()
+        let item = fixture.store.serverListItem(result.entry)
+        #expect(item.sessionID == fixture.session.id)
+        #expect(item.command == "python3 -m http.server 8090")
+        #expect(item.cwd == "/tmp/project")
+        #expect(item.root == nil)
+        #expect(item.startedAt == "1970-01-01T00:00:00Z")
+    }
+
+    @Test func listItemSessionIDIsTheProcessStatusPanesForASharedServer() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let shared = try await fixture.share()
+        let item = fixture.store.serverListItem(shared.entry)
+        #expect(item.processPaneID != nil)
+        #expect(item.sessionID == fixture.session.id)
+        #expect(item.cwd == nil)
+    }
+
+    @Test func restartMovesStartedAtForward() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _) = try await fixture.rerunnableListeningServer()
+        let before = result.entry.startedAt
+        await fixture.clock.advance(by: .seconds(90))
+        _ = try fixture.store.restartServerForXPC(ServerControlRequest(serverID: result.entry.id)).get()
+        await result.entry.awaitPendingWork()
+        #expect(result.entry.startedAt == before.addingTimeInterval(90))
+        #expect(result.entry.state == .starting)
+        #expect(fixture.store.serverListItem(result.entry).startedAt == "1970-01-01T00:01:30Z")
+    }
+
     @Test func stopAndRestartResolveByPortAppWide() async throws {
         let fixture = ServerStoreFixture()
         let started = try fixture.start()
@@ -865,6 +909,214 @@ struct AppXPCServiceServerTests {
         let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
         #expect(reply.serverID == shared.entry.id)
         #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    private func decodeReply(_ response: XPCResponse) throws -> ServerReply {
+        try JSONDecoder().decode(ServerReply.self, from: try #require(response.payload))
+    }
+
+    private func decodeWait(_ response: XPCResponse) throws -> ServerWaitReply {
+        try JSONDecoder().decode(ServerWaitReply.self, from: try #require(response.payload))
+    }
+
+    private func restartPayload(_ entry: ServerEntry, wait: Bool = true, timeout: Double? = 30) throws -> Data {
+        try JSONEncoder().encode(ServerControlRequest(serverID: entry.id, wait: wait ? true : nil, waitTimeoutSeconds: wait ? timeout : nil))
+    }
+
+    private func waitPayload(_ request: ServerWaitRequest) throws -> Data {
+        try JSONEncoder().encode(request)
+    }
+
+    @Test func restartWaitRepliesListeningWithPidAndProcessPaneID() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, processPane) = try await fixture.rerunnableListeningServer()
+        let payload = try restartPayload(result.entry)
+        let task = Task { await respond(fixture, verb: XPCVerb.serverRestart, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        #expect(result.entry.state == .starting)
+        fixture.scanner.listener = 100_950
+        await result.entry.performTick()
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeReply(response)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.state == .listening)
+        #expect(reply.pid == 100_950)
+        #expect(reply.processPaneID == processPane)
+    }
+
+    @Test func restartWaitRepliesExitedWithExitCode() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _) = try await fixture.rerunnableListeningServer()
+        let payload = try restartPayload(result.entry)
+        let task = Task { await respond(fixture, verb: XPCVerb.serverRestart, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        result.entry.receive(.commandFinished(exitCode: 2))
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeReply(response)
+        #expect(reply.waitResult == .exited)
+        #expect(reply.exitCode == 2)
+    }
+
+    @Test func restartWaitTimesOutOnTheInjectedClock() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _) = try await fixture.rerunnableListeningServer()
+        fixture.scanner.listener = nil
+        let payload = try restartPayload(result.entry)
+        let task = Task { await respond(fixture, verb: XPCVerb.serverRestart, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        await fixture.clock.advance(by: .seconds(30))
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeReply(response)
+        #expect(reply.waitResult == .timedOut)
+        #expect(reply.state == .starting)
+    }
+
+    @Test func restartWithoutWaitHasNoWaitResult() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let response = await respond(fixture, verb: XPCVerb.serverRestart, payload: try restartPayload(result.entry, wait: false))
+        #expect(response.ok)
+        #expect(try decodeReply(response).waitResult == nil)
+    }
+
+    @Test(arguments: [1e300, Double.greatestFiniteMagnitude, 0, -1, 86_401])
+    func restartWaitWithAnOutOfRangeTimeoutIsRefused(_ seconds: Double) async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let response = await respond(fixture, verb: XPCVerb.serverRestart, payload: try restartPayload(result.entry, timeout: seconds))
+        #expect(!response.ok)
+        #expect(response.error?.hasPrefix("wait timeout must be") == true)
+        #expect(fixture.signaller.signals.isEmpty)
+    }
+
+    @Test func shareWaitRepliesListeningOnTheFirstTick() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let payload = try JSONEncoder().encode(ServerShareRequest(paneID: fixture.callingPaneID, port: 8083, processView: false, wait: true, waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverShare, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        let entry = try #require(fixture.store.servers.entries.first)
+        await entry.performTick()
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeReply(response)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.pid == FakeProcessTable.listener)
+    }
+
+    @Test func serverWaitByNameResolvesWhenTheServerStartsLater() async throws {
+        let fixture = ServerStoreFixture()
+        let payload = try waitPayload(ServerWaitRequest(name: "api", waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
+        await fixture.clock.waitForSleepers(1)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
+        let started = try fixture.start(name: "api")
+        fixture.scanner.listener = FakeProcessTable.listener
+        await started.entry.performTick()
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.server?.serverID == started.entry.id)
+        #expect(reply.server?.processPaneID != nil)
+        #expect(reply.server?.sessionID == fixture.session.id)
+    }
+
+    @Test func serverWaitByPortReturnsAtOnceForAListeningServer() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let response = await respond(fixture, verb: XPCVerb.serverWait, payload: try waitPayload(ServerWaitRequest(port: 8083)))
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .listening)
+        #expect(reply.server?.serverID == result.entry.id)
+        #expect(reply.server?.pid == FakeProcessTable.listener)
+    }
+
+    @Test func serverWaitReportsExitedWhenTheCommandExits() async throws {
+        let fixture = ServerStoreFixture()
+        let started = try fixture.start()
+        let payload = try waitPayload(ServerWaitRequest(serverID: started.entry.id, waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        started.entry.receive(.commandFinished(exitCode: 2))
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .exited)
+        #expect(reply.exitCode == 2)
+        #expect(reply.server?.state == .crashed)
+    }
+
+    @Test func serverWaitReportsStoppedWhenTheServerIsStoppedWhileWaiting() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        let started = try fixture.start()
+        let payload = try waitPayload(ServerWaitRequest(port: 8083, waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        _ = try await fixture.stop(started.entry)
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .stopped)
+        #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test func serverWaitTimesOutWithNoMatchingServer() async throws {
+        let fixture = ServerStoreFixture()
+        let payload = try waitPayload(ServerWaitRequest(name: "api", waitTimeoutSeconds: 30))
+        let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
+        await fixture.clock.waitForSleepers(1)
+        await fixture.clock.advance(by: .seconds(30))
+        let response = await task.value
+        #expect(response.ok)
+        let reply = try decodeWait(response)
+        #expect(reply.waitResult == .timedOut)
+        #expect(reply.server == nil)
+        #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
+    }
+
+    @Test func serverWaitRefusesAnAmbiguousName() async throws {
+        let fixture = ServerStoreFixture()
+        let a = try fixture.start(port: 8083, name: "api")
+        let b = try fixture.start(port: 8084, name: "api")
+        let response = await respond(fixture, verb: XPCVerb.serverWait, payload: try waitPayload(ServerWaitRequest(name: "api")))
+        #expect(!response.ok)
+        #expect(response.error == ServerXPCError.ambiguousName("api", [a.entry.id, b.entry.id]).message)
+        #expect(response.error?.hasPrefix("2 servers are named api; pass the id (") == true)
+    }
+
+    @Test func serverWaitRefusesAnUnknownID() async throws {
+        let fixture = ServerStoreFixture()
+        let response = await respond(fixture, verb: XPCVerb.serverWait, payload: try waitPayload(ServerWaitRequest(serverID: UUID())))
+        #expect(!response.ok)
+        #expect(response.error == "no server with that id or port")
+    }
+
+    @Test func paneStateOnAServerTerminalTabReportsTheServer() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, terminal, _) = try await fixture.listeningServer()
+        let payload = try JSONEncoder().encode(PaneStateRequest(paneID: terminal, tabID: nil))
+        let response = AppXPCService.paneStateResponse(payload: payload, store: fixture.store)
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(PaneStateReply.self, from: try #require(response.payload))
+        #expect(reply.state == .none)
+        #expect(reply.server?.serverID == result.entry.id)
+        #expect(reply.server?.state == .listening)
+    }
+
+    @Test func paneStateOnAPlainTabHasNoServer() async throws {
+        let fixture = ServerStoreFixture()
+        _ = try fixture.start()
+        let payload = try JSONEncoder().encode(PaneStateRequest(paneID: fixture.callingPaneID, tabID: nil))
+        let response = AppXPCService.paneStateResponse(payload: payload, store: fixture.store)
+        #expect(response.ok)
+        let reply = try JSONDecoder().decode(PaneStateReply.self, from: try #require(response.payload))
+        #expect(reply.server == nil)
     }
 
     @Test func malformedPayloadIsAFailure() async {

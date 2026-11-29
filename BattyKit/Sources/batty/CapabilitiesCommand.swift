@@ -271,6 +271,7 @@ struct CapabilitiesCommand: ParsableCommand {
         "server list": "list",
         "server stop": "stop",
         "server restart": "restart",
+        "server wait": "wait",
         "server unshare": "unshare",
         "server tailnet": "tailnet",
         "server serve": "start",

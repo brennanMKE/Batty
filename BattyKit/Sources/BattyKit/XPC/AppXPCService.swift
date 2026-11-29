@@ -625,7 +625,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 pendingRequests.resolve(requestID, with: Self.encode(await Self.editVerbResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
             }
 
-        case XPCVerb.serverStart, XPCVerb.serverShare, XPCVerb.serverList, XPCVerb.serverUnshare, XPCVerb.serverStop, XPCVerb.serverRestart, XPCVerb.serverServe, XPCVerb.serverTailnet:
+        case XPCVerb.serverStart, XPCVerb.serverShare, XPCVerb.serverList, XPCVerb.serverUnshare, XPCVerb.serverStop, XPCVerb.serverRestart, XPCVerb.serverServe, XPCVerb.serverTailnet, XPCVerb.serverWait:
             Task { @MainActor [pendingRequests, storeProvider, clock] in
                 let response = await Self.serverResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider(), clock: clock)
                 pendingRequests.resolve(requestID, with: Self.encode(response))
@@ -813,17 +813,18 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         case let .failure(error):
             return XPCResponse(ok: false, error: error.message)
         case let .success(found):
-            return encodeReply(paneStateReply(sessionID: found.sessionID, paneID: found.paneID, tab: found.tab))
+            let server = store.serverEntry(terminalTabID: found.tab.id).map(store.serverListItem)
+            return encodeReply(paneStateReply(sessionID: found.sessionID, paneID: found.paneID, tab: found.tab, server: server))
         }
     }
 
     @MainActor
-    static func paneStateReply(sessionID: UUID, paneID: UUID, tab: TabRuntime) -> PaneStateReply {
+    static func paneStateReply(sessionID: UUID, paneID: UUID, tab: TabRuntime, server: ServerListItem? = nil) -> PaneStateReply {
         let format = Date.ISO8601FormatStyle()
         let command = tab.commandRun.command
         switch tab.commandRun.phase {
         case .none:
-            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .none)
+            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .none, server: server)
         case .pending:
             return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .pending, command: command)
         case let .running(startedAt):
@@ -898,11 +899,16 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             result = store.startServerForXPC(request)
             wait = request.wait ?? false
             timeout = request.waitTimeoutSeconds ?? timeout
+        case XPCVerb.serverWait:
+            return await serverWaitResponse(payload: payload, store: store, clock: clock)
         case XPCVerb.serverShare:
             guard let payload, let request = try? decoder.decode(ServerShareRequest.self, from: payload) else {
                 return XPCResponse(ok: false, error: "malformed server share request")
             }
+            if let error = refusedWaitTimeout(request.wait, request.waitTimeoutSeconds) { return error }
             result = await store.shareServerForXPC(request)
+            wait = request.wait ?? false
+            timeout = request.waitTimeoutSeconds ?? timeout
         case XPCVerb.serverList:
             switch store.listServersForXPC() {
             case .failure(let error):
@@ -917,7 +923,10 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             guard let payload, let request = try? decoder.decode(ServerServeRequest.self, from: payload) else {
                 return XPCResponse(ok: false, error: "malformed server serve request")
             }
+            if let error = refusedWaitTimeout(request.wait, request.waitTimeoutSeconds) { return error }
             result = await store.serveStaticForXPC(request)
+            wait = request.wait ?? false
+            timeout = request.waitTimeoutSeconds ?? timeout
         case XPCVerb.serverTailnet:
             guard let payload, let request = try? decoder.decode(ServerTailnetRequest.self, from: payload) else {
                 return XPCResponse(ok: false, error: "malformed server tailnet request")
@@ -930,7 +939,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             switch verb {
             case XPCVerb.serverStop: result = store.stopServerForXPC(request)
             case XPCVerb.serverUnshare: result = store.unshareServerForXPC(request)
-            default: result = store.restartServerForXPC(request)
+            default:
+                if let error = refusedWaitTimeout(request.wait, request.waitTimeoutSeconds) { return error }
+                result = store.restartServerForXPC(request)
+                wait = request.wait ?? false
+                timeout = request.waitTimeoutSeconds ?? timeout
             }
         }
         let outcome: ServerXPCResult
@@ -950,7 +963,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 return XPCResponse(ok: false, error: error)
             }
         }
-        if wait {
+        var waitResult: ServerWaitResult?
+        if wait, verb != XPCVerb.serverStart {
+            let state = await Self.firstState(outcome.entry, clock: clock, timeout: timeout, where: Self.serverWaitEnds)
+            waitResult = Self.waitResult(for: state, listed: store.servers.entry(id: outcome.entry.id) != nil)
+        } else if wait {
             let content = outcome.entry
             let state = await Self.firstStateLeavingStarting(content, clock: clock, timeout: timeout)
             switch state {
@@ -964,7 +981,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 break
             }
         }
-        guard let replyData = try? JSONEncoder().encode(store.serverReply(outcome)) else {
+        var reply = store.serverReply(outcome)
+        reply.waitResult = waitResult
+        guard let replyData = try? JSONEncoder().encode(reply) else {
             return XPCResponse(ok: false, error: "failed to encode server reply")
         }
         logger.info("perform \(verb, privacy: .public) -> server=\(outcome.entry.id, privacy: .public) created=\(outcome.created, privacy: .public)")
@@ -976,6 +995,104 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     /// `WaitTimeout` rejects.
     @MainActor
     static func firstStateLeavingStarting(_ content: ServerEntry, clock: any SchedulingClock, timeout: Double) async -> ServerEntryState? {
+        await firstState(content, clock: clock, timeout: timeout) { $0 != .starting }
+    }
+
+    /// A waited server verb ends once the server listens or stops running.
+    static func serverWaitEnds(_ state: ServerEntryState) -> Bool {
+        if case .listening = state { return true }
+        return !state.isRunning
+    }
+
+    /// The reply's `waitResult` for the state a wait ended in. A server that
+    /// left the list is `stopped` unless it crashed; nil (the bound passed)
+    /// and a still-running state are `timedOut`.
+    static func waitResult(for state: ServerEntryState?, listed: Bool = true) -> ServerWaitResult {
+        if case .crashed? = state { return .exited }
+        if state != nil, !listed { return .stopped }
+        switch state {
+        case .listening?: return .listening
+        case .crashed?: return .exited
+        case .stopped?: return .stopped
+        case nil, .starting?, .stopping?: return .timedOut
+        }
+    }
+
+    private static func refusedWaitTimeout(_ wait: Bool?, _ seconds: Double?) -> XPCResponse? {
+        guard wait == true, let seconds, let error = WaitTimeout.validationError(seconds) else { return nil }
+        return XPCResponse(ok: false, error: "wait timeout \(error)")
+    }
+
+    /// `server wait` (#0756): one bound on `clock` covers both waiting for a
+    /// matching server to appear and waiting for it to listen or end.
+    @MainActor
+    static func serverWaitResponse(payload: Data?, store: AppStateStore, clock: any SchedulingClock) async -> XPCResponse {
+        guard let payload, let request = try? JSONDecoder().decode(ServerWaitRequest.self, from: payload) else {
+            return XPCResponse(ok: false, error: "malformed server wait request")
+        }
+        let seconds = request.waitTimeoutSeconds ?? 60
+        guard let duration = WaitTimeout.duration(seconds) else {
+            return XPCResponse(ok: false, error: "wait timeout " + (WaitTimeout.validationError(seconds) ?? "is out of range"))
+        }
+        let matcher: (ServerEntry) -> Bool
+        switch store.serverWaitMatcher(request) {
+        case .failure(let error): return XPCResponse(ok: false, error: error.message)
+        case .success(let value): matcher = value
+        }
+        enum Ending { case timedOut, ambiguous([ServerEntry]), ended(ServerEntry, ServerEntryState) }
+        var worker: Task<Void, Never>?
+        var timer: Task<Void, Never>?
+        let ending: Ending = await withCheckedContinuation { (continuation: CheckedContinuation<Ending, Never>) in
+            var resumed = false
+            func finish(_ value: Ending) {
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: value)
+            }
+            worker = Task { @MainActor in
+                let matches = await store.servers.waitForEntries(where: matcher)
+                guard !Task.isCancelled else { return }
+                guard matches.count == 1, let entry = matches.first else {
+                    if !matches.isEmpty { finish(.ambiguous(matches)) }
+                    return
+                }
+                let state = await entry.waitForState(Self.serverWaitEnds)
+                guard !Task.isCancelled else { return }
+                finish(.ended(entry, state))
+            }
+            timer = Task { @MainActor in
+                await clock.sleep(for: duration)
+                finish(.timedOut)
+            }
+        }
+        worker?.cancel()
+        timer?.cancel()
+        let reply: ServerWaitReply
+        switch ending {
+        case .ambiguous(let entries):
+            return XPCResponse(ok: false, error: ServerXPCError.ambiguousName(request.name ?? "", entries.map(\.id)).message)
+        case .timedOut:
+            let entry = store.servers.entries.first(where: matcher)
+            reply = ServerWaitReply(waitResult: .timedOut, server: entry.map(store.serverListItem))
+        case .ended(let entry, let state):
+            let result = Self.waitResult(for: state, listed: store.servers.entry(id: entry.id) != nil)
+            var exitCode: Int?
+            switch state {
+            case .crashed(let code): exitCode = code
+            case .stopped(let code, _): exitCode = code
+            default: break
+            }
+            reply = ServerWaitReply(waitResult: result, server: store.serverListItem(entry), exitCode: exitCode)
+        }
+        logger.info("perform serverWait -> \(reply.waitResult.rawValue, privacy: .public)")
+        return encodeReply(reply)
+    }
+
+    /// The first state matching `predicate`, or nil once `timeout` passes on
+    /// `clock`, whichever comes first. nil at once for a timeout
+    /// `WaitTimeout` rejects.
+    @MainActor
+    static func firstState(_ content: ServerEntry, clock: any SchedulingClock, timeout: Double, where predicate: @escaping (ServerEntryState) -> Bool) async -> ServerEntryState? {
         guard let duration = WaitTimeout.duration(timeout) else { return nil }
         var waiter: Task<Void, Never>?
         var timer: Task<Void, Never>?
@@ -987,7 +1104,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 continuation.resume(returning: value)
             }
             waiter = Task { @MainActor in
-                let state = await content.waitForState { $0 != .starting }
+                let state = await content.waitForState(predicate)
                 finish(state)
             }
             timer = Task { @MainActor in

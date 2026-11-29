@@ -28,7 +28,7 @@ struct MCPToolCatalogTests {
     }
 
     @Test func serverVerbsAreToolsInProd() {
-        let serverTools: Set<String> = ["server_start", "server_share", "server_list", "server_stop", "server_restart", "server_unshare", "server_serve", "server_tailnet"]
+        let serverTools: Set<String> = ["server_start", "server_share", "server_list", "server_stop", "server_restart", "server_unshare", "server_serve", "server_tailnet", "server_wait"]
         let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier)
         #expect(serverTools.isSubset(of: Set(catalog(prod).tools.map(\.name))))
     }

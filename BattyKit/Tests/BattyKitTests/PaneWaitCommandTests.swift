@@ -82,6 +82,18 @@ struct PaneStateCLITests {
         #expect(PaneStateCLI.line(for: reply(state, exitCode: exitCode, durationMs: durationMs), calendar: calendar, locale: Locale(identifier: "en_US")) == expected)
     }
 
+    @Test func stateLineNamesTheServer() {
+        let calendar = Calendar(identifier: .gregorian)
+        let server = ServerListItem(serverID: UUID(), name: "api", port: 8090, kind: .terminal, state: .listening, url: "u", pid: 4321)
+        let reply = PaneStateReply(sessionID: UUID(), paneID: UUID(), tabID: UUID(), state: .none, server: server)
+        #expect(PaneStateCLI.line(for: reply, calendar: calendar, locale: Locale(identifier: "en_US")) == "none (server api: listening, pid 4321)")
+        var starting = server
+        starting.state = .starting
+        starting.pid = nil
+        let pending = PaneStateReply(sessionID: UUID(), paneID: UUID(), tabID: UUID(), state: .none, server: starting)
+        #expect(PaneStateCLI.line(for: pending, calendar: calendar, locale: Locale(identifier: "en_US")) == "none (server api: starting)")
+    }
+
     @Test func runningLineShowsTheStartTime() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

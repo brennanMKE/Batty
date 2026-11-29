@@ -27,12 +27,12 @@ struct CapabilitiesCommandTests {
         "project list", "project open", "project create", "project edit", "background list", "background apply",
         "reminder list", "reminder cancel",
         "bell list", "bell clear", "bell jump",
-        "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet",
+        "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet", "server wait",
         "id", "notify", "mcp", "agent install", "agent context", "capabilities",
     ]
 
     static let serverVerbs: Set<String> = [
-        "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet",
+        "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet", "server wait",
     ]
 
     @Test func verbRosterListsEveryShippedVerb() {

@@ -23,6 +23,7 @@ public enum ServerXPCError: Error, Equatable, Sendable {
     case managedServer
     case tailnet(String)
     case photonNotInstalled
+    case ambiguousName(String, [UUID])
 
     public var message: String {
         switch self {
@@ -42,6 +43,8 @@ public enum ServerXPCError: Error, Equatable, Sendable {
         case .managedServer: return "Batty started this server; use batty server stop"
         case .tailnet(let message): return message
         case .photonNotInstalled: return PhotonInstall.notInstalledMessage
+        case .ambiguousName(let name, let ids):
+            return "\(ids.count) servers are named \(name); pass the id (\(ids.map(\.uuidString).joined(separator: ", ")))"
         }
     }
 }
@@ -279,6 +282,7 @@ extension AppStateStore {
                 }
             }
             apply(request.name, processView: request.processView, to: entry)
+            servers.noteEntriesChanged()
             logger.info("server start: reused server \(entry.id, privacy: .public) for port \(port, privacy: .public)")
             return .success(ServerXPCResult(entry: entry, created: false))
         }
@@ -289,6 +293,7 @@ extension AppStateStore {
         let backend = terminalBackend(tabID: tab.id, command: request.command, workingDirectory: cwd, spawnBaseline: spawnBaseline)
         let entry = registerServer(port: port, url: request.url.flatMap(URL.init(string:)), backend: backend, anchorPaneID: callingPaneID)
         apply(request.name, processView: request.processView, to: entry)
+        servers.noteEntriesChanged()
         entry.startBackend()
         logger.info("server start: server \(entry.id, privacy: .public) port \(port, privacy: .public)")
         return .success(ServerXPCResult(entry: entry, created: true))
@@ -323,6 +328,7 @@ extension AppStateStore {
             created = true
         }
         if let name = request.name, entry.customName != name { entry.customName = name }
+        servers.noteEntriesChanged()
         if request.processView != false {
             let anchor = request.paneID.flatMap { locate(paneID: $0) != nil ? $0 : nil } ?? focusedPaneIDFallback()
             ensureProcessStatusPane(for: entry, pid: pid, anchor: anchor, direction: direction(for: request.split))
@@ -362,6 +368,29 @@ extension AppStateStore {
 
     public func listServersForXPC() -> Result<ServerListReply, ServerXPCError> {
         return .success(ServerListReply(servers: servers.entries.map(serverListItem)))
+    }
+
+    /// What `server wait` matches (#0756): an id that exists now, a port, or
+    /// the display name `server list` shows. Either of the last two may
+    /// match a server that doesn't exist yet.
+    public func serverWaitMatcher(_ request: ServerWaitRequest) -> Result<(ServerEntry) -> Bool, ServerXPCError> {
+        if let id = request.serverID {
+            guard servers.entry(id: id) != nil else { return .failure(.unknownServer) }
+            return .success { $0.id == id }
+        }
+        if let rawPort = request.port {
+            guard let port = Self.validPort(rawPort) else { return .failure(.invalidPort) }
+            return .success { $0.port == port }
+        }
+        if let name = request.name {
+            return .success { ServerEntryDisplay.name(for: $0) == name }
+        }
+        return .failure(.unknownServer)
+    }
+
+    /// The tracked server whose terminal Tab is `tabID`.
+    public func serverEntry(terminalTabID tabID: UUID) -> ServerEntry? {
+        servers.entries.first { ($0.backend as? TerminalTabServerBackend)?.tabID == tabID }
     }
 
     private func resolveServer(_ request: ServerControlRequest) -> Result<ServerEntry, ServerXPCError> {
@@ -454,15 +483,24 @@ extension AppStateStore {
         entry.processStatusPaneID.flatMap { processStatusContent(paneID: $0) != nil ? $0 : nil }
     }
 
-    func serverListItem(_ entry: ServerEntry) -> ServerListItem {
+    public func serverListItem(_ entry: ServerEntry) -> ServerListItem {
         let wire = wireState(entry)
         let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID
+        let terminalPaneID = tabID.flatMap(paneID(holdingTab:))
+        let processPaneID = liveProcessPaneID(entry)
+        let sessionID = [terminalPaneID, processPaneID, entry.anchorPaneID].lazy
+            .compactMap { $0.flatMap { self.locate(paneID: $0)?.1.id } }.first
         return ServerListItem(
             serverID: entry.id, name: ServerEntryDisplay.name(for: entry), port: Int(entry.port),
             kind: ServerEntryDisplay.kind(for: entry), state: wire.state, url: entry.url.absoluteString,
             tailnetURL: entry.tailnetURL?.absoluteString, pid: wire.pid,
-            terminalPaneID: tabID.flatMap(paneID(holdingTab:)), processPaneID: liveProcessPaneID(entry),
-            engine: entry.served?.engine
+            terminalPaneID: terminalPaneID, processPaneID: processPaneID,
+            engine: entry.served?.engine,
+            sessionID: sessionID,
+            command: entry.backend.command ?? entry.recoveredCommandLine,
+            cwd: entry.backend.workingDirectory,
+            root: entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root,
+            startedAt: entry.startedAt.formatted(Date.ISO8601FormatStyle())
         )
     }
 

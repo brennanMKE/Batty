@@ -664,6 +664,34 @@ batty server start --port 8083 --wait --json -- go run .
   `closedTabIDs`.
 - `--name api` titles the terminal Tab "api" as well, unless the user
   renamed the Tab.
+- `server restart`, `server serve` and `server share` take `--wait
+  [--timeout S]` too. Their outcome is in the reply's `waitResult`
+  (`listening`, `exited`, `stopped`, `timedOut`), printed in every case, and
+  the exit code is `0` (listening), `9` (the command exited non-zero before
+  listening) or `10` (stopped, exited 0, or still starting at the timeout;
+  the server keeps running). `server start --wait` keeps its exit `4`.
+- `server list --json` items carry `sessionID`, `command`, `cwd`, `root` and
+  `startedAt`; `--name api` keeps only the servers named exactly `api`. A
+  stopped server leaves the list. `pane state` on a server's terminal Pane
+  reports `none (server api: listening, pid N)`, with the server in the
+  reply's `server` field.
+
+Hand a server from one agent to another with `server wait`. The checker can
+start waiting before the server exists:
+
+```bash
+# Agent A, in its own Session
+batty server start --port 8090 --name api -- python3 -m http.server 8090
+# Agent B, anywhere
+batty server wait --name api --timeout 60 --json
+# {"waitResult": "listening", "server": {"serverID": "...", "sessionID": "...", "url": "http://127.0.0.1:8090/", "pid": 41823, ...}}
+```
+
+`server wait` takes exactly one of a server id (which must exist now),
+`--port` or `--name` (either may appear later). It returns at once for a
+server already listening, refuses a name more than one server has, and
+exits `0`, `9` or `10` like `--wait` above; with no matching server by the
+timeout the reply has `waitResult: timedOut` and no `server`.
 
 Share a server that is already running:
 

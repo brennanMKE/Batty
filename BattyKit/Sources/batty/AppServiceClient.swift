@@ -264,6 +264,10 @@ nonisolated enum AppServiceClient {
         return outcome
     }
 
+    static func serverWait(request: ServerWaitRequest, endpoint: NSXPCListenerEndpoint, timeout: TimeInterval) -> Outcome<ServerWaitReply> {
+        perform(verb: XPCVerb.serverWait, requestPayload: try? JSONEncoder().encode(request), endpoint: endpoint, timeout: timeout, logLabel: XPCVerb.serverWait)
+    }
+
     static func serverList(endpoint: NSXPCListenerEndpoint, timeout: TimeInterval) -> Outcome<ServerListReply> {
         perform(verb: XPCVerb.serverList, requestPayload: nil, endpoint: endpoint, timeout: timeout, logLabel: XPCVerb.serverList)
     }

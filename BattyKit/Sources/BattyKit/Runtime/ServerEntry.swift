@@ -72,6 +72,9 @@ public final class ServerEntry {
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
 
     @ObservationIgnored private let clock: SchedulingClock
+    /// When Batty last started the server: creation, then each Restart,
+    /// `replaceBackend` or reused start (#0756).
+    @ObservationIgnored public private(set) var startedAt: Date
     @ObservationIgnored private let scanner: PortListenerScanning
     @ObservationIgnored private let probe: HTTPProbing
     @ObservationIgnored private let commandLineProvider: @MainActor (pid_t) -> String?
@@ -147,6 +150,7 @@ public final class ServerEntry {
         self.backend = backend
         self.state = .starting
         self.clock = clock
+        self.startedAt = clock.now
         self.scanner = scanner
         self.probe = probe ?? URLSessionHTTPProbe()
         self.commandLineProvider = commandLineProvider
@@ -471,6 +475,7 @@ public final class ServerEntry {
     }
 
     private func beginStarting() {
+        startedAt = clock.now
         stopRequested = false
         stopRefusal = nil
         finishedDuringStop = false

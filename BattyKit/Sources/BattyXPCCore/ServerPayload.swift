@@ -3,8 +3,8 @@
 import Foundation
 
 /// Payloads for the `serverStart`, `serverShare`, `serverServe`,
-/// `serverList`, `serverStop`, `serverRestart`, `serverUnshare` and
-/// `serverTailnet` XPC verbs (#0648, #0692, #0694). `nonisolated` at the type level for the
+/// `serverList`, `serverStop`, `serverRestart`, `serverUnshare`,
+/// `serverTailnet` and `serverWait` XPC verbs (#0648, #0692, #0694, #0756). `nonisolated` at the type level for the
 /// same reason as every other payload in this module.
 
 /// Where `server start` puts its terminal Pane, split from the calling Pane.
@@ -19,6 +19,17 @@ public nonisolated enum ServerState: String, Codable, Sendable {
     case stopping
     case stopped
     case crashed
+}
+
+/// How a waited server verb ended (#0756): `listening`; `exited` (the
+/// command exited before listening, without a Stop); `stopped` (a Stop, the
+/// terminal closed, or the server left the list); `timedOut` (still
+/// starting, or no matching server, at the bound).
+public nonisolated enum ServerWaitResult: String, Codable, Sendable, CaseIterable {
+    case listening
+    case exited
+    case stopped
+    case timedOut
 }
 
 public nonisolated struct ServerStartRequest: Codable, Sendable, Equatable {
@@ -64,8 +75,12 @@ public nonisolated struct ServerShareRequest: Codable, Sendable, Equatable {
     public var processView: Bool?
     /// True also shares the server on the tailnet (#0694).
     public var tailnet: Bool?
+    public var wait: Bool?
+    public var waitTimeoutSeconds: Double?
 
-    public init(paneID: UUID? = nil, port: Int, url: String? = nil, name: String? = nil, split: ServerSplit? = nil, processView: Bool? = nil, tailnet: Bool? = nil) {
+    public init(paneID: UUID? = nil, port: Int, url: String? = nil, name: String? = nil, split: ServerSplit? = nil, processView: Bool? = nil, tailnet: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil) {
+        self.wait = wait
+        self.waitTimeoutSeconds = waitTimeoutSeconds
         self.paneID = paneID
         self.port = port
         self.url = url
@@ -114,8 +129,12 @@ public nonisolated struct ServerServeRequest: Codable, Sendable, Equatable {
     public var searchPath: String?
     /// False skips the Process Status Pane of a photon server. Nil means open it.
     public var processView: Bool?
+    public var wait: Bool?
+    public var waitTimeoutSeconds: Double?
 
-    public init(paneID: UUID? = nil, root: String, port: Int? = nil, open: Bool? = nil, inject: Bool? = nil, split: ServerSplit? = nil, engine: ServeEngine? = nil, searchPath: String? = nil, processView: Bool? = nil) {
+    public init(paneID: UUID? = nil, root: String, port: Int? = nil, open: Bool? = nil, inject: Bool? = nil, split: ServerSplit? = nil, engine: ServeEngine? = nil, searchPath: String? = nil, processView: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil) {
+        self.wait = wait
+        self.waitTimeoutSeconds = waitTimeoutSeconds
         self.processView = processView
         self.paneID = paneID
         self.root = root
@@ -136,8 +155,14 @@ public nonisolated struct ServerControlRequest: Codable, Sendable, Equatable {
     /// `server stop` only: also closes the server's terminal Tab. Restart
     /// and unshare ignore it.
     public var closeTerminal: Bool?
+    /// `server restart` only: reply once the server listens, exits or
+    /// `waitTimeoutSeconds` passes. Stop and unshare ignore them.
+    public var wait: Bool?
+    public var waitTimeoutSeconds: Double?
 
-    public init(paneID: UUID? = nil, serverID: UUID? = nil, port: Int? = nil, closeTerminal: Bool? = nil) {
+    public init(paneID: UUID? = nil, serverID: UUID? = nil, port: Int? = nil, closeTerminal: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil) {
+        self.wait = wait
+        self.waitTimeoutSeconds = waitTimeoutSeconds
         self.closeTerminal = closeTerminal
         self.paneID = paneID
         self.serverID = serverID
@@ -174,8 +199,12 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     public var closedPaneIDs: [UUID]?
     /// `server stop`: the Tabs the stop closed. Nil when none closed.
     public var closedTabIDs: [UUID]?
+    /// How a `--wait` on restart, serve or share ended; nil when the request
+    /// didn't wait (#0756).
+    public var waitResult: ServerWaitResult?
 
-    public init(serverID: UUID, terminalPaneID: UUID? = nil, tabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil) {
+    public init(serverID: UUID, terminalPaneID: UUID? = nil, tabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil) {
+        self.waitResult = waitResult
         self.processPanePending = processPanePending
         self.closedPaneIDs = closedPaneIDs
         self.closedTabIDs = closedTabIDs
@@ -221,8 +250,22 @@ public nonisolated struct ServerListItem: Codable, Sendable, Equatable {
     public var processPaneID: UUID?
     /// The engine of a `server serve` entry; nil for other servers.
     public var engine: ServeEngine?
+    /// The Session holding the terminal Pane, else the Process Status Pane,
+    /// else the Pane the server was started from (#0756).
+    public var sessionID: UUID?
+    public var command: String?
+    public var cwd: String?
+    /// The served folder of a `server serve` entry.
+    public var root: String?
+    /// ISO 8601: when Batty last started (or shared) the server.
+    public var startedAt: String?
 
-    public init(serverID: UUID, name: String, port: Int, kind: ServerKind, state: ServerState, url: String, tailnetURL: String? = nil, pid: Int32? = nil, terminalPaneID: UUID? = nil, processPaneID: UUID? = nil, engine: ServeEngine? = nil) {
+    public init(serverID: UUID, name: String, port: Int, kind: ServerKind, state: ServerState, url: String, tailnetURL: String? = nil, pid: Int32? = nil, terminalPaneID: UUID? = nil, processPaneID: UUID? = nil, engine: ServeEngine? = nil, sessionID: UUID? = nil, command: String? = nil, cwd: String? = nil, root: String? = nil, startedAt: String? = nil) {
+        self.sessionID = sessionID
+        self.command = command
+        self.cwd = cwd
+        self.root = root
+        self.startedAt = startedAt
         self.engine = engine
         self.serverID = serverID
         self.name = name
@@ -243,5 +286,37 @@ public nonisolated struct ServerListReply: Codable, Sendable, Equatable {
 
     public init(servers: [ServerListItem]) {
         self.servers = servers
+    }
+}
+
+/// `batty server wait` (#0756): waits for one server, named by id (must
+/// exist now), port or display name (either may appear later).
+public nonisolated struct ServerWaitRequest: Codable, Sendable, Equatable {
+    public var paneID: UUID?
+    public var serverID: UUID?
+    public var port: Int?
+    public var name: String?
+    public var waitTimeoutSeconds: Double?
+
+    public init(paneID: UUID? = nil, serverID: UUID? = nil, port: Int? = nil, name: String? = nil, waitTimeoutSeconds: Double? = nil) {
+        self.paneID = paneID
+        self.serverID = serverID
+        self.port = port
+        self.name = name
+        self.waitTimeoutSeconds = waitTimeoutSeconds
+    }
+}
+
+/// `server` is nil only when no server matched before the timeout.
+public nonisolated struct ServerWaitReply: Codable, Sendable, Equatable {
+    public var waitResult: ServerWaitResult
+    public var server: ServerListItem?
+    /// The exit code of a server that exited or stopped.
+    public var exitCode: Int?
+
+    public init(waitResult: ServerWaitResult, server: ServerListItem? = nil, exitCode: Int? = nil) {
+        self.waitResult = waitResult
+        self.server = server
+        self.exitCode = exitCode
     }
 }

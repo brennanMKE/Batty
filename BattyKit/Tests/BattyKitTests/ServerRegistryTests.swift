@@ -118,6 +118,36 @@ struct ServerRegistryTests {
         #expect(registry.activeEntries.map(\.id) == [running.id])
         registry.remove(id: running.id)
     }
+
+    @Test func waitForEntriesResolvesOnRegister() async {
+        let a = external(port: 8001)
+        let task = Task { await registry.waitForEntries { $0.port == 8001 } }
+        await Task.yield()
+        registry.register(a)
+        #expect(await task.value.map(\.id) == [a.id])
+        registry.remove(id: a.id)
+    }
+
+    @Test func waitForEntriesResolvesOnNoteEntriesChanged() async {
+        let a = external(port: 8001)
+        registry.register(a)
+        let task = Task { await registry.waitForEntries { $0.customName == "api" } }
+        await Task.yield()
+        #expect(registry.pendingEntryWaiterCount == 1)
+        a.customName = "api"
+        registry.noteEntriesChanged()
+        #expect(await task.value.map(\.id) == [a.id])
+        registry.remove(id: a.id)
+    }
+
+    @Test func waitForEntriesReturnsEmptyWhenCancelled() async {
+        let task = Task { await registry.waitForEntries { $0.port == 8001 } }
+        task.cancel()
+        #expect(await task.value.isEmpty)
+        let a = external(port: 8001)
+        registry.register(a)
+        registry.remove(id: a.id)
+    }
 }
 
 @MainActor

@@ -252,6 +252,11 @@ public nonisolated enum XPCVerb {
     /// shared server.
     public static let serverRestart = "serverRestart"
 
+    /// #0756: waits until a server (by id, port or name; port and name may
+    /// not exist yet) listens, ends, or the timeout passes. Request payload
+    /// is `ServerWaitRequest`; the reply is `ServerWaitReply`.
+    public static let serverWait = "serverWait"
+
     /// #0649: serves a folder from inside Batty on 127.0.0.1 in a Server
     /// Pane. Request `ServerServeRequest`, reply `ServerReply`. Fails with
     /// the `servers` flag off.

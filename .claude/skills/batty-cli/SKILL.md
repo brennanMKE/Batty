@@ -93,10 +93,10 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 ```sh
 "$BATTY" server start --port 8083 --wait --json -- go run .
 "$BATTY" server serve ./dist --json
-"$BATTY" server list --json
+"$BATTY" server list --json            # --name X; or server wait --name X --json for another agent's server
 ```
 
-`server serve` uses PhotonHTTP's `photon` when it is installed, else Batty's built-in server; `--engine builtin|photon` picks one.
+`server serve` uses PhotonHTTP's `photon` when it is installed, else Batty's built-in server; `--engine builtin|photon` picks one. `restart`, `serve` and `share` take `--wait` too (exit 0/9/10, `waitResult` in the reply); never poll `server list`.
 
 Batty has no web view or in-app browser. To look at or test a page, use the webdriver the developer has told you about (for example `safaridriver`, after they run `safaridriver --enable` once) against the URL from `"$BATTY" server list --json`.
 Batty never launches a browser or a browser automation tool, and you don't open a browser yourself unless asked.

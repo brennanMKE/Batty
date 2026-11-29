@@ -64,8 +64,12 @@ public nonisolated struct PaneStateReply: Codable, Sendable, Equatable {
     public let durationMs: Int?
     public let startedAt: String?
     public let endedAt: String?
+    /// Set when the Tab is a tracked server's terminal Tab (#0756); its
+    /// `state` stays `none`, because no `--command` run is recorded there.
+    public let server: ServerListItem?
 
-    public init(sessionID: UUID, paneID: UUID, tabID: UUID, state: CommandRunStateName, command: String? = nil, exitCode: Int? = nil, durationMs: Int? = nil, startedAt: String? = nil, endedAt: String? = nil) {
+    public init(sessionID: UUID, paneID: UUID, tabID: UUID, state: CommandRunStateName, command: String? = nil, exitCode: Int? = nil, durationMs: Int? = nil, startedAt: String? = nil, endedAt: String? = nil, server: ServerListItem? = nil) {
+        self.server = server
         self.sessionID = sessionID
         self.paneID = paneID
         self.tabID = tabID

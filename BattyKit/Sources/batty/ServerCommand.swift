@@ -12,8 +12,8 @@ import Foundation
 struct ServerNounCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "server",
-        abstract: "Start, share, serve, list, stop, restart, unshare or share on the tailnet a dev server listed in the toolbar's Servers.",
-        subcommands: [ServerStartCommand.self, ServerShareCommand.self, ServerServeCommand.self, ServerListCommand.self, ServerStopCommand.self, ServerRestartCommand.self, ServerUnshareCommand.self, ServerTailnetCommand.self]
+        abstract: "Start, share, serve, list, stop, restart, unshare, share on the tailnet or wait for a dev server listed in the toolbar's Servers.",
+        subcommands: [ServerStartCommand.self, ServerShareCommand.self, ServerServeCommand.self, ServerListCommand.self, ServerStopCommand.self, ServerRestartCommand.self, ServerUnshareCommand.self, ServerTailnetCommand.self, ServerWaitCommand.self]
     )
 }
 
@@ -88,6 +88,49 @@ private nonisolated func sendServer(verb: String, request: some Encodable, json:
         throw ExitCode(XPCExitCode.requestFailed)
     }
     return reply
+}
+
+/// Sends a waitable `server` verb; after the reply prints, exits by its
+/// `waitResult` (#0756).
+private nonisolated func sendWaitedServer(verb: String, request: some Encodable, json: Bool, timeout: TimeInterval, wait: Bool, waitSeconds: Double) throws {
+    let reply = try sendServer(verb: verb, request: request, json: json, timeout: timeout)
+    guard wait else { return }
+    let (status, message) = ServerWaitCLI.exit(for: reply.waitResult, exitCode: reply.exitCode, timeout: waitSeconds, waited: true)
+    if let message { fputs("batty: \(message)\n", stderr) }
+    if status != 0 { throw ExitCode(status) }
+}
+
+/// How a waited server verb exits (#0756, #0753 D1): 0 listening; 9 the
+/// command exited non-zero before listening; 10 any other ending; 4 when
+/// the app replied without waiting (an older Batty).
+nonisolated enum ServerWaitCLI {
+    static func exit(for result: ServerWaitResult?, exitCode: Int?, timeout: Double, waited: Bool) -> (status: Int32, message: String?) {
+        guard waited else { return (0, nil) }
+        switch result {
+        case nil:
+            return (XPCExitCode.requestFailed, "this Batty app didn't wait; update Batty")
+        case .listening?:
+            return (0, nil)
+        case .exited?:
+            if let exitCode, exitCode != 0 {
+                return (XPCExitCode.commandFailed, "server exited \(exitCode) before listening")
+            }
+            return (XPCExitCode.waitIncomplete, "server exited " + (exitCode.map(String.init) ?? "with an unknown status") + " before listening")
+        case .stopped?:
+            return (XPCExitCode.waitIncomplete, "server stopped before listening")
+        case .timedOut?:
+            let seconds = timeout.rounded() == timeout ? String(Int(timeout)) : String(timeout)
+            return (XPCExitCode.waitIncomplete, "still starting after \(seconds) seconds; the server keeps running")
+        }
+    }
+
+    static func validate(wait: Bool, timeout: Double?) throws {
+        guard let timeout else { return }
+        guard wait else { throw ValidationError("--timeout requires --wait") }
+        if let error = WaitTimeout.validationError(timeout) { throw ValidationError("--timeout \(error)") }
+    }
+
+    static let discussion = "--wait waits until the server listens (exit 0), its command exits non-zero first (exit 9), or it stops, exits 0 or is still starting at --timeout (exit 10); the --json reply's waitResult (listening, exited, stopped, timedOut) says which, and is printed in every case."
 }
 
 /// `tailscale serve` may run an HTTPS-certificate flow; the app bounds each
@@ -191,7 +234,7 @@ struct ServerShareCommand: ParsableCommand {
         Running share again for the same port returns the same server and \
         reuses its Process Status Pane. --tailnet also runs batty server \
         tailnet; if that step fails the share stands and the command exits \
-        nonzero.
+        nonzero. \(ServerWaitCLI.discussion)
         """
     )
 
@@ -216,33 +259,56 @@ struct ServerShareCommand: ParsableCommand {
     @Flag(name: .long, help: "Also share the server on your tailnet with tailscale serve.")
     var tailnet = false
 
+    @Flag(name: .long, help: waitHelp)
+    var wait = false
+
+    @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
+    var timeout: Double?
+
     @Flag(name: .long, help: "Emit JSON (serverID, name, kind, processPaneID, url, tailnetURL, pid, state) instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
         try validatePort(port)
+        try ServerWaitCLI.validate(wait: wait, timeout: timeout)
     }
 
     nonisolated func request() throws -> ServerShareRequest {
         ServerShareRequest(
             paneID: try resolveCallingPaneID(flag: pane), port: port, url: url, name: name,
-            split: split, processView: noProcessView ? false : nil, tailnet: tailnet ? true : nil
+            split: split, processView: noProcessView ? false : nil, tailnet: tailnet ? true : nil,
+            wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? 60) : nil
         )
     }
 
     nonisolated func run() throws {
-        _ = try sendServer(verb: XPCVerb.serverShare, request: try request(), json: json, timeout: tailnet ? tailnetTimeout : serverStopTimeout)
+        let base = tailnet ? tailnetTimeout : serverStopTimeout
+        try sendWaitedServer(verb: XPCVerb.serverShare, request: try request(), json: json, timeout: (wait ? timeout ?? 60 : 0) + base, wait: wait, waitSeconds: timeout ?? 60)
     }
 }
 
 struct ServerListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
-        abstract: "List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url."
+        abstract: "List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url.",
+        discussion: """
+        This is how another Session or agent finds a server. --json items \
+        also carry sessionID, command, cwd, root, startedAt, pid, \
+        terminalPaneID and processPaneID. --name keeps only the servers with \
+        exactly that name. A stopped server leaves the list.
+        """
     )
+
+    @Option(name: .long, help: "Only the servers with exactly this name.")
+    var name: String?
 
     @Flag(name: .long, help: "Emit JSON ({ servers: [...] }) instead of lines.")
     var json = false
+
+    nonisolated static func filtered(_ reply: ServerListReply, name: String?) -> ServerListReply {
+        guard let name else { return reply }
+        return ServerListReply(servers: reply.servers.filter { $0.name == name })
+    }
 
     nonisolated static func lines(_ reply: ServerListReply) -> [String] {
         reply.servers.map { item in
@@ -254,7 +320,7 @@ struct ServerListCommand: ParsableCommand {
 
     nonisolated func run() throws {
         let endpoint = try resolveServerEndpoint()
-        let reply = try failOutcome(AppServiceClient.serverList(endpoint: endpoint, timeout: serverStopTimeout))
+        let reply = Self.filtered(try failOutcome(AppServiceClient.serverList(endpoint: endpoint, timeout: serverStopTimeout)), name: name)
         if json {
             try printJSON(reply)
         } else {
@@ -279,7 +345,7 @@ struct ServerServeCommand: ParsableCommand {
         only. photon opens a Process Status Pane once it listens \
         (--no-process-view skips it); until then a --json reply has \
         processPanePending: true. Running serve again on the same folder \
-        reuses its server. batty server stop stops it.
+        reuses its server. batty server stop stops it. \(ServerWaitCLI.discussion)
         """
     )
 
@@ -307,11 +373,18 @@ struct ServerServeCommand: ParsableCommand {
     @Flag(name: .long, help: "photon only: don't open a Process Status Pane on the server's process.")
     var noProcessView = false
 
+    @Flag(name: .long, help: waitHelp)
+    var wait = false
+
+    @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
+    var timeout: Double?
+
     @Flag(name: .long, help: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
         if let port { try validatePort(port) }
+        try ServerWaitCLI.validate(wait: wait, timeout: timeout)
     }
 
     nonisolated func request(currentDirectory: String = FileManager.default.currentDirectoryPath, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> ServerServeRequest {
@@ -319,11 +392,12 @@ struct ServerServeCommand: ParsableCommand {
         return ServerServeRequest(
             paneID: try resolveCallingPaneID(flag: pane), root: root, port: port,
             open: open ? true : nil, inject: noInject ? false : nil, split: split,
-            engine: engine, searchPath: environment["PATH"], processView: noProcessView ? false : nil)
+            engine: engine, searchPath: environment["PATH"], processView: noProcessView ? false : nil,
+            wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? 60) : nil)
     }
 
     nonisolated func run() throws {
-        _ = try sendServer(verb: XPCVerb.serverServe, request: try request(), json: json, timeout: serverStopTimeout)
+        try sendWaitedServer(verb: XPCVerb.serverServe, request: try request(), json: json, timeout: (wait ? timeout ?? 60 : 0) + serverStopTimeout, wait: wait, waitSeconds: timeout ?? 60)
     }
 }
 
@@ -386,7 +460,8 @@ struct ServerStopCommand: ParsableCommand {
 struct ServerRestartCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "restart",
-        abstract: "Stop a server Batty started and run its command again. Refused for a shared server."
+        abstract: "Stop a server Batty started and run its command again. Refused for a shared server.",
+        discussion: ServerWaitCLI.discussion
     )
 
     @Argument(help: "Server id. Omit to name it by --port.")
@@ -398,15 +473,98 @@ struct ServerRestartCommand: ParsableCommand {
     @Option(name: .long, help: "Accepted for compatibility; has no effect.")
     var pane: String?
 
+    @Flag(name: .long, help: waitHelp)
+    var wait = false
+
+    @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
+    var timeout: Double?
+
     @Flag(name: .long, help: "Emit JSON instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
         _ = try controlRequest(id: id, port: port, pane: nil)
+        try ServerWaitCLI.validate(wait: wait, timeout: timeout)
+    }
+
+    nonisolated func request() throws -> ServerControlRequest {
+        var request = try controlRequest(id: id, port: port, pane: pane)
+        if wait {
+            request.wait = true
+            request.waitTimeoutSeconds = timeout ?? 60
+        }
+        return request
     }
 
     nonisolated func run() throws {
-        _ = try sendServer(verb: XPCVerb.serverRestart, request: try controlRequest(id: id, port: port, pane: pane), json: json, timeout: serverStopTimeout)
+        try sendWaitedServer(verb: XPCVerb.serverRestart, request: try request(), json: json, timeout: (wait ? timeout ?? 60 : 0) + serverStopTimeout, wait: wait, waitSeconds: timeout ?? 60)
+    }
+}
+
+private nonisolated let waitHelp: ArgumentHelp = "Wait until the server listens, exits, or --timeout passes; exits 0, 9 or 10."
+
+struct ServerWaitCommand: ParsableCommand {
+    static let missingTargetMessage = "give exactly one of a server id, --port or --name"
+
+    static let configuration = CommandConfiguration(
+        commandName: "wait",
+        abstract: "Wait until a server, named by id, port or name, is listening, has ended, or --timeout passes.",
+        discussion: """
+        Example: batty server wait --name api --timeout 60 --json
+
+        A --port or --name may name a server that doesn't exist yet, for \
+        example one another agent is about to start; an id must exist now. \
+        The name is the one batty server list shows; more than one server \
+        with it is refused. The timeout covers waiting for the server to \
+        appear and to listen. Exits 0 when it listens, 9 when its command \
+        exited non-zero, and 10 when it stopped, exited 0 or --timeout \
+        passed; the --json reply (waitResult, exitCode, and server with the \
+        server list fields, absent when nothing matched) is printed in \
+        every case. Plain output is serverID, state and url, tab-separated.
+        """
+    )
+
+    @Argument(help: "Server id.")
+    var id: String?
+
+    @Option(name: .long, help: "Port of the server.")
+    var port: Int?
+
+    @Option(name: .long, help: "Name of the server, as server list shows it.")
+    var name: String?
+
+    @Option(name: .long, help: "Seconds to wait, at most 86400. Defaults to 60.")
+    var timeout: Double = 60
+
+    @Flag(name: .long, help: "Emit JSON (waitResult, exitCode, server) instead of a line.")
+    var json = false
+
+    nonisolated func validate() throws {
+        guard [id != nil, port != nil, name != nil].filter({ $0 }).count == 1 else {
+            throw ValidationError(Self.missingTargetMessage)
+        }
+        if let port { try validatePort(port) }
+        if let id, UUID(uuidString: id) == nil { throw ValidationError("invalid server id: \(id)") }
+        if let error = WaitTimeout.validationError(timeout) { throw ValidationError("--timeout \(error)") }
+    }
+
+    nonisolated func request() throws -> ServerWaitRequest {
+        ServerWaitRequest(serverID: id.flatMap(UUID.init(uuidString:)), port: port, name: name, waitTimeoutSeconds: timeout)
+    }
+
+    nonisolated func run() throws {
+        let endpoint = try resolveServerEndpoint()
+        let reply = try failOutcome(AppServiceClient.serverWait(request: try request(), endpoint: endpoint, timeout: timeout + serverStopTimeout))
+        if json {
+            try printJSON(reply)
+        } else if let server = reply.server {
+            print([server.serverID.uuidString, server.state.rawValue, server.url].joined(separator: "\t"))
+        }
+        let (status, message) = ServerWaitCLI.exit(for: reply.waitResult, exitCode: reply.exitCode, timeout: timeout, waited: true)
+        if let message {
+            fputs("batty: \(reply.server == nil && reply.waitResult == .timedOut ? "no matching server after \(Int(timeout)) seconds" : message)\n", stderr)
+        }
+        if status != 0 { throw ExitCode(status) }
     }
 }
 
@@ -523,14 +681,19 @@ extension ServerShareCommand: CapabilitiesDescribable {
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane the Process Status Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane.", required: false),
             "no-process-view": noProcessViewProperty,
             "tailnet": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--tailnet"], type: "boolean", description: "Also share the server on your tailnet with tailscale serve.", required: false, defaultValue: "false"),
+            "wait": waitProperty,
+            "timeout": timeoutProperty,
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, processPaneID, url, tailnetURL, pid, state) instead of the id.", required: false, defaultValue: "false"),
         ], required: ["port"])
     }
 }
 
+private nonisolated let waitProperty = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.", required: false, defaultValue: "false")
+
 extension ServerListCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
+            "name": CapabilitiesPropertyPayload(cliKind: .option, names: ["--name"], type: "string", description: "Only the servers with exactly this name.", required: false),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON ({ servers: [...] }) instead of lines.", required: false, defaultValue: "false"),
         ])
     }
@@ -549,6 +712,8 @@ extension ServerServeCommand: CapabilitiesDescribable {
             "split": CapabilitiesPropertyPayload(cliKind: .option, names: ["--split"], type: "string", description: "photon only: where its terminal Pane goes: right (default) or down.", required: false, enumValues: ServerSplit.allCases.map(\.rawValue)),
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane.", required: false),
             "no-process-view": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-process-view"], type: "boolean", description: "photon only: don't open a Process Status Pane on the server's process.", required: false, defaultValue: "false"),
+            "wait": waitProperty,
+            "timeout": timeoutProperty,
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.", required: false, defaultValue: "false"),
         ])
     }
@@ -575,7 +740,25 @@ extension ServerStopCommand: CapabilitiesDescribable {
 }
 
 extension ServerRestartCommand: CapabilitiesDescribable {
-    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { controlSchema() }
+    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
+        controlSchema(extra: ["wait": waitProperty, "timeout": timeoutProperty])
+    }
+}
+
+extension ServerWaitCommand: CapabilitiesDescribable {
+    nonisolated static var agentNotes: String? { "For a multi-agent handoff: a port or name may name a server another agent hasn't started yet; an id must exist now. Returns at once for a server already listening. The reply's server has the server list fields." }
+
+    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
+        CapabilitiesInputSchemaPayload(properties: [
+            "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Server id.", required: false),
+            "port": CapabilitiesPropertyPayload(cliKind: .option, names: ["--port"], type: "integer", description: "Port of the server.", required: false),
+            "name": CapabilitiesPropertyPayload(cliKind: .option, names: ["--name"], type: "string", description: "Name of the server, as server list shows it.", required: false),
+            "timeout": CapabilitiesPropertyPayload(cliKind: .option, names: ["--timeout"], type: "number", description: "Seconds to wait, at most 86400. Defaults to 60.", required: false, defaultValue: "60", maximum: Int(WaitTimeout.maximumSeconds)),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (waitResult, exitCode, server) instead of a line.", required: false, defaultValue: "false"),
+        ], conflicts: [
+            .exactlyOne(["id", "port", "name"], description: missingTargetMessage),
+        ])
+    }
 }
 
 extension ServerUnshareCommand: CapabilitiesDescribable {

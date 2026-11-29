@@ -39,11 +39,11 @@
     },
     {
       "code" : 9,
-      "meaning" : "--wait and pane wait only: the command ran and exited non-zero; the reply's exitCode has its status."
+      "meaning" : "--wait, pane wait and server wait only: the command ran and exited non-zero (for a server: before listening); the reply's exitCode has its status."
     },
     {
       "code" : 10,
-      "meaning" : "--wait and pane wait only: the wait ended without an exit status (still running after --timeout, never started or run, or its Tab closed); the reply's waitResult says which. A timed-out command keeps running."
+      "meaning" : "--wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply's waitResult says which. A timed-out command or server keeps running."
     },
     {
       "code" : 64,
@@ -3328,6 +3328,17 @@
             ],
             "type" : "boolean"
           },
+          "timeout" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "default" : "60",
+            "description" : "Seconds --wait waits, at most 86400. Defaults to 60.",
+            "maximum" : 86400,
+            "names" : [
+              "--timeout"
+            ],
+            "type" : "number"
+          },
           "url" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -3336,6 +3347,16 @@
               "--url"
             ],
             "type" : "string"
+          },
+          "wait" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.",
+            "names" : [
+              "--wait"
+            ],
+            "type" : "boolean"
           }
         },
         "required" : [
@@ -3454,6 +3475,27 @@
               "--split"
             ],
             "type" : "string"
+          },
+          "timeout" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "default" : "60",
+            "description" : "Seconds --wait waits, at most 86400. Defaults to 60.",
+            "maximum" : 86400,
+            "names" : [
+              "--timeout"
+            ],
+            "type" : "number"
+          },
+          "wait" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.",
+            "names" : [
+              "--wait"
+            ],
+            "type" : "boolean"
           }
         },
         "required" : [
@@ -3488,6 +3530,15 @@
               "--json"
             ],
             "type" : "boolean"
+          },
+          "name" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only the servers with exactly this name.",
+            "names" : [
+              "--name"
+            ],
+            "type" : "string"
           }
         },
         "required" : [
@@ -3623,6 +3674,27 @@
               "--port"
             ],
             "type" : "integer"
+          },
+          "timeout" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "default" : "60",
+            "description" : "Seconds --wait waits, at most 86400. Defaults to 60.",
+            "maximum" : 86400,
+            "names" : [
+              "--timeout"
+            ],
+            "type" : "number"
+          },
+          "wait" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.",
+            "names" : [
+              "--wait"
+            ],
+            "type" : "boolean"
           }
         },
         "required" : [
@@ -3766,6 +3838,87 @@
         "type" : "object"
       },
       "name" : "server tailnet"
+    },
+    {
+      "abstract" : "Wait until a server, named by id, port or name, is listening, has ended, or --timeout passes.",
+      "agentNotes" : "For a multi-agent handoff: a port or name may name a server another agent hasn't started yet; an id must exist now. Returns at once for a server already listening. The reply's server has the server list fields.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : true
+      },
+      "inputSchema" : {
+        "conflicts" : [
+          {
+            "description" : "give exactly one of a server id, --port or --name",
+            "kind" : "exactlyOne",
+            "parameters" : [
+              "id",
+              "port",
+              "name"
+            ]
+          }
+        ],
+        "properties" : {
+          "id" : {
+            "cliKind" : "positional",
+            "cliRequired" : false,
+            "description" : "Server id.",
+            "names" : [
+
+            ],
+            "type" : "string"
+          },
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON (waitResult, exitCode, server) instead of a line.",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "name" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Name of the server, as server list shows it.",
+            "names" : [
+              "--name"
+            ],
+            "type" : "string"
+          },
+          "port" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Port of the server.",
+            "names" : [
+              "--port"
+            ],
+            "type" : "integer"
+          },
+          "timeout" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "default" : "60",
+            "description" : "Seconds to wait, at most 86400. Defaults to 60.",
+            "maximum" : 86400,
+            "names" : [
+              "--timeout"
+            ],
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "name" : "server wait"
     },
     {
       "abstract" : "Print this pane's session/pane/tab id from environment.",

@@ -7,6 +7,81 @@ import Testing
 @testable import batty
 
 struct ServerCommandParsingTests {
+    @Test func restartAcceptsWaitAndTimeout() throws {
+        let request = try ServerRestartCommand.parse(["--port", "8090", "--wait", "--timeout", "12"]).request()
+        #expect(request.wait == true)
+        #expect(request.waitTimeoutSeconds == 12)
+        let defaulted = try ServerRestartCommand.parse(["--port", "8090", "--wait"]).request()
+        #expect(defaulted.waitTimeoutSeconds == 60)
+        let plain = try ServerRestartCommand.parse(["--port", "8090"]).request()
+        #expect(plain.wait == nil)
+        #expect(plain.waitTimeoutSeconds == nil)
+    }
+
+    @Test func serveAcceptsWait() throws {
+        let request = try ServerServeCommand.parse(["--wait", "--timeout", "5"]).request(currentDirectory: "/tmp")
+        #expect(request.wait == true)
+        #expect(request.waitTimeoutSeconds == 5)
+        #expect(try ServerServeCommand.parse([]).request(currentDirectory: "/tmp").wait == nil)
+    }
+
+    @Test func shareAcceptsWait() throws {
+        let request = try ServerShareCommand.parse(["--port", "9000", "--wait"]).request()
+        #expect(request.wait == true)
+        #expect(request.waitTimeoutSeconds == 60)
+        #expect(try ServerShareCommand.parse(["--port", "9000"]).request().wait == nil)
+    }
+
+    @Test func timeoutWithoutWaitIsRejected() {
+        #expect(throws: (any Error).self) { try ServerRestartCommand.parse(["--port", "8090", "--timeout", "5"]) }
+        #expect(throws: (any Error).self) { try ServerServeCommand.parse(["--timeout", "5"]) }
+        #expect(throws: (any Error).self) { try ServerShareCommand.parse(["--port", "9000", "--timeout", "5"]) }
+        #expect(throws: (any Error).self) { try ServerRestartCommand.parse(["--port", "8090", "--wait", "--timeout", "86401"]) }
+    }
+
+    @Test func serverWaitNeedsExactlyOneTarget() {
+        #expect(throws: (any Error).self) { try ServerWaitCommand.parse([]) }
+        #expect(throws: (any Error).self) { try ServerWaitCommand.parse(["--port", "8090", "--name", "api"]) }
+        #expect(throws: (any Error).self) { try ServerWaitCommand.parse([UUID().uuidString, "--port", "8090"]) }
+        #expect(throws: (any Error).self) { try ServerWaitCommand.parse(["not-a-uuid"]) }
+        #expect(throws: (any Error).self) { try ServerWaitCommand.parse(["--name", "api", "--timeout", "0"]) }
+    }
+
+    @Test func serverWaitParsesNamePortAndID() throws {
+        let byName = try ServerWaitCommand.parse(["--name", "api", "--timeout", "30"]).request()
+        #expect(byName == ServerWaitRequest(name: "api", waitTimeoutSeconds: 30))
+        #expect(try ServerWaitCommand.parse(["--port", "8090"]).request() == ServerWaitRequest(port: 8090, waitTimeoutSeconds: 60))
+        let id = UUID()
+        #expect(try ServerWaitCommand.parse([id.uuidString]).request().serverID == id)
+    }
+
+    @Test func listFiltersByNameExactly() {
+        let item = { (name: String) in ServerListItem(serverID: UUID(), name: name, port: 1, kind: .terminal, state: .listening, url: "u") }
+        let reply = ServerListReply(servers: [item("api"), item("api2"), item("Api"), item("api")])
+        #expect(ServerListCommand.filtered(reply, name: "api").servers.map(\.name) == ["api", "api"])
+        #expect(ServerListCommand.filtered(reply, name: nil) == reply)
+        #expect(ServerListCommand.filtered(reply, name: "web").servers.isEmpty)
+    }
+
+    @Test(arguments: [
+        (ServerWaitResult.listening as ServerWaitResult?, nil as Int?, Int32(0)),
+        (.exited, 2, XPCExitCode.commandFailed),
+        (.exited, 0, XPCExitCode.waitIncomplete),
+        (.exited, nil, XPCExitCode.waitIncomplete),
+        (.stopped, nil, XPCExitCode.waitIncomplete),
+        (.timedOut, nil, XPCExitCode.waitIncomplete),
+        (nil, nil, XPCExitCode.requestFailed),
+    ])
+    func waitExitStatusMapping(_ result: ServerWaitResult?, _ exitCode: Int?, _ status: Int32) {
+        #expect(ServerWaitCLI.exit(for: result, exitCode: exitCode, timeout: 30, waited: true).status == status)
+    }
+
+    @Test func waitMessagesNameTheOutcome() {
+        #expect(ServerWaitCLI.exit(for: .exited, exitCode: 1, timeout: 30, waited: true).message == "server exited 1 before listening")
+        #expect(ServerWaitCLI.exit(for: .timedOut, exitCode: nil, timeout: 30, waited: true).message == "still starting after 30 seconds; the server keeps running")
+        #expect(ServerWaitCLI.exit(for: nil, exitCode: nil, timeout: 30, waited: false) == (0, nil))
+    }
+
     @Test func startRequiresPortAndCommand() {
         #expect(throws: (any Error).self) { try ServerStartCommand.parse(["--", "go", "run", "."]) }
         #expect(throws: (any Error).self) { try ServerStartCommand.parse(["--port", "8083"]) }
@@ -109,7 +184,6 @@ struct ServerCommandParsingTests {
         let plain = try ServerShareCommand.parse(["--port", "9000"]).request()
         #expect(plain.processView == nil)
         #expect(plain.name == nil)
-        #expect(throws: (any Error).self) { try ServerShareCommand.parse(["--port", "9000", "--wait"]) }
     }
 
     @Test func attachIsAnUnknownSubcommand() {

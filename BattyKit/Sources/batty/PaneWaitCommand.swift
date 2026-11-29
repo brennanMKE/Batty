@@ -118,7 +118,9 @@ struct PaneStateCommand: ParsableCommand {
         Prints one line: none, pending, running since <time>, exited N after \
         S s, or not run. --pane alone reads the pane's only command tab, or \
         its active tab (none) when it has no command. Exits 0 whatever the \
-        state; an unknown id exits 4.
+        state; an unknown id exits 4. A server's terminal Tab reports none, \
+        as `none (server <name>: <state>[, pid N])`, with the server in the \
+        reply's server field; use batty server wait or server list for it.
         """
     )
 
@@ -147,7 +149,9 @@ struct PaneStateCommand: ParsableCommand {
 nonisolated enum PaneStateCLI {
     static func line(for reply: PaneStateReply, calendar: Calendar, locale: Locale) -> String {
         switch reply.state {
-        case .none: return "none"
+        case .none:
+            guard let server = reply.server else { return "none" }
+            return "none (server \(server.name): \(server.state.rawValue)" + (server.pid.map { ", pid \($0)" } ?? "") + ")"
         case .pending: return "pending"
         case .notRun: return "not run"
         case .running:

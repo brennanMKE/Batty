@@ -621,7 +621,9 @@
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>yes</td><td></td><td></td><td></td><td>TCP port the server listens on (1-65535).</td></tr>
                 <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>Where the Process Status Pane goes: right (default) or down.</td></tr>
                 <tr><td><code>--tailnet</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Also share the server on your tailnet with tailscale serve.</td></tr>
+                <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds --wait waits, at most 86400. Defaults to 60.</td></tr>
                 <tr><td><code>--url</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>URL to copy and probe. Defaults to http://127.0.0.1:&lt;port&gt;/.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-serve"><code>batty server serve</code></h3>
@@ -640,6 +642,8 @@
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane.</td></tr>
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port to listen on (1-65535). Defaults to a free port.</td></tr>
                 <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>photon only: where its terminal Pane goes: right (default) or down.</td></tr>
+                <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds --wait waits, at most 86400. Defaults to 60.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-list"><code>batty server list</code></h3>
@@ -649,6 +653,7 @@
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON ({ servers: [...] }) instead of lines.</td></tr>
+                <tr><td><code>--name</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Only the servers with exactly this name.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-stop"><code>batty server stop</code></h3>
@@ -675,6 +680,8 @@
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of the id.</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Accepted for compatibility; has no effect.</td></tr>
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port of the server.</td></tr>
+                <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds --wait waits, at most 86400. Defaults to 60.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-unshare"><code>batty server unshare</code></h3>
@@ -703,6 +710,23 @@
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port of the server.</td></tr>
             </tbody>
         </table>
+        <h3 id="verb-server-wait"><code>batty server wait</code></h3>
+        <p>Wait until a server, named by id, port or name, is listening, has ended, or --timeout passes.</p>
+        <p>For a multi-agent handoff: a port or name may name a server another agent hasn&#x27;t started yet; an id must exist now. Returns at once for a server already listening. The reply&#x27;s server has the server list fields.</p>
+        <p>Hints: read-only, idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Server id.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (waitResult, exitCode, server) instead of a line.</td></tr>
+                <tr><td><code>--name</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Name of the server, as server list shows it.</td></tr>
+                <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port of the server.</td></tr>
+                <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds to wait, at most 86400. Defaults to 60.</td></tr>
+            </tbody>
+        </table>
+        <ul>
+            <li>give exactly one of a server id, --port or --name</li>
+        </ul>
         <h2 id="noun-agent"><code>agent</code></h2>
         <h3 id="verb-agent-install"><code>batty agent install</code></h3>
         <p>Install the Batty skill and MCP server for Claude Code, Codex, Cursor and OpenCode.</p>
@@ -737,8 +761,8 @@
                 <tr><td>6</td><td>The app is running but not registered with the broker, and did not re-register within the poll bound.</td></tr>
                 <tr><td>7</td><td>Could not determine, deterministically, which on-disk app bundle to target.</td></tr>
                 <tr><td>8</td><td>Reached the app, but the Project&#x27;s startup commands need approval and the prompt in Batty went unanswered. Nothing was opened.</td></tr>
-                <tr><td>9</td><td>--wait and pane wait only: the command ran and exited non-zero; the reply&#x27;s exitCode has its status.</td></tr>
-                <tr><td>10</td><td>--wait and pane wait only: the wait ended without an exit status (still running after --timeout, never started or run, or its Tab closed); the reply&#x27;s waitResult says which. A timed-out command keeps running.</td></tr>
+                <tr><td>9</td><td>--wait, pane wait and server wait only: the command ran and exited non-zero (for a server: before listening); the reply&#x27;s exitCode has its status.</td></tr>
+                <tr><td>10</td><td>--wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply&#x27;s waitResult says which. A timed-out command or server keeps running.</td></tr>
                 <tr><td>64</td><td>Invalid CLI syntax (ArgumentParser usage error).</td></tr>
             </tbody>
         </table>
