@@ -127,10 +127,10 @@ extension AppStateStore {
     }
 
     /// A new terminal Pane split from `anchorPaneID`, focus unchanged.
-    func makeServerTerminal(from anchorPaneID: UUID, direction: SplitDirection, workingDirectory: String?) -> (paneID: UUID, tab: TabRuntime, spawnBaseline: ShellSpawnBaseline)? {
+    func makeServerTerminal(from anchorPaneID: UUID, direction: SplitDirection, workingDirectory: String?, title: String? = nil) -> (paneID: UUID, tab: TabRuntime, spawnBaseline: ShellSpawnBaseline)? {
         guard let (window, session) = locate(paneID: anchorPaneID) else { return nil }
         let focused = session.tree.focusedPaneID
-        let tab = TabRuntime(workingDirectory: workingDirectory)
+        let tab = TabRuntime(titleOverride: title, workingDirectory: workingDirectory)
         let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
         guard let pane = session.tree.splitPane(id: anchorPaneID, direction: direction, tabs: [tab], isSessionSelected: isSessionSelected) else { return nil }
         session.tree.focusedPaneID = focused
@@ -143,7 +143,7 @@ extension AppStateStore {
     /// anchor, or from the focused Pane once the anchor is gone.
     private func makeAnchoredTerminalBackend(for entry: ServerEntry, command: String, workingDirectory: String?) -> TerminalTabServerBackend? {
         let anchor = entry.anchorPaneID.flatMap { locate(paneID: $0) != nil ? $0 : nil } ?? focusedPaneIDFallback()
-        guard let anchor, let (_, tab, spawnBaseline) = makeServerTerminal(from: anchor, direction: .horizontal, workingDirectory: workingDirectory) else { return nil }
+        guard let anchor, let (_, tab, spawnBaseline) = makeServerTerminal(from: anchor, direction: .horizontal, workingDirectory: workingDirectory, title: entry.customName) else { return nil }
         return terminalBackend(tabID: tab.id, command: command, workingDirectory: workingDirectory, spawnBaseline: spawnBaseline)
     }
 
@@ -156,6 +156,9 @@ extension AppStateStore {
         }
         entry.onListenerChange = { [weak self] entry, pid in
             self?.serverListenerChanged(entry, pid: pid)
+        }
+        entry.onStopped = { [weak self] entry in
+            self?.serverStopped(entry)
         }
         servers.register(entry)
         tailnet.refreshStatusIfStale()
@@ -180,7 +183,10 @@ extension AppStateStore {
     @discardableResult
     func ensureProcessStatusPane(for entry: ServerEntry, pid: pid_t, anchor: UUID?, direction: SplitDirection) -> UUID? {
         if let id = entry.processStatusPaneID, let content = processStatusContent(paneID: id) {
-            if content.target != .pinned(pid) { content.retarget(to: .pinned(pid)) }
+            if content.target != .pinned(pid) {
+                content.retarget(to: .pinned(pid))
+                entry.processStatusPinnedPid = pid
+            }
             return id
         }
         entry.processStatusPaneID = nil
@@ -189,6 +195,7 @@ extension AppStateStore {
         guard let id = splitPane(id: anchor, direction: direction, kind: .processStatus, processStatusPid: pid) else { return nil }
         session.tree.focusedPaneID = focused
         entry.processStatusPaneID = id
+        entry.processStatusPinnedPid = pid
         return id
     }
 
@@ -201,7 +208,10 @@ extension AppStateStore {
             openURLInBrowser(entry.url)
         }
         if let id = entry.processStatusPaneID, let content = processStatusContent(paneID: id) {
-            if content.target != .pinned(pid) { content.retarget(to: .pinned(pid)) }
+            if content.target != .pinned(pid) {
+                content.retarget(to: .pinned(pid))
+                entry.processStatusPinnedPid = pid
+            }
             return
         }
         guard entry.wantsProcessStatus else { return }
@@ -209,6 +219,32 @@ extension AppStateStore {
         let terminal = serverTerminalTabID(entry).flatMap(paneID(holdingTab:))
         let anchor = terminal ?? entry.anchorPaneID.flatMap { locate(paneID: $0) != nil ? $0 : nil }
         ensureProcessStatusPane(for: entry, pid: pid, anchor: anchor, direction: .vertical)
+    }
+
+    /// Runs from a successful Stop's task (event origin). Closes the
+    /// Process Status Pane Batty opened while it still watches the pid
+    /// Batty pinned, and with `closesTerminalOnStop` the terminal Tab.
+    /// Never closes a Session's only Pane.
+    func serverStopped(_ entry: ServerEntry) {
+        var closed = ServerStopClosures()
+        entry.wantsProcessStatus = false
+        if let id = entry.processStatusPaneID, let content = processStatusContent(paneID: id),
+           let pinned = entry.processStatusPinnedPid, content.target == .pinned(pinned),
+           let (_, session) = locate(paneID: id), session.tree.allPanes.count > 1,
+           closeNonTerminalPane(id: id) == .closed {
+            closed.paneIDs.append(id)
+            entry.processStatusPaneID = nil
+        }
+        if entry.closesTerminalOnStop, let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID,
+           let paneID = paneID(holdingTab: tabID), let (_, session) = locate(paneID: paneID),
+           let pane = session.tree.allPanes.first(where: { $0.id == paneID }),
+           pane.tabs.count > 1 || session.tree.allPanes.count > 1,
+           case .closed(let paneClosed, _) = closeTabForXPC(id: tabID) {
+            closed.tabIDs.append(tabID)
+            if paneClosed { closed.paneIDs.append(paneID) }
+        }
+        entry.closedOnStop = closed
+        logger.info("server stop: server \(entry.id, privacy: .public) closed panes=\(closed.paneIDs.count, privacy: .public) tabs=\(closed.tabIDs.count, privacy: .public)")
     }
 
     // MARK: - Verbs
@@ -237,7 +273,7 @@ extension AppStateStore {
                 if entry.backend.kind == .external, case .listening = entry.state {
                     return .failure(.portShared(Int(port)))
                 }
-                if let (_, tab, spawnBaseline) = makeServerTerminal(from: callingPaneID, direction: direction, workingDirectory: cwd) {
+                if let (_, tab, spawnBaseline) = makeServerTerminal(from: callingPaneID, direction: direction, workingDirectory: cwd, title: request.name ?? entry.customName) {
                     entry.anchorPaneID = callingPaneID
                     entry.replaceBackend(terminalBackend(tabID: tab.id, command: request.command, workingDirectory: cwd, spawnBaseline: spawnBaseline))
                 }
@@ -247,7 +283,7 @@ extension AppStateStore {
             return .success(ServerXPCResult(entry: entry, created: false))
         }
 
-        guard let (_, tab, spawnBaseline) = makeServerTerminal(from: callingPaneID, direction: direction, workingDirectory: cwd) else {
+        guard let (_, tab, spawnBaseline) = makeServerTerminal(from: callingPaneID, direction: direction, workingDirectory: cwd, title: request.name) else {
             return .failure(.unknownPane)
         }
         let backend = terminalBackend(tabID: tab.id, command: request.command, workingDirectory: cwd, spawnBaseline: spawnBaseline)
@@ -258,8 +294,16 @@ extension AppStateStore {
         return .success(ServerXPCResult(entry: entry, created: true))
     }
 
+    /// A new `name` also retitles the terminal Tab, unless the user renamed
+    /// it to something other than the previous name.
     private func apply(_ name: String?, processView: Bool?, to entry: ServerEntry) {
-        if let name, entry.customName != name { entry.customName = name }
+        if let name, entry.customName != name {
+            if let tab = serverTerminalTabID(entry).flatMap(tabRuntime(id:)),
+               tab.titleOverride == nil || tab.titleOverride == entry.customName {
+                renameTab(tab, to: name)
+            }
+            entry.customName = name
+        }
         entry.wantsProcessStatus = processView != false
     }
 
@@ -339,6 +383,7 @@ extension AppStateStore {
 
     public func stopServerForXPC(_ request: ServerControlRequest) -> Result<ServerXPCResult, ServerXPCError> {
         resolveManagedServer(request).map { entry in
+            entry.closesTerminalOnStop = request.closeTerminal == true
             entry.stop()
             return ServerXPCResult(entry: entry, created: false)
         }
@@ -427,14 +472,18 @@ extension AppStateStore {
         let entry = result.entry
         let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID
         let wire = wireState(entry)
+        let processPaneID = liveProcessPaneID(entry)
         return ServerReply(
             serverID: entry.id, terminalPaneID: tabID.flatMap(paneID(holdingTab:)), tabID: tabID,
             url: entry.url.absoluteString, pid: wire.pid, state: wire.state, exitCode: wire.exitCode, created: result.created,
             root: entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root,
             name: ServerEntryDisplay.name(for: entry), kind: ServerEntryDisplay.kind(for: entry),
-            processPaneID: liveProcessPaneID(entry),
+            processPaneID: processPaneID,
             tailnetURL: entry.tailnetURL?.absoluteString, tailnetError: result.tailnetError,
-            engine: entry.served?.engine
+            engine: entry.served?.engine,
+            processPanePending: processPaneID == nil && entry.wantsProcessStatus ? true : nil,
+            closedPaneIDs: entry.closedOnStop.paneIDs.isEmpty ? nil : entry.closedOnStop.paneIDs,
+            closedTabIDs: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.tabIDs
         )
     }
 }

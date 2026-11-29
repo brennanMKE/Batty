@@ -112,8 +112,11 @@ public nonisolated struct ServerServeRequest: Codable, Sendable, Equatable {
     public var split: ServerSplit?
     public var engine: ServeEngine?
     public var searchPath: String?
+    /// False skips the Process Status Pane of a photon server. Nil means open it.
+    public var processView: Bool?
 
-    public init(paneID: UUID? = nil, root: String, port: Int? = nil, open: Bool? = nil, inject: Bool? = nil, split: ServerSplit? = nil, engine: ServeEngine? = nil, searchPath: String? = nil) {
+    public init(paneID: UUID? = nil, root: String, port: Int? = nil, open: Bool? = nil, inject: Bool? = nil, split: ServerSplit? = nil, engine: ServeEngine? = nil, searchPath: String? = nil, processView: Bool? = nil) {
+        self.processView = processView
         self.paneID = paneID
         self.root = root
         self.port = port
@@ -130,8 +133,12 @@ public nonisolated struct ServerControlRequest: Codable, Sendable, Equatable {
     public var paneID: UUID?
     public var serverID: UUID?
     public var port: Int?
+    /// `server stop` only: also closes the server's terminal Tab. Restart
+    /// and unshare ignore it.
+    public var closeTerminal: Bool?
 
-    public init(paneID: UUID? = nil, serverID: UUID? = nil, port: Int? = nil) {
+    public init(paneID: UUID? = nil, serverID: UUID? = nil, port: Int? = nil, closeTerminal: Bool? = nil) {
+        self.closeTerminal = closeTerminal
         self.paneID = paneID
         self.serverID = serverID
         self.port = port
@@ -156,12 +163,22 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     public var engine: ServeEngine?
     /// The Process Status Pane watching the listener, when one is open.
     public var processPaneID: UUID?
+    /// True when a Process Status Pane will open on the server's first
+    /// listener and isn't open yet.
+    public var processPanePending: Bool?
     /// Set while the server is shared on the tailnet (#0694).
     public var tailnetURL: String?
     /// Why `share --tailnet` couldn't share on the tailnet; the share stands.
     public var tailnetError: String?
+    /// `server stop`: the Panes the stop closed. Nil when none closed.
+    public var closedPaneIDs: [UUID]?
+    /// `server stop`: the Tabs the stop closed. Nil when none closed.
+    public var closedTabIDs: [UUID]?
 
-    public init(serverID: UUID, terminalPaneID: UUID? = nil, tabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil) {
+    public init(serverID: UUID, terminalPaneID: UUID? = nil, tabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil) {
+        self.processPanePending = processPanePending
+        self.closedPaneIDs = closedPaneIDs
+        self.closedTabIDs = closedTabIDs
         self.engine = engine
         self.tailnetURL = tailnetURL
         self.tailnetError = tailnetError

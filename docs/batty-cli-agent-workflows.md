@@ -646,6 +646,13 @@ batty server start --port 8083 --wait --json -- go run .
   If the port is held by something the server's terminal didn't start
   (another Tab's server, another app), stop and restart exit non-zero with
   `stop refused: <reason>` and signal nothing.
+- A successful stop closes the server's Process Status Pane (unless you
+  pointed it at another process, or it is its Session's only Pane). The
+  terminal Pane stays with the server's last output; `--close-terminal`
+  closes its Tab too. `--json` lists what closed in `closedPaneIDs` and
+  `closedTabIDs`.
+- `--name api` titles the terminal Tab "api" as well, unless the user
+  renamed the Tab.
 
 Share a server that is already running:
 
@@ -660,7 +667,10 @@ and opens a Process Status Pane on its process beside yours
 (`--no-process-view` skips it). Batty never stops or restarts a shared
 server: `stop` and `restart` exit non-zero, and `unshare` removes it from the
 list without signalling it. `server start` also opens a Process Status Pane,
-below the terminal Pane, once the port listens.
+below the terminal Pane, once the port listens; until then the `--json`
+reply has `"processPanePending": true` instead of `processPaneID`, and
+`server list --json` shows the id once it opens. `server serve` with photon
+does the same, and takes `--no-process-view` too.
 
 ## Sharing on the tailnet: `server tailnet`
 

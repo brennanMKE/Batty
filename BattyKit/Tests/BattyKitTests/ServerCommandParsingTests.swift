@@ -167,6 +167,16 @@ struct ServerCommandParsingTests {
         #expect(throws: (any Error).self) { try ServerRestartCommand.parse(["not-a-uuid"]) }
     }
 
+    @Test func stopAcceptsCloseTerminal() throws {
+        #expect(try ServerStopCommand.parse(["--port", "8083", "--close-terminal"]).request().closeTerminal == true)
+        #expect(try ServerStopCommand.parse(["--port", "8083"]).request().closeTerminal == nil)
+    }
+
+    @Test func serveAcceptsNoProcessView() throws {
+        #expect(try ServerServeCommand.parse(["--no-process-view"]).request(currentDirectory: "/tmp").processView == false)
+        #expect(try ServerServeCommand.parse([]).request(currentDirectory: "/tmp").processView == nil)
+    }
+
     @Test func tailnetAcceptsPortOrID() throws {
         let byPort = try ServerTailnetCommand.parse(["--port", "3000"])
         #expect(try byPort.request().port == 3000)

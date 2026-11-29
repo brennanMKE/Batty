@@ -27,8 +27,8 @@ final class PhotonServeFixture {
     var session: SessionRuntime { base.session }
     var rootPath: String { StaticFilePathResolver.realPath(base.root.path) ?? base.root.path }
 
-    func serve(engine: ServeEngine? = nil, port: Int? = nil, open: Bool? = nil, searchPath: String? = nil) async -> Result<ServerXPCResult, ServerXPCError> {
-        await store.serveStaticForXPC(ServerServeRequest(paneID: base.callingPaneID, root: base.root.path, port: port, open: open, engine: engine, searchPath: searchPath))
+    func serve(engine: ServeEngine? = nil, port: Int? = nil, open: Bool? = nil, searchPath: String? = nil, processView: Bool? = nil) async -> Result<ServerXPCResult, ServerXPCError> {
+        await store.serveStaticForXPC(ServerServeRequest(paneID: base.callingPaneID, root: base.root.path, port: port, open: open, engine: engine, searchPath: searchPath, processView: processView))
     }
 
     func command(_ result: ServerXPCResult) -> String? {
@@ -129,6 +129,37 @@ struct AppStateStorePhotonServeTests {
         fixture.session.tree.removePane(id: terminal)
         await result.entry.performTick()
         #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test func photonServeWithNoProcessViewOpensNoPane() async throws {
+        let fixture = try PhotonServeFixture()
+        let result = try await fixture.serve(processView: false).get()
+        #expect(fixture.store.serverReply(result).processPanePending == nil)
+        fixture.base.base.scanner.listener = FakeProcessTable.listener
+        await result.entry.performTick()
+        #expect(fixture.base.base.processStatusPanes.isEmpty)
+    }
+
+    @Test func photonServeReplyIsProcessPanePending() async throws {
+        let fixture = try PhotonServeFixture()
+        let result = try await fixture.serve().get()
+        let reply = fixture.store.serverReply(result)
+        #expect(reply.processPanePending == true)
+        #expect(reply.processPaneID == nil)
+    }
+
+    @Test func stopClosesThePhotonProcessStatusPane() async throws {
+        let fixture = try PhotonServeFixture()
+        fixture.base.base.ownsListener = true
+        let result = try await fixture.serve().get()
+        let terminal = try #require(fixture.store.serverReply(result).terminalPaneID)
+        fixture.base.base.scanner.listener = FakeProcessTable.listener
+        await result.entry.performTick()
+        let processPane = try #require(fixture.base.base.processStatusPanes.first?.id)
+        let reply = try await fixture.base.base.stop(result.entry)
+        #expect(fixture.base.base.pane(processPane) == nil)
+        #expect(fixture.base.base.pane(terminal) != nil)
+        #expect(reply.closedPaneIDs == [processPane])
     }
 
     @Test func photonEntryLeavesTheListWhenPhotonExits() async throws {

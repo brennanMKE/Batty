@@ -3110,7 +3110,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID, url, pid, state) instead of the id.",
+            "description" : "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.",
             "names" : [
               "--json"
             ],
@@ -3119,7 +3119,7 @@
           "name" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Name shown in the Servers list.",
+            "description" : "Name shown in the Servers list and on the terminal Tab.",
             "names" : [
               "--name"
             ],
@@ -3350,7 +3350,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, state) instead of the id.",
+            "description" : "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.",
             "names" : [
               "--json"
             ],
@@ -3363,6 +3363,16 @@
             "description" : "Built-in server only: serve files byte-for-byte, with no live-reload script in HTML.",
             "names" : [
               "--no-inject"
+            ],
+            "type" : "boolean"
+          },
+          "no-process-view" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "photon only: don't open a Process Status Pane on the server's process.",
+            "names" : [
+              "--no-process-view"
             ],
             "type" : "boolean"
           },
@@ -3465,6 +3475,16 @@
 
         ],
         "properties" : {
+          "close-terminal" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Also close the server's terminal Tab.",
+            "names" : [
+              "--close-terminal"
+            ],
+            "type" : "boolean"
+          },
           "id" : {
             "cliKind" : "positional",
             "cliRequired" : false,
@@ -3478,7 +3498,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON instead of the id.",
+            "description" : "Emit JSON (closedPaneIDs, closedTabIDs, state, ...) instead of the id.",
             "names" : [
               "--json"
             ],

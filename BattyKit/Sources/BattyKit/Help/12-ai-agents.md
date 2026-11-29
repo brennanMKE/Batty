@@ -41,7 +41,7 @@ Each command has a matching MCP tool. `batty capabilities` lists them all.
 
 ## Servers
 
-`batty server start --port 3000 -- npm run dev` runs a dev server in a terminal Pane, and a Process Status Pane watches it. `batty server share --port 3000` lists a server that is already running; Batty never stops it, and `batty server unshare --port 3000` or **Remove from List** takes it off the list. `batty server list`, `batty server stop --port 3000` and `batty server restart --port 3000` do what they say.
+`batty server start --port 3000 -- npm run dev` runs a dev server in a terminal Pane, and a Process Status Pane watches it. `batty server share --port 3000` lists a server that is already running; Batty never stops it, and `batty server unshare --port 3000` or **Remove from List** takes it off the list. `batty server list`, `batty server stop --port 3000` and `batty server restart --port 3000` do what they say. Stopping a server, from the CLI or from **Stop** in the toolbar's Servers, closes the Process Status Pane Batty opened for it and keeps its terminal Pane with the last output; `batty server stop --close-terminal` closes the terminal Tab too. `--name` also titles the server's terminal Tab.
 
 The **Servers** toolbar button appears only while a server is listed, or always with **Settings → General → Servers → Always show Servers in the toolbar**. Each row has **Copy URL** and a menu with **Open in Browser**, **Show Terminal**, **Restart** and **Stop**.
 

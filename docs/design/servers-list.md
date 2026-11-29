@@ -48,7 +48,11 @@ scans.
 - A "…" menu: Open in Browser; Show Terminal (a `start` server whose Tab
   still exists); Restart and Stop only for servers Batty started (terminal
   and in-app kinds), disabled with the refusal reason as help when the
-  ownership check refuses. Shared servers never offer Stop or Restart in
+  ownership check refuses. A successful Stop (here or `batty server stop`)
+  closes the Process Status Pane Batty opened, while it still watches the
+  pid Batty pinned and isn't its Session's only Pane; the terminal Pane
+  stays unless `server stop --close-terminal` (#0755). Restart never
+  closes it. Shared servers never offer Stop or Restart in
   the list; instead they offer Remove from List (`servers.row.unshare`,
   #0692), the GUI form of `batty server unshare`. A shared server never
   leaves the list on its own, since its process may re-bind under a file

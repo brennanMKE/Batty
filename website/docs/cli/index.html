@@ -588,8 +588,8 @@
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
                 <tr><td><code>&lt;command&gt;</code></td><td>positional</td><td>array</td><td>yes</td><td></td><td></td><td></td><td>The server command, after --.</td></tr>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID, url, pid, state) instead of the id.</td></tr>
-                <tr><td><code>--name</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Name shown in the Servers list.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.</td></tr>
+                <tr><td><code>--name</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Name shown in the Servers list and on the terminal Tab.</td></tr>
                 <tr><td><code>--no-process-view</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Don&#x27;t open a Process Status Pane on the server&#x27;s process.</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane the terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane.</td></tr>
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>yes</td><td></td><td></td><td></td><td>TCP port the server listens on (1-65535).</td></tr>
@@ -623,8 +623,9 @@
             <tbody>
                 <tr><td><code>&lt;dir&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Folder to serve. Defaults to this directory.</td></tr>
                 <tr><td><code>--engine</code></td><td>option</td><td>string</td><td>no</td><td></td><td>builtin, photon</td><td></td><td>builtin or photon. Defaults to photon when PhotonHTTP&#x27;s photon is installed, else builtin. photon fails when it isn&#x27;t installed.</td></tr>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (serverID, url, root, kind, engine, terminalPaneID, state) instead of the id.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.</td></tr>
                 <tr><td><code>--no-inject</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Built-in server only: serve files byte-for-byte, with no live-reload script in HTML.</td></tr>
+                <tr><td><code>--no-process-view</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>photon only: don&#x27;t open a Process Status Pane on the server&#x27;s process.</td></tr>
                 <tr><td><code>--open</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Also open the site in the default browser.</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane.</td></tr>
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port to listen on (1-65535). Defaults to a free port.</td></tr>
@@ -646,8 +647,9 @@
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
+                <tr><td><code>--close-terminal</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Also close the server&#x27;s terminal Tab.</td></tr>
                 <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Server id. Omit to name it by --port.</td></tr>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of the id.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (closedPaneIDs, closedTabIDs, state, ...) instead of the id.</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Accepted for compatibility; has no effect.</td></tr>
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port of the server.</td></tr>
             </tbody>

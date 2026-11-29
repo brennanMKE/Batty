@@ -90,6 +90,16 @@ public final class ServerEntry {
     /// True until the first listener opens the Process Status Pane
     /// (`server start` without `--no-process-view`).
     @ObservationIgnored public var wantsProcessStatus = false
+    /// The pid Batty last pinned the Process Status Pane to. Stop closes
+    /// that Pane only while it still watches this pid.
+    @ObservationIgnored var processStatusPinnedPid: pid_t?
+    /// `server stop --close-terminal`: Stop also closes the terminal Tab.
+    @ObservationIgnored var closesTerminalOnStop = false
+    /// Called after a Stop succeeded, before the entry finishes. Restart
+    /// never calls it.
+    @ObservationIgnored var onStopped: ((ServerEntry) -> Void)?
+    /// The Panes and Tabs the last Stop closed, for the stop reply.
+    @ObservationIgnored public internal(set) var closedOnStop = ServerStopClosures()
     /// The folder and engine of a `server serve` entry. The store sets it
     /// right after `registerServer`, with no suspension in between, and
     /// never changes it.
@@ -331,7 +341,7 @@ public final class ServerEntry {
     public func stop() {
         guard canStop, stopTask == nil else { return }
         stopTask = Task { [weak self] in
-            await self?.performStop()
+            if await self?.performStop() == true, let self { self.onStopped?(self) }
             self?.finishPendingWork()
         }
     }
@@ -509,5 +519,16 @@ public final class ServerEntry {
                 waiter.continuation.resume(returning: self.state)
             }
         }
+    }
+}
+
+/// What a Stop closed (#0755).
+public struct ServerStopClosures: Equatable, Sendable {
+    public var paneIDs: [UUID] = []
+    public var tabIDs: [UUID] = []
+
+    public init(paneIDs: [UUID] = [], tabIDs: [UUID] = []) {
+        self.paneIDs = paneIDs
+        self.tabIDs = tabIDs
     }
 }

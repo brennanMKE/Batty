@@ -115,7 +115,10 @@ struct ServerStartCommand: ParsableCommand {
         Running it again for the same port reuses that server and its \
         terminal, replaces the command and restarts. Once the port listens, a \
         Process Status Pane on the listener opens below the terminal Pane \
-        (--no-process-view skips it). --wait waits until something listens \
+        (--no-process-view skips it); until then a --json reply has \
+        processPanePending: true instead of processPaneID. --name also \
+        titles the server's terminal Tab, unless you renamed the Tab. \
+        --wait waits until something listens \
         on the port (exit 0), the command exits (exit 4) or --timeout passes \
         (exit 4).
         """
@@ -127,7 +130,7 @@ struct ServerStartCommand: ParsableCommand {
     @Option(name: .long, help: "URL to copy and probe. Defaults to http://127.0.0.1:<port>/.")
     var url: String?
 
-    @Option(name: .long, help: "Name shown in the Servers list.")
+    @Option(name: .long, help: "Name shown in the Servers list and on the terminal Tab.")
     var name: String?
 
     @Option(name: .long, help: "Where the terminal Pane goes: right (default) or down.")
@@ -145,7 +148,7 @@ struct ServerStartCommand: ParsableCommand {
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double = 60
 
-    @Flag(name: .long, help: "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID, url, pid, state) instead of the id.")
+    @Flag(name: .long, help: "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.")
     var json = false
 
     @Argument(parsing: .postTerminator, help: "The server command, after --.")
@@ -273,8 +276,10 @@ struct ServerServeCommand: ParsableCommand {
         --engine photon fails when photon isn't installed. The built-in \
         server reloads open pages when a file under the folder changes \
         (--no-inject turns that off); photon doesn't. Both bind 127.0.0.1 \
-        only. Running serve again on the same folder reuses its server. \
-        batty server stop stops it.
+        only. photon opens a Process Status Pane once it listens \
+        (--no-process-view skips it); until then a --json reply has \
+        processPanePending: true. Running serve again on the same folder \
+        reuses its server. batty server stop stops it.
         """
     )
 
@@ -299,7 +304,10 @@ struct ServerServeCommand: ParsableCommand {
     @Option(name: .long, help: "photon only: Pane id to split from (defaults to $BATTY_PANE_ID, then the focused Pane).")
     var pane: String?
 
-    @Flag(name: .long, help: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, state) instead of the id.")
+    @Flag(name: .long, help: "photon only: don't open a Process Status Pane on the server's process.")
+    var noProcessView = false
+
+    @Flag(name: .long, help: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
@@ -311,7 +319,7 @@ struct ServerServeCommand: ParsableCommand {
         return ServerServeRequest(
             paneID: try resolveCallingPaneID(flag: pane), root: root, port: port,
             open: open ? true : nil, inject: noInject ? false : nil, split: split,
-            engine: engine, searchPath: environment["PATH"])
+            engine: engine, searchPath: environment["PATH"], processView: noProcessView ? false : nil)
     }
 
     nonisolated func run() throws {
@@ -320,20 +328,31 @@ struct ServerServeCommand: ParsableCommand {
 }
 
 /// `stop`, `restart` and `unshare` name the server by id or by port.
-private nonisolated func controlRequest(id: String?, port: Int?, pane: String?) throws -> ServerControlRequest {
+/// `closeTerminal` is stop's only.
+private nonisolated func controlRequest(id: String?, port: Int?, pane: String?, closeTerminal: Bool? = nil) throws -> ServerControlRequest {
     if let id {
         guard let uuid = UUID(uuidString: id) else { throw ValidationError("invalid server id: \(id)") }
-        return ServerControlRequest(paneID: try resolveCallingPaneID(flag: pane), serverID: uuid)
+        return ServerControlRequest(paneID: try resolveCallingPaneID(flag: pane), serverID: uuid, closeTerminal: closeTerminal)
     }
     guard let port else { throw ValidationError("give --port or a server id") }
     try validatePort(port)
-    return ServerControlRequest(paneID: try resolveCallingPaneID(flag: pane), port: port)
+    return ServerControlRequest(paneID: try resolveCallingPaneID(flag: pane), port: port, closeTerminal: closeTerminal)
 }
 
 struct ServerStopCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "stop",
-        abstract: "Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server."
+        abstract: "Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.",
+        discussion: """
+        Example: batty server stop --port 8083 --close-terminal
+
+        A successful stop closes the server's Process Status Pane, unless \
+        you pointed it at another process or it is the only Pane in its \
+        Session. The terminal Pane stays, with the server's last output; \
+        --close-terminal also closes its terminal Tab (and the Pane when \
+        that was its only Tab). The --json reply lists what closed in \
+        closedPaneIDs and closedTabIDs.
+        """
     )
 
     @Argument(help: "Server id. Omit to name it by --port.")
@@ -345,15 +364,22 @@ struct ServerStopCommand: ParsableCommand {
     @Option(name: .long, help: "Accepted for compatibility; has no effect.")
     var pane: String?
 
-    @Flag(name: .long, help: "Emit JSON instead of the id.")
+    @Flag(name: .long, help: "Also close the server's terminal Tab.")
+    var closeTerminal = false
+
+    @Flag(name: .long, help: "Emit JSON (closedPaneIDs, closedTabIDs, state, ...) instead of the id.")
     var json = false
 
     nonisolated func validate() throws {
         _ = try controlRequest(id: id, port: port, pane: nil)
     }
 
+    nonisolated func request() throws -> ServerControlRequest {
+        try controlRequest(id: id, port: port, pane: pane, closeTerminal: closeTerminal ? true : nil)
+    }
+
     nonisolated func run() throws {
-        _ = try sendServer(verb: XPCVerb.serverStop, request: try controlRequest(id: id, port: port, pane: pane), json: json, timeout: serverStopTimeout)
+        _ = try sendServer(verb: XPCVerb.serverStop, request: try request(), json: json, timeout: serverStopTimeout)
     }
 }
 
@@ -471,13 +497,13 @@ extension ServerStartCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "port": portProperty,
             "url": urlProperty,
-            "name": nameProperty,
+            "name": CapabilitiesPropertyPayload(cliKind: .option, names: ["--name"], type: "string", description: "Name shown in the Servers list and on the terminal Tab.", required: false),
             "split": splitProperty,
             "pane": paneProperty,
             "no-process-view": noProcessViewProperty,
             "wait": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until the server listens, exits, or --timeout passes.", required: false, defaultValue: "false"),
             "timeout": timeoutProperty,
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID, url, pid, state) instead of the id.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id.", required: false, defaultValue: "false"),
             "command": CapabilitiesPropertyPayload(cliKind: .positional, type: "array", description: "The server command, after --.", required: true),
         ], required: ["port", "command"])
     }
@@ -516,22 +542,28 @@ extension ServerServeCommand: CapabilitiesDescribable {
             "engine": CapabilitiesPropertyPayload(cliKind: .option, names: ["--engine"], type: "string", description: "builtin or photon. Defaults to photon when PhotonHTTP's photon is installed, else builtin. photon fails when it isn't installed.", required: false, enumValues: ServeEngine.allCases.map(\.rawValue)),
             "split": CapabilitiesPropertyPayload(cliKind: .option, names: ["--split"], type: "string", description: "photon only: where its terminal Pane goes: right (default) or down.", required: false, enumValues: ServerSplit.allCases.map(\.rawValue)),
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane.", required: false),
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, state) instead of the id.", required: false, defaultValue: "false"),
+            "no-process-view": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-process-view"], type: "boolean", description: "photon only: don't open a Process Status Pane on the server's process.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id.", required: false, defaultValue: "false"),
         ])
     }
 }
 
-private nonisolated func controlSchema() -> CapabilitiesInputSchemaPayload {
-    CapabilitiesInputSchemaPayload(properties: [
+private nonisolated func controlSchema(extra: [String: CapabilitiesPropertyPayload] = [:]) -> CapabilitiesInputSchemaPayload {
+    CapabilitiesInputSchemaPayload(properties: extra.merging([
         "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Server id. Omit to name it by --port.", required: false),
         "port": CapabilitiesPropertyPayload(cliKind: .option, names: ["--port"], type: "integer", description: "Port of the server.", required: false),
         "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Accepted for compatibility; has no effect.", required: false),
         "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of the id.", required: false, defaultValue: "false"),
-    ])
+    ]) { mine, _ in mine })
 }
 
 extension ServerStopCommand: CapabilitiesDescribable {
-    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { controlSchema() }
+    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
+        controlSchema(extra: [
+            "close-terminal": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--close-terminal"], type: "boolean", description: "Also close the server's terminal Tab.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (closedPaneIDs, closedTabIDs, state, ...) instead of the id.", required: false, defaultValue: "false"),
+        ])
+    }
 }
 
 extension ServerRestartCommand: CapabilitiesDescribable {

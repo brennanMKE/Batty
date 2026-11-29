@@ -613,8 +613,8 @@ Hints: none
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `<command>` | positional | array | yes |  |  |  | The server command, after --. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID, url, pid, state) instead of the id. |
-| `--name` | option | string | no |  |  |  | Name shown in the Servers list. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, name, kind, terminalPaneID, tabID, processPaneID or processPanePending, url, pid, state) instead of the id. |
+| `--name` | option | string | no |  |  |  | Name shown in the Servers list and on the terminal Tab. |
 | `--no-process-view` | flag | boolean | no | false |  |  | Don't open a Process Status Pane on the server's process. |
 | `--pane` | option | string | no |  |  |  | Pane the terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
 | `--port` | option | integer | yes |  |  |  | TCP port the server listens on (1-65535). |
@@ -650,8 +650,9 @@ Hints: none
 |---|---|---|---|---|---|---|---|
 | `<dir>` | positional | string | no |  |  |  | Folder to serve. Defaults to this directory. |
 | `--engine` | option | string | no |  | builtin, photon |  | builtin or photon. Defaults to photon when PhotonHTTP's photon is installed, else builtin. photon fails when it isn't installed. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, url, root, kind, engine, terminalPaneID, state) instead of the id. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, url, root, kind, engine, terminalPaneID, processPaneID or processPanePending, state) instead of the id. |
 | `--no-inject` | flag | boolean | no | false |  |  | Built-in server only: serve files byte-for-byte, with no live-reload script in HTML. |
+| `--no-process-view` | flag | boolean | no | false |  |  | photon only: don't open a Process Status Pane on the server's process. |
 | `--open` | flag | boolean | no | false |  |  | Also open the site in the default browser. |
 | `--pane` | option | string | no |  |  |  | photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
 | `--port` | option | integer | no |  |  |  | Port to listen on (1-65535). Defaults to a free port. |
@@ -675,8 +676,9 @@ Hints: destructive, idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
+| `--close-terminal` | flag | boolean | no | false |  |  | Also close the server's terminal Tab. |
 | `<id>` | positional | string | no |  |  |  | Server id. Omit to name it by --port. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON instead of the id. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (closedPaneIDs, closedTabIDs, state, ...) instead of the id. |
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
 

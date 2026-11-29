@@ -118,7 +118,7 @@ extension AppStateStore {
         let entry = registerServer(port: port, url: url, backend: backend, anchorPaneID: callingPaneID)
         entry.served = (root, .photon)
         entry.stopBounds = .photonServe
-        entry.wantsProcessStatus = true
+        entry.wantsProcessStatus = request.processView != false
         entry.opensBrowserOnFirstListener = request.open == true
         entry.startBackend()
         logger.info("server serve: photon server \(entry.id, privacy: .public) port \(port, privacy: .public)")

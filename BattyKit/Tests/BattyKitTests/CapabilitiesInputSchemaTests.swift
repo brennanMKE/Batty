@@ -675,7 +675,7 @@ struct ServerCapabilitiesTests {
 
     @Test func serveHasAFullInputSchema() throws {
         let schema = ServerServeCommand.capabilitiesInputSchema
-        #expect(Set(schema.properties.keys) == ["dir", "port", "open", "no-inject", "engine", "split", "pane", "json"])
+        #expect(Set(schema.properties.keys) == ["dir", "port", "open", "no-inject", "engine", "split", "pane", "no-process-view", "json"])
         #expect(schema.properties["engine"]?.enumValues == ["builtin", "photon"])
         #expect(schema.required.isEmpty)
     }

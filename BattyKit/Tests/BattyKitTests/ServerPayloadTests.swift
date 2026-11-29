@@ -89,6 +89,21 @@ struct ServerPayloadTests {
         #expect(try roundTripOffActor(control) == control)
     }
 
+    @Test func controlRequestRoundTripsCloseTerminal() throws {
+        let control = ServerControlRequest(port: 8083, closeTerminal: true)
+        #expect(try roundTripOffActor(control).closeTerminal == true)
+    }
+
+    @Test func serveRequestRoundTripsProcessView() throws {
+        let serve = ServerServeRequest(root: "/tmp/site", processView: false)
+        #expect(try roundTripOffActor(serve).processView == false)
+    }
+
+    @Test func replyRoundTripsClosedIDsAndPending() throws {
+        let reply = ServerReply(serverID: UUID(), url: "http://127.0.0.1:1/", state: .stopped, created: false, processPanePending: true, closedPaneIDs: [UUID(), UUID()], closedTabIDs: [UUID()])
+        #expect(try roundTripOffActor(reply) == reply)
+    }
+
     @Test func absentOptionalKeysDecodeAsNil() throws {
         let start = try JSONDecoder().decode(ServerStartRequest.self, from: Data(#"{"port":1,"command":"x","workingDirectory":"/"}"#.utf8))
         #expect(start.paneID == nil)
@@ -100,5 +115,13 @@ struct ServerPayloadTests {
         #expect(share.paneID == nil)
         #expect(share.name == nil)
         #expect(share.processView == nil)
+        let control = try JSONDecoder().decode(ServerControlRequest.self, from: Data(#"{"port":1}"#.utf8))
+        #expect(control.closeTerminal == nil)
+        let serve = try JSONDecoder().decode(ServerServeRequest.self, from: Data(#"{"root":"/"}"#.utf8))
+        #expect(serve.processView == nil)
+        let reply = try JSONDecoder().decode(ServerReply.self, from: Data(#"{"serverID":"\#(UUID().uuidString)","url":"u","state":"stopped","created":false}"#.utf8))
+        #expect(reply.processPanePending == nil)
+        #expect(reply.closedPaneIDs == nil)
+        #expect(reply.closedTabIDs == nil)
     }
 }
