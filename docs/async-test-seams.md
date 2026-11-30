@@ -286,11 +286,14 @@ For every shape:
   mistaken for a lost event, and a lost event on an idle queue fails in
   about two intervals. Its own tests drive it with
   `ManualProgressGuardScheduler`, never real time.
+  `FakeSharedImageTransport.waitForHeldRead` uses it too, counting transport
+  calls as progress (#0797), since a shared-image pass runs its first steps
+  on the main actor before any transport call.
 
   Two categories are deliberately excluded from
   `TestBounds.hangGuard` and must keep their own literal:
-  - The `0.2s` bounds in `ChildProcessReadinessTests`,
-    `TestTeardownReapGateTests` and `FakeSharedImageTransportTests` — negative tests that expect the wait to
+  - The `0.2s` bounds in `ChildProcessReadinessTests` and
+    `TestTeardownReapGateTests` — negative tests that expect the wait to
     expire and assert `false`; routing them through the 60s constant would
     make each of those tests take the full 60s to *pass*, not fail.
   - `PendingTeardownReapRegistry.register(process:label:bound:)`'s `bound`

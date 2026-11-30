@@ -30,8 +30,51 @@ nonisolated struct FakeSharedImageTransportTests {
 
     @Test func waitForHeldReadFailsWithNoProgress() async {
         let fake = FakeSharedImageTransport()
+        let manual = ManualProgressGuardScheduler()
         fake.holdReads()
-        #expect(await fake.waitForHeldRead(bound: 0.2) == false)
+        let waiter = Task { await fake.waitForHeldRead(scheduler: manual.scheduler) }
+        await manual.waitForPendingTimer()
+        manual.runMainBlocks()
+        manual.fireTimers()
+        manual.runMainBlocks()
+        manual.fireTimers()
+        #expect(await waiter.value == false)
         #expect(fake.lastCall == nil)
+    }
+
+    @Test func waitForHeldReadOutlastsABackloggedMainQueue() async throws {
+        let fake = FakeSharedImageTransport()
+        let manual = ManualProgressGuardScheduler()
+        fake.put(Data([3]), digest: "d")
+        fake.holdReads()
+        let waiter = Task { await fake.waitForHeldRead(scheduler: manual.scheduler) }
+        await manual.waitForPendingTimer()
+        for _ in 0..<10 { manual.fireTimers() }
+        #expect(manual.pendingTimerCount == 1)
+        let reader = Task { try await fake.read(digest: "d") }
+        #expect(await waiter.value)
+        fake.releaseReads()
+        #expect(try await reader.value == Data([3]))
+    }
+
+    @Test func waitForHeldReadReArmsOnATransportCall() async throws {
+        let fake = FakeSharedImageTransport()
+        let manual = ManualProgressGuardScheduler()
+        fake.put(Data([4]), digest: "d")
+        fake.holdReads()
+        let waiter = Task { await fake.waitForHeldRead(scheduler: manual.scheduler) }
+        await manual.waitForPendingTimer()
+        manual.runMainBlocks()
+        manual.fireTimers()
+        _ = await fake.availability()
+        manual.runMainBlocks()
+        manual.fireTimers()
+        manual.runMainBlocks()
+        manual.fireTimers()
+        #expect(manual.pendingTimerCount == 1)
+        let reader = Task { try await fake.read(digest: "d") }
+        #expect(await waiter.value)
+        fake.releaseReads()
+        #expect(try await reader.value == Data([4]))
     }
 }

@@ -16,15 +16,16 @@ import Foundation
 ///
 /// Deliberately excluded — these are not hang guards and must not route
 /// through this constant:
-/// - The `0.2s` bounds in `ChildProcessReadinessTests`,
-///   `TestTeardownReapGateTests` and `FakeSharedImageTransportTests`: negative tests that expect the wait to
+/// - The `0.2s` bounds in `ChildProcessReadinessTests` and
+///   `TestTeardownReapGateTests`: negative tests that expect the wait to
 ///   expire and assert `false` — routing them through this constant would
 ///   make each of those tests take the full 60s to *pass*, not fail.
 /// - `PendingTeardownReapRegistry.register(process:label:bound:)`'s
 ///   production reap bound: real production behavior, not a test wait.
 /// Waits whose steps run on the main queue use it as the interval of a
 /// `MainQueueProgressGuard`, which expires only after two quiet intervals
-/// with a drained main queue (#0678).
+/// with a drained main queue (#0678), as does
+/// `FakeSharedImageTransport.waitForHeldRead` (#0797).
 nonisolated enum TestBounds {
     static let hangGuard: TimeInterval = 60
 }

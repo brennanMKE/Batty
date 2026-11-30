@@ -20,16 +20,37 @@ nonisolated final class ManualProgressGuardScheduler: @unchecked Sendable {
     private let lock = NSLock()
     private var timers: [@Sendable () -> Void] = []
     private var mainBlocks: [@Sendable () -> Void] = []
+    private var timerWaiters: [CheckedContinuation<Void, Never>] = []
 
     var scheduler: ProgressGuardScheduler {
         ProgressGuardScheduler(
-            after: { [self] _, work in lock.withLock { timers.append(work) } },
+            after: { [self] _, work in
+                let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                    timers.append(work)
+                    defer { timerWaiters.removeAll() }
+                    return timerWaiters
+                }
+                waiters.forEach { $0.resume() }
+            },
             onMain: { [self] work in lock.withLock { mainBlocks.append(work) } }
         )
     }
 
     var pendingTimerCount: Int { lock.withLock { timers.count } }
     var pendingMainCount: Int { lock.withLock { mainBlocks.count } }
+
+    /// Returns once a timer is pending, so a test knows a guard armed on
+    /// another task before it steps the guard.
+    func waitForPendingTimer() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let pending = lock.withLock { () -> Bool in
+                if !timers.isEmpty { return true }
+                timerWaiters.append(continuation)
+                return false
+            }
+            if pending { continuation.resume() }
+        }
+    }
 
     func fireTimers() {
         let due = lock.withLock { () -> [@Sendable () -> Void] in

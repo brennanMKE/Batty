@@ -72,46 +72,36 @@ nonisolated final class FakeSharedImageTransport: SharedImageTransport, @uncheck
         for continuation in held { continuation.resume() }
     }
 
-    /// True once a read is suspended on the gate. False only if no transport
-    /// call came within `bound` (each call re-arms the guard), which means the
-    /// pass is stuck; a failure guard, never the success path.
-    func waitForHeldRead(bound: TimeInterval = TestBounds.hangGuard) async -> Bool {
+    /// True once a read is suspended on the gate. False only when the
+    /// `MainQueueProgressGuard` expires: two consecutive `bound` intervals
+    /// with no new transport call and a drained main queue. A backlogged main
+    /// queue re-arms the guard, since the pass runs its first steps there; a
+    /// failure guard, never the success path.
+    func waitForHeldRead(bound: TimeInterval = TestBounds.hangGuard, scheduler: ProgressGuardScheduler = .live) async -> Bool {
         await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
             let id = UUID()
-            let ready: Int? = locked {
-                if !_heldReads.isEmpty { return nil }
+            let progressGuard = MainQueueProgressGuard(
+                bound: bound,
+                scheduler: scheduler,
+                progress: { [weak self] in self?.calls.count ?? 0 },
+                onExpire: { [weak self] _ in
+                    self?.locked { self?._readWaiters[id] = nil }
+                    once.resume(false)
+                }
+            )
+            once.setOnResumed { progressGuard.cancel() }
+            let alreadyHeld: Bool = locked {
+                if !_heldReads.isEmpty { return true }
                 _readWaiters[id] = once
-                return _calls.count
+                return false
             }
-            guard let callCount = ready else {
+            if alreadyHeld {
                 once.resume(true)
                 return
             }
-            armNoProgressGuard(id: id, once: once, callCount: callCount, bound: bound)
+            progressGuard.arm()
         }
-    }
-
-    /// Whoever removes the waiter from `_readWaiters` resumes it: a read
-    /// resumes `true`, this guard `false` only after `bound` with no new call.
-    private func armNoProgressGuard(id: UUID, once: ResumeOnce<Bool>, callCount: Int, bound: TimeInterval) {
-        enum Outcome { case alreadyResumed, progressed(Int), stuck }
-        let timeout = DispatchWorkItem { [weak self] in
-            guard let self else { return once.resume(false) }
-            let outcome: Outcome = locked {
-                guard _readWaiters[id] != nil else { return .alreadyResumed }
-                if _calls.count > callCount { return .progressed(_calls.count) }
-                _readWaiters[id] = nil
-                return .stuck
-            }
-            switch outcome {
-            case .alreadyResumed: break
-            case .progressed(let count): armNoProgressGuard(id: id, once: once, callCount: count, bound: bound)
-            case .stuck: once.resume(false)
-            }
-        }
-        once.setOnResumed { timeout.cancel() }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + bound, execute: timeout)
     }
 
     func availability() async -> SharedImageAvailability {
