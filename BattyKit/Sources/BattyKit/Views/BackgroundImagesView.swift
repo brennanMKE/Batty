@@ -23,6 +23,7 @@ struct BackgroundImagesView: View {
     @State private var opening: BackgroundPickerOpening?
     @State private var tab: Tab?
     @State private var scrollOnce = PickerScrollOnce()
+    @State private var gridColumns = PickerGridColumns()
     /// Read only by the cells and the Remove button, so a click doesn't
     /// re-evaluate the grid.
     @State private var selection = GridSelection<String>()
@@ -68,6 +69,27 @@ struct BackgroundImagesView: View {
                         // open of a launch it builds the grid in the same pass,
                         // so the grid's own first size does the scroll instead.
                         .onChange(of: currentEntryShown) { scrollToCurrent(proxy) }
+                        // The keyboard target sits outside the GeometryReader,
+                        // full size, so it exists before the grid is laid out.
+                        .focusable()
+                        .focusEffectDisabled()
+                        .focused($gridFocused)
+                        // Inserting My Images always follows an event: a
+                        // segment click, or the sheet opening on this tab.
+                        .onAppear { gridFocused = true }
+                        .onKeyPress(.leftArrow) { move(.left, columns: gridColumns.count); return .handled }
+                        .onKeyPress(.rightArrow) { move(.right, columns: gridColumns.count); return .handled }
+                        .onKeyPress(.upArrow) { move(.up, columns: gridColumns.count); return .handled }
+                        .onKeyPress(.downArrow) { move(.down, columns: gridColumns.count); return .handled }
+                        .onKeyPress(.return) { activateSelection(); return .handled }
+                        .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+                            requestRemovalOfSelection()
+                            return .handled
+                        }
+                        // In the picker sheet the Delete key reached no
+                        // `onKeyPress` in the VM; the delete command is what
+                        // AppKit sends it as.
+                        .onDeleteCommand(perform: requestRemovalOfSelection)
                 }
             case .backgroundSets:
                 BackgroundSetsView(model: model, current: opening?.hostedKey, onPick: onPick, onClose: onClose)
@@ -137,8 +159,11 @@ struct BackgroundImagesView: View {
             // Read here rather than stored: the width only computes a local
             // for this pass, so a resize writes nothing observed.
             GeometryReader { geometry in
-                let columns = max(1, Int((geometry.size.width - Self.spacing) / (Self.minimumCellWidth + Self.spacing)))
-                grid(columns: columns, proxy: proxy)
+                grid(columns: Self.columns(forWidth: geometry.size.width), proxy: proxy)
+            }
+            // Only key commands read the count, so it goes to unobserved storage.
+            .onGeometryChange(for: Int.self, of: { Self.columns(forWidth: $0.size.width) }) { _, new in
+                gridColumns.count = new
             }
         }
     }
@@ -174,30 +199,9 @@ struct BackgroundImagesView: View {
             scrollOnce.viewportSized = sized
             if sized { scrollToCurrent(proxy) }
         }
-        // The grid holds focus itself: a zero-size holder set from inside this
-        // GeometryReader never took it, and the arrow keys selected nothing.
-        .focusable()
-        .focusEffectDisabled()
-        .focused($gridFocused)
-        // A focus write made in the transaction that inserts the grid could be
-        // lost: the grid exists only after its GeometryReader is laid out.
-        // Insertion always follows an event.
-        .onAppear { gridFocused = true }
-        .onKeyPress(.leftArrow) { move(.left, columns: columns); return .handled }
-        .onKeyPress(.rightArrow) { move(.right, columns: columns); return .handled }
-        .onKeyPress(.upArrow) { move(.up, columns: columns); return .handled }
-        .onKeyPress(.downArrow) { move(.down, columns: columns); return .handled }
-        .onKeyPress(.return) { activateSelection(); return .handled }
-        .onKeyPress(keys: [.delete, .deleteForward]) { _ in
-            requestRemovalOfSelection()
-            return .handled
-        }
-        // In the picker sheet the Delete key reached no `onKeyPress` in the
-        // VM; the delete command is what AppKit sends it as.
-        .onDeleteCommand(perform: requestRemovalOfSelection)
     }
 
-    /// Switching to My Images inserts the grid, whose `onAppear` focuses it.
+    /// Switching to My Images inserts its content, whose `onAppear` focuses it.
     private var tabBinding: Binding<Tab> {
         Binding(
             get: { tab ?? .backgroundSets },
@@ -207,6 +211,10 @@ struct BackgroundImagesView: View {
                 BackgroundImagesDiagnostics.shared.tab = Self.diagnosticsName(newValue)
             }
         )
+    }
+
+    nonisolated static func columns(forWidth width: CGFloat) -> Int {
+        max(1, Int((width - spacing) / (minimumCellWidth + spacing)))
     }
 
     private static func diagnosticsName(_ tab: Tab) -> String {

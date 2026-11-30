@@ -42,3 +42,8 @@ final class PickerScrollOnce {
     /// Whether the scroll view has a size, below which a scroll lands nowhere.
     var viewportSized = false
 }
+
+/// The picker grid's column count, written from geometry and read only by key commands.
+final class PickerGridColumns {
+    var count = 1
+}
