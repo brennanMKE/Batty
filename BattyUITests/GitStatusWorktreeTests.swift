@@ -74,7 +74,7 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
         """
         let pane = try runScript(body, named: "worktree-fixture.sh", source: source)
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: done, timeout: 90), "the worktree fixture script never finished")
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", pane.uuidString])
+        BattyCLI.closeFixturePane(pane)
         return fixture
     }
 
@@ -185,7 +185,7 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
         let pane = try runScript(body, named: "worktree-add.sh", source: session.focusedPaneID)
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: done, timeout: 60), "the worktree add script never finished")
         XCTAssertTrue(waitFor({ group.label.contains("Worktrees (4)") }, timeout: 30), "group label stayed '\(group.label)' without a refresh")
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", pane.uuidString])
+        BattyCLI.closeFixturePane(pane)
     }
 
     @MainActor

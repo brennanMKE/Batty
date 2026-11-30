@@ -96,7 +96,7 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
 
     @MainActor
     private func stopFixture(_ pane: UUID) {
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", pane.uuidString])
+        BattyCLI.closeFixturePane(pane)
     }
 
     @MainActor
@@ -194,7 +194,7 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
                     let relevant = text.split(separator: "\n").filter { $0.contains("bt-") || $0.contains(" sh") || $0.contains("cp") }
                     snapshot = relevant.prefix(40).joined(separator: "\n")
                 }
-                if let pane { _ = BattyCLI.run(["pane", "close", "--pane", pane.uuidString]) }
+                if let pane { _ = BattyCLI.run(["pane", "close", "--pane", pane.uuidString, "--force"]) }
             }
         }
         return "filter=\(filter) unfiltered=\(unfiltered) fixtureExists=\(exists) log=\(log) snapshot=\n\(snapshot)"

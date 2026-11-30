@@ -44,7 +44,7 @@ nonisolated final class CLIServersListTests: XCTestCase {
         let split = BattyCLI.runExpectingSuccess(["pane", "split", "--pane", paneID.uuidString, "--command", script])
         let helper = try XCTUnwrap(split.ids.last, "pane split printed no id: \(split.summary)")
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 30), "the port helper never wrote a port")
-        _ = BattyCLI.run(["pane", "close", "--pane", helper.uuidString])
+        BattyCLI.closeFixturePane(helper)
         XCTAssertNotNil(BattyCLI.waitForTopology { $0.pane(helper) == nil }, "the port helper Pane did not close")
         _ = BattyCLI.run(["pane", "focus", paneID.uuidString])
         let text = BattyCLI.readTrimmed(sentinel)
@@ -218,7 +218,7 @@ nonisolated final class CLIServersListTests: XCTestCase {
         XCTAssertFalse(list.output.contains(id.uuidString), "unshare left the server listed")
 
         _ = BattyCLI.run(["pane", "close", "--pane", processPane.uuidString])
-        _ = BattyCLI.run(["pane", "close", "--pane", terminalID.uuidString])
+        BattyCLI.closeFixturePane(terminalID)
     }
 
     @MainActor
@@ -298,7 +298,7 @@ nonisolated final class CLIServersListTests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
 
         _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
-        _ = BattyCLI.run(["pane", "close", "--pane", terminal.uuidString])
+        BattyCLI.closeFixturePane(terminal)
     }
 
     @MainActor
@@ -318,6 +318,6 @@ nonisolated final class CLIServersListTests: XCTestCase {
         XCTAssertTrue(tailnet.summary.contains("isn't installed"), tailnet.summary)
 
         _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
-        _ = BattyCLI.run(["pane", "close", "--pane", terminal.uuidString])
+        BattyCLI.closeFixturePane(terminal)
     }
 }

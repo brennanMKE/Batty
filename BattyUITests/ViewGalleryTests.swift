@@ -105,7 +105,7 @@ nonisolated final class ViewGalleryTests: XCTestCase {
             return
         }
         choice.click()
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", scriptPane.uuidString])
+        BattyCLI.closeFixturePane(scriptPane)
         // The menu bar and window chrome flip with the setting; the Dock
         // icon of a regular Settings window is not a signal, so a bounded
         // wait on the screenshot is not possible. The relaunch below reads it.
@@ -254,7 +254,7 @@ nonisolated final class ViewGalleryTests: XCTestCase {
             let script = Self.gitFixtureScript(repo: repo, done: done)
             let scriptPane = try runScript(script, named: "git-fixture.sh", source: gallery.source)
             XCTAssertTrue(BattyUITestHarness.waitForFile(at: done, timeout: 90), "the git fixture script never finished (needs git in the guest)")
-            BattyCLI.runExpectingSuccess(["pane", "close", "--pane", scriptPane.uuidString])
+            BattyCLI.closeFixturePane(scriptPane)
 
             let view = try openView("git-status", extra: ["--path", repo], contentIdentifier: "git-status.snapshot", in: gallery)
             XCTAssertFalse(BattyScreen.element("git-status.not-a-repo", in: gallery.app).exists)
@@ -277,7 +277,7 @@ nonisolated final class ViewGalleryTests: XCTestCase {
             let done = BattyUITestHarness.sentinelPath(named: "gallery-conflict-done")
             let scriptPane = try runScript(Self.conflictFixtureScript(repo: repo, done: done), named: "conflict-fixture.sh", source: gallery.source)
             XCTAssertTrue(BattyUITestHarness.waitForFile(at: done, timeout: 90), "the conflict fixture script never finished")
-            BattyCLI.runExpectingSuccess(["pane", "close", "--pane", scriptPane.uuidString])
+            BattyCLI.closeFixturePane(scriptPane)
 
             XCTAssertFalse(FileManager.default.fileExists(atPath: done + ".merged-cleanly"), "the merge succeeded; the fixture has no conflict")
             let view = try openView("git-status", extra: ["--path", repo], contentIdentifier: "git-status.snapshot", in: gallery)
@@ -303,7 +303,7 @@ nonisolated final class ViewGalleryTests: XCTestCase {
             let done = BattyUITestHarness.sentinelPath(named: "gallery-worktree-done")
             let scriptPane = try runScript(Self.worktreeFixtureScript(root: scratch.path, worktree: worktree, done: done), named: "worktree-fixture.sh", source: gallery.source)
             XCTAssertTrue(BattyUITestHarness.waitForFile(at: done, timeout: 90), "the worktree fixture script never finished")
-            BattyCLI.runExpectingSuccess(["pane", "close", "--pane", scriptPane.uuidString])
+            BattyCLI.closeFixturePane(scriptPane)
 
             let view = try openView("git-status", extra: ["--path", worktree], contentIdentifier: "git-status.snapshot", in: gallery)
             XCTAssertFalse(BattyScreen.element("git-status.not-a-repo", in: gallery.app).exists)

@@ -74,7 +74,7 @@ nonisolated final class DemoSceneTests: ProjectsUITestCase {
         let choice = settings.descendants(matching: .any).matching(NSPredicate(format: "label == 'Dark' OR title == 'Dark'")).firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 15), "no Dark control in System Settings > Appearance")
         choice.click()
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", scriptPane.uuidString])
+        BattyCLI.closeFixturePane(scriptPane)
         BattyUITestHarness.pause(2)
         settings.terminate()
     }

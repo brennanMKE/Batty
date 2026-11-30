@@ -189,6 +189,14 @@ nonisolated enum BattyCLI {
         return result
     }
 
+    /// Closes a Pane a test opened to run its own fixture command, ending the
+    /// command if it is still running (`--force`, #0779). Not for tests that
+    /// assert close behavior.
+    @discardableResult
+    static func closeFixturePane(_ pane: UUID, file: StaticString = #filePath, line: UInt = #line) -> CLIResult {
+        runExpectingSuccess(["pane", "close", "--pane", pane.uuidString, "--force"], file: file, line: line)
+    }
+
     static func topology(includeDimensions: Bool = false) -> CLITopology? {
         let result = run(["list", "--json"] + (includeDimensions ? ["--include-dimensions"] : []))
         guard result.status == 0 else { return nil }
