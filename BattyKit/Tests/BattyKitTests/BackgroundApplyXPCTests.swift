@@ -219,6 +219,6 @@ struct AppXPCServiceEditVerbsTests {
         #expect(try await close(UUID()).error == "unknown tab id")
         let busy = pane.addTab()
         busy.needsConfirmCloseOverride = true
-        #expect(try await close(busy.id).error == "tab has a running process; close refused without confirmation")
+        #expect(try await close(busy.id).error == "tab is running a command; pass --force (MCP force: true) to end it and close")
     }
 }

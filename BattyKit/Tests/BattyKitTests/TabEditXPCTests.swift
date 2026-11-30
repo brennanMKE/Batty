@@ -198,7 +198,7 @@ struct TabCloseXPCTests {
         let response = await AppXPCService.editVerbResponse(verb: XPCVerb.tabClose, payload: try JSONEncoder().encode(TabCloseRequest(tabID: busy.id)), store: store)
 
         #expect(response.ok == false)
-        #expect(response.error == "tab has a running process; close refused without confirmation")
+        #expect(response.error == "tab is running make watch; pass --force (MCP force: true) to end it and close")
         #expect(store.bellFeed.entries.map(\.id) == [row.id])
     }
 
@@ -207,5 +207,34 @@ struct TabCloseXPCTests {
         let request = try JSONDecoder().decode(TabCloseRequest.self, from: Data(#"{"tabID":"\#(id.uuidString)"}"#.utf8))
         #expect(request.tabID == id)
         #expect(request.force == nil)
+    }
+}
+
+extension TabCloseXPCTests {
+    @Test func forcedCloseReplyNamesTheEndedCommand() async throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let busy = store.sessions[0].tree.allPanes[0].addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.command == "make watch")
+
+        let response = await AppXPCService.editVerbResponse(verb: XPCVerb.tabClose, payload: try JSONEncoder().encode(TabCloseRequest(tabID: busy.id, force: true)), store: store)
+
+        let reply = try JSONDecoder().decode(TabCloseReply.self, from: try #require(response.payload))
+        #expect(reply.endedCommand == "make watch")
+    }
+
+    @Test func forcedCloseOfAnIdleTabOmitsEndedCommand() async throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let plain = pane.addTab()
+        let pending = pane.addTab(command: "make watch")
+        #expect(!pending.commandRun.phase.isRunning)
+
+        for tab in [plain, pending] {
+            let response = await AppXPCService.editVerbResponse(verb: XPCVerb.tabClose, payload: try JSONEncoder().encode(TabCloseRequest(tabID: tab.id, force: true)), store: store)
+            let payload = try #require(response.payload)
+            #expect(try JSONDecoder().decode(TabCloseReply.self, from: payload).endedCommand == nil)
+            #expect(!String(decoding: payload, as: UTF8.self).contains("endedCommand"))
+        }
     }
 }

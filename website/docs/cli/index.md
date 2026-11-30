@@ -702,7 +702,7 @@ Hints: none
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id. |
 | `--no-inject` | flag | boolean | no | false |  |  | Built-in server only: serve files byte-for-byte, with no live-reload script in HTML. |
 | `--no-process-view` | flag | boolean | no | false |  |  | photon only: don't open a Process Status Pane on the server's process. |
-| `--open` | flag | boolean | no | false |  |  | Also open the site in the default browser. |
+| `--open` | flag | boolean | no | false |  |  | Also open the site in the default browser; only when the user is watching. |
 | `--pane` | option | string | no |  |  |  | photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
 | `--port` | option | integer | no |  |  |  | Port to listen on (1-65535). Defaults to a free port. |
 | `--split` | option | string | no |  | right, down |  | photon only: where its terminal Pane goes: right (default) or down. |

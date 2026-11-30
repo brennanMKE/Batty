@@ -251,3 +251,39 @@ struct AppStateStoreCloseSessionForXPCTests {
         #expect(!store.sessions.contains { $0.id == firstSession.id })
     }
 }
+
+extension AppStateStoreCloseSessionForXPCTests {
+    @Test func forcedSessionCloseReplyListsTheEndedCommands() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = try #require(store.addSession(title: "Second"))
+        let busy = session.tree.allPanes[0].addTab(command: "make watch")
+        busy.startWrappedCommand()
+
+        guard case .success(let reply) = store.sessionCloseForXPC(id: session.id, force: true) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(reply.endedCommands == ["make watch"])
+    }
+
+    @Test func sessionCloseReplyListsOnlyTerminalPanesTabs() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = try #require(store.addSession(title: "Second"))
+        let terminalPane = session.tree.allPanes[0]
+        let split = session.tree.splitPane(id: terminalPane.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+        let gitPane = try #require(split)
+        let terminalTabIDs = terminalPane.tabs.map(\.id)
+
+        guard case .success(let reply) = store.sessionCloseForXPC(id: session.id) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(Set(reply.closedPaneIDs ?? []) == [terminalPane.id, gitPane.id])
+        #expect(reply.closedTabIDs == terminalTabIDs)
+        #expect(reply.endedCommands == nil)
+    }
+}

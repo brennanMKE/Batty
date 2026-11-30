@@ -109,3 +109,63 @@ struct AppStateStorePaneCloseForXPCTests {
         #expect(store.bellFeed.entries.map(\.id) == [kept.id])
     }
 }
+
+extension AppStateStorePaneCloseForXPCTests {
+    @Test func forcedCloseReplyListsTheEndedCommands() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let pane = session.tree.allPanes[0]
+        _ = session.tree.splitFocusedPane(direction: .horizontal)
+        let first = pane.addTab(command: "make watch")
+        let second = pane.addTab(command: "npm test")
+        first.startWrappedCommand()
+        second.startWrappedCommand()
+
+        guard case .success(let reply) = store.paneCloseForXPC(id: pane.id, force: true) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(reply.endedCommands == ["make watch", "npm test"])
+    }
+
+    @Test func replyOmitsEndedCommandsWithoutForceOrARunningCommand() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let pane = session.tree.allPanes[0]
+        let other = try #require(session.tree.splitFocusedPane(direction: .horizontal))
+        pane.addTab(command: "make watch")
+
+        guard case .success(let forced) = store.paneCloseForXPC(id: pane.id, force: true) else {
+            Issue.record("expected success")
+            return
+        }
+        #expect(forced.endedCommands == nil)
+
+        _ = session.tree.splitFocusedPane(direction: .horizontal)
+        guard case .success(let plain) = store.paneCloseForXPC(id: other.id) else {
+            Issue.record("expected success")
+            return
+        }
+        #expect(plain.endedCommands == nil)
+    }
+
+    @Test func nonTerminalPaneReplyOmitsItsPlaceholderTab() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let terminalPane = session.tree.allPanes[0]
+        let split = session.tree.splitPane(id: terminalPane.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+        let gitPane = try #require(split)
+
+        guard case .success(let reply) = store.paneCloseForXPC(id: gitPane.id) else {
+            Issue.record("expected success")
+            return
+        }
+
+        #expect(reply.paneID == gitPane.id)
+        #expect(reply.closedTabIDs == nil)
+    }
+}

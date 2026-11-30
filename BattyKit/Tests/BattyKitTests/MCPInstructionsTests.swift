@@ -86,6 +86,13 @@ struct MCPInstructionsTests {
         #expect(!reduced.contains("a symbol and color"))
     }
 
+    @Test func staticSitesHintDoesNotPushOpen() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        #expect(text.contains("`server_serve`"))
+        #expect(text.contains("python3 -m http.server"))
+        #expect(!text.contains("open: true"))
+    }
+
     // Margin under Claude Code's 2048-character cap on MCP instructions (#0706).
     @Test func instructionsStayUnder1800Characters() {
         let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty-beta")

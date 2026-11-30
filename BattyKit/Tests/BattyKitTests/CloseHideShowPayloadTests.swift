@@ -199,3 +199,12 @@ struct PaneShowPayloadTests {
         #expect(XPCVerb.paneShow == "paneShow")
     }
 }
+
+extension SessionClosePayloadTests {
+    @Test func endedCommandsRoundTripsAndIsAbsentFromAnOlderReply() throws {
+        let reply = SessionCloseReply(sessionID: UUID(), endedCommands: ["make watch"])
+        #expect(try JSONDecoder().decode(SessionCloseReply.self, from: JSONEncoder().encode(reply)) == reply)
+        let older = try JSONDecoder().decode(SessionCloseReply.self, from: Data(#"{"sessionID":"\#(UUID().uuidString)"}"#.utf8))
+        #expect(older.endedCommands == nil)
+    }
+}

@@ -1044,16 +1044,21 @@ public final class AppStateStore {
     /// closed with it, captured before the close.
     func paneCloseForXPC(id paneID: UUID, force: Bool = false) -> CLIOutcome<PaneCloseReply> {
         let session = windows.flatMap(\.sessions).first { $0.tree.root.contains(paneID: paneID) }
-        let tabIDs = session?.tree.allPanes.first { $0.id == paneID }?.tabs.map(\.id) ?? []
-        let bells = bellFeed.rowCounts(matchingTabIDs: Set(tabIDs))
+        let pane = session?.tree.allPanes.first { $0.id == paneID }
+        let tabs = pane?.tabs ?? []
+        let allTabIDs = tabs.map(\.id)
+        let tabIDs = pane?.kind == .terminal ? allTabIDs : []
+        let busy = tabs.filter(\.needsConfirmClose).compactMap(\.runningTrackedCommand)
+        let running = tabs.compactMap(\.runningTrackedCommand)
+        let bells = bellFeed.rowCounts(matchingTabIDs: Set(allTabIDs))
         switch closePane(id: paneID, force: force) {
         case .closed:
             let sessionClosed = session.map { windowOwning(sessionID: $0.id) == nil }
-            return .success(PaneCloseReply(paneID: paneID, sessionID: session?.id, closedTabIDs: tabIDs, sessionClosed: sessionClosed, removedBellCount: bells.total, removedUnreadBellCount: bells.unread))
+            return .success(PaneCloseReply(paneID: paneID, sessionID: session?.id, closedTabIDs: tabIDs.isEmpty ? nil : tabIDs, sessionClosed: sessionClosed, removedBellCount: bells.total, removedUnreadBellCount: bells.unread, endedCommands: force && !running.isEmpty ? running : nil))
         case .unknownPane:
             return .failure("unknown pane id")
         case .needsConfirmation:
-            return .failure("pane has a running process; close refused without confirmation")
+            return .failure(CloseRefusal.message(scope: "pane", commands: busy))
         case .refusedLastPane:
             return .failure("refusing to close the app's last pane")
         }
@@ -1166,15 +1171,18 @@ public final class AppStateStore {
     func sessionCloseForXPC(id sessionID: UUID, force: Bool = false) -> CLIOutcome<SessionCloseReply> {
         let panes = session(id: sessionID)?.tree.allPanes ?? []
         let paneIDs = panes.map(\.id)
-        let tabIDs = panes.flatMap { $0.tabs.map(\.id) }
-        let bells = bellFeed.rowCounts(matchingTabIDs: Set(tabIDs))
+        let tabs = panes.flatMap(\.tabs)
+        let tabIDs = panes.filter { $0.kind == .terminal }.flatMap { $0.tabs.map(\.id) }
+        let busy = tabs.filter(\.needsConfirmClose).compactMap(\.runningTrackedCommand)
+        let running = tabs.compactMap(\.runningTrackedCommand)
+        let bells = bellFeed.rowCounts(matchingTabIDs: Set(tabs.map(\.id)))
         switch closeSessionForXPC(id: sessionID, force: force) {
         case .closed:
-            return .success(SessionCloseReply(sessionID: sessionID, closedPaneIDs: paneIDs, closedTabIDs: tabIDs, removedBellCount: bells.total, removedUnreadBellCount: bells.unread))
+            return .success(SessionCloseReply(sessionID: sessionID, closedPaneIDs: paneIDs, closedTabIDs: tabIDs.isEmpty ? nil : tabIDs, removedBellCount: bells.total, removedUnreadBellCount: bells.unread, endedCommands: force && !running.isEmpty ? running : nil))
         case .unknownSession:
             return .failure("unknown session id")
         case .needsConfirmation:
-            return .failure("session has a running process; close refused without confirmation")
+            return .failure(CloseRefusal.message(scope: "session", commands: busy))
         case .refusedLastSession:
             return .failure("refusing to close the app's last session")
         }

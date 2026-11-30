@@ -139,3 +139,12 @@ struct PaneClosePayloadTests {
         #expect(older.removedUnreadBellCount == nil)
     }
 }
+
+extension PaneClosePayloadTests {
+    @Test func endedCommandsRoundTripsAndIsAbsentFromAnOlderReply() throws {
+        let reply = PaneCloseReply(paneID: UUID(), endedCommands: ["make watch", "npm test"])
+        #expect(try JSONDecoder().decode(PaneCloseReply.self, from: JSONEncoder().encode(reply)) == reply)
+        let older = try JSONDecoder().decode(PaneCloseReply.self, from: Data(#"{"paneID":"\#(UUID().uuidString)"}"#.utf8))
+        #expect(older.endedCommands == nil)
+    }
+}

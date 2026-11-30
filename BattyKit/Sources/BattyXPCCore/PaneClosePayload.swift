@@ -39,8 +39,11 @@ public nonisolated struct PaneCloseReply: Codable, Sendable, Equatable {
     public let sessionClosed: Bool?
     public let removedBellCount: Int?
     public let removedUnreadBellCount: Int?
+    /// The tracked commands a forced close ended, in Tab order; nil when none was running.
+    public let endedCommands: [String]?
 
-    public init(paneID: UUID? = nil, sessionID: UUID? = nil, closedTabIDs: [UUID]? = nil, sessionClosed: Bool? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil) {
+    public init(paneID: UUID? = nil, sessionID: UUID? = nil, closedTabIDs: [UUID]? = nil, sessionClosed: Bool? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil, endedCommands: [String]? = nil) {
+        self.endedCommands = endedCommands
         self.paneID = paneID
         self.sessionID = sessionID
         self.closedTabIDs = closedTabIDs

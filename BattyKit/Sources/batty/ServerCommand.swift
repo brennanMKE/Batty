@@ -389,7 +389,7 @@ struct ServerServeCommand: ParsableCommand {
     @Option(name: .long, help: "Port to listen on (1-65535). Defaults to a free port.")
     var port: Int?
 
-    @Flag(name: .long, help: "Also open the site in the default browser.")
+    @Flag(name: .long, help: "Also open the site in the default browser; only when the user is watching.")
     var open = false
 
     @Flag(name: .long, help: "Built-in server only: serve files byte-for-byte, with no live-reload script in HTML.")
@@ -755,7 +755,7 @@ extension ServerServeCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "dir": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Folder to serve. Defaults to this directory.", required: false),
             "port": CapabilitiesPropertyPayload(cliKind: .option, names: ["--port"], type: "integer", description: "Port to listen on (1-65535). Defaults to a free port.", required: false),
-            "open": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--open"], type: "boolean", description: "Also open the site in the default browser.", required: false, defaultValue: "false"),
+            "open": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--open"], type: "boolean", description: "Also open the site in the default browser; only when the user is watching.", required: false, defaultValue: "false"),
             "no-inject": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-inject"], type: "boolean", description: "Built-in server only: serve files byte-for-byte, with no live-reload script in HTML.", required: false, defaultValue: "false"),
             "engine": CapabilitiesPropertyPayload(cliKind: .option, names: ["--engine"], type: "string", description: "builtin or photon. Defaults to photon when PhotonHTTP's photon is installed, else builtin. photon fails when it isn't installed.", required: false, enumValues: ServeEngine.allCases.map(\.rawValue)),
             "split": CapabilitiesPropertyPayload(cliKind: .option, names: ["--split"], type: "string", description: "photon only: where its terminal Pane goes: right (default) or down.", required: false, enumValues: ServerSplit.allCases.map(\.rawValue)),

@@ -87,3 +87,12 @@ nonisolated struct EditVerbPayloadTests {
         #expect(raw["removedUnreadBellCount"] as? Int == 0)
     }
 }
+
+extension EditVerbPayloadTests {
+    @Test func endedCommandRoundTripsAndIsAbsentFromAnOlderReply() throws {
+        let reply = TabCloseReply(tabID: UUID(), endedCommand: "make watch")
+        #expect(try JSONDecoder().decode(TabCloseReply.self, from: JSONEncoder().encode(reply)) == reply)
+        let older = try JSONDecoder().decode(TabCloseReply.self, from: Data(#"{"tabID":"\#(UUID().uuidString)","paneClosed":false,"sessionClosed":false}"#.utf8))
+        #expect(older.endedCommand == nil)
+    }
+}

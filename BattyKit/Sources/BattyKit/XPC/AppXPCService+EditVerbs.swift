@@ -25,13 +25,14 @@ extension AppXPCService {
             guard let request = decode(TabCloseRequest.self, payload) else { return malformed("tab close") }
             guard let id = request.tabID ?? store.focusedTabIDFallback() else { return failure(verb, "no tab to target") }
             let bells = store.bellFeed.rowCounts(matchingTabIDs: [id])
+            let running = store.tabRuntime(id: id)?.runningTrackedCommand
             switch store.closeTabForXPC(id: id, force: request.force ?? false) {
             case .closed(let paneClosed, let sessionClosed):
-                return respond(verb, CLIOutcome.success(TabCloseReply(tabID: id, paneClosed: paneClosed, sessionClosed: sessionClosed, removedBellCount: bells.total, removedUnreadBellCount: bells.unread)))
+                return respond(verb, CLIOutcome.success(TabCloseReply(tabID: id, paneClosed: paneClosed, sessionClosed: sessionClosed, removedBellCount: bells.total, removedUnreadBellCount: bells.unread, endedCommand: (request.force ?? false) ? running : nil)))
             case .unknownTab:
                 return failure(verb, "unknown tab id")
             case .needsConfirmation:
-                return failure(verb, "tab has a running process; close refused without confirmation")
+                return failure(verb, CloseRefusal.message(scope: "tab", commands: running.map { [$0] } ?? []))
             case .refusedLastTab:
                 return failure(verb, "refusing to close the app's last tab")
             }

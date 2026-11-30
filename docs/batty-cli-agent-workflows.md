@@ -353,7 +353,10 @@ Batty started (`-c`, `--wait`), which XPC has no UI to confirm, unless
 `--force` is passed (#0779); and closing what would be Batty's very last Session, so an
 agent script cannot chain a single command into quitting the app with no
 confirmation dialog. Check `batty list --json`/`batty session info` before
-retrying a refused close rather than looping blindly.
+retrying a refused close rather than looping blindly. The refusal names the
+command and `--force`. A forced close's reply carries `endedCommand` (tab) or
+`endedCommands` (pane, session) when it ended a running command, and
+`closedTabIDs` lists only terminal Panes' Tabs (#0782).
 
 None of these three verbs activate Batty's window or change the selected
 Session/Tab, even when the target is a background Session — that

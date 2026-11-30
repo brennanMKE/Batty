@@ -217,7 +217,7 @@ struct AppXPCServiceCloseHideShowTests {
         let response = try await performSessionClose(SessionCloseRequest(sessionID: session.id))
 
         #expect(response.ok == false)
-        #expect(response.error == "session has a running process; close refused without confirmation")
+        #expect(response.error == "session is running a command; pass --force (MCP force: true) to end it and close")
         #expect(AppStateStore.shared.windows.contains { window in window.sessions.contains { $0.id == session.id } },
                 "a refused close must leave the session untouched")
     }
@@ -234,7 +234,7 @@ struct AppXPCServiceCloseHideShowTests {
         let response = try await perform(verb: XPCVerb.paneClose, payload: try JSONEncoder().encode(PaneCloseRequest(paneID: pane.id)))
 
         #expect(response.ok == false)
-        #expect(response.error == "pane has a running process; close refused without confirmation")
+        #expect(response.error == "pane is running make watch; pass --force (MCP force: true) to end it and close")
         #expect(session.tree.allPanes.contains { $0.id == pane.id })
     }
 
@@ -248,6 +248,6 @@ struct AppXPCServiceCloseHideShowTests {
         let response = try await performSessionClose(SessionCloseRequest(sessionID: session.id))
 
         #expect(response.ok == false)
-        #expect(response.error == "session has a running process; close refused without confirmation")
+        #expect(response.error == "session is running make watch; pass --force (MCP force: true) to end it and close")
     }
 }

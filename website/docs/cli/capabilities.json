@@ -3515,7 +3515,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Also open the site in the default browser.",
+            "description" : "Also open the site in the default browser; only when the user is watching.",
             "names" : [
               "--open"
             ],

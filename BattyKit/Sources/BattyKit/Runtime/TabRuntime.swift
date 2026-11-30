@@ -596,6 +596,11 @@ public final class TabRuntime: Identifiable {
         needsConfirmCloseOverride ?? (terminal.needsConfirmClose || commandRun.phase.isRunning)
     }
 
+    /// The command Batty tracks for this Tab while it runs, else nil.
+    var runningTrackedCommand: String? {
+        commandRun.phase.isRunning ? commandRun.command : nil
+    }
+
     /// Bridges libghostty's authoritative pwd signal into ``workingDirectory``
     /// by re-reading the live `terminal.workingDirectory` property.
     /// Idempotent (an equal-value write is skipped, matching the
