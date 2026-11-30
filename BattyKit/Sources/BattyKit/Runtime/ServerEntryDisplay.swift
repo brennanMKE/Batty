@@ -21,6 +21,9 @@ public enum ServerEntryDisplay {
         return offersSharing ? .share : nil
     }
 
+    /// The row's tailnet line, exactly what Copy Tailnet URL copies; nil while not shared.
+    public static func tailnetAddress(_ url: URL?) -> String? { url?.absoluteString }
+
     public enum Tone: Equatable, Sendable {
         case neutral, good, warning, bad
     }

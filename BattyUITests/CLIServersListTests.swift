@@ -1,5 +1,6 @@
 // CLIServersListTests.swift
 
+import AppKit
 import Darwin
 import XCTest
 
@@ -283,17 +284,70 @@ nonisolated final class CLIServersListTests: XCTestCase {
 
         let row = openRow(id, in: app)
         XCTAssertTrue(row.descendants(matching: .any).matching(identifier: "servers.copy-tailnet-url").firstMatch.waitForExistence(timeout: 10), "no Copy Tailnet URL")
+        let line = row.descendants(matching: .any).matching(identifier: "servers.tailnet-url").firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5), "no tailnet URL line")
+        XCTAssertTrue(((line.value as? String) ?? "").contains(expected) || line.label.contains(expected), "tailnet line lacks \(expected)")
         let menu = row.descendants(matching: .any).matching(identifier: "servers.row-menu").firstMatch
         menu.click()
         let rowMenu = app.menus.containing(.menuItem, identifier: "servers.row.open-in-browser").firstMatch
         XCTAssertTrue(rowMenu.waitForExistence(timeout: 5))
+        XCTAssertTrue(rowMenu.menuItems["servers.row.copy-tailnet-url"].exists, "no Copy Tailnet URL menu item")
+        XCTAssertTrue(rowMenu.menuItems["servers.row.open-tailnet-url"].exists, "no Open Tailnet URL menu item")
         let stop = rowMenu.menuItems["servers.row.tailnet-unshare"]
         XCTAssertTrue(stop.exists, "a tailnet-shared server has no Stop Sharing on Tailnet")
         stop.click()
         let copy = row.descendants(matching: .any).matching(identifier: "servers.copy-tailnet-url").firstMatch
         XCTAssertTrue(BattyUITestHarness.waitFor({ !copy.exists }, timeout: 10), "Copy Tailnet URL stayed after Stop Sharing")
+        XCTAssertTrue(BattyUITestHarness.waitFor({ !line.exists }, timeout: 10), "tailnet URL line stayed after Stop Sharing")
         menu.click()
         XCTAssertTrue(rowMenu.menuItems["servers.row.tailnet-share"].waitForExistence(timeout: 5), "no Share on Tailnet after stopping")
+        XCTAssertFalse(rowMenu.menuItems["servers.row.copy-tailnet-url"].exists, "Copy Tailnet URL menu item stayed after stopping")
+        XCTAssertFalse(rowMenu.menuItems["servers.row.open-tailnet-url"].exists, "Open Tailnet URL menu item stayed after stopping")
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+
+        _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
+        BattyCLI.closeFixturePane(terminal)
+    }
+
+    @MainActor
+    func testCopyTailnetURLMenuItemCopiesTheTailnetURL() throws {
+        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "running"])
+        defer { app.terminate() }
+        let port = try freePort(from: session.focusedPaneID)
+        let (id, terminal) = try sharePythonServer(port, from: session.focusedPaneID)
+        let expected = "https://batty-vm.example.ts.net:\(port)/"
+        let tailnet = BattyCLI.run(["server", "tailnet", "--port", String(port), "--json"])
+        XCTAssertEqual(tailnet.status, 0, tailnet.summary)
+        NSPasteboard.general.clearContents()
+
+        let rowMenu = openRowMenu(id, in: app)
+        let item = rowMenu.menuItems["servers.row.copy-tailnet-url"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Copy Tailnet URL menu item")
+        item.click()
+        XCTAssertTrue(BattyUITestHarness.waitFor({ NSPasteboard.general.string(forType: .string) == expected }, timeout: 5), "pasteboard isn't \(expected)")
+        app.typeKey(.escape, modifierFlags: [])
+
+        _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
+        BattyCLI.closeFixturePane(terminal)
+    }
+
+    @MainActor
+    func testUnsharedRowHasNoTailnetLine() throws {
+        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "running"])
+        defer { app.terminate() }
+        let port = try freePort(from: session.focusedPaneID)
+        let (id, terminal) = try sharePythonServer(port, from: session.focusedPaneID)
+
+        let row = openRow(id, in: app)
+        XCTAssertFalse(row.descendants(matching: .any).matching(identifier: "servers.tailnet-url").firstMatch.exists, "an unshared row shows a tailnet line")
+        XCTAssertFalse(row.descendants(matching: .any).matching(identifier: "servers.copy-tailnet-url").firstMatch.exists, "an unshared row shows Copy Tailnet URL")
+        row.descendants(matching: .any).matching(identifier: "servers.row-menu").firstMatch.click()
+        let rowMenu = app.menus.containing(.menuItem, identifier: "servers.row.open-in-browser").firstMatch
+        XCTAssertTrue(rowMenu.waitForExistence(timeout: 5))
+        XCTAssertTrue(rowMenu.menuItems["servers.row.tailnet-share"].exists, "no Share on Tailnet")
+        XCTAssertFalse(rowMenu.menuItems["servers.row.copy-tailnet-url"].exists, "an unshared row offers Copy Tailnet URL")
+        XCTAssertFalse(rowMenu.menuItems["servers.row.open-tailnet-url"].exists, "an unshared row offers Open Tailnet URL")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey(.escape, modifierFlags: [])
 

@@ -7,8 +7,17 @@ struct ServersListView: View {
     let store: AppStateStore
 
     var body: some View {
+        // A popover sizes to its ideal height under an unspecified proposal, so the cap must be
+        // a maxHeight on a size-hugging ScrollView; ViewThatFits would always pick the unbounded rows.
+        ScrollView { rows }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 480)
+            .frame(width: 460)
+    }
+
+    private var rows: some View {
         let entries = store.servers.activeEntries
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             if entries.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No servers running")
@@ -26,7 +35,6 @@ struct ServersListView: View {
                 }
             }
         }
-        .frame(minWidth: 300)
     }
 }
 
@@ -56,6 +64,28 @@ private struct ServerRow: View {
                         .foregroundStyle(color(ServerEntryDisplay.tone(entry.state, isResponding: entry.isResponding)))
                         .accessibilityIdentifier("servers.state")
                 }
+                if let address = ServerEntryDisplay.tailnetAddress(entry.tailnetURL) {
+                    HStack(spacing: 4) {
+                        Text(address)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .help(entry.isTailnetAdopted ? String(localized: "\(address) — this mapping wasn't created by Batty") : address)
+                            .accessibilityIdentifier("servers.tailnet-url")
+                        Button {
+                            store.copyServerTailnetURL(entry)
+                        } label: {
+                            Label("Copy Tailnet URL", systemImage: "doc.on.doc")
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .help(entry.isTailnetAdopted ? String(localized: "Copy Tailnet URL (this mapping wasn't created by Batty)") : String(localized: "Copy Tailnet URL"))
+                        .accessibilityIdentifier("servers.copy-tailnet-url")
+                    }
+                }
                 if let error = entry.tailnetError {
                     Text(error)
                         .font(.caption)
@@ -74,17 +104,6 @@ private struct ServerRow: View {
             .buttonStyle(.borderless)
             .help("Copy URL")
             .accessibilityIdentifier("servers.copy-url")
-            if entry.tailnetURL != nil {
-                Button {
-                    store.copyServerTailnetURL(entry)
-                } label: {
-                    Label("Copy Tailnet URL", systemImage: "network")
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help(entry.isTailnetAdopted ? "Copy Tailnet URL (this mapping wasn't created by Batty)" : "Copy Tailnet URL")
-                .accessibilityIdentifier("servers.copy-tailnet-url")
-            }
             rowMenu
         }
         .padding(.horizontal, 12)
@@ -97,6 +116,12 @@ private struct ServerRow: View {
         Menu {
             Button("Open in Browser") { store.openServerInBrowser(entry) }
                 .accessibilityIdentifier("servers.row.open-in-browser")
+            if ServerEntryDisplay.tailnetAddress(entry.tailnetURL) != nil {
+                Button("Copy Tailnet URL") { store.copyServerTailnetURL(entry) }
+                    .accessibilityIdentifier("servers.row.copy-tailnet-url")
+                Button("Open Tailnet URL in Browser") { store.openServerTailnetURLInBrowser(entry) }
+                    .accessibilityIdentifier("servers.row.open-tailnet-url")
+            }
             if store.serverTerminalTabID(entry) != nil {
                 Button("Show Terminal") { store.showServerTerminal(entry) }
                     .accessibilityIdentifier("servers.row.show-terminal")

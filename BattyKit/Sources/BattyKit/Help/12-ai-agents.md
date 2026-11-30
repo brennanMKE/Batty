@@ -61,7 +61,7 @@ To share a page: write the files into a project folder, run `batty server serve`
 
 ## Tailnet sharing
 
-Sharing on your tailnet is opt-in for each server. **Share on Tailnet**, or `batty server tailnet --port 3000` (`--off` to stop), runs `tailscale serve` for that port. It is offered only while Tailscale is running; **Copy Tailnet URL** copies the address. Batty removes only mappings it made, including when it quits. A mapping that was already in place shows "Shared on Tailnet outside Batty" and is left alone.
+Sharing on your tailnet is opt-in for each server. **Share on Tailnet**, or `batty server tailnet --port 3000` (`--off` to stop), runs `tailscale serve` for that port. It is offered only while Tailscale is running; once shared, the row shows the tailnet address; copy it with the button beside it or **Copy Tailnet URL** in the "…" menu, or open it with **Open Tailnet URL in Browser**. Batty removes only mappings it made, including when it quits. A mapping that was already in place shows "Shared on Tailnet outside Batty" and is left alone.
 
 ## Viewing pages
 

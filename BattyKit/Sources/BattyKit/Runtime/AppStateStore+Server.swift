@@ -477,6 +477,11 @@ extension AppStateStore {
         openURLInBrowser(entry.url)
     }
 
+    public func openServerTailnetURLInBrowser(_ entry: ServerEntry) {
+        guard let url = entry.tailnetURL else { return }
+        openURLInBrowser(url)
+    }
+
     /// The terminal Tab running the server's command, when it still exists.
     public func serverTerminalTabID(_ entry: ServerEntry) -> UUID? {
         guard let backend = entry.backend as? TerminalTabServerBackend, backend.isAvailable else { return nil }

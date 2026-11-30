@@ -1040,6 +1040,29 @@ struct ServerEntryActionsTests {
         #expect(fixture.copied.isEmpty)
     }
 
+    @Test func openTailnetURLDoesNothingWithoutOne() throws {
+        let fixture = ServerStoreFixture()
+        let entry = try fixture.start().entry
+        fixture.store.openServerTailnetURLInBrowser(entry)
+        #expect(fixture.opened.isEmpty)
+    }
+
+    @Test func openTailnetURLOpensTheTailnetURL() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let result = try await fixture.store.shareServerForXPC(ServerShareRequest(paneID: fixture.callingPaneID, port: 3000, processView: false, tailnet: true)).get()
+        fixture.store.openServerTailnetURLInBrowser(result.entry)
+        #expect(fixture.opened.map(\.absoluteString) == ["https://host.tailnet.ts.net:3000/"])
+    }
+
+    @Test func copyTailnetURLCopiesTheTailnetURL() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let result = try await fixture.store.shareServerForXPC(ServerShareRequest(paneID: fixture.callingPaneID, port: 3000, processView: false, tailnet: true)).get()
+        fixture.store.copyServerTailnetURL(result.entry)
+        #expect(fixture.copied == ["https://host.tailnet.ts.net:3000/"])
+    }
+
     @Test func openInBrowserOpensTheEntryURL() throws {
         let fixture = ServerStoreFixture()
         let entry = try fixture.start(port: 8124).entry

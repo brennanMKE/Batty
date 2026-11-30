@@ -41,8 +41,12 @@ scans.
 - Copy URL (`doc.on.doc`): `http://127.0.0.1:<port>/`, or the `--url` the CLI
   passed. A server bound only to `::1` answers the listener scan but not the
   probe or the copied URL.
-- Copy Tailnet URL (`network`), only while the server is shared on the
-  tailnet (`ServerEntry.tailnetURL`, #0694).
+- While the server is shared on the tailnet (`ServerEntry.tailnetURL`,
+  #0694), a second monospaced caption line with the tailnet URL
+  (`servers.tailnet-url`, selectable, middle-truncated, #0791) followed by
+  an inline Copy Tailnet URL button (`doc.on.doc`,
+  `servers.copy-tailnet-url`). An adopted mapping's tooltip says Batty
+  didn't create it.
 - A red caption below the state (`servers.tailnet-error`, two lines at
   most) when the last tailnet share or stop failed, in the tool's words.
 - A "…" menu: Open in Browser; Show Terminal (a `start` server whose Tab
@@ -63,6 +67,11 @@ scans.
   With Tailscale running, the menu also has Share on Tailnet
   (`servers.row.tailnet-share`) or Stop Sharing on Tailnet
   (`servers.row.tailnet-unshare`), disabled while one runs (#0694).
+  While shared (adopted included), Copy Tailnet URL
+  (`servers.row.copy-tailnet-url`) and Open Tailnet URL in Browser
+  (`servers.row.open-tailnet-url`) follow Open in Browser (#0791).
+- The popover is 460pt wide; it grows with its rows up to 480pt tall, then
+  scrolls (#0791).
 - No metrics, no expvar block: those were the Server Pane's, and the list is
   meant to stay minimal. `ServerStatsFetching` stays for #0693.
 
@@ -72,6 +81,8 @@ scans.
 `servers.copy-url`, `servers.copy-tailnet-url`, `servers.row-menu`,
 `servers.row.unshare`, `servers.row.tailnet-share`,
 `servers.row.tailnet-unshare`, `servers.tailnet-error`,
+`servers.tailnet-url`, `servers.row.copy-tailnet-url`,
+`servers.row.open-tailnet-url`,
 `servers.empty`, `settings-always-show-servers`.
 
 ## Seams

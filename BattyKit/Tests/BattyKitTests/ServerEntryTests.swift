@@ -590,6 +590,18 @@ struct ServerEntryTests {
         #expect(content.state == .listening(pid: FakeProcessTable.listener))
     }
 
+    @Test func tailnetAddressIsNilWhileNotShared() {
+        #expect(ServerEntryDisplay.tailnetAddress(nil) == nil)
+    }
+
+    @Test func tailnetAddressIsTheTailnetURL() {
+        #expect(ServerEntryDisplay.tailnetAddress(TailnetURL.make(dnsName: "host.tailnet.ts.net", port: 3000)) == "https://host.tailnet.ts.net:3000/")
+    }
+
+    @Test func tailnetAddressLeavesOutPort443() {
+        #expect(ServerEntryDisplay.tailnetAddress(TailnetURL.make(dnsName: "host.tailnet.ts.net", port: 443)) == "https://host.tailnet.ts.net/")
+    }
+
     @Test func tailnetMenuActionCoversShareStopAndAdopted() {
         #expect(ServerEntryDisplay.tailnetMenuAction(hasURL: false, adopted: false, offersSharing: true) == .share)
         #expect(ServerEntryDisplay.tailnetMenuAction(hasURL: false, adopted: false, offersSharing: false) == nil)
