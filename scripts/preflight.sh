@@ -702,11 +702,11 @@ elif grep -q 'brennanMKE/libghostty-spm' "$PACKAGE_SWIFT"; then
     if [[ -n "$REV" ]]; then
         pass "BattyKit/Package.swift pinned at brennanMKE/libghostty-spm @ ${REV:0:7}"
         # Confirm the SHA is reachable on the published branch.
-        if git ls-remote https://github.com/brennanMKE/libghostty-spm refs/heads/batty-delegates 2>/dev/null \
+        if git ls-remote https://github.com/brennanMKE/libghostty-spm refs/heads/batty 2>/dev/null \
             | grep -q "^$REV"; then
-            pass "pinned SHA is on origin/batty-delegates"
+            pass "pinned SHA is on origin/batty"
         else
-            warn "pinned SHA $REV not found on remote batty-delegates branch (push needed?)"
+            warn "pinned SHA $REV not found on remote batty branch (push needed?)"
         fi
     else
         warn "Package.swift references the fork but no revision pin found"
