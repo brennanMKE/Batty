@@ -199,8 +199,11 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
 
     // MARK: - A.8 notify without --tab
 
+    // With no --tab, notify files on the focused terminal Tab, else on the
+    // most recently focused visible terminal Pane's Tab (#0744).
+
     @MainActor
-    func testNotifyWithoutTabTargetsTheFocusedPaneOrIsRefused() throws {
+    func testNotifyWithoutTabTargetsTheFocusedOrLastTerminalPane() throws {
         let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
         defer { app.terminate() }
 
@@ -233,21 +236,40 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         XCTAssertTrue(path.waitForExistence(timeout: 10))
         XCTAssertTrue(text(of: path).contains("Pane 2"), "the fallback must use the focused Pane (the second), saw \(text(of: path))")
 
-        // With a non-terminal Pane focused there is no Tab to attribute to.
+        // With a non-terminal Pane focused, the fallback is the most recently
+        // focused visible terminal Pane (#0744), never the view's placeholder
+        // Tab (#0332). That Tab is not the focused one, so the entry is unseen
+        // and kept even though Batty is frontmost.
         let view = try XCTUnwrap(
             BattyCLI.runExpectingSuccess(["pane", "split", "--view", "system-metrics", "--pane", secondPane.uuidString]).ids.last
         )
         BattyCLI.runExpectingSuccess(["pane", "focus", view.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == view })
-        let refused = BattyCLI.run(["notify", "--title", "no tab"])
-        XCTAssertEqual(refused.status, 4, "notify with no --tab and a non-terminal Pane focused must exit 4: \(refused.summary)")
+        let focusedView = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == view })
+        let secondTab = try XCTUnwrap(focusedView.pane(secondPane)?.activeTabID)
+        let placeholder = try XCTUnwrap(focusedView.pane(view)?.activeTabID)
+        let reply = BattyCLI.run(["notify", "--title", "status view focused", "--json"])
+        XCTAssertEqual(reply.status, 0, "notify with no --tab and a status view focused must fall back to a terminal Tab: \(reply.summary)")
+        XCTAssertTrue(reply.output.contains("\"result\" : \"recorded\""), reply.summary)
+        XCTAssertTrue(reply.output.contains("\"paneID\" : \"\(secondPane.uuidString)\""), reply.summary)
+        XCTAssertTrue(reply.output.contains("\"tabID\" : \"\(secondTab.uuidString)\""), reply.summary)
+        XCTAssertFalse(reply.output.contains(placeholder.uuidString), "notify must never target a placeholder Tab: \(reply.summary)")
+        let bellID = try XCTUnwrap(jsonString("bellID", in: reply.output), reply.summary)
 
-        // The valid notify that follows is the barrier: requests are served in
-        // order, so a wrongly added entry would already show as a third.
-        let tab = try XCTUnwrap(initial.selectedSession?.pane(session.focusedPaneID)?.activeTabID)
-        BattyCLI.runExpectingSuccess(["notify", "--title", "barrier", "--tab", tab.uuidString])
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count >= 2 }, timeout: 10))
-        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 2, "the refused notify must not add an entry")
+        let fallbackPath = BattyScreen.element("bell-feed-path.\(bellID)", in: app)
+        XCTAssertTrue(fallbackPath.waitForExistence(timeout: 10), "the fallback entry is not in the Bell Feed")
+        XCTAssertTrue(text(of: fallbackPath).contains("Pane 2"), "the fallback must be the most recently focused terminal Pane, saw \(text(of: fallbackPath))")
+        let fallbackMessage = BattyScreen.element("bell-feed-message.\(bellID)", in: app)
+        XCTAssertTrue(fallbackMessage.waitForExistence(timeout: 10))
+        XCTAssertEqual(text(of: fallbackMessage), "status view focused")
+        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 2)
+    }
+
+    /// The value of `"key" : "value"` in pretty-printed `--json` output.
+    private func jsonString(_ key: String, in output: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "\"\(key)\" : \"([^\"]+)\"") else { return nil }
+        let range = NSRange(output.startIndex..., in: output)
+        guard let match = regex.firstMatch(in: output, range: range), let value = Range(match.range(at: 1), in: output) else { return nil }
+        return String(output[value])
     }
 
     // MARK: - #0736 a --command starts without its Pane being on screen

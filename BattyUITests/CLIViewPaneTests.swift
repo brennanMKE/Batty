@@ -32,6 +32,20 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
         return (app, appURL, session)
     }
 
+    /// A non-terminal `--view` split keeps focus on its source Pane (#0744),
+    /// so a test that types into the view must focus it explicitly.
+    @MainActor
+    private func focusViewPane(_ id: UUID, source: UUID, in session: CLITopology.Session, app: XCUIApplication) throws -> CLITopology.Session {
+        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.focusedPaneID, source, "a non-terminal --view split must keep focus on its source Pane (#0744)")
+        BattyCLI.runExpectingSuccess(["pane", "focus", id.uuidString])
+        let focused = try XCTUnwrap(
+            BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == id }?.session(session.id),
+            "pane focus did not move focus to the Git Status Pane"
+        )
+        XCTAssertTrue(waitFor({ BattyScreen.terminalPane(source, in: app).label == "unfocused" }, timeout: 10), "the source terminal still reads as focused")
+        return focused
+    }
+
     /// Splits `source` with `--view kind`, then asserts the new Pane is a
     /// visible, id-keyed Pane of that kind whose content is on screen beside
     /// (not over) the source terminal Pane. Returns the new Pane's id and its
@@ -133,10 +147,7 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
             in: session,
             app: app
         )
-        let gitSession = try XCTUnwrap(
-            BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == gitPaneID }?.session(session.id),
-            "focus did not move to the Git Status Pane"
-        )
+        let gitSession = try focusViewPane(gitPaneID, source: session.focusedPaneID, in: session, app: app)
         let knownPanes = Set(gitSession.panes.map(\.id))
 
         app.typeKey("d", modifierFlags: [.command])
@@ -184,10 +195,7 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
             in: session,
             app: app
         )
-        let gitSession = try XCTUnwrap(
-            BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == gitPaneID }?.session(session.id),
-            "focus did not move to the Git Status Pane"
-        )
+        let gitSession = try focusViewPane(gitPaneID, source: session.focusedPaneID, in: session, app: app)
         let knownPanes = Set(gitSession.panes.map(\.id))
 
         app.typeKey("g", modifierFlags: [.command])
