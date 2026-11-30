@@ -189,7 +189,7 @@ struct BellJumpCommand: ParsableCommand {
 }
 
 extension BellListCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session." }
+    nonisolated static var agentNotes: String? { "Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session. repeatCount is the row's total bells: 1 when it rang once." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(

@@ -597,7 +597,7 @@ Hints: destructive
 
 List the Bell Feed's rows, newest first.
 
-Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session.
+Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session. repeatCount is the row's total bells: 1 when it rang once.
 
 Hints: read-only, idempotent
 
@@ -661,7 +661,7 @@ Hints: none
 | `--split` | option | string | no |  | right, down |  | Where the terminal Pane goes: right (default) or down. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
 | `--url` | option | string | no |  |  |  | URL to copy and probe. Defaults to http://127.0.0.1:<port>/. |
-| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server share`
 
@@ -682,7 +682,7 @@ Hints: idempotent
 | `--tailnet` | flag | boolean | no | false |  |  | Also share the server on your tailnet with tailscale serve. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
 | `--url` | option | string | no |  |  |  | URL to copy and probe. Defaults to http://127.0.0.1:<port>/. |
-| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server serve`
 
@@ -704,7 +704,7 @@ Hints: none
 | `--port` | option | integer | no |  |  |  | Port to listen on (1-65535). Defaults to a free port. |
 | `--split` | option | string | no |  | right, down |  | photon only: where its terminal Pane goes: right (default) or down. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
-| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server list`
 
@@ -754,7 +754,7 @@ Hints: destructive
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
-| `--wait` | flag | boolean | no | false |  |  | Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
+| `--wait` | flag | boolean | no | false |  |  | Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
 ### `batty server unshare`
 

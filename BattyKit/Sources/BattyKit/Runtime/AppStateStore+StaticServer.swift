@@ -114,7 +114,7 @@ extension AppStateStore {
         guard let (_, tab, spawnBaseline) = makeServerTerminal(from: callingPaneID, direction: direction(for: request.split), workingDirectory: root) else {
             return .failure(.unknownPane)
         }
-        let command = PhotonServeCommand.commandLine(photon: photon, root: root, port: port)
+        let command = PhotonServeCommand.commandLine(photon: photon, root: ServerEntryDisplay.replyPath(root) ?? root, port: port)
         let backend = terminalBackend(tabID: tab.id, command: command, workingDirectory: root, spawnBaseline: spawnBaseline)
         let entry = registerServer(port: port, url: url, backend: backend, anchorPaneID: callingPaneID)
         entry.served = (root, .photon)

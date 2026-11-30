@@ -848,6 +848,57 @@ struct AppStateStoreServerTests {
         #expect(item.cwd == nil)
     }
 
+    @Test func startReplyCarriesTheCallingSessionID() throws {
+        let fixture = ServerStoreFixture()
+        let result = try fixture.start()
+        #expect(fixture.store.serverReply(result).sessionID == fixture.session.id)
+    }
+
+    @Test func stopReplyCarriesTheOwningSessionID() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let reply = try await fixture.stop(result.entry, closeTerminal: true)
+        #expect(reply.sessionID == fixture.session.id)
+    }
+
+    @Test func shareReplyCarriesTheProcessPanesSessionID() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        let shared = try await fixture.share()
+        let reply = fixture.store.serverReply(shared)
+        #expect(reply.processPaneID != nil)
+        #expect(reply.sessionID == fixture.session.id)
+    }
+
+    @Test func replyAndListCarryHTTPStatusOnceTheProbeAnswers() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.probe.result = .answered(status: 404)
+        let result = try fixture.start()
+        #expect(fixture.store.serverReply(result).httpStatus == nil)
+        #expect(fixture.store.serverListItem(result.entry).httpStatus == nil)
+        fixture.scanner.listener = FakeProcessTable.listener
+        await result.entry.performTick()
+        #expect(fixture.store.serverReply(result).httpStatus == 404)
+        #expect(fixture.store.serverListItem(result.entry).httpStatus == 404)
+    }
+
+    @Test func httpStatusIsNilAfterTheProbeStopsAnswering() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.probe.result = .answered(status: 200)
+        let result = try fixture.start()
+        fixture.scanner.listener = FakeProcessTable.listener
+        await result.entry.performTick()
+        #expect(fixture.store.serverReply(result).httpStatus == 200)
+        fixture.probe.result = .noResponse("refused")
+        let probesBefore = fixture.probe.probes
+        for _ in 0..<ServerEntry.probeEveryTicks where fixture.probe.probes == probesBefore {
+            await result.entry.performTick()
+        }
+        #expect(fixture.probe.probes > probesBefore)
+        #expect(fixture.store.serverReply(result).httpStatus == nil)
+        #expect(fixture.store.serverListItem(result.entry).httpStatus == nil)
+    }
+
     @Test func restartMovesStartedAtForward() async throws {
         let fixture = ServerStoreFixture()
         let (result, _) = try await fixture.rerunnableListeningServer()

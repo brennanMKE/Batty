@@ -731,7 +731,7 @@ extension ServerShareCommand: CapabilitiesDescribable {
     }
 }
 
-private nonisolated let waitProperty = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.", required: false, defaultValue: "false")
+private nonisolated let waitProperty = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.", required: false, defaultValue: "false")
 
 extension ServerListCommand: CapabilitiesDescribable {
     nonisolated static var agentNotes: String? { "Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp." }

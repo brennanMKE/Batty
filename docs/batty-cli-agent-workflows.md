@@ -691,8 +691,13 @@ batty server start --port 8083 --wait --json -- go run .
   the exit code is `0` (listening), `9` (the command exited non-zero before
   listening) or `10` (stopped, exited 0, or still starting at the timeout;
   the server keeps running).
-- `server list --json` items carry `sessionID`, `command`, `cwd`, `root` and
-  `startedAt` (`cwd` and `root` use the `/tmp` spelling, not `/private/tmp`);
+- `server list --json` items carry `sessionID`, `httpStatus`, `command`, `cwd`,
+  `root` and `startedAt` (`cwd`, `root` and a `server serve` photon
+  `command` use the `/tmp` spelling, not `/private/tmp`). Every server reply (start, serve, share, restart, stop)
+  carries `sessionID` and `httpStatus` too. `httpStatus` is the status of the
+  url's last HTTP probe while it answers, nil before the first answer, so a
+  waited start reply often has none yet. "Listening" means a process listens
+  on the port, or the url answers HTTP with any status;
   `--name api` keeps only the servers named exactly `api`, and
   `--session <id>` or `--self` only one Session's servers (every server
   otherwise; no `BATTY_SESSION_ID` fallback). A

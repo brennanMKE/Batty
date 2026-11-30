@@ -215,8 +215,15 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     /// `server stop` / `restart`: the signal Batty's stop sent that ended the
     /// process (on restart, the previous one); nil when there was nothing to signal.
     public var signal: ServerStopSignal?
+    /// The same derivation as `ServerListItem.sessionID`.
+    public var sessionID: UUID?
+    /// The status of the url's last HTTP probe while it answers; nil before
+    /// the first answer or when the last probe got none.
+    public var httpStatus: Int?
 
-    public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil) {
+    public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil, sessionID: UUID? = nil, httpStatus: Int? = nil) {
+        self.sessionID = sessionID
+        self.httpStatus = httpStatus
         self.waitResult = waitResult
         self.port = port
         self.command = command
@@ -287,6 +294,9 @@ public nonisolated struct ServerListItem: Codable, Sendable, Equatable {
     /// The Session holding the terminal Pane, else the Process Status Pane,
     /// else the Pane the server was started from (#0756).
     public var sessionID: UUID?
+    /// The status of the url's last HTTP probe while it answers; nil before
+    /// the first answer or when the last probe got none.
+    public var httpStatus: Int?
     public var command: String?
     public var cwd: String?
     /// The served folder of a `server serve` entry.
@@ -294,8 +304,9 @@ public nonisolated struct ServerListItem: Codable, Sendable, Equatable {
     /// ISO 8601: when Batty last started (or shared) the server.
     public var startedAt: String?
 
-    public init(serverID: UUID, name: String, port: Int, kind: ServerKind, state: ServerState, url: String, tailnetURL: String? = nil, pid: Int32? = nil, terminalPaneID: UUID? = nil, processPaneID: UUID? = nil, engine: ServeEngine? = nil, sessionID: UUID? = nil, command: String? = nil, cwd: String? = nil, root: String? = nil, startedAt: String? = nil) {
+    public init(serverID: UUID, name: String, port: Int, kind: ServerKind, state: ServerState, url: String, tailnetURL: String? = nil, pid: Int32? = nil, terminalPaneID: UUID? = nil, processPaneID: UUID? = nil, engine: ServeEngine? = nil, sessionID: UUID? = nil, httpStatus: Int? = nil, command: String? = nil, cwd: String? = nil, root: String? = nil, startedAt: String? = nil) {
         self.sessionID = sessionID
+        self.httpStatus = httpStatus
         self.command = command
         self.cwd = cwd
         self.root = root

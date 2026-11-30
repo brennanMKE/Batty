@@ -540,6 +540,17 @@ struct MCPToolCatalogTests {
         return text
     }
 
+    @Test func serverWaitDescriptionSaysWhatListeningMeans() throws {
+        let text = try propertyDescription("server_start", "wait")
+        #expect(text.contains("listens on the port"))
+        #expect(text.contains("answers HTTP"))
+    }
+
+    @Test func bellListNotesSayRepeatCountIsTheTotal() throws {
+        let tool = try #require(catalog().tool(named: "bell_list"))
+        #expect(tool.description.contains("repeatCount is the row's total"))
+    }
+
     @Test func paramDescriptionsUseSchemaKeys() throws {
         #expect(try propertyDescription("server_start", "wait").contains("or `timeout` passes"))
         #expect(try propertyDescription("pane_split", "timeout").hasPrefix("Seconds `wait` waits"))

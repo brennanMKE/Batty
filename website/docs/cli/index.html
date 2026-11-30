@@ -560,7 +560,7 @@
         <h2 id="noun-bell"><code>bell</code></h2>
         <h3 id="verb-bell-list"><code>batty bell list</code></h3>
         <p>List the Bell Feed&#x27;s rows, newest first.</p>
-        <p>Lists every Session&#x27;s rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session.</p>
+        <p>Lists every Session&#x27;s rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session. repeatCount is the row&#x27;s total bells: 1 when it rang once.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -618,7 +618,7 @@
                 <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>Where the terminal Pane goes: right (default) or down.</td></tr>
                 <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds --wait waits, at most 86400. Defaults to 60.</td></tr>
                 <tr><td><code>--url</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>URL to copy and probe. Defaults to http://127.0.0.1:&lt;port&gt;/.</td></tr>
-                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-share"><code>batty server share</code></h3>
@@ -637,7 +637,7 @@
                 <tr><td><code>--tailnet</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Also share the server on your tailnet with tailscale serve.</td></tr>
                 <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds --wait waits, at most 86400. Defaults to 60.</td></tr>
                 <tr><td><code>--url</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>URL to copy and probe. Defaults to http://127.0.0.1:&lt;port&gt;/.</td></tr>
-                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-serve"><code>batty server serve</code></h3>
@@ -657,7 +657,7 @@
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port to listen on (1-65535). Defaults to a free port.</td></tr>
                 <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>photon only: where its terminal Pane goes: right (default) or down.</td></tr>
                 <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds --wait waits, at most 86400. Defaults to 60.</td></tr>
-                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-list"><code>batty server list</code></h3>
@@ -702,7 +702,7 @@
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Accepted for compatibility; has no effect.</td></tr>
                 <tr><td><code>--port</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td></td><td>Port of the server.</td></tr>
                 <tr><td><code>--timeout</code></td><td>option</td><td>number</td><td>no</td><td>60</td><td></td><td>–86400</td><td>Seconds --wait waits, at most 86400. Defaults to 60.</td></tr>
-                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until the server listens (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
+                <tr><td><code>--wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply&#x27;s waitResult says which.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-server-unshare"><code>batty server unshare</code></h3>

@@ -37,7 +37,7 @@ final class PhotonServeFixture {
     }
 
     func expectedCommand(port: UInt16) -> String {
-        PhotonServeCommand.commandLine(photon: URL(fileURLWithPath: "/fake/bin/photon"), root: rootPath, port: port)
+        PhotonServeCommand.commandLine(photon: URL(fileURLWithPath: "/fake/bin/photon"), root: replyRootPath, port: port)
     }
 }
 
@@ -294,6 +294,21 @@ struct AppStateStorePhotonServeTests {
         }
     }
 
+    @Test func photonCommandUsesTheSlashTmpSpellingOfRoot() async throws {
+        let fixture = try PhotonServeFixture()
+        #expect(fixture.rootPath.hasPrefix("/private/"))
+        let result = try await fixture.serve().get()
+        let reply = fixture.store.serverReply(result)
+        let root = try #require(reply.root)
+        let replyCommand = try #require(reply.command)
+        let listCommand = try #require(fixture.store.serverListItem(result.entry).command)
+        #expect(replyCommand.contains(root))
+        #expect(listCommand.contains(root))
+        #expect(!replyCommand.contains("/private/"))
+        #expect(!listCommand.contains("/private/"))
+        #expect(fixture.command(result) == reply.command)
+    }
+
     @Test func listItemAndReplyCarryPhotonKindAndEngine() async throws {
         let fixture = try PhotonServeFixture()
         let result = try await fixture.serve().get()
@@ -301,6 +316,7 @@ struct AppStateStorePhotonServeTests {
         #expect(reply.kind == .photon)
         #expect(reply.engine == .photon)
         #expect(reply.root == fixture.replyRootPath)
+        #expect(reply.sessionID == fixture.base.session.id)
         let item = try #require(fixture.store.listServersForXPC().get().servers.first)
         #expect(item.kind == .photon)
         #expect(item.engine == .photon)

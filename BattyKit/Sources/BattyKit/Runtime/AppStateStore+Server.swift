@@ -516,8 +516,7 @@ extension AppStateStore {
         let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID
         let terminalPaneID = tabID.flatMap(paneID(holdingTab:))
         let processPaneID = liveProcessPaneID(entry)
-        let sessionID = [terminalPaneID, processPaneID, entry.anchorPaneID].lazy
-            .compactMap { $0.flatMap { self.locate(paneID: $0)?.1.id } }.first
+        let sessionID = owningSessionID(entry, terminalPaneID: terminalPaneID, processPaneID: processPaneID)
         return ServerListItem(
             serverID: entry.id, name: ServerEntryDisplay.name(for: entry), port: Int(entry.port),
             kind: ServerEntryDisplay.kind(for: entry), state: wire.state, url: entry.url.absoluteString,
@@ -525,6 +524,7 @@ extension AppStateStore {
             terminalPaneID: terminalPaneID, processPaneID: processPaneID,
             engine: entry.served?.engine,
             sessionID: sessionID,
+            httpStatus: answeredHTTPStatus(entry),
             command: serverCommand(entry),
             cwd: ServerEntryDisplay.replyPath(entry.backend.workingDirectory),
             root: ServerEntryDisplay.replyPath(entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root),
@@ -538,9 +538,10 @@ extension AppStateStore {
         let tabID = (entry.backend as? TerminalTabServerBackend)?.tabID
         let wire = wireState(entry)
         let processPaneID = liveProcessPaneID(entry)
+        let terminalPaneID = tabID.flatMap(paneID(holdingTab:))
         let closedPaneIDs = entry.closedOnStop.paneIDs + (entry.closedOnRemove.map { [$0] } ?? [])
         return ServerReply(
-            serverID: entry.id, terminalPaneID: tabID.flatMap(paneID(holdingTab:)), terminalTabID: tabID,
+            serverID: entry.id, terminalPaneID: terminalPaneID, terminalTabID: tabID,
             url: entry.url.absoluteString, pid: wire.pid, state: wire.state, exitCode: wire.exitCode, created: result.created,
             root: ServerEntryDisplay.replyPath(entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root),
             name: ServerEntryDisplay.name(for: entry), kind: ServerEntryDisplay.kind(for: entry),
@@ -555,8 +556,20 @@ extension AppStateStore {
             cwd: ServerEntryDisplay.replyPath(entry.backend.workingDirectory),
             signal: result.reportsStopSignal ? entry.stopSignal.flatMap(ServerStopSignal.init(signalNumber:)) : nil,
             removedBellCount: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.removedBellCount,
-            removedUnreadBellCount: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.removedUnreadBellCount
+            removedUnreadBellCount: entry.closedOnStop.tabIDs.isEmpty ? nil : entry.closedOnStop.removedUnreadBellCount,
+            sessionID: owningSessionID(entry, terminalPaneID: terminalPaneID, processPaneID: processPaneID),
+            httpStatus: answeredHTTPStatus(entry)
         )
+    }
+
+    private func owningSessionID(_ entry: ServerEntry, terminalPaneID: UUID?, processPaneID: UUID?) -> UUID? {
+        [terminalPaneID, processPaneID, entry.anchorPaneID].lazy
+            .compactMap { $0.flatMap { self.locate(paneID: $0)?.1.id } }.first
+    }
+
+    /// `httpStatus` outlives a later unanswered probe, so gate on `isResponding`.
+    private func answeredHTTPStatus(_ entry: ServerEntry) -> Int? {
+        entry.isResponding == true ? entry.httpStatus : nil
     }
 
     private func serverCommand(_ entry: ServerEntry) -> String? {
