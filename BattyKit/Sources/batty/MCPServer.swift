@@ -198,12 +198,32 @@ actor MCPServer {
             send(result: Self.toolResult(text: result.stdout, isError: false), id: id, output: output)
         } else if Self.resultExitCodes.contains(result.exitCode) {
             send(result: Self.toolResult(texts: Self.waitResultTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
+        } else if result.exitCode == XPCExitCode.requestFailed, let text = Self.refusalText(stderr: result.stderr, stdout: result.stdout) {
+            send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
         } else {
             var text = "exit \(result.exitCode): \(catalog.exitCodeMeaning(result.exitCode))"
             if !result.stderr.isEmpty { text += "\n" + result.stderr }
             if !result.stdout.isEmpty { text += "\n" + result.stdout }
             send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
         }
+    }
+
+    /// An exit-4 refusal as the app's message alone: each stderr line without
+    /// the CLI's `batty: request failed — ` (else `batty: `) prefix, then any
+    /// stdout. Nil when no stderr text remains.
+    nonisolated static func refusalText(stderr: String, stdout: String) -> String? {
+        let message = stderr.split(whereSeparator: \.isNewline)
+            .map { line -> String in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                for prefix in ["batty: request failed — ", "batty: "] where trimmed.hasPrefix(prefix) {
+                    return String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                }
+                return trimmed
+            }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        guard !message.isEmpty else { return nil }
+        return stdout.isEmpty ? message : message + "\n" + stdout
     }
 
     /// Wait outcomes that are the command's verdict, not Batty failing: a

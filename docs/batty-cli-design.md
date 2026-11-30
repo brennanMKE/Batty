@@ -79,7 +79,9 @@ JSON text item: the CLI's stderr line, without `batty: `, is added as `hint`
 (#0769, superseding the second text item in #0753 D2); the CLI's stdout and
 stderr are unchanged. The server `--wait` verbs (`start`, `restart`,
 `serve`, `share`) and `server wait` share the same 0/9/10 + `waitResult`
-contract (#0756, and #0768 superseding #0753 D3).
+contract (#0756, and #0768 superseding #0753 D3). An exit `4` refusal's
+MCP text is the app's message alone, without the exit-code meaning or
+`batty: request failed — `; other failures keep `exit N: <meaning>` (#0786).
 No `workspace`, no `worktree`; `surface` is not a noun, but it is an
 accepted **alias** for `tab` (see §1.2).
 

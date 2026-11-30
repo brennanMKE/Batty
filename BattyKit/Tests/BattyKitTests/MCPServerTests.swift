@@ -368,14 +368,48 @@ nonisolated struct MCPServerTests {
         #expect(texts.first?.contains("café ✓") == true)
     }
 
-    @Test func requestFailedIsStillAToolErrorWithItsMeaning() async throws {
-        let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: XPCExitCode.requestFailed, stdout: "", stderr: "batty: request failed — pane is not a terminal pane\n"))
+    private func callText(_ result: MCPToolRunResult) async throws -> (isError: MCPJSONValue?, text: String?) {
+        let runner = ScriptedRunner(result: result)
+        var out: (MCPJSONValue?, String?) = (nil, nil)
         try await MCPHarness.withHarness(runner: runner) { harness in
             harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"pane_state","arguments":{"pane":"X"}}}"#)
             let reply = try await harness.reply("tools/call pane_state")
-            #expect(reply["result"]?["isError"] == .bool(true))
-            #expect(text(reply)?.hasPrefix("exit 4: Delivered to the app") == true)
+            out = (reply["result"]?["isError"], text(reply))
         }
+        return out
+    }
+
+    @Test func requestFailedIsAToolErrorWithTheAppsMessageAlone() async throws {
+        let (isError, body) = try await callText(MCPToolRunResult(exitCode: XPCExitCode.requestFailed, stdout: "", stderr: "batty: request failed — pane is not a terminal pane\n"))
+        #expect(isError == .bool(true))
+        #expect(body == "pane is not a terminal pane")
+    }
+
+    @Test func requestFailedKeepsStdoutAfterTheMessage() async throws {
+        let (isError, body) = try await callText(MCPToolRunResult(exitCode: XPCExitCode.requestFailed, stdout: "{\"serverID\":\"A\"}\n", stderr: "batty: tailnet: e\n"))
+        #expect(isError == .bool(true))
+        #expect(body?.hasPrefix("tailnet: e") == true)
+        #expect(body?.contains("{\"serverID\":\"A\"}") == true)
+    }
+
+    @Test func requestFailedWithoutStderrFallsBackToTheMeaning() async throws {
+        let (isError, body) = try await callText(MCPToolRunResult(exitCode: XPCExitCode.requestFailed, stdout: "", stderr: ""))
+        #expect(isError == .bool(true))
+        #expect(body?.hasPrefix("exit 4: Delivered to the app") == true)
+    }
+
+    @Test func otherFailuresKeepTheExitCodeMeaning() async throws {
+        let (isError, body) = try await callText(MCPToolRunResult(exitCode: XPCExitCode.appUnavailable, stdout: "", stderr: "batty: app is not running\n"))
+        #expect(isError == .bool(true))
+        #expect(body?.hasPrefix("exit 3: ") == true)
+        #expect(body?.contains("batty: app is not running") == true)
+    }
+
+    @Test func refusalTextStripsOnlyTheLeadingPrefix() {
+        #expect(MCPServer.refusalText(stderr: "batty: request failed — tab is running ./watch.sh; pass --force (MCP force: true) to end it and close\n", stdout: "")
+            == "tab is running ./watch.sh; pass --force (MCP force: true) to end it and close")
+        #expect(MCPServer.refusalText(stderr: "batty: request failed — see batty: help\n", stdout: "") == "see batty: help")
+        #expect(MCPServer.refusalText(stderr: "\n", stdout: "x") == nil)
     }
 
     @Test func invalidArgumentsAreAToolErrorNotAProtocolError() async throws {

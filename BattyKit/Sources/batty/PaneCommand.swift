@@ -309,7 +309,7 @@ struct PaneCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the pane this command runs in (BATTY_PANE_ID).")
     var `self` = false
 
-    @Flag(name: .long, help: "End a running command Batty started (-c or --wait) instead of refusing.")
+    @Flag(name: .long, help: "End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit.")
     var force = false
 
     @Flag(name: .long, help: "Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON.")
@@ -633,7 +633,7 @@ extension PaneCloseCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to close (from `pane split` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the pane this command runs in (BATTY_PANE_ID).", required: false, defaultValue: "false"),
-            "force": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: "End a running command Batty started (-c or --wait) instead of refusing.", required: false, defaultValue: "false"),
+            "force": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: "End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["pane", "self"], description: missingTargetMessage),

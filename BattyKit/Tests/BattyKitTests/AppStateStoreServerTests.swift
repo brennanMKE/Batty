@@ -731,6 +731,18 @@ struct AppStateStoreServerTests {
         #expect(fixture.store.serverReply(restarted).signal == .sigint)
     }
 
+    @Test func listItemCarriesTheTerminalTabID() async throws {
+        let fixture = ServerStoreFixture()
+        let result = try fixture.start()
+        let tabID = fixture.store.serverListItem(result.entry).terminalTabID
+        #expect(tabID != nil)
+        #expect(tabID == fixture.store.serverReply(result).terminalTabID)
+        let sharing = ServerStoreFixture()
+        sharing.scanner.listener = FakeProcessTable.listener
+        let shared = try await sharing.share()
+        #expect(sharing.store.serverListItem(shared.entry).terminalTabID == nil)
+    }
+
     @Test func shareReplyNeverCarriesAStopSignal() async throws {
         let fixture = ServerStoreFixture()
         let (result, _) = try await fixture.rerunnableListeningServer()

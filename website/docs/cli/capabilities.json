@@ -370,7 +370,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "End a running command Batty started (-c or --wait) instead of refusing.",
+            "description" : "End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit.",
             "names" : [
               "--force"
             ],
@@ -1191,7 +1191,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "End a running command Batty started (-c or --wait) instead of refusing.",
+            "description" : "End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit.",
             "names" : [
               "--force"
             ],
@@ -1707,7 +1707,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "End a running command Batty started (-c or --wait) instead of refusing.",
+            "description" : "End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit.",
             "names" : [
               "--force"
             ],

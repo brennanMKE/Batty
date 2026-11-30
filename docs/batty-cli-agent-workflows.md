@@ -699,7 +699,9 @@ batty server start --port 8083 --wait --json -- go run .
   `command` use the `/tmp` spelling, not `/private/tmp`). Every server reply (start, serve, share, restart, stop)
   carries `sessionID` and `httpStatus` too. `httpStatus` is the status of the
   url's last HTTP probe while it answers, nil before the first answer, so a
-  waited start reply often has none yet. "Listening" means a process listens
+  waited start or serve reply often has none yet, and a waited restart reply
+  usually doesn't (restart clears it, and the wait usually ends before the
+  next probe answers); `server list` shows it once the url answers. `server list` items also carry `terminalTabID`, as start replies do. "Listening" means a process listens
   on the port, or the url answers HTTP with any status;
   `--name api` keeps only the servers named exactly `api`, and
   `--session <id>` or `--self` only one Session's servers (every server

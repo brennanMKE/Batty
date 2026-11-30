@@ -30,7 +30,7 @@ struct ServerPayloadTests {
 
     @Test func listReplyRoundTrips() throws {
         let reply = ServerListReply(servers: [
-            ServerListItem(serverID: UUID(), name: "go", port: 8083, kind: .terminal, state: .listening, url: "http://127.0.0.1:8083/", pid: 42, terminalPaneID: UUID(), processPaneID: UUID()),
+            ServerListItem(serverID: UUID(), name: "go", port: 8083, kind: .terminal, state: .listening, url: "http://127.0.0.1:8083/", pid: 42, terminalPaneID: UUID(), terminalTabID: UUID(), processPaneID: UUID()),
             ServerListItem(serverID: UUID(), name: "Port 9000", port: 9000, kind: .external, state: .starting, url: "http://127.0.0.1:9000/", tailnetURL: "https://host.tailnet.ts.net:9000/"),
             ServerListItem(serverID: UUID(), name: "site", port: 8000, kind: .static, state: .listening, url: "http://127.0.0.1:8000/"),
         ])
@@ -38,6 +38,8 @@ struct ServerPayloadTests {
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(reply)) as? [String: Any]
         let kinds = (object?["servers"] as? [[String: Any]])?.compactMap { $0["kind"] as? String }
         #expect(kinds == ["terminal", "external", "static"])
+        let first = (object?["servers"] as? [[String: Any]])?.first
+        #expect(first?["terminalTabID"] as? String == reply.servers[0].terminalTabID?.uuidString)
     }
 
     @Test func replyWithoutNewFieldsDecodes() throws {

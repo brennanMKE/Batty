@@ -129,7 +129,7 @@
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>--force</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>End a running command Batty started (-c or --wait) instead of refusing.</td></tr>
+                <tr><td><code>--force</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn&#x27;t wait for the command to exit.</td></tr>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON.</td></tr>
                 <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Close the session this command runs in (BATTY_SESSION_ID).</td></tr>
                 <tr><td><code>--session</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Session id to close (from `new` or `list --json`). Required unless --self.</td></tr>
@@ -261,7 +261,7 @@
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>--force</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>End a running command Batty started (-c or --wait) instead of refusing.</td></tr>
+                <tr><td><code>--force</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn&#x27;t wait for the command to exit.</td></tr>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON.</td></tr>
                 <tr><td><code>--pane</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Pane id to close (from `pane split` or `list --json`). Required unless --self.</td></tr>
                 <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Close the pane this command runs in (BATTY_PANE_ID).</td></tr>
@@ -376,7 +376,7 @@
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>--force</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>End a running command Batty started (-c or --wait) instead of refusing.</td></tr>
+                <tr><td><code>--force</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn&#x27;t wait for the command to exit.</td></tr>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit the tab id and whether its pane and session closed and the Bell Feed rows removed as JSON.</td></tr>
                 <tr><td><code>--self</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Close the tab this command runs in (BATTY_TAB_ID).</td></tr>
                 <tr><td><code>--tab</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Tab id to close (from `list --json`). Required unless --self.</td></tr>

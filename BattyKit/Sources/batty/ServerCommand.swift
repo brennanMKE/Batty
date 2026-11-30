@@ -313,7 +313,7 @@ struct ServerListCommand: ParsableCommand {
         discussion: """
         This is how another Session or agent finds a server. --json items \
         also carry sessionID, command, cwd, root, startedAt, pid, \
-        terminalPaneID and processPaneID; cwd and root use the /tmp \
+        terminalPaneID, terminalTabID and processPaneID; cwd and root use the /tmp \
         spelling, not /private/tmp. --name keeps only the servers with \
         exactly that name. Lists every server unless --session or --self is \
         given (no BATTY_SESSION_ID fallback). A stopped server leaves the list.

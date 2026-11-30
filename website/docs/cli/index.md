@@ -134,7 +134,7 @@ Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) instead of refusing. |
+| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit. |
 | `--json` | flag | boolean | no | false |  |  | Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON. |
 | `--self` | flag | boolean | no | false |  |  | Close the session this command runs in (BATTY_SESSION_ID). |
 | `--session` | option | string | no |  |  |  | Session id to close (from `new` or `list --json`). Required unless --self. |
@@ -274,7 +274,7 @@ Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) instead of refusing. |
+| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit. |
 | `--json` | flag | boolean | no | false |  |  | Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON. |
 | `--pane` | option | string | no |  |  |  | Pane id to close (from `pane split` or `list --json`). Required unless --self. |
 | `--self` | flag | boolean | no | false |  |  | Close the pane this command runs in (BATTY_PANE_ID). |
@@ -400,7 +400,7 @@ Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
-| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) instead of refusing. |
+| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit. |
 | `--json` | flag | boolean | no | false |  |  | Emit the tab id and whether its pane and session closed and the Bell Feed rows removed as JSON. |
 | `--self` | flag | boolean | no | false |  |  | Close the tab this command runs in (BATTY_TAB_ID). |
 | `--tab` | option | string | no |  |  |  | Tab id to close (from `list --json`). Required unless --self. |

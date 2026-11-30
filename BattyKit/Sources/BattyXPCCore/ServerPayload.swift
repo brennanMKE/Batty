@@ -218,7 +218,9 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     /// The same derivation as `ServerListItem.sessionID`.
     public var sessionID: UUID?
     /// The status of the url's last HTTP probe while it answers; nil before
-    /// the first answer or when the last probe got none.
+    /// the first answer or when the last probe got none. A waited restart
+    /// reply usually has none: restart clears the last probe, and a wait that
+    /// ends on the listening socket returns before the next probe answers.
     public var httpStatus: Int?
 
     public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil, sessionID: UUID? = nil, httpStatus: Int? = nil) {
@@ -288,6 +290,8 @@ public nonisolated struct ServerListItem: Codable, Sendable, Equatable {
     public var tailnetURL: String?
     public var pid: Int32?
     public var terminalPaneID: UUID?
+    /// The terminal Pane's Tab (the server's terminal); nil for a shared server.
+    public var terminalTabID: UUID?
     public var processPaneID: UUID?
     /// The engine of a `server serve` entry; nil for other servers.
     public var engine: ServeEngine?
@@ -304,7 +308,7 @@ public nonisolated struct ServerListItem: Codable, Sendable, Equatable {
     /// ISO 8601: when Batty last started (or shared) the server.
     public var startedAt: String?
 
-    public init(serverID: UUID, name: String, port: Int, kind: ServerKind, state: ServerState, url: String, tailnetURL: String? = nil, pid: Int32? = nil, terminalPaneID: UUID? = nil, processPaneID: UUID? = nil, engine: ServeEngine? = nil, sessionID: UUID? = nil, httpStatus: Int? = nil, command: String? = nil, cwd: String? = nil, root: String? = nil, startedAt: String? = nil) {
+    public init(serverID: UUID, name: String, port: Int, kind: ServerKind, state: ServerState, url: String, tailnetURL: String? = nil, pid: Int32? = nil, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, processPaneID: UUID? = nil, engine: ServeEngine? = nil, sessionID: UUID? = nil, httpStatus: Int? = nil, command: String? = nil, cwd: String? = nil, root: String? = nil, startedAt: String? = nil) {
         self.sessionID = sessionID
         self.httpStatus = httpStatus
         self.command = command
@@ -321,6 +325,7 @@ public nonisolated struct ServerListItem: Codable, Sendable, Equatable {
         self.tailnetURL = tailnetURL
         self.pid = pid
         self.terminalPaneID = terminalPaneID
+        self.terminalTabID = terminalTabID
         self.processPaneID = processPaneID
     }
 }

@@ -292,7 +292,7 @@ struct SessionCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the session this command runs in (BATTY_SESSION_ID).")
     var `self` = false
 
-    @Flag(name: .long, help: "End a running command Batty started (-c or --wait) instead of refusing.")
+    @Flag(name: .long, help: "End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit.")
     var force = false
 
     @Flag(name: .long, help: "Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON.")
@@ -316,7 +316,7 @@ extension SessionCloseCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: [
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to close (from `new` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the session this command runs in (BATTY_SESSION_ID).", required: false, defaultValue: "false"),
-            "force": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: "End a running command Batty started (-c or --wait) instead of refusing.", required: false, defaultValue: "false"),
+            "force": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: "End a running command Batty started (-c or --wait) by closing its terminal, as closing the window would, instead of refusing. The reply doesn't wait for the command to exit.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["session", "self"], description: missingTargetMessage),

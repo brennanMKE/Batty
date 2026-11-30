@@ -521,7 +521,7 @@ extension AppStateStore {
             serverID: entry.id, name: ServerEntryDisplay.name(for: entry), port: Int(entry.port),
             kind: ServerEntryDisplay.kind(for: entry), state: wire.state, url: entry.url.absoluteString,
             tailnetURL: entry.tailnetURL?.absoluteString, pid: wire.pid,
-            terminalPaneID: terminalPaneID, processPaneID: processPaneID,
+            terminalPaneID: terminalPaneID, terminalTabID: tabID, processPaneID: processPaneID,
             engine: entry.served?.engine,
             sessionID: sessionID,
             httpStatus: answeredHTTPStatus(entry),
