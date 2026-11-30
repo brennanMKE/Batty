@@ -22,7 +22,8 @@ public nonisolated enum StaticChangeFilter {
 
     /// Paths to report for one FSEvents callback. A `MustScanSubDirs`
     /// event, coalesced or dropped, may carry an ancestor of the root
-    /// (`FSEvents.h`), so it reports the root itself.
+    /// (`FSEvents.h`), so it reports the root itself. A `HistoryDone`
+    /// sentinel's path is meaningless (`FSEvents.h`), so it is skipped.
     public static func relevantPaths(_ paths: [String], flags: [FSEventStreamEventFlags], root: String) -> [String] {
         let rescan = FSEventStreamEventFlags(
             kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
@@ -30,6 +31,7 @@ public nonisolated enum StaticChangeFilter {
         var result: [String] = []
         for (index, path) in paths.enumerated() {
             let flag = index < flags.count ? flags[index] : 0
+            if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone) != 0 { continue }
             let candidate: String?
             if isRelevant(path: path, root: root) {
                 candidate = path
@@ -63,11 +65,23 @@ public nonisolated final class FSEventsDirectoryWatcher: DirectoryChangeWatching
         self.root = root
     }
 
+    /// False after `start` when FSEvents refused the stream.
+    public var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stream != nil
+    }
+
     public func start(onChange: @escaping @Sendable ([String]) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         guard stream == nil else { return }
         self.onChange = onChange
+        // A concrete start ID instead of `SinceNow`: every change made after
+        // `start` returns has a larger ID, so fseventsd reports it as history
+        // (then `HistoryDone`) or live, even if it handles the change before
+        // the stream is registered.
+        let since = FSEventsGetCurrentEventId()
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let flags = FSEventStreamCreateFlags(
@@ -85,15 +99,22 @@ public nonisolated final class FSEventsDirectoryWatcher: DirectoryChangeWatching
             },
             &context,
             [root] as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            since,
             0.05,
             flags
         ) else {
             logger.error("FSEventStreamCreate failed")
+            self.onChange = nil
             return
         }
         FSEventStreamSetDispatchQueue(created, queue)
-        FSEventStreamStart(created)
+        guard FSEventStreamStart(created) else {
+            logger.error("FSEventStreamStart failed for the static server root")
+            FSEventStreamInvalidate(created)
+            FSEventStreamRelease(created)
+            self.onChange = nil
+            return
+        }
         stream = created
     }
 

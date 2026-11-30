@@ -169,7 +169,12 @@ public nonisolated final class FSEventsGitStatusWatcher: GitStatusWatching, @unc
             return
         }
         FSEventStreamSetDispatchQueue(created, DispatchQueue.main)
-        FSEventStreamStart(created)
+        guard FSEventStreamStart(created) else {
+            logger.error("watcher: FSEventStreamStart failed")
+            FSEventStreamInvalidate(created)
+            FSEventStreamRelease(created)
+            return
+        }
         stream = created
         logger.info("watcher: started")
     }

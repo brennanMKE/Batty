@@ -1,5 +1,6 @@
 // StaticFileServerTests.swift
 
+import CoreServices
 import Foundation
 import Network
 import Testing
@@ -192,7 +193,8 @@ nonisolated struct StaticFileServerTests {
 }
 
 nonisolated struct FSEventsDirectoryWatcherTests {
-    @Test func reportsAFileWrittenUnderTheRoot() async throws {
+    @Test(.enabled(if: SlowTests.enabled, "slow: run with ./build.sh unit --full"))
+    func reportsAFileWrittenUnderTheRoot() async throws {
         let fixture = try StaticServerFixture()
         defer { fixture.remove() }
         let root = try #require(StaticFilePathResolver.realPath(fixture.root.path))
@@ -200,14 +202,15 @@ nonisolated struct FSEventsDirectoryWatcherTests {
         let (events, continuation) = AsyncStream<[String]>.makeStream()
         watcher.start { continuation.yield($0) }
         defer { watcher.stop() }
-        let target = root + "/sub/page.html"
+        try #require(watcher.isRunning, "FSEventStreamStart failed")
+        let target = root + "/sub/fresh.html"
         let coversTarget: @Sendable ([String]) -> Bool = { batch in
             batch.contains { path in
                 let trimmed = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
                 return target == trimmed || target.hasPrefix(trimmed + "/")
             }
         }
-        try Data("changed".utf8).write(to: fixture.root.appendingPathComponent("sub/page.html"))
+        try Data("changed".utf8).write(to: fixture.root.appendingPathComponent("sub/fresh.html"))
         let paths = await boundedValue { () -> [String] in
             for await batch in events where coversTarget(batch) {
                 return batch
@@ -215,6 +218,14 @@ nonisolated struct FSEventsDirectoryWatcherTests {
             return []
         }
         #expect(paths.map(coversTarget) == true)
+    }
+
+    @Test func historyDoneSentinelIsIgnored() {
+        let historyDone = FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone)
+        #expect(StaticChangeFilter.relevantPaths(["/r/site"], flags: [historyDone], root: "/r/site").isEmpty)
+        #expect(
+            StaticChangeFilter.relevantPaths(["/r/site", "/r/site/a.html"], flags: [historyDone, 0], root: "/r/site")
+                == ["/r/site/a.html"])
     }
 }
 
