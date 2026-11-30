@@ -165,8 +165,8 @@ polls a predicate for up to `maxTurns` real `DispatchQueue.main.async` hops, che
 predicate after every hop and returning the instant it's true. It stays as-is rather than
 becoming an awaited event, because the thing it waits for — `TerminalViewState`'s `publishSoon`
 wrapping every `@Published` write made from a delegate callback in `terminalRunOnMainNextTurn`,
-an unconditional `DispatchQueue.main.async` — lives in the upstream `Lakr233/libghostty-spm`
-package vendored via SPM (not a fork; see `BattyKit/Package.swift`), at
+an unconditional `DispatchQueue.main.async` — lives in the `libghostty-spm`
+package (our fork, see "libghostty-spm fork" below), at
 `BattyKit/.build/checkouts/libghostty-spm/Sources/GhosttyTerminal/State/TerminalViewState+Delegate.swift`,
 not in BattyKit's own sources, and exposes no publish-completion callback to await instead. This
 is not a fixed-window wait: the main dispatch queue is FIFO, so a `publishSoon` write already
@@ -254,6 +254,16 @@ Distribution is dual (user directive, 2026-10-09): each release's notarized, sta
 - **Patch releases** (`X.Y.1`, `X.Y.2`, …) are built from `release/X.Y`. Bump `MARKETING_VERSION` in `Configuration/App.xcconfig` on that branch, run the Release archive check and the VM UI suite against it, then follow the normal release pipeline. `tools/run-ui-tests-vm.sh` tests `git archive HEAD`, so check out the release branch, in its own worktree, before running it.
 - **Unfinished features on `main` stay behind a feature flag** until the release that ships them. With the flag off, the feature must be invisible and inert: no menu, Command Palette, Sidebar or CLI entry points, and no reads or writes of the feature's files. The flag is on in Batty Beta builds and off in Prod. Remove the flag in the release that ships the feature. Projects is the first such feature, for 1.3.0 (flag removed by #0504), while `release/1.2` carries 1.2.x fixes.
 - **Never cherry-pick from a release branch back into `main`.** A fix that started on `release/X.Y` gets its own `main` change through the issue workflow.
+
+## libghostty-spm fork (binding, user directive 2026-11-30)
+
+BattyKit depends on our fork, `brennanMKE/libghostty-spm`, never directly on upstream `Lakr233/libghostty-spm`. Batty does not wait for upstream PRs to be reviewed or merged.
+
+- **Pin a fork commit.** `BattyKit/Package.swift` pins a `revision:` on the fork's `batty` branch: upstream's release plus our commits. Never pin a `file://` path or a commit that is only local; push it to the fork first.
+- **Our changes.** Make a change on a topic branch in the fork (local checkout `~/Developer/brennanMKE/libghostty-spm`, remotes `origin` = fork, `upstream` = Lakr233). Build and test it per the fork's own `AGENTS.md`, merge it into `batty`, push, and re-pin Batty. Also open an upstream PR for it when it is generally useful, but don't block a Batty issue on that PR.
+- **Upstream releases.** To take an upstream release, merge its tag or `upstream/main` into `batty` (no rebase or force-push of `batty`, since old pins must keep resolving), resolve conflicts, test, push, and re-pin through the normal issue workflow.
+- **Binary.** Keep upstream's prebuilt `GhosttyKit.xcframework` `binaryTarget` (URL and checksum from the merged upstream release). Build the xcframework ourselves only if a change needs a libghostty or Ghostty patch, and ask the user first.
+- Pushing to the fork's `batty` branch and to topic branches is approved. Never push to upstream, and never close an upstream PR.
 
 ## Project layout
 
