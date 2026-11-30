@@ -22,29 +22,21 @@ import Foundation
 /// leaks into `.standard` — all verified directly (write via one instance,
 /// read via a second; diff `~/Library/Preferences` before/after).
 ///
-/// Call `tearDown()` when the test finishes to remove the suite's on-disk
-/// state. The containing per-run directory is left for `NSTemporaryDirectory()`'s
-/// own cleanup rather than raced against still-running sibling tests.
+/// `deinit` removes the suite's on-disk state; calling `tearDown()` when the
+/// test finishes is still fine (it is idempotent). The containing per-run
+/// directory is `TestTemporaryDirectory.runRoot`, removed at process exit.
 ///
 /// A `@MainActor` test class's `deinit` runs nonisolated by default (Swift
 /// won't let it touch a `TestDefaults` property without an explicit
 /// `@MainActor deinit`, since this type isn't `Sendable`) — declare
 /// `@MainActor deinit { testDefaults.tearDown() }` on the owning test class
 /// rather than a plain `deinit`.
-final class TestDefaults {
+nonisolated final class TestDefaults {
     let suiteName: String
     let defaults: UserDefaults
 
-    /// One directory per test process, under the system temp directory —
-    /// never `~/Library/Preferences`. Lazily created on first use and shared
-    /// by every `TestDefaults` instance in this process.
-    private static let runDirectory: URL = {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("batty-tests", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
-    }()
+    private static var runDirectory: URL { TestTemporaryDirectory.runRoot }
+    private var tornDown = false
 
     init(function: String = #function) {
         let safeName = function.filter { $0.isLetter || $0.isNumber }
@@ -57,8 +49,24 @@ final class TestDefaults {
         self.defaults = defaults
     }
 
+    deinit { tearDown() }
+
     func tearDown() {
+        guard !tornDown else { return }
+        tornDown = true
         defaults.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(atPath: suiteName + ".plist")
+    }
+}
+
+/// Holds every `TestDefaults` a suite's helper makes, so each suite stays
+/// alive (and isolated) for the test and is torn down with the suite instance.
+nonisolated final class TestDefaultsBag {
+    private var all: [TestDefaults] = []
+
+    func make(function: String = #function) -> UserDefaults {
+        let testDefaults = TestDefaults(function: function)
+        all.append(testDefaults)
+        return testDefaults.defaults
     }
 }

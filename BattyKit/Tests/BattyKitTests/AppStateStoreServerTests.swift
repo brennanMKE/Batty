@@ -8,7 +8,8 @@ import Testing
 /// A store whose servers use fakes: no real scans, probes or signals.
 @MainActor
 final class ServerStoreFixture {
-    let defaults = UserDefaults(suiteName: "AppStateStoreServerTests-\(UUID().uuidString)")!
+    let testDefaults = TestDefaults()
+    var defaults: UserDefaults { testDefaults.defaults }
     let clock = TestClock()
     let scanner = FakePortScanner()
     let probe = FakeHTTPProbe()
@@ -26,7 +27,7 @@ final class ServerStoreFixture {
     private(set) var processTables: [FakeProcessTable] = []
 
     init() {
-        store = AppStateStore(preferences: defaults, featureFlags: FeatureFlags(sharedProjectImages: false))
+        store = AppStateStore(preferences: testDefaults.defaults, featureFlags: FeatureFlags(sharedProjectImages: false))
         let clock = clock, scanner = scanner, probe = probe, signaller = signaller
         store.makeServerEntry = { [unowned self] port, url, backend in
             let tabID = self.ownsListener ? (backend as? TerminalTabServerBackend)?.tabID : nil

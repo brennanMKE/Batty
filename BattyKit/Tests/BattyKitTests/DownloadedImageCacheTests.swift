@@ -13,10 +13,12 @@ nonisolated final class ManualNow: @unchecked Sendable {
     func advance(_ seconds: TimeInterval = 60) { lock.withLock { current = current.addingTimeInterval(seconds) } }
 }
 
-struct DownloadedImageCacheTests {
-    private let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-downloaded-\(UUID().uuidString)", isDirectory: true)
+final class DownloadedImageCacheTests {
+    private let base = TestTemporaryDirectory.directory("batty-downloaded")
     private let fetcher = FakeBackgroundCatalogFetcher()
     private let clock = ManualNow()
+
+    deinit { try? FileManager.default.removeItem(at: base) }
 
     private var directory: URL { base.appendingPathComponent("Downloaded", isDirectory: true) }
 

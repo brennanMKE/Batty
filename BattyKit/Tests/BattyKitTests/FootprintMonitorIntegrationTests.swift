@@ -147,12 +147,9 @@ nonisolated struct FootprintWarningMessageLocalizationTests {
     /// Compiles `Batty/Localizable.xcstrings` with `xcrun xcstringstool
     /// compile` into a fresh temp directory and loads it as a `Bundle`.
     /// Each test gets its own compile + directory (no shared mutable
-    /// state, no cross-test cleanup ordering to get wrong); the temp
-    /// directory is removed when the returned bundle goes out of scope.
-    private static func compileCatalogBundle(languages: [String]) throws -> Bundle {
-        let outputDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BattyKitTests-xcstrings-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+    /// state, no cross-test cleanup ordering to get wrong). The caller
+    /// removes `outputDirectory` when it is done with the bundle.
+    private static func compileCatalogBundle(languages: [String], into outputDirectory: URL) throws -> Bundle {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
@@ -189,7 +186,9 @@ nonisolated struct FootprintWarningMessageLocalizationTests {
 
     @Test(arguments: ["en", "fr", "de", "ru"])
     func rendersCorrectSingularGrammarForOneSessionAcrossLocales(languageID: String) async throws {
-        let bundle = try Self.compileCatalogBundle(languages: ["en", "fr", "de", "ru"])
+        let outputDirectory = TestTemporaryDirectory.directory("BattyKitTests-xcstrings")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+        let bundle = try Self.compileCatalogBundle(languages: ["en", "fr", "de", "ru"], into: outputDirectory)
 
         let message = await MainActor.run {
             AppStateStore.footprintWarningMessage(
@@ -205,7 +204,9 @@ nonisolated struct FootprintWarningMessageLocalizationTests {
 
     @Test(arguments: ["en", "fr", "de", "ru"])
     func rendersCorrectPluralGrammarForMultipleSessionsAcrossLocales(languageID: String) async throws {
-        let bundle = try Self.compileCatalogBundle(languages: ["en", "fr", "de", "ru"])
+        let outputDirectory = TestTemporaryDirectory.directory("BattyKitTests-xcstrings")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+        let bundle = try Self.compileCatalogBundle(languages: ["en", "fr", "de", "ru"], into: outputDirectory)
 
         let message = await MainActor.run {
             AppStateStore.footprintWarningMessage(

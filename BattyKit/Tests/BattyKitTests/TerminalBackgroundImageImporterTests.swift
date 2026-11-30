@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class TerminalBackgroundImageImporterTests {
-    private let root = FileManager.default.temporaryDirectory
+    private let root = TestTemporaryDirectory.runRoot
         .appendingPathComponent("batty-importer-tests-\(UUID().uuidString)", isDirectory: true)
     private var sourceFolder: URL { root.appendingPathComponent("source", isDirectory: true) }
     private var parent: URL { root.appendingPathComponent("imported", isDirectory: true) }

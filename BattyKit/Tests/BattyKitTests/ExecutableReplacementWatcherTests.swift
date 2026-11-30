@@ -67,14 +67,14 @@ private nonisolated final class FakeEventSource: FileEventSource, @unchecked Sen
     }
 }
 
-@Suite nonisolated struct ExecutableReplacementWatcherTests {
+@Suite nonisolated final class ExecutableReplacementWatcherTests {
     private let root: URL
 
     init() throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ExecutableReplacementWatcherTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        root = TestTemporaryDirectory.directory("ExecutableReplacementWatcherTests")
     }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
 
     private func makeFile(_ relative: String, contents: String = "v1") throws -> URL {
         let url = root.appendingPathComponent(relative)
@@ -92,7 +92,6 @@ private nonisolated final class FakeEventSource: FileEventSource, @unchecked Sen
     }
 
     @Test func deletingTheFileFiresDelete() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
         let file = try makeFile("bin/x")
         let recorder = EventRecorder()
         let watcher = try watch(file, recorder)
@@ -103,7 +102,6 @@ private nonisolated final class FakeEventSource: FileEventSource, @unchecked Sen
     }
 
     @Test func sparkleStyleBundleSwapFires() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
         let old = try makeFile("A.app/bin/x", contents: "old")
         _ = try makeFile("B.app/bin/x", contents: "new")
         let recorder = EventRecorder()
@@ -119,7 +117,6 @@ private nonisolated final class FakeEventSource: FileEventSource, @unchecked Sen
     }
 
     @Test func overwritingTheFileFiresWrite() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
         let file = try makeFile("bin/x")
         let recorder = EventRecorder()
         let watcher = try watch(file, recorder)
@@ -132,7 +129,6 @@ private nonisolated final class FakeEventSource: FileEventSource, @unchecked Sen
     }
 
     @Test func renamingTheFileFires() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
         let file = try makeFile("bin/x")
         let recorder = EventRecorder()
         let watcher = try watch(file, recorder)
@@ -168,7 +164,6 @@ private nonisolated final class FakeEventSource: FileEventSource, @unchecked Sen
     }
 
     @Test func startThrowsForAMissingPath() {
-        defer { try? FileManager.default.removeItem(at: root) }
         let watcher = ExecutableReplacementWatcher(
             path: root.appendingPathComponent("missing").path, queue: DispatchQueue(label: "t")
         ) { _ in }

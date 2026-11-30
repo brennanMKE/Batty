@@ -86,6 +86,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        GhosttyConfigSweeper.sweepInBackground()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             BattyShortcuts.handle(event) ? nil : PlainShellKeyRewrite.rewrite(event)
         }

@@ -220,7 +220,9 @@ struct ServersToolbarVisibilityTests {
     }
 
     @Test func alwaysShowDefaultsOff() {
-        let defaults = UserDefaults(suiteName: "ServersToolbarVisibilityTests-\(UUID().uuidString)")!
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let defaults = testDefaults.defaults
         #expect(defaults.object(forKey: SettingsPreference.alwaysShowServersKey) == nil)
         #expect(SettingsPreference.defaultAlwaysShowServers == false)
     }

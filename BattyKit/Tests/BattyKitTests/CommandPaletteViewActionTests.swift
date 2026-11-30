@@ -17,6 +17,8 @@ import Testing
 /// they'd actually catch.
 @MainActor
 struct CommandPaletteViewActionTests {
+    private let testDefaults = TestDefaultsBag()
+
 
     private func makeStoreWithNoWindows() -> AppStateStore {
         let store = AppStateStore()
@@ -198,7 +200,7 @@ struct CommandPaletteViewActionTests {
 
     private func paletteStore() -> AppStateStore {
         AppStateStore(
-            preferences: UserDefaults(suiteName: "CommandPaletteViewActionTests-\(UUID().uuidString)")!,
+            preferences: testDefaults.make(),
             featureFlags: FeatureFlags(sharedProjectImages: false)
         )
     }

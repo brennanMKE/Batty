@@ -8,7 +8,7 @@ import Testing
 /// fetcher. Nothing touches `~/Library/Caches` or the network.
 @MainActor
 final class HostedImageFixture {
-    let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-hosted-\(UUID().uuidString)", isDirectory: true)
+    let base = TestTemporaryDirectory.runRoot.appendingPathComponent("batty-hosted-\(UUID().uuidString)", isDirectory: true)
     let fetcher = FakeBackgroundCatalogFetcher()
     let catalogURL = BackgroundCatalog.builtInURL
 

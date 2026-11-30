@@ -13,7 +13,7 @@ private final class Fixture {
     let projectsFile: URL
 
     init() throws {
-        base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-projectxpc-\(UUID().uuidString)")
+        base = TestTemporaryDirectory.runRoot.appendingPathComponent("batty-projectxpc-\(UUID().uuidString)")
         root = base.appendingPathComponent("root")
         projectsFile = base.appendingPathComponent("projects.json")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

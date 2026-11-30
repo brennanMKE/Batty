@@ -203,7 +203,9 @@ struct ProjectStoreTests {
     @Test func neverReadingTheProjectStoreBuildsNothingAndTouchesNoFile() throws {
         let url = makeTempURL()
         defer { cleanup(url) }
-        let defaults = UserDefaults(suiteName: "ProjectStoreTests-\(UUID().uuidString)")!
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let defaults = testDefaults.defaults
         let app = AppStateStore(preferences: defaults, projectsFileURL: url)
         _ = app.addSession(title: "S")
         #expect(!app.projectStoreIsConstructed)
@@ -213,7 +215,9 @@ struct ProjectStoreTests {
     @Test func withoutTheEntitlementTheStoreHasNoSyncState() {
         let url = makeTempURL()
         defer { cleanup(url) }
-        let defaults = UserDefaults(suiteName: "ProjectStoreTests-\(UUID().uuidString)")!
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let defaults = testDefaults.defaults
         let app = AppStateStore(preferences: defaults, projectsFileURL: url)
         #expect(!ProjectSyncEntitlement.isPresent(), "unit-test builds are signed without the iCloud entitlement")
         #expect(app.projectStore.syncTask == nil)
@@ -231,7 +235,9 @@ struct ProjectStoreTests {
 
         let url = makeTempURL()
         defer { cleanup(url) }
-        let defaults = UserDefaults(suiteName: "ProjectStoreTests-\(UUID().uuidString)")!
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let defaults = testDefaults.defaults
         let app = AppStateStore(preferences: defaults, projectsFileURL: url)
         #expect(app.projectSyncBackendFactory() == nil)
     }
@@ -239,7 +245,9 @@ struct ProjectStoreTests {
     @Test func theStoreBuildsTheBackendFromTheFactoryOnce() {
         let url = makeTempURL()
         defer { cleanup(url) }
-        let defaults = UserDefaults(suiteName: "ProjectStoreTests-\(UUID().uuidString)")!
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let defaults = testDefaults.defaults
         let app = AppStateStore(preferences: defaults, projectsFileURL: url)
         var built = 0
         app.projectSyncBackendFactory = { built += 1; return LocalOnlyProjectSyncBackend() }
@@ -314,7 +322,9 @@ struct ProjectStoreTests {
     @Test func buildsTheStoreLazilyOnInjectedPath() throws {
         let url = makeTempURL()
         defer { cleanup(url) }
-        let defaults = UserDefaults(suiteName: "ProjectStoreTests-\(UUID().uuidString)")!
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let defaults = testDefaults.defaults
         let app = AppStateStore(preferences: defaults, projectsFileURL: url)
         #expect(!app.projectStoreIsConstructed)
         let store = app.projectStore

@@ -8,11 +8,10 @@ import Testing
 @MainActor
 @Suite("ToolbarHelpText")
 struct ToolbarHelpTextTests {
+    private let testDefaults = TestDefaultsBag()
+
     private func makeStore() -> ShortcutsStore {
-        let suite = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return ShortcutsStore(userDefaults: defaults)
+        ShortcutsStore(userDefaults: testDefaults.make())
     }
 
     private func chord(_ key: String, _ modifiers: EventModifiers) -> ShortcutBinding {

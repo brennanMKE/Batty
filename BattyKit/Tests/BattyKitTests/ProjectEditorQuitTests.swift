@@ -11,7 +11,7 @@ import Testing
 /// real `NSApp.terminate`; windows are real and never shown.
 @MainActor
 private final class QuitFixture {
-    let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-quit-\(UUID().uuidString)")
+    let base = TestTemporaryDirectory.runRoot.appendingPathComponent("batty-quit-\(UUID().uuidString)")
     let store: AppStateStore
     let model: ProjectEditorViewModel
     let projectID: UUID

@@ -40,7 +40,7 @@ enum BackgroundTestImage {
 /// for the app-wide and Pane folders. Nothing touches Application Support.
 @MainActor
 final class ProjectBackgroundFixture {
-    let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-project-bg-\(UUID().uuidString)", isDirectory: true)
+    let base = TestTemporaryDirectory.runRoot.appendingPathComponent("batty-project-bg-\(UUID().uuidString)", isDirectory: true)
     let testDefaults = TestDefaults()
     let catalogFetcher = FakeBackgroundCatalogFetcher()
     let clock = TestClock()

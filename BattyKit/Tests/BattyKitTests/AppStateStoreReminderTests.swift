@@ -691,7 +691,8 @@ final class AppStateStoreReminderTests {
     }
 
     @Test func aStoreSeedsTheRememberedTomorrowTimeFromPreferences() {
-        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: TestDefaults())
+        let testDefaults = TestDefaults()
+        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: testDefaults)
         #expect(seeded.tomorrowReminderTime == ReminderTime(hour: 7, minute: 15))
         #expect(seeded.tomorrowReminderSpec == .tomorrow(hour: 7, minute: 15))
     }
@@ -705,7 +706,8 @@ final class AppStateStoreReminderTests {
     }
 
     @Test func aPickedTimeTodayRemembersNothing() throws {
-        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: TestDefaults())
+        let testDefaults = TestDefaults()
+        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: testDefaults)
         _ = try #require(seeded.commitReminderBar(
             .set(.at(ReminderFixture.date(2026, 10, 14, 17, 30)), note: nil), forSessionID: seeded.sessions[0].id).reminder)
         _ = try #require(seeded.commitReminderBar(
@@ -715,7 +717,8 @@ final class AppStateStoreReminderTests {
     }
 
     @Test func presetAndCustomDurationRemindersDoNotChangeTheRememberedTime() throws {
-        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: TestDefaults())
+        let testDefaults = TestDefaults()
+        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: testDefaults)
         let session = seeded.sessions[0]
         _ = try #require(seeded.setReminder(.after(minutes: 15), forSessionID: session.id))
         _ = try #require(seeded.commitReminderBar(.set(.after(minutes: 95), note: nil), forSessionID: session.id).reminder)
@@ -726,7 +729,8 @@ final class AppStateStoreReminderTests {
     }
 
     @Test func anOutOfBoundsBarCommitRemembersNothing() {
-        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: TestDefaults())
+        let testDefaults = TestDefaults()
+        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: testDefaults)
         #expect(seeded.commitReminderBar(.set(.tomorrow(hour: 24, minute: 0), note: nil), forSessionID: seeded.sessions[0].id).reminder == nil)
         #expect(seeded.commitReminderBar(
             .set(.at(ReminderFixture.anchor.addingTimeInterval(30)), note: nil), forSessionID: seeded.sessions[0].id).reminder == nil)
@@ -735,7 +739,8 @@ final class AppStateStoreReminderTests {
     }
 
     @Test func theTomorrowRowUsesTheRememberedTime() throws {
-        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: TestDefaults())
+        let testDefaults = TestDefaults()
+        let seeded = seededStore(ReminderTime(hour: 7, minute: 15), defaults: testDefaults)
         let session = seeded.sessions[0]
         let calendar = ReminderFixture.calendar()
         var model = ReminderBarModel(

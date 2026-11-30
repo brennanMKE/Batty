@@ -11,7 +11,7 @@ nonisolated struct StaticServerFixture {
 
     init() throws {
         let fm = FileManager.default
-        base = fm.temporaryDirectory.appendingPathComponent("static-server-\(UUID().uuidString)")
+        base = TestTemporaryDirectory.runRoot.appendingPathComponent("static-server-\(UUID().uuidString)")
         root = base.appendingPathComponent("site")
         outside = base.appendingPathComponent("outside")
         try fm.createDirectory(at: root.appendingPathComponent("sub"), withIntermediateDirectories: true)

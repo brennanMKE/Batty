@@ -64,7 +64,7 @@ private final class Fixture {
     let clock = TestClock()
 
     init() throws {
-        let base = FileManager.default.temporaryDirectory
+        let base = TestTemporaryDirectory.runRoot
             .appendingPathComponent("batty-startup-\(UUID().uuidString)")
         root = base.appendingPathComponent("root")
         projectsFile = base.appendingPathComponent("projects.json")

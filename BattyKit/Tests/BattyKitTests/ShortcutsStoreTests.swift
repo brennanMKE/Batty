@@ -8,11 +8,10 @@ import Testing
 @MainActor
 @Suite("ShortcutsStore")
 struct ShortcutsStoreTests {
+    private let testDefaults = TestDefaultsBag()
+
     private func makeDefaults() -> UserDefaults {
-        let suite = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
+        testDefaults.make()
     }
 
     @Test func defaultsLoadWhenEmpty() {
