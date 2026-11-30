@@ -39,6 +39,8 @@ public nonisolated protocol StaticServing: AnyObject, Sendable {
     func waitUntilStopped() async
     func broadcastReload()
     var stats: StaticServerStats { get }
+    /// Extra `Host` values accepted besides loopback; safe from any thread.
+    func setAllowedHosts(_ hosts: Set<String>)
 }
 
 /// A loopback-only HTTP/1.1 static file server on `NWListener`. Binds
@@ -53,6 +55,7 @@ public nonisolated final class StaticFileServer: StaticServing, @unchecked Senda
         var eventClients: [ObjectIdentifier: NWConnection] = [:]
         var stopWaiters: [CheckedContinuation<Void, Never>] = []
         var isStopped = true
+        var allowedHosts: Set<String> = []
     }
 
     public let resolver: StaticFilePathResolver
@@ -69,6 +72,10 @@ public nonisolated final class StaticFileServer: StaticServing, @unchecked Senda
     public var stats: StaticServerStats { counters.withLock { $0 } }
 
     public var port: UInt16 { state.withLockUnchecked { $0.port } }
+
+    public func setAllowedHosts(_ hosts: Set<String>) {
+        state.withLockUnchecked { $0.allowedHosts = hosts }
+    }
 
     public func start(port requested: UInt16?) async throws(StaticServerError) -> UInt16 {
         let parameters = NWParameters.tcp
@@ -239,7 +246,8 @@ public nonisolated final class StaticFileServer: StaticServing, @unchecked Senda
 
     private func respond(to head: HTTPRequestHead, on connection: NWConnection) {
         counters.withLock { $0.requestCount += 1 }
-        let options = StaticResponderOptions(port: port, injectsReloadScript: injectsReloadScript)
+        let (port, allowedHosts) = state.withLockUnchecked { ($0.port, $0.allowedHosts) }
+        let options = StaticResponderOptions(port: port, injectsReloadScript: injectsReloadScript, allowedHosts: allowedHosts)
         let response = StaticHTTPResponder.respond(to: head, resolver: resolver, options: options)
         guard response.kind == .eventStream else {
             send(response, on: connection)

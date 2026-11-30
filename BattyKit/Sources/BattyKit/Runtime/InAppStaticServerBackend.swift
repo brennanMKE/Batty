@@ -63,6 +63,7 @@ public final class InAppStaticServerBackend: InProcessServerBackend {
     @discardableResult
     public func startServing(port requested: UInt16?) async throws(StaticServerError) -> UInt16 {
         let server = makeServer(resolver, injectsReloadScript)
+        server.setAllowedHosts(tailnetHosts)
         let bound = try await server.start(port: requested)
         self.server = server
         port = bound
@@ -83,6 +84,13 @@ public final class InAppStaticServerBackend: InProcessServerBackend {
         }
         guard !isServing else { return }
         try await startServing(port: port)
+    }
+
+    public private(set) var tailnetHosts: Set<String> = []
+
+    public func setTailnetURL(_ url: URL?) {
+        tailnetHosts = url.map(TailnetURL.hostHeaders(for:)) ?? []
+        server?.setAllowedHosts(tailnetHosts)
     }
 
     /// Synchronous: the listener, every connection and the watcher are

@@ -73,6 +73,12 @@ public protocol InProcessServerBackend: ServerBackend {
     /// Serves again on the same port; awaits the stopped listener's
     /// release of it first.
     func resumeServing() async throws(StaticServerError)
+    /// The entry's tailnet URL while shared, so the server accepts its `Host`.
+    func setTailnetURL(_ url: URL?)
+}
+
+public extension InProcessServerBackend {
+    func setTailnetURL(_ url: URL?) {}
 }
 
 /// A terminal Tab, as a server's terminal backend needs it, so tests

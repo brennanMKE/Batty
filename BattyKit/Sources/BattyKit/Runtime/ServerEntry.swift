@@ -44,7 +44,11 @@ public final class ServerEntry {
     public let url: URL
     /// The `https://<host>.<tailnet>.ts.net[:port]/` URL while the port is
     /// served on the tailnet (`TailnetSharing`); nil otherwise.
-    public internal(set) var tailnetURL: URL?
+    public internal(set) var tailnetURL: URL? {
+        didSet {
+            if oldValue != tailnetURL { (backend as? InProcessServerBackend)?.setTailnetURL(tailnetURL) }
+        }
+    }
     /// The tailnet URL is served by a mapping Batty found and didn't make,
     /// so Batty never turns it off.
     public internal(set) var isTailnetAdopted = false
@@ -490,6 +494,7 @@ public final class ServerEntry {
     public func replaceBackend(_ replacement: ServerBackend) {
         backend.detach()
         backend = replacement
+        (replacement as? InProcessServerBackend)?.setTailnetURL(tailnetURL)
         if backendStarted {
             replacement.start(events: { [weak self] in self?.receive($0) })
         }

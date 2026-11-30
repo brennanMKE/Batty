@@ -198,4 +198,13 @@ public nonisolated enum TailnetURL {
     public static func make(dnsName: String, port: UInt16) -> URL {
         URL(string: port == 443 ? "https://\(dnsName)/" : "https://\(dnsName):\(port)/")!
     }
+
+    /// The `Host` header values a request through `url` can carry,
+    /// lowercased. A portless URL is port 443, which clients may send
+    /// either bare or explicitly.
+    public static func hostHeaders(for url: URL) -> Set<String> {
+        guard let host = url.host?.lowercased() else { return [] }
+        if let port = url.port { return ["\(host):\(port)"] }
+        return [host, "\(host):443"]
+    }
 }

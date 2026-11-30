@@ -5,10 +5,13 @@ import Foundation
 public nonisolated struct StaticResponderOptions: Sendable {
     public var port: UInt16
     public var injectsReloadScript: Bool
+    /// Extra `Host` header values accepted besides loopback, lowercased.
+    public var allowedHosts: Set<String>
 
-    public init(port: UInt16, injectsReloadScript: Bool) {
+    public init(port: UInt16, injectsReloadScript: Bool, allowedHosts: Set<String> = []) {
         self.port = port
         self.injectsReloadScript = injectsReloadScript
+        self.allowedHosts = allowedHosts
     }
 }
 
@@ -41,7 +44,7 @@ public nonisolated enum StaticHTTPResponder {
             response.headers.append(("Allow", "GET, HEAD"))
             return response
         }
-        guard isAllowedHost(head.header("host"), port: options.port) else { return simple(403) }
+        guard isAllowedHost(head.header("host"), port: options.port, extra: options.allowedHosts) else { return simple(403) }
         let isHead = head.method == "HEAD"
 
         if StaticFilePathResolver.rawPath(of: head.target) == ReloadScriptInjector.endpoint {
@@ -90,9 +93,9 @@ public nonisolated enum StaticHTTPResponder {
         return response
     }
 
-    public static func isAllowedHost(_ host: String?, port: UInt16) -> Bool {
+    public static func isAllowedHost(_ host: String?, port: UInt16, extra: Set<String> = []) -> Bool {
         guard let host = host?.lowercased() else { return false }
-        return ["127.0.0.1:\(port)", "localhost:\(port)", "[::1]:\(port)"].contains(host)
+        return ["127.0.0.1:\(port)", "localhost:\(port)", "[::1]:\(port)"].contains(host) || extra.contains(host)
     }
 
     public static func simple(_ status: Int) -> StaticResponse {

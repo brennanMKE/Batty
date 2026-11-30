@@ -17,6 +17,8 @@ nonisolated final class FakeStaticServer: StaticServing, @unchecked Sendable {
     /// `start`, `stop` and `wait` in call order, so a test can check that a
     /// restart awaited the release before binding again.
     private(set) var calls: [String] = []
+    private(set) var allowedHosts: Set<String> = []
+    private(set) var allowedHostsSets = 0
     var stats = StaticServerStats()
     var gate: AsyncGate?
     var releaseGate: AsyncGate?
@@ -38,6 +40,9 @@ nonisolated final class FakeStaticServer: StaticServing, @unchecked Sendable {
         lock.withLock { calls.append("wait") }
     }
     func broadcastReload() { lock.withLock { broadcasts += 1 } }
+    func setAllowedHosts(_ hosts: Set<String>) {
+        lock.withLock { allowedHosts = hosts; allowedHostsSets += 1; calls.append("allow") }
+    }
 }
 
 /// Lets a test learn that `start` was entered, then release it.
@@ -253,6 +258,27 @@ struct InAppStaticServerBackendTests {
         backend.stopServing()
     }
 
+    @Test func tailnetURLReachesTheRunningServer() async throws {
+        let backend = try backend()
+        try await backend.startServing(port: nil)
+        backend.setTailnetURL(URL(string: "https://host.tailnet.ts.net:52144/")!)
+        #expect(server.allowedHosts == ["host.tailnet.ts.net:52144"])
+        backend.setTailnetURL(nil)
+        #expect(server.allowedHosts.isEmpty)
+        backend.stopServing()
+    }
+
+    @Test func restartKeepsTheTailnetAllowance() async throws {
+        let backend = try backend()
+        try await backend.startServing(port: nil)
+        backend.setTailnetURL(URL(string: "https://host.tailnet.ts.net:52144/")!)
+        backend.stopServing()
+        try await backend.resumeServing()
+        #expect(server.calls == ["allow", "start", "allow", "stop", "wait", "allow", "start"])
+        #expect(server.allowedHosts == ["host.tailnet.ts.net:52144"])
+        backend.stopServing()
+    }
+
     @Test func stopServingStopsTheWatcher() async throws {
         let backend = try backend()
         try await backend.startServing(port: nil)
@@ -269,7 +295,7 @@ struct InAppStaticServerBackendTests {
         backend.stopServing()
         try await backend.resumeServing()
         #expect(server.requestedPorts == [nil, port])
-        #expect(server.calls == ["start", "stop", "wait", "start"])
+        #expect(server.calls == ["allow", "start", "stop", "wait", "allow", "start"])
         #expect(backend.isServing)
         backend.stopServing()
     }
@@ -282,11 +308,11 @@ struct InAppStaticServerBackendTests {
         backend.stopServing()
         let resume = Task { try await backend.resumeServing() }
         await release.waitUntilEntered()
-        #expect(server.calls == ["start", "stop"])
+        #expect(server.calls == ["allow", "start", "stop"])
         #expect(!backend.isServing)
         release.open()
         try await resume.value
-        #expect(server.calls == ["start", "stop", "wait", "start"])
+        #expect(server.calls == ["allow", "start", "stop", "wait", "allow", "start"])
         #expect(backend.isServing)
         backend.stopServing()
     }
@@ -423,6 +449,51 @@ func serveError(_ result: Result<ServerXPCResult, ServerXPCError>) -> ServerXPCE
 
 @MainActor
 struct AppStateStoreStaticServerTests {
+    private func sharedInAppEntry(_ fixture: StaticServerStoreFixture) async throws -> (ServerEntry, Result<URL, TailnetError>) {
+        fixture.nextResult = .success(3000)
+        let entry = try await fixture.serve().get().entry
+        await fixture.store.tailnet.refreshStatusIfStale()?.value
+        return (entry, await fixture.store.tailnet.share(entry: entry).value)
+    }
+
+    @Test func shareOnTailnetAllowsTheTailnetHostOnTheInAppServer() async throws {
+        let fixture = try StaticServerStoreFixture()
+        let (_, shared) = try await sharedInAppEntry(fixture)
+        _ = try shared.get()
+        #expect(try #require(fixture.servers.last).allowedHosts == ["host.tailnet.ts.net:3000"])
+    }
+
+    @Test func stopSharingRemovesTheTailnetAllowance() async throws {
+        let fixture = try StaticServerStoreFixture()
+        let (entry, shared) = try await sharedInAppEntry(fixture)
+        _ = try shared.get()
+        let server = try #require(fixture.servers.last)
+        let setsWhileShared = server.allowedHostsSets
+        #expect(server.allowedHosts == ["host.tailnet.ts.net:3000"])
+        _ = try await fixture.store.tailnet.unshare(port: 3000, entry: entry).value.get()
+        #expect(server.allowedHosts.isEmpty)
+        #expect(server.allowedHostsSets == setsWhileShared + 1)
+    }
+
+    @Test func anAdoptedMappingAlsoAllowsTheTailnetHost() async throws {
+        let fixture = try StaticServerStoreFixture()
+        fixture.base.tailscale.serveOverride = TailscaleFixtures.oursOn3000
+        let (entry, shared) = try await sharedInAppEntry(fixture)
+        _ = try shared.get()
+        #expect(entry.isTailnetAdopted)
+        #expect(try #require(fixture.servers.last).allowedHosts == ["host.tailnet.ts.net:3000"])
+    }
+
+    @Test func aFailedShareAllowsNothing() async throws {
+        let fixture = try StaticServerStoreFixture()
+        fixture.base.tailscale.serveOverride = TailscaleFixtures.foreignOn3000
+        let (_, shared) = try await sharedInAppEntry(fixture)
+        #expect(throws: TailnetError.portTaken(3000)) { try shared.get() }
+        let server = try #require(fixture.servers.last)
+        #expect(server.calls.first == "allow")
+        #expect(server.allowedHosts.isEmpty)
+    }
+
     @Test func serveRegistersAnInAppEntryAndOpensNoPane() async throws {
         let fixture = try StaticServerStoreFixture()
         let result = try await fixture.serve().get()

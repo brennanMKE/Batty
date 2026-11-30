@@ -41,6 +41,14 @@ struct TailscaleStatusParsingTests {
         #expect(TailnetURL.make(dnsName: "host.tailnet.ts.net", port: 443).absoluteString == "https://host.tailnet.ts.net/")
     }
 
+    @Test func hostHeadersCarryThePortForNonDefaultPorts() {
+        #expect(TailnetURL.hostHeaders(for: TailnetURL.make(dnsName: "Host.Tailnet.ts.net", port: 61322)) == ["host.tailnet.ts.net:61322"])
+    }
+
+    @Test func hostHeadersOnPort443IncludeTheBareName() {
+        #expect(TailnetURL.hostHeaders(for: TailnetURL.make(dnsName: "Host.Tailnet.ts.net", port: 443)) == ["host.tailnet.ts.net", "host.tailnet.ts.net:443"])
+    }
+
     @Test func tailnetURLIncludesOtherPorts() {
         #expect(TailnetURL.make(dnsName: "host.tailnet.ts.net", port: 3000).absoluteString == "https://host.tailnet.ts.net:3000/")
     }

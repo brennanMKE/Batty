@@ -222,10 +222,10 @@ nonisolated struct ReloadScriptInjectorTests {
 nonisolated struct StaticHTTPResponderTests {
     private let port: UInt16 = 4000
 
-    private func respond(_ raw: String, fixture: StaticServerFixture, inject: Bool = true) throws -> StaticResponse {
+    private func respond(_ raw: String, fixture: StaticServerFixture, inject: Bool = true, allowed: Set<String> = []) throws -> StaticResponse {
         let head = try HTTPRequestHead.parse(Data(raw.utf8)).get()
         let resolver = try #require(StaticFilePathResolver(root: fixture.root))
-        return StaticHTTPResponder.respond(to: head, resolver: resolver, options: StaticResponderOptions(port: port, injectsReloadScript: inject))
+        return StaticHTTPResponder.respond(to: head, resolver: resolver, options: StaticResponderOptions(port: port, injectsReloadScript: inject, allowedHosts: allowed))
     }
 
     private func get(_ target: String, host: String? = nil, extra: String = "", method: String = "GET") -> String {
@@ -244,6 +244,42 @@ nonisolated struct StaticHTTPResponderTests {
             #expect(try respond(get("/", host: "127.0.0.1"), fixture: fixture).status == 403)
             #expect(try respond(get("/", host: "127.0.0.1:1"), fixture: fixture).status == 403)
             #expect(try respond("GET / HTTP/1.1\r\n\r\n", fixture: fixture).status == 403)
+        }
+    }
+
+    @Test func tailnetHostWithTheServedPortIsAcceptedWhenAllowed() throws {
+        try withFixture { fixture throws in
+            let allowed: Set<String> = ["host.tailnet.ts.net:\(port)"]
+            #expect(try respond(get("/", host: "host.tailnet.ts.net:\(port)"), fixture: fixture, allowed: allowed).status == 200)
+            #expect(try respond(get("/", host: "HOST.Tailnet.TS.net:\(port)"), fixture: fixture, allowed: allowed).status == 200)
+        }
+    }
+
+    @Test func tailnetHostIsForbiddenWhenNotAllowed() throws {
+        try withFixture { fixture throws in
+            let host = "host.tailnet.ts.net:\(port)"
+            #expect(try respond(get("/", host: host), fixture: fixture, allowed: ["other.tailnet.ts.net:\(port)"]).status == 403)
+            #expect(try respond(get("/", host: host), fixture: fixture).status == 403)
+        }
+    }
+
+    @Test func tailnetLookAlikesAreForbiddenWhileShared() throws {
+        try withFixture { fixture throws in
+            let allowed: Set<String> = ["host.tailnet.ts.net:\(port)"]
+            for host in ["host.tailnet.ts.net:\(port + 1)", "host.tailnet.ts.net", "host.tailnet.ts.net.evil.example:\(port)", "evil.host.tailnet.ts.net:\(port)", "evil.example:\(port)"] {
+                #expect(try respond(get("/", host: host), fixture: fixture, allowed: allowed).status == 403, "\(host)")
+            }
+            #expect(try respond(get("/"), fixture: fixture, allowed: allowed).status == 200)
+        }
+    }
+
+    @Test func reloadEventStreamAcceptsTheAllowedTailnetHost() throws {
+        try withFixture { fixture throws in
+            let host = "host.tailnet.ts.net:\(port)"
+            let shared = try respond(get(ReloadScriptInjector.endpoint, host: host), fixture: fixture, allowed: [host])
+            #expect(shared.status == 200)
+            #expect(shared.kind == .eventStream)
+            #expect(try respond(get(ReloadScriptInjector.endpoint, host: host), fixture: fixture, allowed: ["other.tailnet.ts.net:\(port)"]).status == 403)
         }
     }
 
