@@ -15,6 +15,89 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-5-0">
+            <h2>1.5.0 — 2026-11-30</h2>
+            <p class="meta">Coding agents can drive Batty: they know which Pane they're in, set themselves up from Settings, run commands and dev servers in Panes you can watch, and share pages on your tailnet. Plus quieter bell notifications and a symbols-only Sidebar.</p>
+            <h3>Agents, MCP and the command line</h3>
+            <ul>
+                <li><strong>Set up from Settings.</strong> Settings &rarr; Advanced &rarr; Command Line and AI Agents installs
+                the <code>batty</code> command and, for Claude Code, Codex, Cursor and OpenCode, Batty's MCP server and agent
+                guidance, with a preview before anything is written. <code>batty agent install</code> does the same from a
+                shell. Nothing is set up until you ask. Copy Prompt gives your agent a prompt that adds a Batty note to its own
+                global instructions. See the <a href="docs/index.html">Docs</a>. (#0665, #0666, #0669, #0664)</li>
+                <li><strong>Agents know they're in Batty.</strong> <code>batty agent context</code> names the Session, Tab
+                and Pane an agent runs in, and Claude Code hears it at start from the plugin's SessionStart hook, without a
+                CLAUDE.md note. The MCP server's instructions say the same. (#0661, #0662, #0663, #0708)</li>
+                <li><strong>Run commands where you can see them.</strong> <code>batty tab new</code> opens a Tab;
+                <code>pane split --cwd</code> starts a Pane in a folder. With <code>--wait</code> the agent gets the
+                command's exit status, <code>pane wait</code> and <code>pane state</code> pick a wait up again, and
+                <code>--notify</code> rings the Bell Feed when the command exits. A command that needs your input, such as
+                a password or a y/N prompt, goes in a Pane you can type into. Commands run in your login shell, so they find
+                the tools on your <code>PATH</code>, and start right away. (#0667, #0668, #0710, #0709, #0706, #0707, #0733, #0736)</li>
+                <li><strong>Read what a command printed.</strong> <code>batty pane output</code> returns the last lines of a
+                Tab the agent opened. It never reads Tabs you opened. (#0711)</li>
+                <li><strong>More of Batty from the CLI and MCP.</strong> Rename and close Sessions and Tabs, set a Session's
+                color, symbol and Theme, list and cancel Reminders, apply a background, read and clear the Bell Feed, mute a Session, and create and
+                edit Projects. (#0703, #0704, #0700, #0758)</li>
+                <li><strong>A leaner MCP server.</strong> Agents start with a core set of tools and load the servers,
+                Projects and bells groups when they need them; Claude Code gets every tool at start. Turn on
+                <em>Load every MCP tool at start</em> in Settings to give every agent all of them. (#0788, #0789, #0796)</li>
+                <li><strong>Safer closing.</strong> <code>pane close</code>, <code>tab close</code> and
+                <code>session close</code> need an id or <code>--self</code>, refuse to end a running command unless
+                <code>--force</code>, and say what they closed. Closing a Tab that runs a command Batty started asks
+                you first. (#0734, #0779, #0782, #0754, #0776)</li>
+                <li><strong>Clearer CLI help and errors.</strong> <code>batty help &lt;command&gt;</code> finds nested
+                commands and an unknown command fails with an error. <code>batty</code> and <code>batty-beta</code> each
+                talk to their own app when both are running. (#0735, #0741, #0742)</li>
+            </ul>
+            <h3>Servers and tailnet sharing</h3>
+            <ul>
+                <li><strong>Servers list.</strong> A toolbar list next to the Bell Feed and Reminders shows the dev servers
+                you or your agent started, with Stop, Restart and their Process Status Pane. <code>batty server start</code>,
+                <code>share</code>, <code>list</code>, <code>stop</code>, <code>restart</code>, <code>unshare</code> and
+                <code>wait</code> drive it, and <code>--wait</code> reports when a server is listening. (#0670, #0691, #0692,
+                #0753, #0756, #0768, #0765)</li>
+                <li><strong>Serve a folder.</strong> <code>batty server serve</code> serves a folder with PhotonHTTP when it's
+                installed, or with Batty's built-in static server. (#0693)</li>
+                <li><strong>Share on your tailnet.</strong> Share a server on your Tailscale tailnet from its row or with
+                <code>batty server tailnet</code>. Its row shows the tailnet URL with a copy button, and Batty turns off
+                only the sharing it set up. (#0694, #0697, #0790, #0791)</li>
+            </ul>
+            <h3>Bell notifications</h3>
+            <ul>
+                <li><strong>Jump to Latest Unread Bell</strong> (Option-Command-J) goes straight to the Pane that rang last;
+                press it again for the next one. It's in the Window menu and the Command Palette, and you can rebind it.
+                (#0699)</li>
+                <li><strong>Quieter banners and Feed rows.</strong> Notifications lead with the Session name and a clean Tab
+                label, without the "Batty &mdash;" prefix, Claude Code's status glyphs or Markdown. (#0787)</li>
+                <li><strong>AI summaries only where they help.</strong> A plain bell and a <code>batty notify</code> message
+                keep their own text. (#0761)</li>
+            </ul>
+            <h3>Sessions, Sidebar and Projects</h3>
+            <ul>
+                <li><strong>Symbols-only Sidebar.</strong> Option-Command-B, or dragging the divider, switches the Sidebar
+                between the names list and a narrow rail of Session symbols. Command-B still shows and hides it.
+                (#0679)</li>
+                <li><strong>Session symbols and colors.</strong> Give a Session its own SF Symbol from its Sidebar menu. The
+                symbol and a color you pick are remembered for the folder, and Save as Project carries the symbol over.
+                Optionally, Apple Intelligence can choose a symbol for a project folder; it's off until you turn it on in
+                Settings &rarr; General &rarr; Session Naming. (#0723, #0724, #0725)</li>
+            </ul>
+            <h3>Fixes</h3>
+            <ul>
+                <li>From 1.5.0 on, Install and Relaunch no longer stops at the Quit Batty? confirmation. (#0718)</li>
+                <li>A Git Status view split from a new Tab watches that Tab's folder instead of your home folder, so Save
+                as Project no longer warns that its repository is outside the Project. (#0757)</li>
+                <li>A <code>--wait</code> command ending in <code>exit N</code> reports N and keeps its Tab; a newline in
+                <code>--command</code> without <code>--wait</code> is refused instead of breaking the Pane. (#0746, #0737)</li>
+                <li><code>batty notify</code> works while a status view is focused, and <code>server stop</code> stops a
+                PhotonHTTP server. (#0744, #0743)</li>
+                <li>Batty no longer leaves a temporary config file behind for every open Tab when it quits. (#0793)</li>
+                <li>MCP replies and tool descriptions are shorter and more consistent after field tests with agents:
+                <code>list</code> honors its scope, parameters are named as the tool spells them, and sibling verbs
+                reply with the same fields. (#0751, #0752, #0770, #0772, #0775, #0777, #0780, #0786)</li>
+            </ul>
+        </article>
         <article id="v1-4-3">
             <h2>1.4.3 — 2026-11-22</h2>
             <p class="meta">Saving a Session as a Project now applies the Project to that Session, and the command-line tool keeps working after an update.</p>
@@ -740,6 +823,14 @@
         </article>
     </main>
     <footer>
+        <nav>
+            <a href="demo.html">Demo</a>
+            <a href="docs/index.html">Docs</a>
+            <a href="backgrounds.html">Backgrounds</a>
+            <a href="changelog.html">Changelog</a>
+            <a href="privacy.html">Privacy</a>
+            <a href="https://github.com/brennanMKE/Batty/issues">Report an issue</a>
+        </nav>
         <p class="copyright">© Batty contributors.</p>
     </footer>
 </body>

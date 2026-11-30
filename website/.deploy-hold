@@ -9,9 +9,6 @@
 #   - A trailing "/" marks a directory; anything else is one exact file.
 #   - No wildcards and no "+ "/"- " rule prefixes; the check rejects them.
 #
-# Each change that adds a held file confirms it is covered here. #0688
-# removes the agent entries on 1.5.0 release day.
-
-/docs/
-/llms.txt
-/llms-full.txt
+# Each change that adds a held file confirms it is covered here, and the
+# release that ships it removes the entry once its DMG exists
+# (website/README.md "Per-release workflow"). Empty since 1.5.0 (#0688).

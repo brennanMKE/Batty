@@ -6,7 +6,6 @@
 
 import html.parser
 import importlib.util
-import re
 import shutil
 import sys
 import tempfile
@@ -143,9 +142,9 @@ def test_repo_page_current():
     assert gen.main(["--check"]) == 0
 
 
-def test_no_live_page_links_docs():
+def test_every_live_page_links_docs():
     for page in (REPO / "website").glob("*.html"):
-        assert not re.search(r'href="[^"]*docs/', page.read_text()), page
+        assert 'href="docs/index.html">Docs</a>' in page.read_text(), page
 
 
 def main():

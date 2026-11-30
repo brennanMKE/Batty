@@ -88,9 +88,9 @@ out, err = io.StringIO(), io.StringIO()
 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
     code = cwh.main(["--site", str(REAL_SITE)])
 assert code == 0, f"real_repo_passes: exit {code}\n{err.getvalue()}"
-# #0688 updates this set when it empties the hold list on 1.5.0 release day.
+# Empty since 1.5.0 (#0688); a release that holds a file adds it here too.
 real = {e.raw for e in cwh.parse_hold((REAL_SITE / ".deploy-hold").read_text())}
-assert real == {"/docs/", "/llms.txt", "/llms-full.txt"}, f"real_repo_passes: hold entries {real}"
+assert real == set(), f"real_repo_passes: hold entries {real}"
 cases += 1
 
 print(f"OK: {cases} cases")

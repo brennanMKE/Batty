@@ -27,6 +27,27 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.5.0</title>
+      <pubDate>Mon, 30 Nov 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-5-0</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Coding agents can drive Batty</h2>
+        <p>Set up Claude Code, Codex, Cursor or OpenCode from Settings &rarr; Advanced &rarr; Command Line and AI Agents. Agents know which Pane they're in, run commands and dev servers in Panes you can watch, read what their own commands printed, and notify you when they finish. Nothing is set up until you ask.</p>
+        <h2>Servers and tailnet sharing</h2>
+        <p>A Servers list in the toolbar shows the dev servers you or your agent started, with Stop and Restart. Share one on your Tailscale tailnet and copy its tailnet URL from its row.</p>
+        <h2>Quieter bells and a symbols-only Sidebar</h2>
+        <p>Notifications lead with the Session name and a clean Tab label. Option-Command-J jumps to the latest unread bell, and Option-Command-B switches the Sidebar to a narrow rail of Session symbols.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.5.0.dmg"
+        sparkle:version="202611302231"
+        sparkle:shortVersionString="1.5.0"
+        sparkle:edSignature="MtNthvMoD/Yr2pGeQgaXYcWuEEVmos01664nhJGfBYfDANJQ876OG3SGvVxe/m5M7MEZpKQatKGKsyhb9A7wDg=="
+        length="34153871"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.4.3</title>
       <pubDate>Mon, 23 Nov 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
