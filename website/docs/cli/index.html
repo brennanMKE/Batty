@@ -89,9 +89,14 @@
             </tbody>
         </table>
         <h3 id="verb-mcp"><code>batty mcp</code></h3>
-        <p>Serve this CLI&#x27;s verbs as MCP tools over stdin/stdout.</p>
+        <p>Serve this CLI&#x27;s verbs as MCP tools over stdin/stdout: a core set, with the rest in groups an agent loads with batty_tools.</p>
         <p>Hints: idempotent</p>
-        <p>No parameters.</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>--all-tools</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>List every tool at start instead of the core set.</td></tr>
+            </tbody>
+        </table>
         <h3 id="verb-capabilities"><code>batty capabilities</code></h3>
         <p>Report the verbs and exit-code vocabulary this batty build supports.</p>
         <p>Hints: read-only, idempotent</p>

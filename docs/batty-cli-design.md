@@ -53,7 +53,7 @@ read the Bell Feed back, mark rows read, and visit the newest unread row.
 installs the bundled skill, the MCP server entry and optionally a project
 snippet, so it is not named `mcp install`; and `context` (#0661), which prints
 a note telling an agent it is in a Batty Pane, from `BATTY_*` alone. **`mcp`** is an app-level verb like
-`capabilities`: `batty mcp` serves the CLI's verbs as MCP tools over stdio (1.5.0).
+`capabilities`: `batty mcp` serves the CLI's verbs as MCP tools over stdio (1.5.0): a core set at start-up, with servers, Projects and bells tools in groups an agent loads with the MCP-only `batty_tools` tool (#0789); `--all-tools` or a Settings toggle lists them all.
 **`server`** is the seventh noun (#0648, ships in 1.5.0), with verbs `start`, `share`, `serve`, `list`, `stop`,
 `restart`, `unshare` (#0692) and `tailnet` (#0694). `share` tracks a server Batty didn't start;
 Batty never signals it, so `stop`/`restart` act only on servers Batty started

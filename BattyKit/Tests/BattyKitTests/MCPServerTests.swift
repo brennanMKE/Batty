@@ -90,14 +90,15 @@ nonisolated struct MCPHarness {
     let reader: PipeLineReader
     let serving: Task<Void, Never>
 
-    init(runner: MCPToolRunner, flags: FeatureFlags = MCPToolCatalogTests.flagOn, environment: [String: String] = [:]) {
+    init(runner: MCPToolRunner, flags: FeatureFlags = MCPToolCatalogTests.flagOn, environment: [String: String] = [:], startupGroups: Set<MCPToolGroup> = []) {
         let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
         let server = MCPServer(
             catalog: catalog,
             runner: runner,
             serverName: "batty",
             serverVersion: "1.5.0",
-            instructions: MCPInstructions.text(environment: environment, catalog: catalog, cliName: "batty")
+            startupGroups: startupGroups,
+            instructions: MCPInstructions.text(environment: environment, listing: MCPToolListing(catalog: catalog, loaded: startupGroups), cliName: "batty")
         )
         reader = PipeLineReader(output.fileHandleForReading)
         let inputHandle = input.fileHandleForReading
@@ -144,9 +145,10 @@ nonisolated struct MCPHarness {
         runner: MCPToolRunner,
         flags: FeatureFlags = MCPToolCatalogTests.flagOn,
         environment: [String: String] = [:],
+        startupGroups: Set<MCPToolGroup> = [],
         _ body: (MCPHarness) async throws -> T
     ) async throws -> T {
-        let harness = MCPHarness(runner: runner, flags: flags, environment: environment)
+        let harness = MCPHarness(runner: runner, flags: flags, environment: environment, startupGroups: startupGroups)
         do {
             let value = try await body(harness)
             await harness.close()
@@ -173,7 +175,7 @@ nonisolated struct MCPServerTests {
             let reply = try await harness.reply("initialize")
             #expect(reply["id"] == .int(1))
             #expect(reply["result"]?["protocolVersion"] == .string("2025-06-18"))
-            #expect(reply["result"]?["capabilities"]?["tools"] != nil)
+            #expect(reply["result"]?["capabilities"]?["tools"]?["listChanged"] == .bool(true))
             #expect(reply["result"]?["serverInfo"]?["name"] == .string("batty"))
         }
     }
@@ -197,7 +199,7 @@ nonisolated struct MCPServerTests {
 
     @Test func initializeInstructionsNameSessionTabAndPaneInBatty() async throws {
         let text = try await initializeInstructions(environment: Self.inBatty)
-        for needle in [Self.sessionID, Self.tabID, Self.paneID, "terminal Pane of Batty", "`pane_split`", "`server_start`", "`notify`", "`session_remind`"] {
+        for needle in [Self.sessionID, Self.tabID, Self.paneID, "terminal Pane of Batty", "`pane_split`", "`server_start`", "`notify`", "`session_remind`", "`batty_tools`"] {
             #expect(text.contains(needle), "missing \(needle)")
         }
         #expect(!text.contains("not running in a Batty Pane"))
@@ -221,8 +223,8 @@ nonisolated struct MCPServerTests {
         }
     }
 
-    @Test func toolsListOverStdioMatchesCatalog() async throws {
-        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+    @Test func toolsListWithEveryGroupMatchesCatalog() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), startupGroups: Set(MCPToolGroup.allCases)) { harness in
             harness.send(#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#)
             let reply = try await harness.reply("tools/list")
             guard case let .array(tools)? = reply["result"]?["tools"] else {
@@ -568,5 +570,152 @@ nonisolated struct MCPLineFramerTests {
     @Test func finishReturnsUnterminatedRemainderOrNil() {
         #expect(frame(Array("ab".utf8)).rest == Data("ab".utf8))
         #expect(frame(Array("ab\n".utf8)).rest == nil)
+    }
+}
+
+nonisolated extension MCPServerTests {
+    private static let coreCatalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolCatalogTests.flagOn))
+
+    private func json(_ reply: MCPJSONValue) throws -> MCPJSONValue {
+        let body = try #require(text(reply))
+        return try JSONDecoder().decode(MCPJSONValue.self, from: Data(body.utf8))
+    }
+
+    private func names(_ value: MCPJSONValue?) -> [String] {
+        guard case let .array(items)? = value else { return [] }
+        return items.compactMap { $0["name"]?.stringValue ?? $0.stringValue }
+    }
+
+    private func callBattyTools(_ harness: MCPHarness, id: Int, _ arguments: String) {
+        harness.send(#"{"jsonrpc":"2.0","id":"# + "\(id)" + #","method":"tools/call","params":{"name":"batty_tools","arguments":"# + arguments + "}}")
+    }
+
+    @Test func toolsListByDefaultIsCorePlusBattyTools() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            let listed = names(try await harness.reply("tools/list")["result"]?["tools"])
+            let expected = MCPToolListing(catalog: Self.coreCatalog, loaded: []).listEntries.compactMap { $0["name"]?.stringValue }
+            #expect(listed == expected)
+            #expect(listed.last == "batty_tools")
+            #expect(!listed.contains("server_start"))
+        }
+    }
+
+    @Test func enablingAGroupNotifiesThenListsItsTools() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["servers"]}"#)
+            let notification = try await harness.reply("list_changed")
+            #expect(notification["method"] == .string("notifications/tools/list_changed"))
+            #expect(notification["id"] == nil)
+            let reply = try await harness.reply("enable servers")
+            #expect(reply["id"] == .int(1))
+            #expect(reply["result"]?["isError"] == .bool(false))
+            let body = try json(reply)
+            #expect(Set(names(body["tools"])) == Set(MCPToolGroup.membership[.servers] ?? []))
+            guard case let .array(hints)? = body["hints"] else {
+                Issue.record("no hints")
+                return
+            }
+            #expect(hints.contains { $0.stringValue?.contains("`server_serve`") == true })
+            harness.send(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+            let listed = Set(names(try await harness.reply("tools/list")["result"]?["tools"]))
+            #expect(listed.isSuperset(of: MCPToolGroup.membership[.servers] ?? []))
+            #expect(!listed.contains("project_create"))
+        }
+    }
+
+    @Test func enablingALoadedGroupSendsNoNotification() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["bells"]}"#)
+            _ = try await harness.reply("list_changed")
+            _ = try await harness.reply("first enable")
+            callBattyTools(harness, id: 2, #"{"enable":["bells"]}"#)
+            harness.send(#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#)
+            let second = try await harness.reply("second enable")
+            #expect(second["id"] == .int(2))
+            #expect(Set(names(try json(second)["tools"])) == Set(MCPToolGroup.membership[.bells] ?? []))
+            let ping = try await harness.reply("ping")
+            #expect(ping["id"] == .int(3))
+        }
+    }
+
+    @Test func enablingAnUnknownGroupIsAToolError() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["status"]}"#)
+            let reply = try await harness.reply("enable status")
+            #expect(reply["result"]?["isError"] == .bool(true))
+            #expect(text(reply)?.contains("servers, projects, bells") == true)
+        }
+    }
+
+    @Test func battyToolsWithoutArgumentsListsTheGroups() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            callBattyTools(harness, id: 1, "{}")
+            let body = try json(try await harness.reply("batty_tools"))
+            guard case let .array(groups)? = body["groups"] else {
+                Issue.record("no groups")
+                return
+            }
+            #expect(groups.compactMap { $0["name"]?.stringValue } == ["servers", "projects", "bells"])
+            #expect(groups.allSatisfy { $0["loaded"] == .bool(false) })
+        }
+    }
+
+    @Test func battyToolsCallRunsTheToolLikeToolsCall() async throws {
+        let runner = ScriptedRunner(result: Self.ok)
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"server_list","arguments":{"name":"api"}}}"#)
+            let direct = try await harness.reply("tools/call server_list")
+            callBattyTools(harness, id: 2, #"{"call":"server_list","arguments":{"name":"api"}}"#)
+            let routed = try await harness.reply("batty_tools call server_list")
+            #expect(direct["result"] == routed["result"])
+            let calls = runner.calls.withLock { $0 }
+            #expect(calls.count == 2)
+            #expect(calls.first == calls.last)
+        }
+    }
+
+    @Test func battyToolsCallValidatesArgumentsAgainstTheTool() async throws {
+        let runner = ScriptedRunner(result: Self.ok)
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            callBattyTools(harness, id: 1, #"{"call":"server_list","arguments":{"bogus":1}}"#)
+            let reply = try await harness.reply("bad arguments")
+            #expect(reply["result"]?["isError"] == .bool(true))
+            #expect(text(reply)?.hasPrefix("invalid arguments: unknown argument") == true)
+            #expect(runner.calls.withLock { $0 }.isEmpty)
+        }
+    }
+
+    @Test func battyToolsRejectsEnableWithCall() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["servers"],"call":"server_list"}"#)
+            let reply = try await harness.reply("enable+call")
+            #expect(reply["result"]?["isError"] == .bool(true))
+            #expect(text(reply)?.contains("not both") == true)
+        }
+    }
+
+    @Test(arguments: ["batty_tools", "no_such_tool"])
+    func battyToolsCallRejectsItselfAndUnknownNames(name: String) async throws {
+        let runner = ScriptedRunner(result: Self.ok)
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            callBattyTools(harness, id: 1, #"{"call":""# + name + #""}"#)
+            let reply = try await harness.reply("call \(name)")
+            #expect(reply["result"]?["isError"] == .bool(true))
+            #expect(text(reply)?.contains("batty_tools with no arguments") == true)
+            #expect(runner.calls.withLock { $0 }.isEmpty)
+        }
+    }
+
+    @Test func toolsCallRunsAToolOutsideTheLoadedGroups() async throws {
+        let runner = ScriptedRunner(result: Self.ok)
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"server_stop","arguments":{"port":8080}}}"#)
+            let reply = try await harness.reply("server_stop")
+            #expect(reply["result"]?["isError"] == .bool(false))
+            let calls = runner.calls.withLock { $0 }
+            #expect(calls.count == 1)
+            #expect(calls.first?.contains("stop") == true, "\(calls)")
+        }
     }
 }

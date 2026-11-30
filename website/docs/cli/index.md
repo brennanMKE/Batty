@@ -84,11 +84,13 @@ Hints: none
 
 ### `batty mcp`
 
-Serve this CLI's verbs as MCP tools over stdin/stdout.
+Serve this CLI's verbs as MCP tools over stdin/stdout: a core set, with the rest in groups an agent loads with batty_tools.
 
 Hints: idempotent
 
-No parameters.
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--all-tools` | flag | boolean | no | false |  |  | List every tool at start instead of the core set. |
 
 ### `batty capabilities`
 

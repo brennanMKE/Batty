@@ -76,9 +76,11 @@ actor MCPServer {
     private let serverVersion: String
     private let instructions: String
     private var inFlight: [MCPJSONValue: Task<Void, Never>] = [:]
+    private var loadedGroups: Set<MCPToolGroup>
 
-    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, instructions: String) {
+    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, instructions: String) {
         self.catalog = catalog
+        self.loadedGroups = startupGroups
         self.instructions = instructions
         self.runner = runner
         self.serverName = serverName
@@ -135,7 +137,7 @@ actor MCPServer {
         case "ping":
             send(result: .object([:]), id: id, output: output)
         case "tools/list":
-            send(result: .object(["tools": .array(catalog.tools.map(\.listEntry))]), id: id, output: output)
+            send(result: .object(["tools": .array(listing.listEntries)]), id: id, output: output)
         case "tools/call":
             startCall(params: params, id: id, output: output)
         default:
@@ -153,20 +155,118 @@ actor MCPServer {
         let version = requested.flatMap { Self.supportedProtocolVersions.contains($0) ? $0 : nil } ?? Self.supportedProtocolVersions[0]
         return .object([
             "protocolVersion": .string(version),
-            "capabilities": .object(["tools": .object(["listChanged": .bool(false)])]),
+            "capabilities": .object(["tools": .object(["listChanged": .bool(true)])]),
             "serverInfo": .object(["name": .string(serverName), "version": .string(serverVersion)]),
             "instructions": .string(instructions),
         ])
     }
 
+    private var listing: MCPToolListing { MCPToolListing(catalog: catalog, loaded: loadedGroups) }
+
+    /// Any catalog tool runs, listed or not: a host that validates names
+    /// client-side reaches unlisted ones through `batty_tools` `call`.
     private func startCall(params: MCPJSONValue?, id: MCPJSONValue, output: FileHandle) {
-        guard let name = params?["name"]?.stringValue, catalog.tool(named: name) != nil else {
-            let name = params?["name"]?.stringValue ?? "<missing>"
-            send(error: MCPErrorCode.invalidParams, message: "Unknown tool: \(name)", id: id, output: output)
+        let name = params?["name"]?.stringValue
+        if name == MCPToolGroup.metaToolName {
+            handleBattyTools(arguments: params?["arguments"], id: id, output: output)
             return
         }
+        guard let name, catalog.tool(named: name) != nil else {
+            send(error: MCPErrorCode.invalidParams, message: "Unknown tool: \(name ?? "<missing>")", id: id, output: output)
+            return
+        }
+        run(toolName: name, arguments: params?["arguments"], id: id, output: output)
+    }
+
+    private func handleBattyTools(arguments: MCPJSONValue?, id: MCPJSONValue, output: FileHandle) {
+        let fields: [String: MCPJSONValue]
+        switch arguments {
+        case nil, .null?: fields = [:]
+        case let .object(value)?: fields = value
+        default:
+            send(result: Self.toolResult(text: "invalid arguments: arguments must be an object", isError: true), id: id, output: output)
+            return
+        }
+        let seeGroups = "Call \(MCPToolGroup.metaToolName) with no arguments to see the groups."
+        if let unknown = fields.keys.sorted().first(where: { !["enable", "call", "arguments"].contains($0) }) {
+            send(result: Self.toolResult(text: "invalid arguments: unknown argument \"\(unknown)\"", isError: true), id: id, output: output)
+            return
+        }
+        if fields["enable"] != nil, fields["call"] != nil {
+            send(result: Self.toolResult(text: "invalid arguments: pass `enable` or `call`, not both", isError: true), id: id, output: output)
+            return
+        }
+        if let call = fields["call"] {
+            guard let name = call.stringValue, name != MCPToolGroup.metaToolName, catalog.tool(named: name) != nil else {
+                let shown = call.stringValue.map { "\"\($0)\"" } ?? "call"
+                send(result: Self.toolResult(text: "unknown tool \(shown). \(seeGroups)", isError: true), id: id, output: output)
+                return
+            }
+            run(toolName: name, arguments: fields["arguments"], id: id, output: output)
+            return
+        }
+        if fields["arguments"] != nil {
+            send(result: Self.toolResult(text: "invalid arguments: `arguments` needs `call`", isError: true), id: id, output: output)
+            return
+        }
+        guard let enable = fields["enable"] else {
+            let groups = MCPToolGroup.allCases.map { group -> MCPJSONValue in
+                .object([
+                    "name": .string(group.rawValue),
+                    "description": .string(group.description),
+                    "tools": .array(MCPToolGroup.membership[group, default: []].filter { catalog.tool(named: $0) != nil }.map { .string($0) }),
+                    "loaded": .bool(loadedGroups.contains(group)),
+                ])
+            }
+            send(result: Self.toolResult(text: Self.prettyJSON(.object(["groups": .array(groups)])), isError: false), id: id, output: output)
+            return
+        }
+        let allowed = MCPToolGroup.allCases.map(\.rawValue)
+        guard case let .array(values) = enable else {
+            send(result: Self.toolResult(text: "invalid arguments: argument \"enable\" must be an array", isError: true), id: id, output: output)
+            return
+        }
+        var requested: [MCPToolGroup] = []
+        for value in values {
+            guard let group = value.stringValue.flatMap(MCPToolGroup.init(rawValue:)) else {
+                send(result: Self.toolResult(text: "invalid arguments: argument \"enable\" must be one of: \(allowed.joined(separator: ", "))", isError: true), id: id, output: output)
+                return
+            }
+            if !requested.contains(group) { requested.append(group) }
+        }
+        let added = Set(requested).subtracting(loadedGroups)
+        loadedGroups.formUnion(requested)
+        if !added.isEmpty {
+            write(.object(["jsonrpc": .string("2.0"), "method": .string("notifications/tools/list_changed")]), output: output)
+        }
+        let names = Set(requested.flatMap { MCPToolGroup.membership[$0, default: []] })
+        let tools = catalog.tools.filter { names.contains($0.name) }.map(\.listEntry)
+        // Hints come back on every enable, so a host that dropped them recovers.
+        var hintBase = MCPToolListing(catalog: catalog, loaded: loadedGroups.subtracting(requested))
+        var hints: [String] = []
+        for group in requested {
+            hints += MCPInstructions.groupHints(for: group, listing: hintBase).map(\.line)
+            hintBase = MCPToolListing(catalog: catalog, loaded: hintBase.loaded.union([group]))
+        }
+        let result: MCPJSONValue = .object([
+            "enabled": .array(requested.map { .string($0.rawValue) }),
+            "tools": .array(tools),
+            "hints": .array(hints.map { .string($0) }),
+            "callFallback": .string("If these tools aren't in your tool list, use \(MCPToolGroup.metaToolName) with call and arguments."),
+        ])
+        send(result: Self.toolResult(text: Self.prettyJSON(result), isError: false), id: id, output: output)
+    }
+
+    private static func prettyJSON(_ value: MCPJSONValue) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value) else { return "{}" }
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+
+    private func run(toolName name: String, arguments: MCPJSONValue?, id: MCPJSONValue, output: FileHandle) {
         var callArguments: [String: MCPJSONValue] = [:]
-        switch params?["arguments"] {
+        switch arguments {
         case nil, .null?:
             break
         case let .object(fields)?:

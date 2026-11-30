@@ -119,10 +119,11 @@ struct CapabilitiesInputSchemaTests {
         assertNamesAreInvocable(NewSessionCommand.capabilitiesInputSchema, helpMessage: NewSessionCommand.helpMessage())
     }
 
-    @Test func mcpCommandHasNoParameters() throws {
+    @Test func mcpCommandHasOnlyTheAllToolsFlag() throws {
         let instance = try MCPCommand.parse([])
         assertSchemaMatchesStoredProperties(instance, schema: MCPCommand.capabilitiesInputSchema)
-        #expect(MCPCommand.capabilitiesInputSchema == .empty)
+        assertNamesAreInvocable(MCPCommand.capabilitiesInputSchema, helpMessage: MCPCommand.helpMessage())
+        #expect(Array(MCPCommand.capabilitiesInputSchema.properties.keys) == ["all-tools"])
     }
 
     @Test func agentInstallCommandSchemaMatchesStoredProperties() throws {

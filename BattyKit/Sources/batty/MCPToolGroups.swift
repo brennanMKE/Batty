@@ -1,0 +1,95 @@
+// MCPToolGroups.swift
+
+import BattyCLICore
+import Foundation
+
+/// Tools an MCP host doesn't see at start-up until an agent loads their group
+/// with `batty_tools`. Every other catalog tool is core. Groups are an MCP
+/// listing concern only: `batty capabilities` and the CLI stay flat.
+nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
+    case servers, projects, bells
+
+    var description: String {
+        switch self {
+        case .servers: "Dev servers, static sites, tailnet sharing"
+        case .projects: "Projects and Session backgrounds"
+        case .bells: "Reminders, jumping to and clearing Bell Feed rows, muting a Session"
+        }
+    }
+
+    static func < (lhs: MCPToolGroup, rhs: MCPToolGroup) -> Bool {
+        allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
+    }
+
+    static let membership: [MCPToolGroup: [String]] = [
+        .servers: ["server_start", "server_restart", "server_stop", "server_list", "server_wait",
+                   "server_serve", "server_share", "server_unshare", "server_tailnet"],
+        .projects: ["project_create", "project_edit", "project_list", "project_open",
+                    "background_list", "background_apply"],
+        .bells: ["session_remind", "reminder_list", "reminder_cancel", "bell_jump", "bell_clear",
+                 "session_mute", "session_unmute"],
+    ]
+
+    /// Nil for a core tool.
+    static func group(ofTool name: String) -> MCPToolGroup? {
+        allCases.first { membership[$0]?.contains(name) == true }
+    }
+
+    static let metaToolName = "batty_tools"
+
+    static func metaToolEntry() -> MCPJSONValue {
+        .object([
+            "name": .string(metaToolName),
+            "description": .string("Loads more Batty tools by group, or calls any Batty tool by name. `enable` loads groups and returns their tools' schemas; call them directly, or with `call` and `arguments` if they don't appear in your tool list. No arguments: lists the groups."),
+            "inputSchema": .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "enable": .object([
+                        "type": .string("array"),
+                        "items": .object([
+                            "type": .string("string"),
+                            "enum": .array(allCases.map { .string($0.rawValue) }),
+                        ]),
+                        "description": .string("Groups to load."),
+                    ]),
+                    "call": .object([
+                        "type": .string("string"),
+                        "description": .string("A Batty tool name to run, loaded or not."),
+                    ]),
+                    "arguments": .object([
+                        "type": .string("object"),
+                        "description": .string("Arguments for call."),
+                    ]),
+                ]),
+            ]),
+            "annotations": .object(["openWorldHint": .bool(false)]),
+        ])
+    }
+
+    static func startupGroups(allToolsFlag: Bool, defaults: UserDefaults?) -> Set<MCPToolGroup> {
+        allToolsFlag || MCPToolGroupsPreference.loadAll(defaults: defaults) ? Set(allCases) : []
+    }
+}
+
+/// The tools `tools/list` serves for a set of loaded groups.
+nonisolated struct MCPToolListing: Sendable {
+    let catalog: MCPToolCatalog
+    let loaded: Set<MCPToolGroup>
+
+    var allLoaded: Bool { loaded == Set(MCPToolGroup.allCases) }
+
+    var unloadedGroups: [MCPToolGroup] { MCPToolGroup.allCases.filter { !loaded.contains($0) } }
+
+    func isListed(_ name: String) -> Bool {
+        guard catalog.tool(named: name) != nil else { return false }
+        guard let group = MCPToolGroup.group(ofTool: name) else { return true }
+        return loaded.contains(group)
+    }
+
+    var listedTools: [MCPTool] { catalog.tools.filter { isListed($0.name) } }
+
+    var listEntries: [MCPJSONValue] {
+        let entries = listedTools.map(\.listEntry)
+        return allLoaded ? entries : entries + [MCPToolGroup.metaToolEntry()]
+    }
+}

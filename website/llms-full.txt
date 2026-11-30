@@ -22,6 +22,8 @@ If they are set, `batty agent context` prints which Session, Tab and Pane you ar
 
 Use the `batty` MCP tools when your host has `batty mcp` registered as an MCP server; otherwise use the `batty` CLI. Run `batty capabilities` (or `batty capabilities --json`) first to see what this Batty offers. An MCP tool's name is its command's verb path with underscores, so `batty server list` is the `server_list` tool. A command or tool given no Session, Tab or Pane acts on the caller's own Pane.
 
+MCP tools load in groups. An agent starts with the core tools for Sessions, Tabs, Panes, `notify` and `bell_list`; the `batty_tools` tool loads the `servers`, `projects` and `bells` groups when it needs them (`enable`), or runs any tool by name (`call` with `arguments`) for an agent that doesn't see tools loaded later. Approving `batty_tools` approves the tools it calls. To list every tool at start, turn on **Load every MCP tool at start** in Settings → Advanced → Command Line and AI Agents, or run `batty mcp --all-tools`.
+
 In Batty Beta the command is `batty-beta`. Substitute it everywhere on this page, including the MCP server's name.
 
 ## Set up your agent
@@ -317,11 +319,13 @@ Hints: none
 
 ### `batty mcp`
 
-Serve this CLI's verbs as MCP tools over stdin/stdout.
+Serve this CLI's verbs as MCP tools over stdin/stdout: a core set, with the rest in groups an agent loads with batty_tools.
 
 Hints: idempotent
 
-No parameters.
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `--all-tools` | flag | boolean | no | false |  |  | List every tool at start instead of the core set. |
 
 ### `batty capabilities`
 

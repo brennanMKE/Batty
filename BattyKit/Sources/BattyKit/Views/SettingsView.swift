@@ -1,6 +1,7 @@
 // SettingsView.swift
 
 import AppKit
+import BattyCLICore
 import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
@@ -549,6 +550,20 @@ private final class CLIInstallModel {
     }
 }
 
+private struct MCPAllToolsRow: View {
+    @AppStorage(MCPToolGroupsPreference.loadAllKey) private var loadAll = MCPToolGroupsPreference.defaultLoadAll
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Load every MCP tool at start", isOn: $loadAll)
+                .accessibilityIdentifier("settings.agents.mcpAllTools")
+            Text("Agents start with the tools for Sessions, Tabs, Panes and notifications, and load servers, Projects and bells when they need them. Turn this on for an agent that doesn't see tools loaded later. Applies the next time the agent starts Batty's MCP server.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct AdvancedSettingsView: View {
     let store: AppStateStore?
 
@@ -562,6 +577,7 @@ private struct AdvancedSettingsView: View {
                 AgentSetupIntro()
                 CLIInstallRow(model: cliModel)
                 AgentHostRows(model: agentModel)
+                MCPAllToolsRow()
             }
             Section("Agent Instructions (optional)") {
                 AgentIntegrationRows(model: agentModel)

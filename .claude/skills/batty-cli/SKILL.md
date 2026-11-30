@@ -116,7 +116,7 @@ Stop or unshare only the servers you started or shared.
 ## 9. MCP
 
 `batty mcp` serves the `capabilities` verbs minus `mcp`, `agent install` and `agent context`.
-A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`.
+A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`. Start-up lists a core set; `batty_tools` with `enable` loads the `servers`, `projects` or `bells` group and returns their schemas, and `batty_tools` with `call` and `arguments` runs any tool when your host doesn't refresh its tool list.
 Errors start `exit <code>:` (see §6); a waited command's failure is a normal result with `exitCode`, not an `exit <code>:` error. Omitted targets resolve through `BATTY_*`, except `pane_close`, `session_close` and `tab_close`: pass the id, or `self: true`.
 
 ## 10. Adding Batty to your global instructions

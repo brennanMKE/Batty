@@ -141,6 +141,23 @@ nonisolated final class SettingsTests: XCTestCase {
         XCTAssertTrue(install.isEnabled)
     }
 
+    /// Never toggles it: the VM app's preference must stay at its default.
+    @MainActor
+    func testAdvancedSettingsShowsMCPAllToolsToggleOffByDefault() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(",", modifierFlags: [.command])
+        let advanced = app.toolbars.buttons["Advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+        advanced.click()
+
+        let toggle = app.descendants(matching: .any)["settings.agents.mcpAllTools"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Advanced must show Load every MCP tool at start")
+        XCTAssertEqual("\(toggle.value ?? "")", "0", "Load every MCP tool at start must be off by default")
+    }
+
     @MainActor
     func testFreshLaunchShowsNoAgentSetupPrompt() throws {
         let app = BattyUITestHarness.launchBatty()

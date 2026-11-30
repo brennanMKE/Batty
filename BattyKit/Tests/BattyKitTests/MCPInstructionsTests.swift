@@ -7,6 +7,14 @@ import Testing
 @testable import batty
 
 struct MCPInstructionsTests {
+    static func all(_ catalog: MCPToolCatalog) -> MCPToolListing {
+        MCPToolListing(catalog: catalog, loaded: Set(MCPToolGroup.allCases))
+    }
+
+    static func core(_ catalog: MCPToolCatalog) -> MCPToolListing {
+        MCPToolListing(catalog: catalog, loaded: [])
+    }
+
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
         MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
     }
@@ -15,10 +23,14 @@ struct MCPInstructionsTests {
         #expect(MCPInstructions.applicableHints(catalog: catalog()) == MCPInstructions.hints)
     }
 
-    @Test func everyBacktickedNameIsACatalogToolOrProperty() {
+    static let battyToolsNames: Set<String> = [MCPToolGroup.metaToolName, "enable", "call", "arguments"]
+
+    @Test(arguments: [false, true])
+    func everyBacktickedNameIsACatalogToolOrProperty(allGroups: Bool) {
         let catalog = catalog()
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog, cliName: "batty")
-        let known = Set(catalog.tools.map(\.name)).union(catalog.tools.flatMap { $0.verb.inputSchema.properties.keys })
+        let listing = allGroups ? Self.all(catalog) : Self.core(catalog)
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: listing, cliName: "batty")
+        let known = Set(catalog.tools.map(\.name)).union(catalog.tools.flatMap { $0.verb.inputSchema.properties.keys }).union(Self.battyToolsNames)
         let parts = text.components(separatedBy: "`")
         let tokens = stride(from: 1, to: parts.count, by: 2).map { parts[$0] }
         let names = tokens.filter { $0 != "batty" && $0.range(of: "^[a-z][a-z_]*$", options: .regularExpression) != nil }
@@ -55,21 +67,21 @@ struct MCPInstructionsTests {
     }
 
     @Test func devServerHintNamesServerShare() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         #expect(text.contains("`server_share`"))
         #expect(!text.contains("server_attach"))
     }
 
     @Test func incompleteEnvironmentNamesTheProblemAndNoPane() {
         let env = [BattyContextEnvironmentKey.paneID.rawValue: MCPServerTests.paneID]
-        let text = MCPInstructions.text(environment: env, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: env, listing: Self.all(catalog()), cliName: "batty")
         #expect(text.contains("incomplete"))
         #expect(text.contains("pass ids"))
         #expect(!text.contains("act on this Pane"))
     }
 
     @Test func projectCreateHintSuggestsSymbolColorAndBackground() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         for token in ["from-session", "background_list", "a symbol and color"] {
             #expect(text.contains(token), "\(token)")
         }
@@ -81,22 +93,60 @@ struct MCPInstructionsTests {
             exitCodes: full.exitCodes, jsonSchemaDialect: full.jsonSchemaDialect)
         let catalogWithout = MCPToolCatalog(payload: without)
         #expect(!catalogWithout.tools.contains { $0.name == "project_create" })
-        let reduced = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalogWithout, cliName: "batty")
+        let reduced = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalogWithout), cliName: "batty")
         #expect(!reduced.contains("from-session"))
         #expect(!reduced.contains("a symbol and color"))
     }
 
     @Test func staticSitesHintDoesNotPushOpen() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         #expect(text.contains("`server_serve`"))
         #expect(text.contains("python3 -m http.server"))
         #expect(!text.contains("open: true"))
     }
 
     // Margin under Claude Code's 2048-character cap on MCP instructions (#0706).
-    @Test func instructionsStayUnder1800Characters() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty-beta")
-        #expect(text.count < 1800, "\(text.count) characters")
+    @Test(arguments: [false, true])
+    func instructionsStayUnder1800Characters(allGroups: Bool) {
+        let listing = allGroups ? Self.all(catalog()) : Self.core(catalog())
+        for environment in [MCPServerTests.inBatty, Self.marked(.prod)] {
+            let text = MCPInstructions.text(environment: environment, listing: listing, cliName: "batty-beta", own: .beta)
+            print("MCP instructions (allGroups \(allGroups)): \(text.count) characters")
+            #expect(text.count < 1800, "\(text.count) characters")
+        }
+    }
+
+    @Test func coreInstructionsNameBattyToolsAndOnlyUnloadedGroups() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: MCPToolListing(catalog: catalog(), loaded: [.projects]), cliName: "batty")
+        let groups = line(containing: "`batty_tools`", in: text)
+        for token in ["`enable`", "servers (", "bells (", "`call` and `arguments`", "`server_serve`", "python3 -m http.server"] {
+            #expect(groups.contains(token), "\(token)")
+        }
+        #expect(!groups.contains("projects ("))
+    }
+
+    @Test func allGroupsInstructionsHaveNoGroupsLine() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
+        #expect(!text.contains("batty_tools"))
+    }
+
+    @Test func serverAndProjectHintsLeaveTheCoreInstructions() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.core(catalog()), cliName: "batty")
+        for absent in ["Dev servers:", "Process Status Pane", "Another Session's server", "Static sites:", "from-session", "Later:"] {
+            #expect(!text.contains(absent), "\(absent)")
+        }
+        for present in ["Attention: `notify`; what rang: `bell_list`.", "`pane_close`"] {
+            #expect(text.contains(present), "\(present)")
+        }
+    }
+
+    @Test func groupHintsForServersIncludeServeAndShare() {
+        let lines = MCPInstructions.groupHints(for: .servers, listing: Self.core(catalog())).map(\.line)
+        #expect(lines.contains { $0.contains("`server_serve`") })
+        #expect(lines.contains { $0.contains("`server_share`") })
+        #expect(!lines.contains { $0.contains("`project_create`") })
+        let bells = MCPInstructions.groupHints(for: .bells, listing: Self.core(catalog())).map(\.line)
+        #expect(bells == ["Later: `session_remind`; go to a row: `bell_jump`."])
     }
 
     private func catalog(paneSplitWithout argument: String) -> MCPToolCatalog {
@@ -138,7 +188,7 @@ struct MCPInstructionsTests {
         let hints = MCPInstructions.applicableHints(catalog: reduced)
         #expect(!hints.contains { $0.line.contains("user's input") })
         #expect(hints.contains { $0.arguments == ["view"] })
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: reduced, cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(reduced), cliName: "batty")
         #expect(!text.contains("never pipe"))
     }
 
@@ -149,7 +199,7 @@ struct MCPInstructionsTests {
     }
 
     @Test func interactiveInputHintTellsTheAgentNeverToAnswer() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         for token in ["`pane_split`", "`wait: true`", "user's input", "never pipe or type an answer"] {
             #expect(text.contains(token), "\(token)")
         }
@@ -162,64 +212,64 @@ struct MCPInstructionsTests {
     @Test func inputHintDropsWithoutPaneWait() {
         let reduced = catalog(withoutVerb: "pane wait")
         #expect(!MCPInstructions.applicableHints(catalog: reduced).contains { $0.line.contains("user's input") })
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: reduced, cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(reduced), cliName: "batty")
         #expect(!text.contains("Split without"))
     }
 
     @Test func listHintNamesScopeAndSelf() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         let listLine = line(containing: "`list`", in: text)
         for token in ["`list`", "`scope`", "self: true"] {
             #expect(listLine.contains(token), "\(token)")
         }
-        let reduced = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(verb: "list", without: "self"), cliName: "batty")
+        let reduced = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog(verb: "list", without: "self")), cliName: "batty")
         #expect(!reduced.contains("Your Session's Panes"))
     }
 
     @Test func serverStopHintSaysTheProcessStatusPaneCloses() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         let stop = line(containing: "`server_stop`", in: text)
         #expect(stop.contains("Process Status Pane"))
         #expect(stop.contains("`close-terminal`"))
     }
 
     @Test func otherSessionServerHintNamesListAndWait() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         let other = line(containing: "`server_list`", in: text)
         #expect(other.contains("`server_wait`"))
         #expect(other.contains("`server_list` (`name`); `server_wait` by `name` or `port`"))
         #expect(!other.contains("`server_list` by `name` or `port`"))
-        let reduced = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(withoutVerb: "server wait"), cliName: "batty")
+        let reduced = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog(withoutVerb: "server wait")), cliName: "batty")
         #expect(!reduced.contains("server_wait"))
         #expect(!reduced.contains("Another Session's server"))
     }
 
     @Test func projectHintGivesALowOpacityRange() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         let project = line(containing: "`project_create`", in: text)
         #expect(project.contains("`opacity`"))
         #expect(project.contains("10-20"))
     }
 
     @Test func positionalLineNamesTheCLIName() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty-beta")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty-beta")
         #expect(text.contains("`batty-beta list panes`"))
     }
 
     @Test func muteIsLeftToTheToolDescription() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         #expect(!text.lowercased().contains("mute"))
     }
 
     @Test func paneWaitHintAppearsWhenTheToolIsListed() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         let line = text.components(separatedBy: "\n").first { $0.hasPrefix("- `pane_wait`") } ?? ""
         #expect(line.contains("`pane_state`"))
         #expect(line.contains("neither sends input"))
     }
 
     @Test func closeHintNamesTheIdArguments() {
-        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, catalog: catalog(), cliName: "batty")
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         let line = text.components(separatedBy: "\n").first { $0.contains("`pane_close`") } ?? ""
         #expect(line.contains("`pane`"))
         #expect(line.contains("`session`"))
@@ -227,14 +277,14 @@ struct MCPInstructionsTests {
 }
 
 extension MCPInstructionsTests {
-    private static func marked(_ variant: ServiceNames.Variant) -> [String: String] {
+    static func marked(_ variant: ServiceNames.Variant) -> [String: String] {
         var env = MCPServerTests.inBatty
         env[BattyContextEnvironment.bundleIDKey] = variant.appBundleIdentifier
         return env
     }
 
     @Test func foreignPaneInstructionsNameTheOtherCLIAndNoPane() {
-        let text = MCPInstructions.text(environment: Self.marked(.prod), catalog: catalog(), cliName: "batty-beta", own: .beta)
+        let text = MCPInstructions.text(environment: Self.marked(.prod), listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
         #expect(text.contains("`batty`"))
         #expect(text.contains("Batty Beta"))
         for absent in [MCPServerTests.sessionID, MCPServerTests.tabID, MCPServerTests.paneID, "act on this Pane"] {
@@ -242,10 +292,12 @@ extension MCPInstructionsTests {
         }
     }
 
-    @Test func foreignPaneBacktickedNamesAreKnown() {
+    @Test(arguments: [false, true])
+    func foreignPaneBacktickedNamesAreKnown(allGroups: Bool) {
         let catalog = catalog()
-        let text = MCPInstructions.text(environment: Self.marked(.prod), catalog: catalog, cliName: "batty-beta", own: .beta)
-        let known = Set(catalog.tools.map(\.name)).union(catalog.tools.flatMap { $0.verb.inputSchema.properties.keys })
+        let listing = allGroups ? Self.all(catalog) : Self.core(catalog)
+        let text = MCPInstructions.text(environment: Self.marked(.prod), listing: listing, cliName: "batty-beta", own: .beta)
+        let known = Set(catalog.tools.map(\.name)).union(catalog.tools.flatMap { $0.verb.inputSchema.properties.keys }).union(Self.battyToolsNames)
         let parts = text.components(separatedBy: "`")
         let tokens = stride(from: 1, to: parts.count, by: 2).map { parts[$0] }
         let names = tokens.filter { !["batty", "batty-beta"].contains($0) && $0.range(of: "^[a-z][a-z_]*$", options: .regularExpression) != nil }
@@ -256,7 +308,7 @@ extension MCPInstructionsTests {
     }
 
     @Test func ownMarkerKeepsActOnThisPane() {
-        let text = MCPInstructions.text(environment: Self.marked(.beta), catalog: catalog(), cliName: "batty-beta", own: .beta)
+        let text = MCPInstructions.text(environment: Self.marked(.beta), listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
         #expect(text.contains(MCPServerTests.paneID))
         #expect(text.contains("act on this Pane"))
     }

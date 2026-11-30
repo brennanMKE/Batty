@@ -4132,7 +4132,7 @@
       "name" : "notify"
     },
     {
-      "abstract" : "Serve this CLI's verbs as MCP tools over stdin/stdout.",
+      "abstract" : "Serve this CLI's verbs as MCP tools over stdin/stdout: a core set, with the rest in groups an agent loads with batty_tools.",
       "aliases" : [
 
       ],
@@ -4147,7 +4147,16 @@
 
         ],
         "properties" : {
-
+          "all-tools" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "List every tool at start instead of the core set.",
+            "names" : [
+              "--all-tools"
+            ],
+            "type" : "boolean"
+          }
         },
         "required" : [
 

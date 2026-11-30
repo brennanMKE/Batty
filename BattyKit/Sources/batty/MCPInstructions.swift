@@ -36,8 +36,10 @@ nonisolated enum MCPInstructions {
              line: "Static sites: `server_serve`, never `python3 -m http.server`."),
         Hint(tools: ["project_create", "background_list"], arguments: ["from-session", "opacity"], value: nil,
              line: "Save this Session as a Project: `project_create` with `from-session`, a symbol and color, a `background_list` image (`opacity` 10-20 for low); check the reply's look."),
-        Hint(tools: ["notify", "session_remind", "bell_list", "bell_jump"], arguments: [], value: nil,
-             line: "Attention: `notify`; later: `session_remind`; what rang: `bell_list`, then `bell_jump`."),
+        Hint(tools: ["notify", "bell_list"], arguments: [], value: nil,
+             line: "Attention: `notify`; what rang: `bell_list`."),
+        Hint(tools: ["session_remind", "bell_jump"], arguments: [], value: nil,
+             line: "Later: `session_remind`; go to a row: `bell_jump`."),
         Hint(tools: ["pane_close", "session_close"], arguments: ["pane"], value: nil,
              line: "Close what you open: `pane_close` with `pane`, `session_close` with `session`."),
     ]
@@ -55,7 +57,37 @@ nonisolated enum MCPInstructions {
         }
     }
 
-    static func text(environment: [String: String], catalog: MCPToolCatalog, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
+    /// Hints whose tools are all listed, so a group's lines arrive with the
+    /// group (`groupHints`) instead of at start-up.
+    static func applicableHints(listing: MCPToolListing) -> [Hint] {
+        applicableHints(catalog: listing.catalog).filter { $0.tools.allSatisfy(listing.isListed) }
+    }
+
+    /// The hints that loading `group` adds to `listing`'s.
+    static func groupHints(for group: MCPToolGroup, listing: MCPToolListing) -> [Hint] {
+        let before = applicableHints(listing: listing)
+        let after = applicableHints(listing: MCPToolListing(catalog: listing.catalog, loaded: listing.loaded.union([group])))
+        return after.filter { !before.contains($0) }
+    }
+
+    static func groupSummary(_ group: MCPToolGroup) -> String {
+        switch group {
+        case .servers: "servers (`server_start`, `server_serve`; never `python3 -m http.server`, don't open a browser)"
+        case .projects: "projects (Projects, backgrounds)"
+        case .bells: "bells (`session_remind`, `bell_jump`, mute)"
+        }
+    }
+
+    /// Nil when every group is loaded.
+    static func groupsLine(listing: MCPToolListing) -> String? {
+        let unloaded = listing.unloadedGroups.filter { group in
+            MCPToolGroup.membership[group, default: []].contains { listing.catalog.tool(named: $0) != nil }
+        }
+        guard !unloaded.isEmpty else { return nil }
+        return "More tools load by group with `\(MCPToolGroup.metaToolName)` (`enable`): \(unloaded.map(groupSummary).joined(separator: ", ")). Tools not in your list: `\(MCPToolGroup.metaToolName)` with `call` and `arguments`."
+    }
+
+    static func text(environment: [String: String], listing: MCPToolListing, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
         let outside = "You are not running in a Batty Pane (no BATTY_* environment). These tools act on Batty's focused Session, Tab or Pane unless you pass ids; use them only when the user asks for Batty."
         var lines: [String]
         switch AgentContextNote.resolve(environment: environment, own: own) {
@@ -70,7 +102,8 @@ nonisolated enum MCPInstructions {
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }
         lines.append("These tools mirror the `\(cliName)` CLI (tool name = verb path with underscores; a positional parameter is a bare CLI argument: `\(cliName) list panes`); `capabilities` lists them all.")
-        lines += applicableHints(catalog: catalog).map { "- " + $0.line }
+        lines += applicableHints(listing: listing).map { "- " + $0.line }
+        if let groups = groupsLine(listing: listing) { lines.append(groups) }
         return lines.joined(separator: "\n")
     }
 }
