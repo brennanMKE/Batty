@@ -28,11 +28,12 @@ import Testing
 ///
 /// **`SessionCloseOutcome.needsConfirmation`** is covered at this layer too
 /// (#0398, `performSessionCloseWithABusyTabReturnsNeedsConfirmationFailure`)
-/// via `TabRuntime.needsConfirmCloseOverride` — the polyfill still hard-codes
-/// the real `needsConfirmClose` signal to `false`
-/// (`TerminalViewState+Polyfill.swift`), so this remains unreachable against
-/// a live process, but the seam makes the verb-string -> outcome ->
-/// `XPCResponse` mapping (and its error string) testable regardless.
+/// via `TabRuntime.needsConfirmCloseOverride`, which makes the verb-string ->
+/// outcome -> `XPCResponse` mapping (and its error string) testable without a
+/// process. It is also reachable for real through a running tracked command
+/// (`sessionCloseOfARunningCommandTabRepliesRunningProcess`); a command typed
+/// into the shell is not, because the polyfill still stubs the terminal's own
+/// `needsConfirmClose` to `false` (`TerminalViewState+Polyfill.swift`).
 ///
 /// **Not covered at this layer**: `.refusedLastSession` — forcing the
 /// *entire app-wide* `.shared` singleton down to exactly one Session would
@@ -219,5 +220,34 @@ struct AppXPCServiceCloseHideShowTests {
         #expect(response.error == "session has a running process; close refused without confirmation")
         #expect(AppStateStore.shared.windows.contains { window in window.sessions.contains { $0.id == session.id } },
                 "a refused close must leave the session untouched")
+    }
+
+    @Test func paneCloseOfARunningCommandTabRepliesRunningProcess() async throws {
+        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-pane-close-running")!
+        let pane = session.tree.allPanes[0]
+        _ = session.tree.splitFocusedPane(direction: .horizontal)
+        let busy = pane.addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+        defer { _ = AppStateStore.shared.closeSessionForXPC(id: session.id, force: true) }
+
+        let response = try await perform(verb: XPCVerb.paneClose, payload: try JSONEncoder().encode(PaneCloseRequest(paneID: pane.id)))
+
+        #expect(response.ok == false)
+        #expect(response.error == "pane has a running process; close refused without confirmation")
+        #expect(session.tree.allPanes.contains { $0.id == pane.id })
+    }
+
+    @Test func sessionCloseOfARunningCommandTabRepliesRunningProcess() async throws {
+        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-session-close-running")!
+        let busy = session.tree.allPanes[0].addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+        defer { _ = AppStateStore.shared.closeSessionForXPC(id: session.id, force: true) }
+
+        let response = try await performSessionClose(SessionCloseRequest(sessionID: session.id))
+
+        #expect(response.ok == false)
+        #expect(response.error == "session has a running process; close refused without confirmation")
     }
 }

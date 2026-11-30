@@ -8,7 +8,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// What Batty knows about the command a Tab was started with.
 public enum CommandRunPhase: Equatable, Sendable {
     /// No command Batty can observe: a shell Tab, a Server or a Project
-    /// startup command.
+    /// startup command (those are typed untracked).
     case none
     /// Given, not started yet.
     case pending
@@ -16,6 +16,11 @@ public enum CommandRunPhase: Equatable, Sendable {
     case exited(exitCode: Int?, durationNanos: UInt64?, endedAt: Date)
     /// A typed command whose delivery was refused or given up.
     case notRun
+
+    public var isRunning: Bool {
+        if case .running = self { return true }
+        return false
+    }
 }
 
 /// The command run of one Tab, kept for as long as the Tab is open so a

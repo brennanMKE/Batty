@@ -90,6 +90,16 @@ struct SessionClosePayloadTests {
         #expect(decoded == reply)
         #expect(decoded.removedBellCount == 2)
     }
+
+    @Test func paneAndSessionCloseRequestsWithoutForceDecode() throws {
+        let id = UUID()
+        let pane = try JSONDecoder().decode(PaneCloseRequest.self, from: Data(#"{"paneID":"\#(id.uuidString)"}"#.utf8))
+        #expect(pane.paneID == id)
+        #expect(pane.force == nil)
+        let session = try JSONDecoder().decode(SessionCloseRequest.self, from: Data(#"{"sessionID":"\#(id.uuidString)"}"#.utf8))
+        #expect(session.sessionID == id)
+        #expect(session.force == nil)
+    }
 }
 
 /// Covers `PaneHideRequest`/`PaneHideReply` (#0382) — the request/reply

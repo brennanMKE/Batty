@@ -358,7 +358,7 @@ struct RemoveSessionWatchEventTests {
     }
 
     /// #0378: ⌘W on a non-terminal Pane
-    /// (`WindowRuntime.closeFocusedTab()`) and the header's close button
+    /// (`WindowRuntime.requestCloseFocusedTab()`) and the header's close button
     /// must agree about the app's last Pane — both use `closeNonTerminalPane`,
     /// which always passes `refuseIfAppsLastPane: false` (#0334's
     /// contract), unlike the XPC `batty pane close` verb

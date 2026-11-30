@@ -19,9 +19,12 @@ import Foundation
 /// `PaneSplitRequest.paneID` uses.
 public nonisolated struct PaneCloseRequest: Codable, Sendable, Equatable {
     public let paneID: UUID?
+    /// Absent (an older CLI) means false.
+    public let force: Bool?
 
-    public init(paneID: UUID?) {
+    public init(paneID: UUID?, force: Bool? = nil) {
         self.paneID = paneID
+        self.force = force
     }
 }
 

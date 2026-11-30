@@ -633,4 +633,13 @@ struct MCPToolCatalogTests {
         #expect(paneClose.description.contains("Bell Feed rows"))
         #expect(paneClose.description.contains("removedBellCount"))
     }
+
+    @Test(arguments: [("pane_close", ["pane", "close"]), ("session_close", ["session", "close"]), ("tab_close", ["tab", "close"])])
+    func closeToolsMapForceToTheForceFlag(tool: String, verb: [String]) throws {
+        let plain = try catalog().arguments(forToolName: tool, callArguments: ["self": .bool(true)])
+        let forced = try catalog().arguments(forToolName: tool, callArguments: ["self": .bool(true), "force": .bool(true)])
+        #expect(forced.starts(with: verb))
+        #expect(forced.filter { $0 == "--force" }.count == 1)
+        #expect(forced.filter { $0 != "--force" } == plain)
+    }
 }

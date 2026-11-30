@@ -293,7 +293,10 @@ struct PaneCloseCommand: ParsableCommand {
         operation. Takes --pane <id> or --self and never falls back, so a \
         missing id can't close the pane this command runs in. Deletes the \
         Bell Feed rows of the pane's tabs; --json reports removedBellCount \
-        and removedUnreadBellCount. Prints nothing unless --json.
+        and removedUnreadBellCount. A tab running a command Batty started \
+        (-c, --wait) is refused (exit 4) unless --force; a command typed in \
+        the shell isn't detected and closes without asking. The app's last \
+        pane is refused even with --force. Prints nothing unless --json.
         """
     )
 
@@ -306,6 +309,9 @@ struct PaneCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the pane this command runs in (BATTY_PANE_ID).")
     var `self` = false
 
+    @Flag(name: .long, help: "End a running command Batty started (-c or --wait) instead of refusing.")
+    var force = false
+
     @Flag(name: .long, help: "Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON.")
     var json = false
 
@@ -316,7 +322,7 @@ struct PaneCloseCommand: ParsableCommand {
     nonisolated func run() throws {
         let targetPaneID = try resolveCloseTarget(flag: pane, isSelf: self.`self`, flagName: "pane", environmentKey: .paneID)
 
-        try runEditVerb(verb: XPCVerb.paneClose, request: PaneCloseRequest(paneID: targetPaneID), replyType: PaneCloseReply.self, timeout: 3.0, json: json)
+        try runEditVerb(verb: XPCVerb.paneClose, request: PaneCloseRequest(paneID: targetPaneID, force: force), replyType: PaneCloseReply.self, timeout: 3.0, json: json)
     }
 }
 
@@ -621,12 +627,13 @@ extension PaneSplitCommand: CapabilitiesDescribable {
 }
 
 extension PaneCloseCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Deletes its Tabs' Bell Feed rows, your notify rows included; removedBellCount says how many. Leave it open while the user needs them." }
+    nonisolated static var agentNotes: String? { "Deletes its Tabs' Bell Feed rows, notify rows included; removedBellCount says how many. Refused while a Tab's command or wait runs unless force." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Pane id to close (from `pane split` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the pane this command runs in (BATTY_PANE_ID).", required: false, defaultValue: "false"),
+            "force": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: "End a running command Batty started (-c or --wait) instead of refusing.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["pane", "self"], description: missingTargetMessage),

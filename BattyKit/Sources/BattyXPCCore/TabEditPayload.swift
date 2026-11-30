@@ -30,9 +30,12 @@ public nonisolated struct TabRenameReply: Codable, Sendable, Equatable {
 
 public nonisolated struct TabCloseRequest: Codable, Sendable, Equatable {
     public let tabID: UUID?
+    /// Absent (an older CLI) means false.
+    public let force: Bool?
 
-    public init(tabID: UUID? = nil) {
+    public init(tabID: UUID? = nil, force: Bool? = nil) {
         self.tabID = tabID
+        self.force = force
     }
 }
 

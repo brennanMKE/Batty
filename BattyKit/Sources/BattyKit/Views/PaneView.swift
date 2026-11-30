@@ -487,7 +487,8 @@ public struct PaneView: View {
             case .needsConfirmation:
                 // Unreachable for a non-terminal Pane, both today and by
                 // design: `.needsConfirmation` fires only when a Tab's
-                // `terminal.needsConfirmClose` is true
+                // `TabRuntime.needsConfirmClose` is true (the terminal's
+                // own signal, or a Batty-tracked command still running)
                 // (`WindowRuntime.closePane`), and every non-terminal
                 // `PaneRuntime` holds one structural, otherwise-inert Tab
                 // that never spawns a PTY (`PaneRuntime.kind`'s doc

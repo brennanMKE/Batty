@@ -15,14 +15,10 @@ public enum PaneCloseOutcome: Equatable, Sendable {
     case closed
     /// No pane with that id exists in any window.
     case unknownPane
-    /// At least one Tab in the pane has a process libghostty reports as
-    /// still needing confirmation to close (`TerminalViewState
-    /// .needsConfirmClose`). There is no UI to confirm in over XPC, so the
-    /// close is refused outright rather than silently bypassing the guard
-    /// the user configured or force-killing the process unasked.
-    /// Unreachable against a real process today — the polyfill hard-codes
-    /// the signal to `false` — but unit-testable via
-    /// `TabRuntime.needsConfirmCloseOverride` (#0398).
+    /// At least one Tab in the pane reports `TabRuntime.needsConfirmClose`
+    /// (today: a command Batty tracks, `-c` / `--wait`, is running; #0779).
+    /// There is no UI to confirm in over XPC, so the close is refused
+    /// unless the caller passed `force`.
     case needsConfirmation
     /// Closing would leave the app with zero sessions across every
     /// window — the exact condition that walks into #0217's silent-quit
@@ -778,11 +774,9 @@ public final class WindowRuntime {
 
     /// Same kind-gate as `closeFocusedTab()`, for the confirmation-routed
     /// close path (#0315 review round 2, finding 2) — this is the method
-    /// the menu bar's "Close Tab"/"Close Pane" and the Command Palette's
-    /// `.closeTab` both call. A non-terminal focused pane has no live
-    /// process to confirm against (`TerminalViewState+Polyfill.swift`
-    /// hard-codes `needsConfirmClose` to `false` today, and no non-terminal
-    /// pane spawns a PTY regardless), so it routes straight to the same
+    /// the ⌘W keystroke (`BattyShortcuts.perform`), the menu bar's "Close
+    /// Tab"/"Close Pane" and the Command Palette's `.closeTab` all call. A non-terminal focused pane has no live
+    /// process to confirm against (no non-terminal pane spawns a PTY), so it routes straight to the same
     /// immediate pane-close `closeFocusedTab()` uses rather than going
     /// through a confirmation dialog with nothing to confirm (#0334).
     public func requestCloseFocusedTab() {
@@ -807,9 +801,7 @@ public final class WindowRuntime {
     /// there; `.refusedLastPane` can't happen with `refuseIfAppsLastPane:
     /// false`; `.unknownPane` doesn't log anywhere). Logging any
     /// non-`.closed` outcome here means every caller can never become a
-    /// silent no-op, today or if `needsConfirmClose`'s polyfill
-    /// (`TerminalViewState+Polyfill.swift`) is ever replaced by the real
-    /// thing (#0334 review). Returns the outcome (rather than logging and
+    /// silent no-op (#0334 review). Returns the outcome (rather than logging and
     /// discarding it here) so a caller with a user-facing surface — the
     /// close button — can represent a non-`.closed` result instead of
     /// silently swallowing it.
@@ -959,10 +951,10 @@ public final class WindowRuntime {
     /// `AppStateStore.closeNonTerminalPane(id:)`) is the GUI path and
     /// keeps the default `false`.
     @discardableResult
-    public func closePane(id paneID: UUID, refuseIfAppsLastPane: Bool, fromCli: Bool = false) -> PaneCloseOutcome {
+    public func closePane(id paneID: UUID, refuseIfAppsLastPane: Bool, fromCli: Bool = false, force: Bool = false) -> PaneCloseOutcome {
         for session in sessions {
             guard let pane = session.tree.allPanes.first(where: { $0.id == paneID }) else { continue }
-            if pane.tabs.contains(where: { $0.needsConfirmClose }) {
+            if !force, pane.tabs.contains(where: { $0.needsConfirmClose }) {
                 logger.notice("closePane: refused pane=\(paneID, privacy: .public) reason=needs-confirmation")
                 return .needsConfirmation
             }

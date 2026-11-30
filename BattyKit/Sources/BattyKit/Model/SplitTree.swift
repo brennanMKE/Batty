@@ -760,7 +760,7 @@ public final class SplitTree {
 
     /// Delegates to `removePane(id:)` so the two never drift (#0337) — this
     /// has no callers at all outside `SplitTreePanePositionTests.swift`
-    /// (the shipping ⌘W path is `WindowRuntime.closeFocusedTab()`, which
+    /// (the shipping ⌘W path is `WindowRuntime.requestCloseFocusedTab()`, which
     /// never reaches this method), but keeping it a thin wrapper means it
     /// automatically gets the same recency-based successor choice rather
     /// than needing its own copy to stay in sync.

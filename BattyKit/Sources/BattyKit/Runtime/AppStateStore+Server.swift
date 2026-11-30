@@ -245,7 +245,7 @@ extension AppStateStore {
            let paneID = paneID(holdingTab: tabID), let (_, session) = locate(paneID: paneID),
            let pane = session.tree.allPanes.first(where: { $0.id == paneID }),
            pane.tabs.count > 1 || session.tree.allPanes.count > 1,
-           case .closed(let paneClosed, _) = closeTabForXPC(id: tabID) {
+           case .closed(let paneClosed, _) = closeTabForXPC(id: tabID, force: true) {
             closed.tabIDs.append(tabID)
             closed.removedBellCount = bells.total
             closed.removedUnreadBellCount = bells.unread

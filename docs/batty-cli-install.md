@@ -1443,9 +1443,8 @@ Grounded directly in the code above, not aspirational:
   enforced as a silent no-op — this makes that refusal a visible failure
   over XPC instead). `session close` mirrors `pane close` (#0283) one tier
   up: refused (exit `4`, distinct stderr messages) for an unknown/stale
-  id, for a session holding a Tab that needs confirmation to close (no UI
-  to confirm in over XPC, and deliberately no `--force` flag to bypass
-  it), and for closing what would be the app's last remaining session.
+  id, for a session holding a Tab running a command Batty started (`-c`,
+  `--wait`; no UI to confirm in over XPC) unless `--force` (#0779), and for closing what would be the app's last remaining session.
   None of the three activate — unlike the `focus` verbs (#0381), acting on
   a background target here must not steal focus or switch the selected
   Session (#0257). No new `batty watch` event exists for any of the

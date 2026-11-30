@@ -344,7 +344,7 @@
     },
     {
       "abstract" : "Close a session, ending every Tab's Terminal Session across its panes.",
-      "agentNotes" : "Refused when a Tab needs confirmation to close (there is no force) or when it would leave Batty with no Session.",
+      "agentNotes" : "Refused while a Tab's command or wait runs unless force, or if it would leave Batty with no Session.",
       "aliases" : [
 
       ],
@@ -366,6 +366,16 @@
           }
         ],
         "properties" : {
+          "force" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "End a running command Batty started (-c or --wait) instead of refusing.",
+            "names" : [
+              "--force"
+            ],
+            "type" : "boolean"
+          },
           "json" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -1155,7 +1165,7 @@
     },
     {
       "abstract" : "Close every tab in the calling/target pane and remove it from the split.",
-      "agentNotes" : "Deletes its Tabs' Bell Feed rows, your notify rows included; removedBellCount says how many. Leave it open while the user needs them.",
+      "agentNotes" : "Deletes its Tabs' Bell Feed rows, notify rows included; removedBellCount says how many. Refused while a Tab's command or wait runs unless force.",
       "aliases" : [
 
       ],
@@ -1177,6 +1187,16 @@
           }
         ],
         "properties" : {
+          "force" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "End a running command Batty started (-c or --wait) instead of refusing.",
+            "names" : [
+              "--force"
+            ],
+            "type" : "boolean"
+          },
           "json" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -1661,7 +1681,7 @@
     },
     {
       "abstract" : "Close a tab.",
-      "agentNotes" : "Closing a Pane's last Tab closes the Pane, and a Session's last Tab closes the Session. Refused for a Tab with a running process and for the app's last Tab.",
+      "agentNotes" : "Closing a Pane's last Tab closes the Pane; a Session's last Tab, the Session. Refused for the app's last Tab, or while its command or wait runs unless force.",
       "aliases" : [
 
       ],
@@ -1683,6 +1703,16 @@
           }
         ],
         "properties" : {
+          "force" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "End a running command Batty started (-c or --wait) instead of refusing.",
+            "names" : [
+              "--force"
+            ],
+            "type" : "boolean"
+          },
           "json" : {
             "cliKind" : "flag",
             "cliRequired" : false,

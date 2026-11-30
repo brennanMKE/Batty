@@ -7,16 +7,11 @@ import Testing
 @MainActor
 struct RequestCloseTabTests {
 
-    // TerminalViewState+Polyfill.swift hard-codes needsConfirmClose to an
-    // unconditional `false` regardless of surface state — not the
-    // surface?.needsConfirmClose ?? false this comment used to claim (that
-    // described #0054's intended fork-side implementation, never the code
-    // that shipped). Every test in this file that doesn't set
-    // TabRuntime.needsConfirmCloseOverride exercises the idle path against
-    // a real (surfaceless, in these unit tests) TerminalViewState; the busy
-    // path is covered via that override (#0398) below, and remains
-    // integration-only against a live ghostty_surface_t reporting a real
-    // busy process.
+    // TerminalViewState+Polyfill.swift hard-codes the terminal's own
+    // needsConfirmClose to `false`, so a shell Tab here is always idle. The
+    // busy path is driven either by TabRuntime.needsConfirmCloseOverride
+    // (#0398) or by a Batty-tracked command in its `.running` phase, which
+    // TabRuntime.needsConfirmClose also counts.
 
     @Test func requestCloseTabOnIdleTabClosesImmediately() {
         let store = AppStateStore()
@@ -253,6 +248,74 @@ struct RequestCloseTabTests {
         store.cancelPendingClose()
 
         #expect(pane.tabs.count == originalCount)
+        #expect(store.pendingCloseRequest == nil)
+    }
+
+    @Test func cmdWOnARunningCommandTabAsksForConfirmation() {
+        let store = AppStateStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let target = pane.addTab(command: "make watch")
+        target.startWrappedCommand()
+        #expect(target.commandRun.phase.isRunning)
+        #expect(store.pendingCloseRequest == nil)
+
+        store.requestCloseTab(id: target.id)
+
+        #expect(pane.tabs.contains { $0.id == target.id })
+        guard case .singleTab(let tabID) = store.pendingCloseRequest?.kind else {
+            Issue.record("expected a .singleTab pending close request")
+            return
+        }
+        #expect(tabID == target.id)
+    }
+
+    @Test func cmdWOnAnExitedCommandTabClosesImmediately() throws {
+        let store = AppStateStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let target = pane.addTab(command: "make watch")
+        target.startWrappedCommand()
+        try target.reportWrappedExit("0")
+        #expect(!target.commandRun.phase.isRunning)
+
+        store.requestCloseTab(id: target.id)
+
+        #expect(!pane.tabs.contains { $0.id == target.id })
+        #expect(store.pendingCloseRequest == nil)
+    }
+
+    /// The default ⌘W reaches the app-wide key monitor, not the menu item,
+    /// so the shortcut action itself must take the confirm-routed close.
+    @Test func closeTabShortcutOnARunningCommandTabAsksForConfirmation() {
+        let store = AppStateStore()
+        let window = store.windows[0]
+        let pane = store.sessions[0].tree.allPanes[0]
+        let target = pane.addTab(command: "make watch")
+        target.startWrappedCommand()
+        pane.activeTabID = target.id
+        #expect(target.commandRun.phase.isRunning)
+        #expect(store.pendingCloseRequest == nil)
+
+        BattyShortcuts.perform(.closeTab, in: window, appStore: store)
+
+        #expect(pane.tabs.contains { $0.id == target.id })
+        guard case .singleTab(let tabID) = store.pendingCloseRequest?.kind else {
+            Issue.record("expected the closeTab shortcut to raise a .singleTab pending close request")
+            return
+        }
+        #expect(tabID == target.id)
+    }
+
+    @Test func closeTabShortcutOnAnIdleShellTabClosesImmediately() {
+        let store = AppStateStore()
+        let window = store.windows[0]
+        let pane = store.sessions[0].tree.allPanes[0]
+        let target = pane.addTab()
+        pane.activeTabID = target.id
+        #expect(pane.tabs.count == 2)
+
+        BattyShortcuts.perform(.closeTab, in: window, appStore: store)
+
+        #expect(!pane.tabs.contains { $0.id == target.id })
         #expect(store.pendingCloseRequest == nil)
     }
 }

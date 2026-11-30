@@ -253,10 +253,9 @@ extension SessionFocusCommand: CapabilitiesDescribable {
 ///
 /// **Three distinct refusal causes**, mirroring `pane close` (#0283) one
 /// tier up: an unknown/stale `--session` id (or none resolvable at all); a
-/// session holding a Tab that libghostty reports as still needing close
-/// confirmation, refused outright since XPC has no UI to confirm in (no
-/// `--force` flag exists to bypass this, #0283's pinned shape applied here
-/// unchanged); and closing what would be the app's very last session,
+/// session holding a Tab that reports `needsConfirmClose` (a running
+/// Batty-tracked command), refused since XPC has no UI to confirm in unless
+/// `--force` (#0779); and closing what would be the app's very last session,
 /// refused so an unattended agent cannot chain a single command into
 /// quitting Batty with no confirmation dialog.
 ///
@@ -273,9 +272,10 @@ struct SessionCloseCommand: ParsableCommand {
         Ends every Tab's Terminal Session across the calling/target \
         session's panes and removes the session. Refused (exit 4) rather \
         than closed outright when: the session id is unknown/stale; a Tab \
-        in the session needs confirmation to close and XPC has no UI to \
-        give it (no --force flag exists to bypass this); or closing it \
-        would leave Batty with zero sessions. Does not select the \
+        in the session runs a command Batty started (-c, --wait) and \
+        --force isn't passed (a command typed in the shell isn't detected \
+        and closes without asking); or closing it would leave Batty with \
+        zero sessions, even with --force. Does not select the \
         session's window or activate it. Takes --session <id> or --self \
         and never falls back, so a missing id can't close the session this \
         command runs in. Deletes its tabs' Bell Feed rows \
@@ -292,6 +292,9 @@ struct SessionCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the session this command runs in (BATTY_SESSION_ID).")
     var `self` = false
 
+    @Flag(name: .long, help: "End a running command Batty started (-c or --wait) instead of refusing.")
+    var force = false
+
     @Flag(name: .long, help: "Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON.")
     var json = false
 
@@ -302,17 +305,18 @@ struct SessionCloseCommand: ParsableCommand {
     nonisolated func run() throws {
         let targetSessionID = try resolveCloseTarget(flag: session, isSelf: self.`self`, flagName: "session", environmentKey: .sessionID)
 
-        try runEditVerb(verb: XPCVerb.sessionClose, request: SessionCloseRequest(sessionID: targetSessionID), replyType: SessionCloseReply.self, timeout: 3.0, json: json)
+        try runEditVerb(verb: XPCVerb.sessionClose, request: SessionCloseRequest(sessionID: targetSessionID, force: force), replyType: SessionCloseReply.self, timeout: 3.0, json: json)
     }
 }
 
 extension SessionCloseCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Refused when a Tab needs confirmation to close (there is no force) or when it would leave Batty with no Session." }
+    nonisolated static var agentNotes: String? { "Refused while a Tab's command or wait runs unless force, or if it would leave Batty with no Session." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "session": CapabilitiesPropertyPayload(cliKind: .option, names: ["--session"], type: "string", description: "Session id to close (from `new` or `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the session this command runs in (BATTY_SESSION_ID).", required: false, defaultValue: "false"),
+            "force": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: "End a running command Batty started (-c or --wait) instead of refusing.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["session", "self"], description: missingTargetMessage),

@@ -348,10 +348,9 @@ Session's only visible Pane: a Session must always show at least one Pane,
 so there is nothing to hide it behind.
 
 `session close` can also refuse (exit `4`, with a distinct stderr message
-per cause): an unknown/stale id; a Session holding a Tab that still needs
-confirmation to close, which XPC has no UI to present (there is
-deliberately no `--force` flag to bypass this — see `pane close`'s own
-`#0283` note); and closing what would be Batty's very last Session, so an
+per cause): an unknown/stale id; a Session holding a Tab running a command
+Batty started (`-c`, `--wait`), which XPC has no UI to confirm, unless
+`--force` is passed (#0779); and closing what would be Batty's very last Session, so an
 agent script cannot chain a single command into quitting the app with no
 confirmation dialog. Check `batty list --json`/`batty session info` before
 retrying a refused close rather than looping blindly.
@@ -390,8 +389,9 @@ batty tab close --tab "$TAB"             # closes an emptied Pane or Session too
 `session` targets resolve `--session`, then `BATTY_SESSION_ID`, then the
 focused Session; `tab` targets resolve `--tab`, then `BATTY_TAB_ID`, then the
 focused Tab. `session set` checks every value before writing any, so an
-unknown Theme (exit `4`) changes nothing. `tab close` refuses a Tab with a
-running process and the app's last Tab (exit `4`); there is no `--force`.
+unknown Theme (exit `4`) changes nothing. `tab close` refuses a Tab running a
+command Batty started (`-c`, `--wait`) unless `--force`, and the app's last
+Tab (exit `4`).
 These verbs print nothing unless `--json`.
 
 ## Setting your Session aside: `session remind`

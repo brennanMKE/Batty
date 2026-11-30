@@ -25,13 +25,11 @@ import GhosttyTerminal
 /// `internal`). So the fix is a small upstream Swift addition, not a wait
 /// on Ghostty itself.
 ///
-/// Behavioral implication: while these polyfills are in effect, the
-/// busy-aware close-tab confirmation in `#0054` always treats every tab
-/// as idle. Cmd-W on a tab running `sleep 30` closes silently — the
-/// confirmation dialog never fires. Plumbing is intact; the signal is
-/// absent. `TabRuntime.needsConfirmCloseOverride` (#0398) makes the
-/// confirmation *branches* unit-testable without touching this file — it's
-/// a test seam one layer up, not a fix to the signal this polyfill stubs.
+/// Behavioral implication: while these polyfills are in effect, libghostty
+/// never reports a busy shell. `TabRuntime.needsConfirmClose` still asks
+/// (Cmd-W) or refuses (CLI/MCP) for a Tab running a command Batty tracks
+/// (`-c` / `--wait`, #0779), but a command typed by hand in the shell, such
+/// as `sleep 30`, closes silently.
 ///
 /// Remove this file once the fork exposes the real properties. Building
 /// against a future fork that declares `needsConfirmClose` /

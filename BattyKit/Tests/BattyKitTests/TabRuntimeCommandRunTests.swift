@@ -150,4 +150,51 @@ struct TabRuntimeCommandRunTests {
         #expect(try token(tab) == before)
         #expect(tab.commandRun.phase == phase)
     }
+
+    @Test func needsConfirmCloseIsTrueWhileACommandRuns() {
+        let tab = TabRuntime(command: "make watch")
+        tab.startWrappedCommand()
+        #expect(tab.commandRun.phase.isRunning)
+        #expect(tab.needsConfirmClose)
+    }
+
+    @Test func needsConfirmCloseIsFalseWhilePending() {
+        let tab = TabRuntime(command: "make watch")
+        #expect(tab.commandRun.phase == .pending)
+        #expect(!tab.needsConfirmClose)
+    }
+
+    @Test func needsConfirmCloseIsFalseAfterItExits() throws {
+        let tab = TabRuntime(command: "make watch")
+        tab.startWrappedCommand()
+        #expect(tab.needsConfirmClose)
+        try tab.reportWrappedExit("0")
+        #expect(!tab.needsConfirmClose)
+    }
+
+    @Test func needsConfirmCloseIsFalseForAShellTab() {
+        let tab = TabRuntime()
+        tab.startWrappedCommand()
+        #expect(tab.commandRun.phase == .none)
+        #expect(!tab.needsConfirmClose)
+    }
+
+    @Test func needsConfirmCloseIsTrueWhileATrackedTypedCommandRuns() async {
+        let tab = TabRuntime(commandRunClock: TestClock())
+        let delivery = tab.armTrackedCommand("make test", sink: RecordingTerminalInputSink())
+        #expect(!tab.needsConfirmClose)
+        tab.terminalDelegate.terminalDidChangeWorkingDirectory("/work")
+        #expect(await awaitBounded { await delivery.waitUntilFinished() })
+        #expect(tab.commandRun.phase.isRunning)
+        #expect(tab.needsConfirmClose)
+    }
+
+    @Test func needsConfirmCloseIsFalseAfterATypedCommandIsNotRun() async {
+        let tab = TabRuntime(commandRunClock: TestClock())
+        let delivery = tab.armTrackedCommand("make", sink: RefusingSink())
+        tab.terminalDelegate.terminalDidChangeWorkingDirectory("/work")
+        #expect(await awaitBounded { await delivery.waitUntilFinished() })
+        #expect(tab.commandRun.phase == .notRun)
+        #expect(!tab.needsConfirmClose)
+    }
 }

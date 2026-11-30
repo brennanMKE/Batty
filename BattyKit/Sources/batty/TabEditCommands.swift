@@ -65,9 +65,10 @@ struct TabCloseCommand: ParsableCommand {
         abstract: "Close a tab.",
         discussion: """
         Closing a pane's last tab closes the pane, and closing a session's \
-        last tab closes the session. A tab with a running process is \
-        refused, since the CLI can't show the confirmation the app would; \
-        there is no --force. The app's last tab is refused too. Refusals and \
+        last tab closes the session. A tab running a command Batty started \
+        (-c, --wait) is refused (exit 4) unless --force; a command typed in \
+        the shell isn't detected and closes without asking. The app's last \
+        tab is refused too, even with --force. Refusals and \
         an unknown tab id exit 4. Closing deletes the tab's Bell Feed rows \
         (removedBellCount in --json). Prints nothing unless --json. Takes --tab \
         <id> or --self and never falls back, so a missing id can't close \
@@ -84,6 +85,9 @@ struct TabCloseCommand: ParsableCommand {
     @Flag(name: .customLong("self"), help: "Close the tab this command runs in (BATTY_TAB_ID).")
     var `self` = false
 
+    @Flag(name: .long, help: "End a running command Batty started (-c or --wait) instead of refusing.")
+    var force = false
+
     @Flag(name: .long, help: "Emit the tab id and whether its pane and session closed and the Bell Feed rows removed as JSON.")
     var json = false
 
@@ -93,17 +97,18 @@ struct TabCloseCommand: ParsableCommand {
 
     nonisolated func run() throws {
         let tabID = try resolveCloseTarget(flag: tab, isSelf: self.`self`, flagName: "tab", environmentKey: .tabID)
-        try runEditVerb(verb: XPCVerb.tabClose, request: TabCloseRequest(tabID: tabID), replyType: TabCloseReply.self, json: json)
+        try runEditVerb(verb: XPCVerb.tabClose, request: TabCloseRequest(tabID: tabID, force: force), replyType: TabCloseReply.self, json: json)
     }
 }
 
 extension TabCloseCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Closing a Pane's last Tab closes the Pane, and a Session's last Tab closes the Session. Refused for a Tab with a running process and for the app's last Tab." }
+    nonisolated static var agentNotes: String? { "Closing a Pane's last Tab closes the Pane; a Session's last Tab, the Session. Refused for the app's last Tab, or while its command or wait runs unless force." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "tab": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tab"], type: "string", description: "Tab id to close (from `list --json`). Required unless --self.", required: false),
             "self": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--self"], type: "boolean", description: "Close the tab this command runs in (BATTY_TAB_ID).", required: false, defaultValue: "false"),
+            "force": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: "End a running command Batty started (-c or --wait) instead of refusing.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit the tab id and whether its pane and session closed and the Bell Feed rows removed as JSON.", required: false, defaultValue: "false"),
         ], conflicts: [
             .exactlyOne(["tab", "self"], description: missingTargetMessage),

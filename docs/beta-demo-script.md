@@ -211,10 +211,10 @@ batty-beta session close --session "$SID"
 ```
 
 `pane close` ends every Tab in the Pane. Both `pane close` and `session close`
-exit 4 rather than closing the app's last Pane or last Session, or a Tab that
-needs close-confirmation; there is no `--force`. (If a Pane still runs a
-foreground process, the confirmation dialogs never fire in a running app today
-(#0398), so expect silent closes.)
+exit 4 rather than closing the app's last Pane or last Session. They also exit 4
+on a Tab still running a command Batty started (`-c`/`--command`, `--wait`)
+unless you pass `--force`; in the app, ⌘W on such a Tab asks first. A command
+you typed into the shell yourself still closes silently (#0781).
 
 ## 6. `notify`
 
@@ -272,8 +272,10 @@ environment, and `id` inside and outside a Pane. **[not covered by the VM suite:
 focused-element fallback; the `BATTY_*` env path is what you're exercising
 here.]**
 
-Clean up in the same Pane: `batty-beta session close --self` (reads
-`BATTY_SESSION_ID`). It closes the Pane you're typing in, so run it last.
+Clean up in the same Pane: `batty-beta session close --self --force` (reads
+`BATTY_SESSION_ID`). The `--force` is needed because the `tail -f` Tab is still
+running a command Batty started; without it the close exits 4. It closes the
+Pane you're typing in, so run it last.
 
 ## 8. Install the agent skill
 
@@ -321,5 +323,7 @@ reference is `docs/batty-cli-agent-workflows.md`.
   titles may not follow `cd`, and anything reading a Pane's working directory
   (for example `git-status` with no `--path`) may fall back to where the Pane
   started. Use `--path` explicitly, or demo from zsh/bash.
-- **Close confirmations don't fire (#0398).** Closing a Pane with a running
-  process closes silently.
+- **Close confirmations fire only for commands Batty started (#0781).** A Tab
+  running a `-c`/`--command` or `--wait` command asks on ⌘W and is refused by
+  the close verbs without `--force`; a command typed into the shell closes
+  silently.

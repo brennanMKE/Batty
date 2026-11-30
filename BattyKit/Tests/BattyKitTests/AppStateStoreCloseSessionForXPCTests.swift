@@ -226,4 +226,28 @@ struct AppStateStoreCloseSessionForXPCTests {
         #expect(reply.removedUnreadBellCount == 2)
         #expect(store.bellFeed.entries.map(\.id) == [kept.id])
     }
+
+    @Test func closingASessionWithARunningCommandTabIsRefused() {
+        let store = AppStateStore()
+        let firstSession = store.sessions[0]
+        _ = store.addSession(title: "Second")!
+        let busy = firstSession.tree.allPanes[0].addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+
+        #expect(store.closeSessionForXPC(id: firstSession.id) == .needsConfirmation)
+        #expect(store.sessions.contains { $0.id == firstSession.id })
+    }
+
+    @Test func forceClosesASessionWithARunningCommandTab() {
+        let store = AppStateStore()
+        let firstSession = store.sessions[0]
+        _ = store.addSession(title: "Second")!
+        let busy = firstSession.tree.allPanes[0].addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+
+        #expect(store.closeSessionForXPC(id: firstSession.id, force: true) == .closed)
+        #expect(!store.sessions.contains { $0.id == firstSession.id })
+    }
 }

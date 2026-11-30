@@ -140,4 +140,72 @@ struct TabCloseXPCTests {
         #expect(response.error == "no tab to target")
         #expect(session.tree.allPanes.map(\.tabs.count) == tabCounts)
     }
+
+    @Test func closingATabWhoseCommandIsRunningIsRefused() {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let busy = pane.addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+        #expect(store.closeTabForXPC(id: busy.id) == .needsConfirmation)
+        #expect(pane.tabs.contains { $0.id == busy.id })
+    }
+
+    @Test func closingATabWhoseCommandIsPendingCloses() {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = pane.addTab(command: "make watch")
+        #expect(tab.commandRun.phase == .pending)
+        #expect(store.closeTabForXPC(id: tab.id) == .closed(paneClosed: false, sessionClosed: false))
+        #expect(!pane.tabs.contains { $0.id == tab.id })
+    }
+
+    @Test func closingATabWhoseCommandExitedCloses() throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = pane.addTab(command: "make watch")
+        tab.startWrappedCommand()
+        try tab.reportWrappedExit("0")
+        #expect(!tab.commandRun.phase.isRunning)
+        #expect(store.closeTabForXPC(id: tab.id) == .closed(paneClosed: false, sessionClosed: false))
+    }
+
+    @Test func forceClosesATabWhoseCommandIsRunning() {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let busy = pane.addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+        #expect(store.closeTabForXPC(id: busy.id, force: true) == .closed(paneClosed: false, sessionClosed: false))
+        #expect(!pane.tabs.contains { $0.id == busy.id })
+    }
+
+    @Test func forceStillRefusesTheAppsLastTab() {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let only = store.sessions[0].tree.allPanes[0].tabs[0]
+        #expect(store.closeTabForXPC(id: only.id, force: true) == .refusedLastTab)
+        #expect(store.sessions.count == 1)
+    }
+
+    @Test func aRefusedCloseKeepsTheTabsBellRows() async throws {
+        let store = EditVerbsTestSupport.makeStore(testDefaults)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let busy = pane.addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+        let row = store.seedBellRow(tabID: busy.id)
+
+        let response = await AppXPCService.editVerbResponse(verb: XPCVerb.tabClose, payload: try JSONEncoder().encode(TabCloseRequest(tabID: busy.id)), store: store)
+
+        #expect(response.ok == false)
+        #expect(response.error == "tab has a running process; close refused without confirmation")
+        #expect(store.bellFeed.entries.map(\.id) == [row.id])
+    }
+
+    @Test func tabCloseRequestWithoutForceDecodesAsNotForced() throws {
+        let id = UUID()
+        let request = try JSONDecoder().decode(TabCloseRequest.self, from: Data(#"{"tabID":"\#(id.uuidString)"}"#.utf8))
+        #expect(request.tabID == id)
+        #expect(request.force == nil)
+    }
 }

@@ -112,16 +112,22 @@ public enum BattyShortcuts {
             return
         }
         guard let window = appStore.keyWindowRuntime() else { return }
+        perform(action, in: window, appStore: appStore)
+    }
+
+    /// The per-window half of `run`, split out because `keyWindowRuntime()`
+    /// reads `NSApp.keyWindow`, which unit tests can't set.
+    static func perform(_ action: ShortcutAction, in window: WindowRuntime, appStore: AppStateStore) {
         switch action {
         case .newSession:
             window.addSession()
         case .closeTab:
-            // `WindowRuntime.closeFocusedTab()` itself branches on
-            // `SessionRuntime.focusedTerminalPane` (#0315 review round 2,
-            // finding 2): closes the active Tab for a `.terminal` focused
-            // pane, or the Pane itself otherwise (#0334) — no separate
-            // check needed here either way.
-            window.closeFocusedTab()
+            // The confirm-routed close, the same one the Tab menu item and
+            // the Command Palette use: a Tab whose `needsConfirmClose` is
+            // true raises `pendingCloseRequest` instead of closing. It also
+            // branches on `SessionRuntime.focusedTerminalPane`, closing a
+            // non-terminal focused Pane directly (#0334).
+            window.requestCloseFocusedTab()
         case .newTab:
             // Kind-gated via `focusedTerminalPane`, not `focusedPane`: a
             // non-terminal pane's one TabRuntime is a structural

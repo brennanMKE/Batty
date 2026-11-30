@@ -186,18 +186,9 @@ public final class TabRuntime: Identifiable {
     private var pendingNotification: (message: String?, at: Date)?
 
     /// Testability hook only (`internal`, reached via `@testable import` in
-    /// `BattyKitTests`) — lets a test force this Tab's ``needsConfirmClose``
-    /// to `true` without a live libghostty surface (#0398). `nil` (every
-    /// production `TabRuntime`, which never sets this) falls through to the
-    /// real `terminal.needsConfirmClose`, so production behavior is
-    /// unchanged: that predicate is itself hard-coded `false` by
-    /// `TerminalViewState+Polyfill.swift` until upstream `libghostty-spm`
-    /// exposes the real signal. Setting this is the *only* way any of the
-    /// seven close-confirmation call sites across
-    /// `WindowRuntime`/`AppStateStore`/`QuitConfirmation`/`RootWindowView`
-    /// can be driven `true` today, in any environment — not even a running
-    /// Beta with a real busy shell can do it, because the polyfill ignores
-    /// the surface entirely.
+    /// `BattyKitTests`): forces ``needsConfirmClose`` without a live
+    /// libghostty surface or a tracked command (#0398). `nil` (every
+    /// production `TabRuntime`) falls through to the real predicate.
     @ObservationIgnored
     var needsConfirmCloseOverride: Bool?
 
@@ -593,14 +584,16 @@ public final class TabRuntime: Identifiable {
         terminal.controller.setTerminalConfiguration(configuration)
     }
 
-    /// Whether this Tab has a process libghostty reports as still needing
-    /// confirmation to close. Single choke point every close-confirmation
-    /// call site reads (#0398) instead of reaching past this indirection to
-    /// `terminal.needsConfirmClose` directly — see
-    /// ``needsConfirmCloseOverride``'s doc comment for what the override
-    /// changes (tests only) and what it doesn't (the production signal).
+    /// Whether closing this Tab would end a live process, so a close must
+    /// ask (GUI) or be refused (CLI/MCP without force). The single choke
+    /// point every close-confirmation call site reads (#0398). Live today
+    /// only for a command Batty tracks (`-c` or `--wait`) while it runs
+    /// (#0779); `terminal.needsConfirmClose` is still stubbed `false` by
+    /// `TerminalViewState+Polyfill.swift`, so a command typed by hand in
+    /// the shell is not detected. `.pending` doesn't count: no process
+    /// exists yet, and a never-viewed Tab may never mount one.
     public var needsConfirmClose: Bool {
-        needsConfirmCloseOverride ?? terminal.needsConfirmClose
+        needsConfirmCloseOverride ?? (terminal.needsConfirmClose || commandRun.phase.isRunning)
     }
 
     /// Bridges libghostty's authoritative pwd signal into ``workingDirectory``

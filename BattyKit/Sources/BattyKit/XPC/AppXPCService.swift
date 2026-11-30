@@ -218,7 +218,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no pane to close")))
                     return
                 }
-                switch AppStateStore.shared.paneCloseForXPC(id: targetPaneID) {
+                switch AppStateStore.shared.paneCloseForXPC(id: targetPaneID, force: request.force ?? false) {
                 case .success(let reply):
                     guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane close reply")))
@@ -402,7 +402,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no session to target")))
                     return
                 }
-                switch AppStateStore.shared.sessionCloseForXPC(id: targetSessionID) {
+                switch AppStateStore.shared.sessionCloseForXPC(id: targetSessionID, force: request.force ?? false) {
                 case .success(let reply):
                     guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode session close reply")))

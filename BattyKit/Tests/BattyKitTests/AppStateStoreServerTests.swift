@@ -424,6 +424,17 @@ struct AppStateStoreServerTests {
         #expect(reply.processPanePending == nil)
     }
 
+    @Test func serverStopWithCloseTerminalStillClosesTheServersTab() async throws {
+        let fixture = ServerStoreFixture()
+        let (result, _, _) = try await fixture.listeningServer()
+        let tab = try #require(fixture.terminalTab(result))
+        tab.terminalDelegate.surfaceDidAttach()
+        #expect(tab.commandRun.phase == .none)
+        let reply = try await fixture.stop(result.entry, closeTerminal: true)
+        #expect(reply.closedTabIDs == [tab.id])
+        #expect(fixture.store.tabRuntime(id: tab.id) == nil)
+    }
+
     @Test func stopWithCloseTerminalClosesTheTerminalTabAndPane() async throws {
         let fixture = ServerStoreFixture()
         let (result, terminal, processPane) = try await fixture.listeningServer()

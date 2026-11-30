@@ -1027,14 +1027,14 @@ public final class AppStateStore {
     /// left. Counting panes is immune to that: an empty `WindowRuntime`
     /// contributes zero to the sum either way.
     @discardableResult
-    public func closePane(id paneID: UUID) -> PaneCloseOutcome {
+    public func closePane(id paneID: UUID, force: Bool = false) -> PaneCloseOutcome {
         let totalPanes = windows.reduce(0) { $0 + $1.sessions.reduce(0) { $0 + $1.tree.allPanes.count } }
         for window in windows where window.sessions.contains(where: { $0.tree.root.contains(paneID: paneID) }) {
             // #0396: this verb is XPC-only (see the doc comment above) — a
             // pane close that empties its Session is CLI-origin, not the
             // GUI/PTY-origin default `WindowRuntime.closePane` otherwise
             // assumes.
-            return window.closePane(id: paneID, refuseIfAppsLastPane: totalPanes == 1, fromCli: true)
+            return window.closePane(id: paneID, refuseIfAppsLastPane: totalPanes == 1, fromCli: true, force: force)
         }
         return .unknownPane
     }
@@ -1042,11 +1042,11 @@ public final class AppStateStore {
     /// The XPC `paneClose` verb: `closePane(id:)` plus a reply naming the
     /// Pane, its Session, the Pane's Tabs in order and whether the Session
     /// closed with it, captured before the close.
-    func paneCloseForXPC(id paneID: UUID) -> CLIOutcome<PaneCloseReply> {
+    func paneCloseForXPC(id paneID: UUID, force: Bool = false) -> CLIOutcome<PaneCloseReply> {
         let session = windows.flatMap(\.sessions).first { $0.tree.root.contains(paneID: paneID) }
         let tabIDs = session?.tree.allPanes.first { $0.id == paneID }?.tabs.map(\.id) ?? []
         let bells = bellFeed.rowCounts(matchingTabIDs: Set(tabIDs))
-        switch closePane(id: paneID) {
+        switch closePane(id: paneID, force: force) {
         case .closed:
             let sessionClosed = session.map { windowOwning(sessionID: $0.id) == nil }
             return .success(PaneCloseReply(paneID: paneID, sessionID: session?.id, closedTabIDs: tabIDs, sessionClosed: sessionClosed, removedBellCount: bells.total, removedUnreadBellCount: bells.unread))
@@ -1093,37 +1093,16 @@ public final class AppStateStore {
         /// stale/unknown-id case `AppXPCService` turns into a failure
         /// reply (CLI exit `4`).
         case unknownSession
-        /// At least one Tab across the session's panes has a process
-        /// libghostty reports as still needing confirmation to close
-        /// (`TerminalViewState.needsConfirmClose`) — the session-level
-        /// counterpart of `PaneCloseOutcome.needsConfirmation` (#0283):
-        /// there is no UI to confirm over XPC, so the close is refused
-        /// rather than silently bypassing the guard the user configured
-        /// or force-closing behind their back. The Sidebar's own "Close"
-        /// control now sweeps the same guard via `WindowRuntime
+        /// At least one Tab across the session's panes reports
+        /// `TabRuntime.needsConfirmClose` (today: a command Batty tracks,
+        /// `-c` / `--wait`, is running; #0779) — the session-level
+        /// counterpart of `PaneCloseOutcome.needsConfirmation` (#0283).
+        /// There is no UI to confirm over XPC, so the close is refused
+        /// unless the caller passed `force`. The Sidebar's own "Close"
+        /// control sweeps the same guard via `WindowRuntime
         /// .requestRemoveSession(id:)` (#0396) and raises a confirmation
-        /// dialog instead of refusing outright — the XPC verb stays
-        /// stricter because it is unattended and has no UI to raise that
-        /// dialog through. No `--force` flag exists to bypass this
-        /// (#0382's pinned decision, following #0283's, not reopened by
-        /// #0396).
-        ///
-        /// **Unreachable against a real process today, same as
-        /// `PaneCloseOutcome.needsConfirmation` one tier down**:
-        /// `TerminalViewState+Polyfill.swift` hard-codes
-        /// `needsConfirmClose` to an unconditional `false` pending an
-        /// upstream libghostty-spm change, so this branch cannot fire
-        /// against a live surface yet, regardless of caller
-        /// (`WindowRuntime.requestCloseFocusedTab()`'s doc comment notes
-        /// the same limitation honestly for its own confirmation gate).
-        /// It is, however, unit-testable as of #0398:
-        /// `TabRuntime.needsConfirmCloseOverride` lets a test force a Tab
-        /// to report busy without a live surface, so
-        /// `AppStateStoreCloseSessionForXPCTests` exercises this branch
-        /// directly. The logic here is correct for the day the polyfill is
-        /// removed: it scans every Tab across the session's Panes
-        /// (`allPanes.flatMap(\.tabs)`) and refuses before mutating
-        /// anything.
+        /// dialog instead. The scan covers every Tab across the session's
+        /// Panes and refuses before mutating anything.
         case needsConfirmation
         /// Closing would leave the app with zero sessions across every
         /// window — the session-level counterpart of `PaneCloseOutcome
@@ -1164,11 +1143,11 @@ public final class AppStateStore {
     /// session was the one selected) — mutating a background target must
     /// not steal focus or switch the active session (#0257).
     @discardableResult
-    public func closeSessionForXPC(id sessionID: UUID) -> SessionCloseOutcome {
+    public func closeSessionForXPC(id sessionID: UUID, force: Bool = false) -> SessionCloseOutcome {
         guard let window = windowOwning(sessionID: sessionID),
               let session = window.sessions.first(where: { $0.id == sessionID })
         else { return .unknownSession }
-        if session.tree.allPanes.flatMap(\.tabs).contains(where: { $0.needsConfirmClose }) {
+        if !force, session.tree.allPanes.flatMap(\.tabs).contains(where: { $0.needsConfirmClose }) {
             logger.notice("closeSessionForXPC: refused session=\(sessionID, privacy: .public) reason=needs-confirmation")
             return .needsConfirmation
         }
@@ -1184,12 +1163,12 @@ public final class AppStateStore {
     /// The XPC `sessionClose` verb: `closeSessionForXPC(id:)` plus a reply
     /// naming the Panes (tree order) and Tabs (Pane order) it closed,
     /// captured before the close.
-    func sessionCloseForXPC(id sessionID: UUID) -> CLIOutcome<SessionCloseReply> {
+    func sessionCloseForXPC(id sessionID: UUID, force: Bool = false) -> CLIOutcome<SessionCloseReply> {
         let panes = session(id: sessionID)?.tree.allPanes ?? []
         let paneIDs = panes.map(\.id)
         let tabIDs = panes.flatMap { $0.tabs.map(\.id) }
         let bells = bellFeed.rowCounts(matchingTabIDs: Set(tabIDs))
-        switch closeSessionForXPC(id: sessionID) {
+        switch closeSessionForXPC(id: sessionID, force: force) {
         case .closed:
             return .success(SessionCloseReply(sessionID: sessionID, closedPaneIDs: paneIDs, closedTabIDs: tabIDs, removedBellCount: bells.total, removedUnreadBellCount: bells.unread))
         case .unknownSession:
@@ -1986,7 +1965,9 @@ public final class AppStateStore {
 
     /// Called by `UITestDriver` (#0316: env-var-gated, compiled into the
     /// product but not a production caller today). Kept total anyway — see
-    /// `moveSessions`'s note above.
+    /// `moveSessions`'s note above. Closes without the running-command
+    /// confirmation; a user-facing close goes through
+    /// `requestCloseFocusedTab()` instead.
     public func closeFocusedTab() {
         guard let window = keyWindowOrFirstRegistered() else {
             logger.notice("closeFocusedTab: no window available (windows empty); ignoring")

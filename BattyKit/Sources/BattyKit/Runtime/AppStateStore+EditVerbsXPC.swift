@@ -6,8 +6,8 @@ import Foundation
 enum TabCloseOutcome: Equatable {
     case closed(paneClosed: Bool, sessionClosed: Bool)
     case unknownTab
-    /// Unreachable against a live surface today (the polyfill hard-codes
-    /// `needsConfirmClose` to false); testable via `TabRuntime.needsConfirmCloseOverride`.
+    /// The Tab runs a command Batty tracks (`-c` / `--wait`) and the close
+    /// wasn't forced (#0779).
     case needsConfirmation
     case refusedLastTab
 }
@@ -134,13 +134,13 @@ extension AppStateStore {
         return .success(TabRenameReply(tabID: id, title: TabTitleFormatter.chipTitle(for: tab)))
     }
 
-    func closeTabForXPC(id: UUID) -> TabCloseOutcome {
+    func closeTabForXPC(id: UUID, force: Bool = false) -> TabCloseOutcome {
         let totalTabs = windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.reduce(0) { $0 + $1.tabs.count }
         for window in windows {
             for session in window.sessions {
                 for pane in session.tree.allPanes {
                     guard let tab = pane.tabs.first(where: { $0.id == id }) else { continue }
-                    if tab.needsConfirmClose { return .needsConfirmation }
+                    if !force, tab.needsConfirmClose { return .needsConfirmation }
                     if totalTabs == 1 { return .refusedLastTab }
                     let paneID = pane.id
                     window.closeTab(id: id, fromCli: true)

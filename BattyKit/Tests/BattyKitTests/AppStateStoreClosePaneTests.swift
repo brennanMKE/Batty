@@ -492,4 +492,32 @@ struct AppStateStoreClosePaneTests {
 
         #expect(outcome == .refusedLastPane)
     }
+
+    @Test func closingAPaneWithARunningCommandTabIsRefused() {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let pane = session.tree.allPanes[0]
+        _ = session.tree.splitFocusedPane(direction: .horizontal)
+        let busy = pane.addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+
+        #expect(store.closePane(id: pane.id) == .needsConfirmation)
+        #expect(session.tree.allPanes.contains { $0.id == pane.id })
+    }
+
+    @Test func forceClosesAPaneWithARunningCommandTab() {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let session = store.sessions[0]
+        let pane = session.tree.allPanes[0]
+        _ = session.tree.splitFocusedPane(direction: .horizontal)
+        let busy = pane.addTab(command: "make watch")
+        busy.startWrappedCommand()
+        #expect(busy.commandRun.phase.isRunning)
+
+        #expect(store.closePane(id: pane.id, force: true) == .closed)
+        #expect(!session.tree.allPanes.contains { $0.id == pane.id })
+    }
 }

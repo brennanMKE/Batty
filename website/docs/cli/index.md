@@ -128,12 +128,13 @@ Hints: idempotent
 
 Close a session, ending every Tab's Terminal Session across its panes.
 
-Refused when a Tab needs confirmation to close (there is no force) or when it would leave Batty with no Session.
+Refused while a Tab's command or wait runs unless force, or if it would leave Batty with no Session.
 
 Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
+| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) instead of refusing. |
 | `--json` | flag | boolean | no | false |  |  | Emit the session id and the closed pane and tab ids and the Bell Feed rows removed as JSON. |
 | `--self` | flag | boolean | no | false |  |  | Close the session this command runs in (BATTY_SESSION_ID). |
 | `--session` | option | string | no |  |  |  | Session id to close (from `new` or `list --json`). Required unless --self. |
@@ -267,12 +268,13 @@ Hints: none
 
 Close every tab in the calling/target pane and remove it from the split.
 
-Deletes its Tabs' Bell Feed rows, your notify rows included; removedBellCount says how many. Leave it open while the user needs them.
+Deletes its Tabs' Bell Feed rows, notify rows included; removedBellCount says how many. Refused while a Tab's command or wait runs unless force.
 
 Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
+| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) instead of refusing. |
 | `--json` | flag | boolean | no | false |  |  | Emit the pane id, its session id, the closed tab ids, whether the session closed and the Bell Feed rows removed as JSON. |
 | `--pane` | option | string | no |  |  |  | Pane id to close (from `pane split` or `list --json`). Required unless --self. |
 | `--self` | flag | boolean | no | false |  |  | Close the pane this command runs in (BATTY_PANE_ID). |
@@ -392,12 +394,13 @@ Hints: idempotent
 
 Close a tab.
 
-Closing a Pane's last Tab closes the Pane, and a Session's last Tab closes the Session. Refused for a Tab with a running process and for the app's last Tab.
+Closing a Pane's last Tab closes the Pane; a Session's last Tab, the Session. Refused for the app's last Tab, or while its command or wait runs unless force.
 
 Hints: destructive
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
+| `--force` | flag | boolean | no | false |  |  | End a running command Batty started (-c or --wait) instead of refusing. |
 | `--json` | flag | boolean | no | false |  |  | Emit the tab id and whether its pane and session closed and the Bell Feed rows removed as JSON. |
 | `--self` | flag | boolean | no | false |  |  | Close the tab this command runs in (BATTY_TAB_ID). |
 | `--tab` | option | string | no |  |  |  | Tab id to close (from `list --json`). Required unless --self. |

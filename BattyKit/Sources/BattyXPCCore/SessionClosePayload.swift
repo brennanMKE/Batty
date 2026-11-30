@@ -19,9 +19,12 @@ import Foundation
 /// fallback `SessionFocusRequest.sessionID` uses.
 public nonisolated struct SessionCloseRequest: Codable, Sendable, Equatable {
     public let sessionID: UUID?
+    /// Absent (an older CLI) means false.
+    public let force: Bool?
 
-    public init(sessionID: UUID?) {
+    public init(sessionID: UUID?, force: Bool? = nil) {
         self.sessionID = sessionID
+        self.force = force
     }
 }
 
