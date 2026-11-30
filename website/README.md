@@ -89,34 +89,60 @@ The `SUFeedURL` in the Batty app's Info.plist must match wherever
 
 ## Per-release workflow
 
-When `scripts/release.sh` produces `dist/Batty-<sha>.dmg`:
+When `scripts/release.sh` produces `dist/Batty-<sha>.dmg` and
+`scripts/verify-dmg.sh` passes, in this order, from the repo root:
 
-1. Copy or symlink the DMG into `website/downloads/Batty-<version>.dmg`
-   (or a stable path the appcast entry points at).
-2. Append an `<item>` to `appcast.xml` per the schema documented inline
-   in the file (and `scripts/SPARKLE.md`). Include EdDSA signature from
-   `sign_update`.
-3. Add a `<article>` to `changelog.html` summarising user-visible
-   changes. Use the same id (`v0-1-0` etc.) the appcast's
+1. Copy the DMG to `website/downloads/Batty-<version>.dmg` and point the
+   home page's download button (`index.html`, `Download Batty <version>`)
+   at it.
+2. Paste the `<item>` that `release.sh` printed (or
+   `scripts/appcast-item.sh website/downloads/Batty-<version>.dmg`) as the
+   first item in `appcast.xml`; never hand-type it (`scripts/SPARKLE.md`).
+3. Add an `<article id="vX-Y-Z">` to the top of `changelog.html`
+   summarising user-visible changes. The id is the one the appcast's
    `<sparkle:releaseNotesLink>` references.
-4. Regenerate the CLI reference from the release's Prod build:
-   `python3 -I tools/build-cli-reference.py --refresh-json --cli /Applications/Batty.app/Contents/Resources/bin/batty`
-   (the installed release build), then commit `website/docs/cli/`.
-5. Package the skill: `python3 -I tools/build-agent-downloads.py`, then
-   commit `website/docs/skill/batty-cli-skill-<version>.zip` and
-   `batty-cli-skill-latest.zip`. `--check` confirms them.
-   Then regenerate the site index: `python3 -I tools/build-site-index.py`, and
-   commit `website/sitemap.xml`, `llms.txt` and `llms-full.txt` (also after any
-   page change, and after #0688 empties the hold).
-6. Update the Claude Code marketplace (user-run): in your clone of
-   `brennanMKE/batty-plugins`, run `tools/sync-claude-marketplace.sh <clone>`,
-   review the diff, then commit, tag `v<version>` and push it yourself.
-7. Deploy the site as described in [Deployment](#deployment) (pre-deploy
-   checks, dry run, real run, `curl -sI` checks).
-8. Attach the same DMG, as `Batty-<version>.dmg`, to the GitHub release
-   for the tag (`gh release create` / `gh release upload`; user-run or
-   explicitly approved, see `scripts/RELEASE.md` step 10). The appcast
-   enclosure keeps pointing at the website URL, not the GitHub asset.
+4. If this release ships pages that `.deploy-hold` holds, remove their
+   entries now, not earlier: the DMG exists, so nothing goes live before
+   the app it documents. Add the links to them in the same change.
+5. Mount the DMG and regenerate the CLI reference from its CLI, byte for
+   byte (`capabilities` never contacts the app):
+
+   ```bash
+   hdiutil attach -nobrowse -readonly website/downloads/Batty-<version>.dmg
+   python3 -I tools/build-cli-reference.py --refresh-json --cli /Volumes/Batty/Batty.app/Contents/Resources/bin/batty
+   python3 -I tools/build-docs-page.py --check --capabilities website/docs/cli/capabilities.json
+   hdiutil detach /Volumes/Batty
+   ```
+
+   The last check fails if the Docs page names a verb or flag the release
+   doesn't have; fix `docs/index.md` and run
+   `python3 -I tools/build-docs-page.py`.
+6. Regenerate the MCP snippets: `tools/build-agent-snippets.sh`
+   (`--check` must then exit 0).
+7. Package the skill: `python3 -I tools/build-agent-downloads.py`, which
+   writes `docs/skill/batty-cli-skill-<version>.zip` and
+   `batty-cli-skill-latest.zip`; `--check` confirms them.
+8. Regenerate the site index last, since it reads every page and the hold:
+   `python3 -I tools/build-site-index.py` (`sitemap.xml`, `llms.txt`,
+   `llms-full.txt`).
+9. Run every pre-deploy check in [Deployment](#deployment), including
+   `python3 -I tools/build-agent-downloads.py --check`, and commit
+   `website/` on `main`. After the commit lands on `main` (a squash-merge
+   makes a new date), run `python3 -I tools/build-site-index.py --check`
+   again and commit `sitemap.xml` if it reports it stale.
+10. Update the Claude Code marketplace (user-run): in your clone of
+    `brennanMKE/batty-plugins`, run
+    `tools/sync-claude-marketplace.sh <clone> --version <version>`
+    (`--dry-run` first), review the diff, then commit, tag `v<version>`
+    and push it yourself.
+11. Deploy the site as described in [Deployment](#deployment) (pre-deploy
+    checks, dry run, real run, `curl -sI` checks). For a release that
+    released held pages, also check each of them and every link in
+    `llms.txt` and `sitemap.xml` returns 200.
+12. Attach the same DMG, as `Batty-<version>.dmg`, to the GitHub release
+    for the tag (`gh release create` / `gh release upload`; user-run or
+    explicitly approved, see `scripts/RELEASE.md` step 10). The appcast
+    enclosure keeps pointing at the website URL, not the GitHub asset.
 
 Sparkle picks up the new entry on the next poll. Most users see the
 update prompt within a few hours.

@@ -242,6 +242,7 @@ TEMPLATE = """<!doctype html>
     <footer>
         <nav>
             <a href="../demo.html">Demo</a>
+            <a href="index.html">Docs</a>
             <a href="../changelog.html">Changelog</a>
             <a href="../privacy.html">Privacy</a>
             <a href="https://github.com/brennanMKE/Batty/issues">Report an issue</a>
