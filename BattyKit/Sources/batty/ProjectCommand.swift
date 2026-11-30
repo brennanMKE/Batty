@@ -214,7 +214,7 @@ struct ProjectOpenCommand: ParsableCommand {
 }
 
 extension ProjectOpenCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "The name matches case-insensitively. New or changed startup commands need the user's approval in Batty; unanswered within \(ProjectOpenRequest.confirmationBoundSeconds) seconds, nothing opens (exit 8)." }
+    nonisolated static var agentNotes: String? { "New or changed startup commands need the user's approval in Batty; unanswered within \(ProjectOpenRequest.confirmationBoundSeconds) seconds, nothing opens (exit 8)." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [

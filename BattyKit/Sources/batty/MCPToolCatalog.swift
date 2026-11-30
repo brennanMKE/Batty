@@ -15,13 +15,23 @@ nonisolated struct MCPTool: Sendable, Equatable {
             "name": .string(name),
             "description": .string(description),
             "inputSchema": inputSchema,
-            "annotations": .object([
-                "readOnlyHint": .bool(annotations.readOnlyHint),
-                "destructiveHint": .bool(annotations.destructiveHint),
-                "idempotentHint": .bool(annotations.idempotentHint),
-                "openWorldHint": .bool(annotations.openWorldHint),
-            ]),
+            "annotations": .object(listedAnnotations),
         ])
+    }
+
+    /// Hints at their MCP spec defaults (readOnly false, destructive true,
+    /// idempotent false, openWorld true) are omitted; destructive and
+    /// idempotent mean nothing for a read-only tool.
+    private var listedAnnotations: [String: MCPJSONValue] {
+        var hints: [String: MCPJSONValue] = [:]
+        if annotations.readOnlyHint {
+            hints["readOnlyHint"] = .bool(true)
+        } else {
+            if !annotations.destructiveHint { hints["destructiveHint"] = .bool(false) }
+            if annotations.idempotentHint { hints["idempotentHint"] = .bool(true) }
+        }
+        if !annotations.openWorldHint { hints["openWorldHint"] = .bool(false) }
+        return hints
     }
 }
 
@@ -84,6 +94,7 @@ nonisolated struct MCPToolCatalog: Sendable {
     /// MCP text names the tool's own parameters by schema key (`` `timeout` ``);
     /// `capabilities` and `--help` keep the CLI spelling.
     private static func tool(for verb: CapabilitiesVerbPayload) -> MCPTool {
+        let name = toolName(forVerbPath: verb.name)
         let hidden = hiddenKeys(verb)
         let spellings = MCPParameterText.spellings(for: verb, hidden: hidden)
         let mcpText = { (text: String) in MCPParameterText.rewrite(text, spellings: spellings) }
@@ -97,10 +108,11 @@ nonisolated struct MCPToolCatalog: Sendable {
         }
         var properties: [String: MCPJSONValue] = [:]
         for (key, property) in verb.inputSchema.properties where !hidden.contains(key) {
-            var schema: [String: MCPJSONValue] = [
-                "type": .string(property.type),
-                "description": .string(mcpText(property.description)),
-            ]
+            var schema: [String: MCPJSONValue] = ["type": .string(property.type)]
+            let text = MCPToolText.description(tool: name, key: key, cliText: mcpText(property.description), rewrite: mcpText)
+            if !text.isEmpty {
+                schema["description"] = .string(text)
+            }
             if property.type == "array" {
                 schema["items"] = .object(["type": .string("string")])
             }
@@ -113,22 +125,23 @@ nonisolated struct MCPToolCatalog: Sendable {
             if let maximum = property.maximum {
                 schema["maximum"] = .int(maximum)
             }
-            if let value = property.defaultValue, let typed = typedDefault(value, type: property.type) {
+            if let value = property.defaultValue, let typed = typedDefault(value, type: property.type), typed != .bool(false) {
                 schema["default"] = typed
             }
             properties[key] = .object(schema)
         }
         let required = verb.inputSchema.required.filter { !hidden.contains($0) }.sorted()
-        let inputSchema: MCPJSONValue = .object([
+        var schema: [String: MCPJSONValue] = [
             "type": .string("object"),
             "properties": .object(properties),
-            "required": .array(required.map(MCPJSONValue.string)),
-            "additionalProperties": .bool(false),
-        ])
+        ]
+        if !required.isEmpty {
+            schema["required"] = .array(required.map(MCPJSONValue.string))
+        }
         return MCPTool(
-            name: toolName(forVerbPath: verb.name),
+            name: name,
             description: description,
-            inputSchema: inputSchema,
+            inputSchema: .object(schema),
             annotations: verb.annotations,
             verb: verb
         )

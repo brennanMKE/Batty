@@ -63,7 +63,7 @@ struct ReminderListCommand: ParsableCommand {
 }
 
 extension ReminderListCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Lists every Session's Reminders unless session or self is given (no BATTY_SESSION_ID fallback); the reply echoes sessionID when filtered." }
+    nonisolated static var agentNotes: String? { "Every Session's Reminders unless session or self (no BATTY_SESSION_ID fallback)." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [

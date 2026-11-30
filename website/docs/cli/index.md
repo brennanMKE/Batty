@@ -70,7 +70,7 @@ Hints: read-only, idempotent
 
 Post a notification into the Bell Feed.
 
-Closing the Tab deletes this row, read or not; notify a Tab you'll keep open if the user must still see it.
+Closing the Tab deletes this row; notify a Tab you'll keep open if the user must still see it.
 
 Hints: none
 
@@ -128,7 +128,7 @@ Hints: idempotent
 
 Close a session, ending every Tab's Terminal Session across its panes.
 
-Refused while a Tab's command or wait runs unless force, or if it would leave Batty with no Session.
+Refused while a Tab's command runs unless force, or if it would leave Batty with no Session.
 
 Hints: destructive
 
@@ -145,7 +145,7 @@ Hints: destructive
 
 Set, replace or cancel a session's Reminder.
 
-Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one). `reminder cancel` cancels one by id.
+A new Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time. `reminder cancel` cancels one by id.
 
 Hints: none
 
@@ -184,7 +184,7 @@ Hints: idempotent
 
 Set or reset a session's color, symbol and Theme.
 
-Every value is checked before anything changes. Theme names ignore case. A Session opened from a Project takes its symbol from the Project.
+Every value is checked before anything changes. A Session opened from a Project takes its symbol from the Project.
 
 Hints: idempotent
 
@@ -210,7 +210,7 @@ Hints: idempotent
 
 Mute a session's notifications.
 
-New bells from the Session add no Bell Feed row and no notification; rows already in the Feed stay. Muting a muted Session succeeds.
+New bells from the Session add no Bell Feed row or notification; rows already in the Feed stay.
 
 Hints: idempotent
 
@@ -255,11 +255,11 @@ Hints: none
 | `--view` | option | string | no | terminal | terminal, git-status, process-status, lm-studio-dashboard, system-metrics |  | Pane content kind for the new pane. Defaults to terminal. A non-terminal --view pane does not take focus. |
 | `--wait` | flag | boolean | no | false |  |  | Type the command into a shell and wait for it to finish, then report its exit status. Needs bash or zsh. Blocks up to --timeout; MCP callers should pass a timeout below their client's tool-call limit. The command runs in a subshell, so `exit N` ends only the command and reports N; `cd` and `export` don't carry over into the Tab's shell. Exits 0 when the command exits 0, 9 when it exits non-zero, 10 when the wait ends without an exit status; the reply carries exitCode and waitResult. |
 
-- --unique requires a non-terminal --view <kind> (there is no sensible "the terminal pane" to find)
-- --command is not valid with a non-terminal --view <kind> (non-terminal panes have no shell); omitting --view (which defaults to terminal) is fine
-- --cwd is not valid with a non-terminal --view <kind> (only terminal panes take --cwd; git-status takes --path)
+- --unique requires a non-terminal --view <kind>
+- --command needs a terminal --view (the default)
+- --cwd needs a terminal --view
 - --pid is only valid with --view process-status
-- --path is not valid with --view <kind> (only git-status accepts --path)
+- --path is only valid with --view git-status
 - --wait requires -c/--command
 - --timeout requires --wait
 - --notify requires -c/--command
@@ -268,7 +268,7 @@ Hints: none
 
 Close every tab in the calling/target pane and remove it from the split.
 
-Deletes its Tabs' Bell Feed rows, notify rows included; removedBellCount says how many. Refused while a Tab's command or wait runs unless force.
+Deletes its Tabs' Bell Feed rows (removedBellCount). Refused while a Tab's command runs unless force.
 
 Hints: destructive
 
@@ -307,7 +307,7 @@ Hints: idempotent
 
 Show (un-hide) a pane by id, printing nothing on success.
 
-Needs the Pane's id (a hidden Pane has no shell to call from); find it with `list` (`isHidden`).
+A hidden Pane has no shell to call from; find its id with `list` (`isHidden`).
 
 Hints: idempotent
 
@@ -332,7 +332,7 @@ Hints: read-only, idempotent
 
 Report whether the command a Pane's Tab was started with is pending, running or exited, with its exit status and duration. Only observes; never sends input.
 
-state is about the command the Tab was started with (-c or --wait). A server's terminal Tab reports none, with its server in server; use server_wait or server_list for it.
+state is about the command the Tab was started with (-c or --wait). A server's terminal Tab reports none; use server_wait or server_list for it.
 
 Hints: read-only, idempotent
 
@@ -394,7 +394,7 @@ Hints: idempotent
 
 Close a tab.
 
-Closing a Pane's last Tab closes the Pane; a Session's last Tab, the Session. Refused for the app's last Tab, or while its command or wait runs unless force.
+A Pane's last Tab closes the Pane; a Session's last, the Session. Refused for the app's last Tab, or while its command runs unless force.
 
 Hints: destructive
 
@@ -423,7 +423,7 @@ Hints: read-only, idempotent
 
 Open a saved Project as a Session, or focus its Session if one is open.
 
-The name matches case-insensitively. New or changed startup commands need the user's approval in Batty; unanswered within 120 seconds, nothing opens (exit 8).
+New or changed startup commands need the user's approval in Batty; unanswered within 120 seconds, nothing opens (exit 8).
 
 Hints: none
 
@@ -437,7 +437,7 @@ Hints: none
 
 Save a new Project: its root, look, layout and background.
 
-Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Defaults: blue, folder. A name in use fails; use project edit. Startup commands are approved on first open.
+Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Defaults: blue, folder. A name in use fails; use project edit.
 
 Hints: none
 
@@ -482,7 +482,7 @@ Hints: none
 
 Change the given fields of a saved Project.
 
-Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout; open Sessions get a layout change the next time the Project opens.
+Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout, which open Sessions get at the next open.
 
 Hints: idempotent
 
@@ -541,7 +541,7 @@ Hints: read-only, idempotent
 
 Set the background of a live session, pane or tab.
 
-A new image starts at 30% opacity unless opacity is given; replacing an image keeps its opacity. Only opacity/terminal-opacity changes the current image. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project.
+A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project.
 
 Hints: idempotent
 
@@ -571,7 +571,7 @@ Hints: idempotent
 
 List pending and due Reminders.
 
-Lists every Session's Reminders unless session or self is given (no BATTY_SESSION_ID fallback); the reply echoes sessionID when filtered.
+Every Session's Reminders unless session or self (no BATTY_SESSION_ID fallback).
 
 Hints: read-only, idempotent
 
@@ -600,7 +600,7 @@ Hints: destructive
 
 List the Bell Feed's rows, newest first.
 
-Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session. repeatCount is the row's total bells: 1 when it rang once.
+Every Session's rows unless session or self; the reply echoes sessionID and unreadOnly. repeatCount is the row's total bells: 1 when it rang once.
 
 Hints: read-only, idempotent
 
@@ -617,7 +617,7 @@ Hints: read-only, idempotent
 
 Mark Bell Feed rows read.
 
-Rows stay in the Feed and focus doesn't move. With no target, the calling Session. The reply names the target it marked: sessionID, tabID or all.
+Rows stay in the Feed; focus doesn't move. No target: the calling Session.
 
 Hints: idempotent
 
@@ -634,7 +634,7 @@ Hints: idempotent
 
 Go to the newest unread Bell Feed row.
 
-Brings Batty forward on the row's Session, Pane and Tab and marks it read; repeated calls walk older unread rows. Nothing unread: nothing happens.
+Brings Batty forward on the row's Tab and marks it read; repeated calls walk older unread rows.
 
 Hints: none
 
@@ -648,7 +648,7 @@ Hints: none
 
 Run a dev server in a terminal Pane and list it in the toolbar's Servers, printing the server's id.
 
-Runs in a new terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process's directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port again reuses and restarts the server. Other Sessions find it by --name with `server list` or `server wait`.
+Runs in a terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process's directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port reuses and restarts the server; other Sessions find it by --name with `server wait`.
 
 Hints: none
 
@@ -670,7 +670,7 @@ Hints: none
 
 List a server already listening on 127.0.0.1 in the toolbar's Servers and watch its process, printing the server's id.
 
-Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server. Closing its Process Status Pane keeps it listed; no-process-view skips the Pane.
+Fails when nothing of yours listens on the port. Batty never stops or restarts it; `server unshare` unlists it. The same port returns the same server. no-process-view skips the Process Status Pane.
 
 Hints: idempotent
 
@@ -691,7 +691,7 @@ Hints: idempotent
 
 Serve a folder on 127.0.0.1, printing the server's id.
 
-Uses photon when installed, else Batty's built-in server (which reloads open pages on file changes unless no-inject). Binds 127.0.0.1 only. The same folder again reuses its server.
+Uses photon when installed, else Batty's built-in server (live reload unless no-inject). The same folder reuses its server.
 
 Hints: none
 
@@ -713,7 +713,7 @@ Hints: none
 
 List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url.
 
-Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp.
+Every server unless session or self (no BATTY_SESSION_ID fallback). sessionID is the Session holding its terminal Pane; paths use /tmp, not /private/tmp.
 
 Hints: read-only, idempotent
 
@@ -730,7 +730,7 @@ Hints: read-only, idempotent
 
 Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.
 
-A stop closes the server's Process Status Pane unless it watches another process or is its Session's only Pane; close-terminal also closes the terminal Tab. closedPaneIDs and closedTabIDs list what closed. An exitCode with signal set is the requested stop, not a crash.
+Closes its Process Status Pane unless that watches another process or is the Session's only Pane; close-terminal also closes the terminal Tab (closedPaneIDs/closedTabIDs). An exitCode with signal set is the requested stop.
 
 Hints: destructive, idempotent
 
@@ -746,7 +746,7 @@ Hints: destructive, idempotent
 
 Stop a server Batty started and run its command again. Refused for a shared server.
 
-The reply's signal is how Batty's stop ended the previous process; state, pid, exitCode and waitResult describe the new one.
+The reply's signal is how the stop ended the previous process; the other fields describe the new one.
 
 Hints: destructive
 
@@ -763,7 +763,7 @@ Hints: destructive
 
 Remove a shared server from the toolbar's Servers without signalling it. Refused for a server Batty started.
 
-Closes the server's Process Status Pane unless it watches another process or is its Session's only Pane; the reply lists it in closedPaneIDs.
+Closes its Process Status Pane unless that watches another process or is the Session's only Pane.
 
 Hints: none
 
@@ -778,7 +778,7 @@ Hints: none
 
 Share a listed server on your tailnet with tailscale serve, printing its id and tailnet URL; --off stops.
 
-Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made: on off, when the server leaves the list, and when Batty quits.
+Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made.
 
 Hints: idempotent, open-world
 
@@ -794,7 +794,7 @@ Hints: idempotent, open-world
 
 Wait until a server, named by id, port or name, is listening, has ended, or --timeout passes.
 
-For a multi-agent handoff: a port or name may name a server another agent hasn't started yet; an id must exist now. Returns at once for a server already listening. The reply's server has the server list fields.
+A port or name may name a server another agent hasn't started yet; an id must exist now. Returns at once if it's already listening.
 
 Hints: read-only, idempotent
 

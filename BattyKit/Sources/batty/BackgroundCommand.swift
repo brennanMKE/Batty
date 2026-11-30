@@ -198,7 +198,7 @@ struct BackgroundApplyCommand: ParsableCommand {
 }
 
 extension BackgroundApplyCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "A new image starts at 30% opacity unless opacity is given; replacing an image keeps its opacity. Only opacity/terminal-opacity changes the current image. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project." }
+    nonisolated static var agentNotes: String? { "A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         func option(_ key: String, _ description: String, type: String = "string", minimum: Int? = nil, maximum: Int? = nil) -> CapabilitiesPropertyPayload {

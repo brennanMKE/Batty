@@ -116,10 +116,7 @@ struct MCPToolCatalogTests {
         }
         for tool in catalog().tools {
             walk(tool.inputSchema, path: tool.name)
-            guard case let .array(required)? = tool.inputSchema["required"] else {
-                Issue.record("\(tool.name) has no required array")
-                continue
-            }
+            guard case let .array(required)? = tool.inputSchema["required"] else { continue }
             for case let .string(key) in required {
                 #expect(properties(tool)[key] != nil, "\(tool.name) requires undeclared \(key)")
             }
@@ -601,9 +598,62 @@ struct MCPToolCatalogTests {
         let tools = catalog().tools
         let total = tools.reduce(0) { $0 + $1.description.count }
         print("MCP tool descriptions total: \(total) characters")
-        #expect(total <= 11_000, "\(total) characters")
+        #expect(total <= 9_700, "\(total) characters")
         for tool in tools {
             #expect((tool.verb.agentNotes?.count ?? 0) <= 300, "\(tool.name)")
+        }
+    }
+
+    @Test(arguments: [flagOn, flagOff])
+    func toolsListStaysWithinByteBudget(flags: FeatureFlags) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let bytes = try encoder.encode(MCPJSONValue.array(catalog(flags).tools.map(\.listEntry))).count
+        print("MCP tools/list tools array: \(bytes) bytes")
+        #expect(bytes <= 38_500, "\(bytes) bytes")
+    }
+
+    @Test func listedAnnotationsDecodeToTheCapabilitiesHints() throws {
+        func hints(_ name: String) throws -> [String: MCPJSONValue] {
+            let tool = try #require(catalog().tool(named: name))
+            guard case let .object(fields)? = tool.listEntry["annotations"] else { return [:] }
+            return fields
+        }
+        for tool in catalog().tools {
+            let listed = try hints(tool.name)
+            func flag(_ key: String, _ fallback: Bool) -> Bool {
+                if case let .bool(value)? = listed[key] { return value }
+                return fallback
+            }
+            let readOnly = flag("readOnlyHint", false)
+            #expect(readOnly == tool.annotations.readOnlyHint, "\(tool.name)")
+            #expect(flag("openWorldHint", true) == tool.annotations.openWorldHint, "\(tool.name)")
+            if !readOnly {
+                #expect(flag("destructiveHint", true) == tool.annotations.destructiveHint, "\(tool.name)")
+                #expect(flag("idempotentHint", false) == tool.annotations.idempotentHint, "\(tool.name)")
+            }
+        }
+        #expect(try hints("list") == ["openWorldHint": .bool(false), "readOnlyHint": .bool(true)])
+        #expect(try hints("pane_close") == ["openWorldHint": .bool(false)])
+        #expect(try hints("server_tailnet") == ["destructiveHint": .bool(false), "idempotentHint": .bool(true)])
+    }
+
+    @Test func toolSchemasOmitEmptyRequiredAndFalseDefaults() {
+        for tool in catalog().tools {
+            let listed: [String]
+            if case let .array(values)? = tool.inputSchema["required"] {
+                #expect(!values.isEmpty, "\(tool.name)")
+                listed = values.compactMap { if case let .string(key) = $0 { key } else { nil } }
+            } else {
+                listed = []
+            }
+            for (key, schema) in properties(tool) {
+                #expect(schema["default"] != .bool(false), "\(tool.name).\(key)")
+            }
+            let hidden = MCPToolCatalog.hiddenKeys(tool.verb)
+            for key in tool.verb.inputSchema.required where !hidden.contains(key) {
+                #expect(listed.contains(key), "\(tool.name) misses required \(key)")
+            }
         }
     }
 

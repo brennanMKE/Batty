@@ -102,7 +102,7 @@ struct TabCloseCommand: ParsableCommand {
 }
 
 extension TabCloseCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Closing a Pane's last Tab closes the Pane; a Session's last Tab, the Session. Refused for the app's last Tab, or while its command or wait runs unless force." }
+    nonisolated static var agentNotes: String? { "A Pane's last Tab closes the Pane; a Session's last, the Session. Refused for the app's last Tab, or while its command runs unless force." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [

@@ -693,7 +693,7 @@ private nonisolated let portProperty = CapabilitiesPropertyPayload(cliKind: .opt
 private nonisolated let timeoutProperty = CapabilitiesPropertyPayload(cliKind: .option, names: ["--timeout"], type: "number", description: "Seconds --wait waits, at most 86400. Defaults to 60.", required: false, defaultValue: "60", maximum: Int(WaitTimeout.maximumSeconds))
 
 extension ServerStartCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Runs in a new terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process's directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port again reuses and restarts the server. Other Sessions find it by --name with `server list` or `server wait`." }
+    nonisolated static var agentNotes: String? { "Runs in a terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process's directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port reuses and restarts the server; other Sessions find it by --name with `server wait`." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -713,7 +713,7 @@ extension ServerStartCommand: CapabilitiesDescribable {
 }
 
 extension ServerShareCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server. Closing its Process Status Pane keeps it listed; no-process-view skips the Pane." }
+    nonisolated static var agentNotes: String? { "Fails when nothing of yours listens on the port. Batty never stops or restarts it; `server unshare` unlists it. The same port returns the same server. no-process-view skips the Process Status Pane." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -734,7 +734,7 @@ extension ServerShareCommand: CapabilitiesDescribable {
 private nonisolated let waitProperty = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.", required: false, defaultValue: "false")
 
 extension ServerListCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item's sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp." }
+    nonisolated static var agentNotes: String? { "Every server unless session or self (no BATTY_SESSION_ID fallback). sessionID is the Session holding its terminal Pane; paths use /tmp, not /private/tmp." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -749,7 +749,7 @@ extension ServerListCommand: CapabilitiesDescribable {
 }
 
 extension ServerServeCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Uses photon when installed, else Batty's built-in server (which reloads open pages on file changes unless no-inject). Binds 127.0.0.1 only. The same folder again reuses its server." }
+    nonisolated static var agentNotes: String? { "Uses photon when installed, else Batty's built-in server (live reload unless no-inject). The same folder reuses its server." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -778,7 +778,7 @@ private nonisolated func controlSchema(extra: [String: CapabilitiesPropertyPaylo
 }
 
 extension ServerStopCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "A stop closes the server's Process Status Pane unless it watches another process or is its Session's only Pane; close-terminal also closes the terminal Tab. closedPaneIDs and closedTabIDs list what closed. An exitCode with signal set is the requested stop, not a crash." }
+    nonisolated static var agentNotes: String? { "Closes its Process Status Pane unless that watches another process or is the Session's only Pane; close-terminal also closes the terminal Tab (closedPaneIDs/closedTabIDs). An exitCode with signal set is the requested stop." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         controlSchema(extra: [
@@ -789,7 +789,7 @@ extension ServerStopCommand: CapabilitiesDescribable {
 }
 
 extension ServerRestartCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "The reply's signal is how Batty's stop ended the previous process; state, pid, exitCode and waitResult describe the new one." }
+    nonisolated static var agentNotes: String? { "The reply's signal is how the stop ended the previous process; the other fields describe the new one." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         controlSchema(extra: [
@@ -801,7 +801,7 @@ extension ServerRestartCommand: CapabilitiesDescribable {
 }
 
 extension ServerWaitCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "For a multi-agent handoff: a port or name may name a server another agent hasn't started yet; an id must exist now. Returns at once for a server already listening. The reply's server has the server list fields." }
+    nonisolated static var agentNotes: String? { "A port or name may name a server another agent hasn't started yet; an id must exist now. Returns at once if it's already listening." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -817,13 +817,13 @@ extension ServerWaitCommand: CapabilitiesDescribable {
 }
 
 extension ServerUnshareCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Closes the server's Process Status Pane unless it watches another process or is its Session's only Pane; the reply lists it in closedPaneIDs." }
+    nonisolated static var agentNotes: String? { "Closes its Process Status Pane unless that watches another process or is the Session's only Pane." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { controlSchema() }
 }
 
 extension ServerTailnetCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made: on off, when the server leaves the list, and when Batty quits." }
+    nonisolated static var agentNotes: String? { "Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [

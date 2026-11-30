@@ -310,7 +310,7 @@ struct SessionCloseCommand: ParsableCommand {
 }
 
 extension SessionCloseCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Refused while a Tab's command or wait runs unless force, or if it would leave Batty with no Session." }
+    nonisolated static var agentNotes: String? { "Refused while a Tab's command runs unless force, or if it would leave Batty with no Session." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [

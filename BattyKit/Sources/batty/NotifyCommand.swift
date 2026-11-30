@@ -95,7 +95,7 @@ struct NotifyCommand: ParsableCommand {
 }
 
 extension NotifyCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Closing the Tab deletes this row, read or not; notify a Tab you'll keep open if the user must still see it." }
+    nonisolated static var agentNotes: String? { "Closing the Tab deletes this row; notify a Tab you'll keep open if the user must still see it." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(

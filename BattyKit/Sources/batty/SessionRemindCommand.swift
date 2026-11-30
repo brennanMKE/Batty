@@ -151,7 +151,7 @@ struct SessionRemindCommand: ParsableCommand {
 }
 
 extension SessionRemindCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Setting a Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time (9:00 AM until the user picks one). `reminder cancel` cancels one by id." }
+    nonisolated static var agentNotes: String? { "A new Reminder replaces the Session's existing one; cancel succeeds when none is pending. tomorrow without at fires at the app's Tomorrow time. `reminder cancel` cancels one by id." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(

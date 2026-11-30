@@ -189,7 +189,7 @@ struct BellJumpCommand: ParsableCommand {
 }
 
 extension BellListCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Lists every Session's rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session. repeatCount is the row's total bells: 1 when it rang once." }
+    nonisolated static var agentNotes: String? { "Every Session's rows unless session or self; the reply echoes sessionID and unreadOnly. repeatCount is the row's total bells: 1 when it rang once." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
@@ -207,7 +207,7 @@ extension BellListCommand: CapabilitiesDescribable {
 }
 
 extension BellClearCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Rows stay in the Feed and focus doesn't move. With no target, the calling Session. The reply names the target it marked: sessionID, tabID or all." }
+    nonisolated static var agentNotes: String? { "Rows stay in the Feed; focus doesn't move. No target: the calling Session." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
@@ -225,7 +225,7 @@ extension BellClearCommand: CapabilitiesDescribable {
 }
 
 extension BellJumpCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Brings Batty forward on the row's Session, Pane and Tab and marks it read; repeated calls walk older unread rows. Nothing unread: nothing happens." }
+    nonisolated static var agentNotes: String? { "Brings Batty forward on the row's Tab and marks it read; repeated calls walk older unread rows." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(

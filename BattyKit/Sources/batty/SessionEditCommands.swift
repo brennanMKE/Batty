@@ -147,7 +147,7 @@ struct SessionSetCommand: ParsableCommand {
 }
 
 extension SessionSetCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Every value is checked before anything changes. Theme names ignore case. A Session opened from a Project takes its symbol from the Project." }
+    nonisolated static var agentNotes: String? { "Every value is checked before anything changes. A Session opened from a Project takes its symbol from the Project." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         func option(_ key: String, _ description: String, enumValues: [String]? = nil) -> CapabilitiesPropertyPayload {

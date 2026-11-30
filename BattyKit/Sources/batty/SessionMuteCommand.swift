@@ -72,7 +72,7 @@ private nonisolated let sessionMuteSchema = CapabilitiesInputSchemaPayload(
 )
 
 extension SessionMuteCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "New bells from the Session add no Bell Feed row and no notification; rows already in the Feed stay. Muting a muted Session succeeds." }
+    nonisolated static var agentNotes: String? { "New bells from the Session add no Bell Feed row or notification; rows already in the Feed stay." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { sessionMuteSchema }
 }

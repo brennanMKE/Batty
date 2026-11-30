@@ -76,7 +76,7 @@
         </table>
         <h3 id="verb-notify"><code>batty notify</code></h3>
         <p>Post a notification into the Bell Feed.</p>
-        <p>Closing the Tab deletes this row, read or not; notify a Tab you&#x27;ll keep open if the user must still see it.</p>
+        <p>Closing the Tab deletes this row; notify a Tab you&#x27;ll keep open if the user must still see it.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -124,7 +124,7 @@
         </table>
         <h3 id="verb-session-close"><code>batty session close</code></h3>
         <p>Close a session, ending every Tab&#x27;s Terminal Session across its panes.</p>
-        <p>Refused while a Tab&#x27;s command or wait runs unless force, or if it would leave Batty with no Session.</p>
+        <p>Refused while a Tab&#x27;s command runs unless force, or if it would leave Batty with no Session.</p>
         <p>Hints: destructive</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -140,7 +140,7 @@
         </ul>
         <h3 id="verb-session-remind"><code>batty session remind</code></h3>
         <p>Set, replace or cancel a session&#x27;s Reminder.</p>
-        <p>Setting a Reminder replaces the Session&#x27;s existing one; cancel succeeds when none is pending. tomorrow without at fires at the app&#x27;s Tomorrow time (9:00 AM until the user picks one). `reminder cancel` cancels one by id.</p>
+        <p>A new Reminder replaces the Session&#x27;s existing one; cancel succeeds when none is pending. tomorrow without at fires at the app&#x27;s Tomorrow time. `reminder cancel` cancels one by id.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -178,7 +178,7 @@
         </ul>
         <h3 id="verb-session-set"><code>batty session set</code></h3>
         <p>Set or reset a session&#x27;s color, symbol and Theme.</p>
-        <p>Every value is checked before anything changes. Theme names ignore case. A Session opened from a Project takes its symbol from the Project.</p>
+        <p>Every value is checked before anything changes. A Session opened from a Project takes its symbol from the Project.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -203,7 +203,7 @@
         </ul>
         <h3 id="verb-session-mute"><code>batty session mute</code></h3>
         <p>Mute a session&#x27;s notifications.</p>
-        <p>New bells from the Session add no Bell Feed row and no notification; rows already in the Feed stay. Muting a muted Session succeeds.</p>
+        <p>New bells from the Session add no Bell Feed row or notification; rows already in the Feed stay.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -245,18 +245,18 @@
             </tbody>
         </table>
         <ul>
-            <li>--unique requires a non-terminal --view &lt;kind&gt; (there is no sensible &quot;the terminal pane&quot; to find)</li>
-            <li>--command is not valid with a non-terminal --view &lt;kind&gt; (non-terminal panes have no shell); omitting --view (which defaults to terminal) is fine</li>
-            <li>--cwd is not valid with a non-terminal --view &lt;kind&gt; (only terminal panes take --cwd; git-status takes --path)</li>
+            <li>--unique requires a non-terminal --view &lt;kind&gt;</li>
+            <li>--command needs a terminal --view (the default)</li>
+            <li>--cwd needs a terminal --view</li>
             <li>--pid is only valid with --view process-status</li>
-            <li>--path is not valid with --view &lt;kind&gt; (only git-status accepts --path)</li>
+            <li>--path is only valid with --view git-status</li>
             <li>--wait requires -c/--command</li>
             <li>--timeout requires --wait</li>
             <li>--notify requires -c/--command</li>
         </ul>
         <h3 id="verb-pane-close"><code>batty pane close</code></h3>
         <p>Close every tab in the calling/target pane and remove it from the split.</p>
-        <p>Deletes its Tabs&#x27; Bell Feed rows, notify rows included; removedBellCount says how many. Refused while a Tab&#x27;s command or wait runs unless force.</p>
+        <p>Deletes its Tabs&#x27; Bell Feed rows (removedBellCount). Refused while a Tab&#x27;s command runs unless force.</p>
         <p>Hints: destructive</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -291,7 +291,7 @@
         </table>
         <h3 id="verb-pane-show"><code>batty pane show</code></h3>
         <p>Show (un-hide) a pane by id, printing nothing on success.</p>
-        <p>Needs the Pane&#x27;s id (a hidden Pane has no shell to call from); find it with `list` (`isHidden`).</p>
+        <p>A hidden Pane has no shell to call from; find its id with `list` (`isHidden`).</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -313,7 +313,7 @@
         </table>
         <h3 id="verb-pane-state"><code>batty pane state</code></h3>
         <p>Report whether the command a Pane&#x27;s Tab was started with is pending, running or exited, with its exit status and duration. Only observes; never sends input.</p>
-        <p>state is about the command the Tab was started with (-c or --wait). A server&#x27;s terminal Tab reports none, with its server in server; use server_wait or server_list for it.</p>
+        <p>state is about the command the Tab was started with (-c or --wait). A server&#x27;s terminal Tab reports none; use server_wait or server_list for it.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -371,7 +371,7 @@
         </ul>
         <h3 id="verb-tab-close"><code>batty tab close</code></h3>
         <p>Close a tab.</p>
-        <p>Closing a Pane&#x27;s last Tab closes the Pane; a Session&#x27;s last Tab, the Session. Refused for the app&#x27;s last Tab, or while its command or wait runs unless force.</p>
+        <p>A Pane&#x27;s last Tab closes the Pane; a Session&#x27;s last, the Session. Refused for the app&#x27;s last Tab, or while its command runs unless force.</p>
         <p>Hints: destructive</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -397,7 +397,7 @@
         </table>
         <h3 id="verb-project-open"><code>batty project open</code></h3>
         <p>Open a saved Project as a Session, or focus its Session if one is open.</p>
-        <p>The name matches case-insensitively. New or changed startup commands need the user&#x27;s approval in Batty; unanswered within 120 seconds, nothing opens (exit 8).</p>
+        <p>New or changed startup commands need the user&#x27;s approval in Batty; unanswered within 120 seconds, nothing opens (exit 8).</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -409,7 +409,7 @@
         </table>
         <h3 id="verb-project-create"><code>batty project create</code></h3>
         <p>Save a new Project: its root, look, layout and background.</p>
-        <p>Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder&#x27;s accent. Defaults: blue, folder. A name in use fails; use project edit. Startup commands are approved on first open.</p>
+        <p>Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder&#x27;s accent. Defaults: blue, folder. A name in use fails; use project edit.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -453,7 +453,7 @@
         </ul>
         <h3 id="verb-project-edit"><code>batty project edit</code></h3>
         <p>Change the given fields of a saved Project.</p>
-        <p>Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout; open Sessions get a layout change the next time the Project opens.</p>
+        <p>Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout, which open Sessions get at the next open.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -509,7 +509,7 @@
         </table>
         <h3 id="verb-background-apply"><code>batty background apply</code></h3>
         <p>Set the background of a live session, pane or tab.</p>
-        <p>A new image starts at 30% opacity unless opacity is given; replacing an image keeps its opacity. Only opacity/terminal-opacity changes the current image. Setting a Pane replaces its Tabs&#x27; backgrounds. Never changes a Project.</p>
+        <p>A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs&#x27; backgrounds. Never changes a Project.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -537,7 +537,7 @@
         <h2 id="noun-reminder"><code>reminder</code></h2>
         <h3 id="verb-reminder-list"><code>batty reminder list</code></h3>
         <p>List pending and due Reminders.</p>
-        <p>Lists every Session&#x27;s Reminders unless session or self is given (no BATTY_SESSION_ID fallback); the reply echoes sessionID when filtered.</p>
+        <p>Every Session&#x27;s Reminders unless session or self (no BATTY_SESSION_ID fallback).</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -563,7 +563,7 @@
         <h2 id="noun-bell"><code>bell</code></h2>
         <h3 id="verb-bell-list"><code>batty bell list</code></h3>
         <p>List the Bell Feed&#x27;s rows, newest first.</p>
-        <p>Lists every Session&#x27;s rows unless session or self is given; the reply echoes sessionID and unreadOnly, so an empty entries list is never the wrong Session. repeatCount is the row&#x27;s total bells: 1 when it rang once.</p>
+        <p>Every Session&#x27;s rows unless session or self; the reply echoes sessionID and unreadOnly. repeatCount is the row&#x27;s total bells: 1 when it rang once.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -579,7 +579,7 @@
         </ul>
         <h3 id="verb-bell-clear"><code>batty bell clear</code></h3>
         <p>Mark Bell Feed rows read.</p>
-        <p>Rows stay in the Feed and focus doesn&#x27;t move. With no target, the calling Session. The reply names the target it marked: sessionID, tabID or all.</p>
+        <p>Rows stay in the Feed; focus doesn&#x27;t move. No target: the calling Session.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -595,7 +595,7 @@
         </ul>
         <h3 id="verb-bell-jump"><code>batty bell jump</code></h3>
         <p>Go to the newest unread Bell Feed row.</p>
-        <p>Brings Batty forward on the row&#x27;s Session, Pane and Tab and marks it read; repeated calls walk older unread rows. Nothing unread: nothing happens.</p>
+        <p>Brings Batty forward on the row&#x27;s Tab and marks it read; repeated calls walk older unread rows.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -606,7 +606,7 @@
         <h2 id="noun-server"><code>server</code></h2>
         <h3 id="verb-server-start"><code>batty server start</code></h3>
         <p>Run a dev server in a terminal Pane and list it in the toolbar&#x27;s Servers, printing the server&#x27;s id.</p>
-        <p>Runs in a new terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process&#x27;s directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port again reuses and restarts the server. Other Sessions find it by --name with `server list` or `server wait`.</p>
+        <p>Runs in a terminal Pane split from the calling Pane, which keeps the keyboard, in the batty process&#x27;s directory (over MCP, where `batty mcp` started) unless --cwd is set. The same port reuses and restarts the server; other Sessions find it by --name with `server wait`.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -626,7 +626,7 @@
         </table>
         <h3 id="verb-server-share"><code>batty server share</code></h3>
         <p>List a server already listening on 127.0.0.1 in the toolbar&#x27;s Servers and watch its process, printing the server&#x27;s id.</p>
-        <p>Fails when nothing of yours listens on the port. Batty never stops or restarts a shared server; `server unshare` removes it from the list. The same port again returns the same server. Closing its Process Status Pane keeps it listed; no-process-view skips the Pane.</p>
+        <p>Fails when nothing of yours listens on the port. Batty never stops or restarts it; `server unshare` unlists it. The same port returns the same server. no-process-view skips the Process Status Pane.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -645,7 +645,7 @@
         </table>
         <h3 id="verb-server-serve"><code>batty server serve</code></h3>
         <p>Serve a folder on 127.0.0.1, printing the server&#x27;s id.</p>
-        <p>Uses photon when installed, else Batty&#x27;s built-in server (which reloads open pages on file changes unless no-inject). Binds 127.0.0.1 only. The same folder again reuses its server.</p>
+        <p>Uses photon when installed, else Batty&#x27;s built-in server (live reload unless no-inject). The same folder reuses its server.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -665,7 +665,7 @@
         </table>
         <h3 id="verb-server-list"><code>batty server list</code></h3>
         <p>List the servers in the toolbar&#x27;s Servers with each one&#x27;s id, name, port, kind (terminal, external, static or photon), state and url.</p>
-        <p>Lists every server unless session or self is given (no BATTY_SESSION_ID fallback). Each item&#x27;s sessionID is the Session holding its terminal Pane. cwd and root use the /tmp spelling, not /private/tmp.</p>
+        <p>Every server unless session or self (no BATTY_SESSION_ID fallback). sessionID is the Session holding its terminal Pane; paths use /tmp, not /private/tmp.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -681,7 +681,7 @@
         </ul>
         <h3 id="verb-server-stop"><code>batty server stop</code></h3>
         <p>Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.</p>
-        <p>A stop closes the server&#x27;s Process Status Pane unless it watches another process or is its Session&#x27;s only Pane; close-terminal also closes the terminal Tab. closedPaneIDs and closedTabIDs list what closed. An exitCode with signal set is the requested stop, not a crash.</p>
+        <p>Closes its Process Status Pane unless that watches another process or is the Session&#x27;s only Pane; close-terminal also closes the terminal Tab (closedPaneIDs/closedTabIDs). An exitCode with signal set is the requested stop.</p>
         <p>Hints: destructive, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -695,7 +695,7 @@
         </table>
         <h3 id="verb-server-restart"><code>batty server restart</code></h3>
         <p>Stop a server Batty started and run its command again. Refused for a shared server.</p>
-        <p>The reply&#x27;s signal is how Batty&#x27;s stop ended the previous process; state, pid, exitCode and waitResult describe the new one.</p>
+        <p>The reply&#x27;s signal is how the stop ended the previous process; the other fields describe the new one.</p>
         <p>Hints: destructive</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -710,7 +710,7 @@
         </table>
         <h3 id="verb-server-unshare"><code>batty server unshare</code></h3>
         <p>Remove a shared server from the toolbar&#x27;s Servers without signalling it. Refused for a server Batty started.</p>
-        <p>Closes the server&#x27;s Process Status Pane unless it watches another process or is its Session&#x27;s only Pane; the reply lists it in closedPaneIDs.</p>
+        <p>Closes its Process Status Pane unless that watches another process or is the Session&#x27;s only Pane.</p>
         <p>Hints: none</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -723,7 +723,7 @@
         </table>
         <h3 id="verb-server-tailnet"><code>batty server tailnet</code></h3>
         <p>Share a listed server on your tailnet with tailscale serve, printing its id and tailnet URL; --off stops.</p>
-        <p>Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made: on off, when the server leaves the list, and when Batty quits.</p>
+        <p>Needs Tailscale running with HTTPS certificates on. Batty removes only mappings it made.</p>
         <p>Hints: idempotent, open-world</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
@@ -737,7 +737,7 @@
         </table>
         <h3 id="verb-server-wait"><code>batty server wait</code></h3>
         <p>Wait until a server, named by id, port or name, is listening, has ended, or --timeout passes.</p>
-        <p>For a multi-agent handoff: a port or name may name a server another agent hasn&#x27;t started yet; an id must exist now. Returns at once for a server already listening. The reply&#x27;s server has the server list fields.</p>
+        <p>A port or name may name a server another agent hasn&#x27;t started yet; an id must exist now. Returns at once if it&#x27;s already listening.</p>
         <p>Hints: read-only, idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>

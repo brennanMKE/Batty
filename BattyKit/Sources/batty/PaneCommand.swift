@@ -608,7 +608,7 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 // `resolvedKind == nil || resolvedKind == .terminal`,
                 // `resolvedKind != .processStatus`, `resolvedKind !=
                 // .gitStatus`, respectively — `nil` satisfies none of them).
-                .requires(parameter: "unique", requiresParameter: "view", allowedValues: nonTerminalKinds, allowsOmission: false, description: "--unique requires a non-terminal --view <kind> (there is no sensible \"the terminal pane\" to find)"),
+                .requires(parameter: "unique", requiresParameter: "view", allowedValues: nonTerminalKinds, allowsOmission: false, description: "--unique requires a non-terminal --view <kind>"),
                 // `allowsOmission: true` — the one escape hatch among these
                 // four: `command` is valid both when `--view` is omitted
                 // entirely and when it is explicitly `terminal` (round-1
@@ -617,17 +617,17 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 // reading English, since `batty pane split -c "npm test"`
                 // — no `--view` at all — is the common case, not an
                 // exception).
-                .requires(parameter: "command", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--command is not valid with a non-terminal --view <kind> (non-terminal panes have no shell); omitting --view (which defaults to terminal) is fine"),
-                .requires(parameter: "cwd", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--cwd is not valid with a non-terminal --view <kind> (only terminal panes take --cwd; git-status takes --path)"),
+                .requires(parameter: "command", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--command needs a terminal --view (the default)"),
+                .requires(parameter: "cwd", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--cwd needs a terminal --view"),
                 .requires(parameter: "pid", requiresParameter: "view", allowedValues: [PaneContentKind.processStatus.rawValue], allowsOmission: false, description: "--pid is only valid with --view process-status"),
-                .requires(parameter: "path", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus.rawValue], allowsOmission: false, description: "--path is not valid with --view <kind> (only git-status accepts --path)"),
+                .requires(parameter: "path", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus.rawValue], allowsOmission: false, description: "--path is only valid with --view git-status"),
             ] + CommandWaitCLI.waitConflicts + CommandNotifyCLI.notifyConflicts
         )
     }
 }
 
 extension PaneCloseCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Deletes its Tabs' Bell Feed rows, notify rows included; removedBellCount says how many. Refused while a Tab's command or wait runs unless force." }
+    nonisolated static var agentNotes: String? { "Deletes its Tabs' Bell Feed rows (removedBellCount). Refused while a Tab's command runs unless force." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
@@ -660,7 +660,7 @@ extension PaneHideCommand: CapabilitiesDescribable {
 }
 
 extension PaneShowCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Needs the Pane's id (a hidden Pane has no shell to call from); find it with `list` (`isHidden`)." }
+    nonisolated static var agentNotes: String? { "A hidden Pane has no shell to call from; find its id with `list` (`isHidden`)." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(

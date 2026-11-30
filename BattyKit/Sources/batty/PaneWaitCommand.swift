@@ -179,7 +179,7 @@ extension PaneWaitCommand: CapabilitiesDescribable {
 }
 
 extension PaneStateCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "state is about the command the Tab was started with (-c or --wait). A server's terminal Tab reports none, with its server in server; use server_wait or server_list for it." }
+    nonisolated static var agentNotes: String? { "state is about the command the Tab was started with (-c or --wait). A server's terminal Tab reports none; use server_wait or server_list for it." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: PaneCommandTargetCLI.targetProperties())

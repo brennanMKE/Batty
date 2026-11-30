@@ -365,7 +365,7 @@ struct ProjectEditCommand: ParsableCommand {
 }
 
 extension ProjectCreateCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Defaults: blue, folder. A name in use fails; use project edit. Startup commands are approved on first open." }
+    nonisolated static var agentNotes: String? { "Needs name and path unless from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Defaults: blue, folder. A name in use fails; use project edit." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: ProjectWriteOptions.properties(edit: false), conflicts: ProjectWriteOptions.conflicts)
@@ -373,7 +373,7 @@ extension ProjectCreateCommand: CapabilitiesDescribable {
 }
 
 extension ProjectEditCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout; open Sessions get a layout change the next time the Project opens." }
+    nonisolated static var agentNotes: String? { "Fields not given keep their values. preset, layout, layout-json and from-session replace the whole layout, which open Sessions get at the next open." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         var properties = ProjectWriteOptions.properties(edit: true)
