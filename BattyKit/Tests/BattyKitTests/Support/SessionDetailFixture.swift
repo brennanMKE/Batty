@@ -93,7 +93,7 @@ struct SessionDetailFixture {
             }
         }
         TerminalHostStore.shared.releaseHost(forWindowID: windowRuntime.id)
-        probe.window.close()
+        probe.tearDown()
     }
 
     func terminalViewCount() -> Int {

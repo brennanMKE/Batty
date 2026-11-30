@@ -25,12 +25,6 @@ import Foundation
 /// `deinit` removes the suite's on-disk state; calling `tearDown()` when the
 /// test finishes is still fine (it is idempotent). The containing per-run
 /// directory is `TestTemporaryDirectory.runRoot`, removed at process exit.
-///
-/// A `@MainActor` test class's `deinit` runs nonisolated by default (Swift
-/// won't let it touch a `TestDefaults` property without an explicit
-/// `@MainActor deinit`, since this type isn't `Sendable`) — declare
-/// `@MainActor deinit { testDefaults.tearDown() }` on the owning test class
-/// rather than a plain `deinit`.
 nonisolated final class TestDefaults {
     let suiteName: String
     let defaults: UserDefaults

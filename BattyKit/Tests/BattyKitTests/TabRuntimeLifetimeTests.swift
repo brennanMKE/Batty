@@ -16,11 +16,16 @@ struct TabRuntimeLifetimeTests {
         var isAlive: Bool { tab != nil || controller != nil }
     }
 
-    private final class WeakWindow {
-        weak var window: NSWindow?
+    /// Holds the window and root view strongly, standing in for AppKit
+    /// keeping a closed window alive, so the test does not depend on
+    /// whether AppKit happened to let go of it.
+    private final class HostRefs {
+        var retainedWindow: NSWindow?
+        var retainedRoot: NSView?
+        weak var store: AppStateStore?
     }
 
-    private func hostAndTearDown(_ host: WeakWindow) async -> [Weak] {
+    private func hostAndTearDown(_ host: HostRefs) async -> [Weak] {
         let testDefaults = TestDefaults()
         let fixture = SessionDetailFixture.standard(store: AppStateStore(preferences: testDefaults.defaults))
         _ = await fixture.probe.settle()
@@ -29,7 +34,9 @@ struct TabRuntimeLifetimeTests {
             .flatMap { $0.tree.allPanes }
             .flatMap { $0.tabs }
             .map(Weak.init)
-        host.window = fixture.probe.window
+        host.retainedWindow = fixture.probe.window
+        host.retainedRoot = fixture.probe.root
+        host.store = fixture.store
         fixture.tearDown()
         return refs
     }
@@ -46,15 +53,12 @@ struct TabRuntimeLifetimeTests {
     }
 
     @Test func aHostedTabDeallocatesAfterTeardown() async {
-        let host = WeakWindow()
+        let host = HostRefs()
         let refs = await hostAndTearDown(host)
         #expect(refs.count == 8)
-        await pump { host.window == nil && refs.allSatisfy { !$0.isAlive } }
-        // In a busy full run AppKit globals (key-view history, toolbar
-        // viewers) can keep the closed test window, and so the whole hosted
-        // graph, alive for the rest of the process. Only a released window
-        // says anything about the Tabs.
-        guard host.window == nil else { return }
+        await pump { host.store == nil && refs.allSatisfy { !$0.isAlive } }
+        #expect(host.store == nil)
         #expect(refs.filter(\.isAlive).count == 0)
+        #expect(host.retainedWindow?.contentView == nil)
     }
 }

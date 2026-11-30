@@ -19,12 +19,7 @@ import Testing
 /// of the stderr-facing error strings the issue pins ("distinct stderr
 /// messages for each cause so an agent can act on them").
 ///
-/// Follows `AppXPCServicePaneSplitUniqueTests`'s round-2 pattern exactly:
-/// `AppXPCService.perform` hardcodes `AppStateStore.shared` (not an
-/// injectable store), so every test here gives itself its own Session via
-/// `AppStateStore.shared.addSession(title:)!` rather than touching
-/// `sessions[0]`, and no `.serialized` is needed since no two tests share
-/// a Session.
+/// Each test owns a throwaway store injected into `AppXPCService`.
 ///
 /// **`SessionCloseOutcome.needsConfirmation`** is covered at this layer too
 /// (#0398, `performSessionCloseWithABusyTabReturnsNeedsConfirmationFailure`)
@@ -34,17 +29,14 @@ import Testing
 /// (`sessionCloseOfARunningCommandTabRepliesRunningProcess`); a command typed
 /// into the shell is not, because the polyfill still stubs the terminal's own
 /// `needsConfirmClose` to `false` (`TerminalViewState+Polyfill.swift`).
-///
-/// **Not covered at this layer**: `.refusedLastSession` — forcing the
-/// *entire app-wide* `.shared` singleton down to exactly one Session would
-/// disturb every other test's Sessions running against the same
-/// process-wide store, unsafe to construct here. That *outcome* is covered
-/// at the `AppStateStore` layer by `AppStateStoreCloseSessionForXPCTests`,
-/// which exercises `closeSessionForXPC` directly against a throwaway
-/// `AppStateStore()`. Its error string is not: that lives in
-/// `AppXPCService.swift`, and `"refusing to close the app's last session"`
-/// is pinned nowhere.
+@MainActor
 struct AppXPCServiceCloseHideShowTests {
+    private let testDefaults = TestDefaults()
+    private let store: AppStateStore
+
+    init() {
+        store = AppStateStore(preferences: testDefaults.defaults)
+    }
 
     private func performSessionClose(_ request: SessionCloseRequest) async throws -> XPCResponse {
         try await perform(verb: XPCVerb.sessionClose, payload: try JSONEncoder().encode(request))
@@ -59,7 +51,7 @@ struct AppXPCServiceCloseHideShowTests {
     }
 
     private func perform(verb: String, payload: Data) async throws -> XPCResponse {
-        let service = AppXPCService()
+        let service = AppXPCService(store: { [store] in store })
         let requestData = try JSONEncoder().encode(XPCRequest(verb: verb, payload: payload))
         let responseData: Data = await withCheckedContinuation { continuation in
             service.perform(requestData) { data in
@@ -73,10 +65,10 @@ struct AppXPCServiceCloseHideShowTests {
     // (the exact case the reviewer's mutation broke)
 
     @Test func performPaneHideOnAnAlreadyHiddenPaneReturnsOK() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-hide-already-hidden")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-hide-already-hidden")!
         let paneA = session.tree.allPanes[0]
         let paneB = session.tree.splitFocusedPane(direction: .horizontal)
-        AppStateStore.shared.hidePane(id: paneB.id)
+        store.hidePane(id: paneB.id)
         #expect(paneB.isHidden, "precondition: paneB starts hidden")
 
         let response = try await performPaneHide(PaneHideRequest(paneID: paneB.id))
@@ -89,7 +81,7 @@ struct AppXPCServiceCloseHideShowTests {
     }
 
     @Test func performPaneHideHidesAVisiblePane() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-hide-visible")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-hide-visible")!
         let paneA = session.tree.allPanes[0]
         let paneB = session.tree.splitFocusedPane(direction: .horizontal)
         #expect(!paneB.isHidden, "precondition: paneB starts visible")
@@ -109,7 +101,7 @@ struct AppXPCServiceCloseHideShowTests {
     }
 
     @Test func performPaneHideOnASessionsLastVisiblePaneRefusesWithADistinctMessage() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-hide-last-visible")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-hide-last-visible")!
         let onlyPane = session.tree.allPanes[0]
 
         let response = try await performPaneHide(PaneHideRequest(paneID: onlyPane.id))
@@ -123,7 +115,7 @@ struct AppXPCServiceCloseHideShowTests {
     // MARK: - pane show: idempotence must resolve `ok: true`, not a failure
 
     @Test func performPaneShowOnAnAlreadyVisiblePaneReturnsOK() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-show-already-visible")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-show-already-visible")!
         let onlyPane = session.tree.allPanes[0]
         #expect(!onlyPane.isHidden, "precondition: onlyPane starts visible")
 
@@ -136,10 +128,10 @@ struct AppXPCServiceCloseHideShowTests {
     }
 
     @Test func performPaneShowShowsAHiddenPane() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-show-hidden")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-show-hidden")!
         let paneA = session.tree.allPanes[0]
         let paneB = session.tree.splitFocusedPane(direction: .horizontal)
-        AppStateStore.shared.hidePane(id: paneB.id)
+        store.hidePane(id: paneB.id)
         #expect(paneB.isHidden, "precondition: paneB starts hidden")
 
         let response = try await performPaneShow(PaneShowRequest(paneID: paneB.id))
@@ -159,19 +151,10 @@ struct AppXPCServiceCloseHideShowTests {
     // MARK: - session close
 
     @Test func performSessionCloseClosesANonLastSession() async throws {
-        // `addSession` itself guarantees the app-wide session count is at
-        // least two by the time this runs (the seeded session plus this
-        // new one, on top of whatever other tests already left on
-        // `.shared`), so the last-session guard can never spuriously
-        // refuse this close regardless of test execution order. Asserted
-        // by presence/absence of this specific session only — an
-        // aggregate before/after session *count* comparison would be
-        // racy against `.shared` under Swift Testing's parallel
-        // execution, since sibling tests (in this file and others) add
-        // and remove their own sessions on the same singleton
-        // concurrently.
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-session-close")!
-        #expect(AppStateStore.shared.windows.contains { window in window.sessions.contains { $0.id == session.id } },
+        // The store's seeded Session plus the one `addSession` adds here
+        // mean this close is never the last-session refusal.
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-session-close")!
+        #expect(store.windows.contains { window in window.sessions.contains { $0.id == session.id } },
                 "precondition: the session exists before the close")
         let tabIDs = session.tree.allPanes.flatMap { $0.tabs.map(\.id) }
 
@@ -182,7 +165,7 @@ struct AppXPCServiceCloseHideShowTests {
         let reply = try JSONDecoder().decode(SessionCloseReply.self, from: try #require(response.payload))
         #expect(reply.sessionID == session.id)
         #expect(reply.closedTabIDs == tabIDs)
-        #expect(!AppStateStore.shared.windows.contains { window in window.sessions.contains { $0.id == session.id } },
+        #expect(!store.windows.contains { window in window.sessions.contains { $0.id == session.id } },
                 "the actual mutation must have run through this seam, not just returned success")
     }
 
@@ -200,36 +183,32 @@ struct AppXPCServiceCloseHideShowTests {
     /// doc comment above) now includes the refusal path too, error string
     /// included.
     @Test func performSessionCloseWithABusyTabReturnsNeedsConfirmationFailure() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-session-close-busy")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-session-close-busy")!
         let tab = session.tree.allPanes[0].tabs[0]
         tab.needsConfirmCloseOverride = true
-        // #0398 review round 1, N2: a refused close is a *permanently*
-        // busy Session by design — left as-is, it survives on
-        // `AppStateStore.shared` for the rest of the test process (this
-        // file's own doc comment above cites exactly that hazard for
-        // `.refusedLastSession`). Clear the override and actually close it
-        // so nothing lands on a future test sweeping the shared store.
+        // A refused close leaves the Session busy; clear the override and
+        // close it so its Tabs are freed with the store.
         defer {
             tab.needsConfirmCloseOverride = nil
-            _ = AppStateStore.shared.closeSessionForXPC(id: session.id)
+            _ = store.closeSessionForXPC(id: session.id)
         }
 
         let response = try await performSessionClose(SessionCloseRequest(sessionID: session.id))
 
         #expect(response.ok == false)
         #expect(response.error == "session is running a command; pass --force (MCP force: true) to end it and close")
-        #expect(AppStateStore.shared.windows.contains { window in window.sessions.contains { $0.id == session.id } },
+        #expect(store.windows.contains { window in window.sessions.contains { $0.id == session.id } },
                 "a refused close must leave the session untouched")
     }
 
     @Test func paneCloseOfARunningCommandTabRepliesRunningProcess() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-pane-close-running")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-pane-close-running")!
         let pane = session.tree.allPanes[0]
         _ = session.tree.splitFocusedPane(direction: .horizontal)
         let busy = pane.addTab(command: "make watch")
         busy.startWrappedCommand()
         #expect(busy.commandRun.phase.isRunning)
-        defer { _ = AppStateStore.shared.closeSessionForXPC(id: session.id, force: true) }
+        defer { _ = store.closeSessionForXPC(id: session.id, force: true) }
 
         let response = try await perform(verb: XPCVerb.paneClose, payload: try JSONEncoder().encode(PaneCloseRequest(paneID: pane.id)))
 
@@ -239,15 +218,26 @@ struct AppXPCServiceCloseHideShowTests {
     }
 
     @Test func sessionCloseOfARunningCommandTabRepliesRunningProcess() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceCloseHideShowTests-session-close-running")!
+        let session = store.addSession(title: "AppXPCServiceCloseHideShowTests-session-close-running")!
         let busy = session.tree.allPanes[0].addTab(command: "make watch")
         busy.startWrappedCommand()
         #expect(busy.commandRun.phase.isRunning)
-        defer { _ = AppStateStore.shared.closeSessionForXPC(id: session.id, force: true) }
+        defer { _ = store.closeSessionForXPC(id: session.id, force: true) }
 
         let response = try await performSessionClose(SessionCloseRequest(sessionID: session.id))
 
         #expect(response.ok == false)
         #expect(response.error == "session is running make watch; pass --force (MCP force: true) to end it and close")
+    }
+
+    @Test func performSessionCloseOfTheLastSessionRefuses() async throws {
+        let sessions = store.windows.flatMap(\.sessions)
+        #expect(sessions.count == 1, "precondition: the store holds one Session")
+        let only = try #require(sessions.first)
+
+        let response = try await performSessionClose(SessionCloseRequest(sessionID: only.id, force: true))
+
+        #expect(response.ok == false)
+        #expect(response.error == "refusing to close the app's last session")
     }
 }

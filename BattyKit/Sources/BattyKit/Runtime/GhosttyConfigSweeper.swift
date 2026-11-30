@@ -11,9 +11,11 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// quit or on a crash.
 ///
 /// Removing a file another live process of the same bundle still owns is
-/// safe: libghostty-spm reads the file only inside `prepareConfig`, before
-/// the controller exists, and afterwards only ever removes it (`try?`). The
-/// cutoff keeps the sweep off files this process may be loading.
+/// safe: libghostty-spm reads a config file only inside `prepareConfig`,
+/// which writes and loads it at once (at init, and on a reconfigure with a
+/// newly written file); after `prepareConfig` returns it only ever removes
+/// it (`try?`). The cutoff keeps the sweep off files this process may be
+/// loading.
 public nonisolated enum GhosttyConfigSweeper {
     static let maxReadBytes = 64 * 1024
 

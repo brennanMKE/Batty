@@ -5,12 +5,12 @@ import Foundation
 import Testing
 @testable import BattyKit
 
-/// Each test owns its Session on `AppStateStore.shared`, as in
-/// `AppXPCServicePaneSplitUniqueTests`.
+/// Each test owns a throwaway store injected into `AppXPCService`.
+@MainActor
 struct AppXPCServicePaneSplitCommandTests {
 
-    private func performPaneSplit(_ request: PaneSplitRequest) async throws -> XPCResponse {
-        let service = AppXPCService()
+    private func performPaneSplit(_ store: AppStateStore, _ request: PaneSplitRequest) async throws -> XPCResponse {
+        let service = AppXPCService(store: { store })
         let requestData = try JSONEncoder().encode(XPCRequest(verb: XPCVerb.paneSplit, payload: try JSONEncoder().encode(request)))
         let responseData: Data = await withCheckedContinuation { continuation in
             service.perform(requestData) { data in
@@ -21,11 +21,13 @@ struct AppXPCServicePaneSplitCommandTests {
     }
 
     @Test func performPaneSplitRefusesAMultiLineCommand() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServicePaneSplitCommandTests-multi")!
+        let testDefaults = TestDefaults()
+        let store = AppStateStore(preferences: testDefaults.defaults)
+        let session = store.addSession(title: "AppXPCServicePaneSplitCommandTests-multi")!
         let target = session.focusedPaneAnyKind.id
         let beforeCount = session.tree.allPanes.count
 
-        let response = try await performPaneSplit(PaneSplitRequest(paneID: target, direction: .horizontal, command: "echo one\necho two"))
+        let response = try await performPaneSplit(store, PaneSplitRequest(paneID: target, direction: .horizontal, command: "echo one\necho two"))
 
         #expect(response.ok == false)
         #expect(response.error == LaunchCommandRule.newlineError)
@@ -33,10 +35,12 @@ struct AppXPCServicePaneSplitCommandTests {
     }
 
     @Test func performPaneSplitAcceptsASingleLineCommand() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServicePaneSplitCommandTests-single")!
+        let testDefaults = TestDefaults()
+        let store = AppStateStore(preferences: testDefaults.defaults)
+        let session = store.addSession(title: "AppXPCServicePaneSplitCommandTests-single")!
         let target = session.focusedPaneAnyKind.id
 
-        let response = try await performPaneSplit(PaneSplitRequest(paneID: target, direction: .horizontal, command: "echo one; echo two"))
+        let response = try await performPaneSplit(store, PaneSplitRequest(paneID: target, direction: .horizontal, command: "echo one; echo two"))
 
         #expect(response.ok == true)
         let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))

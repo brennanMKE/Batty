@@ -357,9 +357,9 @@ final class AppStateStoreCWDChangeTests {
 
         var callbackFired = false
         var observedDuringCallback: String?
-        anchorTab.terminalDelegate.onWorkingDirectoryChange = { _ in
+        anchorTab.terminalDelegate.onWorkingDirectoryChange = { [weak anchorTab] _ in
             callbackFired = true
-            observedDuringCallback = anchorTab.terminal.workingDirectory
+            observedDuringCallback = anchorTab?.terminal.workingDirectory
         }
 
         anchorTab.terminalDelegate.terminalDidChangeWorkingDirectory("/Users/test/BattyCdProbe")

@@ -164,11 +164,11 @@ Remove any existing test code that clears keys on `UserDefaults.standard` in set
 - `grep -rn "UserDefaults.standard" <TestTarget>` returns nothing.
 - Run the full test suite with parallel execution enabled (`swift test --parallel`, or enable "Execute in parallel" in the scheme's test plan) at least three times. All runs pass.
 - Run tests in random order if the test plan supports it. All runs pass.
-- After a run, check both locations: every test's `tearDown()` removes its
-  own per-suite plist, so the per-run temp directory
-  (`NSTemporaryDirectory()/batty-tests/<run-uuid>/`) should be empty —
-  only the (now-empty) directory itself lingers, which the OS reclaims on
-  its own schedule; nothing here needs manual cleanup. What must **not**
+- After a run, check both locations: the per-run temp directory
+  (`NSTemporaryDirectory()/batty-tests/<run-uuid>/`) and anything left in
+  it are removed at process exit by the `atexit` handler in
+  `Support/TestTemporaryDirectory.swift`, so a run should leave no
+  `batty-tests/<run-uuid>/` behind. What must **not**
   happen is any new `tests.*` plist appearing under
   `~/Library/Preferences` — count
   `ls ~/Library/Preferences | grep -c '^tests\.'` before and after a run; the

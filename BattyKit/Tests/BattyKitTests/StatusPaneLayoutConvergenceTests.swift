@@ -231,7 +231,7 @@ struct StatusPaneLayoutConvergenceTests {
         let probe = LayoutConvergenceProbe(fixture.view, size: CGSize(width: 480, height: 600))
         defer {
             fixture.tearDown()
-            probe.window.close()
+            probe.tearDown()
         }
         await probe.pump(until: fixture.ready, sourceLocation: sourceLocation)
         var worst = 0
@@ -292,7 +292,7 @@ struct StatusPaneLayoutConvergenceTests {
         let probe = LayoutConvergenceProbe(fixture.view, size: CGSize(width: 480, height: 600))
         defer {
             fixture.tearDown()
-            probe.window.close()
+            probe.tearDown()
         }
         await probe.pump(until: fixture.ready)
         #expect(content.sortedProcesses.count == processCount)
@@ -334,7 +334,7 @@ struct StatusPaneLayoutConvergenceTests {
         await probe.pump(until: fixture.ready)
         _ = await probe.settle()
         #expect(hostingScrollViewCount(probe) == 2, "the diff peek's horizontal ScrollView did not render")
-        probe.window.close()
+        probe.tearDown()
         await sweep(fixture, widths: Self.widths)
     }
 
@@ -347,7 +347,7 @@ struct StatusPaneLayoutConvergenceTests {
         )
         defer {
             content.tearDown()
-            probe.window.close()
+            probe.tearDown()
         }
         await probe.pump(until: {
             guard case .snapshot(let snapshot) = content.state else { return false }
@@ -421,7 +421,7 @@ struct StatusPaneLayoutConvergenceTests {
                 }
             }
             TerminalHostStore.shared.releaseHost(forWindowID: windowRuntime.id)
-            probe.window.close()
+            probe.tearDown()
         }
         await probe.pump(until: { metrics.snapshot.sampledAt != nil && process.snapshot != nil })
 

@@ -6,12 +6,20 @@ import Testing
 @testable import BattyKit
 
 /// The `sessionRemind` dispatch and its error strings, through the real
-/// `AppXPCService.perform` against `AppStateStore.shared`. Reminders use the
-/// 7-day maximum so nothing can fire during the run, and are cancelled after.
+/// `AppXPCService.perform` against a throwaway store injected into the
+/// service. Reminders use the 7-day maximum so nothing can fire during the
+/// run, and are cancelled after.
 @MainActor
 struct AppXPCServiceSessionRemindTests {
+    private let testDefaults = TestDefaults()
+    private let store: AppStateStore
+
+    init() {
+        store = AppStateStore(preferences: testDefaults.defaults)
+    }
+
     private func perform(_ payload: Data) async throws -> XPCResponse {
-        let service = AppXPCService()
+        let service = AppXPCService(store: { [store] in store })
         let requestData = try JSONEncoder().encode(XPCRequest(verb: XPCVerb.sessionRemind, payload: payload))
         let responseData: Data = await withCheckedContinuation { continuation in
             service.perform(requestData) { data in
@@ -26,8 +34,8 @@ struct AppXPCServiceSessionRemindTests {
     }
 
     @Test func performSessionRemindSetsAndReturnsTheReminder() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceSessionRemindTests-set")!
-        defer { AppStateStore.shared.cancelReminder(forSessionID: session.id) }
+        let session = store.addSession(title: "AppXPCServiceSessionRemindTests-set")!
+        defer { store.cancelReminder(forSessionID: session.id) }
         let response = try await perform(SessionRemindRequest(sessionID: session.id, action: .after(minutes: 10_080), note: "n"))
         #expect(response.ok)
         let reply = try JSONDecoder().decode(SessionRemindReply.self, from: try #require(response.payload))
@@ -46,7 +54,7 @@ struct AppXPCServiceSessionRemindTests {
     }
 
     @Test func performSessionRemindOutOfRangeFails() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceSessionRemindTests-range")!
+        let session = store.addSession(title: "AppXPCServiceSessionRemindTests-range")!
         let response = try await perform(SessionRemindRequest(sessionID: session.id, action: .after(minutes: 0), note: nil))
         #expect(!response.ok)
         #expect(response.error == "reminder time out of range")
@@ -59,7 +67,7 @@ struct AppXPCServiceSessionRemindTests {
     }
 
     @Test func performSessionRemindCancelOnASessionWithNoReminderReturnsOK() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceSessionRemindTests-cancel")!
+        let session = store.addSession(title: "AppXPCServiceSessionRemindTests-cancel")!
         let response = try await perform(SessionRemindRequest(sessionID: session.id, action: .cancel, note: nil))
         #expect(response.ok)
         let reply = try JSONDecoder().decode(SessionRemindReply.self, from: try #require(response.payload))
@@ -70,9 +78,9 @@ struct AppXPCServiceSessionRemindTests {
     }
 
     @Test func performSessionRemindCancelReturnsTheCancelledReminder() async throws {
-        let session = AppStateStore.shared.addSession(title: "AppXPCServiceSessionRemindTests-cancelSet")!
-        defer { AppStateStore.shared.cancelReminder(forSessionID: session.id) }
-        let set = try #require(AppStateStore.shared.setReminder(.after(minutes: 10_080), note: "n", forSessionID: session.id))
+        let session = store.addSession(title: "AppXPCServiceSessionRemindTests-cancelSet")!
+        defer { store.cancelReminder(forSessionID: session.id) }
+        let set = try #require(store.setReminder(.after(minutes: 10_080), note: "n", forSessionID: session.id))
         let response = try await perform(SessionRemindRequest(sessionID: session.id, action: .cancel, note: nil))
         #expect(response.ok)
         let reply = try JSONDecoder().decode(SessionRemindReply.self, from: try #require(response.payload))

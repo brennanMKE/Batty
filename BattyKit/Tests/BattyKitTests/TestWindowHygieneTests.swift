@@ -30,6 +30,17 @@ nonisolated enum TestWindowHygiene {
         pattern: #"orderFront\(|orderFrontRegardless\(|makeKeyAndOrderFront\(|\.runModal\(|orderFrontStandardAboutPanel|NSApp\.activate|NSApplication\.shared\.activate"#)
     private static let sheet = try! NSRegularExpression(pattern: #"beginSheet\(|beginCriticalSheet\("#)
 
+    static let probeCloseAllowlist: Set<String> = [
+        "LayoutConvergenceProbe.swift",
+        "TestWindowHygieneTests.swift",
+    ]
+
+    private static let probeClose = try! NSRegularExpression(pattern: #"probe\.window\.close\(\)"#)
+
+    static func probeCloseOffenders(in text: String, file: String) -> [String] {
+        offenders(matching: probeClose, in: text, file: file)
+    }
+
     static func orderingOffenders(in text: String, file: String) -> [String] {
         offenders(matching: ordering, in: text, file: file)
     }
@@ -80,6 +91,17 @@ nonisolated struct TestWindowHygieneTests {
         let offenders = try TestWindowHygiene.scanTestSources(
             allowlist: TestWindowHygiene.sheetAllowlist,
             TestWindowHygiene.sheetOffenders,
+            filePath: #filePath
+        )
+        #expect(offenders.isEmpty, Comment(rawValue: offenders.joined(separator: "\n")))
+    }
+
+    /// A closed probe window can outlive the test, so probes are torn down
+    /// through `LayoutConvergenceProbe.tearDown()`, which detaches the store.
+    @Test func probeWindowsCloseThroughTearDown() throws {
+        let offenders = try TestWindowHygiene.scanTestSources(
+            allowlist: TestWindowHygiene.probeCloseAllowlist,
+            TestWindowHygiene.probeCloseOffenders,
             filePath: #filePath
         )
         #expect(offenders.isEmpty, Comment(rawValue: offenders.joined(separator: "\n")))

@@ -106,7 +106,7 @@ struct SidebarSplitBridgeTests {
                     pane.content?.tearDown()
                 }
             }
-            probe.window.close()
+            probe.tearDown()
         }
     }
 

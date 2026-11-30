@@ -214,6 +214,20 @@ final class LayoutConvergenceProbe {
         window.contentView = root
     }
 
+    /// AppKit can keep a closed window alive for the rest of the process
+    /// (key-view history, toolbar viewers, scroll pockets), so teardown
+    /// detaches the hosted content instead of relying on the window being
+    /// freed. Idempotent.
+    func tearDown() {
+        root.rootView = AnyView(EmptyView())
+        root.layoutSubtreeIfNeeded()
+        _ = window.makeFirstResponder(nil)
+        window.initialFirstResponder = nil
+        window.toolbar = nil
+        window.contentView = nil
+        window.close()
+    }
+
     func resize(to size: CGSize) {
         window.setContentSize(size)
     }

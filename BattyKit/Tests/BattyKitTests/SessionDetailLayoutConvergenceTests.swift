@@ -36,7 +36,7 @@ struct SessionDetailLayoutConvergenceTests {
             ConstraintLoopControl(budget: 100_000).frame(width: 300, height: 200),
             size: CGSize(width: 500, height: 300)
         )
-        defer { probe.window.close() }
+        defer { probe.tearDown() }
         probe.window.postBreakerLimit = 50
         let result = await probe.settle()
         #expect(probe.allViews().count > 100)
@@ -51,7 +51,7 @@ struct SessionDetailLayoutConvergenceTests {
             size: CGSize(width: 900, height: 500),
             styleMask: Self.titledStyle
         )
-        defer { probe.window.close() }
+        defer { probe.tearDown() }
         probe.window.postBreakerLimit = 50
         let result = await probe.settle()
         #expect(probe.allViews().count > 100)
@@ -63,7 +63,7 @@ struct SessionDetailLayoutConvergenceTests {
             ConstraintLoopControl(budget: 40).frame(width: 300, height: 200),
             size: CGSize(width: 500, height: 300)
         )
-        defer { probe.window.close() }
+        defer { probe.tearDown() }
         let result = await probe.settle()
         #expect(result.converged, "\(result)")
         #expect(result.postNeedsUpdateConstraintsCalls >= 40, "the probe did not see the loop's requests: \(result)")
@@ -73,7 +73,7 @@ struct SessionDetailLayoutConvergenceTests {
     /// measures, so this deliberate loop settles.
     @Test func swiftUIDampsAGeometryFeedbackLoop() async {
         let probe = LayoutConvergenceProbe(GeometryFeedbackLoopView(), size: CGSize(width: 500, height: 300))
-        defer { probe.window.close() }
+        defer { probe.tearDown() }
         let result = await probe.settle()
         #expect(result.converged, "\(result)")
     }
@@ -81,7 +81,7 @@ struct SessionDetailLayoutConvergenceTests {
     @Test(arguments: [NSScroller.Style.legacy, .overlay])
     func probeSeesConvergenceForAPlainScrollView(style: NSScroller.Style) async {
         let probe = LayoutConvergenceProbe(PlainScrollViewControl(), size: CGSize(width: 400, height: 300))
-        defer { probe.window.close() }
+        defer { probe.tearDown() }
         _ = await probe.settle()
         probe.forceScrollerStyle(style)
         let result = await probe.settle()

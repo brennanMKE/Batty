@@ -12,8 +12,9 @@ struct ShellExitAutoCloseTests {
     /// `AppStateStore.closeTab(id:)` so the existing pane/session
     /// cascade runs.
     private func wireAutoClose(tab: TabRuntime, store: AppStateStore) {
+        let tabID = tab.id
         tab.terminal.onClose = { [weak store] _ in
-            store?.closeTab(id: tab.id)
+            store?.closeTab(id: tabID)
         }
     }
 

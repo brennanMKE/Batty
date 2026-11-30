@@ -272,7 +272,7 @@ struct SessionSidebarOutlineTests {
 
     @Test func seeThroughRowViewsUseFillAndTint() async throws {
         let base = SessionDetailFixture.standard()
-        base.probe.window.close()
+        base.probe.tearDown()
         let store = base.store
         let windowRuntime = base.windowRuntime
         let probe = LayoutConvergenceProbe(
@@ -282,7 +282,7 @@ struct SessionSidebarOutlineTests {
         )
         defer {
             base.tearDown()
-            probe.window.close()
+            probe.tearDown()
         }
         windowRuntime.sessions[1].isPaneListExpanded = true
         _ = await probe.settle()

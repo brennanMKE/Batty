@@ -24,9 +24,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     /// connection teardown answer for it with an indistinguishable drop.
     private let pendingRequests = PendingRequestRegistry()
 
-    /// The store the Project verbs act on. Every older verb reads
-    /// `AppStateStore.shared` directly; the Project verbs go through this so
-    /// a test can supply its own store.
+    /// The store every verb acts on, read through this provider so a test
+    /// can supply its own store.
     private let storeProvider: @MainActor @Sendable () -> AppStateStore
     private let clock: any SchedulingClock
     /// Ends a `--wait` when its CLI's connection goes away.
@@ -76,7 +75,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         }
         switch decoded.verb {
         case XPCVerb.status:
-            // AppStateStore.shared is MainActor-isolated; hop in rather than
+            // The store is MainActor-isolated; hop in rather than
             // touching it from XPC's queue. The reply block is @Sendable, so
             // calling it from inside this Task is fine — it doesn't need to
             // happen synchronously with `perform`'s own call. Replying goes
@@ -84,8 +83,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             // so a `shutdown()` racing this Task can never double-reply —
             // whichever of the two calls `resolve` first wins, the other's
             // call is a no-op (see `PendingRequestRegistry`).
-            Task { @MainActor [pendingRequests] in
-                let payload = AppStateStore.shared.statusPayload()
+            Task { @MainActor [pendingRequests, storeProvider] in
+                let payload = storeProvider().statusPayload()
                 guard let payloadData = try? JSONEncoder().encode(payload) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode status payload")))
                     return
@@ -97,11 +96,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
 
 
     case XPCVerb.list:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 let includeDimensions = decoded.payload
                     .flatMap { try? JSONDecoder().decode(ListRequest.self, from: $0) }?
                     .includeDimensions ?? false
-                let payload = AppStateStore.shared.topologyPayload(includeDimensions: includeDimensions)
+                let payload = storeProvider().topologyPayload(includeDimensions: includeDimensions)
                 guard let payloadData = try? JSONEncoder().encode(payload) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode topology payload")))
                     return
@@ -116,14 +115,14 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
 
 
     case XPCVerb.sessionInfo:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 // A missing or undecodable request payload is treated the
                 // same as an explicit `sessionID: nil` — both mean "no
                 // target given, fall back to the focused session."
                 let request = decoded.payload.flatMap { try? JSONDecoder().decode(SessionInfoRequest.self, from: $0) }
                 let sessionID = request?.sessionID
                 let includeDimensions = request?.includeDimensions ?? false
-                guard let payload = AppStateStore.shared.sessionInfoPayload(sessionID: sessionID, includeDimensions: includeDimensions) else {
+                guard let payload = storeProvider().sessionInfoPayload(sessionID: sessionID, includeDimensions: includeDimensions) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "session not found")))
                     return
                 }
@@ -205,7 +204,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
             }
         case XPCVerb.paneClose:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(PaneCloseRequest.self, from: payloadData)
                 else {
@@ -213,12 +212,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed pane close request")))
                     return
                 }
-                guard let targetPaneID = request.paneID ?? AppStateStore.shared.focusedPaneIDFallback() else {
+                guard let targetPaneID = request.paneID ?? storeProvider().focusedPaneIDFallback() else {
                     logger.error("perform paneClose: no pane to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no pane to close")))
                     return
                 }
-                switch AppStateStore.shared.paneCloseForXPC(id: targetPaneID, force: request.force ?? false) {
+                switch storeProvider().paneCloseForXPC(id: targetPaneID, force: request.force ?? false) {
                 case .success(let reply):
                     guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane close reply")))
@@ -232,7 +231,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
         case XPCVerb.notify:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(NotifyRequest.self, from: payloadData)
                 else {
@@ -240,12 +239,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed notify request")))
                     return
                 }
-                guard let targetTabID = request.tabID ?? AppStateStore.shared.terminalTabIDFallback() else {
+                guard let targetTabID = request.tabID ?? storeProvider().terminalTabIDFallback() else {
                     logger.error("perform notify: no tab to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no tab to target")))
                     return
                 }
-                switch AppStateStore.shared.recordCLINotification(tabID: targetTabID, title: request.title, body: request.body, playSound: request.sound) {
+                switch storeProvider().recordCLINotification(tabID: targetTabID, title: request.title, body: request.body, playSound: request.sound) {
                 case .posted(let reply):
                     guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode notify reply")))
@@ -259,7 +258,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
         case XPCVerb.sessionFocus:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(SessionFocusRequest.self, from: payloadData)
                 else {
@@ -267,12 +266,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed session focus request")))
                     return
                 }
-                guard let targetSessionID = request.sessionID ?? AppStateStore.shared.focusedSessionIDFallback() else {
+                guard let targetSessionID = request.sessionID ?? storeProvider().focusedSessionIDFallback() else {
                     logger.error("perform sessionFocus: no session to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no session to target")))
                     return
                 }
-                switch AppStateStore.shared.focusSessionForXPC(id: targetSessionID) {
+                switch storeProvider().focusSessionForXPC(id: targetSessionID) {
                 case .focused:
                     guard let replyData = try? JSONEncoder().encode(SessionFocusReply()) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode session focus reply")))
@@ -286,7 +285,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
         case XPCVerb.paneFocus:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(PaneFocusRequest.self, from: payloadData)
                 else {
@@ -294,12 +293,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed pane focus request")))
                     return
                 }
-                guard let targetPaneID = request.paneID ?? AppStateStore.shared.focusedPaneIDFallback() else {
+                guard let targetPaneID = request.paneID ?? storeProvider().focusedPaneIDFallback() else {
                     logger.error("perform paneFocus: no pane to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no pane to target")))
                     return
                 }
-                switch AppStateStore.shared.focusPaneForXPC(id: targetPaneID) {
+                switch storeProvider().focusPaneForXPC(id: targetPaneID) {
                 case .focused:
                     guard let replyData = try? JSONEncoder().encode(PaneFocusReply()) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane focus reply")))
@@ -362,7 +361,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
         case XPCVerb.tabFocus:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(TabFocusRequest.self, from: payloadData)
                 else {
@@ -370,12 +369,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed tab focus request")))
                     return
                 }
-                guard let targetTabID = request.tabID ?? AppStateStore.shared.terminalTabIDFallback() else {
+                guard let targetTabID = request.tabID ?? storeProvider().terminalTabIDFallback() else {
                     logger.error("perform tabFocus: no tab to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no tab to target")))
                     return
                 }
-                switch AppStateStore.shared.focusTabForXPC(id: targetTabID) {
+                switch storeProvider().focusTabForXPC(id: targetTabID) {
                 case .focused:
                     guard let replyData = try? JSONEncoder().encode(TabFocusReply()) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode tab focus reply")))
@@ -389,7 +388,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
         case XPCVerb.sessionClose:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(SessionCloseRequest.self, from: payloadData)
                 else {
@@ -397,12 +396,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed session close request")))
                     return
                 }
-                guard let targetSessionID = request.sessionID ?? AppStateStore.shared.focusedSessionIDFallback() else {
+                guard let targetSessionID = request.sessionID ?? storeProvider().focusedSessionIDFallback() else {
                     logger.error("perform sessionClose: no session to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no session to target")))
                     return
                 }
-                switch AppStateStore.shared.sessionCloseForXPC(id: targetSessionID, force: request.force ?? false) {
+                switch storeProvider().sessionCloseForXPC(id: targetSessionID, force: request.force ?? false) {
                 case .success(let reply):
                     guard let replyData = try? JSONEncoder().encode(reply) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode session close reply")))
@@ -416,7 +415,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
         case XPCVerb.sessionRemind:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(SessionRemindRequest.self, from: payloadData)
                 else {
@@ -425,15 +424,15 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     return
                 }
                 let reply: SessionRemindReply
-                switch AppStateStore.shared.remindSessionForXPC(request) {
+                switch storeProvider().remindSessionForXPC(request) {
                 case .set(let reminder, let sessionID):
-                    reply = SessionRemindReply(sessionID: sessionID, reminder: reminder.topologyPayload(calendar: AppStateStore.shared.reminderScheduler.calendar))
+                    reply = SessionRemindReply(sessionID: sessionID, reminder: reminder.topologyPayload(calendar: storeProvider().reminderScheduler.calendar))
                 case .cancelled(let pending, let sessionID):
                     reply = SessionRemindReply(
                         sessionID: sessionID,
                         reminder: nil,
                         cancelled: pending != nil,
-                        cancelledReminder: pending?.topologyPayload(calendar: AppStateStore.shared.reminderScheduler.calendar)
+                        cancelledReminder: pending?.topologyPayload(calendar: storeProvider().reminderScheduler.calendar)
                     )
                 case .unknownSession:
                     logger.error("perform sessionRemind: unknown session id")
@@ -456,7 +455,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
             }
         case XPCVerb.paneHide:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(PaneHideRequest.self, from: payloadData)
                 else {
@@ -464,12 +463,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed pane hide request")))
                     return
                 }
-                guard let targetPaneID = request.paneID ?? AppStateStore.shared.focusedPaneIDFallback() else {
+                guard let targetPaneID = request.paneID ?? storeProvider().focusedPaneIDFallback() else {
                     logger.error("perform paneHide: no pane to target")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "no pane to target")))
                     return
                 }
-                switch AppStateStore.shared.hidePaneForXPC(id: targetPaneID) {
+                switch storeProvider().hidePaneForXPC(id: targetPaneID) {
                 case .hidden, .alreadyHidden:
                     guard let replyData = try? JSONEncoder().encode(PaneHideReply()) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane hide reply")))
@@ -486,7 +485,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
         case XPCVerb.paneShow:
-            Task { @MainActor [pendingRequests] in
+            Task { @MainActor [pendingRequests, storeProvider] in
                 guard let payloadData = decoded.payload,
                       let request = try? JSONDecoder().decode(PaneShowRequest.self, from: payloadData)
                 else {
@@ -494,7 +493,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed pane show request")))
                     return
                 }
-                switch AppStateStore.shared.showPaneForXPC(id: request.paneID) {
+                switch storeProvider().showPaneForXPC(id: request.paneID) {
                 case .shown, .alreadyVisible:
                     guard let replyData = try? JSONEncoder().encode(PaneShowReply()) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane show reply")))
@@ -1140,12 +1139,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             }
         }
 
-        Task { @MainActor [pendingRequests] in
+        Task { @MainActor [pendingRequests, storeProvider] in
             let subID = AppEventWatcher.shared.subscribe(events: events, replyBlock: wrappedBlock)
             logger.info("watch subscription started id=\(subID, privacy: .public)")
 
             if subscriptionRequest.sendTopoSnapshot {
-                let store = AppStateStore.shared
+                let store = storeProvider()
                 let snapshot = store.topologyPayload(includeDimensions: false)
                 // #0439: label the snapshot with the same window
                 // `defaultTargetWindow()` would act on, not always
