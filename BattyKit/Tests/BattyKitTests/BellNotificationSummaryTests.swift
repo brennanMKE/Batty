@@ -371,7 +371,7 @@ final class AppStateStoreSummarizationTests {
 
         #expect(store.summarizationTaskForTesting(entryID: entry.id) == nil)
         #expect(summarizer.calls.isEmpty)
-        #expect(entry.displayText == "longtask.sh finished (exit 0)\nEarlier: deploy.sh exited 2")
+        #expect(entry.displayText == "longtask.sh finished (exit 0) — Earlier: deploy.sh exited 2")
     }
 
     @Test func blankOSCMessageIsNotSummarized() throws {

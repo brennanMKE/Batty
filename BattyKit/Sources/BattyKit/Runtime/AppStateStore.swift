@@ -3428,16 +3428,33 @@ public final class AppStateStore {
 
         guard let notifier else { return decision }
         guard !location.session.notificationsMuted else { return decision }
-        let paneIndex = (location.session.tree.allPanes.firstIndex { $0.id == location.pane.id } ?? 0) + 1
+        notifier.post(for: entry, banner: bellBannerText(for: entry, at: location), playSound: playSound)
+        return decision
+    }
+
+    /// The banner `postNotification` posts and the capture log records. The
+    /// foreground program is looked up only for a bell with no message.
+    func bellBannerText(for entry: BellFeedEntry, at location: WindowRuntime.BellLocation) -> BellBannerText {
+        let panes = location.session.tree.allPanes
+        let paneIndex = (panes.firstIndex { $0.id == location.pane.id } ?? 0) + 1
         let tabIndex = (location.pane.tabs.firstIndex { $0.id == location.tab.id } ?? 0) + 1
-        notifier.post(
-            for: entry,
+        var program: String?
+        if entry.message?.isEmpty ?? true {
+            if let running = location.tab.runningCommandDisplayName, !running.isEmpty {
+                program = running
+            } else if let pid = location.tab.terminalNSView?.foregroundPid, pid > 0,
+                      let name = ProcessInspector.identity(pid: pid).name, !name.isEmpty {
+                program = name
+            }
+        }
+        return BellText.banner(
             sessionTitle: location.session.title,
             paneIndex: paneIndex,
+            paneCount: panes.count,
             tabLabel: Self.tabLabel(for: location.tab, tabIndex: tabIndex),
-            playSound: playSound
-        )
-        return decision
+            message: entry.message,
+            source: entry.source,
+            foregroundProgram: program)
     }
 
     /// Override → terminal title → "Tab N" fallback, shared by the real

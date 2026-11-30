@@ -316,8 +316,11 @@ A `UNNotificationRequest` posted via Apple's `UserNotifications` framework — t
 
 - **When posted:** on a Bell event whose source is *not* visible — i.e. the app is not frontmost, *or* the source is in a non-active Session/Pane/Tab.
 - **Content:**
-  - Title: `Batty — <Session> › <Pane> › <Tab>`.
-  - Body: OSC 9 message if present, else `"Bell"`.
+  - Title: the Session title.
+  - Subtitle: the Tab label with leading status glyphs removed, written `Pane n › <Tab>` only when the Session has more than one Pane.
+  - Body: the message, cleaned of a repeated agent prefix and Markdown markers; with no message, `"Bell from <program>"` when the foreground program is known, else `"Bell"`.
+  - `batty notify` with a body: the title is `<Session> › <location>`, the subtitle is the notify title, and the body is the notify body.
+  - See `docs/notifications.md` §1 item 4.
 - **Tap behavior:** invokes the same click-to-jump flow as a Bell Feed entry.
 - **User control:** Settings toggles for system notifications globally and per-Session mute.
 

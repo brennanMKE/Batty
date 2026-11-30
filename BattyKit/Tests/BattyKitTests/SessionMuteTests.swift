@@ -8,21 +8,31 @@ import Testing
 final class SpyBellNotifier: BellNotifying {
     private(set) var postedEntries: [BellFeedEntry] = []
     private(set) var postedPlaySoundFlags: [Bool] = []
+    private(set) var postedBanners: [BellBannerText] = []
 
-    func post(
-        for entry: BellFeedEntry,
-        sessionTitle: String,
-        paneIndex: Int,
-        tabLabel: String,
-        playSound: Bool
-    ) {
+    func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) {
         postedEntries.append(entry)
+        postedBanners.append(banner)
         postedPlaySoundFlags.append(playSound)
     }
 }
 
 @MainActor
 struct SessionMuteTests {
+
+    @Test func bannerCarriesSessionTitleAndCleanedTabLabel() throws {
+        let notifier = SpyBellNotifier()
+        let store = AppStateStore(notifier: notifier)
+        store.isBattyActiveProvider = { false }
+        let session = try #require(store.sessions.first)
+        let tab = try #require(session.focusedPaneAnyKind.activeTab)
+        tab.titleOverride = "✳ Claude Code"
+
+        store.requestDesktopNotification(in: tab, title: "Claude Code", body: "Claude needs your permission")
+
+        #expect(notifier.postedBanners.last == BellBannerText(
+            title: session.title, subtitle: "Claude Code", body: "Claude needs your permission"))
+    }
 
     @Test func mutedSessionDesktopNotificationAddsNoEntryAndNoBanner() async {
         let notifier = SpyBellNotifier()

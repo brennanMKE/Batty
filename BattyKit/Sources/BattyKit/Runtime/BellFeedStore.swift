@@ -128,16 +128,16 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
 }
 
 extension BellFeedEntry {
-    /// The row's body text: the AI summary if present, else the raw message,
-    /// and nil when that is empty (`BellFeedRow` omits the line then).
+    /// The row's body text: the AI summary if present, else the message,
+    /// cleaned for display by `BellText.feedRowText`, and nil when that is
+    /// empty (`BellFeedRow` omits the line then).
     var displayText: String? {
-        guard let text = summary ?? message, !text.isEmpty else { return nil }
-        return text
+        BellText.feedRowText(message: message, summary: summary, source: source)
     }
 
     /// The row's path label, shared by `BellFeedView` and the capture log.
     static func pathLabel(sessionTitle: String, paneIndex: Int, tabLabel: String) -> String {
-        String(localized: "\(sessionTitle) › Pane \(paneIndex) › \(tabLabel)")
+        String(localized: "\(sessionTitle) › Pane \(paneIndex) › \(BellText.cleanTabLabel(tabLabel))")
     }
 }
 

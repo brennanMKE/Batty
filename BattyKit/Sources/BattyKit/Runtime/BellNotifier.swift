@@ -16,13 +16,7 @@ public protocol BellNotifying: AnyObject {
     /// `false` (CLI `notify` without `--sound`) suppresses sound for this
     /// call regardless of the toggle. Never the other way around: a caller
     /// cannot force sound past a disabled toggle.
-    func post(
-        for entry: BellFeedEntry,
-        sessionTitle: String,
-        paneIndex: Int,
-        tabLabel: String,
-        playSound: Bool
-    )
+    func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool)
 
     /// Posts a system notification not tied to a real Terminal Session —
     /// currently only the memory-footprint warning (#0290). `identifier`
@@ -93,18 +87,13 @@ public final class BellNotifier: BellNotifying {
     /// without a matching case in `BellDecisionRecord.outcome` makes the
     /// #0297 decision history silently claim `outcome=submitted` for a
     /// bell this method actually suppressed. Update both in lockstep.
-    public func post(
-        for entry: BellFeedEntry,
-        sessionTitle: String,
-        paneIndex: Int,
-        tabLabel: String,
-        playSound: Bool = true
-    ) {
+    public func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool = true) {
         guard SettingsPreference.resolvedSystemNotifications() else { return }
         guard shouldPost(for: entry) else { return }
         let content = UNMutableNotificationContent()
-        content.title = Self.notificationTitle(sessionTitle: sessionTitle, paneIndex: paneIndex, tabLabel: tabLabel)
-        content.body = Self.notificationBody(for: entry)
+        content.title = banner.title
+        content.subtitle = banner.subtitle
+        content.body = banner.body
         if playSound && SettingsPreference.resolvedBellSound() {
             content.sound = .default
         }
@@ -116,14 +105,6 @@ public final class BellNotifier: BellNotifying {
             trigger: nil
         )
         center.add(request, withCompletionHandler: nil)
-    }
-
-    static func notificationTitle(sessionTitle: String, paneIndex: Int, tabLabel: String) -> String {
-        String(localized: "Batty — \(sessionTitle) › Pane \(paneIndex) › \(tabLabel)")
-    }
-
-    static func notificationBody(for entry: BellFeedEntry) -> String {
-        entry.message?.isEmpty == false ? entry.message! : String(localized: "Bell")
     }
 
     private func shouldPost(for entry: BellFeedEntry) -> Bool {

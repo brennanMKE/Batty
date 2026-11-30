@@ -68,6 +68,7 @@ struct BellCaptureEncodingTests {
             collapse: BellCaptureCollapse(collapsed: false, repeatCount: 1, firstOccurrenceAt: Date(timeIntervalSince1970: 1_700_000_000)),
             notification: BellCaptureNotification(outcome: "suppressed", reason: "sessionMuted"),
             notificationTitle: nil,
+            notificationSubtitle: nil,
             notificationBody: nil,
             feedRecorded: false,
             feedRowPath: "Work › Pane 1 › zsh",
@@ -89,7 +90,7 @@ struct BellCaptureEncodingTests {
         #expect(object["schema"] as? Int == BellCaptureSchema.version)
         #expect(object["feedRecorded"] as? Bool == false)
         #expect(object["type"] as? String == "event")
-        for key in ["screen", "foregroundProcess", "workingDirectory", "notificationTitle", "notificationBody"] {
+        for key in ["screen", "foregroundProcess", "workingDirectory", "notificationTitle", "notificationSubtitle", "notificationBody"] {
             #expect(object[key] is NSNull, "\(key) must be present as an explicit null")
         }
         #expect((object["notification"] as? [String: Any])?["reason"] as? String == "sessionMuted")
@@ -337,9 +338,10 @@ final class AppStateStoreBellCaptureTests {
         #expect(event.messageTruncated == false)
         #expect(event.sessionTitle == "Background")
         #expect(event.notification == BellCaptureNotification(outcome: "submitted", reason: nil))
-        #expect(event.notificationBody == "Build\nfailed: 3 errors")
-        #expect(event.notificationTitle == BellNotifier.notificationTitle(sessionTitle: "Background", paneIndex: 1, tabLabel: event.tabLabel))
-        #expect(event.feedRowText == "Build\nfailed: 3 errors")
+        #expect(event.notificationBody == "failed: 3 errors")
+        #expect(event.notificationSubtitle == "Build")
+        #expect(event.notificationTitle == "Background › \(BellText.cleanTabLabel(event.tabLabel))")
+        #expect(event.feedRowText == "Build — failed: 3 errors")
         #expect(event.feedRowPath.hasPrefix("Background"))
         #expect(event.collapse.collapsed == false)
         #expect(event.collapse.repeatCount == 1)
@@ -363,6 +365,8 @@ final class AppStateStoreBellCaptureTests {
         #expect(events.map(\.trigger) == ["bel", "oscNotification"])
         #expect(events[0].message == nil)
         #expect(events[0].notificationBody == "Bell")
+        #expect(events[0].notificationTitle == f.store.sessions[1].title)
+        #expect(events[0].notificationSubtitle != nil)
         #expect(events[0].feedRowText == nil)
     }
 
@@ -381,6 +385,7 @@ final class AppStateStoreBellCaptureTests {
         #expect(events[1].collapse.firstOccurrenceAt == events[0].collapse.firstOccurrenceAt)
         #expect(events[1].notification == BellCaptureNotification(outcome: "suppressed", reason: "collapsedIntoUnread"))
         #expect(events[1].notificationTitle == nil)
+        #expect(events[1].notificationSubtitle == nil)
         #expect(events[1].notificationBody == nil)
         #expect(events[1].summarization == .notApplicableCollapsed)
         #expect(f.store.bellDecisionHistory.records.last?.outcome == .suppressed(.collapsedIntoUnread))

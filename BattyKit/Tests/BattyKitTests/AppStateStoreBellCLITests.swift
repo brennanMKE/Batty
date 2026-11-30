@@ -229,6 +229,14 @@ struct AppStateStoreBellCLITests {
         let system = try #require(f.store.bellFeed.entries.first { $0.windowID == BellFeedEntry.systemID })
         #expect(f.store.bellFeedPathLabel(for: system) == "Batty")
     }
+
+    @Test func pathLabelStripsTabStatusGlyph() throws {
+        let f = try Self.makeFixture()
+        let tab = try #require(f.paneA.tabs.first { $0.id == f.a1 })
+        tab.titleOverride = "✳ Claude Code"
+        let live = try #require(f.row("a1"))
+        #expect(f.store.bellFeedPathLabel(for: live) == "Target › Pane 1 › Claude Code")
+    }
 }
 
 @MainActor

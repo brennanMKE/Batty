@@ -178,8 +178,8 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         let entryID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
         let message = BattyScreen.element("bell-feed-message.\(entryID)", in: app)
         XCTAssertTrue(message.waitForExistence(timeout: 10), "the entry shows no message")
-        if text(of: message) != "bg title\nbg body" { attachTree("tree with unexpected message", app) }
-        XCTAssertEqual(text(of: message), "bg title\nbg body")
+        if text(of: message) != "bg title — bg body" { attachTree("tree with unexpected message", app) }
+        XCTAssertEqual(text(of: message), "bg title — bg body")
         let path = BattyScreen.element("bell-feed-path.\(entryID)", in: app)
         XCTAssertTrue(path.waitForExistence(timeout: 10), "the entry shows no path")
         XCTAssertTrue(text(of: path).contains(second.name) && text(of: path).contains("Pane 1"), "the entry is attributed to \(text(of: path)), expected Session \(second.name)")

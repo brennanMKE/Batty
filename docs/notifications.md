@@ -40,10 +40,19 @@ signals:
 3. **Bell-feed entry** — the bell feed popover (toggled with
    `Cmd-Shift-B`, or the toolbar bell button on `SessionDetailView`)
    gains a row with timestamp, the path `Session › Pane N › Tab`, and
-   an optional message body (OSC 9 / OSC 777 payload).
+   an optional message body (OSC 9 / OSC 777 payload). The Tab part is
+   the cleaned Tab label: leading status glyphs (Claude Code's ✳ and
+   spinner frames, braille spinners) are dropped (`BellText.cleanTabLabel`).
 4. **macOS desktop notification** — a banner / Notification Center
    entry, gated by **Settings → Notifications → "Show system
-   notifications"** AND not per-session muted.
+   notifications"** AND not per-session muted. `BellText.banner` builds
+   it: title = Session title, subtitle = the cleaned Tab label (prefixed
+   `Pane n › ` when the Session has more than one Pane), body = the
+   cleaned message. A plain BEL's body is "Bell from <program>" (the
+   foreground program) or "Bell". A `batty notify` with a body puts
+   `Session › [Pane n › ]Tab` in the title, the notify title in the
+   subtitle and the notify body in the body. There is no "Batty — "
+   prefix; macOS already shows the app name.
 
 Clicking a feed entry calls `AppStateStore.jumpToBellEntry(_:)`: it
 selects the session, focuses the pane, activates the tab, and removes
@@ -471,7 +480,8 @@ With "Summarize notifications with AI" on, only rows from a program's
 OSC 9 / OSC 777 notification that carry text are summarized; command exit
 rows (`<label> exited N`) arrive the same way and are summarized too. A
 plain BEL has no message and keeps its path-only row, and a `batty notify`
-row keeps the title and body the sender wrote (#0761).
+row keeps the title and body the sender wrote (#0761), shown on one line
+as "title — body".
 
 Any row leaving the Feed (a close, a visit's prune, Clear Read, or cap
 eviction) cancels its in-flight AI summarization: `BellFeedStore` reports the
@@ -585,7 +595,10 @@ Layout:
   `BellFeedRow`s in reverse-chronological order (newest first).
 
 Each row renders the timestamp, the path label `Session › Pane N › Tab
-Label`, and the optional `entry.message`. Unseen entries are
+Label`, and the optional `entry.displayText`: the summary or message,
+cleaned for display only of a repeated agent prefix ("Claude Code: Claude
+…" becomes "Claude …") and Markdown markers (backticks, `**`, `__`). The
+stored message stays raw. Unseen entries are
 highlighted; seen entries are dimmed.
 
 Interactions:
@@ -661,6 +674,7 @@ selection after a removal.
 | File | Role |
 |---|---|
 | [`../BattyKit/Sources/BattyKit/BellFeedStore.swift`](../BattyKit/Sources/BattyKit/BellFeedStore.swift) | The entry log. `@Observable`, capped at 200, owns `record`, `markSeen`, `markAllSeen`, `unseenCount(forTabID:/forPaneID:/forSessionID:)`, `removeEntries(matchingTabIDs:)`. Also declares `Notification.Name.battyToggleBellFeed`. |
+| [`../BattyKit/Sources/BattyKit/Runtime/BellText.swift`](../BattyKit/Sources/BattyKit/Runtime/BellText.swift) | Pure display cleanup for bells: Tab label status glyphs, the repeated agent prefix, Markdown markers, `batty notify` title/body split, the Feed row text and the banner's title/subtitle/body (`BellBannerText`). |
 | [`../BattyKit/Sources/BattyKit/Runtime/BellNotifier.swift`](../BattyKit/Sources/BattyKit/Runtime/BellNotifier.swift) | `BellNotifying` protocol and the `UNUserNotificationCenter` implementation. Handles auth, the "Show system notifications" gate, the foreground-and-seen suppression, scheduling and removing Reminder requests (#0566), and the delegate's `onTap` / `presentation` closures, which `AppStateStore.installNotifier()` wires to `handleNotificationTap` and `presentNotification`. |
 | [`../BattyKit/Sources/BattyKit/Runtime/FiredReminderStore.swift`](../BattyKit/Sources/BattyKit/Runtime/FiredReminderStore.swift) | Fired Session Reminders (#0639): `FiredReminder` and the observable `FiredReminderStore`, one item per Session, with stored unread aggregates. Separate from the Bell Feed. |
 | [`../BattyKit/Sources/BattyKit/Runtime/ScheduledReminderNotification.swift`](../BattyKit/Sources/BattyKit/Runtime/ScheduledReminderNotification.swift) | Pure value types for #0566: the scheduled request (identifier, trigger components, `userInfo`), `NotificationTapPayload`, `NotificationTapRoute`, and the `shouldPresent` rule. |

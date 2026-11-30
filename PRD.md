@@ -261,8 +261,8 @@ A "feed" of bell events across every surface, plus per-tab, per-pane, and per-se
 #### System notifications (UserNotifications)
 
 - When the app is **not** the frontmost app, OR when a surface that fires a bell is in a non-active session/pane/tab, post a `UNNotificationRequest`:
-  - Title: `Batty — <Session> › <Pane> › <Tab>`.
-  - Body: OSC 9 message if present, else "Bell".
+  - Title: the Session title. Subtitle: the Tab label without leading status glyphs, as `Pane n › <Tab>` only when the Session has more than one Pane.
+  - Body: the cleaned message (no repeated agent prefix, no Markdown markers), else "Bell from <program>" or "Bell". A `batty notify` with a body puts the location in the title and the notify title in the subtitle. See `docs/notifications.md` §1 item 4.
   - Tapping the notification triggers the same "bring source forward" flow as clicking a feed entry.
 - Settings let me toggle: bell sound, system notifications, and per-session mute.
 

@@ -15,8 +15,10 @@ A bell in a tab you're not looking at lights up in up to four places at once:
 
 1. **A dot on the tab's chip** — a small accent-colored circle in the pane's tab strip.
 2. **A badge on the session** in the sidebar — the count of unseen bells across all of its panes and tabs.
-3. **A desktop notification** — a macOS banner, if enabled in Settings and the session isn't muted.
+3. **A desktop notification** — a macOS banner, if enabled in Settings and the session isn't muted. The banner shows the session as its title and the tab as its subtitle.
 4. **A row in the bell feed** — timestamped, with the path `Session > Pane N > Tab` and any message body.
+
+Banners and feed rows drop status glyphs (such as Claude Code's ✳) from tab names and Markdown markers from messages; this changes only what is shown.
 
 A bell from a muted session appears in none of these places (see below).
 

@@ -108,7 +108,7 @@ final class BellFeedRatingTests {
         #expect(records.map(\.verdict) == [.good, .bad])
         #expect(records.allSatisfy { $0.entryID == entry.id && $0.kind == .verdict && $0.suggestedText == nil })
         #expect(Set(records.map(\.recordID)).count == 2)
-        #expect(records[0].shownText == "Build\nfailed")
+        #expect(records[0].shownText == "Build — failed")
     }
 
     @Test func ratingNeverMarksTheEntrySeen() throws {

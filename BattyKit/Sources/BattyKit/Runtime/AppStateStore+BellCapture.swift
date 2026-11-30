@@ -43,12 +43,15 @@ extension AppStateStore {
 
         let notification: BellCaptureNotification
         var notificationTitle: String?
+        var notificationSubtitle: String?
         var notificationBody: String?
         switch decision.outcome {
         case .submitted:
             notification = BellCaptureNotification(outcome: "submitted", reason: nil)
-            notificationTitle = BellNotifier.notificationTitle(sessionTitle: sessionTitle, paneIndex: paneIndex, tabLabel: tabLabel)
-            notificationBody = BellNotifier.notificationBody(for: entry)
+            let banner = bellBannerText(for: entry, at: location)
+            notificationTitle = banner.title
+            notificationSubtitle = banner.subtitle
+            notificationBody = banner.body
         case .suppressed(let reason):
             notification = BellCaptureNotification(outcome: "suppressed", reason: reason.rawValue)
         }
@@ -81,6 +84,7 @@ extension AppStateStore {
             collapse: BellCaptureCollapse(collapsed: collapsed, repeatCount: entry.repeatCount, firstOccurrenceAt: entry.firstOccurrenceAt),
             notification: notification,
             notificationTitle: notificationTitle,
+            notificationSubtitle: notificationSubtitle,
             notificationBody: notificationBody,
             feedRecorded: feedRecorded,
             feedRowPath: BellFeedEntry.pathLabel(sessionTitle: sessionTitle, paneIndex: paneIndex, tabLabel: tabLabel),

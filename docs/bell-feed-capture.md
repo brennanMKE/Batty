@@ -76,10 +76,10 @@ the current file; analysis should ignore a `summary` with no matching `event`.
 | `battyActive`, `sessionMuted`, `systemNotificationsEnabled`, `notifierPresent` | bool | Gate facts from the `BellDecisionRecord` |
 | `collapse` | object | `{collapsed: bool, repeatCount: int, firstOccurrenceAt: ISO date}` of the surviving entry |
 | `notification` | object | `{outcome: "submitted" \| "suppressed", reason: string?}`; reasons are `nilNotifier`, `sessionMuted`, `systemNotificationsDisabled`, `frontmostAndSeen`, `collapsedIntoUnread` |
-| `notificationTitle`, `notificationBody` | string, null | Exact strings `BellNotifier.post` uses; null when suppressed |
+| `notificationTitle`, `notificationSubtitle`, `notificationBody` | string, null | Exact strings `BellNotifier.post` uses; null when suppressed |
 | `feedRecorded` | bool | `false` when the bell was seen at creation while Batty was active, so no row was added (#0555), or when the Session was muted (#0558); `feedRowPath` and `feedRowText` are then what the row would have shown |
 | `feedRowPath` | string | Row path label |
-| `feedRowText` | string, null | `summary ?? message` at record time (the summary is not there yet for a new entry); null when empty, as the row shows nothing then |
+| `feedRowText` | string, null | `BellFeedEntry.displayText` at record time: the summary if any (not there yet for a new entry), else the message, cleaned of a repeated agent prefix and Markdown markers, and for `batty notify` joined as "title — body"; null when empty, as the row shows nothing then |
 | `summarization` | string | `scheduled`, `skippedNoSummarizer`, `skippedDisabled`, `skippedNoMessage` (plain BEL or blank message), `skippedAuthoredText` (`batty notify`), `notApplicableCollapsed`, `notApplicableNotRecorded` (no row was added) |
 
 `notification` is taken from the same `BellDecisionRecord` that goes into the
@@ -118,7 +118,7 @@ Return or Command-Return saves, Escape or Cancel appends nothing.
 | `kind` | string | `verdict` or `suggestion` |
 | `verdict` | string, null | `good`, `bad` or `cleared` for a `verdict`; null for a `suggestion` |
 | `suggestedText` | string, null | The suggestion, trimmed, capped at 16384 characters; null for a `verdict` |
-| `shownText` | string, null | The row text (`summary ?? message`) at the moment of rating; null when the row showed nothing |
+| `shownText` | string, null | The row text (`BellFeedEntry.displayText`, cleaned as for `feedRowText`) at the moment of rating; null when the row showed nothing |
 | `summaryAtRating`, `messageAtRating` | string, null | The entry's `summary` and `message` at that moment. Each capped at 16384 characters |
 
 **Processing rule:** for each `entryID`, the latest `verdict` record wins

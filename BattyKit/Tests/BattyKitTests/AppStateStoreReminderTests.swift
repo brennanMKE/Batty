@@ -18,7 +18,7 @@ final class SpyReminderNotifier: BellNotifying {
     /// replaces, and an in-app post under the same identifier replaces too.
     private(set) var scheduled: [String: ScheduledReminderNotification] = [:]
 
-    func post(for entry: BellFeedEntry, sessionTitle: String, paneIndex: Int, tabLabel: String, playSound: Bool) {
+    func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) {
         bells.append(entry)
     }
 

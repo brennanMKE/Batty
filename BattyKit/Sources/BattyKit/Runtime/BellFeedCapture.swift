@@ -106,6 +106,7 @@ public nonisolated struct BellCaptureEvent: Codable, Sendable, Equatable {
     public var collapse: BellCaptureCollapse
     public var notification: BellCaptureNotification
     public var notificationTitle: String?
+    public var notificationSubtitle: String?
     public var notificationBody: String?
     public var feedRecorded: Bool
     public var feedRowPath: String
@@ -140,6 +141,7 @@ public nonisolated struct BellCaptureEvent: Codable, Sendable, Equatable {
         collapse: BellCaptureCollapse,
         notification: BellCaptureNotification,
         notificationTitle: String?,
+        notificationSubtitle: String?,
         notificationBody: String?,
         feedRecorded: Bool,
         feedRowPath: String,
@@ -173,6 +175,7 @@ public nonisolated struct BellCaptureEvent: Codable, Sendable, Equatable {
         self.collapse = collapse
         self.notification = notification
         self.notificationTitle = notificationTitle
+        self.notificationSubtitle = notificationSubtitle
         self.notificationBody = notificationBody
         self.feedRecorded = feedRecorded
         self.feedRowPath = feedRowPath
@@ -186,7 +189,7 @@ public nonisolated struct BellCaptureEvent: Codable, Sendable, Equatable {
         case trigger, message, messageTruncated, tabTitle, tabLabel, sessionTitle
         case foregroundProcess, workingDirectory, screen, screenUnavailableReason
         case seenAtCreation, battyActive, sessionMuted, systemNotificationsEnabled, notifierPresent
-        case collapse, notification, notificationTitle, notificationBody
+        case collapse, notification, notificationTitle, notificationSubtitle, notificationBody
         case feedRecorded, feedRowPath, feedRowText, summarization
     }
 
@@ -221,6 +224,7 @@ public nonisolated struct BellCaptureEvent: Codable, Sendable, Equatable {
         try c.encode(collapse, forKey: .collapse)
         try c.encode(notification, forKey: .notification)
         try c.encode(notificationTitle, forKey: .notificationTitle)
+        try c.encode(notificationSubtitle, forKey: .notificationSubtitle)
         try c.encode(notificationBody, forKey: .notificationBody)
         try c.encode(feedRecorded, forKey: .feedRecorded)
         try c.encode(feedRowPath, forKey: .feedRowPath)

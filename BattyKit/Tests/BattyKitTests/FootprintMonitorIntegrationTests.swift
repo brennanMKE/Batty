@@ -8,13 +8,7 @@ import Testing
 private final class FootprintWarningSpyNotifier: BellNotifying {
     private(set) var postedFootprintWarnings: [(title: String, body: String, identifier: String)] = []
 
-    func post(
-        for entry: BellFeedEntry,
-        sessionTitle: String,
-        paneIndex: Int,
-        tabLabel: String,
-        playSound: Bool
-    ) {}
+    func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) {}
 
     func postFootprintWarning(title: String, body: String, identifier: String) {
         postedFootprintWarnings.append((title, body, identifier))
