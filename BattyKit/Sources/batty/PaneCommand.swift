@@ -12,7 +12,7 @@ struct PaneNounCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "pane",
         abstract: "Split, close, or otherwise control a Batty pane.",
-        subcommands: [PaneSplitCommand.self, PaneCloseCommand.self, PaneFocusCommand.self, PaneHideCommand.self, PaneShowCommand.self, PaneWaitCommand.self, PaneStateCommand.self]
+        subcommands: [PaneSplitCommand.self, PaneCloseCommand.self, PaneFocusCommand.self, PaneHideCommand.self, PaneShowCommand.self, PaneWaitCommand.self, PaneStateCommand.self, PaneOutputCommand.self]
     )
 }
 

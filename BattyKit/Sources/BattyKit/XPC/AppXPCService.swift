@@ -191,7 +191,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // already rejected the mismatched combination client-side).
                 let path = request.viewOptions?["path"]
                 let processStatusPid = request.viewOptions?["pid"].flatMap { Int32($0) }
-                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, keepsFocus: kind != .terminal) else {
+                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, keepsFocus: kind != .terminal, openedByAgent: true) else {
                     logger.error("perform paneSplit: unknown pane id \(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
                     return
@@ -635,6 +635,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 pendingRequests.resolve(requestID, with: Self.encode(Self.paneStateResponse(payload: decoded.payload, store: storeProvider())))
             }
 
+        case XPCVerb.paneOutput:
+            Task { @MainActor [pendingRequests, storeProvider] in
+                pendingRequests.resolve(requestID, with: Self.encode(Self.paneOutputResponse(payload: decoded.payload, store: storeProvider())))
+            }
+
         case XPCVerb.bellList, XPCVerb.bellClear, XPCVerb.bellJump, XPCVerb.sessionMute:
             Task { @MainActor [pendingRequests, storeProvider] in
                 pendingRequests.resolve(requestID, with: Self.encode(Self.bellResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
@@ -735,7 +740,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 return XPCResponse(ok: false, error: "no pane to split")
             }
             let direction = SplitDirection(rawValue: request.direction.rawValue) ?? .horizontal
-            guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: nil, workingDirectory: request.workingDirectory, kind: .terminal),
+            guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: nil, workingDirectory: request.workingDirectory, kind: .terminal, openedByAgent: true),
                   let tab = store.terminalPane(id: newPaneID)?.tabs.first
             else {
                 return XPCResponse(ok: false, error: "unknown pane id")
@@ -814,6 +819,44 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         case let .success(found):
             let server = store.serverEntry(terminalTabID: found.tab.id).map(store.serverListItem)
             return encodeReply(paneStateReply(sessionID: found.sessionID, paneID: found.paneID, tab: found.tab, server: server))
+        }
+    }
+
+    /// `pane output`: the last lines of a Tab an agent opened. Only reads;
+    /// logs carry counts, never the text.
+    @MainActor
+    static func paneOutputResponse(payload: Data?, store: AppStateStore) -> XPCResponse {
+        guard let payload, let request = try? JSONDecoder().decode(PaneOutputRequest.self, from: payload) else {
+            return XPCResponse(ok: false, error: "malformed pane output request")
+        }
+        let tail = request.tail ?? PaneOutputLimits.defaultLines
+        guard (1 ... PaneOutputLimits.maximumLines).contains(tail) else {
+            return XPCResponse(ok: false, error: "tail must be between 1 and \(PaneOutputLimits.maximumLines)")
+        }
+        switch store.agentTab(paneID: request.paneID, tabID: request.tabID) {
+        case let .failure(error):
+            return XPCResponse(ok: false, error: error.message)
+        case let .success(found):
+            switch found.tab.readOutput(tail: tail) {
+            case .failure:
+                logger.info("perform paneOutput -> tab=\(found.tab.id, privacy: .public) read failed")
+                return XPCResponse(ok: false, error: "could not read tab \(found.tab.id.uuidString)")
+            case let .success(read):
+                let state = commandRunState(found.tab.commandRun.phase)
+                let bytes = read.lines.reduce(0) { $0 + $1.utf8.count }
+                logger.info("perform paneOutput -> tab=\(found.tab.id, privacy: .public) state=\(state.name.rawValue, privacy: .public) lines=\(read.lines.count, privacy: .public) bytes=\(bytes, privacy: .public)")
+                return encodeReply(PaneOutputReply(sessionID: found.sessionID, paneID: found.paneID, tabID: found.tab.id, state: state.name, exitCode: state.exitCode, lines: read.lines, truncated: read.truncated))
+            }
+        }
+    }
+
+    static func commandRunState(_ phase: CommandRunPhase) -> (name: CommandRunStateName, exitCode: Int?) {
+        switch phase {
+        case .none: return (.none, nil)
+        case .pending: return (.pending, nil)
+        case .running: return (.running, nil)
+        case let .exited(exitCode, _, _): return (.exited, exitCode)
+        case .notRun: return (.notRun, nil)
         }
     }
 

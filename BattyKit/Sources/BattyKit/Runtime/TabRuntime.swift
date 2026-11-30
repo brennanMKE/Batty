@@ -51,6 +51,16 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     public let commandRun: CommandRunTracker
 
+    /// Set when `pane split` / `tab new` over XPC created this Tab, in that
+    /// request's main-actor turn, so `pane output` may read it. Tabs the user
+    /// opens, splits off or duplicates never have it.
+    @ObservationIgnored
+    public private(set) var openedByAgent = false
+
+    /// Where `pane output` reads this Tab's screen; tests inject a fake.
+    @ObservationIgnored
+    var outputTextSource: any TerminalTextSource
+
     enum PendingExitNotice: Equatable {
         /// The wrapper's OSC 777 carries the status.
         case wrapper(token: UUID, label: String)
@@ -237,6 +247,7 @@ public final class TabRuntime: Identifiable {
         let state = TerminalViewState(theme: Self.startingTheme(sessionThemeOverride: sessionThemeOverride))
         self.terminal = state
         self.terminalDelegate = TerminalDelegateProxy(state: state)
+        self.outputTextSource = SurfaceTextSource(state: state)
         if let workingDirectory {
             self.terminal.configuration.workingDirectory = workingDirectory
         }
@@ -267,6 +278,31 @@ public final class TabRuntime: Identifiable {
             self?.deliverTypedExitNotice(exitCode: exitCode)
             self?.notifyCommandFinishedObservers(exitCode: exitCode, durationNanos: durationNanos)
         }
+    }
+
+    func markOpenedByAgent() {
+        openedByAgent = true
+    }
+
+    /// The last `tail` lines of this Tab's screen for `pane output`. One
+    /// bounded read from the row the scrollbar puts `tail` lines (with room
+    /// for soft wraps) above the end, retried from row 0 when that row is
+    /// stale (a `clear` leaves `total` pointing past the screen, which reads
+    /// as nothing). Never sends input.
+    func readOutput(tail: Int) -> Result<TabOutputRead, TabOutputError> {
+        let source = outputTextSource
+        guard source.hasSurface else { return .success(TabOutputRead(lines: [], truncated: false)) }
+        let scrollbar = source.scrollbar
+        let start = CommandOutputTail.startRow(total: scrollbar?.total, length: scrollbar?.len, tail: tail)
+        var text = source.readScreenText(fromRow: start)
+        if start > 0, text?.isEmpty ?? true {
+            text = source.readScreenText(fromRow: 0)
+        }
+        guard let text else { return .failure(.readFailed) }
+        var stripFooter = false
+        if commandExitReport != nil, case .exited = commandRun.phase { stripFooter = true }
+        let result = CommandOutputTail.lines(from: text, tail: tail, maxBytes: PaneOutputLimits.maximumBytes, stripHeldFooter: stripFooter)
+        return .success(TabOutputRead(lines: result.lines, truncated: result.truncated))
     }
 
     /// Extra listeners for OSC 133 D, beside ``receiveCommandFinished()``.

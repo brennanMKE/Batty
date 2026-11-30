@@ -1,12 +1,12 @@
 {
-  "originHash" : "0024d0103566b8651b93840b73225e5d1c66bd07d1015173f87bb09eda577508",
+  "originHash" : "af65789afe40a351de958bcc374f49a0370ba2d5635f891d44636ed885672979",
   "pins" : [
     {
       "identity" : "libghostty-spm",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Lakr233/libghostty-spm",
+      "location" : "https://github.com/brennanMKE/libghostty-spm",
       "state" : {
-        "revision" : "a2565ccf047c03c74a59dd7c16a8fac7c477852f"
+        "revision" : "80e0470fd455e9e52741000098f735ad58e510fc"
       }
     },
     {
@@ -14,8 +14,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Lakr233/MSDisplayLink.git",
       "state" : {
-        "revision" : "87eb0af130744c8cbe2e31b6e1a5bcd659f1c220",
-        "version" : "2.2.0"
+        "revision" : "ac406dbb7dd329e256a555f929cd9cb94d809c7b",
+        "version" : "2.2.1"
       }
     },
     {

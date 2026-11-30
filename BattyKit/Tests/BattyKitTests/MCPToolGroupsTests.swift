@@ -34,7 +34,7 @@ struct MCPToolGroupsTests {
             "capabilities", "list", "new", "id", "ping", "status", "session_info", "session_rename",
             "session_set", "session_focus", "session_close", "tab_new", "tab_rename", "tab_focus",
             "tab_close", "pane_split", "pane_wait", "pane_state", "pane_focus", "pane_hide",
-            "pane_show", "pane_close", "notify", "bell_list",
+            "pane_show", "pane_close", "pane_output", "notify", "bell_list",
         ])
     }
 
@@ -45,7 +45,7 @@ struct MCPToolGroupsTests {
         let entries = MCPToolListing(catalog: catalog(flags), loaded: []).listEntries
         let bytes = try encoder.encode(MCPJSONValue.array(entries)).count
         print("MCP core tools/list tools array: \(bytes) bytes")
-        #expect(bytes <= 16_000, "\(bytes) bytes")
+        #expect(bytes <= 16_100, "\(bytes) bytes")
     }
 
     @Test func allGroupsListingIsTheFullCatalogWithoutBattyTools() {

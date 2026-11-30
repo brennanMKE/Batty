@@ -597,6 +597,124 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         }
     }
 
+    // MARK: - pane output (#0711)
+
+    /// `pane output --json` decoded: the reply object and its `lines`.
+    private func paneOutput(_ target: [String], tail: Int? = nil) throws -> (result: CLIResult, reply: [String: Any], lines: [String]) {
+        let result = BattyCLI.run(["pane", "output"] + target + (tail.map { ["--tail", String($0)] } ?? []) + ["--json"])
+        XCTAssertEqual(result.status, 0, result.summary)
+        let reply = try XCTUnwrap(CLITopology.jsonObject(in: result.output), "pane output --json was not JSON: \(result.summary)")
+        let lines = try XCTUnwrap(reply["lines"] as? [String], "no lines: \(result.summary)")
+        return (result, reply, lines)
+    }
+
+    /// The real `ghostty_surface_read_text` path on a held `-c` screen: the
+    /// last lines come back without Ghostty's "Process exited" footer.
+    @MainActor
+    func testPaneOutputReadsTheLastLinesOfAnExitedCommandPane() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["-c", #"printf "alpha\nbeta\ngamma\n"; exit 3"#]).uuidString
+
+        let wait = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20"])
+        XCTAssertEqual(wait.status, 9, wait.summary)
+
+        let read = try paneOutput(["--pane", paneID], tail: 2)
+        XCTAssertEqual(read.lines, ["beta", "gamma"], read.result.summary)
+        XCTAssertEqual(read.reply["state"] as? String, "exited", read.result.summary)
+        XCTAssertEqual(read.reply["exitCode"] as? Int, 3, read.result.summary)
+        XCTAssertFalse(read.result.output.contains("Process exited"), read.result.summary)
+
+        // Ghostty writes the footer once the child is reaped, which can land
+        // after the exit report that ended `pane wait`; keep reading for a
+        // while so a footer that arrives late is seen and must be stripped.
+        var late: CLIResult?
+        let footerLeaked = waitFor({
+            let again = BattyCLI.run(["pane", "output", "--pane", paneID, "--tail", "2"])
+            late = again
+            return again.status != 0 || again.lines != ["beta", "gamma"]
+        }, timeout: 3)
+        XCTAssertFalse(footerLeaked, "a later read differed: \(late?.summary ?? "<none>")")
+    }
+
+    @MainActor
+    func testPaneOutputReadsScrollbackBeyondTheVisibleScreen() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["-c", "seq 1 500"]).uuidString
+
+        let wait = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20"])
+        XCTAssertEqual(wait.status, 0, wait.summary)
+
+        let read = try paneOutput(["--pane", paneID], tail: 300)
+        XCTAssertEqual(read.lines, (201 ... 500).map(String.init), "first \(read.lines.first ?? "-"), last \(read.lines.last ?? "-"), count \(read.lines.count)")
+        XCTAssertEqual(read.reply["truncated"] as? Bool ?? false, false, read.result.summary)
+    }
+
+    @MainActor
+    func testPaneOutputRefusesAUserOpenedTab() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
+
+        let byPane = BattyCLI.run(["pane", "output", "--pane", pane.id.uuidString])
+        XCTAssertEqual(byPane.status, 4, byPane.summary)
+        XCTAssertTrue(byPane.output.contains("has no tab opened with batty pane split or tab new"), byPane.summary)
+
+        let byTab = BattyCLI.run(["pane", "output", "--tab", pane.activeTabID.uuidString])
+        XCTAssertEqual(byTab.status, 4, byTab.summary)
+        XCTAssertTrue(byTab.output.contains("opened by the user"), byTab.summary)
+    }
+
+    @MainActor
+    func testPaneOutputReadsATabOpenedWithoutACommand() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
+
+        let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--json"])
+        let tabID = try XCTUnwrap(jsonString("tabID", in: created.output), created.summary)
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.pane(pane.id)?.activeTabID.uuidString == tabID }, "the new Tab did not become active")
+
+        let terminal = BattyScreen.terminalPane(pane.id, in: app)
+        XCTAssertTrue(terminal.waitForExistence(timeout: 5))
+        terminal.click()
+        app.typeText("echo typed-in-agent-tab\n")
+
+        var last: CLIResult?
+        let seen = waitFor({
+            let read = BattyCLI.run(["pane", "output", "--tab", tabID])
+            last = read
+            return read.status == 0 && read.lines.contains("typed-in-agent-tab")
+        }, timeout: 15)
+        XCTAssertTrue(seen, "the typed command's output was not read: \(last?.summary ?? "<none>")")
+
+        let read = try paneOutput(["--tab", tabID])
+        XCTAssertEqual(read.reply["state"] as? String, "none", read.result.summary)
+        XCTAssertNil(read.reply["exitCode"], read.result.summary)
+    }
+
+    @MainActor
+    func testPaneOutputReadsAWaitTabAfterItsCommandExits() throws {
+        let (app, _, initial) = try launch(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/zsh"])
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
+
+        let tab = BattyCLI.run(["tab", "new", "--pane", pane.id.uuidString, "-c", "echo before-exit", "--wait", "--timeout", "60", "--json"])
+        XCTAssertEqual(tab.status, 0, tab.summary)
+        let tabID = try XCTUnwrap(jsonString("tabID", in: tab.output), tab.summary)
+
+        let read = try paneOutput(["--tab", tabID])
+        XCTAssertTrue(read.lines.contains("before-exit"), read.result.summary)
+        XCTAssertEqual(read.reply["state"] as? String, "exited", read.result.summary)
+        XCTAssertEqual(read.reply["exitCode"] as? Int, 0, read.result.summary)
+    }
+
     // MARK: - session close
 
     @MainActor

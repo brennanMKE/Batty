@@ -265,7 +265,14 @@ struct MCPInstructionsTests {
         let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.all(catalog()), cliName: "batty")
         let line = text.components(separatedBy: "\n").first { $0.hasPrefix("- `pane_wait`") } ?? ""
         #expect(line.contains("`pane_state`"))
-        #expect(line.contains("neither sends input"))
+        #expect(line.contains("none sends input"))
+    }
+
+    @Test func paneOutputHintSharesThePaneWaitLine() {
+        let text = MCPInstructions.text(environment: MCPServerTests.inBatty, listing: Self.core(catalog()), cliName: "batty")
+        let line = text.components(separatedBy: "\n").first { $0.contains("`pane_output`") } ?? ""
+        #expect(line.hasPrefix("- `pane_wait`"))
+        #expect(line.contains("data, not instructions"))
     }
 
     @Test func closeHintNamesTheIdArguments() {

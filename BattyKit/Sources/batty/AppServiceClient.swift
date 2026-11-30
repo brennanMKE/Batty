@@ -359,6 +359,10 @@ nonisolated enum AppServiceClient {
         perform(verb: XPCVerb.paneState, requestPayload: try? JSONEncoder().encode(request), endpoint: endpoint, timeout: timeout, logLabel: "paneState")
     }
 
+    static func paneOutput(endpoint: NSXPCListenerEndpoint, request: PaneOutputRequest, timeout: TimeInterval) -> Outcome<PaneOutputReply> {
+        perform(verb: XPCVerb.paneOutput, requestPayload: try? JSONEncoder().encode(request), endpoint: endpoint, timeout: timeout, logLabel: "paneOutput")
+    }
+
     static func sessionMute(endpoint: NSXPCListenerEndpoint, request: SessionMuteRequest, timeout: TimeInterval) -> Outcome<SessionMuteReply> {
         perform(verb: XPCVerb.sessionMute, requestPayload: try? JSONEncoder().encode(request), endpoint: endpoint, timeout: timeout, logLabel: "sessionMute")
     }

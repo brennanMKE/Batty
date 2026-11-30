@@ -233,6 +233,17 @@ struct AppXPCServicePaneWaitTests {
         #expect(try await wait(service).value.error == "--pane or --tab is required")
     }
 
+    @Test func commandTabMessagesAreUnchangedByTheRefactor() async throws {
+        let store = AppStateStore()
+        let service = makeService(store, factory: ObservedWaitTabFactory())
+        let pane = store.sessions[0].focusedPaneAnyKind
+        #expect(try await wait(service, pane: pane.id).value.error == "pane \(pane.id.uuidString) has no command tab (start one with pane split -c or tab new -c)")
+        let byState = try decode(PaneStateReply.self, try await state(service, pane: pane.id))
+        #expect(byState.state == .none)
+        #expect(byState.tabID == pane.activeTabID)
+        #expect(try await wait(service, pane: UUID()).value.error == "unknown pane id")
+    }
+
     @Test func paneWaitOnANonTerminalPaneFails() async throws {
         let store = AppStateStore()
         let service = makeService(store, factory: ObservedWaitTabFactory())

@@ -39,6 +39,7 @@ nonisolated enum MCPToolText {
             "pane": "Pane id (from `pane_split`).", "tab": commandTabs,
         ],
         "pane_state": ["pane": "Pane id (from `pane_split`).", "tab": commandTabs],
+        "pane_output": ["pane": "Pane id (from `pane_split`).", "tab": commandTabs, "tail": "Lines to return."],
         "server_start": ["wait": serverWait, "timeout": serverTimeout,
                          "cwd": "Directory the command runs in (an existing directory, absolute or relative); defaults to where `batty mcp` started."],
         "server_share": ["wait": serverWait, "timeout": serverTimeout],

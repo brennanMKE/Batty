@@ -287,4 +287,9 @@ public nonisolated enum XPCVerb {
     /// exited. Only observes. Request `PaneStateRequest`, reply
     /// `PaneStateReply`.
     public static let paneState = "paneState"
+
+    /// #0711: the last lines of a terminal Tab an agent opened with `pane
+    /// split` or `tab new`. Only reads: never types into or signals the Tab.
+    /// Request `PaneOutputRequest`, reply `PaneOutputReply`.
+    public static let paneOutput = "paneOutput"
 }

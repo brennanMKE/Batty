@@ -248,6 +248,7 @@ struct CapabilitiesCommand: ParsableCommand {
         "pane show": "show",
         "pane wait": "wait",
         "pane state": "info",
+        "pane output": "info",
         "tab focus": "focus",
         "tab new": "new",
         "tab rename": "edit",

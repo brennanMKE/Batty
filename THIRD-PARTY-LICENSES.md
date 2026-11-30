@@ -197,8 +197,9 @@ The copyright/license for each individual theme belongs to the author of that th
 
 ## libghostty-spm
 
-**Source:** `Lakr233/libghostty-spm`, pinned in `BattyKit/Package.swift`
-by `revision: "b146b73a8ba3ed2678a22a9de5feecfcbf298d48"`. Supplies the
+**Source:** `brennanMKE/libghostty-spm`, our fork of `Lakr233/libghostty-spm`
+(its `batty` branch), pinned in `BattyKit/Package.swift` by
+`revision: "80e0470fd455e9e52741000098f735ad58e510fc"`. Supplies the
 `GhosttyKit`, `GhosttyTerminal`, and `GhosttyTheme` Swift wrapper
 modules Batty links against, plus the `GhosttyKit.xcframework` binary
 target described in the next section.
@@ -209,7 +210,7 @@ target described in the next section.
 `Batty` / `Batty Beta` app products and the embedded `batty` CLI.
 
 **Verified against:** the repository's root `LICENSE` file at the
-pinned revision, `gh api repos/Lakr233/libghostty-spm/contents/LICENSE?ref=b146b73a8ba3ed2678a22a9de5feecfcbf298d48`,
+pinned revision, `gh api repos/brennanMKE/libghostty-spm/contents/LICENSE?ref=80e0470fd455e9e52741000098f735ad58e510fc`,
 cross-checked against the local clone at `~/Developer/brennanMKE/libghostty-spm/LICENSE`.
 
 ```
@@ -489,8 +490,8 @@ THE SOFTWARE.
 **Source:** `Lakr233/MSDisplayLink`, resolved transitively (not a
 direct `BattyKit/Package.swift` dependency — it's `GhosttyTerminal`'s
 own dependency inside `libghostty-spm`'s `Package.swift`) at
-`revision: "1ba3e769b734e456317fa7e45321fa7f53eefb67"` (version
-`2.1.0`) per `BattyKit/Package.resolved`.
+`revision: "ac406dbb7dd329e256a555f929cd9cb94d809c7b"` (version
+`2.2.1`) per `BattyKit/Package.resolved`.
 
 **License:** MIT. **Copyright:** `(c) 2024 Lakr Aream`.
 
@@ -498,7 +499,7 @@ own dependency inside `libghostty-spm`'s `Package.swift`) at
 `BattyKit`.
 
 **Verified against:** the repository's `LICENSE` file at the pinned
-revision, `gh api repos/Lakr233/MSDisplayLink/contents/LICENSE?ref=1ba3e769b734e456317fa7e45321fa7f53eefb67`.
+revision, `gh api repos/Lakr233/MSDisplayLink/contents/LICENSE?ref=ac406dbb7dd329e256a555f929cd9cb94d809c7b`.
 
 ```
 MIT License

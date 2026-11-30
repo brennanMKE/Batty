@@ -784,6 +784,27 @@ extension CapabilitiesInputSchemaTests {
         }
     }
 
+    @Test func paneOutputCommandSchemaMatchesStoredProperties() throws {
+        let instance = try PaneOutputCommand.parse([])
+        assertSchemaMatchesStoredProperties(instance, schema: PaneOutputCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(PaneOutputCommand.capabilitiesInputSchema, helpMessage: PaneOutputCommand.helpMessage())
+    }
+
+    @Test func paneOutputIsReadOnly() {
+        let annotations = CapabilitiesCommand.annotations(forVerbPath: "pane output")
+        #expect(annotations.readOnlyHint == true)
+        #expect(annotations.destructiveHint == false)
+        #expect(annotations.openWorldHint == false)
+    }
+
+    @Test func paneOutputTailIsBounded() throws {
+        let tail = try #require(PaneOutputCommand.capabilitiesInputSchema.properties["tail"])
+        #expect(tail.type == "integer")
+        #expect(tail.minimum == 1)
+        #expect(tail.maximum == 1000)
+        #expect(tail.defaultValue == "100")
+    }
+
     @Test func bellListCommandSchemaMatchesStoredProperties() throws {
         let instance = try BellListCommand.parse([])
         assertSchemaMatchesStoredProperties(instance, schema: BellListCommand.capabilitiesInputSchema)

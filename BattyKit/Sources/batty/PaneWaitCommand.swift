@@ -10,6 +10,8 @@ import Foundation
 nonisolated enum PaneCommandTargetCLI {
     static let paneHelp = "Pane id whose command tab to read (from pane split). Pass --pane, --tab or both."
     static let tabHelp = "Tab id whose command to read (the tabID from `pane split` or `tab new`). Pass --pane, --tab or both."
+    static let paneHelpForOutput = "Pane id (from pane split); reads its only tab you opened. Pass --pane, --tab or both."
+    static let tabHelpForOutput = "Tab id (the tabID from `pane split` or `tab new`) of a tab you opened. Pass --pane, --tab or both."
 
     /// The message for a bad target, or nil with the parsed ids.
     static func validate(pane: String?, tab: String?, verb: String) -> Result<(paneID: UUID?, tabID: UUID?), PaneTargetError> {

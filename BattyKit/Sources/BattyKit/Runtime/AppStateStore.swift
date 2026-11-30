@@ -930,7 +930,8 @@ public final class AppStateStore {
         processStatusPid: Int32? = nil,
         path: String? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
-        keepsFocus: Bool = false
+        keepsFocus: Bool = false,
+        openedByAgent: Bool = false
     ) -> UUID? {
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
@@ -938,7 +939,9 @@ public final class AppStateStore {
                 if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
                     let event = WatchEventPayload(type: "pane_split", sessionID: session.id, targetPaneID: newPane.id)
                     AppEventWatcher.shared.send(eventType: event.type, payload: event)
-
+                    if openedByAgent, newPane.kind == .terminal {
+                        newPane.tabs.first?.markOpenedByAgent()
+                    }
                     return newPane.id
                 }
             }
@@ -2374,6 +2377,7 @@ public final class AppStateStore {
                     notifyOnExit: notifyOnExit,
                     select: !background
                 )
+                tab.markOpenedByAgent()
                 let created = WatchEventPayload(type: "tab_created", sessionID: session.id, targetPaneID: pane.id, tabID: tab.id, fromCli: true)
                 AppEventWatcher.shared.send(eventType: created.type, payload: created)
                 if pane.activeTabID != oldTabID {
