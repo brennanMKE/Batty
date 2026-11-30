@@ -7,6 +7,15 @@ import Testing
 @testable import batty
 
 struct MCPToolGroupsTests {
+    @Test func claudeCodeClientLoadsEveryGroup() {
+        #expect(MCPToolGroup.clientGroups(clientName: "claude-code") == Set(MCPToolGroup.allCases))
+    }
+
+    @Test(arguments: [nil, "t", "", "Claude-Code", "claude-code-beta", "claude-ai", "codex-mcp-client"] as [String?])
+    func otherClientNamesLoadNoGroup(name: String?) {
+        #expect(MCPToolGroup.clientGroups(clientName: name).isEmpty)
+    }
+
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
         MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
     }

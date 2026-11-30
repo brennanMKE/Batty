@@ -74,11 +74,11 @@ actor MCPServer {
     private let runner: MCPToolRunner
     private let serverName: String
     private let serverVersion: String
-    private let instructions: String
+    private let instructions: @Sendable (MCPToolListing) -> String
     private var inFlight: [MCPJSONValue: Task<Void, Never>] = [:]
     private var loadedGroups: Set<MCPToolGroup>
 
-    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, instructions: String) {
+    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, instructions: @escaping @Sendable (MCPToolListing) -> String) {
         self.catalog = catalog
         self.loadedGroups = startupGroups
         self.instructions = instructions
@@ -151,13 +151,17 @@ actor MCPServer {
     }
 
     private func initializeResult(params: MCPJSONValue?) -> MCPJSONValue {
+        let clientName = params?["clientInfo"]?["name"]?.stringValue
+        let clientGroups = MCPToolGroup.clientGroups(clientName: clientName)
+        loadedGroups.formUnion(clientGroups)
+        logger.info("mcp initialize from \(clientName ?? "unknown", privacy: .public), every group: \(!clientGroups.isEmpty, privacy: .public)")
         let requested = params?["protocolVersion"]?.stringValue
         let version = requested.flatMap { Self.supportedProtocolVersions.contains($0) ? $0 : nil } ?? Self.supportedProtocolVersions[0]
         return .object([
             "protocolVersion": .string(version),
             "capabilities": .object(["tools": .object(["listChanged": .bool(true)])]),
             "serverInfo": .object(["name": .string(serverName), "version": .string(serverVersion)]),
-            "instructions": .string(instructions),
+            "instructions": .string(instructions(listing)),
         ])
     }
 
@@ -252,7 +256,7 @@ actor MCPServer {
             "enabled": .array(requested.map { .string($0.rawValue) }),
             "tools": .array(tools),
             "hints": .array(hints.map { .string($0) }),
-            "callFallback": .string("If these tools aren't in your tool list, use \(MCPToolGroup.metaToolName) with call and arguments."),
+            "callFallback": .string("Hosts that load tool schemas on demand may need to search for or select these tools before calling them. If they aren't in your tool list, use \(MCPToolGroup.metaToolName) with call and arguments."),
         ])
         send(result: Self.toolResult(text: Self.prettyJSON(result), isError: false), id: id, output: output)
     }

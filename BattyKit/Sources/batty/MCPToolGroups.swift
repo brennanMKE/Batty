@@ -37,6 +37,15 @@ nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
 
     static let metaToolName = "batty_tools"
 
+    /// Hosts that defer tool schemas behind their own tool search: a core
+    /// listing saves them no context and costs a `batty_tools` round trip.
+    static let everyGroupClientNames: Set<String> = ["claude-code"]
+
+    static func clientGroups(clientName: String?) -> Set<MCPToolGroup> {
+        guard let clientName, everyGroupClientNames.contains(clientName) else { return [] }
+        return Set(allCases)
+    }
+
     static func metaToolEntry() -> MCPJSONValue {
         .object([
             "name": .string(metaToolName),

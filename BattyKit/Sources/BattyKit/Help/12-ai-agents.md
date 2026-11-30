@@ -39,7 +39,7 @@ Click **Remove…** on an agent's row. Removed files move to `AgentGuidanceBacku
 
 Each command has a matching MCP tool. `batty capabilities` lists them all.
 
-MCP tools load in groups. An agent starts with the core tools for Sessions, Tabs, Panes, `notify` and `bell_list`; the `batty_tools` tool loads the `servers`, `projects` and `bells` groups when it needs them (`enable`), or runs any tool by name (`call` with `arguments`) for an agent that doesn't see tools loaded later. Approving `batty_tools` approves the tools it calls. To list every tool at start, turn on **Load every MCP tool at start** in Settings → Advanced → Command Line and AI Agents, or run `batty mcp --all-tools`.
+MCP tools load in groups. An agent starts with the core tools for Sessions, Tabs, Panes, `notify` and `bell_list`. Claude Code, which loads tool schemas only when it needs them, gets every tool at start. For other agents, the `batty_tools` tool loads the `servers`, `projects` and `bells` groups when it needs them (`enable`), or runs any tool by name (`call` with `arguments`) for an agent that doesn't see tools loaded later. Approving `batty_tools` approves the tools it calls. To list every tool at start for other agents, turn on **Load every MCP tool at start** in Settings → Advanced → Command Line and AI Agents, or run `batty mcp --all-tools`.
 
 ## Servers
 

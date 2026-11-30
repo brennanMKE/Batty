@@ -557,7 +557,7 @@ private struct MCPAllToolsRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle("Load every MCP tool at start", isOn: $loadAll)
                 .accessibilityIdentifier("settings.agents.mcpAllTools")
-            Text("Agents start with the tools for Sessions, Tabs, Panes and notifications, and load servers, Projects and bells when they need them. Turn this on for an agent that doesn't see tools loaded later. Applies the next time the agent starts Batty's MCP server.")
+            Text("Agents start with the tools for Sessions, Tabs, Panes and notifications, and load servers, Projects and bells when they need them. Claude Code always gets every tool. Turn this on for another agent that doesn't see tools loaded later. Applies the next time the agent starts Batty's MCP server.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

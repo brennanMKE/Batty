@@ -98,7 +98,7 @@ nonisolated struct MCPHarness {
             serverName: "batty",
             serverVersion: "1.5.0",
             startupGroups: startupGroups,
-            instructions: MCPInstructions.text(environment: environment, listing: MCPToolListing(catalog: catalog, loaded: startupGroups), cliName: "batty")
+            instructions: { MCPInstructions.text(environment: environment, listing: $0, cliName: "batty") }
         )
         reader = PipeLineReader(output.fileHandleForReading)
         let inputHandle = input.fileHandleForReading
@@ -598,6 +598,91 @@ nonisolated extension MCPServerTests {
             #expect(listed == expected)
             #expect(listed.last == "batty_tools")
             #expect(!listed.contains("server_start"))
+        }
+    }
+
+    static let claudeCodeInitialize = #"{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.332","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"}},"jsonrpc":"2.0","id":0}"#
+
+    @Test func claudeCodeInitializeListsEveryToolWithoutBattyTools() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            harness.send(Self.claudeCodeInitialize)
+            let initialize = try await harness.reply("initialize")
+            #expect(initialize["id"] == .int(0))
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            let reply = try await harness.reply("tools/list")
+            #expect(reply["id"] == .int(1))
+            guard case let .array(tools)? = reply["result"]?["tools"] else {
+                Issue.record("no tools array")
+                return
+            }
+            #expect(tools == Self.coreCatalog.tools.map(\.listEntry))
+            #expect(!names(.array(tools)).contains("batty_tools"))
+        }
+    }
+
+    @Test func claudeCodeInstructionsCarryEveryGroupsHintsAndNoGroupsLine() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), environment: Self.inBatty) { harness in
+            harness.send(Self.claudeCodeInitialize)
+            let instructions = try #require(try await harness.reply("initialize")["result"]?["instructions"]?.stringValue)
+            #expect(instructions.contains("`server_start`"))
+            #expect(instructions.contains("`session_remind`"))
+            #expect(instructions.contains("Static sites:"))
+            #expect(!instructions.contains("batty_tools"))
+            #expect(instructions.count < 1800)
+        }
+    }
+
+    @Test(arguments: [
+        #"{"protocolVersion":"2025-11-25","clientInfo":{"name":"t","version":"1"}}"#,
+        #"{"protocolVersion":"2025-11-25","clientInfo":{"name":"codex-mcp-client","version":"0.1"}}"#,
+        #"{"protocolVersion":"2025-11-25"}"#,
+        #"{"protocolVersion":"2025-11-25","clientInfo":"claude-code"}"#,
+    ])
+    func otherClientsKeepTheCoreList(params: String) async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":"# + params + "}")
+            let instructions = try #require(try await harness.reply("initialize")["result"]?["instructions"]?.stringValue)
+            #expect(instructions.contains("`batty_tools`"))
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            let listed = names(try await harness.reply("tools/list")["result"]?["tools"])
+            #expect(listed == MCPToolListing(catalog: Self.coreCatalog, loaded: []).listEntries.compactMap { $0["name"]?.stringValue })
+            #expect(listed.last == "batty_tools")
+        }
+    }
+
+    @Test func allToolsStartupStaysFullForOtherClients() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), startupGroups: Set(MCPToolGroup.allCases)) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"t"}}}"#)
+            _ = try await harness.reply("initialize")
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            guard case let .array(tools)? = try await harness.reply("tools/list")["result"]?["tools"] else {
+                Issue.record("no tools array")
+                return
+            }
+            #expect(tools == Self.coreCatalog.tools.map(\.listEntry))
+        }
+    }
+
+    @Test func claudeCodeInitializeKeepsTheFullListWithAllToolsOn() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), startupGroups: Set(MCPToolGroup.allCases)) { harness in
+            harness.send(Self.claudeCodeInitialize)
+            _ = try await harness.reply("initialize")
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            guard case let .array(tools)? = try await harness.reply("tools/list")["result"]?["tools"] else {
+                Issue.record("no tools array")
+                return
+            }
+            #expect(tools == Self.coreCatalog.tools.map(\.listEntry))
+        }
+    }
+
+    @Test func enableReplyTellsOnDemandHostsToSelectTheNewTools() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["servers"]}"#)
+            _ = try await harness.reply("list_changed")
+            let fallback = try #require(try json(try await harness.reply("enable servers"))["callFallback"]?.stringValue)
+            #expect(fallback.contains("search for or select"))
+            #expect(fallback.contains("call and arguments"))
         }
     }
 
