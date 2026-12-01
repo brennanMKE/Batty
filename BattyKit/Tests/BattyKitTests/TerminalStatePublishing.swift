@@ -6,12 +6,15 @@ import Testing
 
 /// Awaits `TerminalViewState`'s deferred publish after a delegate callback.
 ///
-/// libghostty-spm's `publishSoon` (`TerminalViewState+Delegate.swift`) routes
-/// every `@Published` write made from a delegate callback
+/// libghostty-spm's `publishSoon` (`TerminalViewState+Delegate.swift`)
+/// coalesces every `@Published` write made from a delegate callback
 /// (`terminalDidRingBell`, `terminalDidRequestDesktopNotification`,
-/// `terminalDidChangeTitle`, `terminalDidFinishCommand`, …) through
-/// `terminalRunOnMainNextTurn` — an unconditional `DispatchQueue.main.async`,
-/// never inline even when already on the main thread. Production bell intake
+/// `terminalDidChangeTitle`, `terminalDidFinishCommand`, …) per key, newest
+/// value winning (bell rings are summed), and applies the batch in one flush
+/// scheduled through `terminalRunOnMainNextTurn` — an unconditional
+/// `DispatchQueue.main.async`, never inline even when already on the main
+/// thread. An intermediate value written to one key before the flush is
+/// never observable, so a predicate must target the final value. Production bell intake
 /// never reads these published values: `TerminalDelegateProxy` hands the
 /// ring instant and notification text to `TabRuntime` synchronously
 /// (#0561), and the title and command-finished events likewise (#0563). No
@@ -24,7 +27,7 @@ import Testing
 /// Call this between the delegate call and the read, with a predicate over
 /// the value the callback is expected to have changed. Each iteration
 /// yields one real main-queue turn — since the queue is FIFO, a pending
-/// `publishSoon` write scheduled before this call is guaranteed to run
+/// `publishSoon` flush scheduled before this call is guaranteed to run
 /// before this function's own turn does, so the predicate reliably flips on
 /// the very first hop today. Polling (rather than a single hard-coded hop)
 /// means this stays correct without a fixture change if the wrapper ever

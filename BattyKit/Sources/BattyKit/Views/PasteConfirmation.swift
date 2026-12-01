@@ -109,7 +109,7 @@ public enum PasteDispatcher {
     /// Injectable seam, not `private`: a test cannot observe PTY bytes, so it
     /// swaps in a recorder to prove where a paste was sent.
     static var sendText: (TabRuntime, String) -> Void = { tab, text in
-        tab.terminal.send(text)
+        tab.terminal.paste(text: text)
     }
 
     private static var isEditingTextField: Bool {

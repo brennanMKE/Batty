@@ -281,9 +281,10 @@ nonisolated final class BlockingSink: HostSurfaceSink, @unchecked Sendable {
     func receive(_ data: Data) {}
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {}
 
-    func waitForPendingOutput() {
+    func waitForPendingOutput() -> Bool {
         entered.put(())
         _ = gate.wait(timeout: .now() + TestBounds.hangGuard * 2)
+        return true
     }
 
     func release() {
@@ -298,8 +299,9 @@ nonisolated final class ReplyingSink: HostSurfaceSink, @unchecked Sendable {
     func receive(_ data: Data) {}
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {}
 
-    func waitForPendingOutput() {
+    func waitForPendingOutput() -> Bool {
         bridge?.handleWrite(Data("\u{1B}[?62;22c".utf8))
+        return true
     }
 }
 

@@ -86,8 +86,11 @@ nonisolated final class FakeSurfaceSink: HostSurfaceSink, @unchecked Sendable {
         lock.withLock { recorded.append(.finish(exitCode, runtimeMilliseconds)) }
     }
 
-    func waitForPendingOutput() {
+    var pendingOutputParsed = true
+
+    func waitForPendingOutput() -> Bool {
         lock.withLock { recorded.append(.wait) }
+        return pendingOutputParsed
     }
 }
 
@@ -154,6 +157,16 @@ nonisolated struct HostTerminalBridgeTests {
         let (bridge, transport, _) = makeBridge(mode: .reattach)
         bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
         #expect(transport.calls == [.attach(tabID), .resize(80, 24)])
+    }
+
+    @Test func snapshotEndsReplayWhenTheSinkReportsPendingOutput() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        sink.pendingOutputParsed = false
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data("screen".utf8)))
+        bridge.handleWrite(Data("x".utf8))
+        #expect(sink.calls == [.receive(Data("screen".utf8)), .wait])
+        #expect(transport.calls.last == .input(Data("x".utf8)))
     }
 
     @Test func closeSendsCloseOnceAndStopsEverything() {

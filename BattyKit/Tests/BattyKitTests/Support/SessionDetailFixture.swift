@@ -1,6 +1,7 @@
 // SessionDetailFixture.swift
 
 import AppKit
+import GhosttyTerminal
 import SwiftUI
 @testable import BattyKit
 
@@ -97,6 +98,6 @@ struct SessionDetailFixture {
     }
 
     func terminalViewCount() -> Int {
-        probe.allViews().filter { NSStringFromClass(type(of: $0)).contains("AppTerminalView") }.count
+        probe.allViews().filter { $0 is AppTerminalView }.count
     }
 }

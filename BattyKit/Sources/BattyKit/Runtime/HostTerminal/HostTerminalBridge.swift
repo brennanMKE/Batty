@@ -13,7 +13,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 nonisolated protocol HostSurfaceSink: AnyObject, Sendable {
     func receive(_ data: Data)
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64)
-    func waitForPendingOutput()
+    @discardableResult func waitForPendingOutput() -> Bool
 }
 
 extension InMemoryTerminalSession: HostSurfaceSink {}
@@ -298,7 +298,11 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         case .snapshot(let data):
             lock.withLock { replaying = true }
             sink.receive(data)
-            sink.waitForPendingOutput()
+            if !sink.waitForPendingOutput() {
+                // No surface is attached yet, so the replay isn't parsed and the
+                // surface's answers to queries in it can still reach the shell.
+                logger.notice("Snapshot replay ended before a surface parsed it")
+            }
             lock.withLock {
                 replaying = false
                 bytesSinceWait = 0

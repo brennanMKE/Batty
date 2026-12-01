@@ -101,7 +101,7 @@ struct TerminalSurfaceStartTests {
         }
     }
 
-    private final class VisibilityRecordingTerminalView: AppTerminalView {
+    private final class VisibilityRecordingTerminalView: HostedTerminalView {
         private(set) var recordedVisibility: [Bool] = []
 
         override func setSurfaceVisible(_ visible: Bool) {

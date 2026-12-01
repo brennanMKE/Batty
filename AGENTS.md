@@ -163,14 +163,16 @@ and no assertions on elapsed wall-clock time. They make tests slow and unreliabl
 **Exception, decided (#0433 audit): `awaitTerminalStatePublish`.** `TerminalStatePublishing.swift`
 polls a predicate for up to `maxTurns` real `DispatchQueue.main.async` hops, checking the
 predicate after every hop and returning the instant it's true. It stays as-is rather than
-becoming an awaited event, because the thing it waits for — `TerminalViewState`'s `publishSoon`
-wrapping every `@Published` write made from a delegate callback in `terminalRunOnMainNextTurn`,
+becoming an awaited event, because the thing it waits for — `TerminalViewState`'s `publishSoon`,
+which coalesces each `@Published` write made from a delegate callback per key (newest value wins;
+bell rings are summed) and schedules one flush per batch through `terminalRunOnMainNextTurn`,
 an unconditional `DispatchQueue.main.async` — lives in the `libghostty-spm`
 package (our fork, see "libghostty-spm fork" below), at
 `BattyKit/.build/checkouts/libghostty-spm/Sources/GhosttyTerminal/State/TerminalViewState+Delegate.swift`,
 not in BattyKit's own sources, and exposes no publish-completion callback to await instead. This
-is not a fixed-window wait: the main dispatch queue is FIFO, so a `publishSoon` write already
-scheduled runs before this helper's own turn does, the predicate is rechecked after every real
+is not a fixed-window wait: the main dispatch queue is FIFO, so a `publishSoon` flush already
+scheduled runs before this helper's own turn does (an intermediate value, X→Y→X on one key
+before the flush, is never observable, so a predicate must target the final value), the predicate is rechecked after every real
 turn (never assumed true after N), and `maxTurns` is a hang-guard on a regression, not the
 number of turns the test relies on. This is the pattern other turn-bounded main-queue hops in
 this codebase should copy when no completion event can be added (e.g. `PaneViewRenderTests.pump`)

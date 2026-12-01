@@ -1,6 +1,7 @@
 // GhosttyConfigSweeperTests.swift
 
 import Foundation
+import GhosttyTerminal
 import Testing
 @testable import BattyKit
 
@@ -15,10 +16,11 @@ final class GhosttyConfigSweeperTests {
     @discardableResult
     private func write(
         _ name: String = "ghostty-config-\(UUID().uuidString).conf",
+        in folder: URL? = nil,
         bundleID: String?,
         modified: Date
     ) throws -> URL {
-        let url = directory.appendingPathComponent(name)
+        let url = (folder ?? directory).appendingPathComponent(name)
         var lines = ["font-size = 13", "env = BATTY_TAB_ID=\(UUID().uuidString)"]
         if let bundleID { lines.append("env = BATTY_BUNDLE_ID=\(bundleID)") }
         try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
@@ -33,6 +35,23 @@ final class GhosttyConfigSweeperTests {
         let url = try write(bundleID: own, modified: before)
         #expect(GhosttyConfigSweeper.sweep(directory: directory, bundleID: own, cutoff: cutoff) == 1)
         #expect(!exists(url))
+    }
+
+    @Test func sweepsTheManagedConfigDirectory() throws {
+        let folders = GhosttyConfigSweeper.directories(temporaryDirectory: directory, bundleID: own)
+        let managed = try #require(folders.last)
+        #expect(managed == directory.appendingPathComponent(own, isDirectory: true))
+        try FileManager.default.createDirectory(at: managed, withIntermediateDirectories: true)
+        let stale = try write(in: managed, bundleID: own, modified: before)
+        let fresh = try write(in: managed, bundleID: own, modified: cutoff.addingTimeInterval(60))
+        let unmarked = try write(in: managed, bundleID: nil, modified: before)
+        let rootStale = try write(bundleID: own, modified: before)
+        let removed = folders.reduce(0) { $0 + GhosttyConfigSweeper.sweep(directory: $1, bundleID: own, cutoff: cutoff) }
+        #expect(removed == 2)
+        #expect(!exists(stale))
+        #expect(!exists(rootStale))
+        #expect(exists(fresh))
+        #expect(exists(unmarked))
     }
 
     @Test func keepsAFileNewerThanTheCutoff() throws {
@@ -78,7 +97,7 @@ final class GhosttyConfigSweeperTests {
         let testDefaults = TestDefaults()
         let store = AppStateStore(preferences: testDefaults.defaults)
         let tab = try #require(store.windows.first?.sessions.first?.tree.allPanes.first?.tabs.first)
-        let temp = FileManager.default.temporaryDirectory
+        let temp = TerminalController.managedConfigDirectory
         let marker = "env = BATTY_TAB_ID=\(tab.id.uuidString)"
         let names = try FileManager.default.contentsOfDirectory(atPath: temp.path)
             .filter { GhosttyConfigSweeper.isConfigName($0) }

@@ -94,6 +94,16 @@ struct TerminalHostStoreTabVisibilityTests {
 
     // MARK: - Tab switch
 
+    /// `TerminalHostView` routes file drops to the Tab under the pointer;
+    /// the surface view above it must not take the drag first.
+    @Test func surfaceViewLeavesDropsToTheHostView() throws {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        let tab = try #require(harness.windowRuntime.selectedSession?.tree.focusedPane.activeTab)
+        let view = try #require(harness.mount(tab))
+        #expect(view.registeredDraggedTypes.isEmpty)
+    }
+
     @Test func selectingATabHidesTheOutgoingTerminalInTheAction() throws {
         let harness = Harness()
         defer { harness.tearDown() }

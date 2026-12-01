@@ -131,12 +131,12 @@ public final class TerminalHostStore {
     private let occludedSurfaceTicker = OccludedSurfaceTicker()
 
     /// Creates the `AppTerminalView` backing a newly-registered tab.
-    /// Overridable for tests: production always wants the real
-    /// upstream-libghostty-spm view, but tests need to substitute a
-    /// subclass that records calls to `setSurfaceVisible(_:)` (`open` on
+    /// Overridable for tests: production always wants a
+    /// ``HostedTerminalView``, but tests need to substitute a
+    /// subclass of it that records calls to `setSurfaceVisible(_:)` (`open` on
     /// `AppTerminalView`) so the occlusion tests can assert the call
     /// sequence rather than only the derived `TerminalHostStore` bookkeeping.
-    public var makeTerminalView: () -> AppTerminalView = { AppTerminalView(frame: .zero) }
+    public var makeTerminalView: () -> AppTerminalView = { HostedTerminalView(frame: .zero) }
 
     public init() {
         occludedSurfaceTicker.onTick = { [weak self] id in
@@ -226,6 +226,9 @@ public final class TerminalHostStore {
         }
         let host = hostView(forWindowID: windowID)
         let view = makeTerminalView()
+        // AppKit hands a drag to the deepest registered view; leave file drops
+        // to TerminalHostView, which routes them to the Tab under the pointer.
+        view.unregisterDraggedTypes()
         view.delegate = tab.terminalDelegate
         view.controller = tab.terminal.controller
         view.configuration = tab.terminal.configuration

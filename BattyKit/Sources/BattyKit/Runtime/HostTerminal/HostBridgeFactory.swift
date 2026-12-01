@@ -91,7 +91,8 @@ extension HostSpawnInputs {
 
     private static let ghosttyVersion: String = {
         let info = ghostty_info()
-        guard let version = info.version else { return "" }
+        let maybeVersion: UnsafePointer<CChar>? = info.version
+        guard let version = maybeVersion else { return "" }
         let bytes = UnsafeRawBufferPointer(start: version, count: Int(info.version_len))
         return String(decoding: bytes, as: UTF8.self)
     }()

@@ -302,7 +302,7 @@ public enum UITestDriver {
                 return
             }
             let joined = ShellQuote.joinPaths(urls)
-            tab.terminal.send(joined)
+            tab.terminal.paste(text: joined)
             logger.info("ui-test: dropFileURLs tab=\(tab.id, privacy: .public) count=\(urls.count, privacy: .public) joinedLen=\(joined.count, privacy: .public)")
 
         case .seedProject(let json):

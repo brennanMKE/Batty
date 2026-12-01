@@ -5,8 +5,9 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GhosttyConfigSweeper")
 
-/// Removes `ghostty-config-<UUID>.conf` files this app left in the temp
-/// directory in an earlier run. libghostty-spm writes one per
+/// Removes `ghostty-config-<UUID>.conf` files this app left in an earlier
+/// run, both in libghostty-spm's managed config directory and in the temp
+/// root, where builds on older libghostty-spm revisions wrote them. libghostty-spm writes one per
 /// `TerminalController` and removes it only in `deinit`, which never runs at
 /// quit or on a crash.
 ///
@@ -19,18 +20,22 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 public nonisolated enum GhosttyConfigSweeper {
     static let maxReadBytes = 64 * 1024
 
-    /// Starts one sweep of `FileManager.default.temporaryDirectory` on a
+    /// Starts one sweep of `directories(temporaryDirectory:bundleID:)` on a
     /// utility queue, removing only files older than this process.
     public static func sweepInBackground(bundleID: String? = Bundle.main.bundleIdentifier) {
         guard let bundleID, let launchDate = processStartDate() else { return }
         DispatchQueue.global(qos: .utility).async {
-            let removed = sweep(
-                directory: FileManager.default.temporaryDirectory,
-                bundleID: bundleID,
-                cutoff: launchDate
-            )
+            let removed = directories(temporaryDirectory: FileManager.default.temporaryDirectory, bundleID: bundleID)
+                .reduce(0) { $0 + sweep(directory: $1, bundleID: bundleID, cutoff: launchDate) }
             logger.info("removed \(removed) stale ghostty config file(s)")
         }
+    }
+
+    /// The temp root and `TerminalController.managedConfigDirectory`
+    /// (`<temp>/<bundle id>/`), computed here because that property is
+    /// main-actor isolated and this sweep runs off the main actor.
+    static func directories(temporaryDirectory: URL, bundleID: String) -> [URL] {
+        [temporaryDirectory, temporaryDirectory.appendingPathComponent(bundleID, isDirectory: true)]
     }
 
     /// Returns the number of files removed.

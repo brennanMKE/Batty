@@ -475,7 +475,7 @@ struct TerminalHostStoreOcclusionTests {
 /// ``TerminalHostStore/makeTerminalView``. `setSurfaceVisible` is `open`,
 /// which is what makes this possible without modifying the upstream package.
 @MainActor
-private final class RecordingTerminalView: AppTerminalView {
+private final class RecordingTerminalView: HostedTerminalView {
     private(set) var recordedVisibility: [Bool] = []
 
     override func setSurfaceVisible(_ visible: Bool) {
