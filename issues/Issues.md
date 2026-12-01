@@ -275,6 +275,7 @@ Builds and unit tests run on the host; **UI tests run only in the Tart VM** (`AG
 - **Run the VM runner in the foreground or with the Bash tool's `run_in_background`** — not with `&`, `nohup` or a redirect to a file — so its time is measurable for the work log. One VM at a time.
 - **Known flaky tests** may fail on unrelated changes. Add a test here only with the run ids that show it flaking, and file an issue to fix it.
   - `BattyUITests/BackgroundImagesWindowTests/testReturnPicksTheSelectedImageAndClosesThePicker`: failed in `20261119-214126-8580` and `20261122-161240-36378`, passed in `20261119-222504-63894` and `20261122-182546-59972` (#0701); failed again after #0701's fix in `20261129-174122-94645`, passed in `20261129-182614-60348` (#0785); #0785 moves the keyboard target out of the `GeometryReader` to address it, pending further daily runs.
+  - `BattyUITests/TabChipRenderingTests/testNarrowTerminalPaneHeaderControlsStayInsidePaneWithThreeTabs`, "the Split divider did not move": failed in `20261130-194758-22859` (shard 3), passed alone in `20261130-202624-51561` (#0804).
   - `BattyKitTests` `SharedProjectImagesTests` (`aPickDuringADownloadWins`, `aSlowReadDoesNotHoldTheMainActor`, `openingAPendingProjectDoesNotWaitForTheTransport`), "no read reached the gate": failed in full `./build.sh unit` runs on 2026-11-23 (issue/0708 implement, 3 failures; issue/0734 `unit-20261123-013430-47130`, 1 failure), passed when the suite ran alone (#0739).
 - Unit tests follow `AGENTS.md` "Asynchronous tests" — never pass by waiting.
 
