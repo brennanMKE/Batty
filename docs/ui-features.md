@@ -1067,7 +1067,8 @@ with no content window.
   Save stores the edits and lets the quit continue; a failed Save cancels the quit and shows
   the save error; Discard Changes lets the quit continue and does not touch the draft; Cancel
   cancels the quit. The editor question comes before the "Quit Batty?" alert, which runs only
-  if the quit is still going. A clean editor, or none, quits as before. If a sheet is already
+  if the quit is still going. File › Restart and Sparkle's Install and Relaunch skip "Quit Batty?"
+  but still ask about unsaved editor edits. A clean editor, or none, quits as before. If a sheet is already
   on the editor, the quit is cancelled instead of asking. The question goes through
   `AppStateStore.handleTerminateRequest`, `applicationShouldTerminate` returning
   `.terminateLater` and `NSApp.reply(toApplicationShouldTerminate:)`.

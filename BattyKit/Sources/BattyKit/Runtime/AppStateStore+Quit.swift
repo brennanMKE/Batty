@@ -26,7 +26,7 @@ extension AppStateStore {
     /// `NSApp.reply(toApplicationShouldTerminate:)`. For the other results
     /// `reply` is never called.
     ///
-    /// A quit marked in `preconfirmedQuit` (Sparkle's Install and Relaunch)
+    /// A quit marked in `preconfirmedQuit` (Sparkle's Install and Relaunch, File › Restart)
     /// skips `confirm` but still asks the editor question. This call consumes
     /// the mark whatever the outcome, so a cancelled quit leaves none behind.
     public func handleTerminateRequest(

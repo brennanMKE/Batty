@@ -226,7 +226,7 @@ struct HostRestartTests {
 
     @Test func cancelledQuitMeansNoRestart() {
         var terminated = false
-        HostRestart.request {
+        HostRestart.request(preconfirmedQuit: PreconfirmedQuit()) {
             terminated = true
             HostRestart.quitRequestReceived()
         }
@@ -239,26 +239,28 @@ struct HostRestartTests {
     /// `terminate` returned without asking the delegate (a modal session):
     /// no quit is coming, so a later Cmd-Q must not restart.
     @Test func terminateThatNeverAskedTheDelegateDropsTheRequest() {
-        HostRestart.request {}
+        HostRestart.request(preconfirmedQuit: PreconfirmedQuit()) {}
         #expect(!HostRestart.isRequested)
     }
 
     @Test func pendingQuitKeepsTheRequest() {
-        HostRestart.request { HostRestart.quitRequestReceived() }
+        HostRestart.request(preconfirmedQuit: PreconfirmedQuit()) { HostRestart.quitRequestReceived() }
         #expect(HostRestart.isRequested)
         HostRestart.cancel()
     }
 
-    /// File › Restart → `applicationShouldTerminate` → "Quit Batty?"
-    /// confirmed → `.terminateNow` → the relauncher, spawned exactly once.
-    @Test func confirmedRestartSpawnsTheRelauncherOnce() {
+    /// File › Restart → `applicationShouldTerminate` (no "Quit Batty?", the
+    /// quit is preconfirmed) → `.terminateNow` → the relauncher, spawned
+    /// exactly once.
+    @Test func restartSpawnsTheRelauncherOnce() {
         let store = AppStateStore()
+        let quit = PreconfirmedQuit()
         var spawned: [[String]] = []
         let spawn: ([String]) -> Result<pid_t, POSIXError> = { spawned.append($0); return .success(99) }
         let outcome = FileManager.default.temporaryDirectory.appendingPathComponent("restart-\(UUID().uuidString).txt")
-        HostRestart.request {
+        HostRestart.request(preconfirmedQuit: quit) {
             HostRestart.quitRequestReceived()
-            let reply = store.handleTerminateRequest(promptsEditor: false, confirm: { _ in true }, reply: { _ in })
+            let reply = store.handleTerminateRequest(promptsEditor: false, preconfirmedQuit: quit, confirm: { _ in false }, reply: { _ in })
             #expect(reply == .terminateNow)
             #expect(HostRestart.isRequested)
             for _ in 0..<2 {
@@ -277,7 +279,7 @@ struct HostRestartTests {
     /// relaunches.
     @Test func deferredQuitStillRelaunches() {
         var spawned = 0
-        HostRestart.request { HostRestart.quitRequestReceived() }
+        HostRestart.request(preconfirmedQuit: PreconfirmedQuit()) { HostRestart.quitRequestReceived() }
         #expect(HostRestart.isRequested)
         HostRestart.launchRelauncherIfRequested(pid: 1, bundleURL: URL(fileURLWithPath: "/tmp/x.app"), bundleIdentifier: "x", outcomeURL: URL(fileURLWithPath: "/tmp/x.txt")) { _ in
             spawned += 1
@@ -286,20 +288,59 @@ struct HostRestartTests {
         #expect(spawned == 1)
     }
 
-    @Test func confirmationDeclinedSpawnsNothing() {
-        let store = AppStateStore()
-        var spawned = 0
-        HostRestart.request {
+    @Test func restartMarksAPreconfirmedQuitBeforeTerminate() {
+        let quit = PreconfirmedQuit()
+        let quitGuard = HostQuitGuard(control: RecordingSuddenTermination())
+        var pendingAtTerminate: PreconfirmedQuit.Reason?
+        HostRestart.request(quitGuard: quitGuard, preconfirmedQuit: quit) {
+            pendingAtTerminate = quit.pending
             HostRestart.quitRequestReceived()
-            if store.handleTerminateRequest(promptsEditor: false, confirm: { _ in false }, reply: { _ in }) == .terminateCancel {
-                HostRestart.cancel()
-            }
         }
-        HostRestart.launchRelauncherIfRequested(pid: 1, bundleURL: URL(fileURLWithPath: "/tmp/x.app"), bundleIdentifier: "x", outcomeURL: URL(fileURLWithPath: "/tmp/x.txt")) { _ in
-            spawned += 1
-            return .success(2)
+        #expect(pendingAtTerminate == .restart)
+        HostRestart.cancel(quitGuard: quitGuard)
+        #expect(!HostRestart.isRequested)
+    }
+
+    @Test func restartSkipsTheQuitAlert() {
+        let store = AppStateStore()
+        let quit = PreconfirmedQuit()
+        let quitGuard = HostQuitGuard(control: RecordingSuddenTermination())
+        var confirmCalls = 0
+        var reply: NSApplication.TerminateReply?
+        HostRestart.request(quitGuard: quitGuard, preconfirmedQuit: quit) {
+            HostRestart.quitRequestReceived()
+            reply = store.handleTerminateRequest(
+                promptsEditor: false,
+                preconfirmedQuit: quit,
+                confirm: { _ in confirmCalls += 1; return false },
+                reply: { _ in }
+            )
         }
-        #expect(spawned == 0)
+        #expect(reply == .terminateNow)
+        #expect(confirmCalls == 0)
+        #expect(quit.pending == nil)
+        #expect(HostRestart.isRequested)
+        HostRestart.cancel(quitGuard: quitGuard)
+        #expect(!HostRestart.isRequested)
+    }
+
+    /// A Restart refused before the delegate was asked leaves no mark, so
+    /// the next Cmd-Q still asks "Quit Batty?".
+    @Test func droppedRestartClearsTheMark() {
+        let store = AppStateStore()
+        let quit = PreconfirmedQuit()
+        HostRestart.request(quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), preconfirmedQuit: quit) {}
+        #expect(quit.pending == nil)
+        #expect(!HostRestart.isRequested)
+        var confirmCalls = 0
+        let reply = store.handleTerminateRequest(
+            promptsEditor: false,
+            preconfirmedQuit: quit,
+            confirm: { _ in confirmCalls += 1; return false },
+            reply: { _ in }
+        )
+        #expect(confirmCalls == 1)
+        #expect(reply == .terminateCancel)
     }
 
     @Test func plainQuitSpawnsNothing() {

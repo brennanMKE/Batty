@@ -6,7 +6,7 @@ import OSLog
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "PreconfirmedQuit")
 
 /// A quit the user has already confirmed elsewhere (Sparkle's Install and
-/// Relaunch) skips the "Quit Batty?" alert once. The next terminate request
+/// Relaunch, File › Restart) skips the "Quit Batty?" alert once. The next terminate request
 /// consumes the mark whatever its outcome.
 @MainActor
 public final class PreconfirmedQuit {
@@ -14,6 +14,7 @@ public final class PreconfirmedQuit {
 
     public enum Reason: String, Sendable {
         case sparkleInstall
+        case restart
     }
 
     public private(set) var pending: Reason?

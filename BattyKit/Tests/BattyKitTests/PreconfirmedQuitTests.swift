@@ -19,6 +19,13 @@ struct PreconfirmedQuitTests {
         #expect(quit.pending == nil)
     }
 
+    @Test func restartReasonMarksAndConsumesOnce() {
+        let quit = PreconfirmedQuit()
+        quit.mark(.restart)
+        #expect(quit.consume() == .restart)
+        #expect(quit.consume() == nil)
+    }
+
     @Test func consumeWithNothingPendingIsNil() {
         #expect(PreconfirmedQuit().consume() == nil)
     }

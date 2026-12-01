@@ -244,19 +244,29 @@ public enum HostRestart {
     ///
     /// Sudden termination is held off first, or `terminate` would end the
     /// process without asking the delegate and nothing would relaunch it.
+    ///
+    /// The quit is marked preconfirmed, so "Quit Batty?" is skipped (the
+    /// terminals keep running); the Project Editor's unsaved-edits question
+    /// still runs. A dropped request clears the mark so a later Cmd-Q asks.
     public static func request() {
-        request(quitGuard: .shared) { NSApp.terminate(nil) }
+        request(quitGuard: .shared, preconfirmedQuit: .shared) { NSApp.terminate(nil) }
     }
 
-    static func request(quitGuard: HostQuitGuard = .shared, terminate: () -> Void) {
+    static func request(
+        quitGuard: HostQuitGuard = .shared,
+        preconfirmedQuit: PreconfirmedQuit,
+        terminate: () -> Void
+    ) {
         logger.notice("restart: requested")
         isRequested = true
         quitBegan = false
         quitGuard.holdForRestart()
+        preconfirmedQuit.mark(.restart)
         terminate()
         if !quitBegan {
             isRequested = false
             quitGuard.releaseRestart()
+            preconfirmedQuit.clear()
             logger.notice("restart: dropped; the quit was refused before it was asked")
         }
     }

@@ -596,4 +596,51 @@ struct ProjectEditorPanelTests {
         #expect(store.handleTerminateRequest(promptsEditor: false, preconfirmedQuit: flag, reply: { _ in }) == .terminateNow)
         #expect(flag.pending == nil)
     }
+
+    @Test func restartStillAsksAboutADirtyEditor() throws {
+        let f = try QuitFixture()
+        f.dirty()
+        let p = PreconfirmedQuit()
+        var reply: NSApplication.TerminateReply?
+        HostRestart.request(quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), preconfirmedQuit: p) {
+            HostRestart.quitRequestReceived()
+            reply = f.quit(preconfirmed: p)
+        }
+        #expect(reply == .terminateLater)
+        #expect(HostRestart.isRequested)
+        f.model.resolveUnsaved(.save)
+        #expect(f.replies == [true])
+        #expect(f.events == ["reply"], "Restart skips the Quit Batty? alert")
+        var spawned = 0
+        HostRestart.launchRelauncherIfRequested(pid: 1, bundleURL: URL(fileURLWithPath: "/tmp/x.app"), bundleIdentifier: "x", outcomeURL: URL(fileURLWithPath: "/tmp/x.txt")) { _ in
+            spawned += 1
+            return .success(2)
+        }
+        #expect(spawned == 1)
+        #expect(!HostRestart.isRequested)
+    }
+
+    @Test func restartCancelledAtTheEditorSpawnsNothingAndLeavesNoMark() throws {
+        let f = try QuitFixture()
+        f.dirty()
+        let p = PreconfirmedQuit()
+        let quitGuard = HostQuitGuard(control: RecordingSuddenTermination())
+        HostRestart.request(quitGuard: quitGuard, preconfirmedQuit: p) {
+            HostRestart.quitRequestReceived()
+            _ = f.quit(preconfirmed: p)
+        }
+        f.model.resolveUnsaved(.cancel)
+        #expect(f.replies == [false])
+        HostRestart.cancel(quitGuard: quitGuard)
+        var spawned = 0
+        HostRestart.launchRelauncherIfRequested(pid: 1, bundleURL: URL(fileURLWithPath: "/tmp/x.app"), bundleIdentifier: "x", outcomeURL: URL(fileURLWithPath: "/tmp/x.txt")) { _ in
+            spawned += 1
+            return .success(2)
+        }
+        #expect(spawned == 0)
+        #expect(p.pending == nil)
+        f.confirmAnswer = false
+        #expect(f.quit(promptsEditor: false, preconfirmed: p) == .terminateCancel)
+        #expect(f.events.last == "confirm")
+    }
 }

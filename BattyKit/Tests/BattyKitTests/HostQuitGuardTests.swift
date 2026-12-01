@@ -43,7 +43,7 @@ struct HostQuitGuardTests {
     @Test func restartDisablesBeforeTerminate() {
         let control = RecordingSuddenTermination()
         let quitGuard = HostQuitGuard(control: control)
-        HostRestart.request(quitGuard: quitGuard) {
+        HostRestart.request(quitGuard: quitGuard, preconfirmedQuit: PreconfirmedQuit()) {
             control.record("terminate")
             HostRestart.quitRequestReceived()
         }
@@ -55,7 +55,7 @@ struct HostQuitGuardTests {
     @Test func droppedRestartEnablesAgain() {
         let control = RecordingSuddenTermination()
         let quitGuard = HostQuitGuard(control: control)
-        HostRestart.request(quitGuard: quitGuard) { control.record("terminate") }
+        HostRestart.request(quitGuard: quitGuard, preconfirmedQuit: PreconfirmedQuit()) { control.record("terminate") }
         #expect(control.calls == ["disable", "terminate", "enable"])
         #expect(!quitGuard.holdsForRestart)
         #expect(!HostRestart.isRequested)
@@ -64,7 +64,7 @@ struct HostQuitGuardTests {
     @Test func cancelledRestartEnablesAgainOnce() {
         let control = RecordingSuddenTermination()
         let quitGuard = HostQuitGuard(control: control)
-        HostRestart.request(quitGuard: quitGuard) { HostRestart.quitRequestReceived() }
+        HostRestart.request(quitGuard: quitGuard, preconfirmedQuit: PreconfirmedQuit()) { HostRestart.quitRequestReceived() }
         HostRestart.cancel(quitGuard: quitGuard)
         HostRestart.cancel(quitGuard: quitGuard)
         #expect(control.calls == ["disable", "enable"])
@@ -77,7 +77,7 @@ struct HostQuitGuardTests {
         let control = RecordingSuddenTermination()
         let quitGuard = HostQuitGuard(control: control)
         quitGuard.setOptIn(true)
-        HostRestart.request(quitGuard: quitGuard) { HostRestart.quitRequestReceived() }
+        HostRestart.request(quitGuard: quitGuard, preconfirmedQuit: PreconfirmedQuit()) { HostRestart.quitRequestReceived() }
         #expect(control.disabledCount == 2)
         HostRestart.cancel(quitGuard: quitGuard)
         #expect(control.disabledCount == 1)
