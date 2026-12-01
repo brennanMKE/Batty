@@ -333,6 +333,14 @@ extension AppStateStore {
         }
     }
 
+    /// Pending Reminders on Sessions the terminal layout snapshot can't keep
+    /// (no terminal Pane), so a quit with Keep terminals running loses them.
+    public var pendingRemindersNotRestored: Int {
+        windows.reduce(0) { acc, window in
+            acc + window.sessions.filter { $0.reminder != nil && !HostLayoutSnapshot.keepsSession($0) }.count
+        }
+    }
+
     /// The scheduler's `onFire`. Resolves the owning Window and Session now,
     /// not when the Reminder was set. Records an unread fired Reminder even
     /// when the Session is selected and Batty is frontmost: one per Session,
@@ -350,17 +358,7 @@ extension AppStateStore {
         if session.reminder?.id == firing.reminder.id {
             session.reminder = nil
         }
-        let fired = FiredReminder(
-            id: firing.reminder.id,
-            sessionID: session.id,
-            windowID: window.id.value,
-            note: firing.reminder.note,
-            createdAt: firing.reminder.createdAt,
-            dueAt: firing.dueDate,
-            firedAt: reminderScheduler.now,
-            seen: false
-        )
-        firedReminders.record(fired)
+        let fired = recordFiredReminder(firing.reminder, dueAt: firing.dueDate, session: session, window: window)
         remindersFiredThisLaunch.insert(firing.reminder.id)
         notifier?.removeScheduledReminders(ids: [firing.reminder.id])
         if SettingsPreference.resolvedSystemNotifications(defaults: preferences) {
@@ -370,6 +368,56 @@ extension AppStateStore {
                 sessionTitle: session.title
             )
         }
+    }
+
+    @discardableResult
+    private func recordFiredReminder(_ reminder: SessionReminder, dueAt: Date, session: SessionRuntime, window: WindowRuntime) -> FiredReminder {
+        let fired = FiredReminder(
+            id: reminder.id,
+            sessionID: session.id,
+            windowID: window.id.value,
+            note: reminder.note,
+            createdAt: reminder.createdAt,
+            dueAt: dueAt,
+            firedAt: reminderScheduler.now,
+            seen: false
+        )
+        firedReminders.record(fired)
+        return fired
+    }
+
+    /// Reminders restored from the terminal layout snapshot (#0808). One not
+    /// yet due goes back on the scheduler with its id; its system request has
+    /// stayed pending with macOS, so it is not scheduled again. One that came
+    /// due while Batty was gone is recorded as a late fired Reminder at once
+    /// and posts nothing: with system notifications on macOS already
+    /// delivered it, and with them off no Reminder posts. Its system request
+    /// is left alone and it is not marked fired this launch, so a delivery
+    /// still in flight shows once rather than not at all.
+    func restoreReminders(in windows: [WindowRuntime]) {
+        var restored = 0
+        var late = 0
+        var dropped = 0
+        let now = reminderScheduler.now
+        for window in windows {
+            for session in window.sessions {
+                guard let reminder = session.reminder else { continue }
+                guard let due = reminder.fireDate(calendar: reminderScheduler.calendar) else {
+                    session.reminder = nil
+                    dropped += 1
+                    continue
+                }
+                if due > now {
+                    reminderScheduler.set(reminder, forSessionID: session.id)
+                    restored += 1
+                } else {
+                    session.reminder = nil
+                    recordFiredReminder(reminder, dueAt: due, session: session, window: window)
+                    late += 1
+                }
+            }
+        }
+        logger.info("restoreReminders: restored=\(restored, privacy: .public) late=\(late, privacy: .public) dropped=\(dropped, privacy: .public)")
     }
 
     // MARK: - Fired Reminders list

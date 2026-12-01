@@ -40,11 +40,15 @@ struct QuitConfirmationKeptTerminalsTests {
     }
 
     private func makeStore(flag: Bool, optIn: Bool, confirmQuit: Bool = true, session: SessionRuntime) -> AppStateStore {
+        makeStore(flag: flag, optIn: optIn, confirmQuit: confirmQuit, sessions: [session])
+    }
+
+    private func makeStore(flag: Bool, optIn: Bool, confirmQuit: Bool = true, sessions: [SessionRuntime]) -> AppStateStore {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.keepTerminalsRunningKey)
         defaults.set(confirmQuit, forKey: SettingsPreference.confirmQuitKey)
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
-        let store = AppStateStore(sessions: [session], preferences: defaults, featureFlags: FeatureFlags(sharedProjectImages: false, ptyHost: flag))
+        let store = AppStateStore(sessions: sessions, preferences: defaults, featureFlags: FeatureFlags(sharedProjectImages: false, ptyHost: flag))
         store.isBattyActiveProvider = { false }
         return store
     }
@@ -141,10 +145,29 @@ struct QuitConfirmationKeptTerminalsTests {
         #expect(QuitConfirmation.alertText(store: store) != nil)
     }
 
-    @Test func pendingReminderFromTheStoreReachesTheText() throws {
+    @Test func aReminderOnARestoredSessionAddsNoClause() throws {
         let store = makeStore(flag: true, optIn: true, session: mixedSession())
-        store.setReminder(.after(minutes: 15), note: nil, forSessionID: store.sessions[0].id)
-        let text = try #require(QuitConfirmation.alertText(store: store))
-        #expect(text.contains("1 pending reminder(s)"))
+        try #require(store.setReminder(.after(minutes: 15), note: "kept", forSessionID: store.sessions[0].id) != nil)
+        #expect(QuitConfirmation.alertText(store: store) == "3 terminal(s) will close. The other terminals keep running.")
+    }
+
+    @Test func everyTabKeptWithARestoredReminderQuitsWithoutAnAlert() throws {
+        let store = makeStore(flag: true, optIn: true, session: keptOnlySession())
+        try #require(store.setReminder(.after(minutes: 15), note: "kept", forSessionID: store.sessions[0].id) != nil)
+        #expect(QuitConfirmation.alertText(store: store) == nil)
+    }
+
+    @Test func aReminderOnASessionTheLayoutCannotKeepStillWarns() throws {
+        let metricsOnly = SessionRuntime(tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics))))
+        let store = makeStore(flag: true, optIn: true, sessions: [keptOnlySession(), metricsOnly])
+        try #require(store.setReminder(.after(minutes: 15), note: "lost", forSessionID: metricsOnly.id) != nil)
+        #expect(store.pendingRemindersNotRestored == 1)
+        #expect(QuitConfirmation.alertText(store: store) == "1 pending reminder(s) will be cancelled. Your terminals keep running.")
+    }
+
+    @Test func optInOffStillCountsEveryPendingReminder() throws {
+        let store = makeStore(flag: true, optIn: false, session: mixedSession())
+        try #require(store.setReminder(.after(minutes: 15), note: "kept", forSessionID: store.sessions[0].id) != nil)
+        #expect(QuitConfirmation.alertText(store: store) == "There 6 open terminal(s). 1 pending reminder(s) will be cancelled.")
     }
 }

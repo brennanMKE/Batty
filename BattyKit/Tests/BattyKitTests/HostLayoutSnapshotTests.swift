@@ -89,6 +89,87 @@ struct HostLayoutSnapshotTests {
         #expect(session.colorIndex == 0)
     }
 
+    // MARK: - Reminders (#0808)
+
+    private func reminderWindow(_ reminder: SessionReminder?) -> [WindowRuntime] {
+        let session = SessionRuntime(title: "Reminded", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))), colorIndex: 4)
+        session.reminder = reminder
+        return [WindowRuntime(sessions: [session], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))]
+    }
+
+    private func rebuild(_ snapshot: HostLayoutSnapshot) -> [WindowRuntime] {
+        HostLayoutRestorer.makeWindows(snapshot, bellFeed: BellFeedStore(), firedReminders: FiredReminderStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero)) { stored, _ in
+            TabRuntime(id: stored.id, titleOverride: stored.titleOverride, workingDirectory: stored.workingDirectory, hostBridgeFactory: .disabled)
+        }
+    }
+
+    private func roundTrip(_ reminder: SessionReminder) throws -> SessionReminder? {
+        let snapshot = HostLayoutSnapshot.capture(windows: reminderWindow(reminder)) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+        return rebuild(decoded).first?.sessions.first?.reminder
+    }
+
+    @Test func reminderRoundTripsWithAnInstantTarget() throws {
+        let reminder = SessionReminder(
+            createdAt: ReminderFixture.anchor.addingTimeInterval(-600),
+            target: .instant(ReminderFixture.anchor.addingTimeInterval(900)),
+            note: "check the build")
+        let restored = try #require(try roundTrip(reminder))
+        #expect(restored == reminder)
+        #expect(restored.target == .instant(ReminderFixture.anchor.addingTimeInterval(900)))
+    }
+
+    @Test func reminderRoundTripsWithAWallClockTarget() throws {
+        let components = DateComponents(year: 2026, month: 10, day: 15, hour: 9, minute: 30)
+        let reminder = SessionReminder(createdAt: ReminderFixture.anchor.addingTimeInterval(-60), target: .wallClock(components), note: "standup")
+        let restored = try #require(try roundTrip(reminder))
+        #expect(restored == reminder)
+        guard case .wallClock(let back) = restored.target else {
+            Issue.record("target is not wall-clock")
+            return
+        }
+        #expect(back.year == 2026 && back.month == 10 && back.day == 15 && back.hour == 9 && back.minute == 30)
+    }
+
+    private func literalSnapshot(reminderJSON: String?) -> Data {
+        let reminder = reminderJSON.map { ",\"reminder\":\($0)" } ?? ""
+        return Data("""
+        {"schema":1,"windows":[{"id":"8E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F","sessions":[{"id":"1E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F","title":"Old","titleOverride":true,"colorIndex":2,"colorOverride":false,"notificationsMuted":false,"isPaneListExpanded":false,"layout":{"pane":{"_0":{"id":"2E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F","isHidden":false,"tabs":[{"id":"3E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F"}]}}}\(reminder)}]}]}
+        """.utf8)
+    }
+
+    @Test func schemaOneFileWithoutAReminderKeyStillDecodes() throws {
+        let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
+        let session = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(session.title == "Old")
+        #expect(session.reminder == nil)
+    }
+
+    @Test func reminderWithNoKnownTargetDropsOnlyTheReminder() throws {
+        let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: #"{"id":"4E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F","createdAt":0,"futureTarget":{"x":1}}"#)))
+        let session = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(session.title == "Old" && session.titleOverride && session.colorIndex == 2)
+        #expect(session.tree.allPanes.count == 1)
+        #expect(session.reminder == nil)
+    }
+
+    @Test func sessionWithNoReminderEncodesNoReminderKey() throws {
+        let data = try HostLayoutSnapshot.capture(windows: reminderWindow(nil)) { _ in nil }.encoded()
+        #expect(!String(decoding: data, as: UTF8.self).contains("\"reminder\""))
+    }
+
+    @Test func sessionWithoutATerminalPaneDropsItsReminder() {
+        let metrics = SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics))))
+        metrics.reminder = SessionReminder(createdAt: ReminderFixture.anchor, target: .instant(ReminderFixture.anchor.addingTimeInterval(900)), note: "gone")
+        let terminal = SessionRuntime(title: "Terminal", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))))
+        let window = WindowRuntime(sessions: [metrics, terminal], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+        let snapshot = HostLayoutSnapshot.capture(windows: [window]) { _ in nil }
+        #expect(snapshot.windows.flatMap(\.sessions).map(\.id) == [terminal.id])
+        #expect(!HostLayoutSnapshot.keepsSession(metrics))
+        #expect(HostLayoutSnapshot.keepsSession(terminal))
+    }
+
     @Test func otherSchemaOrGarbageIsIgnored() throws {
         #expect(HostLayoutSnapshot.decode(Data("nope".utf8)) == nil)
         var snapshot = HostLayoutSnapshot(windows: [])

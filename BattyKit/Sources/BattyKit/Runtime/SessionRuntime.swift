@@ -80,8 +80,9 @@ public final class SessionRuntime: Identifiable {
     public internal(set) var projectSymbol: ProjectSymbol?
     /// The Session's pending Reminder, at most one. The Sidebar row's badge
     /// reads it. `AppStateStore` writes it together with the app-wide
-    /// `ReminderScheduler`, which is what actually fires it; in-memory only,
-    /// like the Session itself.
+    /// `ReminderScheduler`, which is what actually fires it. Kept across a
+    /// quit only by the terminal layout snapshot, with Keep terminals running
+    /// on (#0808).
     public internal(set) var reminder: SessionReminder?
 
     /// The backing Project's arbitrary SF Symbol name, when it has one;

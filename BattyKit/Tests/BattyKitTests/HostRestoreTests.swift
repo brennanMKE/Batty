@@ -148,6 +148,139 @@ struct AppStateStoreLayoutRestoreTests {
         #expect(store.hostRestore.pendingTabIDs.count == 2)
     }
 
+    // MARK: - Reminders (#0808)
+
+    private func reminderSnapshot(_ reminder: SessionReminder, sessionID: UUID = UUID()) -> HostLayoutSnapshot {
+        let paneID = UUID()
+        return HostLayoutSnapshot(windows: [
+            HostLayoutSnapshot.Window(id: UUID(), frame: nil, sessions: [
+                HostLayoutSnapshot.Session(id: sessionID, title: "Reminded", titleOverride: true, colorIndex: 3, colorOverride: true, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: paneID,
+                                           layout: .pane(HostLayoutSnapshot.Pane(id: paneID, isHidden: false, activeTabID: nil, tabs: [HostLayoutSnapshot.Tab(id: UUID())])),
+                                           reminder: HostLayoutSnapshot.Reminder(reminder)),
+            ], selectedSessionID: nil),
+        ])
+    }
+
+    private func instantReminder(minutesFromAnchor: Double) -> SessionReminder {
+        SessionReminder(
+            createdAt: ReminderFixture.anchor.addingTimeInterval(-3600),
+            target: .instant(ReminderFixture.anchor.addingTimeInterval(minutesFromAnchor * 60)),
+            note: "restored note")
+    }
+
+    private func restoredStore(
+        _ reminder: SessionReminder,
+        systemNotifications: Bool = true,
+        defaults: TestDefaults,
+        clock: TestClock,
+        notifier: SpyReminderNotifier
+    ) -> AppStateStore {
+        defaults.defaults.set(systemNotifications, forKey: SettingsPreference.systemNotificationsKey)
+        let store = AppStateStore(
+            notifier: notifier,
+            preferences: defaults.defaults,
+            layoutSnapshot: reminderSnapshot(reminder),
+            reminderClock: clock,
+            reminderCalendar: { ReminderFixture.calendar() })
+        store.isBattyActiveProvider = { false }
+        return store
+    }
+
+    @Test func restoredReminderKeepsItsIDOnTheSameSession() throws {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let notifier = SpyReminderNotifier()
+        let reminder = instantReminder(minutesFromAnchor: 15)
+        let store = restoredStore(reminder, defaults: defaults, clock: TestClock(now: ReminderFixture.anchor), notifier: notifier)
+        let session = try #require(store.windows.first?.sessions.first)
+        #expect(session.reminder == reminder)
+        #expect(store.reminderScheduler.reminder(forSessionID: session.id)?.id == reminder.id)
+        #expect(store.isLiveReminder(id: reminder.id))
+        #expect(notifier.scheduled.isEmpty)
+        #expect(notifier.reminders.isEmpty)
+        #expect(store.firedReminders.items.isEmpty)
+    }
+
+    @Test func restoredReminderFiresOnceAtItsDueTime() async throws {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let notifier = SpyReminderNotifier()
+        let clock = TestClock(now: ReminderFixture.anchor)
+        let reminder = instantReminder(minutesFromAnchor: 15)
+        let store = restoredStore(reminder, systemNotifications: true, defaults: defaults, clock: clock, notifier: notifier)
+        let recorder = FiringRecorder()
+        let original = store.reminderScheduler.onFire
+        store.reminderScheduler.onFire = { [recorder] firing in
+            original(firing)
+            recorder.record(firing)
+        }
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .seconds(15 * 60))
+        let firing = try #require(await recorder.next())
+        #expect(firing.reminder.id == reminder.id)
+        #expect(notifier.postedIdentifiers == [ScheduledReminderNotification.identifier(for: reminder.id)])
+        #expect(store.firedReminders.items.count == 1)
+    }
+
+    @Test func aMacOSDeliveryForARestoredLiveReminderIsSuppressed() {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let reminder = instantReminder(minutesFromAnchor: 15)
+        let store = restoredStore(reminder, defaults: defaults, clock: TestClock(now: ReminderFixture.anchor), notifier: SpyReminderNotifier())
+        #expect(!store.presentNotification(NotificationTapPayload(reminderID: reminder.id)))
+    }
+
+    @Test(arguments: [true, false])
+    func overdueRestoredReminderIsRecordedLateOnceWithoutABanner(systemNotifications: Bool) async throws {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let notifier = SpyReminderNotifier()
+        let clock = TestClock(now: ReminderFixture.anchor)
+        let reminder = instantReminder(minutesFromAnchor: -10)
+        let store = restoredStore(reminder, systemNotifications: systemNotifications, defaults: defaults, clock: clock, notifier: notifier)
+        let session = try #require(store.windows.first?.sessions.first)
+        let fired = try #require(store.firedReminders.items.first)
+        #expect(store.firedReminders.items.count == 1)
+        #expect(fired.id == reminder.id)
+        #expect(fired.dueAt == ReminderFixture.anchor.addingTimeInterval(-600))
+        #expect(fired.firedAt == ReminderFixture.anchor)
+        #expect(fired.note == "restored note")
+        #expect(!fired.seen)
+        #expect(store.firedReminders.unseenSessionIDs.contains(session.id))
+        #expect(session.reminder == nil)
+        #expect(store.reminderScheduler.pendingCount == 0)
+        #expect(notifier.reminders.isEmpty)
+        #expect(!store.remindersFiredThisLaunch.contains(reminder.id))
+
+        store.reminderScheduler.reevaluate()
+        await clock.advance(by: .seconds(3600))
+        #expect(store.firedReminders.items.count == 1)
+        #expect(notifier.reminders.isEmpty)
+    }
+
+    @Test func overdueRestoredReminderLeavesALateMacOSDeliveryToShow() {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let reminder = instantReminder(minutesFromAnchor: -10)
+        let store = restoredStore(reminder, systemNotifications: true, defaults: defaults, clock: TestClock(now: ReminderFixture.anchor), notifier: SpyReminderNotifier())
+        #expect(store.presentNotification(NotificationTapPayload(reminderID: reminder.id)))
+    }
+
+    @Test func restoredTomorrowReminderResolvesAgainstTheCurrentCalendar() throws {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let reminder = SessionReminder(
+            createdAt: ReminderFixture.anchor.addingTimeInterval(-60),
+            target: .wallClock(DateComponents(year: 2026, month: 10, day: 15, hour: 9, minute: 0)),
+            note: "tomorrow")
+        let store = restoredStore(reminder, defaults: defaults, clock: TestClock(now: ReminderFixture.anchor), notifier: SpyReminderNotifier())
+        let session = try #require(store.windows.first?.sessions.first)
+        let pending = try #require(store.reminderScheduler.reminder(forSessionID: session.id))
+        #expect(pending.id == reminder.id)
+        #expect(pending.fireDate(calendar: store.reminderScheduler.calendar) == ReminderFixture.date(2026, 10, 15, 9, 0))
+        #expect(store.firedReminders.items.isEmpty)
+    }
+
     @Test func noSnapshotKeepsTheSeededSession() {
         let store = AppStateStore()
         #expect(store.windows.count == 1)
@@ -196,6 +329,40 @@ struct HostSessionPersistenceTests {
         store.windows[0].addSession(title: "After quit")
         #expect(!persistence.persist(store: store))
         #expect(try Data(contentsOf: file.url) == written)
+    }
+
+    @Test func theWriterCapturesReminderSetEditAndCancel() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        let store = AppStateStore(preferences: defaults.defaults, reminderClock: TestClock(now: ReminderFixture.anchor), reminderCalendar: { ReminderFixture.calendar() })
+        let sessionID = try #require(store.windows[0].sessions.first?.id)
+        persistence.persist(store: store)
+        let reminder = try #require(store.setReminder(.after(minutes: 15), note: "first", forSessionID: sessionID))
+        #expect(persistence.persist(store: store))
+        #expect(file.read()?.windows.first?.sessions.first?.reminder?.id == reminder.id)
+        #expect(store.updateReminderNote("second", reminderID: reminder.id, forSessionID: sessionID) != nil)
+        #expect(persistence.persist(store: store))
+        #expect(file.read()?.windows.first?.sessions.first?.reminder?.note == "second")
+        store.cancelReminder(forSessionID: sessionID)
+        #expect(persistence.persist(store: store))
+        let session = try #require(file.read()?.windows.first?.sessions.first)
+        #expect(session.reminder == nil)
+    }
+
+    @Test func finalWriteKeepsThePendingReminder() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        let store = AppStateStore(preferences: defaults.defaults, reminderClock: TestClock(now: ReminderFixture.anchor), reminderCalendar: { ReminderFixture.calendar() })
+        let sessionID = try #require(store.windows[0].sessions.first?.id)
+        let reminder = try #require(store.setReminder(.after(minutes: 15), note: "keep", forSessionID: sessionID))
+        persistence.writeFinal(store: store)
+        #expect(file.read()?.windows.first?.sessions.first?.reminder?.id == reminder.id)
     }
 
     /// Every Session closed: nothing to restore next launch.

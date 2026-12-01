@@ -441,11 +441,15 @@ accessibility and its state is appended to the row's own
 - Closing a Session cancels its Reminder and purges its Reminder entries,
   silently, on every close path. The Session-close confirmation, when it is
   already showing, and the Quit confirmation each add one line about pending
-  Reminders; neither is shown just for a Reminder.
+  Reminders; neither is shown just for a Reminder. Under Keep terminals
+  running, the Quit confirmation counts only Reminders on Sessions that won't
+  be restored (no terminal Pane), and can appear for those alone when every
+  terminal is kept and they would be cancelled (#0805 decision 3, #0808).
 - Nothing writes observed state on a timer: the tooltip's time is computed
   when it renders, and the scheduler's fire path runs on its own task, not in
   a view update.
-- Reminders do not survive a quit.
+- Reminders do not survive a quit, unless Keep terminals running is on,
+  which restores them with their Sessions (#0808).
 
 **UI-test clock.** With `BATTY_UI_TEST_SCRIPT` present and
 `BATTY_UI_TEST_REMINDER_CLOCK=manual`, the scheduler runs on a frozen

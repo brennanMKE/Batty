@@ -57,13 +57,15 @@ public enum QuitConfirmation {
 
     /// The quit alert's body for `store`, or nil when quitting needs no
     /// alert: "Confirm quit when terminals are open" is off, or nothing
-    /// would be lost.
+    /// would be lost. With Keep terminals running on, a Reminder the layout
+    /// snapshot keeps comes back with its Session, so only the others count.
     static func alertText(store: AppStateStore) -> String? {
         guard SettingsPreference.resolvedConfirmQuit(defaults: store.preferences) else { return nil }
+        let keepsTerminals = SettingsPreference.ptyHostEnabled(flags: store.featureFlags, defaults: store.preferences)
         return alertText(
             count: terminalCount(store: store),
-            keepsTerminals: SettingsPreference.ptyHostEnabled(flags: store.featureFlags, defaults: store.preferences),
-            pendingReminders: store.pendingReminderCount,
+            keepsTerminals: keepsTerminals,
+            pendingReminders: keepsTerminals ? store.pendingRemindersNotRestored : store.pendingReminderCount,
             remindersStillNotify: store.remindersStillNotifyAfterQuit
         )
     }
@@ -71,9 +73,10 @@ public enum QuitConfirmation {
     /// With `keepsTerminals` off this is `informativeText` for every open
     /// terminal. With it on, only the terminals BattyHost doesn't hold are
     /// counted, and Sessions are restored on the next launch, so the
-    /// Reminder clause drops "their Sessions will close". When every
-    /// terminal is held, the alert appears only for Reminders that would be
-    /// cancelled.
+    /// Reminder clause drops "their Sessions will close", and
+    /// `pendingReminders` counts only Reminders on Sessions the layout
+    /// snapshot can't keep. When every terminal is held, the alert appears
+    /// only for such Reminders that would be cancelled.
     static func alertText(count: QuitTerminalCount, keepsTerminals: Bool, pendingReminders: Int, remindersStillNotify: Bool) -> String? {
         guard count.open > 0 else { return nil }
         guard keepsTerminals else {

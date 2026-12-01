@@ -191,6 +191,38 @@ above:
 `UNNotificationRequest`, so its notification still arrives after a quit,
 relaunch or crash. The Session itself does not come back.
 
+**Keep terminals running (#0808).** With the `ptyHost` gate on, the terminal
+layout snapshot (`HostLayoutSnapshot`) also keeps each Session's pending
+Reminder, as the optional `Session.reminder` field (`HostLayoutSnapshot.Reminder`:
+id, `createdAt`, `instant` or `wallClock`, note). The schema stays 1: `decode`
+rejects any other schema, so a bump would drop every older or newer file. Each
+Reminder field decodes on its own, so a Reminder with no target this build
+knows drops only that Reminder. At launch, `AppStateStore.restoreReminders`
+runs once on the restored windows, after `onFire` is wired:
+
+- **Not yet due:** back on its Session with the **same id**, and on the
+  scheduler. The system request is not scheduled again; it stayed pending with
+  macOS through the quit. Because the Reminder is live, a macOS delivery that
+  beats the in-app loop is suppressed (`shouldPresent`), and the in-app fire
+  posts the one banner.
+- **Due while Batty was gone:** recorded at once as an unread late
+  `FiredReminder` (`dueAt` the due date, `firedAt` now), which rings the
+  Reminders button and marks the Session row. Nothing is posted: with system
+  notifications on, macOS already delivered it, and with them off no Reminder
+  posts. The system request is left alone and the id is not added to
+  `remindersFiredThisLaunch`, so a delivery still in flight at relaunch shows
+  once, as an orphan, rather than not at all.
+- **Unresolvable target:** dropped and logged.
+- A Reminder on a Session the snapshot doesn't keep (no terminal Pane) is
+  dropped with it; its system request still delivers as an orphan.
+
+The 2 s layout writer picks up every set, edit, cancel and fire, and every
+quit path (Cmd-Q, File › Restart, Sparkle's Install and Relaunch, closing the
+last Window) ends in `HostSessionPersistence.writeFinal`. Caveat: a crash
+within about 2 s of an in-app fire can leave the fired Reminder in the file,
+so the next launch records it again as a late, unread duplicate (never a
+banner).
+
 - **Identifier:** `co.sstools.Batty.reminder.<reminderID>`
   (`ScheduledReminderNotification.identifier(for:)`). The in-app post uses
   the same identifier, so it replaces the scheduled request.

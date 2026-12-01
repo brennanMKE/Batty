@@ -8,8 +8,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 /// The terminal layout Batty restores at launch when BattyHost keeps the
 /// Terminal Sessions (#0696, decision 4): every Window, Session, split and Tab,
-/// with each Tab's id, which is also its Terminal Session's id in the helper.
-/// Pure Codable values, read and written only while the flag and the opt-in
+/// with each Tab's id, which is also its Terminal Session's id in the helper,
+/// and each Session's pending Reminder (#0808). Pure Codable values, read and written only while the flag and the opt-in
 /// are both on.
 ///
 /// Every field added after schema 1 is optional, so a file written before it
@@ -66,6 +66,58 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var projectImagePending: Bool?
         var themeOverride: ThemePair?
         var background: TerminalBackgroundSettings?
+        var reminder: Reminder?
+    }
+
+    /// A Session's pending Reminder. Every field decodes on its own, so a
+    /// Reminder with no target this build knows drops only the Reminder, never
+    /// the Session or the file.
+    struct Reminder: Codable, Sendable, Equatable {
+        var id: UUID?
+        var createdAt: Date?
+        var instant: Date?
+        var wallClock: DateComponents?
+        var note: String?
+
+        init(id: UUID?, createdAt: Date?, instant: Date?, wallClock: DateComponents?, note: String?) {
+            self.id = id
+            self.createdAt = createdAt
+            self.instant = instant
+            self.wallClock = wallClock
+            self.note = note
+        }
+
+        init(_ reminder: SessionReminder) {
+            switch reminder.target {
+            case .instant(let date):
+                self.init(id: reminder.id, createdAt: reminder.createdAt, instant: date, wallClock: nil, note: reminder.note)
+            case .wallClock(let components):
+                self.init(id: reminder.id, createdAt: reminder.createdAt, instant: nil, wallClock: components, note: reminder.note)
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try? container.decodeIfPresent(UUID.self, forKey: .id)
+            createdAt = try? container.decodeIfPresent(Date.self, forKey: .createdAt)
+            instant = try? container.decodeIfPresent(Date.self, forKey: .instant)
+            wallClock = try? container.decodeIfPresent(DateComponents.self, forKey: .wallClock)
+            note = try? container.decodeIfPresent(String.self, forKey: .note)
+        }
+
+        /// Nil when the id, creation time or a target is missing.
+        var sessionReminder: SessionReminder? {
+            guard let id, let createdAt else { return nil }
+            let target: SessionReminder.Target
+            if let instant {
+                target = .instant(instant)
+            } else if let wallClock {
+                target = .wallClock(wallClock)
+            } else {
+                return nil
+            }
+            return SessionReminder(id: id, createdAt: createdAt, target: target, note: note)
+        }
     }
 
     /// `ProjectBackgroundSeed`: the Project slot a Pane or Tab opened as and
@@ -173,8 +225,15 @@ extension HostLayoutSnapshot {
             projectSymbolName: session.projectSymbolName,
             projectImagePending: session.pendingProjectImage ? true : nil,
             themeOverride: session.themeOverride,
-            background: session.backgroundOverride
+            background: session.backgroundOverride,
+            reminder: session.reminder.map(Reminder.init)
         )
+    }
+
+    /// Whether `capture` keeps `session`: it has a terminal Pane.
+    @MainActor
+    static func keepsSession(_ session: SessionRuntime) -> Bool {
+        capture(node: session.tree.root) != nil
     }
 
     @MainActor
@@ -284,6 +343,13 @@ enum HostLayoutRestorer {
             runtime.tree.focusedPaneID = focused
         }
         runtime.isPaneListExpanded = session.isPaneListExpanded
+        if let stored = session.reminder {
+            if let reminder = stored.sessionReminder {
+                runtime.reminder = reminder
+            } else {
+                logger.notice("dropping a stored reminder with no known target on session \(session.id, privacy: .public)")
+            }
+        }
         if let projectID = session.projectID {
             runtime.linkProject(id: projectID, symbol: session.projectSymbol.flatMap(ProjectSymbol.init(rawValue:)), symbolName: session.projectSymbolName)
         }

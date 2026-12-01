@@ -1707,6 +1707,9 @@ public final class AppStateStore {
         reminderScheduler.onFire = { [weak self] firing in
             self?.fireReminder(firing)
         }
+        if !restoredWindows.isEmpty {
+            restoreReminders(in: restoredWindows)
+        }
         footprintMonitor.onWarn = { [weak self] footprintBytes, step in
             self?.recordFootprintWarning(footprintBytes: footprintBytes, step: step)
         }
