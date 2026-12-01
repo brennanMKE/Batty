@@ -8,6 +8,8 @@ nonisolated struct QuitAlertCatalogTests {
     private static let pluralKeys = [
         "%lld terminal(s) will close. The other terminals keep running.",
         "%lld pending reminder(s) will still notify you.",
+        "%lld pending reminder(s) will be cancelled.",
+        "%lld pending reminder(s) will still notify you, but their Sessions will close.",
     ]
     private static let plainKey = "Your terminals keep running."
 
@@ -55,6 +57,21 @@ nonisolated struct QuitAlertCatalogTests {
                     #expect(value.contains("%lld"), "\(key) \(locale)")
                 }
             }
+        }
+    }
+
+    @Test func pendingReminderKeysUsedByQuitConfirmationAreInTheCatalog() throws {
+        let keys = [
+            "%lld pending reminder(s) will still notify you.",
+            "%lld pending reminder(s) will be cancelled.",
+            "%lld pending reminder(s) will still notify you, but their Sessions will close.",
+        ]
+        for key in keys {
+            let english = plural(try #require(try localizations(key)["en"]))
+            let one = try #require(english["one"], "\(key)")
+            let other = try #require(english["other"], "\(key)")
+            #expect(one != other, "\(key)")
+            #expect(!one.contains("(s)") && !other.contains("(s)"), "\(key)")
         }
     }
 }
