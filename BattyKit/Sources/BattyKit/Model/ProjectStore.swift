@@ -113,6 +113,12 @@ public final class ProjectStore {
     /// user's save or share, false for a merge, which must not prompt.
     @ObservationIgnored var onSharedImagesChanged: (@MainActor (_ userInitiated: Bool) -> Void)?
 
+    /// Called after a merge commit with the Projects whose definition a newer
+    /// remote record replaced; never new Projects, deletions or withdrawals.
+    /// Runs before `onSharedImagesChanged`, so a Session it marks as waiting
+    /// on an image is marked when the image pass runs.
+    @ObservationIgnored var onRemoteMerge: (@MainActor ([ProjectRemoteChange]) -> Void)?
+
     public init(
         fileURL: URL? = nil,
         fileManager: FileManager = .default,
@@ -362,6 +368,7 @@ public final class ProjectStore {
             logger.notice("mergeRemote: projects file not fully loaded; skipping")
             return
         }
+        let before = projects
         let merged = ProjectSyncMerge.apply(
             remote: backend.snapshot(), to: projects, home: home, now: clock(),
             withdrawAbsent: backend.snapshotIsAuthoritative,
@@ -369,6 +376,13 @@ public final class ProjectStore {
         guard merged != projects else { return }
         do {
             try commit(merged)
+            let changes = merged.compactMap { project -> ProjectRemoteChange? in
+                guard project.isShared,
+                      let previous = before.first(where: { $0.id == project.id }),
+                      previous.modifiedAt != project.modifiedAt, previous != project else { return nil }
+                return ProjectRemoteChange(previous: previous, merged: project)
+            }
+            if !changes.isEmpty { onRemoteMerge?(changes) }
             onSharedImagesChanged?(false)
         } catch {
             logger.error("mergeRemote: save failed: \(error.localizedDescription, privacy: .public)")
@@ -669,4 +683,11 @@ public final class ProjectStore {
             throw error
         }
     }
+}
+
+/// A Project whose definition a remote merge replaced: the stored value
+/// before the merge and after it.
+struct ProjectRemoteChange: Equatable {
+    let previous: Project
+    let merged: Project
 }

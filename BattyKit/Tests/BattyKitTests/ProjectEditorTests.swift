@@ -1649,3 +1649,86 @@ struct ProjectEditorThemeTests {
 private nonisolated final class ThemeChangeFlag: @unchecked Sendable {
     var fired = false
 }
+
+@MainActor
+struct ProjectEditorRemoteChangeTests {
+    private let opacities = TerminalBackgroundSettings(imagePath: nil, fit: .contain, position: .topRight, imageOpacity: 0.15, terminalOpacity: 0.3)
+
+    /// A Shared Project in a store whose backend stands in for another Mac.
+    private func setUp(_ fixture: EditorFixture) throws -> (ProjectStore, LocalOnlyProjectSyncBackend, Project) {
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = ProjectStore(fileURL: fixture.projectsFile, clock: { EditorFixture.stamp }, backend: backend, home: NSHomeDirectory())
+        var project = fixture.simpleProject(name: "Site")
+        project.isShared = true
+        project.symbol = .terminal
+        project.background = projectBackgroundValue(path: nil)
+        try store.upsert(project)
+        return (store, backend, try #require(store.project(id: project.id)))
+    }
+
+    private func receive(_ store: ProjectStore, _ backend: LocalOnlyProjectSyncBackend, _ stored: Project, _ change: (inout ProjectSyncRecord) -> Void) {
+        var record = stored.syncRecord(home: NSHomeDirectory())
+        record.modifiedAt = EditorFixture.stamp.addingTimeInterval(60)
+        change(&record)
+        backend.receive([record.id: .record(record)])
+        store.mergeRemote()
+    }
+
+    @Test func aSaveOverARemoteChangeKeepsTheSyncedFieldsTheDraftDidNotEdit() throws {
+        let fixture = try EditorFixture()
+        let (store, backend, project) = try setUp(fixture)
+        let model = fixture.model(store: store, selecting: project.id)
+        var saves: [(Project?, Project)] = []
+        model.projectSaved = { saves.append(($0, $1)) }
+        receive(store, backend, project) {
+            $0.symbol = .hammer
+            $0.color = .orange
+            $0.background = ProjectSyncBackground(opacities, image: .unspecified)
+        }
+        model.setName("Edited Here")
+
+        let saved = try #require(model.save())
+
+        #expect(saved.name == "Edited Here")
+        #expect(saved.symbol == .hammer)
+        #expect(saved.color == .orange)
+        #expect(saved.background?.imageOpacity == 0.15)
+        #expect(saved.background?.terminalOpacity == 0.3)
+        let (previous, stored) = try #require(saves.first)
+        #expect(previous?.symbol == stored.symbol)
+        #expect(previous?.color == stored.color)
+        #expect(previous?.background == stored.background)
+        #expect(previous?.name != stored.name)
+    }
+
+    @Test func aSaveOverARemoteChangeKeepsTheDraftsOwnEditOfTheSameField() throws {
+        let fixture = try EditorFixture()
+        let (store, backend, project) = try setUp(fixture)
+        let model = fixture.model(store: store, selecting: project.id)
+        receive(store, backend, project) { $0.symbol = .hammer }
+        model.setSymbol(.chip)
+
+        let saved = try #require(model.save())
+
+        #expect(saved.symbol == .chip)
+    }
+
+    @Test func aRemoteChangeLeavesAnOpenDraftUnchanged() throws {
+        let fixture = try EditorFixture()
+        let (store, backend, project) = try setUp(fixture)
+        let model = fixture.model(store: store, selecting: project.id)
+        model.setName("Unsaved Name")
+        let draft = model.draft
+        let dirty = model.isDirty
+        #expect(dirty)
+
+        receive(store, backend, project) {
+            $0.symbol = .hammer
+            $0.name = "Remote Name"
+        }
+
+        #expect(store.project(id: project.id)?.symbol == .hammer)
+        #expect(model.draft == draft)
+        #expect(model.isDirty == dirty)
+    }
+}

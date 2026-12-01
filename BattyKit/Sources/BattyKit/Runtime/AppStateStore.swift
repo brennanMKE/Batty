@@ -252,6 +252,7 @@ public final class AppStateStore {
         let transport = sharedImageTransportFactory(featureFlags)
         let store = ProjectStore(fileURL: projectsFileURL, backend: projectSyncBackendFactory(), sharedImagesEnabled: transport != nil)
         projectStoreStorage = store
+        store.onRemoteMerge = { [weak self] changes in self?.applyRemoteProjectChanges(changes) }
         if let transport {
             let images = SharedProjectImages(
                 store: store,
@@ -1875,7 +1876,7 @@ public final class AppStateStore {
         applyProjectSave(previous: previous, saved: saved, isDark: NSApp?.effectiveAppearance.isDark ?? true)
     }
 
-    func applyProjectSave(previous: Project?, saved: Project, isDark: Bool) {
+    func applyProjectSave(previous: Project?, saved: Project, isDark: Bool, userInitiated: Bool = true) {
         let nameChanged = previous?.name != saved.name
         let colorChanged = previous?.color != saved.color || previous?.customColorHex != saved.customColorHex
         let backgroundChanged = previous?.background != saved.background
@@ -1901,7 +1902,7 @@ public final class AppStateStore {
                 }
             }
         }
-        if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests) }
+        if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests, userInitiated: userInitiated) }
     }
 
     /// Gives an open `session` the Project's background with the same
