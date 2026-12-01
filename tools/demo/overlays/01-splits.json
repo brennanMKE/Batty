@@ -1,0 +1,69 @@
+{
+  "title": "SPLITS",
+  "titleHold": 0.8,
+  "callouts": {
+    "split": {
+      "text": "Split with ⌘D",
+      "duration": 2.0,
+      "keys": [
+        "⌘",
+        "D"
+      ]
+    },
+    "stack": {
+      "text": "As many as you need",
+      "duration": 2.2,
+      "keys": [
+        "⌘",
+        "⇧",
+        "D"
+      ]
+    },
+    "git": {
+      "text": "Git Status, live",
+      "duration": 3.0,
+      "keys": [
+        "⌘",
+        "G"
+      ]
+    },
+    "metrics": {
+      "text": "System Metrics",
+      "duration": 2.5,
+      "keys": [
+        "⌘",
+        "E"
+      ]
+    },
+    "process": {
+      "text": "What's running",
+      "duration": 2.5,
+      "keys": [
+        "⌘",
+        "J"
+      ]
+    },
+    "resize": {
+      "text": "Resize and tab",
+      "duration": 2.5,
+      "keys": [
+        "⌘",
+        "⌃",
+        "→"
+      ]
+    },
+    "hold": {
+      "text": "Your whole workspace",
+      "duration": 3.0
+    }
+  },
+  "speed": {
+    "typing": 4,
+    "typing2": 4,
+    "tests": 5,
+    "free": 6,
+    "git": 5
+  },
+  "maxSeconds": 27,
+  "maxSpeedSeconds": 2
+}

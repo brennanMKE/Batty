@@ -1,0 +1,45 @@
+{
+  "title": "PROJECTS",
+  "titleHold": 0.8,
+  "callouts": {
+    "save": {
+      "text": "Save the layout as a Project",
+      "duration": 3.0
+    },
+    "look": {
+      "text": "Name, symbol, color, background",
+      "duration": 4.0
+    },
+    "closed": {
+      "text": "Done for the day",
+      "duration": 2.2
+    },
+    "open": {
+      "text": "Everything back",
+      "duration": 3.5,
+      "keys": [
+        "↩"
+      ]
+    },
+    "rail": {
+      "text": "Know it at a glance",
+      "duration": 3.0,
+      "keys": [
+        "⌥",
+        "⌘",
+        "B"
+      ]
+    }
+  },
+  "speed": {
+    "typing": 4,
+    "typing2": 4,
+    "tests": 5,
+    "free": 6,
+    "catalog": 6,
+    "download": 6,
+    "devlog": 5
+  },
+  "maxSeconds": 27,
+  "maxSpeedSeconds": 2.5
+}

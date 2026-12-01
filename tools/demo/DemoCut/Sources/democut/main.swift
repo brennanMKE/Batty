@@ -62,7 +62,7 @@ func buildTimeline(cues: CueSheet, overlay: Overlay, offset: Double, videoDurati
     // has latency between actions that is dead air on screen.
     let fixed = fast.reduce(0) { $0 + ($1.1 - $1.0) / $1.2 }
     let normal = (end - start) - fast.reduce(0) { $0 + ($1.1 - $1.0) }
-    let room = max(2.0, (overlay.maxSeconds ?? 13.0) - 0.95 - fixed)
+    let room = max(2.0, (overlay.maxSeconds ?? 28.0) - 0.95 - fixed)
     let base = min(4.0, max(overlay.baseSpeed ?? 1.0, normal / room))
     for (a, b, factor) in fast {
         add(cursor, a, base)
@@ -217,7 +217,7 @@ func cut(_ args: [String]) {
     try? FileManager.default.removeItem(at: outURL)
     guard let writer = try? AVAssetWriter(outputURL: outURL, fileType: .mp4) else { fail("cannot write \(outPath)") }
     writer.shouldOptimizeForNetworkUse = true
-    let bitrate = Int(min(2_600_000, 7.2 * 1024 * 1024 * 8 / total))
+    let bitrate = Int(min(3_000_000, 11 * 1024 * 1024 * 8 / total))
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264,
         AVVideoWidthKey: outWidth,

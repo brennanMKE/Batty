@@ -1,0 +1,39 @@
+{
+  "title": "AGENTS",
+  "titleHold": 0.8,
+  "callouts": {
+    "setup": {
+      "text": "Turn it on in Settings",
+      "duration": 3.0
+    },
+    "ask": {
+      "text": "Just ask",
+      "duration": 2.5
+    },
+    "split": {
+      "text": "Runs where you can see it",
+      "duration": 3.0
+    },
+    "bell": {
+      "text": "Rings you when it's done",
+      "duration": 3.0
+    },
+    "server": {
+      "text": "Dev servers, tracked",
+      "duration": 3.5
+    },
+    "tidy": {
+      "text": "Cleans up after itself",
+      "duration": 2.5
+    }
+  },
+  "speed": {
+    "typing": 4,
+    "typing2": 4,
+    "tests": 5,
+    "free": 6,
+    "serverwait": 5
+  },
+  "maxSeconds": 27,
+  "maxSpeedSeconds": 2
+}

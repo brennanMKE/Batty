@@ -1,30 +1,30 @@
 #!/bin/zsh
-# guest-setup.sh — prepare a disposable Tart clone for the demo scenes (#0505).
+# guest-setup.sh — prepare a disposable Tart clone for the demo scenes (#0505, #0802).
 #
 # Runs INSIDE the guest only, called by tools/run-ui-tests-vm.sh in demo mode.
 # Never run it on a host Mac: it rewrites ~/.zshrc and ~/.zshenv, hides the
-# Dock and installs toolchains.
+# Dock and installs Node into ~/.local.
 #
 # Usage (in the guest):
 #   guest-setup.sh <path-to-built-Batty-Beta.app> [owner/repo ...]
 #
-# With no repos it clones the full demo set. Whatever the repos, it also
-# creates the small local repos under ~/Developer/demo that the demo
-# Projects open (no network needed). Everything is best effort and
-# logged: a repo or tool that fails is reported on the last lines and the
-# run continues, so the scene that needs it fails by name, not the setup.
+# It creates the local repos the featured clips use (~/Developer/acme-web and
+# ~/Developer/demo/notes), installs Node LTS into ~/.local/node, an empty
+# ~/.claude so Settings detects an agent host, and the agent stand-in as
+# ~/.local/bin/agent. It clones nothing unless repos are named. Everything is
+# best effort and logged: what fails is reported on the last line and the run
+# continues, so the scene that needs it fails by name, not the setup.
 
 set -u
 
 APP="$1"; shift
 REPOS=("$@")
-(( ${#REPOS} )) || REPOS=(brennanMKE/Batty brennanMKE/laya-go brennanMKE/ShortLinks neovim/neovim tokio-rs/tokio torvalds/linux)
 
 DEV="$HOME/Developer"
 BIN="$HOME/.local/bin"
 FAILED=()
 mkdir -p "$DEV" "$BIN"
-export PATH="$BIN:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$BIN:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 log() { print -r -- "[demo-setup $(date +%H:%M:%S)] $*"; }
 bounded() { local secs="$1"; shift; /usr/bin/perl -e 'alarm shift; exec @ARGV' -- "$secs" "$@"; }
@@ -38,16 +38,16 @@ git config --global --add safe.directory '*'
 # --- Shell: what every Pane's zsh will source ----------------------------------
 
 cat > "$HOME/.zshenv" <<'ENV'
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-export EDITOR=nvim
+export PATH="$HOME/.local/bin:$PATH"
+export NODE_NO_WARNINGS=1
+unset OS_ACTIVITY_DT_MODE
 ENV
 
 cat > "$HOME/.zshrc" <<'RC'
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-export EDITOR=nvim
+export PATH="$HOME/.local/bin:$PATH"
+export NODE_NO_WARNINGS=1
 export GIT_PAGER=cat
 export CLICOLOR=1
-[ -f "$HOME/.demo-arch" ] && export ARCH="$(cat "$HOME/.demo-arch")"
 # XCUITest launches the app with OS_ACTIVITY_DT_MODE=YES, which makes every
 # os_log line of a CLI run in a Pane print to the terminal.
 unset OS_ACTIVITY_DT_MODE
@@ -99,13 +99,14 @@ clone() {
   return 1
 }
 
-for slug in $REPOS; do clone "$slug" & done
-wait
-for slug in $REPOS; do [[ -d "$DEV/$slug/.git" ]] || FAILED+=("clone:$slug"); done
+if (( ${#REPOS} )); then
+  for slug in $REPOS; do clone "$slug" & done
+  wait
+  for slug in $REPOS; do [[ -d "$DEV/$slug/.git" ]] || FAILED+=("clone:$slug"); done
+fi
 
-# --- Local demo Projects ----------------------------------------------------------
-# Small made-up repos for the AWS, Home Assistant and Music Projects the scenes
-# seed. No real hosts, keys or accounts.
+# --- Local demo repos --------------------------------------------------------------
+# Small made-up repos the scenes open. No network, no real hosts or accounts.
 
 local_repo() {
   local name="$1" dest="$DEV/demo/$1"
@@ -113,165 +114,205 @@ local_repo() {
   rm -rf "$dest"
   mkdir -p "$dest"
   case "$name" in
-    aws-infra)
-      print -r -- "# aws-infra
+    notes)
+      print -r -- "# Notes
 
-Terraform for the static site's asset bucket." > "$dest/README.md"
-      cat > "$dest/main.tf" <<'TF'
-provider "aws" {
-  region = var.region
-}
+Meeting notes and ideas." > "$dest/README.md"
+      print -r -- "# Launch checklist
 
-resource "aws_s3_bucket" "assets" {
-  bucket = "${var.prefix}-assets"
-}
-TF
-      cat > "$dest/variables.tf" <<'TF'
-variable "region" {
-  default = "us-west-2"
-}
+- Record the demo clips
+- Update the changelog
+- Tag the release" > "$dest/launch.md"
+      print -r -- "# Ideas
 
-variable "prefix" {
-  default = "demo"
-}
-TF
-      ;;
-    home-assistant)
-      print -r -- "# home-assistant
-
-Configuration for the house." > "$dest/README.md"
-      cat > "$dest/configuration.yaml" <<'YAML'
-homeassistant:
-  name: Home
-  unit_system: metric
-
-automation: !include automations.yaml
-YAML
-      cat > "$dest/automations.yaml" <<'YAML'
-- alias: Lights on at sunset
-  trigger:
-    - platform: sun
-      event: sunset
-  action:
-    - service: light.turn_on
-      target:
-        area_id: living_room
-YAML
-      ;;
-    music-app)
-      print -r -- "# MusicApp
-
-A small music player." > "$dest/README.md"
-      cat > "$dest/Package.swift" <<'SWIFT'
-// swift-tools-version:6.0
-import PackageDescription
-
-let package = Package(
-    name: "MusicApp",
-    targets: [.executableTarget(name: "MusicApp")]
-)
-SWIFT
-      mkdir -p "$dest/Sources/MusicApp"
-      cat > "$dest/Sources/MusicApp/Player.swift" <<'SWIFT'
-struct Player {
-    var queue: [String] = []
-    var isPlaying = false
-
-    mutating func play() { isPlaying = !queue.isEmpty }
-}
-SWIFT
+- Saved layouts per branch
+- A quieter Bell Feed" > "$dest/ideas.md"
       ;;
   esac
-  if (cd "$dest" && git init -q && git add -A && git commit -qm "Initial commit"); then
-    [[ "$name" == aws-infra ]] && print -r -- '
-variable "environment" {
-  default = "staging"
-}' >> "$dest/variables.tf"
+  if (cd "$dest" && git init -q && git add -A && git commit -qm "Initial commit" \
+      && print -r -- "- Write the release notes" >> launch.md && git commit -qam "Add release notes task" \
+      && print -r -- "- Share a Project with the team" >> ideas.md && git commit -qam "Add sharing idea"); then
     log "created demo/$name"
   else
     FAILED+=("local:$name")
   fi
 }
 
-for name in aws-infra home-assistant music-app; do local_repo "$name"; done
+local_repo notes
 
-# --- Toolchains -----------------------------------------------------------------
+# --- acme-web: the sample app every featured clip uses ------------------------------
+# Dependency-free, so `npm run dev` and `npm test` run with no npm install.
 
-wants() { local r; for r in $REPOS; do [[ "$r" == "$1" ]] && return 0; done; return 1; }
+acme_web() {
+  local dest="$DEV/acme-web"
+  if [[ -d "$dest/.git" ]]; then log "acme-web already present"; return 0; fi
+  rm -rf "$dest"
+  mkdir -p "$dest/src" "$dest/test"
+  cat > "$dest/package.json" <<'JSON'
+{
+  "name": "acme-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "test": "node --test"
+  }
+}
+JSON
+  cat > "$dest/server.js" <<'JS'
+import http from "node:http";
+import { writeFileSync } from "node:fs";
 
-if wants tokio-rs/tokio; then
-  if ! command -v cargo >/dev/null; then
-    log "installing Rust (minimal profile)"
-    bounded 900 /bin/sh -c 'curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path' >/dev/null 2>&1 \
-      || FAILED+=("tool:rust")
+const port = 5173;
+const todos = [{ id: 1, title: "Ship the demo", done: false }];
+
+const server = http.createServer((req, res) => {
+  let status = 200;
+  let body;
+  if (req.url === "/api/todos") body = JSON.stringify(todos);
+  else if (req.url === "/api/health") body = JSON.stringify({ ok: true });
+  else if (req.url === "/") body = "<h1>Acme Web</h1>";
+  else { status = 404; body = "not found"; }
+  res.writeHead(status);
+  res.end(body);
+  console.log(`${new Date().toLocaleTimeString()}  GET ${req.url} ${status}`);
+});
+
+server.listen(port, "127.0.0.1", () => {
+  console.log(`acme-web dev server listening on http://127.0.0.1:${port}/`);
+  if (process.env.DEMO_READY_FILE) writeFileSync(process.env.DEMO_READY_FILE, "ready");
+});
+JS
+  cat > "$dest/src/app.ts" <<'TS'
+export interface Todo {
+  id: number;
+  title: string;
+  done: boolean;
+}
+
+export function addTodo(list: Todo[], title: string): Todo[] {
+  const id = list.length + 1;
+  return [...list, { id, title, done: false }];
+}
+
+export function toggle(list: Todo[], id: number): Todo[] {
+  return list.map((t) => (t.id === id ? { ...t, done: !t.done } : t));
+}
+
+export function remaining(list: Todo[]): number {
+  return list.filter((t) => !t.done).length;
+}
+TS
+  cat > "$dest/test/app.test.js" <<'JS'
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { addTodo, toggle, remaining } from "../src/app.ts";
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 400));
+const ping = async (path) => {
+  try { await fetch(`http://127.0.0.1:5173${path}`); } catch {}
+};
+
+describe("todos", () => {
+  it("adds a todo", async () => {
+    await ping("/");
+    await pause();
+    assert.equal(addTodo([], "Write tests").length, 1);
+  });
+  it("toggles a todo", async () => {
+    await ping("/api/todos");
+    await pause();
+    assert.equal(toggle(addTodo([], "a"), 1)[0].done, true);
+  });
+  it("counts what is left", async () => {
+    await pause();
+    assert.equal(remaining(addTodo(addTodo([], "a"), "b")), 2);
+  });
+});
+
+describe("api", () => {
+  it("answers the health check", async () => {
+    await ping("/api/health");
+    await pause();
+    assert.ok(true);
+  });
+  it("lists todos", async () => {
+    await ping("/api/todos");
+    await pause();
+    assert.ok(true);
+  });
+  it("keeps ids unique", async () => {
+    await pause();
+    const list = addTodo(addTodo([], "a"), "b");
+    assert.notEqual(list[0].id, list[1].id);
+  });
+});
+JS
+  print -r -- "# acme-web
+
+A small todo app. \`npm run dev\` serves it on :5173, \`npm test\` runs the tests." > "$dest/README.md"
+  print -r -- "node_modules/" > "$dest/.gitignore"
+  if (cd "$dest" && git init -q && git add -A && git commit -qm "Initial commit"); then
+    cat >> "$dest/src/app.ts" <<'TS'
+
+export function clearDone(list: Todo[]): Todo[] {
+  return list.filter((t) => !t.done);
+}
+TS
+    print -r -- "
+Run \`npm test -- --watch\` while you work." >> "$dest/README.md"
+    cat > "$dest/src/todo-list.ts" <<'TS'
+import { Todo } from "./app.ts";
+
+export function render(list: Todo[]): string {
+  return list.map((t) => `${t.done ? "[x]" : "[ ]"} ${t.title}`).join("\n");
+}
+TS
+    log "created acme-web"
+  else
+    FAILED+=("local:acme-web")
   fi
-  if command -v cargo >/dev/null && [[ -d "$DEV/tokio-rs/tokio" ]]; then
-    log "cargo fetch in tokio ($(cargo --version))"
-    (cd "$DEV/tokio-rs/tokio" && bounded 900 cargo fetch --quiet) || FAILED+=("tool:cargo-fetch")
-    # tokio pins a toolchain in rust-toolchain.toml in some releases; install it now.
-    (cd "$DEV/tokio-rs/tokio" && bounded 600 rustc --version >/dev/null 2>&1) || FAILED+=("tool:rustc")
-  fi
-fi
+}
 
-if wants neovim/neovim || wants brennanMKE/Batty || wants brennanMKE/laya-go; then
-  if ! command -v nvim >/dev/null; then
-    log "installing Neovim"
-    NV="$HOME/.local/nvim"
-    mkdir -p "$NV"
-    if bounded 300 curl -fsSL -o "$NV/nvim.tar.gz" https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz \
-       && tar -xzf "$NV/nvim.tar.gz" -C "$NV" --strip-components=1; then
-      xattr -cr "$NV" 2>/dev/null
-      ln -sf "$NV/bin/nvim" "$BIN/nvim"
+acme_web
+
+# --- Node LTS (no Homebrew, no golden-image change) ---------------------------------
+
+if ! "$BIN/node" --version >/dev/null 2>&1; then
+  log "installing Node 24"
+  NODE_DIR="$HOME/.local/node"
+  NT="$(mktemp -d)"
+  if bounded 120 curl -fsSL -o "$NT/SHASUMS256.txt" https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt; then
+    line="$(grep -E ' node-v24\.[0-9.]+-darwin-arm64\.tar\.gz$' "$NT/SHASUMS256.txt" | head -1)"
+    sum="${line%% *}"; file="${line##* }"
+    if [[ -n "$file" ]] && bounded 300 curl -fsSL -o "$NT/$file" "https://nodejs.org/dist/latest-v24.x/$file" \
+       && [[ "$(shasum -a 256 "$NT/$file" | cut -d' ' -f1)" == "$sum" ]]; then
+      rm -rf "$NODE_DIR"; mkdir -p "$NODE_DIR"
+      tar -xzf "$NT/$file" -C "$NODE_DIR" --strip-components=1
+      xattr -cr "$NODE_DIR" 2>/dev/null
+      for b in node npm npx; do ln -sf "$NODE_DIR/bin/$b" "$BIN/$b"; done
+      "$BIN/npm" config set update-notifier false >/dev/null 2>&1
+      "$BIN/npm" config set fund false >/dev/null 2>&1
     else
-      FAILED+=("tool:nvim")
+      FAILED+=("tool:node")
     fi
+  else
+    FAILED+=("tool:node")
   fi
-  command -v nvim >/dev/null && log "nvim: $(nvim --version | head -1)"
+  rm -rf "$NT"
 fi
+"$BIN/node" --version >/dev/null 2>&1 && log "node: $("$BIN/node" --version)" || FAILED+=("tool:node-missing")
 
-# --- Linux: make defconfig for the Bell Feed clip ---------------------------------
-# Try to make `make defconfig` work on macOS with a GNU Make 4+ in front of
-# the system make. A shim named `make` in ~/.local/bin points at it. When the
-# probe fails the marker is not written and the scene uses a Rust build.
+# --- Clip 03: agent host and the stand-in --------------------------------------------
+# An empty ~/.claude makes Claude Code a detected host in Settings. No agent is installed.
 
-if wants torvalds/linux && [[ -d "$DEV/torvalds/linux/.git" ]]; then
-  if ! "$BIN/gmake" --version >/dev/null 2>&1; then
-    log "building GNU Make 4.4.1"
-    GM="$(mktemp -d)"
-    if bounded 300 curl -fsSL -o "$GM/make.tar.gz" https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz \
-       && tar -xzf "$GM/make.tar.gz" -C "$GM" \
-       && (cd "$GM/make-4.4.1" && ./configure --prefix="$HOME/.local" --program-prefix=g >/dev/null 2>&1 && bounded 600 make -j4 >/dev/null 2>&1 && make install >/dev/null 2>&1); then
-      log "gmake: $("$BIN/gmake" --version | head -1)"
-    else
-      FAILED+=("tool:gmake")
-    fi
-  fi
-  if "$BIN/gmake" --version >/dev/null 2>&1; then
-    ln -sf "$BIN/gmake" "$BIN/make"
-    # Kconfig asks `ld --version` and rejects Apple's ld; answer as GNU ld and
-    # hand every other invocation to the real linker.
-    cat > "$BIN/ld" <<'LD'
-#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "GNU ld (GNU Binutils) 2.42"
-  exit 0
-fi
-exec /usr/bin/ld "$@"
-LD
-    chmod +x "$BIN/ld"
-    print -r -- arm64 > "$HOME/.demo-arch"
-    log "probing make defconfig in linux"
-    if (cd "$DEV/torvalds/linux" && ARCH=arm64 bounded 600 "$BIN/gmake" defconfig > "$HOME/linux-probe.log" 2>&1); then
-      log "linux defconfig works"
-      touch "$HOME/.demo-linux-ok"
-      (cd "$DEV/torvalds/linux" && git clean -fdxq && git checkout -q . 2>/dev/null)
-    else
-      log "linux defconfig FAILED; tail of the probe log:"
-      tail -15 "$HOME/linux-probe.log"
-      FAILED+=("probe:linux-defconfig")
-      rm -f "$BIN/make"
-    fi
-  fi
+mkdir -p "$HOME/.claude"
+print -r -- "$APP/Contents/Resources/bin/batty" > "$HOME/.demo-batty-cli"
+if cp "${0:A:h}/agent-standin.sh" "$BIN/agent" && chmod +x "$BIN/agent"; then
+  log "agent stand-in -> $BIN/agent"
+else
+  FAILED+=("tool:agent-standin")
 fi
 
 log "done. failures: ${FAILED[*]:-none}"

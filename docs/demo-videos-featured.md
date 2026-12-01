@@ -59,6 +59,8 @@ background image and opacity, and the Pane layout.
 Notes:
 - Seed a second saved Project ("Notes") before recording so the picker and
   the rail have more than one entry.
+- The Notes Session stays open, so the Window shows Notes after the close
+  instead of an empty Window: closing the last Session closes the Window.
 - Background opacity must be low enough that terminal text stays readable
   in the cut; check the poster frame.
 

@@ -1,11 +1,11 @@
 #!/bin/zsh
-# make-demos.sh — regenerate the website demo clips end to end (#0505).
+# make-demos.sh — regenerate the website demo clips end to end (#0505, #0802).
 #
 #   tools/demo/make-demos.sh all                 # record in the VM, export, cut, check
 #   tools/demo/make-demos.sh record [NN ...]     # VM only; NN narrows it to those clips
 #   tools/demo/make-demos.sh export <run-id>     # pull recordings and cue sheets out of the xcresult
 #   tools/demo/make-demos.sh cut <run-id> [NN ...]   # trim, speed up, overlay, encode, posters
-#   tools/demo/make-demos.sh check <run-id>      # 9 clips, each 5-15 s, under 8 MB
+#   tools/demo/make-demos.sh check <run-id>      # 3 clips, each 20-30 s, under 12 MB
 #   tools/demo/make-demos.sh stage <run-id>      # copy the set into website/demo/ (never deploys)
 #
 # <run-id> is the id of a tools/run-ui-tests-vm.sh run, or "latest".
@@ -25,12 +25,12 @@ HERE="${0:A:h}"
 REPO="${HERE:h:h}"
 OUT_ROOT="$REPO/build/demo"
 CUT="$HERE/DemoCut/.build/release/democut"
-LOW=5 HIGH=15 MAX_BYTES=$(( 8 * 1024 * 1024 ))
+LOW=20 HIGH=30 MAX_BYTES=$(( 12 * 1024 * 1024 ))
 
 log()  { print -r -- "==> $*"; }
 fail() { print -r -- "!! $*" >&2; exit 1; }
 
-# clip numbers -> overlay files ("01" -> overlays/01-projects.json)
+# clip numbers -> overlay files ("01" -> overlays/01-splits.json)
 overlay_files() {
   local nn f
   if (( $# )); then
@@ -58,9 +58,7 @@ build_cut() {
 }
 
 typeset -A TESTS=(
-  01 testClip01Projects 02 testClip02SessionsAndSidebar 03 testClip03SplitsTabsLayouts
-  04 testClip04GitStatus 05 testClip05ProcessStatus 06 testClip06BellFeed
-  07 testClip07OpenQuicklyAndPalette 08 testClip08Themes 09 testClip09CLI
+  01 testClip01SplitsAndStatusViews 02 testClip02Projects 03 testClip03Agents
 )
 
 record() {
@@ -164,7 +162,7 @@ check() {
     printf '%-26s %6.1f s  %5.1f MB  %sw  %s\n' "$nn-$slug" "$secs" "$(( bytes / 1048576.0 ))" "$w" "$verdict"
     count=$(( count + 1 ))
   done
-  (( count == 9 )) || { print -r -- "FAIL: $count of 9 clips"; bad=1; }
+  (( count == 3 )) || { print -r -- "FAIL: $count of 3 clips"; bad=1; }
   if (( bad )); then
     print -r -- "CHECK DEMOS: FAILED ($nbad bad)"
   else
@@ -177,6 +175,14 @@ stage_set() {
   local run="$(resolve_run "$1")" dest="$REPO/website/demo" f
   check "$run" || fail "the set does not pass check; not staging"
   mkdir -p "$dest"
+  # Clips retired from the set (the nine #0505 clips) must not ride along on a later deploy.
+  local keep=( "$OUT_ROOT/$run"/[0-9][0-9]-*.(mp4|jpg)(N:t) )
+  for f in "$dest"/[0-9][0-9]-*.(mp4|jpg)(N); do
+    if (( ! ${keep[(Ie)${f:t}]} )); then
+      rm -f "$f"
+      log "Removed retired ${f:t}"
+    fi
+  done
   for f in "$OUT_ROOT/$run"/[0-9][0-9]-*.mp4 "$OUT_ROOT/$run"/[0-9][0-9]-*.jpg; do
     cp "$f" "$dest/"
   done

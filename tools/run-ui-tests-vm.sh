@@ -87,11 +87,11 @@
 #
 #   BATTY_UI_DEMO=1 tools/run-ui-tests-vm.sh BattyUITests/DemoSceneTests[/testName]
 #       demo mode (#0505): the clone's display is set to 1920x1080 before boot,
-#       tools/demo/guest-setup.sh clones the demo repos and installs the tools
-#       in the guest before the build, recordings are kept, and the class's
+#       tools/demo/guest-setup.sh creates the demo repos and installs Node and the
+#       agent stand-in in the guest before the build, recordings are kept, and the class's
 #       gate (TEST_RUNNER_BATTY_UI_DEMO) is opened. Used by tools/demo/make-demos.sh.
 #   BATTY_UI_DEMO_SETUP_ONLY=1 stops after the guest setup step (no build, no tests).
-#   BATTY_UI_DEMO_REPOS="owner/repo ..." limits what the setup clones.
+#   BATTY_UI_DEMO_REPOS="owner/repo ..." also clones those GitHub repos (none by default).
 #
 # Run it in the foreground of a shell: a dropped session costs a clone,
 # not a work session.

@@ -2,7 +2,7 @@
 
 import XCTest
 
-/// The nine website demo clips (#0505), one scene per test. Each scene drives
+/// The three featured website demo clips (#0505, #0802), one scene per test. Each scene drives
 /// the real app inside the Tart VM while XCTest records the screen, and writes
 /// a cue sheet (`demo.<clip>.cues.json`, attached with `.keepAlways`) so the
 /// host-side edit (`tools/demo/DemoCut`) trims, speeds up and overlays by
@@ -11,7 +11,8 @@ import XCTest
 /// On request only: it skips unless `tools/run-ui-tests-vm.sh` ran in demo
 /// mode (`BATTY_UI_DEMO=1`) with a filter naming this class, which exports
 /// `BATTY_UI_DEMO=1` to the runner. It also skips outside the Tart VM. The
-/// repositories and tools it uses come from `tools/demo/guest-setup.sh`.
+/// repositories, Node and the agent stand-in it uses come from
+/// `tools/demo/guest-setup.sh`.
 ///
 /// Pacing lives here (short holds so a viewer can read the result of a step);
 /// dead time is cut in the edit. Long waits are bracketed with
@@ -212,11 +213,6 @@ nonisolated final class DemoSceneTests: ProjectsUITestCase {
     }
 
     @MainActor
-    private func selectedSession() -> CLITopology.Session? {
-        BattyCLI.topology()?.selectedSession
-    }
-
-    @MainActor
     private func terminalPanes(in app: XCUIApplication) -> XCUIElementQuery {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pane-terminal.'"))
     }
@@ -226,486 +222,407 @@ nonisolated final class DemoSceneTests: ProjectsUITestCase {
         ProjectFixture.project(name: name, root: repo(slug), layout: layout, runStartupCommands: startup, symbol: symbol, color: color)
     }
 
-    /// The four demo Projects, each with its own palette color and symbol. AWS carries
-    /// `heroLayout`; the others are small. Colors are `SessionColor` indexes, because a
-    /// Session takes only the palette index when its Project opens.
-    private func demoProjects(heroLayout: [String: Any]? = nil, simple: Bool = false) -> [[String: Any]] {
-        let one = ProjectFixture.terminal()
-        return [
-            project("AWS", slug: "demo/aws-infra", layout: heroLayout ?? one, symbol: "cloud", color: 1),
-            project("Home Assistant", slug: "demo/home-assistant", layout: simple ? one : ProjectFixture.split("horizontal", [
-                ProjectFixture.terminal([ProjectFixture.tab("Config")]), ProjectFixture.terminal([ProjectFixture.tab("Logs")]),
-            ]), symbol: "home", color: 8),
-            project("Music", slug: "demo/music-app", layout: simple ? one : ProjectFixture.split("vertical", [
-                ProjectFixture.terminal(), ProjectFixture.terminal(),
-            ]), symbol: "music", color: 6),
-            project("Batty", slug: "brennanMKE/Batty", layout: simple ? one : ProjectFixture.terminal([ProjectFixture.tab("Editor")]), symbol: "terminal", color: 2),
-        ]
+    // MARK: - Featured-clip helpers
+
+    /// The Background Sets image clip 02 gives its Project: "Harbor Lights" from the
+    /// "Future Cities" set of the built-in catalog. Dark and low-detail, so terminal text
+    /// stays readable over it.
+    private static let backgroundStem = "06-harbor-lights"
+
+    /// The `acme-web` Session every featured clip works in, named "acme-web", with the
+    /// launch Session closed so the Sidebar holds only the story's Sessions.
+    @MainActor
+    private func acmeSession(in app: XCUIApplication) throws -> (session: CLITopology.Session, paneID: UUID) {
+        let launch = BattyCLI.topology()?.sessions.map(\.id) ?? []
+        let created = try newSession("acme-web")
+        BattyCLI.runExpectingSuccess(["session", "rename", "acme-web", "--session", created.session.id.uuidString])
+        for id in launch where id != created.session.id {
+            BattyCLI.runExpectingSuccess(["session", "close", "--session", id.uuidString])
+        }
+        XCTAssertNotNil(BattyCLI.waitForTopology { topology in
+            topology.session(created.session.id)?.name == "acme-web" && launch.allSatisfy { topology.session($0) == nil }
+        }, "the acme-web Session was not set up")
+        return created
     }
 
-    // Every clip is 15 s or less: all setup (Sessions, repos, builds, shells) happens before the
-    // `start` cue, and the part after it is the feature and nothing else. Beats are a few tenths
-    // of a second. Typing is the feature only in clip 09, and it is sped up in the edit.
-
-    // MARK: - 01 Projects
-
-    @MainActor
-    func testClip01Projects() throws {
-        let projects = demoProjects(heroLayout: ProjectFixture.split("horizontal", [
-            ProjectFixture.terminal([ProjectFixture.tab("Shell"), ProjectFixture.tab("Tests")]),
-            ProjectFixture.split("vertical", [
-                ProjectFixture.view("git-status", repository: "."),
-                ProjectFixture.terminal([ProjectFixture.tab("Server")]),
-            ]),
-        ]))
-        let app = try launchScene("01-projects", projects: projects)
-        defer { app.terminate() }
-
-        // Off camera: one Project is already open, so the Open now strip has a chip.
-        click("session-sidebar.open-project-button", in: app)
-        XCTAssertTrue(element("project-picker.root", in: app).waitForExistence(timeout: 10))
-        filterPicker(to: "Music", in: app)
-        pressReturn(in: app)
-        _ = waitForSessions(named: "Music")
-        waitForRowIcon("Music", "music.note", in: app)
-
-        mark("start", "start")
-        click("session-sidebar.open-project-button", in: app)
-        XCTAssertTrue(element("project-picker.root", in: app).waitForExistence(timeout: 10), "the Open Project picker did not appear")
-        mark("picker")
-        zoomIn("picker", around: element("project-picker.root", in: app).frame, width: 1000)
-        beat(0.5)
-        let shared = element("project-picker.shared.AWS", in: app)
-        XCTAssertTrue(shared.waitForExistence(timeout: 5), "no Shared checkbox on the AWS card")
-        shared.click()
-        XCTAssertTrue(waitFor({ self.isChecked(self.element("project-picker.shared.AWS", in: app)) }, timeout: 5), "Shared did not tick")
-        mark("shared")
-        beat(0.6)
-        zoomOut("picker")
-        filterPicker(to: "AWS", in: app)
-        pressReturn(in: app)
-        let aws = try XCTUnwrap(waitForSessions(named: "AWS").first)
-        XCTAssertTrue(element("git-status.snapshot", in: app).waitForExistence(timeout: 20), "the Git Status Pane did not render")
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(aws.id)?.visiblePanes.count == 3 }, "the Project did not open with three Panes")
-        waitForRowIcon("AWS", "cloud.fill", in: app)
-        mark("opened")
-        mark("poster", "poster")
-        beat(1.2)
-
-        click("session-sidebar.open-project-button", in: app)
-        XCTAssertTrue(element("project-picker.open-now", in: app).waitForExistence(timeout: 10), "no Open now strip")
-        mark("opennow")
-        beat(0.5)
-        let chip = element("project-picker.card.AWS", in: app)
-        XCTAssertTrue(chip.waitForExistence(timeout: 5), "no AWS chip")
-        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
-        mark("another")
-        beat(0.4)
-        pressReturn(in: app, option: true)
-        XCTAssertEqual(waitForSessions(named: "AWS", count: 2).count, 2, "Option-Return did not open another copy")
-        beat(1.0)
-        mark("end", "end")
+    /// Whether something accepts connections on 127.0.0.1:`port`.
+    private func isListening(_ port: Int) -> Bool {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/nc")
+        process.arguments = ["-z", "-G", "1", "127.0.0.1", String(port)]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
     }
 
-    // MARK: - 02 Sessions and Sidebar
-
+    /// Off camera: ends a dev server an earlier scene may have left behind.
     @MainActor
-    func testClip02SessionsAndSidebar() throws {
-        let app = try launchScene("02-sessions", projects: demoProjects(simple: true))
-        defer { app.terminate() }
-
-        // Off camera: three Projects open between two plain repo Sessions, so the Sidebar mixes
-        // Project symbols with plain circles. Set Color targets the plain Batty Session.
-        var names: [String] = []
-        let icons = ["AWS": "cloud.fill", "Home Assistant": "house.fill", "Music": "music.note"]
-        for step in ["project:AWS", "brennanMKE/Batty", "project:Home Assistant", "neovim/neovim", "project:Music"] {
-            if step.hasPrefix("project:") {
-                let name = String(step.dropFirst("project:".count))
-                let opened = BattyCLI.runExpectingSuccess(["project", "open", name, "--json"])
-                let json = try XCTUnwrap(CLITopology.jsonObject(in: opened.output), "no JSON from project open \(name)")
-                let id = try XCTUnwrap((json["sessionID"] as? String).flatMap(UUID.init(uuidString:)), "no sessionID for \(name)")
-                let session = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(id) != nil }?.session(id), "Project \(name) never opened")
-                names.append(session.name)
-                run("git status -sb", pane: session.focusedPaneID, app: app)
-                waitForRowIcon(session.name, try XCTUnwrap(icons[name]), in: app)
-            } else {
-                let created = try newSession(step)
-                names.append(created.session.name)
-                run("git status -sb", pane: created.paneID, app: app)
-            }
-        }
-        XCTAssertGreaterThanOrEqual(names.count, 5)
-        note("sessions \(names)")
-        app.typeKey("1", modifierFlags: .command)
-        beat(0.8)
-
-        mark("start", "start")
-        mark("switch")
-        let sidebar = BattyUITestHarness.sidebar(in: app).frame
-        zoomIn("sidebar", around: CGRect(x: sidebar.minX, y: sidebar.minY + 20, width: 300, height: 130), width: 640)
-        for number in ["2", "3", "4", "5", "3", "2", "4"] {
-            app.typeKey(number, modifierFlags: .command)
-            beat(0.28)
-        }
-        mark("poster", "poster")
-
-        let colorRow = BattyUITestHarness.sessionRow(named: names[1], in: app)
-        colorRow.rightClick()
-        let color = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Set Color'")).firstMatch
-        XCTAssertTrue(color.waitForExistence(timeout: 5), "no Set Color item")
-        color.click()
-        mark("color")
-        for _ in 0..<3 { key(.rightArrow, in: app); beat(0.2) }
-        key(.return, in: app)
-        beat(0.5)
-
-        let editor = BattyUITestHarness.sessionRow(named: names[4], in: app)
-        let top = BattyUITestHarness.sessionRow(named: names[0], in: app)
-        let before = BattyCLI.topology()?.sessions.map(\.name) ?? []
-        mark("reorder")
-        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.4, thenDragTo: top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
-        beat(0.8)
-        let after = BattyCLI.topology()?.sessions.map(\.name) ?? []
-        zoomOut("sidebar")
-        note("order before \(before) after \(after)")
-        XCTAssertNotEqual(before, after, "the drag did not reorder the Sessions")
-        mark("end", "end")
+    private func freePort5173(pane: UUID, app: XCUIApplication) {
+        guard isListening(5173) else { return }
+        run("pkill -f 'node server.js'; clear", pane: pane, app: app)
+        if !waitFor({ !self.isListening(5173) }, timeout: 15) { note("port 5173 still busy") }
     }
 
-    // MARK: - 03 Splits, Tabs and Layouts
+    /// The focused Pane after a split, which is the new one.
+    private func focusedPane(after previous: Set<UUID>, in session: UUID) -> UUID? {
+        let topology = BattyCLI.waitForTopology { topology in
+            guard let s = topology.session(session) else { return false }
+            return !previous.contains(s.focusedPaneID) && s.pane(s.focusedPaneID)?.kind == "terminal"
+        }
+        return topology?.session(session)?.focusedPaneID
+    }
 
+    private func paneIDs(in session: UUID) -> Set<UUID> {
+        Set(BattyCLI.topology()?.session(session)?.panes.map(\.id) ?? [])
+    }
+
+    /// ⌘D then ⌘⇧D from the dev-server Pane, then the tests in watch mode in the bottom
+    /// Pane. Returns the right (B) and bottom (C) Panes.
     @MainActor
-    func testClip03SplitsTabsLayouts() throws {
-        let app = try launchScene("03-splits")
-        defer { app.terminate() }
-
-        let created = try newSession("brennanMKE/Batty")
-        run("ls", pane: created.paneID, app: app)
-        beat(0.5)
-
-        mark("start", "start")
-        chord("l", [.command, .shift], in: app)
-        mark("layout")
-        beat(0.5)
-        let thumbnail = app.staticTexts["Main left, two right"].firstMatch
-        XCTAssertTrue(thumbnail.waitForExistence(timeout: 5), "no Main left, two right layout")
-        thumbnail.click()
-        XCTAssertTrue(waitFor({ self.terminalPanes(in: app).count >= 3 }, timeout: 10), "the layout did not produce at least three Panes")
-        beat(0.4)
-
-        let panes = terminalPanes(in: app).allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
-        let left = panes[0]
-        let right = panes.dropFirst().filter { $0.frame.minX >= left.frame.maxX - 2 }.min { $0.frame.minX < $1.frame.minX } ?? panes[panes.count - 1]
-        let window = app.windows.firstMatch
-        let origin = window.coordinate(withNormalizedOffset: .zero)
-        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
-            origin.withOffset(CGVector(dx: x - window.frame.minX, dy: y - window.frame.minY))
-        }
-        let dividerX = (left.frame.maxX + right.frame.minX) / 2
-        let y = left.frame.midY
-        let widthBefore = left.frame.width
-        mark("divider")
-        at(dividerX, y).press(forDuration: 0.2, thenDragTo: at(dividerX + 300, y))
-        XCTAssertTrue(waitFor({ left.frame.width > widthBefore + 100 }, timeout: 5), "the divider did not move")
-        beat(0.3)
-
-        mark("tabs")
-        let focusedPane = terminalPanes(in: app).allElementsBoundByIndex.first { ($0.value as? String) == "focused" } ?? left
-        zoomIn("tabs", around: CGRect(x: focusedPane.frame.minX, y: focusedPane.frame.minY - 20, width: 400, height: 40), width: 720)
-        for _ in 0..<2 {
-            chord("t", .command, in: app)
-            beat(0.35)
-        }
-        zoomOut("tabs")
-        mark("poster", "poster")
-        mark("split")
-        let paneCount = terminalPanes(in: app).count
+    private func splitAndStack(session: UUID, in app: XCUIApplication, cue: (String) -> Void) throws -> (b: UUID, c: UUID) {
+        cue("split")
+        var known = paneIDs(in: session)
         chord("d", .command, in: app)
-        XCTAssertTrue(waitFor({ self.terminalPanes(in: app).count == paneCount + 1 }, timeout: 10), "Cmd-D did not add a Pane")
+        let b = try XCTUnwrap(focusedPane(after: known, in: session), "⌘D did not add a Pane")
+        beat(1.0)
+        cue("stack")
+        known = paneIDs(in: session)
+        chord("d", [.command, .shift], in: app)
+        let c = try XCTUnwrap(focusedPane(after: known, in: session), "⌘⇧D did not add a Pane")
         beat(0.4)
-        mark("focus")
-        for arrow in [XCUIKeyboardKey.rightArrow, .downArrow, .leftArrow, .upArrow] {
-            key(arrow, [.command, .option], in: app)
-            beat(0.3)
-        }
-        beat(0.4)
-        mark("end", "end")
+        mark("typing", "speedStart")
+        submit("npm test -- --watch", in: app)
+        mark("typing", "speedEnd")
+        beat(1.2)
+        return (b, c)
     }
 
-    // MARK: - 04 Git Status
+    // Setup (Sessions, servers, shells) happens before the `start` cue. Each clip runs
+    // 20-30 s after the cut. Waits for the app or a command are bracketed with
+    // `speedStart` / `speedEnd` so the edit plays them fast; beats are real time.
+
+    // MARK: - 01 Splits and status views
 
     @MainActor
-    func testClip04GitStatus() throws {
-        let app = try launchScene("04-git-status")
+    func testClip01SplitsAndStatusViews() throws {
+        let ready = BattyUITestHarness.sentinelPath(named: "dev-ready")
+        let app = try launchScene("01-splits", environment: ["DEMO_READY_FILE": ready])
         defer { app.terminate() }
 
-        let created = try newSession("brennanMKE/Batty")
-        run("clear", pane: created.paneID, app: app)
-        chord("g", .command, in: app)
-        XCTAssertTrue(element("git-status.snapshot", in: app).waitForExistence(timeout: 15), "the Git Status Pane did not appear")
-        run("nvim README.md", pane: created.paneID, app: app)
-        beat(2.5)
+        let acme = try acmeSession(in: app)
+        let sessionID = acme.session.id
+        let a = acme.paneID
+        freePort5173(pane: a, app: app)
+        run("clear; npm run dev", pane: a, app: app)
+        XCTAssertTrue(waitFor({ FileManager.default.fileExists(atPath: ready) }, timeout: 60), "npm run dev never listened (node missing?)")
+        beat(1.0)
 
         mark("start", "start")
-        mark("edit")
-        app.typeText("GoHello")
-        key(.escape, in: app)
-        app.typeText(":w")
-        key(.return, in: app)
-        let gitFrame = element("git-status.snapshot", in: app).frame
-        zoomIn("rows", around: CGRect(x: gitFrame.minX, y: gitFrame.minY, width: 400, height: 160), width: 760)
-        expandGitGroup("Changes", until: "git-status.file.README.md", in: app)
-        mark("live")
-        mark("poster", "poster")
+        beat(1.0)
+        let (b, _) = try splitAndStack(session: sessionID, in: app) { mark($0) }
+
+        mark("git")
+        chord("g", .command, in: app)
+        mark("git", "speedStart")
+        XCTAssertTrue(element("git-status.snapshot", in: app).waitForExistence(timeout: 20), "the Git Status Pane did not appear")
+        mark("git", "speedEnd")
+        expandGitGroup("Changes", until: "git-status.file.src/app.ts", in: app)
         beat(0.8)
-        element("git-status.file.README.md", in: app).click()
-        XCTAssertTrue(element("git-status.diff-peek", in: app).waitForExistence(timeout: 10), "no diff peek")
-        mark("diff")
-        beat(1.2)
-        zoomOut("rows")
-        mark("end", "end")
-    }
+        mark("typing2", "speedStart")
+        run("git add src/app.ts", pane: b, app: app)
+        mark("typing2", "speedEnd")
+        let staged = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Staged'")).firstMatch
+        XCTAssertTrue(staged.waitForExistence(timeout: 15), "src/app.ts never moved to Staged")
+        expandGitGroup("Staged", until: "git-status.file.src/app.ts", in: app)
+        beat(1.5)
 
-    // MARK: - 05 Process Status and Follow by Name
+        mark("metrics")
+        chord("e", .command, in: app)
+        XCTAssertTrue(waitFor({ BattyCLI.topology()?.session(sessionID)?.panes.contains { $0.kind.lowercased().contains("metric") } == true }, timeout: 15), "no System Metrics Pane")
+        beat(2.0)
 
-    @MainActor
-    func testClip05ProcessStatus() throws {
-        let running = BattyUITestHarness.sentinelPath(named: "cargo-running")
-        let app = try launchScene("05-process-status", environment: ["DEMO_RUNNING_FILE": running])
-        defer { app.terminate() }
-
-        let created = try newSession("tokio-rs/tokio")
-        run("clear", pane: created.paneID, app: app)
+        mark("process")
+        BattyScreen.terminalPane(a, in: app).click()
         chord("j", .command, in: app)
         XCTAssertTrue(element("process-status-view", in: app).waitForExistence(timeout: 15), "the Process Status Pane did not appear")
-        run("while true; do touch tokio/src/lib.rs; : > $DEMO_RUNNING_FILE; cargo build --workspace --all-targets; rm -f $DEMO_RUNNING_FILE; sleep 2; done", pane: created.paneID, app: app)
-        XCTAssertTrue(waitFor({ FileManager.default.fileExists(atPath: running) }, timeout: 120), "cargo never started")
-        beat(1.0)
+        note("panes \(BattyCLI.topology()?.session(sessionID)?.panes.map(\.kind) ?? [])")
+        beat(2.0)
 
-        mark("start", "start")
-        click("process-status.choose-process", in: app)
-        let pick = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Pick a Running Process'")).firstMatch
-        XCTAssertTrue(pick.waitForExistence(timeout: 5), "no Pick a Running Process item")
-        pick.click()
-        XCTAssertTrue(element("process-status.running-process-picker", in: app).waitForExistence(timeout: 10), "the process picker did not open")
-        mark("picker")
-        app.typeText("cargo")
+        mark("resize")
+        BattyScreen.terminalPane(b, in: app).click()
+        key(.rightArrow, [.command, .control], in: app)
         beat(0.5)
-        click("process-status.picker.follow-by-name", in: app)
-        mark("follow")
-        let row = BattyScreen.elements(withPrefix: "process-status.picker.row.", in: app).first
-        XCTAssertNotNil(row, "the picker listed no cargo process")
-        row?.click()
-        XCTAssertTrue(
-            waitFor({ (self.element("process-status.mode", in: app).value as? String) == "following-name" }, timeout: 10),
-            "the Pane is not following by name"
-        )
-        mark("poster", "poster")
-        let header = element("process-status.mode", in: app).frame
-        zoomIn("pid", around: CGRect(x: header.minX, y: header.minY - 20, width: 360, height: 90), width: 700)
-        beat(0.8)
-
-        mark("wait", "speedStart")
-        XCTAssertTrue(waitFor({ (self.element("process-status.state-chip", in: app).value as? String) == "waiting" }, timeout: 300), "the build never ended")
-        mark("wait", "speedEnd")
-        mark("waiting")
-        beat(0.6)
-        XCTAssertTrue(waitFor({ (self.element("process-status.state-chip", in: app).value as? String) == "running" }, timeout: 60), "the Pane did not pick the restarted process up")
-        mark("restart")
-        beat(1.4)
-        zoomOut("pid")
-        mark("end", "end")
-    }
-
-    // MARK: - 06 Bell Feed
-
-    @MainActor
-    func testClip06BellFeed() throws {
-        let app = try launchScene("06-bell-feed")
-        defer { app.terminate() }
-
-        let fg = try newSession("brennanMKE/Batty")
-        let ok = BattyUITestHarness.sentinelPath(named: "linux-ok")
-        let no = BattyUITestHarness.sentinelPath(named: "linux-no")
-        run("if test -f ~/.demo-linux-ok; then touch \(ok); else touch \(no); fi; clear", pane: fg.paneID, app: app)
-        XCTAssertTrue(waitFor({ FileManager.default.fileExists(atPath: ok) || FileManager.default.fileExists(atPath: no) }, timeout: 20), "the probe did not run")
-        let linux = FileManager.default.fileExists(atPath: ok)
-        let work = linux ? "make defconfig" : "cargo build --release -p tokio --all-features"
-        let slug = linux ? "torvalds/linux" : "tokio-rs/tokio"
-        note("long command: \(work)")
-        let long = try newSession(slug)
-        run("sleep 6; \(work); printf '\\a'; batty notify --title '\(work)' --body Finished", pane: long.paneID, app: app)
-        BattyUITestHarness.sessionRow(named: fg.session.name, in: app).click()
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == fg.session.id })
-        run("git log --oneline -6", pane: fg.paneID, app: app)
-
-        mark("start", "start")
-        mark("background")
-        mark("wait", "speedStart")
-        let sidebarFrame = BattyUITestHarness.sidebar(in: app).frame
-        zoomIn("badge", around: CGRect(x: sidebarFrame.minX, y: sidebarFrame.minY + 20, width: 300, height: 100), width: 640)
-        let unseenRow = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'session-row.' AND value CONTAINS 'unseen'")).firstMatch
-        let badgeShown = waitFor({ unseenRow.exists }, timeout: 120)
-        if !badgeShown { note("no row reported an unseen bell within 120 s; continuing to the Bell Feed") }
-        mark("wait", "speedEnd")
-        mark("bell")
-        beat(0.8)
-        zoomOut("badge")
-        BattyScreen.openBellFeed(in: app)
-        mark("feed")
-        beat(0.7)
-        let entry = BattyScreen.elements(withPrefix: "bell-feed-entry.", in: app).first
-        XCTAssertNotNil(entry, "the Bell Feed has no entry")
-        entry?.click()
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == long.session.id }, "clicking the entry did not jump to the Session")
-        mark("jump")
-        mark("poster", "poster")
-        beat(1.2)
-        mark("end", "end")
-    }
-
-    // MARK: - 07 Open Quickly and Command Palette
-
-    @MainActor
-    func testClip07OpenQuicklyAndPalette() throws {
-        let app = try launchScene("07-quick-open", projects: demoProjects(simple: true))
-        defer { app.terminate() }
-
-        let first = try newSession("brennanMKE/Batty")
-        let second = try newSession("brennanMKE/laya-go")
-        run("ls", pane: second.paneID, app: app)
+        key(.downArrow, [.command, .control], in: app)
+        beat(0.5)
         chord("t", .command, in: app)
-        beat(0.5)
-        submit("git log --oneline -5", in: app)
-        let third = try newSession("brennanMKE/ShortLinks")
-        run("ls", pane: third.paneID, app: app)
-        BattyUITestHarness.sessionRow(named: first.session.name, in: app).click()
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == first.session.id })
-        run("clear", pane: first.paneID, app: app)
-        beat(0.5)
+        beat(1.2)
+
+        mark("hold")
+        mark("poster", "poster")
+        beat(3.0)
+        mark("end", "end")
+    }
+
+    // MARK: - 02 Projects
+
+    @MainActor
+    func testClip02Projects() throws {
+        let ready = BattyUITestHarness.sentinelPath(named: "dev-ready")
+        let notes = project("Notes", slug: "demo/notes", layout: ProjectFixture.terminal(), symbol: "document", color: 7)
+        let app = try launchScene("02-projects", projects: [notes], environment: ["DEMO_READY_FILE": ready])
+        defer { app.terminate() }
+
+        let acme = try acmeSession(in: app)
+        let sessionID = acme.session.id
+        // Off camera: acme-web (closing the launch Session), then Notes, then the clip 01
+        // workspace in acme-web. Notes stays open so closing acme-web leaves a Session.
+        let opened = BattyCLI.runExpectingSuccess(["project", "open", "Notes", "--json"])
+        let notesID = try XCTUnwrap((CLITopology.jsonObject(in: opened.output)?["sessionID"] as? String).flatMap(UUID.init(uuidString:)), "no sessionID for Notes")
+        let notesSession = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(notesID) != nil }?.session(notesID), "Notes never opened")
+        run("git log --oneline -3", pane: notesSession.focusedPaneID, app: app)
+
+        BattyUITestHarness.sessionRow(named: "acme-web", in: app).click()
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == sessionID })
+        freePort5173(pane: acme.paneID, app: app)
+        run("clear; npm run dev", pane: acme.paneID, app: app)
+        XCTAssertTrue(waitFor({ FileManager.default.fileExists(atPath: ready) }, timeout: 60), "npm run dev never listened (node missing?)")
+        _ = try splitAndStack(session: sessionID, in: app) { _ in }
+        chord("g", .command, in: app)
+        XCTAssertTrue(element("git-status.snapshot", in: app).waitForExistence(timeout: 20), "the Git Status Pane did not appear")
+        chord("e", .command, in: app)
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(sessionID)?.visiblePanes.count == 5 }, "the workspace does not have five Panes")
+        beat(2.0)
+        cues = []
 
         mark("start", "start")
-        presentOpenQuickly(in: app)
-        mark("oq")
-        zoomIn("oq", around: element("open-quickly.root", in: app).frame, width: 900)
         beat(0.8)
-        app.typeText("lay")
-        beat(0.5)
-        mark("poster", "poster")
-        key(.return, in: app)
-        zoomOut("oq")
-        XCTAssertTrue(waitFor({ !self.element("open-quickly.root", in: app).exists }, timeout: 10), "Open Quickly did not close")
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == second.session.id }, "Open Quickly did not jump to the laya-go Session")
-        beat(0.5)
-
-        let beforePanes = terminalPanes(in: app).count
-        _ = openCommandPalette(in: app)
-        mark("palette")
-        app.typeText("Split Horizontally")
-        beat(0.4)
-        key(.return, in: app)
-        XCTAssertTrue(waitFor({ self.terminalPanes(in: app).count > beforePanes }, timeout: 10), "the palette Split did not add a Pane")
-        beat(0.3)
-
-        _ = openCommandPalette(in: app)
-        app.typeText("Git Status")
-        beat(0.4)
-        key(.return, in: app)
-        XCTAssertTrue(element("git-status.snapshot", in: app).waitForExistence(timeout: 15), "the palette did not open Git Status")
-        mark("palettegit")
+        mark("save")
+        let row = BattyUITestHarness.sessionRow(named: "acme-web", in: app)
+        row.rightClick()
+        let saveItem = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Save as Project")).firstMatch
+        XCTAssertTrue(saveItem.waitForExistence(timeout: 5), "no Save as Project… in the Session menu")
+        saveItem.click()
+        XCTAssertTrue(editorWindow(in: app).waitForExistence(timeout: 10), "Save as Project did not open the editor")
         beat(1.0)
-        mark("end", "end")
-    }
-
-    // MARK: - 08 Themes
-
-    @MainActor
-    func testClip08Themes() throws {
-        let app = try launchScene("08-themes")
-        defer { app.terminate() }
-
-        let a = try newSession("brennanMKE/Batty")
-        run("git log --oneline --decorate -12", pane: a.paneID, app: app)
-        let b = try newSession("brennanMKE/laya-go")
-        run("ls -la", pane: b.paneID, app: app)
-        let c = try newSession("neovim/neovim")
-        run("ls", pane: c.paneID, app: app)
-        beat(0.5)
-
-        mark("start", "start")
-        chord("t", [.command, .shift], in: app)
-        XCTAssertTrue(element("theme-selector.root", in: app).waitForExistence(timeout: 10), "the Theme selector did not open")
-        mark("selector")
-        for _ in 0..<8 {
-            key(.downArrow, in: app)
-            beat(0.28)
-        }
-        key(.return, in: app)
-        XCTAssertTrue(waitFor({ !self.element("theme-selector.root", in: app).exists }, timeout: 10), "the selector stayed open")
-        for session in [a.session, b.session, c.session] {
-            BattyUITestHarness.sessionRow(named: session.name, in: app).click()
-            beat(0.35)
-        }
-
-        BattyUITestHarness.sessionRow(named: b.session.name, in: app).rightClick()
-        let item = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Set Session Theme'")).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Set Session Theme item")
-        item.click()
-        XCTAssertTrue(element("theme-selector.root", in: app).waitForExistence(timeout: 10), "the Session Theme selector did not open")
-        mark("sessiontheme")
-        for _ in 0..<7 {
-            key(.downArrow, in: app)
-            beat(0.28)
-        }
-        key(.return, in: app)
-        XCTAssertTrue(waitFor({ !self.element("theme-selector.root", in: app).exists }, timeout: 10))
-        mark("poster", "poster")
-        beat(0.4)
-
-        chord("t", [.command, .shift], in: app)
-        XCTAssertTrue(element("theme-selector.root", in: app).waitForExistence(timeout: 10))
-        mark("globalagain")
-        for _ in 0..<4 {
-            key(.downArrow, in: app)
-            beat(0.28)
-        }
-        key(.return, in: app)
-        beat(0.4)
-        for session in [a.session, b.session, c.session] {
-            BattyUITestHarness.sessionRow(named: session.name, in: app).click()
-            beat(0.4)
-        }
-        mark("end", "end")
-    }
-
-    // MARK: - 09 The batty CLI
-
-    @MainActor
-    func testClip09CLI() throws {
-        let app = try launchScene("09-cli")
-        defer { app.terminate() }
-
-        let created = try newSession("brennanMKE/Batty")
-        run("clear", pane: created.paneID, app: app)
-        beat(0.5)
-
-        mark("start", "start")
-        mark("type")
-        mark("typing", "speedStart")
-        submit("batty pane split -v --view git-status", in: app)
-        mark("typing", "speedEnd")
-        XCTAssertTrue(element("git-status.snapshot", in: app).waitForExistence(timeout: 15), "batty pane split --view did not open Git Status")
-        mark("view")
+        replaceText(in: "project-editor.name", with: "Acme Web", app: app)
         beat(0.6)
 
-        BattyScreen.terminalPane(created.paneID, in: app).click()
-        mark("typing2", "speedStart")
-        submit("batty notify --title 'Build done' --body 'All green'", in: app)
-        mark("typing2", "speedEnd")
-        mark("notify")
-        mark("poster", "poster")
+        mark("look")
+        dismissBanners(in: app)
+        click("project-editor.symbol", in: app)
+        let filter = element("project-editor.symbol.filter", in: app)
+        XCTAssertTrue(filter.waitForExistence(timeout: 5), "the Symbol picker did not open")
+        app.typeText("globe")
+        let web = element("project-editor.symbol.web", in: app)
+        let named = element("project-editor.symbol.name.globe", in: app)
+        XCTAssertTrue(waitFor({ web.exists || named.exists }, timeout: 5), "no globe cell")
+        (web.exists ? web : named).click()
+        beat(0.3)
+        // A click on a cell may choose it and close the picker on its own.
+        let choose = element("project-editor.symbol.choose", in: app)
+        if filter.exists && choose.exists { choose.click() }
+        XCTAssertTrue(waitFor({ !filter.exists }, timeout: 5), "the Symbol picker stayed open")
+        beat(0.4)
+        click("project-editor.color.teal", in: app)
+        beat(0.5)
+
+        click("project-editor.background.edit", in: app)
+        let custom = app.buttons["project-background-sheet.custom"]
+        XCTAssertTrue(custom.waitForExistence(timeout: 5), "no background sheet")
+        custom.click()
+        app.buttons["project-background-sheet.choose-image"].click()
+        XCTAssertTrue(element("background-images.picker.root", in: app).waitForExistence(timeout: 10), "no image picker")
+        let setsTab = app.radioButtons["Background Sets"].firstMatch
+        XCTAssertTrue(setsTab.waitForExistence(timeout: 5), "no Background Sets tab")
+        setsTab.click()
+        let grid = element("background-sets.root", in: app)
+        XCTAssertTrue(grid.waitForExistence(timeout: 10), "no Background Sets grid")
+        let cell = element("background-sets.cell.\(Self.backgroundStem)", in: app)
+        mark("catalog", "speedStart")
+        XCTAssertTrue(cell.waitForExistence(timeout: 30), "the built-in catalog never listed \(Self.backgroundStem)")
+        mark("catalog", "speedEnd")
+        grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        for _ in 0..<40 where !(cell.exists && cell.isHittable) { grid.scroll(byDeltaX: 0, deltaY: -120) }
+        cell.doubleClick()
+        mark("download", "speedStart")
+        XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 60), "the image picker stayed open")
+        let noImage = app.buttons["project-background-sheet.no-image"]
+        XCTAssertTrue(waitFor({ noImage.isEnabled }, timeout: 30), "the pick did not set an image")
+        mark("download", "speedEnd")
+        let opacity = app.sliders["project-background-sheet.image-opacity"]
+        XCTAssertTrue(opacity.waitForExistence(timeout: 5), "no Image Opacity slider")
+        opacity.adjust(toNormalizedSliderPosition: 0.15)
+        beat(0.8)
+        app.buttons["project-background-sheet.done"].click()
+        beat(0.6)
+        chord("s", .command, in: app)
+        XCTAssertTrue(waitFor({ ProjectFixture.names(in: self.storeFile).contains("Acme Web") }, timeout: 10), "⌘S did not save Acme Web")
+        beat(0.8)
+        closeEditor(in: app)
+
+        mark("closed")
+        let current = BattyCLI.topology()?.session(sessionID)?.name ?? "acme-web"
+        note("saved Session row reads \(current)")
+        BattyUITestHarness.sessionRow(named: current, in: app).rightClick()
+        let close = app.menuItems.matching(NSPredicate(format: "title == 'Close'")).allElementsBoundByIndex.first { $0.isHittable }
+        try XCTUnwrap(close, "no Close in the Session menu").click()
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(sessionID) == nil }, "the Session did not close")
+        XCTAssertEqual(app.sheets.count, 0, "closing the Session asked first")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'still running'")).firstMatch.exists, "closing the Session asked first")
         beat(1.2)
+        mark("free", "speedStart")
+        BattyCLI.runExpectingSuccess(["project", "edit", "Acme Web", "--startup-command", "npm run dev", "--startup-command", "git status -sb", "--startup-command", "npm test -- --watch"])
+        try? FileManager.default.removeItem(atPath: ready)
+        XCTAssertTrue(waitFor({ !self.isListening(5173) }, timeout: 20), "the old dev server kept port 5173")
+        mark("free", "speedEnd")
+
+        mark("open")
+        click("session-sidebar.open-project-button", in: app)
+        XCTAssertTrue(element("project-picker.root", in: app).waitForExistence(timeout: 10), "the Open Project picker did not appear")
+        beat(0.5)
+        filterPicker(to: "Acme Web", typing: "acme", in: app)
+        beat(0.5)
+        pressReturn(in: app)
+        let trust = element("project-startup-trust", in: app)
+        XCTAssertTrue(trust.waitForExistence(timeout: 10), "no startup-command trust sheet")
+        XCTAssertTrue(element("project-startup-trust.command.1", in: app).label.hasSuffix("$ npm run dev"), "slot 1 is not npm run dev")
+        XCTAssertTrue(element("project-startup-trust.command.3", in: app).label.hasSuffix("$ npm test -- --watch"), "slot 3 is not the tests")
+        beat(1.2)
+        click("project-startup-trust.run", in: app)
+        let reopened = try XCTUnwrap(waitForSessions(named: "Acme Web").first, "Acme Web did not reopen")
+        XCTAssertNotNil(BattyCLI.waitForTopology(timeout: 20) { $0.session(reopened.id)?.visiblePanes.count == 5 }, "the Project did not reopen with five Panes")
+        waitForRowIcon("Acme Web", "globe", in: app)
+        mark("devlog", "speedStart")
+        XCTAssertTrue(waitFor({ FileManager.default.fileExists(atPath: ready) }, timeout: 30), "the reopened dev server never listened")
+        mark("devlog", "speedEnd")
+        beat(1.5)
+        mark("poster", "poster")
+        beat(1.0)
+
+        mark("rail")
+        chord("b", [.command, .option], in: app)
+        beat(2.8)
+        mark("end", "end")
+    }
+
+    // MARK: - 03 Agents
+
+    @MainActor
+    func testClip03Agents() throws {
+        let proceed = BattyUITestHarness.sentinelPath(named: "agent-continue")
+        let app = try launchScene("03-agents", environment: ["DEMO_AGENT_CONTINUE_FILE": proceed])
+        defer { app.terminate() }
+
+        let acme = try acmeSession(in: app)
+        let sessionID = acme.session.id
+        let agent = acme.paneID
+        freePort5173(pane: agent, app: app)
+        run("agent", pane: agent, app: app)
+        beat(1.5)
+
+        mark("start", "start")
+        beat(0.8)
+        mark("setup")
+        chord(",", .command, in: app)
+        let advanced = app.toolbars.buttons["Advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10), "Settings did not open")
+        advanced.click()
+        let host = app.descendants(matching: .any)["settings.agents.host.claude-code"]
+        XCTAssertTrue(host.waitForExistence(timeout: 10), "Settings lists no Claude Code host")
+        let settingsWindow = app.windows.containing(.any, identifier: "settings.agents.install").firstMatch
+        settingsWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).hover()
+        let checkbox = app.checkBoxes["settings.agents.host.claude-code.checkbox"]
+        XCTAssertTrue(checkbox.waitForExistence(timeout: 5), "Claude Code is not selectable (no ~/.claude?)")
+        for _ in 0..<20 where !checkbox.isHittable { settingsWindow.scroll(byDeltaX: 0, deltaY: -80) }
+        beat(0.6)
+        checkbox.click()
+        beat(0.5)
+        let install = app.buttons["settings.agents.install"]
+        XCTAssertTrue(waitFor({ install.isEnabled }, timeout: 5), "Install Selected… stayed disabled")
+        install.click()
+        let cancel = app.buttons["settings.agents.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), "no install preview sheet")
+        beat(2.0)
+        cancel.click()
+        beat(0.4)
+        chord("w", .command, in: app)
+        XCTAssertTrue(waitFor({ !host.exists }, timeout: 5), "Settings stayed open")
+        beat(0.4)
+
+        mark("ask")
+        BattyScreen.terminalPane(agent, in: app).click()
+        let before = paneIDs(in: sessionID)
+        mark("typing", "speedStart")
+        submit("Run the tests in a split and let me know when they finish.", in: app)
+        mark("typing", "speedEnd")
+        beat(0.4)
+
+        let testPane = BattyCLI.waitForTopology(timeout: 15) { topology in
+            (topology.session(sessionID)?.panes.map(\.id).filter { !before.contains($0) }.isEmpty == false)
+        }?.session(sessionID)?.panes.map(\.id).first { !before.contains($0) }
+        XCTAssertNotNil(testPane, "the agent opened no test Pane")
+        mark("split")
+        // Back to the conversation, so the test Pane is unfocused when it rings and its
+        // Bell Feed row is kept as unseen.
+        BattyScreen.terminalPane(agent, in: app).click()
+        beat(1.5)
+
+        mark("tests", "speedStart")
+        let rang = waitFor({
+            guard let json = CLITopology.jsonObject(in: BattyCLI.run(["bell", "list", "--json"]).output),
+                  let entries = json["entries"] as? [Any] else { return false }
+            return !entries.isEmpty
+        }, timeout: 60)
+        mark("tests", "speedEnd")
+        XCTAssertTrue(rang, "the --notify row never reached the Bell Feed")
+        beat(1.0)
+        mark("bell")
+        BattyScreen.openBellFeed(in: app)
+        XCTAssertNotNil(BattyScreen.elements(withPrefix: "bell-feed-entry.", in: app).first, "the Bell Feed has no row")
+        mark("poster", "poster")
+        beat(2.2)
+        key(.escape, in: app)
+        beat(0.4)
+
+        mark("server")
+        BattyScreen.terminalPane(agent, in: app).click()
+        mark("typing2", "speedStart")
+        submit("Start the dev server.", in: app)
+        mark("typing2", "speedEnd")
+        mark("serverwait", "speedStart")
+        let listening = waitFor({
+            guard let json = CLITopology.jsonObject(in: BattyCLI.run(["server", "list", "--json"]).output),
+                  let servers = json["servers"] as? [[String: Any]] else { return false }
+            return servers.contains { ($0["name"] as? String) == "acme-web" && ($0["state"] as? String) == "listening" }
+        }, timeout: 60)
+        mark("serverwait", "speedEnd")
+        XCTAssertTrue(listening, "acme-web never listed as listening")
+        beat(1.0)
+        let servers = app.descendants(matching: .any)["toolbar.servers"].firstMatch
+        XCTAssertTrue(servers.waitForExistence(timeout: 10), "no Servers toolbar button")
+        servers.click()
+        let rowMenu = app.descendants(matching: .any)["servers.row-menu"].firstMatch
+        XCTAssertTrue(rowMenu.waitForExistence(timeout: 10), "no server row")
+        beat(1.0)
+        rowMenu.click()
+        XCTAssertTrue(app.descendants(matching: .any)["servers.row.stop"].firstMatch.waitForExistence(timeout: 5), "no Stop in the server menu")
+        for item in ["servers.row.tailnet-share", "servers.row.tailnet-unshare", "servers.row.tailnet-adopted"] {
+            XCTAssertFalse(app.descendants(matching: .any)[item].exists, "\(item) is on camera")
+        }
+        beat(1.8)
+        key(.escape, in: app)
+        beat(0.2)
+        key(.escape, in: app)
+        beat(0.6)
+
+        mark("tidy")
+        FileManager.default.createFile(atPath: proceed, contents: Data())
+        if let testPane {
+            XCTAssertNotNil(BattyCLI.waitForTopology(timeout: 15) { $0.session(sessionID)?.pane(testPane) == nil }, "the agent did not close its test Pane")
+        }
+        beat(2.5)
         mark("end", "end")
     }
 }

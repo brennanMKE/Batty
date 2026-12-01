@@ -518,19 +518,24 @@ python3 -I tools/check-website-hold.py
 python3 -I tools/check-website-hold-selftest.py
 ```
 
-## demo/ (#0505)
+## demo/ (#0505, #0802)
 
-`tools/demo/make-demos.sh all` regenerates the nine website demo clips end to end:
-it records `BattyUITests/DemoSceneTests` in the Tart VM (`BATTY_UI_DEMO=1
+`tools/demo/make-demos.sh all` regenerates the three featured website demo clips
+(`01-splits`, `02-projects`, `03-agents`) end to end: it records
+`BattyUITests/DemoSceneTests` in the Tart VM (`BATTY_UI_DEMO=1
 tools/run-ui-tests-vm.sh`, which sets the clone's display to 1920x1080, runs
-`tools/demo/guest-setup.sh` to clone the repos and install Rust and Neovim, and keeps
-the recordings), exports the recordings and cue sheets from the xcresult, cuts each
-with `tools/demo/DemoCut` (trim, speed ramps, zoom punch-ins, overlays from
-`tools/demo/overlays/NN-*.json`, H.264 MP4 plus a poster) and checks that every clip is
-5-15 s. Output is `build/demo/<run-id>/` (gitignored); `make-demos.sh stage <run-id>`
-copies a set into `website/demo/` (also gitignored). It never deploys. Commit before
-recording: the VM tests `git archive HEAD`. Each stage re-runs alone
-(`record 04`, `export <run-id>`, `cut <run-id>`, `check <run-id>`).
+`tools/demo/guest-setup.sh` and keeps the recordings), exports the recordings and cue
+sheets from the xcresult, cuts each with `tools/demo/DemoCut` (trim, speed ramps, zoom
+punch-ins, overlays from `tools/demo/overlays/NN-*.json`, H.264 MP4 plus a poster) and
+checks that there are 3 clips, each 20-30 s and under 12 MiB. The guest setup creates the
+dependency-free `~/Developer/acme-web` app (`npm run dev`, `npm test`) and the
+`~/Developer/demo/notes` repo, installs Node LTS into `~/.local/node`, an empty
+`~/.claude` so Settings detects an agent host, and `tools/demo/agent-standin.sh` as
+`agent`, a plain script that plays a coding agent in clip 03 by running `batty` CLI calls.
+Output is `build/demo/<run-id>/` (gitignored); `make-demos.sh stage <run-id>` copies a
+set into `website/demo/` (also gitignored) and removes clip files that are no longer in
+the set. It never deploys. Commit before recording: the VM tests `git archive HEAD`.
+Each stage re-runs alone (`record 02`, `export <run-id>`, `cut <run-id>`, `check <run-id>`).
 
 ## build-agent-snippets.sh
 
