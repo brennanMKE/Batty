@@ -33,7 +33,7 @@ lists the non-negotiable rules for the terminal-host architecture.
 For any work that adds gestures, overlays, drag handlers, or new event
 routing to the pane body, **also read `docs/terminal-pane-requirements.md`**
 — it lists the non-negotiable terminal behaviors (pointer input, keyboard,
-file drop, text drop, IME) that every pane must preserve, the AppKit z-order
+file drop, IME) that every pane must preserve, the AppKit z-order
 constraint that makes this hard, and a manual checklist to run before marking
 the feature complete. The regressions in #0143 (file drops broken, clicks
 broken) are documented there as concrete examples of what goes wrong when this

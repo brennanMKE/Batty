@@ -53,7 +53,7 @@ struct BattyApp: App {
         }
 
         Window("Batty Help", id: "help") {
-            HelpView()
+            HelpView(featureFlags: AppStateStore.shared.featureFlags)
         }
         // Also decline external URL events here. When the content WindowGroup
         // above stops volunteering for batty:// opens, SwiftUI otherwise falls

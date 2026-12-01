@@ -1,16 +1,22 @@
 // HelpView.swift
 
 import SwiftUI
+import BattyXPCCore
 
 public struct HelpView: View {
-    @State private var selection: HelpSection.ID = HelpCatalog.sections.first!.id
+    private let sections: [HelpSection]
+    @State private var selection: HelpSection.ID
     @State private var contentCache: [String: Result<String, Error>] = [:]
 
-    public init() {}
+    public init(featureFlags: FeatureFlags) {
+        let sections = HelpCatalog.sections(flags: featureFlags)
+        self.sections = sections
+        _selection = State(initialValue: sections.first!.id)
+    }
 
     public var body: some View {
         NavigationSplitView {
-            HelpSidebarView(selection: $selection)
+            HelpSidebarView(sections: sections, selection: $selection)
         } detail: {
             detail
         }
@@ -41,12 +47,12 @@ public struct HelpView: View {
     }
 
     private func sectionTitle(for id: HelpSection.ID) -> String {
-        HelpCatalog.sections.first(where: { $0.id == id })?.title ?? id
+        sections.first(where: { $0.id == id })?.title ?? id
     }
 
     private func loadIfNeeded(_ id: HelpSection.ID) async {
         if contentCache[id] != nil { return }
-        guard let section = HelpCatalog.sections.first(where: { $0.id == id }) else { return }
+        guard let section = sections.first(where: { $0.id == id }) else { return }
         contentCache[id] = readMarkdown(for: section)
     }
 

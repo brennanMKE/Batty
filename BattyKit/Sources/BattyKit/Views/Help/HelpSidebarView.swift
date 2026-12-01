@@ -3,10 +3,11 @@
 import SwiftUI
 
 struct HelpSidebarView: View {
+    let sections: [HelpSection]
     @Binding var selection: HelpSection.ID
 
     var body: some View {
-        List(HelpCatalog.sections, selection: $selection) { section in
+        List(sections, selection: $selection) { section in
             Text(verbatim: section.title)
                 .font(.system(size: 13))
                 .tag(section.id)

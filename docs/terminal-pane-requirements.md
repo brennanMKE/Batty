@@ -37,15 +37,15 @@ the reason these requirements are non-trivial to satisfy simultaneously.
 
 ## 3. Drag and drop onto the terminal
 
-The terminal NSView registers as an AppKit `NSDraggingDestination`. Ghostty handles drops natively. **These must not be blocked by any Batty overlay.**
+`TerminalHostView`, the persistent AppKit host, is the only drag destination over the terminals, registered for `.fileURL` alone. Each surface view's own upstream registration is removed when it is created (`TerminalHostStore.terminalView(for:windowID:)`, #0748), so the host routes the drop itself: to the visible Tab under the pointer (`terminalTab(at:)`), in any Pane, with a hover highlight on that Tab. **These must not be blocked by any Batty overlay.**
 
 | Drag type | Behavior |
 |---|---|
-| **Files / folders from Finder** | Ghostty converts the file paths to shell-escaped strings and sends them to the PTY as if typed. The user drops a file, its path appears at the prompt. |
-| **Text from any app** | Pasted into the terminal as if typed. |
-| **Images** | Ghostty may render them inline (sixel / iTerm2 protocol) or forward as path, depending on the program. |
+| **Files / folders from anywhere that gives a file URL** (Finder, Open dialog, path bar) | Each path is single-quoted (`ShellQuote.joinPaths`), joined with spaces plus a trailing space, and sent through the Tab's paste path (`tab.terminal.paste(text:)`). |
+| **Text, URLs, image data** | Refused: `draggingEntered` returns no operation, so there is no highlight and nothing is inserted. |
+| **Image files** | A file like any other: its quoted path is inserted. |
 
-**Regression pattern:** Any SwiftUI `.onDrop` or AppKit `NSDraggingDestination` registered on a view that sits **above** the terminal NSView in AppKit's z-order will claim the drag session before Ghostty's NSView sees it — even if the registered UTTypes don't include the dragged type. SwiftUI's `.onDrop` in particular registers its backing NSView broadly at the AppKit level; the declared Swift UTType filter is applied after the drag session is claimed. This is the mechanism that broke file drops in issues #0143 attempts 1 and 2.
+**Regression pattern:** Any SwiftUI `.onDrop` or AppKit `NSDraggingDestination` registered on a view that sits **above** the terminal NSView in AppKit's z-order will claim the drag session before Ghostty's NSView sees it — even if the registered UTTypes don't include the dragged type. SwiftUI's `.onDrop` in particular registers its backing NSView broadly at the AppKit level; the declared Swift UTType filter is applied after the drag session is claimed. This is the mechanism that broke file drops in issues #0143 attempts 1 and 2. Re-registering the surface view itself (for example after a libghostty bump) bypasses Batty's routing the same way (#0748).
 
 ---
 
@@ -86,7 +86,8 @@ Before marking a pane-area feature complete, manually verify:
 - [ ] Dragging text inside the terminal selects it.
 - [ ] Scroll wheel scrolls the buffer.
 - [ ] Dropping a file from Finder onto the terminal inserts its path at the prompt.
-- [ ] Dropping text onto the terminal pastes it.
+- [ ] Dropping text onto the terminal is refused (no highlight, nothing inserted).
+- [ ] Dropping a file onto the other Pane of a split lands in that Pane's visible Tab.
 - [ ] The keyboard types characters into the focused terminal.
 - [ ] IME input (e.g. Japanese kana) composes correctly.
 - [ ] **The window's chrome still works below Terminal Opacity 100, at 80 and at 0, with and without a Theme, with the Sidebar shown and collapsed.** Dragging the title bar over the terminal and over the Sidebar moves the window; double-clicking it zooms; the traffic lights, toolbar buttons, tab chips, split dividers and window edges behave as they do at 100. A drag inside the terminal still selects text and doesn't move the window.

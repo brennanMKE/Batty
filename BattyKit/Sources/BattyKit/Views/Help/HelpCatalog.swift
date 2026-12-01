@@ -1,6 +1,7 @@
 // HelpCatalog.swift
 
 import Foundation
+import BattyXPCCore
 
 enum HelpCatalog {
     static let sections: [HelpSection] = [
@@ -15,6 +16,14 @@ enum HelpCatalog {
         .init(id: "08-drag-and-drop", title: String(localized: "Drag and Drop"),      resourceName: "08-drag-and-drop"),
         .init(id: "10-projects",      title: String(localized: "Projects"),          resourceName: "10-projects"),
         .init(id: "12-ai-agents",     title: String(localized: "AI Agents and Servers"), resourceName: "12-ai-agents"),
+        .init(id: "13-keep-terminals-running", title: String(localized: "Keep Terminals Running"), resourceName: "13-keep-terminals-running", requiredFlag: \.ptyHost),
         .init(id: "09-third-party-licenses", title: String(localized: "Third-Party Licenses"), resourceName: "09-third-party-licenses"),
     ]
+
+    static func sections(flags: FeatureFlags) -> [HelpSection] {
+        sections.filter { section in
+            guard let flag = section.requiredFlag else { return true }
+            return flags[keyPath: flag]
+        }
+    }
 }

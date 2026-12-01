@@ -1024,8 +1024,12 @@ with no content window.
 - A Save applies to every Session open from that Project, in every Window,
   only the fields it changed: name, color (nearest palette entry for a custom
   color), symbol, Theme and background. A Sidebar override of a field the save
-  left alone survives. Layout, Pane and Tab backgrounds, Tab directories,
-  startup commands and mute wait for the next open. Revert and Discard
+  left alone survives. Pane and Tab backgrounds apply to each Pane and Tab
+  still showing the value the Project gave it; one the user changed in the
+  Session keeps its own (`applyProjectSlotBackgrounds`). A save that adds or
+  removes a Pane or Tab, or changes a Pane's kind, waits for the next open for
+  those backgrounds, along with layout, Tab directories, startup commands and
+  mute. Revert and Discard
   Changes apply nothing (#0653).
 - A change to a Shared Project synced from another Mac applies to open
   Sessions the same way. An open draft is not changed; its Save keeps the

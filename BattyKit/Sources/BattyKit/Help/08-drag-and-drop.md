@@ -16,7 +16,7 @@ Multiple files at once: each path is quoted the same way and they're joined with
 
 As you drag over a pane, an accent-colored border lights up around the terminal area. That border is your confirmation: let go and the drop takes. No border, no drop.
 
-The target is always the **active tab in the focused pane**. Inactive tabs and other panes ignore the drag. Switch tabs or click into the pane you want before dragging.
+The target is the **visible tab under the pointer**, in any pane. You don't need to click into a pane first: drag over the pane you want and the border shows which terminal will take the drop. A tab that isn't showing can't take a drop; switch to it first.
 
 ## In practice
 
@@ -41,6 +41,6 @@ Now type `cp `, `mv `, or `ls -l ` in front of the inserted paths, press Return,
 - Dropping a folder onto a "cd here" affordance to start a new tab or pane in that directory.
 - Dragging a tab chip between panes or sessions.
 
-These may show up later. For now: drop a file URL onto the focused pane's active tab and Batty types the quoted path.
+These may show up later. For now: drop a file URL onto the visible tab of any pane and Batty types the quoted path.
 
 See [Tabs](04-tabs.md) and [Panes and Splits](03-panes.md) for how focus works.
