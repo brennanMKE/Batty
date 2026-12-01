@@ -38,8 +38,7 @@ nonisolated final class HostClientConnection: @unchecked Sendable {
     }
 
     func start() {
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        SIGPIPESuppression.apply(to: fd)
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         let fd = self.fd
         let closer = FDCloser(fd: fd, users: 2)

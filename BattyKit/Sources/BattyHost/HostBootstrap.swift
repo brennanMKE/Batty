@@ -4,6 +4,7 @@ import BattyHostCore
 import BattyXPCCore
 import Darwin
 import Foundation
+import HostProtocol
 import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "HostBootstrap")
@@ -28,7 +29,10 @@ nonisolated final class HostBootstrap: NSObject, BattyHostBootstrap {
             reply(nil, reason)
             return
         }
-        for fd in fds { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+        for fd in fds {
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            SIGPIPESuppression.apply(to: fd)
+        }
         logger.info("channel opened for \(clientKind, privacy: .public)")
         supervisor.addClient(fd: fds[0])
         // An app failing its check against a replaced host still gets here

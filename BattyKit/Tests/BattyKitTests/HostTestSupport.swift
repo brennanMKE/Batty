@@ -72,23 +72,26 @@ nonisolated final class FakePTYSpawner: PTYSpawner, @unchecked Sendable {
         var spec: SpawnSpec
         var pid: pid_t
         var shellFD: Int32
+        var masterFD: Int32
     }
 
     private let lock = NSLock()
     private var nextPID: pid_t = 90_001
     private(set) var spawned: [Spawned] = []
     var failWith: Int32?
+    /// Off leaves both ends unprotected, so a test can prove the code
+    /// under test protects the master itself.
+    var suppressesSIGPIPE = true
 
     func spawn(_ spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16) throws -> SpawnedChild {
         if let failWith { throw PTYSpawnError(errno: failWith) }
         var fds: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { throw PTYSpawnError(errno: errno) }
-        var on: Int32 = 1
-        for fd in fds { setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) }
+        if suppressesSIGPIPE { for fd in fds { SIGPIPESuppression.apply(to: fd) } }
         return lock.withLock {
             let pid = nextPID
             nextPID += 1
-            spawned.append(Spawned(spec: spec, pid: pid, shellFD: fds[1]))
+            spawned.append(Spawned(spec: spec, pid: pid, shellFD: fds[1], masterFD: fds[0]))
             return SpawnedChild(masterFD: fds[0], pid: pid)
         }
     }
@@ -197,8 +200,7 @@ nonisolated final class TestFrameClient: @unchecked Sendable {
 
     init(fd: Int32) {
         self.fd = fd
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        SIGPIPESuppression.apply(to: fd)
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.readAvailable() }
         source.setCancelHandler { Darwin.close(fd) }
@@ -210,6 +212,7 @@ nonisolated final class TestFrameClient: @unchecked Sendable {
     static func pair() -> (client: TestFrameClient, helperFD: Int32) {
         var fds: [Int32] = [-1, -1]
         precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        SIGPIPESuppression.apply(to: fds[1])
         return (TestFrameClient(fd: fds[0]), fds[1])
     }
 

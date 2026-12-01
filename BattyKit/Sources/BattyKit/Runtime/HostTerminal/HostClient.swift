@@ -325,8 +325,7 @@ nonisolated final class HostClient: @unchecked Sendable {
 
     private func adopt(fd: Int32) {
         self.fd = fd
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        SIGPIPESuppression.apply(to: fd)
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         decoder = HostFrameDecoder()

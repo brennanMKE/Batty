@@ -43,6 +43,7 @@ nonisolated final class PTYSession: @unchecked Sendable {
         self.id = id
         self.pid = child.pid
         self.masterFD = child.masterFD
+        SIGPIPESuppression.apply(to: child.masterFD)
         self.cols = cols
         self.rows = rows
         self.createdAt = createdAt
@@ -58,6 +59,7 @@ nonisolated final class PTYSession: @unchecked Sendable {
         self.id = state.id
         self.pid = state.pid
         self.masterFD = state.masterFD
+        if state.masterFD >= 0 { SIGPIPESuppression.apply(to: state.masterFD) }
         self.cols = state.cols
         self.rows = state.rows
         self.createdAt = state.createdAt

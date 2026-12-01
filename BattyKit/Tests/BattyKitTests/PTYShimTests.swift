@@ -40,11 +40,14 @@ nonisolated struct PTYShimTests {
         var previous = sigaction()
         var ignore = sigaction()
         ignore.__sigaction_u.__sa_handler = SIG_IGN
-        sigaction(SIGPIPE, &ignore, &previous)
-        defer { sigaction(SIGPIPE, &previous, nil) }
-        let result = try await run("kill -PIPE $$; echo survived")
+        // The shim resets every signal, so any one proves it. SIGVTALRM is
+        // one nothing else in the run traps or sends; SIGPIPE's disposition
+        // must stay fixed for the whole test process.
+        sigaction(SIGVTALRM, &ignore, &previous)
+        defer { sigaction(SIGVTALRM, &previous, nil) }
+        let result = try await run("kill -VTALRM $$; echo survived")
         #expect(!result.output.contains("survived"))
-        #expect(result.exitCode == 128 + SIGPIPE)
+        #expect(result.exitCode == 128 + SIGVTALRM)
     }
 
     @Test func execFailureReturnsErrno() {

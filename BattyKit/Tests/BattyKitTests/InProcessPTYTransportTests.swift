@@ -152,6 +152,22 @@ nonisolated struct InProcessPTYTransportTests {
         #expect(waitpid(pid, nil, WNOHANG) == -1 && errno == ECHILD, "no zombie")
     }
 
+    /// The fake master is a socket whose shell end the test closes, so a
+    /// write raises SIGPIPE unless the transport protected the master. The
+    /// fake pid is never signalled or reaped: the transport is not closed.
+    @Test func inputAfterTheShellEndClosedDoesNotRaiseSIGPIPE() throws {
+        let spawner = FakePTYSpawner()
+        spawner.suppressesSIGPIPE = false
+        let transport = InProcessPTYTransport(spawner: spawner, childWaiter: ScriptedChildWaiter(nonBlocking: []), exitObserver: ManualProcessExitObserver())
+        transport.start(sessionID: UUID(), spec: spec("unused"), xpixel: 0, ypixel: 0) { _ in }
+        #expect(transport.childPID != nil)
+        let shell = try #require(spawner.shell(0))
+        #expect(fcntl(shell.masterFD, F_GETNOSIGPIPE) == 1)
+        close(shell.shellFD)
+        transport.sendInput(Data("x".utf8))
+        #expect(transport.childPID != nil)
+    }
+
     @Test func largeTailBeforeExitArrivesBeforeExited() async throws {
         let transport = InProcessPTYTransport()
         let result = try #require(await runToExit(transport, "read x; seq 1 20000; echo END-MARKER; exit 0") {

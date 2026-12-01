@@ -37,6 +37,8 @@ nonisolated struct HostSupervisorHandoffTests {
     private static func socketPair() -> (Int32, Int32) {
         var fds: [Int32] = [-1, -1]
         precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        SIGPIPESuppression.apply(to: fds[0])
+        SIGPIPESuppression.apply(to: fds[1])
         return (fds[0], fds[1])
     }
 

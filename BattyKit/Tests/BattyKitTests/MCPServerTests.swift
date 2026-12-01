@@ -2,6 +2,7 @@
 
 import BattyXPCCore
 import Foundation
+import HostProtocol
 import os
 import BattyCLICore
 import Testing
@@ -100,6 +101,8 @@ nonisolated struct MCPHarness {
             startupGroups: startupGroups,
             instructions: { MCPInstructions.text(environment: environment, listing: $0, cliName: "batty") }
         )
+        SIGPIPESuppression.apply(to: input.fileHandleForWriting.fileDescriptor)
+        SIGPIPESuppression.apply(to: output.fileHandleForWriting.fileDescriptor)
         reader = PipeLineReader(output.fileHandleForReading)
         let inputHandle = input.fileHandleForReading
         let outputHandle = output.fileHandleForWriting
@@ -458,6 +461,17 @@ nonisolated struct MCPServerTests {
             let reply = try await harness.reply("ping (id 8)")
             #expect(reply["id"] == .int(8))
         }
+    }
+
+    @Test func replyAfterTheClientClosedOutputDoesNotKillTheRunner() async throws {
+        let harness = MCPHarness(runner: ScriptedRunner(result: Self.ok))
+        try harness.output.fileHandleForReading.close()
+        harness.send(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+        try harness.input.fileHandleForWriting.close()
+        let serving = harness.serving
+        let returned = await awaitBounded { await serving.value }
+        #expect(returned, "serve did not return after its reply hit a closed pipe")
+        if !returned { serving.cancel() }
     }
 
     @Test func pingAnswersEmptyResult() async throws {

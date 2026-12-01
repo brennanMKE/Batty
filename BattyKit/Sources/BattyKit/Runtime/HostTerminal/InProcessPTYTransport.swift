@@ -75,6 +75,7 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
             logger.info("spawned session=\(sessionID, privacy: .public) pid=\(spawned.pid, privacy: .public)")
             let fd = spawned.masterFD
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+            SIGPIPESuppression.apply(to: fd)
 
             let read = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             read.setEventHandler { [weak self] in self?.readAvailable() }

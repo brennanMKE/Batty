@@ -488,3 +488,11 @@ A `@MainActor` suite cleans up with `defer { await ChildProcessFixture.killAndAw
 ### Child exit before the child is reapable: `ChildWaiting` and `ProcessExitObserving` (#0811)
 
 XNU raises `NOTE_EXIT` before the child becomes a zombie, so `waitpid(pid, &status, WNOHANG)` right after the exit event can return 0, and the event never repeats. `ChildReaper` (`HostProtocol`) handles it by finishing with a blocking `waitpid` on a background queue; `InProcessPTYTransport` and `ProcessChildWatcher` both use it. To test that window without luck, inject a `ChildWaiting` that answers `.running` to non-blocking waits and a `ProcessExitObserving` the test fires by hand. `ChildReaperTests/exitEventBeforeReapableFallsBackToABlockingWait()` and `InProcessPTYTransportTests/exitNotifiedBeforeReapableStillReportsExited()` are the proving tests; `ScriptedChildWaiter` and `ManualProcessExitObserver` in `ChildReaperTests.swift` are the fakes. A fake that calls a blocking `waitpid` lives in a `nonisolated` type, per the audit above.
+
+## 9. Pipes and sockets: no SIGPIPE (#0810)
+
+The test process, like the app, keeps SIGPIPE at its default, so one write to a pipe or socket whose reader is gone kills the whole run (every unfinished test then reports as failed). Only BattyHost ignores SIGPIPE process-wide.
+
+- Any fd that test or production code writes in-process gets `SIGPIPESuppression.apply(to:)` (`HostProtocol`). It sets `F_SETNOSIGPIPE`, which covers pipes and sockets, is harmless on a PTY master, and stays with the open file description across `dup` and fd passing. The write then fails with `EPIPE`.
+- Never change the process's SIGPIPE disposition in a test. A test that needs a non-default disposition to prove something uses another signal (`PTYShimTests/childSignalDispositionsAreDefault()` uses SIGVTALRM).
+- `SIGPIPEAuditTests` scans `Sources/` and `Tests/BattyKitTests/` and requires `SIGPIPESuppression.apply` within 8 lines of every `socketpair(` and `pipe(&`. Its allowlist names each exempt file with the reason. `FakePTYSpawner.suppressesSIGPIPE = false` leaves a fake master unprotected, to prove the code under test protects it.
