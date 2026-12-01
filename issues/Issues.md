@@ -277,6 +277,7 @@ Builds and unit tests run on the host; **UI tests run only in the Tart VM** (`AG
   - `BattyUITests/BackgroundImagesWindowTests/testReturnPicksTheSelectedImageAndClosesThePicker`: failed in `20261119-214126-8580` and `20261122-161240-36378`, passed in `20261119-222504-63894` and `20261122-182546-59972` (#0701); failed again after #0701's fix in `20261129-174122-94645`, passed in `20261129-182614-60348` (#0785); #0785 moves the keyboard target out of the `GeometryReader` to address it, pending further daily runs.
   - `BattyUITests/TabChipRenderingTests/testNarrowTerminalPaneHeaderControlsStayInsidePaneWithThreeTabs`, "the Split divider did not move": failed in `20261130-194758-22859` (shard 3), passed alone in `20261130-202624-51561` (#0804).
   - `BattyKitTests` `SharedProjectImagesTests` (`aPickDuringADownloadWins`, `aSlowReadDoesNotHoldTheMainActor`, `openingAPendingProjectDoesNotWaitForTheTransport`), "no read reached the gate": failed in full `./build.sh unit` runs on 2026-11-23 (issue/0708 implement, 3 failures; issue/0734 `unit-20261123-013430-47130`, 1 failure), passed when the suite ran alone (#0739).
+  - `BattyKitTests` `InProcessPTYTransportTests/outputThenExitedWithCode()`, a 60 s hang at the `runToExit` `#require`: failed in the full run `unit-20261130-223233-57318` (`issue/0726` at `e0c797cd`), passed in the next full run, `unit-20261130-223348-65838`. It also failed in several #0696 full runs and passed on rerun (#0811).
 - Unit tests follow `AGENTS.md` "Asynchronous tests" — never pass by waiting.
 
 ### Daily UI run
