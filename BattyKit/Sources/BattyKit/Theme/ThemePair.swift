@@ -8,7 +8,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// A Dark Theme name and a Light Theme name, either of which may be unset.
 /// An unset slot follows the app-wide Theme for that appearance. Names are
 /// not checked against the catalog: an unknown name is data and round-trips.
-public struct ThemePair: Codable, Sendable, Hashable {
+nonisolated public struct ThemePair: Codable, Sendable, Hashable {
     public let dark: String?
     public let light: String?
 

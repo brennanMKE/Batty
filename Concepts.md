@@ -138,6 +138,16 @@ The actual running terminal — one libghostty surface with a PTY, a shell proce
 
 > Ghostty's own term for this is "surface." We use **Terminal Session** in user-facing copy because it's clearer to a person who hasn't read libghostty's docs. In code, `surface` and `surfaceID` are fine.
 
+## Terminal host (BattyHost)
+
+**Experiment (#0696), Batty Beta only, behind `FeatureFlags.ptyHost` and the Settings › Advanced › Terminals opt-in "Keep terminals running when Batty quits".** A per-user LaunchAgent, `BattyHost`, embedded in `Batty Beta.app` at `Contents/Resources/bin/BattyHost`, that owns Terminal Sessions' PTYs and shells instead of the app.
+
+- **What changes for a Tab:** its surface uses libghostty's host-managed (`.inMemory`) backend; output, input, resizes and exit travel over a socket to BattyHost. The app is a client.
+- **Lifetime:** a Terminal Session in BattyHost survives quitting, crashing or updating Batty. Closing its Tab, Pane, Session or a non-last Window ends it (the process group gets SIGHUP, then SIGTERM, then SIGKILL, and is always reaped).
+- **Updates:** when an update replaces BattyHost on disk, the running BattyHost restarts itself in place (same pid, `exec` of the new binary with its state handed over), keeping its Terminal Sessions; a new binary that can't read that state makes it end them and exit instead (#0716).
+- **Identity:** the helper's records are keyed by the Tab's id.
+- In user-facing copy say "terminals" and "background helper", not "sessions".
+
 ---
 
 # Layout & UI primitives

@@ -591,6 +591,9 @@ private struct AdvancedSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if let flags = store?.featureFlags, HostSettingsModel.sectionVisible(flags: flags) {
+                HostTerminalSettings()
+            }
             Section("Memory") {
                 FootprintSoftLimitRow()
             }

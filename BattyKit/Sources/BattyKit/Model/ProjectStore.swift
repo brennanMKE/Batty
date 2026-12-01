@@ -174,11 +174,18 @@ public final class ProjectStore {
         reconcileWithFile()
     }
 
+    /// Whether `projects` may leave out Projects the file holds: the file
+    /// couldn't be read, couldn't be decoded, dropped entries, or is a newer
+    /// version. A Project missing from the list then isn't known to be deleted.
+    var listMayOmitProjects: Bool {
+        fileState == .readFailed || unreadableOriginal != nil
+    }
+
     /// Whether a Project this list doesn't show may still exist: in a file this
     /// store hasn't read, dropped from a file that didn't fully load, or kept
     /// in `projects.json.bak`.
     var mayReferenceUnlistedImages: Bool {
-        if fileState == .readFailed || unreadableOriginal != nil { return true }
+        if listMayOmitProjects { return true }
         guard let fileURL else { return false }
         let backup = fileURL.deletingLastPathComponent().appendingPathComponent(Self.backupFileName)
         return fileManager.fileExists(atPath: backup.path)

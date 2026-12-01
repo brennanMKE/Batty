@@ -37,7 +37,7 @@ import Foundation
 /// `Contents/MacOS` is what actually fixes #0364; appending still makes the
 /// bundled CLI discoverable on a fresh install with no symlink at all,
 /// without outranking a real install of either variant's symlink.
-enum TabRuntimeCLIPathSeam {
+nonisolated enum TabRuntimeCLIPathSeam {
     /// Builds the `PATH` value to inject into every spawned shell.
     ///
     /// - Parameters:

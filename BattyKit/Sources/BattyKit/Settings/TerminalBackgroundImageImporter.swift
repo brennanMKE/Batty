@@ -31,9 +31,12 @@ actor TerminalBackgroundImageImporter {
         /// App-wide copies are a setting: remove every folder except the one
         /// holding the path in use, which `importImage` is told about.
         case allButRetained
-        /// Pane copies live in a folder named for this process, because Pane
-        /// overrides aren't persisted: remove sibling folders whose name isn't
-        /// a live process, so another running copy keeps its images.
+        /// Session, Pane and Tab copies live in a folder named for this
+        /// process, because only the process that picked them uses them;
+        /// a layout restore copies the ones it keeps into the new process's
+        /// folder first (`HostLayoutImageCheck`). Removes sibling folders
+        /// whose name isn't a live process, so another running copy keeps
+        /// its images.
         case deadProcessFolders
         /// Project copies outlive any one import and the keep-set lives on the
         /// main actor, so nothing happens during an import.

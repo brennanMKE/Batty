@@ -96,6 +96,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
         AppStateStore.shared.symbolSuggester = FoundationModelsSymbolSuggester.makeIfAvailable()
         AppStateStore.shared.notificationSummarizer = FoundationModelsNotificationSummarizer.makeIfAvailable()
         AppStateStore.shared.footprintMonitor.start()
+        HostTerminalLifecycle.connectIfEnabled()
         AppStateStore.shared.reminderScheduler.observeSystemEvents()
         TerminalHostStore.shared.startOccludedSurfaceTicking()
         TerminalMetalMetricsLogger.startIfEnabled()
@@ -108,6 +109,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
         UpdaterController.armAutoConfirmIfRequested()
         LaunchWindowGuard.installAtFirstQuiescence {
             LaunchWindowGuard.openContentWindowIfMissing(store: AppStateStore.shared)
+            AppStateStore.shared.openRestoredWindows()
             AppStateStore.shared.startBackgroundCatalogChecks()
             AppStateStore.shared.startAgentSetupCheck()
         }
@@ -123,6 +125,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        HostRestart.quitRequestReceived()
         let store = AppStateStore.shared
         let totalTabs = store.windows.reduce(0) { acc, w in
             acc + w.sessions.flatMap { $0.tree.allPanes }.flatMap { $0.tabs }.count
@@ -130,13 +133,20 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
         logger.info("applicationShouldTerminate windows=\(store.windows.count, privacy: .public) totalTabs=\(totalTabs, privacy: .public)")
         let reply = store.handleTerminateRequest { proceed in
             logger.info("applicationShouldTerminate: Project Editor question answered, proceed=\(proceed, privacy: .public)")
+            if proceed { HostRestart.prepareForQuit() } else { HostRestart.cancel() }
             NSApp.reply(toApplicationShouldTerminate: proceed)
         }
         logger.info("applicationShouldTerminate -> \(String(describing: reply), privacy: .public)")
+        switch reply {
+        case .terminateNow: HostRestart.prepareForQuit()
+        case .terminateCancel: HostRestart.cancel()
+        default: break
+        }
         return reply
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        HostTerminalLifecycle.markTerminating()
         // Runs only on the path that actually quits (after
         // applicationShouldTerminate returns .terminateNow, or a system
         // -initiated quit) — tells any attached CLI before the connection
@@ -189,6 +199,10 @@ struct OpenWindowHookInstaller: View {
                 AppStateStore.shared.openWindowAction = {
                     logger.info("openWindowAction: opening new content window")
                     openWindow(value: AppStateStore.shared.windowIDForNewWindow())
+                }
+                AppStateStore.shared.openWindowWithIDAction = { id in
+                    logger.info("openWindowWithIDAction: opening restored window \(id.value, privacy: .public)")
+                    openWindow(value: id)
                 }
             }
     }

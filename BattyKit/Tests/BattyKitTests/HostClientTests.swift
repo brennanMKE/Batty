@@ -1,0 +1,494 @@
+// HostClientTests.swift
+
+@testable import BattyKit
+import Darwin
+import Foundation
+import HostProtocol
+import Testing
+
+/// Hands the client one end of a socket pair; the test plays the helper on
+/// the other end.
+nonisolated final class SocketPairOpener: HostChannelOpening, @unchecked Sendable {
+    let helper: TestFrameClient
+    private let clientFD: Int32
+
+    init() {
+        let (helper, fd) = TestFrameClient.pair()
+        self.helper = helper
+        self.clientFD = fd
+    }
+
+    private let once = HostOnce()
+
+    /// Only once: a second open must never reuse a closed descriptor.
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        once.claim() ? completion(clientFD, nil) : completion(nil, "already opened")
+    }
+}
+
+nonisolated struct FailingOpener: HostChannelOpening {
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        completion(nil, "no helper")
+    }
+}
+
+nonisolated struct HostClientTests {
+    private static let ack = HostMessage.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242))
+
+    private func statuses(_ client: HostClient) -> AsyncMailbox<HostClient.Status> {
+        let box = AsyncMailbox<HostClient.Status>()
+        client.observeStatus { box.put($0) }
+        return box
+    }
+
+    private func connected(clock: TestClock = TestClock()) async throws -> (HostClient, TestFrameClient, AsyncMailbox<HostClient.Status>) {
+        let opener = SocketPairOpener()
+        let client = HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
+        let status = statuses(client)
+        client.start()
+        guard case .hello(let hello)? = await opener.helper.next() else { throw CancellationError() }
+        #expect(hello.protocolVersion == HostProtocolVersion.current)
+        opener.helper.send(Self.ack)
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        return (client, opener.helper, status)
+    }
+
+    @Test func helloThenHelloAckConnects() async throws {
+        let (client, helper, _) = try await connected()
+        #expect(client.currentStatus == .connected(helperPID: 4242, helperVersion: "test", protocolVersion: HostProtocolVersion.current))
+        #expect(client.helperPID == 4242)
+        helper.close()
+    }
+
+    @Test func mismatchedVersionReportsMismatchWithoutCrash() async throws {
+        let opener = SocketPairOpener()
+        let client = HostClient(opener: opener, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current + 1)
+        let status = statuses(client)
+        client.start()
+        guard case .hello(let hello)? = await opener.helper.next() else {
+            Issue.record("no hello")
+            return
+        }
+        #expect(hello.protocolVersion == HostProtocolVersion.current + 1)
+        opener.helper.send(.error(HostErrorReply(code: .protocolMismatch, message: "v1 helper")))
+        opener.helper.close()
+        let mismatch = await status.next { if case .versionMismatch = $0 { true } else { false } }
+        #expect(mismatch == .versionMismatch(helper: nil, app: HostProtocolVersion.current + 1))
+        #expect(await Self.fallsBackToExec(client))
+    }
+
+    /// A Tab created while connecting hears that its frame wasn't sent, so
+    /// it can fall back instead of failing (#0696 Phase 2).
+    @Test func framesQueuedWhileConnectingReportFailure() async {
+        let client = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.send(.listSessions) { failed.put(true) }
+        #expect(await failed.next() == true)
+    }
+
+    @Test func listSessionsWhileConnectingWaitsForTheConnection() async throws {
+        let opener = SocketPairOpener()
+        let client = HostClient(opener: opener, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        guard case .hello? = await opener.helper.next() else {
+            Issue.record("no hello")
+            return
+        }
+        opener.helper.send(Self.ack)
+        guard case .listSessions? = await opener.helper.next() else {
+            Issue.record("no listSessions after the ack")
+            return
+        }
+        let info = HostSessionInfo(id: UUID(), pid: 9, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running)
+        opener.helper.send(.sessions([info]))
+        let list = await lists.next()
+        #expect(list == .some([info]))
+        opener.helper.close()
+    }
+
+    @Test func framesRouteToTheirTransport() async throws {
+        let (client, helper, _) = try await connected()
+        let first = HostSocketTransport(client: client)
+        let second = HostSocketTransport(client: client)
+        let firstEvents = AsyncMailbox<TransportEvent>()
+        let secondEvents = AsyncMailbox<TransportEvent>()
+        let a = UUID()
+        let b = UUID()
+        first.start(sessionID: a, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { firstEvents.put($0) }
+        second.start(sessionID: b, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { secondEvents.put($0) }
+        for _ in 0..<2 {
+            guard case .create? = await helper.next() else {
+                Issue.record("expected creates")
+                return
+            }
+        }
+        helper.send(.created(sessionID: a, pid: 11))
+        helper.send(.output(sessionID: b, Data("to-b".utf8)))
+        helper.send(.output(sessionID: a, Data("to-a".utf8)))
+        helper.send(.exited(HostExited(sessionID: a, status: 2, runtimeMilliseconds: 5)))
+        #expect(await firstEvents.next() == .output(Data("to-a".utf8)))
+        #expect(await firstEvents.next() == .exited(status: 2, runtimeMilliseconds: 5))
+        #expect(await secondEvents.next() == .output(Data("to-b".utf8)))
+        #expect(first.shellPID == 11)
+
+        first.sendInput(Data("x".utf8))
+        first.resize(cols: 90, rows: 20, xpixel: 0, ypixel: 0)
+        first.close()
+        #expect(await helper.next() == .input(sessionID: a, Data("x".utf8)))
+        #expect(await helper.next() == .resize(HostResize(sessionID: a, cols: 90, rows: 20)))
+        #expect(await helper.next() == .close(sessionID: a))
+        helper.close()
+    }
+
+    @Test func messagesWaitForHelloAck() async throws {
+        let opener = SocketPairOpener()
+        let client = HostClient(opener: opener, clock: TestClock(), helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
+        client.start()
+        let transport = HostSocketTransport(client: client)
+        let id = UUID()
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { _ in }
+        guard case .hello? = await opener.helper.next() else {
+            Issue.record("hello must come first")
+            return
+        }
+        opener.helper.send(Self.ack)
+        guard case .create(let create)? = await opener.helper.next() else {
+            Issue.record("the create waits for the ack")
+            return
+        }
+        #expect(create.sessionID == id)
+        opener.helper.close()
+    }
+
+    @Test func eofMovesToUnavailableAndFailsTransports() async throws {
+        let (client, helper, status) = try await connected()
+        let transport = HostSocketTransport(client: client)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.attach(sessionID: UUID(), events: { events.put($0) })
+        _ = await helper.next()
+        helper.close()
+        let lost = await status.next { if case .unavailable = $0 { true } else { false } }
+        #expect(lost != nil)
+        guard case .failed? = await events.next() else {
+            Issue.record("the transport should fail")
+            return
+        }
+        #expect(await Self.fallsBackToExec(client))
+    }
+
+    @Test func unreachableHelperIsUnavailable() async {
+        let client = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard)
+        let status = statuses(client)
+        client.start()
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } == .unavailable("no helper"))
+    }
+
+    @Test func heartbeatSentWhenDue() async throws {
+        let clock = TestClock()
+        let (client, helper, _) = try await connected(clock: clock)
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .seconds(5))
+        #expect(await helper.next() == .heartbeat)
+        _ = client
+        helper.close()
+    }
+
+    @Test func peerDroppedAfterThreeMissedBeats() async throws {
+        let clock = TestClock()
+        let (client, helper, status) = try await connected(clock: clock)
+        defer { withExtendedLifetime(client) {} }
+        for _ in 0..<3 {
+            #expect(await clock.waitForSleepers(1))
+            await clock.advance(by: .seconds(5))
+        }
+        let dead = await status.next { if case .unavailable = $0 { true } else { false } }
+        #expect(dead == .unavailable("The terminal helper stopped answering."))
+        helper.close()
+    }
+
+    /// A restored Tab closed before it ever attached (never shown) still
+    /// ends its Terminal Session in the helper.
+    @Test func restoredTransportClosedBeforeAttachSendsClose() async throws {
+        let (client, helper, _) = try await connected()
+        let id = UUID()
+        let transport = HostSocketTransport(client: client, restoredSessionID: id)
+        transport.close()
+        transport.close()
+        client.send(.heartbeat)
+        #expect(await helper.next() == .close(sessionID: id))
+        #expect(await helper.next() == .heartbeat)
+        helper.close()
+    }
+
+    /// While a Tab's parse holds the client's queue (which can wait on the
+    /// main thread), the status read and the quit flush must not wait on
+    /// that queue.
+    @Test func statusAndQuitFlushDoNotWaitBehindABlockedParse() async throws {
+        let (client, helper, _) = try await connected()
+        let sink = BlockingSink()
+        let transport = HostSocketTransport(client: client)
+        let bridge = HostTerminalBridge(tabID: UUID(), inputs: Self.inputs, transport: transport, mode: .reattach)
+        bridge.setSink(sink)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        guard case .attach(let id)? = await helper.next() else {
+            Issue.record("expected attach")
+            return
+        }
+        helper.send(.snapshot(sessionID: id, Data("replay".utf8)))
+        #expect(await sink.entered.next() != nil)
+
+        let status = await awaitBoundedValue {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async { continuation.resume(returning: client.currentStatus) }
+            }
+        }
+        #expect(status == .connected(helperPID: 4242, helperVersion: "test", protocolVersion: HostProtocolVersion.current))
+        let flushedWhileBlocked = await awaitBoundedValue {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async { continuation.resume(returning: client.flushPending(timeout: 0.05)) }
+            }
+        }
+        #expect(flushedWhileBlocked == false)
+
+        sink.release()
+        let flushed = await awaitBoundedValue {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async { continuation.resume(returning: client.flushPending(timeout: TestBounds.hangGuard)) }
+            }
+        }
+        #expect(flushed == true)
+        withExtendedLifetime(bridge) {}
+        helper.close()
+    }
+
+    @MainActor
+    static func fallsBackToExec(_ client: HostClient) -> Bool {
+        HostBridgeFactory.helper(client).make(UUID(), inputs) == nil
+    }
+
+    static let inputs = HostSpawnInputs(tabID: UUID(), paneID: nil, sessionID: nil, commandOverride: nil, shell: "/bin/zsh", workingDirectory: "/tmp", baseEnvironment: [:], resourcesDirectory: nil, homeDirectory: "/Users/me", bundlePath: "/App.app", cursorBlink: true, termProgramVersion: "v")
+}
+
+/// A surface whose parse doesn't finish until the test releases it, like
+/// one waiting on a main-thread tick.
+nonisolated final class BlockingSink: HostSurfaceSink, @unchecked Sendable {
+    let entered = AsyncMailbox<Void>()
+    private let gate = DispatchSemaphore(value: 0)
+
+    func receive(_ data: Data) {}
+    func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {}
+
+    func waitForPendingOutput() {
+        entered.put(())
+        _ = gate.wait(timeout: .now() + TestBounds.hangGuard * 2)
+    }
+
+    func release() {
+        gate.signal()
+    }
+}
+
+/// A surface that answers a query while it parses replayed bytes.
+nonisolated final class ReplyingSink: HostSurfaceSink, @unchecked Sendable {
+    weak var bridge: HostTerminalBridge?
+
+    func receive(_ data: Data) {}
+    func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {}
+
+    func waitForPendingOutput() {
+        bridge?.handleWrite(Data("\u{1B}[?62;22c".utf8))
+    }
+}
+
+nonisolated struct HostBridgeReplayTests {
+    @Test func replayDropsSurfaceRepliesUntilParsed() {
+        let transport = FakeTransport()
+        let sink = ReplyingSink()
+        let bridge = HostTerminalBridge(tabID: UUID(), inputs: HostClientTests.inputs, transport: transport, mode: .reattach)
+        sink.bridge = bridge
+        bridge.setSink(sink)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data("\u{1B}[c".utf8)))
+        #expect(!transport.calls.contains { if case .input = $0 { true } else { false } })
+        bridge.handleWrite(Data("typed".utf8))
+        #expect(transport.calls.last == .input(Data("typed".utf8)))
+    }
+}
+
+/// Fails the first `failures` opens, then hands out a fresh socket pair per
+/// open, each with its own helper end.
+nonisolated final class SequenceOpener: HostChannelOpening, @unchecked Sendable {
+    private let lock = NSLock()
+    private var failuresLeft: Int
+    private(set) var opens = 0
+    let helpers = AsyncMailbox<TestFrameClient>()
+
+    init(failures: Int) {
+        self.failuresLeft = failures
+    }
+
+    var openCount: Int { lock.withLock { opens } }
+
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        let fail = lock.withLock { () -> Bool in
+            opens += 1
+            guard failuresLeft > 0 else { return false }
+            failuresLeft -= 1
+            return true
+        }
+        if fail {
+            completion(nil, "rejected (-67065)")
+            return
+        }
+        let (helper, fd) = TestFrameClient.pair()
+        helpers.put(helper)
+        completion(fd, nil)
+    }
+}
+
+nonisolated final class NudgeCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func nudge() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
+}
+
+/// The bounded connect retry while an updated helper restarts itself (#0716).
+nonisolated struct HostClientRetryTests {
+    private static let ack = HostMessage.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242))
+
+    private func statuses(_ client: HostClient) -> AsyncMailbox<HostClient.Status> {
+        let box = AsyncMailbox<HostClient.Status>()
+        client.observeStatus { box.put($0) }
+        return box
+    }
+
+    private func client(_ opener: any HostChannelOpening, clock: TestClock, nudges: NudgeCounter = NudgeCounter()) -> HostClient {
+        HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current, retry: .standard, nudge: { nudges.nudge() })
+    }
+
+    @Test func unreachableHelperIsRetriedWithinTheBound() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 2)
+        let client = client(opener, clock: clock)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .milliseconds(250)) == 1)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .milliseconds(500)) == 1)
+        guard let helper = await opener.helpers.next() else {
+            Issue.record("no third attempt")
+            return
+        }
+        guard case .hello? = await helper.next() else {
+            Issue.record("no hello")
+            return
+        }
+        helper.send(Self.ack)
+        guard case .listSessions? = await helper.next() else {
+            Issue.record("the queued list wasn't sent")
+            return
+        }
+        let info = HostSessionInfo(id: UUID(), pid: 9, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running)
+        helper.send(.sessions([info]))
+        #expect(await lists.next() == .some([info]))
+        #expect(opener.openCount == 3)
+        helper.close()
+    }
+
+    @Test func retryGivesUpAfterTheBound() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: .max)
+        let client = client(opener, clock: clock)
+        let status = statuses(client)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        // Each attempt fails at once; advancing 2 s releases each retry. The
+        // tenth sleep starts at 18 s (18 + 2 <= 20); the attempt at 20 s is
+        // the last.
+        for _ in 0..<10 {
+            #expect(await clock.waitForSleepers(1))
+            #expect(await clock.advance(by: .seconds(2)) == 1)
+        }
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } == .unavailable("rejected (-67065)"))
+        #expect(await lists.next() == .some(nil))
+        #expect(await failed.next() == true)
+        #expect(opener.openCount == 11)
+    }
+
+    @Test func eachFailedAttemptNudgesTheHelper() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 2)
+        let nudges = NudgeCounter()
+        let client = client(opener, clock: clock, nudges: nudges)
+        client.start()
+        #expect(await clock.waitForSleepers(1))
+        #expect(nudges.value == 1)
+        await clock.advance(by: .milliseconds(250))
+        #expect(await clock.waitForSleepers(1))
+        #expect(nudges.value == 2)
+        await clock.advance(by: .milliseconds(500))
+        guard let helper = await opener.helpers.next() else { return }
+        _ = await helper.next()
+        helper.send(Self.ack)
+        let status = statuses(client)
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        #expect(nudges.value == 2)
+        helper.close()
+    }
+
+    @Test func closeBeforeHelloAckIsRetried() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 0)
+        let client = client(opener, clock: clock)
+        let status = statuses(client)
+        client.start()
+        guard let first = await opener.helpers.next(), case .hello? = await first.next() else { return }
+        first.close()
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .milliseconds(250))
+        guard let second = await opener.helpers.next(), case .hello? = await second.next() else {
+            Issue.record("no retry after the close")
+            return
+        }
+        second.send(Self.ack)
+        #expect(await status.next { if case .connected = $0 { true } else { false } } != nil)
+        second.close()
+    }
+
+    @Test func versionMismatchIsNotRetried() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 0)
+        let client = client(opener, clock: clock)
+        let status = statuses(client)
+        client.start()
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else { return }
+        helper.send(.error(HostErrorReply(code: .protocolMismatch, message: "v2 helper")))
+        helper.close()
+        #expect(await status.next { if case .versionMismatch = $0 { true } else { false } } != nil)
+        client.send(.heartbeat)
+        #expect(opener.openCount == 1)
+    }
+
+    @Test func lossAfterHelloAckIsNotRetried() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 0)
+        let client = client(opener, clock: clock)
+        let status = statuses(client)
+        client.start()
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else { return }
+        helper.send(Self.ack)
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        helper.close()
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } != nil)
+        #expect(opener.openCount == 1)
+    }
+}

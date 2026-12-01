@@ -1,0 +1,79 @@
+// PTYShimTests.swift
+
+import Darwin
+import Foundation
+import HostProtocol
+import Testing
+
+/// Real children on real PTYs: `nonisolated`, readiness is the master's
+/// readability, and every child is reaped off the main actor.
+nonisolated struct PTYShimTests {
+    private func run(_ script: String, env: [String: String] = ["PATH": "/usr/bin:/bin"], cwd: String = "/", cols: UInt16 = 80, rows: UInt16 = 24) async throws -> (output: String, exitCode: Int32) {
+        let spec = SpawnSpec(path: "/bin/sh", argv: ["sh", "-c", script], env: env, cwd: cwd, cols: cols, rows: rows)
+        let child = try ShimPTYSpawner().spawn(spec, xpixel: 0, ypixel: 0)
+        let output = await PTYMasterReader.readToEnd(fd: child.masterFD)
+        // The child closed its slave, so it has exited or is about to.
+        close(child.masterFD)
+        var status: Int32 = 0
+        let reaped = waitpid(child.pid, &status, 0)
+        #expect(reaped == child.pid)
+        let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+        return (try #require(output), code)
+    }
+
+    @Test func spawnedChildHasControllingTTY() async throws {
+        let result = try await run("tty; stty size", cols: 101, rows: 33)
+        #expect(result.output.contains("/dev/ttys"))
+        #expect(result.output.contains("33 101"))
+        #expect(result.exitCode == 0)
+    }
+
+    @Test func childIsSessionLeader() async throws {
+        let result = try await run("ps -o pid=,pgid=,tpgid= -p $$")
+        let fields = result.output.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        try #require(fields.count == 3)
+        #expect(fields[0] == fields[1])
+        #expect(fields[0] == fields[2])
+    }
+
+    @Test func childSignalDispositionsAreDefault() async throws {
+        var previous = sigaction()
+        var ignore = sigaction()
+        ignore.__sigaction_u.__sa_handler = SIG_IGN
+        sigaction(SIGPIPE, &ignore, &previous)
+        defer { sigaction(SIGPIPE, &previous, nil) }
+        let result = try await run("kill -PIPE $$; echo survived")
+        #expect(!result.output.contains("survived"))
+        #expect(result.exitCode == 128 + SIGPIPE)
+    }
+
+    @Test func execFailureReturnsErrno() {
+        let spec = SpawnSpec(path: "/nonexistent/batty-shell", argv: ["x"], env: [:], cwd: "/", cols: 80, rows: 24)
+        #expect(throws: PTYSpawnError(errno: ENOENT)) {
+            try ShimPTYSpawner().spawn(spec, xpixel: 0, ypixel: 0)
+        }
+    }
+
+    @Test func envAndCwdReachChild() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pty-shim-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let result = try await run("echo \"FOO=$FOO\"; pwd -P", env: ["PATH": "/usr/bin:/bin", "FOO": "bar baz"], cwd: directory.path)
+        #expect(result.output.contains("FOO=bar baz"))
+        #expect(result.output.contains(directory.resolvingSymlinksInPath().path))
+    }
+
+    @Test func missingCwdFallsBackToRoot() async throws {
+        let result = try await run("pwd -P", cwd: "/nonexistent/batty-cwd")
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "/")
+    }
+
+    @Test func onlyStdioFdsInherited() async throws {
+        // `ls` opens two descriptors of its own (measured with `/bin/sh -c
+        // 'ls /dev/fd'` from a shell), so anything beyond 0-4 leaked.
+        let result = try await run("ls /dev/fd")
+        let fds = Set(result.output.split(whereSeparator: \.isWhitespace).compactMap { Int($0) })
+        #expect(fds.isSuperset(of: [0, 1, 2]))
+        #expect(fds.subtracting([0, 1, 2]).count <= 2, "\(result.output)")
+    }
+}

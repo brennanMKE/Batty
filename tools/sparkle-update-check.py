@@ -205,14 +205,26 @@ def run_checks(a):
         results["app-version"] = None
 
     # 2. helper-connection
+    # A -67065 on its own is not a failure (#0716): the first attempt
+    # against the not-yet-exec'd host is rejected by design, and that
+    # rejection nudges the host to restart in place. The app must end up
+    # connected and attached, with no fallback.
+    rejections = sum("-67065" in l for l in logs)
     detail = None
-    if any("-67065" in l for l in logs):
-        detail = "helper unavailable after update: -67065"
-    else:
-        for phrase in ("terminal helper connection: unavailable", "restore: helper unavailable"):
-            if any(phrase in l for l in logs):
-                detail = f"helper unavailable after update: {phrase}"
-                break
+    last_unavailable = max((k for k, l in enumerate(logs) if "terminal helper connection: unavailable" in l), default=-1)
+    last_connected = max((k for k, l in enumerate(logs) if "connected to helper pid=" in l), default=-1)
+    attached = any(re.search(r"restore: tabs=\d+ attach=[1-9]", l) for l in logs)
+    rule = "fails on: final `terminal helper connection: unavailable`, `restore: helper unavailable`, `falls back to an in-process PTY`, or no restore with attach"
+    if any("restore: helper unavailable" in l for l in logs):
+        detail = "helper unavailable after update: restore: helper unavailable"
+    elif any("falls back to an in-process PTY" in l for l in logs):
+        detail = "helper unavailable after update: a Tab fell back to an in-process PTY"
+    elif last_unavailable > last_connected:
+        detail = "helper unavailable after update: terminal helper connection: unavailable (no later connect)"
+    elif not attached:
+        detail = "helper unavailable after update: no restore with attach"
+    if detail:
+        detail += f" (-67065 seen {rejections}x; {rule})"
     results["helper-connection"] = detail
 
     # 3. restore-attach

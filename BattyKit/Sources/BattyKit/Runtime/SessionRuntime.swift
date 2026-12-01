@@ -23,15 +23,16 @@ public final class SessionRuntime: Identifiable {
     @ObservationIgnored var appliedTerminalThemeName: String?
 
     /// This Session's Theme override, per appearance. An unset or unknown
-    /// slot follows the global `ThemePreference`. Not persisted, apart from
-    /// a Project restoring it at open and Update Project capturing it.
+    /// slot follows the global `ThemePreference`. A Project restores it at
+    /// open and Update Project captures it; the terminal layout snapshot
+    /// (`HostLayoutSnapshot`) keeps it across a restart.
     public var themeOverride: ThemePair? = nil {
         didSet { tree.setSessionThemeOverride(themeOverride) }
     }
     /// This Session's terminal background. `nil` follows the app-wide default;
     /// a non-nil value is complete, and a Pane's own override still beats it.
-    /// Not persisted, apart from a Project restoring it at open and Update
-    /// Project capturing it.
+    /// A Project restores it at open and Update Project captures it; the
+    /// terminal layout snapshot keeps it across a restart.
     public private(set) var backgroundOverride: TerminalBackgroundSettings?
     /// The Session opened without its Project's image (missing, rejected or
     /// not yet downloaded). While set, Update Project keeps the stored image
@@ -69,12 +70,12 @@ public final class SessionRuntime: Identifiable {
     /// re-derivation on reset). Not persisted — resets to `false` on every
     /// launch, same as every other `SessionRuntime` UI-state field.
     public var colorOverride: Bool
-    /// The Project this Session was opened from, if any. Informational and
-    /// in-memory only: never persisted, and nothing writes it back to the
-    /// Project.
+    /// The Project this Session was opened from, if any. Nothing writes it
+    /// back to the Project. Only the terminal layout snapshot persists it,
+    /// and a restore drops it once the Project is gone.
     public internal(set) var projectID: UUID?
     /// The backing Project's symbol, copied at open and refreshed when the
-    /// Project is saved. In-memory only, like `projectID`; the Sidebar row
+    /// Project is saved. Persisted only with `projectID`; the Sidebar row
     /// reads this rather than looking the Project up from `body`.
     public internal(set) var projectSymbol: ProjectSymbol?
     /// The Session's pending Reminder, at most one. The Sidebar row's badge
@@ -275,6 +276,31 @@ public final class SessionRuntime: Identifiable {
     public var focusedTerminalPane: PaneRuntime? {
         let pane = focusedPaneAnyKind
         return pane.kind == .terminal ? pane : nil
+    }
+}
+
+extension SessionRuntime {
+    /// Makes this the Session of Project `id`, the link Save as Project ›
+    /// Update, Edit Project and the Sidebar go by, with the symbol its row
+    /// draws. Opening a Project and restoring a Session both link here.
+    func linkProject(id: UUID, symbol: ProjectSymbol?, symbolName: String?) {
+        projectID = id
+        projectSymbol = symbol
+        projectSymbolName = symbolName
+    }
+
+    /// Turns a restored Session whose Project is gone into a plain Session:
+    /// its look stays, and nothing it carried for the Project does.
+    func unlinkProject() {
+        projectID = nil
+        projectSymbol = nil
+        projectSymbolName = nil
+        pendingProjectImage = false
+        if projectBackgroundImageProblem != nil { projectBackgroundImageProblem = nil }
+        for pane in tree.allPanes {
+            pane.projectBackgroundSeed = nil
+            for tab in pane.tabs { tab.projectBackgroundSeed = nil }
+        }
     }
 }
 

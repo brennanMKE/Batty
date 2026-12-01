@@ -1,0 +1,146 @@
+// HostSocketTransport.swift
+
+import Foundation
+import HostProtocol
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "HostSocketTransport")
+
+/// A Terminal Session BattyHost owns, reached through ``HostClient``. Quitting
+/// the app leaves it running; `close` ends it.
+nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Sendable {
+    private let client: HostClient
+    private let lock = NSLock()
+    private var sessionID: UUID?
+    private var events: (@Sendable (TransportEvent) -> Void)?
+    private var pid: Int32?
+    /// A restored Tab's Terminal Session id, known before `attach` binds
+    /// it, so closing a Tab that was never shown still ends its shell.
+    private var restoredSessionID: UUID?
+
+    init(client: HostClient, restoredSessionID: UUID? = nil) {
+        self.client = client
+        self.restoredSessionID = restoredSessionID
+    }
+
+    /// The shell's pid, once the helper has reported it.
+    var shellPID: Int32? {
+        lock.withLock { pid }
+    }
+
+    func start(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16, events: @escaping @Sendable (TransportEvent) -> Void) {
+        bind(sessionID, events)
+        let metadata = HostClientPlacement(spec: spec).encoded()
+        client.send(.create(HostCreate(sessionID: sessionID, spec: spec, xpixel: xpixel, ypixel: ypixel, clientMetadata: metadata))) {
+            events(.unavailable("Couldn't reach the terminal helper."))
+        }
+    }
+
+    func attach(sessionID: UUID, events: @escaping @Sendable (TransportEvent) -> Void) {
+        bind(sessionID, events)
+        client.send(.attach(sessionID: sessionID)) {
+            events(.unavailable("Couldn't reach the terminal helper."))
+        }
+    }
+
+    func sendInput(_ data: Data) {
+        guard let id = lock.withLock({ sessionID }) else { return }
+        var offset = 0
+        while offset < data.count {
+            let end = min(offset + HostFrame.maxDataChunk, data.count)
+            client.send(.input(sessionID: id, data.subdata(in: offset..<end)))
+            offset = end
+        }
+    }
+
+    func resize(cols: UInt16, rows: UInt16, xpixel: UInt16, ypixel: UInt16) {
+        guard let id = lock.withLock({ sessionID }) else { return }
+        client.send(.resize(HostResize(sessionID: id, cols: cols, rows: rows, xpixel: xpixel, ypixel: ypixel)))
+    }
+
+    func close() {
+        let restored = lock.withLock { restoredSessionID }
+        guard let id = unbind() ?? restored else { return }
+        client.send(.close(sessionID: id))
+    }
+
+    func detach() {
+        guard let id = unbind() else { return }
+        client.send(.detach(sessionID: id))
+    }
+
+    func forget() {
+        guard let id = lock.withLock({ sessionID }) else { return }
+        client.send(.forget(sessionID: id))
+    }
+
+    private func bind(_ id: UUID, _ events: @escaping @Sendable (TransportEvent) -> Void) {
+        lock.withLock {
+            sessionID = id
+            self.events = events
+        }
+        client.register(id) { [weak self] message in self?.handle(message) }
+    }
+
+    private func unbind() -> UUID? {
+        let id: UUID? = lock.withLock {
+            defer {
+                sessionID = nil
+                events = nil
+                restoredSessionID = nil
+            }
+            return sessionID
+        }
+        if let id { client.unregister(id) }
+        return id
+    }
+
+    func handle(_ message: HostMessage) {
+        guard let events = lock.withLock({ self.events }) else { return }
+        switch message {
+        case .created(_, let pid):
+            lock.withLock { self.pid = pid }
+        case .attached(let info):
+            lock.withLock { self.pid = info.pid }
+        case .output(_, let bytes):
+            events(.output(bytes))
+        case .snapshot(_, let bytes):
+            events(.snapshot(bytes))
+        case .exited(let exited):
+            events(.exited(status: exited.status, runtimeMilliseconds: exited.runtimeMilliseconds))
+        case .error(let error):
+            logger.error("helper error for a terminal: \(error.message, privacy: .public)")
+            events(.failed(error.message))
+        default:
+            break
+        }
+    }
+}
+
+/// Where a Terminal Session's Tab lived, as `clientMetadata` in the helper.
+/// The restore pass uses it for a Terminal Session the layout snapshot
+/// doesn't list (one created just before a crash): it goes back into its
+/// Pane if that Pane was restored.
+nonisolated struct HostClientPlacement: Codable, Sendable, Equatable {
+    var paneID: UUID?
+    var sessionID: UUID?
+
+    init(paneID: UUID?, sessionID: UUID?) {
+        self.paneID = paneID
+        self.sessionID = sessionID
+    }
+
+    /// From the `BATTY_PANE_ID`/`BATTY_SESSION_ID` the spec already carries.
+    init(spec: SpawnSpec) {
+        self.init(paneID: spec.env["BATTY_PANE_ID"].flatMap(UUID.init(uuidString:)), sessionID: spec.env["BATTY_SESSION_ID"].flatMap(UUID.init(uuidString:)))
+    }
+
+    func encoded() -> Data? {
+        try? JSONEncoder().encode(self)
+    }
+
+    static func decode(_ data: Data?) -> HostClientPlacement? {
+        guard let data else { return nil }
+        return try? JSONDecoder().decode(HostClientPlacement.self, from: data)
+    }
+}

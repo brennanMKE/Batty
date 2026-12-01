@@ -84,6 +84,29 @@ public nonisolated protocol ProcessTableReading: AnyObject, Sendable {
     /// The environment strings (`NAME=value`) of a same-user process, or nil
     /// when it can't be read.
     func environment(of pid: pid_t) -> [String]?
+    /// Processes whose children are Tab shells: Batty, and BattyHost when a
+    /// Tab runs there (#0696).
+    var shellParentPids: Set<pid_t> { get }
+}
+
+nonisolated extension ProcessTableReading {
+    public var shellParentPids: Set<pid_t> {
+        var parents: Set<pid_t> = [selfPid]
+        if let helper = HostProcessIdentity.helperPID { parents.insert(helper) }
+        return parents
+    }
+}
+
+/// The BattyHost pid while the app is connected to it (#0696), so process
+/// lookups find shells it parents and never stop the helper itself.
+public nonisolated enum HostProcessIdentity {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var pid: pid_t?
+
+    public static var helperPID: pid_t? {
+        get { lock.withLock { pid } }
+        set { lock.withLock { pid = newValue } }
+    }
 }
 
 /// The moment before a server's terminal Tab was created, so its shell
@@ -164,13 +187,19 @@ public nonisolated enum ServerJobResolver {
     ///   fresh shell.
     /// - Without a listener: the only hidden-environment shell whose Batty
     ///   child started after `baseline`, a hint until a listener confirms it.
-    /// Anything ambiguous is nil, so Stop refuses.
-    public static func locateTabShell(tabID: UUID, spawnedAfter baseline: ShellSpawnBaseline?, listener: pid_t? = nil, tentative: ProcessStamp? = nil, snapshot: ProcessSnapshot, table: ProcessTableReading) -> ProcessRecord? {
-        let selfPid = table.selfPid
+    /// Anything ambiguous is nil, so Stop refuses. Tab shells are Batty's or
+    /// BattyHost's children (`shellParentPids`).
+    public static func locateTabShell(tabID: UUID, spawnedAfter baseline: ShellSpawnBaseline?, listener: pid_t? = nil, tentative: ProcessStamp? = nil, snapshot: ProcessSnapshot, table: ProcessTableReading, reportedShellPID: pid_t? = nil) -> ProcessRecord? {
+        let parents = table.shellParentPids
         let uid = getuid()
+        // A pid the PTY host reported for this Tab is exact, when it is
+        // still that host's live child.
+        if let reportedShellPID, let record = snapshot.records[reportedShellPID], parents.contains(record.ppid), record.uid == uid, !record.isZombie {
+            return record
+        }
         let entry = tabEnvironmentEntry(tabID)
         var shells: [(shell: ProcessRecord, battyChild: ProcessRecord)] = []
-        for child in snapshot.records.values where child.ppid == selfPid && !child.isZombie {
+        for child in snapshot.records.values where parents.contains(child.ppid) && !child.isZombie {
             if child.uid == uid {
                 shells.append((child, child))
             } else {
@@ -221,7 +250,9 @@ public nonisolated enum ServerJobResolver {
 
     /// Batty and every ancestor of Batty.
     static func protectedPids(selfPid: pid_t, snapshot: ProcessSnapshot) -> Set<pid_t> {
-        Set([selfPid] + snapshot.ancestors(of: selfPid))
+        var pids = Set([selfPid] + snapshot.ancestors(of: selfPid))
+        if let helper = HostProcessIdentity.helperPID { pids.insert(helper) }
+        return pids
     }
 
     /// The groups of Batty and its ancestors, plus 0 and 1.

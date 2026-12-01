@@ -31,6 +31,8 @@ public struct BattyCommands: Commands {
     @AppStorage(ThemePreference.darkDefaultsKey) private var darkThemeName: String = ""
     @AppStorage(ThemePreference.lightDefaultsKey) private var lightThemeName: String = ""
     @AppStorage(SettingsPreference.cmdNumberTargetKey) private var cmdNumberTarget: String = SettingsPreference.defaultCmdNumberTarget
+    /// #0696: File › Restart shows only with this opt-in and `FeatureFlags.ptyHost`.
+    @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = false
     @Environment(\.colorScheme) private var colorScheme
 
     /// The theme name for whichever appearance is currently active.
@@ -187,6 +189,17 @@ public struct BattyCommands: Commands {
                     }
                 } label: {
                     Label("Open Project", systemImage: "folder")
+                }
+
+                if HostRestart.isAvailable(flags: store.featureFlags, optIn: keepTerminalsRunning) {
+                    Divider()
+
+                    Button {
+                        logger.info("File → Restart")
+                        HostRestart.request()
+                    } label: {
+                        Label("Restart", systemImage: "arrow.clockwise")
+                    }
                 }
             }
 

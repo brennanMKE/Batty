@@ -1,0 +1,22 @@
+# Keys libghostty's exec backend adds to or overrides in a Batty Tab's zsh
+# environment, measured 2026-11-19 (#0696) with `env | sort` in an exec Tab
+# at libghostty-spm a2565cc (Ghostty c4e16970a), cursor blink on. Values are
+# placeholders; keys inherited unchanged from the app are left out.
+# BATTY_BUNDLE_ID added 2026-11-30, after main set it for exec Tabs (#0742).
+BATTY_BUNDLE_ID=co.sstools.Batty.beta
+BATTY_PANE_ID=<uuid>
+BATTY_SESSION_ID=<uuid>
+BATTY_TAB_ID=<uuid>
+COLORTERM=truecolor
+GHOSTTY_BIN_DIR=<app executable dir>
+GHOSTTY_RESOURCES_DIR=<bundle>/Ghostty
+GHOSTTY_SHELL_FEATURES=cursor:blink,path,ssh-env,title
+GHOSTTY_SURFACE_ID=<surface pointer>
+MANPATH=<inherited>:<bundle>/Ghostty/../man
+PATH=<inherited minus Contents/MacOS>:<bundle>/Contents/Resources/bin
+PWD=<cwd>
+TERM=xterm-ghostty
+TERM_PROGRAM=ghostty
+TERM_PROGRAM_VERSION=<ghostty version>
+TERMINFO=<bundle>/terminfo
+XDG_DATA_DIRS=<inherited>:<bundle>/Ghostty/..

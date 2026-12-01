@@ -1,0 +1,403 @@
+// HostTerminalBridge.swift
+
+import Foundation
+import GhosttyTerminal
+import HostProtocol
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "HostTerminalBridge")
+
+/// What the bridge needs from the surface side. `InMemoryTerminalSession` in
+/// production; a recording stand-in in tests, because its test initializer
+/// is internal to its package.
+nonisolated protocol HostSurfaceSink: AnyObject, Sendable {
+    func receive(_ data: Data)
+    func finish(exitCode: UInt32, runtimeMilliseconds: UInt64)
+    func waitForPendingOutput()
+}
+
+extension InMemoryTerminalSession: HostSurfaceSink {}
+
+/// Set once the app has decided to quit, so closing surfaces on the way out
+/// detaches Terminal Sessions instead of ending them.
+public nonisolated enum HostTerminalLifecycle {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var terminating = false
+
+    static var isTerminating: Bool {
+        lock.withLock { terminating }
+    }
+
+    public static func markTerminating() {
+        lock.withLock { terminating = true }
+    }
+
+    /// At launch: connects to BattyHost only when the flag and the opt-in are
+    /// both on, then runs the restore pass, which ends with `restoreComplete`.
+    /// Otherwise nothing looks the helper up, so launchd never starts it.
+    @MainActor
+    public static func connectIfEnabled(defaults: UserDefaults = .standard, store: AppStateStore = .shared) {
+        guard SettingsPreference.ptyHostEnabled(flags: .resolved(), defaults: defaults) else { return }
+        HostQuitGuard.shared.setOptIn(true)
+        HostRestart.reportPreviousRestart()
+        HostClientStatusModel.shared.observe()
+        HostClient.shared.start()
+        HostSessionPersistence.shared.startPersisting(store: store)
+        store.hostRestore.run(client: .shared, store: store)
+    }
+}
+
+/// Joins one Tab's `.inMemory` surface to a ``TerminalTransport``. The
+/// surface calls `handleWrite`/`handleResize` from its own threads, and the
+/// transport delivers events on its queue, so state is lock-guarded.
+nonisolated final class HostTerminalBridge: @unchecked Sendable {
+    enum Mode: Sendable, Equatable {
+        case start
+        case reattach
+        /// Rebuilt from the layout snapshot at launch: waits for
+        /// ``resolveRestore(_:)`` before starting or attaching.
+        case restore
+    }
+
+    /// What the restore pass found in the helper for a restored Tab.
+    enum RestoreOutcome: Sendable, Equatable {
+        /// Running: attach, replay, then live.
+        case attach
+        /// Exited while Batty was gone: replay, say so once, `forget` it,
+        /// then start a fresh shell in the same Tab.
+        case exited(status: Int32)
+        /// The helper doesn't have it: a fresh shell.
+        case fresh
+    }
+
+    private struct Viewport: Equatable {
+        var cols: UInt16
+        var rows: UInt16
+        var xpixel: UInt16
+        var ypixel: UInt16
+    }
+
+    private enum Action {
+        case start
+        case attach
+    }
+
+    static let pendingInputLimit = 64 * 1024
+    /// After this many bytes go to the surface, the transport's queue waits
+    /// for the parser, so a fast producer stalls instead of piling up.
+    static let backpressureChunk = 256 * 1024
+
+    let tabID: UUID
+    private let lock = NSLock()
+    private var currentMode: Mode
+    private var transport: any TerminalTransport
+    /// A PTY in this process, used once if the helper can't be reached
+    /// before anything ran, so the Tab still gets a shell.
+    private let fallback: (@Sendable () -> any TerminalTransport)?
+    private var inputs: HostSpawnInputs
+    private var sink: (any HostSurfaceSink)?
+    private var started = false
+    private var closed = false
+    private var pendingInput = Data()
+    private var bytesSinceWait = 0
+    private var viewport: Viewport?
+    private var restoreOutcome: RestoreOutcome?
+    private var restartAfterExit = false
+    private var receivedOutput = false
+    /// Bumped on every start or attach; events from an earlier one (a
+    /// transport given up for the fallback) are ignored.
+    private var generation = 0
+    /// While replayed output is parsed, the surface's replies to queries in
+    /// it (DA, DSR, OSC colour) must not reach the live shell.
+    private var replaying = false
+
+    init(tabID: UUID, inputs: HostSpawnInputs, transport: any TerminalTransport, mode: Mode = .start, fallback: (@Sendable () -> any TerminalTransport)? = nil) {
+        self.tabID = tabID
+        self.inputs = inputs
+        self.transport = transport
+        self.currentMode = mode
+        self.fallback = fallback
+    }
+
+    deinit {
+        if !HostTerminalLifecycle.isTerminating {
+            transport.close()
+        }
+    }
+
+    /// A live bridge and the `InMemoryTerminalSession` its surface uses.
+    static func makeLive(tabID: UUID, inputs: HostSpawnInputs, transport: any TerminalTransport, mode: Mode = .start, fallback: (@Sendable () -> any TerminalTransport)? = nil) -> (HostTerminalBridge, InMemoryTerminalSession) {
+        let bridge = HostTerminalBridge(tabID: tabID, inputs: inputs, transport: transport, mode: mode, fallback: fallback)
+        let session = InMemoryTerminalSession(
+            write: { [weak bridge] data in bridge?.handleWrite(data) },
+            resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
+        )
+        bridge.setSink(session)
+        return (bridge, session)
+    }
+
+    var mode: Mode {
+        lock.withLock { currentMode }
+    }
+
+    func setSink(_ sink: any HostSurfaceSink) {
+        lock.withLock { self.sink = sink }
+    }
+
+    /// New Pane/Session ids before the first resize spawns the shell.
+    func updateInputs(_ update: (inout HostSpawnInputs) -> Void) {
+        lock.withLock { update(&inputs) }
+    }
+
+    /// The helper-reported shell pid, for process lookup.
+    var shellPID: pid_t? {
+        (lock.withLock { transport } as? HostSocketTransport)?.shellPID
+    }
+
+    var isStarted: Bool {
+        lock.withLock { started }
+    }
+
+    /// True once the helper was unreachable and the Tab moved to a PTY in
+    /// this process.
+    var isOnFallback: Bool {
+        lock.withLock { fallbackUsed }
+    }
+
+    private var fallbackUsed = false
+
+    func handleWrite(_ data: Data) {
+        lock.lock()
+        if closed || replaying {
+            lock.unlock()
+            return
+        }
+        guard started else {
+            let room = Self.pendingInputLimit - pendingInput.count
+            if room > 0 {
+                pendingInput.append(data.prefix(room))
+            }
+            if data.count > room {
+                logger.notice("input before start dropped tab=\(self.tabID, privacy: .public) bytes=\(data.count - max(room, 0), privacy: .public)")
+            }
+            lock.unlock()
+            return
+        }
+        let transport = transport
+        lock.unlock()
+        transport.sendInput(data)
+    }
+
+    func handleResize(_ viewport: InMemoryTerminalViewport) {
+        handleResize(cols: viewport.columns, rows: viewport.rows, xpixel: UInt16(clamping: viewport.widthPixels), ypixel: UInt16(clamping: viewport.heightPixels))
+    }
+
+    func handleResize(cols: UInt16, rows: UInt16, xpixel: UInt16, ypixel: UInt16) {
+        lock.lock()
+        if closed {
+            lock.unlock()
+            return
+        }
+        viewport = Viewport(cols: cols, rows: rows, xpixel: xpixel, ypixel: ypixel)
+        if started {
+            let transport = transport
+            lock.unlock()
+            transport.resize(cols: cols, rows: rows, xpixel: xpixel, ypixel: ypixel)
+            return
+        }
+        let waiting = currentMode == .restore && restoreOutcome == nil
+        lock.unlock()
+        if !waiting { begin() }
+    }
+
+    /// The restore pass's answer for a `.restore` Tab. It starts or attaches
+    /// now if the surface has already sized itself, else on its first resize.
+    func resolveRestore(_ outcome: RestoreOutcome) {
+        lock.lock()
+        guard currentMode == .restore, restoreOutcome == nil, !closed else {
+            lock.unlock()
+            return
+        }
+        restoreOutcome = outcome
+        let ready = viewport != nil && !started
+        lock.unlock()
+        if ready { begin() }
+    }
+
+    private func begin() {
+        lock.lock()
+        guard !started, !closed, let viewport else {
+            lock.unlock()
+            return
+        }
+        started = true
+        generation += 1
+        let current = generation
+        let action: Action
+        switch currentMode {
+        case .start:
+            action = .start
+        case .reattach:
+            action = .attach
+        case .restore:
+            switch restoreOutcome ?? .fresh {
+            case .attach:
+                action = .attach
+            case .exited:
+                restartAfterExit = true
+                action = .attach
+            case .fresh:
+                action = .start
+            }
+        }
+        let spec = HostSpawnSpecBuilder.build(inputs, cols: viewport.cols, rows: viewport.rows)
+        var held = Data()
+        if !restartAfterExit {
+            held = pendingInput
+            pendingInput = Data()
+        }
+        let transport = transport
+        lock.unlock()
+
+        let events: @Sendable (TransportEvent) -> Void = { [weak self] event in self?.handle(event, generation: current) }
+        switch action {
+        case .start:
+            transport.start(sessionID: tabID, spec: spec, xpixel: viewport.xpixel, ypixel: viewport.ypixel, events: events)
+        case .attach:
+            transport.attach(sessionID: tabID, events: events)
+            transport.resize(cols: viewport.cols, rows: viewport.rows, xpixel: viewport.xpixel, ypixel: viewport.ypixel)
+        }
+        if !held.isEmpty {
+            transport.sendInput(held)
+        }
+    }
+
+    func close() {
+        let (wasClosed, transport) = lock.withLock {
+            defer { closed = true }
+            return (closed, self.transport)
+        }
+        guard !wasClosed else { return }
+        transport.close()
+    }
+
+    /// Leaves the Terminal Session running in the helper: the app is
+    /// quitting, or its last Window is closing.
+    func detach() {
+        lock.withLock { transport }.detach()
+    }
+
+    func handle(_ event: TransportEvent) {
+        handle(event, generation: lock.withLock { generation })
+    }
+
+    private func handle(_ event: TransportEvent, generation eventGeneration: Int) {
+        let sink: (any HostSurfaceSink)? = lock.withLock { closed || eventGeneration != generation ? nil : self.sink }
+        guard let sink else { return }
+        switch event {
+        case .snapshot(let data):
+            lock.withLock { replaying = true }
+            sink.receive(data)
+            sink.waitForPendingOutput()
+            lock.withLock {
+                replaying = false
+                bytesSinceWait = 0
+            }
+        case .output(let data):
+            sink.receive(data)
+            let shouldWait = lock.withLock {
+                receivedOutput = true
+                bytesSinceWait += data.count
+                guard bytesSinceWait >= Self.backpressureChunk else { return false }
+                bytesSinceWait = 0
+                return true
+            }
+            if shouldWait {
+                sink.waitForPendingOutput()
+            }
+        case .exited(let status, let runtimeMilliseconds):
+            let restart = lock.withLock {
+                defer { restartAfterExit = false }
+                return restartAfterExit
+            }
+            if restart {
+                restartAfterShownExit(status: status, sink: sink)
+            } else {
+                sink.finish(exitCode: UInt32(bitPattern: status), runtimeMilliseconds: runtimeMilliseconds)
+            }
+        case .unavailable(let message):
+            if !fallBack(sink: sink) {
+                fail(message, sink: sink)
+            }
+        case .failed(let message):
+            fail(message, sink: sink)
+        }
+    }
+
+    private func fail(_ message: String, sink: any HostSurfaceSink) {
+        sink.receive(Self.dimmedLine(message))
+        sink.finish(exitCode: 127, runtimeMilliseconds: 0)
+    }
+
+    static func dimmedLine(_ text: String) -> Data {
+        Data("\r\n\u{1B}[2m\(text)\u{1B}[0m\r\n".utf8)
+    }
+
+    static func exitedWhileAwayMessage(status: Int32) -> String {
+        "[Process exited (code \(status)) while Batty was closed. New shell started.]"
+    }
+
+    static let fallbackMessage = "[The terminal helper isn't available. This tab runs inside Batty and ends when Batty quits.]"
+
+    /// U4: the shell ended while Batty was gone. Its replay is on screen;
+    /// say so once, drop the helper's record, and start a new shell in the
+    /// same Tab so the layout stays whole.
+    private func restartAfterShownExit(status: Int32, sink: any HostSurfaceSink) {
+        sink.receive(Self.dimmedLine(Self.exitedWhileAwayMessage(status: status)))
+        lock.lock()
+        guard !closed, let viewport else {
+            lock.unlock()
+            return
+        }
+        generation += 1
+        let current = generation
+        let spec = HostSpawnSpecBuilder.build(inputs, cols: viewport.cols, rows: viewport.rows)
+        let held = pendingInput
+        pendingInput = Data()
+        let transport = transport
+        lock.unlock()
+        transport.forget()
+        transport.start(sessionID: tabID, spec: spec, xpixel: viewport.xpixel, ypixel: viewport.ypixel) { [weak self] event in
+            self?.handle(event, generation: current)
+        }
+        if !held.isEmpty {
+            transport.sendInput(held)
+        }
+    }
+
+    /// Moves to the in-process PTY when the helper couldn't be reached and
+    /// nothing has run yet. Returns false when there is no fallback, it was
+    /// already used, or the Terminal Session had already produced output.
+    private func fallBack(sink: any HostSurfaceSink) -> Bool {
+        lock.lock()
+        guard let fallback, !fallbackUsed, !receivedOutput, !closed else {
+            lock.unlock()
+            return false
+        }
+        fallbackUsed = true
+        let previous = transport
+        transport = fallback()
+        currentMode = .start
+        restoreOutcome = nil
+        restartAfterExit = false
+        replaying = false
+        started = false
+        generation += 1
+        lock.unlock()
+        previous.detach()
+        logger.notice("helper unavailable; tab=\(self.tabID, privacy: .public) falls back to an in-process PTY")
+        sink.receive(Self.dimmedLine(Self.fallbackMessage))
+        begin()
+        return true
+    }
+}

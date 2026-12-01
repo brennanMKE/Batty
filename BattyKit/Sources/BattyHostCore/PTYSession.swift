@@ -1,0 +1,270 @@
+// PTYSession.swift
+
+import Darwin
+import Foundation
+import HostProtocol
+import os
+
+nonisolated private let logger = Logger(subsystem: HostLogging.subsystem, category: "PTYSession")
+
+/// One Terminal Session the helper owns: the master, its output ring and the
+/// client it streams to. Confined to the supervisor's queue.
+nonisolated final class PTYSession: @unchecked Sendable {
+    static let readChunk = HostFrame.maxDataChunk
+    static let pendingInputLimit = 1024 * 1024
+
+    let id: UUID
+    let pid: pid_t
+    let createdAt: Date
+    private let startedUptime: UInt64
+    private let queue: DispatchQueue
+    private(set) var masterFD: Int32
+    private var readSource: DispatchSourceRead?
+    private var readSuspended = false
+    private var writeSource: DispatchSourceWrite?
+    private var writeSourceSuspended = true
+    private var pendingInput = Data()
+    private(set) var ring: ByteRing
+    private(set) var modes = OutputModeTracker()
+    var cols: UInt16
+    var rows: UInt16
+    var clientMetadata: Data?
+    var attachedClient: HostClientConnection?
+    private(set) var exitStatus: Int32?
+    var closing = false
+    var watch: HostScheduledWork?
+    var unclaimedTimer: HostScheduledWork?
+    var unclaimedDeadline: Date?
+
+    /// Each chunk read from the master, after it went into the ring.
+    var onOutput: ((PTYSession, Data) -> Void)?
+
+    init(id: UUID, child: SpawnedChild, cols: UInt16, rows: UInt16, createdAt: Date, ringCapacity: Int, clientMetadata: Data?, queue: DispatchQueue) {
+        self.id = id
+        self.pid = child.pid
+        self.masterFD = child.masterFD
+        self.cols = cols
+        self.rows = rows
+        self.createdAt = createdAt
+        self.ring = ByteRing(capacity: ringCapacity)
+        self.clientMetadata = clientMetadata
+        self.queue = queue
+        self.startedUptime = DispatchTime.now().uptimeNanoseconds
+    }
+
+    /// A Terminal Session handed over across exec (#0716), on the master
+    /// it inherited (or -1). Call `start()` when the master is valid.
+    init(restoring state: HostHandoffState.Session, queue: DispatchQueue) {
+        self.id = state.id
+        self.pid = state.pid
+        self.masterFD = state.masterFD
+        self.cols = state.cols
+        self.rows = state.rows
+        self.createdAt = state.createdAt
+        self.startedUptime = state.startedUptimeNanoseconds
+        self.ring = ByteRing(capacity: state.ring.capacity, restoring: state.ring.contents, totalWritten: state.ring.totalWritten)
+        self.modes = state.modes
+        self.clientMetadata = state.clientMetadata
+        self.exitStatus = state.exitStatus
+        self.closing = state.closing
+        self.pendingInput = state.pendingInput
+        self.unclaimedDeadline = state.unclaimedDeadline
+        self.queue = queue
+    }
+
+    func handoffState() -> HostHandoffState.Session {
+        HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: pendingInput, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes)
+    }
+
+    /// Forgets the master without closing it, for a session whose
+    /// descriptor turned out invalid after a handoff.
+    func abandonMaster() {
+        masterFD = -1
+        pendingInput.removeAll()
+    }
+
+    /// Writes input that was still pending when the state was handed over.
+    func flushRestoredInput() {
+        if !pendingInput.isEmpty { flushInput() }
+    }
+
+    deinit {
+        // A dispatch source released while suspended or never resumed aborts
+        // the process.
+        closeMaster()
+    }
+
+    var isExited: Bool { exitStatus != nil }
+    var isReadingSuspended: Bool { readSuspended }
+
+    var runtimeMilliseconds: UInt64 {
+        (DispatchTime.now().uptimeNanoseconds - startedUptime) / 1_000_000
+    }
+
+    /// The ring as a client should replay it (``OutputModeTracker/replay(of:)``).
+    func replaySnapshot() -> Data {
+        modes.replay(of: ring.contents())
+    }
+
+    func info() -> HostSessionInfo {
+        let state: HostSessionInfo.State = if let exitStatus { .exited(status: exitStatus) } else if closing { .closing } else { .running }
+        return HostSessionInfo(id: id, pid: pid, title: modes.title, cwd: modes.workingDirectory, cols: cols, rows: rows, createdAt: createdAt, state: state, clientMetadata: clientMetadata, bufferedBytes: ring.count, attached: attachedClient != nil)
+    }
+
+    func start() {
+        let fd = masterFD
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        // Closed once neither source watches it any more.
+        let closer = FDCloser(fd: fd, users: 2)
+        let read = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        read.setEventHandler { [weak self] in self?.readAvailable(maxChunks: 4) }
+        read.setCancelHandler { closer.release() }
+        readSource = read
+        let write = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+        write.setEventHandler { [weak self] in self?.flushInput() }
+        write.setCancelHandler { closer.release() }
+        writeSource = write
+        read.resume()
+    }
+
+    func suspendReading() {
+        guard let readSource, !readSuspended else { return }
+        readSuspended = true
+        readSource.suspend()
+    }
+
+    func resumeReading() {
+        guard let readSource, readSuspended else { return }
+        readSuspended = false
+        readSource.resume()
+    }
+
+    func write(_ data: Data) {
+        guard masterFD >= 0, !isExited, !closing else { return }
+        let room = Self.pendingInputLimit - pendingInput.count
+        if data.count > room {
+            logger.notice("input dropped session=\(self.id, privacy: .public) bytes=\(data.count - max(room, 0), privacy: .public)")
+        }
+        if room > 0 { pendingInput.append(data.prefix(room)) }
+        flushInput()
+    }
+
+    /// Reads whatever the master has right now, up to EOF. Used before
+    /// reporting an exit, so the last output isn't lost.
+    func drain() {
+        while masterFD >= 0, readAvailable(maxChunks: 1, draining: true) {}
+    }
+
+    /// Records the status; the master stays open until `closeMaster`.
+    func markExited(status: Int32) {
+        exitStatus = status
+    }
+
+    /// Hangs up the tty and frees the descriptor.
+    func closeMaster() {
+        guard masterFD >= 0 else { return }
+        masterFD = -1
+        pendingInput.removeAll()
+        if let writeSource {
+            if writeSourceSuspended {
+                writeSourceSuspended = false
+                writeSource.resume()
+            }
+            writeSource.cancel()
+            self.writeSource = nil
+        }
+        if let readSource {
+            if readSuspended {
+                readSuspended = false
+                readSource.resume()
+            }
+            readSource.cancel()
+            self.readSource = nil
+        }
+    }
+
+    /// Returns true when it read something and more may follow.
+    @discardableResult
+    private func readAvailable(maxChunks: Int, draining: Bool = false) -> Bool {
+        var buffer = [UInt8](repeating: 0, count: Self.readChunk)
+        for _ in 0..<maxChunks {
+            guard masterFD >= 0, readSource != nil else { return false }
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(masterFD, $0.baseAddress, Self.readChunk) }
+            if count > 0 {
+                let chunk = Data(buffer[0..<count])
+                ring.append(chunk)
+                modes.feed(chunk)
+                onOutput?(self, chunk)
+                if readSuspended, !draining { return false }
+                continue
+            }
+            if count < 0, errno == EAGAIN || errno == EINTR { return false }
+            // 0 or EIO: no slave descriptor is open any more. The exit
+            // watcher reports the status.
+            stopReading()
+            return false
+        }
+        return true
+    }
+
+    private func stopReading() {
+        guard let readSource else { return }
+        if readSuspended {
+            readSuspended = false
+            readSource.resume()
+        }
+        readSource.cancel()
+        self.readSource = nil
+    }
+
+    private func flushInput() {
+        guard masterFD >= 0 else { return }
+        while !pendingInput.isEmpty {
+            let written = pendingInput.withUnsafeBytes { Darwin.write(masterFD, $0.baseAddress, $0.count) }
+            if written > 0 {
+                pendingInput.removeFirst(written)
+                continue
+            }
+            if written < 0, errno == EINTR { continue }
+            if written < 0, errno == EAGAIN {
+                if writeSourceSuspended {
+                    writeSourceSuspended = false
+                    writeSource?.resume()
+                }
+                return
+            }
+            logger.notice("input write failed session=\(self.id, privacy: .public) errno=\(errno, privacy: .public)")
+            pendingInput.removeAll()
+            break
+        }
+        if !writeSourceSuspended {
+            writeSourceSuspended = true
+            writeSource?.suspend()
+        }
+    }
+}
+
+/// Closes a descriptor once every dispatch source watching it has run its
+/// cancel handler. Closing it from one source's handler while another still
+/// monitors it makes libdispatch report "monitored resource vanished before
+/// the source cancel handler was invoked".
+nonisolated final class FDCloser: @unchecked Sendable {
+    private let lock = NSLock()
+    private let fd: Int32
+    private var users: Int
+    private let closeFD: @Sendable (Int32) -> Void
+
+    init(fd: Int32, users: Int, close: @escaping @Sendable (Int32) -> Void = { _ = Darwin.close($0) }) {
+        self.fd = fd
+        self.users = users
+        self.closeFD = close
+    }
+
+    func release() {
+        let last = lock.withLock {
+            users -= 1
+            return users == 0
+        }
+        if last { closeFD(fd) }
+    }
+}

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	#0696 experiment: Beta's PTY host LaunchAgent (BattyHost). Prod ships
+	none. Registered only from Settings when the user opts in.
+
+	Four strings must stay byte-identical (the broker's "four-string rule"):
+	this filename (minus .plist), the Label, the MachServices key minus
+	".xpc", and BattyXPCCore/ServiceNames.hostLabel(for: .beta).
+	HostAgentPlistTests checks them.
+
+	No KeepAlive and no RunAtLoad: launchd starts the helper on the app's
+	first lookup, and it exits by itself when it holds no terminals and no
+	clients. ProcessType Interactive keeps it out of background throttling,
+	which would show as echo latency. AbandonProcessGroup: shells lead their
+	own sessions anyway, but launchd must never take them down with the
+	helper.
+	-->
+	<key>Label</key>
+	<string>co.sstools.Batty.beta.host</string>
+
+	<key>BundleProgram</key>
+	<string>Contents/Resources/bin/BattyHost</string>
+
+	<key>MachServices</key>
+	<dict>
+		<key>co.sstools.Batty.beta.host.xpc</key>
+		<true/>
+	</dict>
+
+	<key>ProcessType</key>
+	<string>Interactive</string>
+
+	<key>AbandonProcessGroup</key>
+	<true/>
+</dict>
+</plist>

@@ -148,7 +148,44 @@ def helper_unavailable(s):
 code, out, err, checks = run(helper_unavailable)
 ff = first_fail(checks)
 expect("helper_unavailable_fails_helper_connection_first",
-       code == 1 and ff["name"] == "helper-connection" and ff["detail"] == "helper unavailable after update: -67065", out)
+       code == 1 and ff["name"] == "helper-connection" and ff["detail"].startswith("helper unavailable after update: restore: helper unavailable (-67065 seen 1x;"), out)
+
+RESTORE_OK = "2026-11-21 10:00:30.000 I  Batty Beta[800:1] [co.sstools.Batty.beta:HostRestore] restore: tabs=5 attach=5 exited=0 fresh=0 placed=5 helperSessions=5"
+
+
+def nudge_then_attach(s):
+    s["logs"] = ["2026-11-21 10:00:20.000 E  Batty Beta[800:1] xpc_support_check_token: -67065",
+                 "2026-11-21 10:00:22.000 I  Batty Beta[800:1] [co.sstools.Batty.beta:HostClient] connected to helper pid=900 version=0716.1",
+                 RESTORE_OK]
+code, out, err, checks = run(nudge_then_attach)
+expect("rejection_then_attach_passes", code == 0 and all(c["passed"] for c in checks), out + err)
+
+
+def rejection_no_connect(s):
+    s["logs"] = ["2026-11-21 10:00:20.000 E  Batty Beta[800:1] xpc_support_check_token: -67065",
+                 "2026-11-21 10:00:40.000 N  Batty Beta[800:1] terminal helper connection: unavailable(\"x\")",
+                 RESTORE_OK]
+code, out, err, checks = run(rejection_no_connect)
+ff = first_fail(checks)
+expect("rejection_without_later_connect_fails", code == 1 and ff["name"] == "helper-connection" and "no later connect" in ff["detail"] and "-67065 seen 1x" in ff["detail"], out)
+
+
+def fallback_line(s):
+    s["logs"] = ["2026-11-21 10:00:22.000 I  Batty Beta[800:1] connected to helper pid=900 version=0716.1",
+                 "2026-11-21 10:00:23.000 N  Batty Beta[800:1] helper unavailable; tab=T falls back to an in-process PTY",
+                 RESTORE_OK]
+code, out, err, checks = run(fallback_line)
+ff = first_fail(checks)
+expect("in_process_fallback_fails", code == 1 and ff["name"] == "helper-connection" and "in-process PTY" in ff["detail"], out)
+
+
+def restore_unavailable(s):
+    s["logs"] = ["2026-11-21 10:00:22.000 I  Batty Beta[800:1] connected to helper pid=900 version=0716.1",
+                 "2026-11-21 10:00:21.000 N  Batty Beta[800:1] restore: helper unavailable; 5 restored tabs start fresh",
+                 RESTORE_OK]
+code, out, err, checks = run(restore_unavailable)
+ff = first_fail(checks)
+expect("restore_helper_unavailable_fails", code == 1 and ff["name"] == "helper-connection" and "restore: helper unavailable" in ff["detail"], out)
 
 
 def counter_gap(s):
@@ -228,7 +265,9 @@ expect("restore_line_fresh_tabs_fails_restore_attach", code == 1 and first_fail(
 def no_restore(s):
     s["logs"] = []
 code, out, _, checks = run(no_restore)
-expect("no_restore_line_fails_restore_attach", code == 1 and first_fail(checks)["name"] == "restore-attach", out)
+# Since #0716 helper-connection also requires a restore with attach, so it
+# fails first; restore-attach still reports the missing line.
+expect("no_restore_line_fails_restore_attach", code == 1 and any(c["name"] == "restore-attach" and not c["passed"] for c in checks), out)
 
 
 def crash(s):

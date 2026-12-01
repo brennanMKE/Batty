@@ -132,6 +132,46 @@ public nonisolated enum ServiceNames {
     /// relative path inside their own bundle.
     public static let agentBundleProgram = "Contents/Resources/bin/BattyBroker"
 
+    // MARK: - BattyHost (#0696 experiment, Beta only)
+    //
+    // The same four-string rule as the broker: the plist's filename, its
+    // `Label`, its `MachServices` key and the name the app connects to.
+    // Only Beta embeds a host plist; Prod's names exist so the two can be
+    // checked never to collide.
+
+    /// `variant`'s host launch agent `Label`.
+    public static func hostLabel(for variant: Variant) -> String {
+        "\(variant.appBundleIdentifier).host"
+    }
+
+    /// `variant`'s host Mach service, what the app connects to.
+    public static func hostMachService(for variant: Variant) -> String {
+        "\(hostLabel(for: variant)).xpc"
+    }
+
+    /// `variant`'s host launch agent plist filename, inside
+    /// `Contents/Library/LaunchAgents/`.
+    public static func hostAgentPlistName(for variant: Variant) -> String {
+        "\(hostLabel(for: variant)).plist"
+    }
+
+    /// The host binary's path relative to the bundle root, the plist's
+    /// `BundleProgram`.
+    public static let hostBundleProgram = "Contents/Resources/bin/BattyHost"
+
+    /// The host Mach service for `current`, what BattyHost listens on.
+    public static var hostMachService: String { hostMachService(for: current) }
+
+    /// The Darwin notification the app posts after a failed connection to
+    /// `variant`'s host (#0716). It carries no data: the host only re-checks
+    /// its own executable on disk.
+    public static func hostCheckNotification(for variant: Variant) -> String {
+        "\(hostLabel(for: variant)).check"
+    }
+
+    /// `hostCheckNotification(for:)` for `current`, what BattyHost listens for.
+    public static var hostCheckNotification: String { hostCheckNotification(for: current) }
+
     // MARK: - Baked "current" variant (bare Mach-Os only)
     //
     // `batty` and `BattyBroker` are bare Mach-Os at `Contents/Resources/bin/`

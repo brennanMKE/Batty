@@ -1,0 +1,110 @@
+// HostLayoutSnapshotTests.swift
+
+@testable import BattyKit
+import CoreGraphics
+import Foundation
+import Testing
+
+@MainActor
+struct HostLayoutSnapshotTests {
+    private func tab(_ title: String? = nil, cwd: String? = nil) -> TabRuntime {
+        TabRuntime(titleOverride: title, workingDirectory: cwd, hostBridgeFactory: .disabled)
+    }
+
+    /// Two Windows; the first has a three-Pane split Session with two Tabs in
+    /// one Pane and a second Session, all with non-default values.
+    private func makeWindows() -> [WindowRuntime] {
+        let left = PaneRuntime(tabs: [tab("build", cwd: "/tmp"), tab(cwd: "/usr")])
+        left.activeTabID = left.tabs[1].id
+        let topRight = PaneRuntime(tabs: [tab()])
+        let bottomRight = PaneRuntime(tabs: [tab()], isHidden: true)
+        let tree = SplitTree(root: .split(
+            id: UUID(), direction: .horizontal, ratio: SplitRatio(0.3),
+            left: .leaf(left),
+            right: .split(id: UUID(), direction: .vertical, ratio: SplitRatio(0.7), left: .leaf(topRight), right: .leaf(bottomRight))
+        ))
+        let split = SessionRuntime(title: "Split", tree: tree, notificationsMuted: true, titleOverride: true, colorIndex: 3, colorOverride: true)
+        split.tree.focusedPaneID = topRight.id
+        split.isPaneListExpanded = true
+        let plain = SessionRuntime(title: "Plain", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))), colorIndex: 1)
+        let feed = BellFeedStore()
+        let cache = SessionNameCache(fileURL: nil, debounce: .zero)
+        let first = WindowRuntime(sessions: [split, plain], bellFeed: feed, nameCache: cache)
+        first.selectedSessionID = plain.id
+        let second = WindowRuntime(sessions: [SessionRuntime(title: "Other", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))), colorIndex: 2)], bellFeed: feed, nameCache: cache)
+        return [first, second]
+    }
+
+    @Test func captureRebuildsTheSameLayout() throws {
+        let windows = makeWindows()
+        let frames = [windows[0].id: CGRect(x: 10, y: 20, width: 800, height: 600)]
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { frames[$0] }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+
+        let rebuilt = HostLayoutRestorer.makeWindows(decoded, bellFeed: BellFeedStore(), firedReminders: FiredReminderStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero)) { stored, _ in
+            TabRuntime(id: stored.id, titleOverride: stored.titleOverride, workingDirectory: stored.workingDirectory, hostBridgeFactory: .disabled)
+        }
+        let again = HostLayoutSnapshot.capture(windows: rebuilt) { frames[$0] }
+        #expect(again == snapshot)
+        #expect(rebuilt.map(\.id) == windows.map(\.id))
+        #expect(rebuilt[0].selectedSessionID == windows[0].selectedSessionID)
+        let session = rebuilt[0].sessions[0]
+        #expect(session.title == "Split" && session.titleOverride && session.colorIndex == 3 && session.colorOverride && session.notificationsMuted && session.isPaneListExpanded)
+        #expect(session.tree.focusedPaneID == windows[0].sessions[0].tree.focusedPaneID)
+        guard case .split(_, .horizontal, let ratio, _, .split(_, .vertical, let inner, _, _)) = session.tree.root else {
+            Issue.record("split shape not rebuilt")
+            return
+        }
+        #expect(ratio.value == 0.3)
+        #expect(inner.value == 0.7)
+        #expect(session.tree.allPanes.map(\.isHidden) == [false, false, true])
+        #expect(snapshot.windows[0].frame?.cgRect == frames[windows[0].id])
+        #expect(Set(snapshot.allTabIDs) == Set(windows.flatMap { $0.sessions.flatMap { $0.tree.allPanes.flatMap { $0.tabs.map(\.id) } } }))
+    }
+
+    @Test func nonTerminalPaneCollapsesToItsTerminalSibling() {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let metrics = PaneRuntime(kind: .systemMetrics, contentFactory: { _ in nil })
+        let tree = SplitTree(root: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(metrics), right: .leaf(terminal)))
+        let onlyMetrics = SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics, contentFactory: { _ in nil }))))
+        let window = WindowRuntime(sessions: [SessionRuntime(title: "Mixed", tree: tree), onlyMetrics], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+        let snapshot = HostLayoutSnapshot.capture(windows: [window]) { _ in nil }
+        #expect(snapshot.windows.count == 1)
+        #expect(snapshot.windows[0].sessions.map(\.title) == ["Mixed"])
+        guard case .pane(let pane) = snapshot.windows[0].sessions[0].layout else {
+            Issue.record("expected the terminal Pane alone")
+            return
+        }
+        #expect(pane.id == terminal.id)
+    }
+
+    @Test func allHiddenPanesComeBackVisible() {
+        let stored = HostLayoutSnapshot.Session(
+            id: UUID(), title: "S", titleOverride: false, colorIndex: 99, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil,
+            layout: .pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: true, activeTabID: nil, tabs: [HostLayoutSnapshot.Tab(id: UUID())]))
+        )
+        let session = HostLayoutRestorer.makeSession(stored) { stored, _ in TabRuntime(id: stored.id, hostBridgeFactory: .disabled) }
+        #expect(session.tree.allPanes.allSatisfy { !$0.isHidden })
+        #expect(session.colorIndex == 0)
+    }
+
+    @Test func otherSchemaOrGarbageIsIgnored() throws {
+        #expect(HostLayoutSnapshot.decode(Data("nope".utf8)) == nil)
+        var snapshot = HostLayoutSnapshot(windows: [])
+        snapshot.schema = HostLayoutSnapshot.currentSchema + 1
+        #expect(HostLayoutSnapshot.decode(try snapshot.encoded()) == nil)
+    }
+
+    @Test func fileWritesReadsAndRemoves() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HostLayoutSnapshotTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = HostLayoutFile(url: directory.appendingPathComponent(HostLayoutFile.fileName))
+        #expect(file.read() == nil)
+        let snapshot = HostLayoutSnapshot.capture(windows: makeWindows()) { _ in nil }
+        try file.write(try snapshot.encoded())
+        #expect(file.read() == snapshot)
+        file.remove()
+        #expect(file.read() == nil)
+    }
+}

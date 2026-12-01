@@ -2,7 +2,7 @@
 
 import Foundation
 
-public enum BackgroundImageFit: String, CaseIterable, Sendable {
+nonisolated public enum BackgroundImageFit: String, CaseIterable, Sendable {
     case contain
     case cover
     case stretch
@@ -20,7 +20,7 @@ public enum BackgroundImageFit: String, CaseIterable, Sendable {
     }
 }
 
-public enum BackgroundImagePosition: String, CaseIterable, Sendable {
+nonisolated public enum BackgroundImagePosition: String, CaseIterable, Sendable {
     case topLeft = "top-left"
     case topCenter = "top-center"
     case topRight = "top-right"
@@ -36,7 +36,7 @@ public enum BackgroundImagePosition: String, CaseIterable, Sendable {
 /// generated config on one bad value, taking font size, every `keybind` and
 /// every `env` with it, and a control character in a path would inject a
 /// config line.
-public struct TerminalBackgroundSettings: Equatable, Sendable {
+nonisolated public struct TerminalBackgroundSettings: Equatable, Sendable {
     public let imagePath: String?
     public let fit: BackgroundImageFit
     public let position: BackgroundImagePosition
@@ -130,7 +130,7 @@ public struct TerminalBackgroundSettings: Equatable, Sendable {
 /// value, because `LossyProject` drops a whole Project when its decoder throws:
 /// an unreadable field takes its default, and the rest goes through the
 /// normalizing `init`.
-extension TerminalBackgroundSettings: Hashable, Codable {
+nonisolated extension TerminalBackgroundSettings: Hashable, Codable {
     private enum CodingKeys: String, CodingKey {
         case imagePath, fit, position, imageOpacity, terminalOpacity, opacityAffectsCells
     }

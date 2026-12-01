@@ -80,6 +80,12 @@ public final class TerminalHostStore {
     /// the runtime so we can send the dropped paths through its surface.
     private var tabRuntimes: [UUID: WeakTabRuntime] = [:]
 
+    /// Tab id → its #0696 host bridge, weakly, from the moment the Tab is
+    /// made, not when its view is. A Tab restored at launch whose view was
+    /// never created (a background Tab, an unselected Session) still holds a
+    /// Terminal Session in the helper, and closing it must end that.
+    private var hostBridges: [UUID: WeakHostBridge] = [:]
+
     /// Tabs whose terminal the actions last marked as shown: the Tab is its
     /// Pane's active Tab, the Pane is not hidden, and its Session is the
     /// window's selected Session. Absent means not shown. Written only
@@ -235,6 +241,7 @@ public final class TerminalHostStore {
         terminalViews[tab.id] = view
         tabWindowMap[tab.id] = windowID
         tabRuntimes[tab.id] = WeakTabRuntime(tab)
+        if let bridge = tab.hostBridge { registerHostBridge(bridge, forTabID: tab.id) }
         tab.terminalNSView = view
         logger.debug("created terminal view for tab \(tab.id, privacy: .public) in window \(windowID.value, privacy: .public); host has \(self.terminalViews.count, privacy: .public) view(s)")
         return view
@@ -312,6 +319,13 @@ public final class TerminalHostStore {
             return id
         }
         return nil
+    }
+
+    /// Called when a Tab with a host bridge is made, so closing it reaches
+    /// the helper even if it never gets a view.
+    func registerHostBridge(_ bridge: HostTerminalBridge, forTabID id: UUID) {
+        hostBridges = hostBridges.filter { $0.value.bridge != nil }
+        hostBridges[id] = WeakHostBridge(bridge: bridge)
     }
 
     /// The `TabRuntime` whose terminal is tracked under `id`, or `nil` if
@@ -424,6 +438,9 @@ public final class TerminalHostStore {
     /// Idempotent for the view: a tab whose view was never created, or one
     /// already released, frees nothing (the guard returns before touching
     /// it). Release observers still run on every call, a repeat included.
+    /// A #0696 host bridge is closed (or detached while quitting) before
+    /// that guard, so a Tab that never had a view still ends its Terminal
+    /// Session in the helper.
     public func releaseTerminalView(forTabID id: UUID) {
         for (_, observer) in releaseObservers where observer.tabID == id {
             observer.handler()
@@ -433,6 +450,13 @@ public final class TerminalHostStore {
         // still have been marked shown (or, in tests, given a frame).
         shownTabIDs.remove(id)
         frames.removeValue(forKey: id)
+        if let bridge = hostBridges.removeValue(forKey: id)?.bridge {
+            if HostTerminalLifecycle.isTerminating {
+                bridge.detach()
+            } else {
+                bridge.close()
+            }
+        }
         guard let view = terminalViews.removeValue(forKey: id) else {
             logger.debug("releaseTerminalView tab=\(id, privacy: .public): no view registered (already released, or never created)")
             return
@@ -773,6 +797,10 @@ public final class TerminalHostStore {
             self.frame = frame
             self.isVisible = isVisible
         }
+    }
+
+    private struct WeakHostBridge {
+        weak var bridge: HostTerminalBridge?
     }
 
     private struct WeakTabRuntime {

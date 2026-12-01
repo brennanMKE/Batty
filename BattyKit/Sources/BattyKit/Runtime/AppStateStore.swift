@@ -10,7 +10,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 @Observable
 public final class AppStateStore {
-    public static let shared = AppStateStore()
+    public static let shared = AppStateStore(layoutSnapshot: HostSessionPersistence.launchSnapshot(
+        gateOn: SettingsPreference.ptyHostEnabled(flags: .resolved(), defaults: .standard)
+    ))
 
     // MARK: - Global services (cross-window)
 
@@ -164,7 +166,8 @@ public final class AppStateStore {
         cleanup: .deadProcessFolders
     )
 
-    /// Separate because app-wide copies are persisted and Pane copies aren't.
+    /// Separate because the app-wide copy is a setting that outlives every
+    /// process, and Session, Pane and Tab copies live per process.
     @ObservationIgnored let appWideBackgroundImageImporter = TerminalBackgroundImageImporter(
         directory: TerminalBackgroundImageImporter.appWideDirectory(),
         cleanup: .allButRetained
@@ -362,6 +365,14 @@ public final class AppStateStore {
     /// `OpenWindowAction` — same wiring style as `onAllSessionsClosed`. Nil
     /// in unit tests and before the delegate sets it.
     @ObservationIgnored public var openWindowAction: (() -> Void)?
+    /// Opens a content window presenting a known id: the restored Windows
+    /// beyond the first (#0696). Set beside `openWindowAction`.
+    @ObservationIgnored public var openWindowWithIDAction: ((WindowID) -> Void)?
+    /// The #0696 launch restore pass. Idle unless the PTY host gate is on.
+    @ObservationIgnored let hostRestore: HostRestoreCoordinator
+    /// Window frames from the layout snapshot, applied once each window
+    /// registers.
+    @ObservationIgnored private var pendingRestoredFrames: [WindowID: CGRect]
     /// NSWindow → WindowID mapping. Populated from each window's view tree
     /// (via `WindowIDRegistrar`) so `BattyShortcuts` can identify the key
     /// window's `WindowRuntime` without relying on window-title heuristics.
@@ -1215,12 +1226,41 @@ public final class AppStateStore {
         let wasNew = nsWindowMap[ObjectIdentifier(nsWindow)] == nil
         nsWindowMap[ObjectIdentifier(nsWindow)] = windowID
         if wasNew {
+            if let frame = pendingRestoredFrames.removeValue(forKey: windowID) {
+                applyRestoredFrame(frame, to: nsWindow, windowID: windowID)
+            }
             windows.first { $0.id == windowID }?.focusSelectedTerminal()
             logger.debug("registerNSWindow: windowID=\(windowID.value, privacy: .public) registeredContentWindows=\(self.nsWindowMap.count, privacy: .public)")
         }
         if nsWindow.isKeyWindow {
             noteContentWindowBecameKey(windowID)
         }
+    }
+
+    /// A window operation can't run inside registration (it may be inside
+    /// SwiftUI's update), so the frame is set on the next turn, and only if
+    /// the window is still registered for the same id and the frame is on a
+    /// screen.
+    private func applyRestoredFrame(_ frame: CGRect, to nsWindow: NSWindow, windowID: WindowID) {
+        DispatchQueue.main.async { [weak self, weak nsWindow] in
+            guard let self, let nsWindow, self.nsWindowMap[ObjectIdentifier(nsWindow)] == windowID else { return }
+            guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) else { return }
+            nsWindow.setFrame(frame, display: true)
+        }
+    }
+
+    /// Opens the restored Windows beyond the first (#0696), once the scene's
+    /// `openWindow` action is known. Called at the first quiescence after
+    /// launch, never from a view update.
+    public func openRestoredWindows() {
+        let registered = Set(nsWindowMap.values)
+        let unopened = windows.dropFirst().filter { !registered.contains($0.id) }
+        guard !unopened.isEmpty else { return }
+        guard let open = openWindowWithIDAction else {
+            logger.error("openRestoredWindows: no openWindow action yet; \(unopened.count, privacy: .public) restored window(s) not shown")
+            return
+        }
+        for window in unopened { open(window.id) }
     }
 
     /// Removes a closed window from the registry. Called from the window's
@@ -1238,6 +1278,12 @@ public final class AppStateStore {
         refreshKeyContentWindowID()
         logger.info("unregisterNSWindow: registered content windows remaining=\(self.nsWindowMap.count, privacy: .public)")
         terminateIfLastContentWindowGone()
+    }
+
+    /// True when `nsWindow` is the only registered content window, so
+    /// closing it quits Batty.
+    public func isLastRegisteredContentWindow(_ nsWindow: NSWindow) -> Bool {
+        nsWindowMap.count == 1 && nsWindowMap[ObjectIdentifier(nsWindow)] != nil
     }
 
     /// True when `NSApp.keyWindow` is a registered content window (as opposed
@@ -1580,6 +1626,7 @@ public final class AppStateStore {
         projectsFileURL: URL? = nil,
         backgroundGate: AppWideBackgroundGate = .live,
         featureFlags: FeatureFlags = .resolved(),
+        layoutSnapshot: HostLayoutSnapshot? = nil,
         reminderClock: SchedulingClock? = nil,
         reminderCalendar: @escaping () -> Calendar = { .current }
     ) {
@@ -1588,7 +1635,7 @@ public final class AppStateStore {
         self.backgroundGate = backgroundGate
         self.appWideTerminalOpacity = backgroundGate.storedSettings().terminalOpacity
         self.projectsFileURL = projectsFileURL ?? UITestDriver.projectsFileOverride()
-        self.projectBackgrounds = ProjectBackgroundLibrary(
+        let projectBackgrounds = ProjectBackgroundLibrary(
             directory: ProjectBackgroundLibrary.directory(forProjectsFile: self.projectsFileURL),
             adoptableFrom: [
                 TerminalBackgroundImageImporter.defaultDirectory(),
@@ -1596,6 +1643,7 @@ public final class AppStateStore {
             ],
             downloadedDirectory: DownloadedImageCache.directory(inLibrary: BackgroundImageLibrary.directory(forProjectsFile: self.projectsFileURL))
         )
+        self.projectBackgrounds = projectBackgrounds
         self.bellFeed = bellFeed
         self.firedReminders = firedReminders
         self.nameCache = nameCache
@@ -1611,23 +1659,48 @@ public final class AppStateStore {
         ThemePreference.migrateAndSeedIfNeeded(into: preferences)
         self.globalDarkThemeName = ThemePreference.storedThemeName(isDark: true, defaults: preferences)
         self.globalLightThemeName = ThemePreference.storedThemeName(isDark: false, defaults: preferences)
-        let window = WindowRuntime(
+        // #0696: with the PTY host gate on, the layout snapshot replaces the
+        // seeded window, before any view or surface exists.
+        let restore = HostRestoreCoordinator()
+        self.hostRestore = restore
+        let restoredWindows: [WindowRuntime] = layoutSnapshot.map { snapshot in
+            restore.noteRestoredPanes(snapshot.allPaneIDs)
+            let factory = HostBridgeFactory.restoring(.shared)
+            let check = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
+            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction) {
+                restore.makeTab($0, sessionTheme: $1, factory: factory)
+            }
+        } ?? []
+        let initialWindows = restoredWindows.isEmpty ? [WindowRuntime(
             sessions: sessions,
             bellFeed: bellFeed,
             firedReminders: firedReminders,
             nameCache: nameCache
-        )
-        // Wire the initial window the same way openWindowRuntime(for:) wires
-        // newly created windows: onAllSessionsClosed → closeWindowCallback.
-        // RootWindowView sets closeWindowCallback once the NSWindow is live.
-        window.onAllSessionsClosed = { [weak window] in
-            guard let window else { return }
-            logger.info("onAllSessionsClosed windowID=\(window.id.value, privacy: .public): no sessions remaining; requesting window close")
-            window.closeWindowCallback?()
+        )] : restoredWindows
+        var frames: [WindowID: CGRect] = [:]
+        if let layoutSnapshot, !restoredWindows.isEmpty {
+            logger.info("restored \(restoredWindows.count, privacy: .public) window(s) from the terminal layout snapshot")
+            for window in layoutSnapshot.windows {
+                if let frame = window.frame { frames[WindowID(window.id)] = frame.cgRect }
+            }
         }
-        self.windows = [window]
-        self.fallbackWindowID = window.id
-        installWindowHooks(on: window)
+        self.pendingRestoredFrames = frames
+        for window in initialWindows {
+            // Wire the initial windows the same way openWindowRuntime(for:)
+            // wires newly created windows: onAllSessionsClosed →
+            // closeWindowCallback. RootWindowView sets closeWindowCallback
+            // once the NSWindow is live.
+            window.onAllSessionsClosed = { [weak window] in
+                guard let window else { return }
+                logger.info("onAllSessionsClosed windowID=\(window.id.value, privacy: .public): no sessions remaining; requesting window close")
+                window.closeWindowCallback?()
+            }
+        }
+        self.windows = initialWindows
+        self.fallbackWindowID = initialWindows[0].id
+        for window in initialWindows {
+            installWindowHooks(on: window)
+        }
         bellFeed.onEntriesRemoved = { [weak self] ids in
             self?.cancelSummarizations(forEntryIDs: ids)
         }
@@ -1662,6 +1735,28 @@ public final class AppStateStore {
         servers.onRemove = { [weak self] entry in
             self?.tailnet.entryRemoved(port: entry.port)
             self?.serverRemoved(entry)
+        }
+        unlinkDeletedProjects(in: restoredWindows)
+    }
+
+    /// A restored Session keeps its Project link only while that Project
+    /// exists. Reads `projects.json` only when some restored Session has a
+    /// link, so a launch without one leaves the Project store unbuilt. When
+    /// the list may leave Projects out (the file unreadable, undecodable,
+    /// partly dropped or newer), no link is dropped: the next layout write
+    /// would save the loss, and a stale link is harmless.
+    func unlinkDeletedProjects(in restored: [WindowRuntime]) {
+        let linked = restored.flatMap(\.sessions).filter { $0.projectID != nil }
+        guard !linked.isEmpty else { return }
+        let projectStore = self.projectStore
+        guard !projectStore.listMayOmitProjects else {
+            logger.notice("projects file not fully loaded; keeping the project links of \(linked.count, privacy: .public) restored session(s)")
+            return
+        }
+        for session in linked {
+            guard let id = session.projectID, projectStore.project(id: id) == nil else { continue }
+            logger.notice("restored session \(session.id, privacy: .public) names a deleted project; restoring it as a plain session")
+            session.unlinkProject()
         }
     }
 

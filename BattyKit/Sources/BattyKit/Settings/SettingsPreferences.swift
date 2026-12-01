@@ -1,9 +1,20 @@
 // SettingsPreferences.swift
 
+import BattyXPCCore
 import Darwin
 import Foundation
 
 public enum SettingsPreference {
+    /// #0696 experiment opt-in, off by default. Read only through
+    /// ``ptyHostEnabled(flags:defaults:)``.
+    public static let keepTerminalsRunningKey = "co.sstools.Batty.keepTerminalsRunningWhenBattyQuits"
+
+    /// The single gate for the #0696 PTY host: the Beta-only flag and the
+    /// user's opt-in together.
+    public static func ptyHostEnabled(flags: FeatureFlags, defaults: UserDefaults) -> Bool {
+        flags.ptyHost && defaults.bool(forKey: keepTerminalsRunningKey)
+    }
+
     public static let defaultShellKey = "co.sstools.Batty.defaultShell"
     public static let fontSizeKey = "co.sstools.Batty.fontSize"
     public static let cursorStyleKey = "co.sstools.Batty.cursorStyle"

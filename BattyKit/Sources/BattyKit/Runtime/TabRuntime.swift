@@ -202,6 +202,11 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     var needsConfirmCloseOverride: Bool?
 
+    /// Non-nil when this Tab runs on a PTY Batty owns rather than
+    /// libghostty's exec backend (#0696, behind `FeatureFlags.ptyHost`).
+    @ObservationIgnored
+    let hostBridge: HostTerminalBridge?
+
     /// Taken when the Tab is created, before its shell can start, so a
     /// server backend for this Tab always has a baseline its shell follows.
     @ObservationIgnored public let spawnBaseline: ShellSpawnBaseline
@@ -221,7 +226,8 @@ public final class TabRuntime: Identifiable {
         sessionBackgroundOverride: TerminalBackgroundSettings? = nil,
         backgroundOverride: TerminalBackgroundSettings? = nil,
         sessionThemeOverride: ThemePair? = nil,
-        commandRunClock: any SchedulingClock = SystemClock()
+        commandRunClock: any SchedulingClock = SystemClock(),
+        hostBridgeFactory: HostBridgeFactory = .live
     ) {
         self.spawnBaseline = ShellSpawnBaseline.now()
         self.id = id
@@ -245,6 +251,18 @@ public final class TabRuntime: Identifiable {
             self.commandExitReport = nil
         }
         let state = TerminalViewState(theme: Self.startingTheme(sessionThemeOverride: sessionThemeOverride))
+        // Before any surface exists: `TerminalHostStore` copies this
+        // configuration when it creates the view.
+        let exitReport = self.commandExitReport
+        let hostCommand = command.flatMap { $0.isEmpty ? nil : CommandPaneLaunch.commandLine(for: $0, shell: SettingsPreference.resolvedShell(), exitReport: exitReport) }
+        let host = hostBridgeFactory.make(id, .live(tabID: id, paneID: nil, sessionID: nil, commandOverride: hostCommand, workingDirectory: workingDirectory))
+        self.hostBridge = host?.0
+        if let bridge = host?.0 {
+            TerminalHostStore.shared.registerHostBridge(bridge, forTabID: id)
+        }
+        if let session = host?.1 {
+            state.configuration.backend = .inMemory(session)
+        }
         self.terminal = state
         self.terminalDelegate = TerminalDelegateProxy(state: state)
         self.outputTextSource = SurfaceTextSource(state: state)
@@ -435,6 +453,10 @@ public final class TabRuntime: Identifiable {
         guard self.paneID != paneID || self.sessionID != sessionID else { return }
         self.paneID = paneID
         self.sessionID = sessionID
+        hostBridge?.updateInputs { inputs in
+            inputs.paneID = paneID
+            inputs.sessionID = sessionID
+        }
         Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
     }
 

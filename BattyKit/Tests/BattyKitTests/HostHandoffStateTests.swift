@@ -1,0 +1,119 @@
+// HostHandoffStateTests.swift
+
+import BattyHostCore
+import Foundation
+import Testing
+
+nonisolated struct HostHandoffStateTests {
+    static func sampleState() -> HostHandoffState {
+        var tracker = OutputModeTracker()
+        tracker.feed(Data("\u{1B}]2;build\u{07}\u{1B}]7;file:///tmp/work\u{07}\u{1B}[?1049h\u{1B}[?2004h\u{1B}]0;half".utf8))
+        let exited = HostHandoffState.Session(id: UUID(), pid: 501, masterFD: -1, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 100), startedUptimeNanoseconds: 7, clientMetadata: nil, exitStatus: 3, closing: false, pendingInput: Data(), unclaimedDeadline: nil, ring: .init(capacity: 16, contents: Data("bye".utf8), totalWritten: 3), modes: OutputModeTracker())
+        let running = HostHandoffState.Session(id: UUID(), pid: 502, masterFD: 9, cols: 132, rows: 43, createdAt: Date(timeIntervalSince1970: 200), startedUptimeNanoseconds: 123_456_789, clientMetadata: Data([1, 2, 3]), exitStatus: nil, closing: true, pendingInput: Data("ls\n".utf8), unclaimedDeadline: Date(timeIntervalSince1970: 300), ring: .init(capacity: 8, contents: Data("abcdefgh".utf8), totalWritten: 1000), modes: tracker)
+        return HostHandoffState(writtenByHelperVersion: "0716.1", protocolVersion: 1, writtenAt: Date(timeIntervalSince1970: 250), sessions: [exited, running], terminations: [.init(pgid: 502, remainingSignals: [SIGKILL], dueAt: Date(timeIntervalSince1970: 251))])
+    }
+
+    @Test func roundTripsEverySessionField() throws {
+        let state = Self.sampleState()
+        let data = try HostHandoffEnvelope.encode(state, helperPID: 77)
+        let decoded = try HostHandoffEnvelope.decode(data, expectedHelperPID: 77)
+        #expect(decoded == state)
+        #expect(decoded.sessions[1].modes.title == "build")
+        #expect(decoded.sessions[1].modes.workingDirectory == "/tmp/work")
+        #expect(decoded.sessions[1].modes.alternateScreenActive)
+        #expect(decoded.liveMasterFDs == [9])
+    }
+
+    @Test func roundTripsPendingTerminations() throws {
+        let state = Self.sampleState()
+        let decoded = try HostHandoffEnvelope.decode(try HostHandoffEnvelope.encode(state, helperPID: 1), expectedHelperPID: 1)
+        #expect(decoded.terminations == [.init(pgid: 502, remainingSignals: [SIGKILL], dueAt: Date(timeIntervalSince1970: 251))])
+    }
+
+    @Test func rejectsUnknownStateVersion() throws {
+        var state = Self.sampleState()
+        state.stateVersion = 99
+        let data = try HostHandoffEnvelope.encode(state, helperPID: 1)
+        #expect(throws: HostHandoffEnvelope.DecodeError.unknownStateVersion(99)) { try HostHandoffEnvelope.decode(data, expectedHelperPID: 1) }
+        guard case .salvage(let entries, _) = HostHandoffEnvelope.read(data, expectedHelperPID: 1) else {
+            Issue.record("expected salvage")
+            return
+        }
+        #expect(entries == [HostHandoffSalvageEntry(pid: 502, masterFD: 9)])
+    }
+
+    @Test func rejectsBadMagicAndTruncatedPayload() throws {
+        let data = try HostHandoffEnvelope.encode(Self.sampleState(), helperPID: 1)
+        var bad = data
+        bad[0] = 0
+        #expect(throws: HostHandoffEnvelope.DecodeError.badMagic) { try HostHandoffEnvelope.decode(bad, expectedHelperPID: 1) }
+        #expect(HostHandoffEnvelope.salvageTable(bad) == nil)
+        #expect(throws: HostHandoffEnvelope.DecodeError.truncated) { try HostHandoffEnvelope.decode(data.prefix(data.count - 10), expectedHelperPID: 1) }
+    }
+
+    @Test func salvageTableReadableWhenPayloadIsNot() throws {
+        var data = try HostHandoffEnvelope.encode(Self.sampleState(), helperPID: 1)
+        data[data.count - 20] ^= 0xFF
+        data[data.count - 40] ^= 0xFF
+        guard case .salvage(let entries, _) = HostHandoffEnvelope.read(data, expectedHelperPID: 1) else {
+            Issue.record("a corrupted payload decoded")
+            return
+        }
+        #expect(entries == [HostHandoffSalvageEntry(pid: 502, masterFD: 9)])
+    }
+
+    @Test func salvageTableListsAnExitedSessionsMaster() throws {
+        var state = Self.sampleState()
+        state.sessions[0].masterFD = 11
+        let data = try HostHandoffEnvelope.encode(state, helperPID: 1)
+        #expect(HostHandoffEnvelope.salvageTable(data) == [HostHandoffSalvageEntry(pid: 501, masterFD: 11), HostHandoffSalvageEntry(pid: 502, masterFD: 9)])
+    }
+
+    @Test func rejectsForeignHelperPID() throws {
+        let data = try HostHandoffEnvelope.encode(Self.sampleState(), helperPID: 1234)
+        #expect(throws: HostHandoffEnvelope.DecodeError.foreignHelper(1234)) { try HostHandoffEnvelope.decode(data, expectedHelperPID: 4321) }
+    }
+}
+
+nonisolated struct HostHandoffProbeReplyTests {
+    @Test func parsesProbeOutput() {
+        let line = HostHandoffProbeReply(handoffReadable: [1], handoffCurrent: 1, protocolVersion: 1, helperVersion: "0716.1").encodedLine()
+        #expect(line == #"{"handoffCurrent":1,"handoffReadable":[1],"helperVersion":"0716.1","protocolVersion":1}"#)
+        #expect(HostHandoffProbeReply.parse(Data((line + "\nextra\n").utf8)) == HostHandoffProbeReply(handoffReadable: [1], handoffCurrent: 1, protocolVersion: 1, helperVersion: "0716.1"))
+    }
+
+    @Test func garbageIsNoAnswer() {
+        #expect(HostHandoffProbeReply.parse(Data("listening on co.sstools…\n".utf8)) == nil)
+        #expect(HostHandoffProbeReply.parse(Data()) == nil)
+    }
+
+    @Test(arguments: [
+        (1, [1], true),
+        (2, [1], false),
+        (1, [1, 2], true),
+    ])
+    func compatibilityRule(current: Int, readable: [Int], compatible: Bool) {
+        let reply = HostHandoffProbeReply(handoffReadable: readable, handoffCurrent: readable.max() ?? 0, protocolVersion: 1, helperVersion: "x")
+        #expect(reply.isCompatible(current: current) == compatible)
+    }
+}
+
+nonisolated struct HostLaunchArgumentsTests {
+    @Test func resumeWithFD() {
+        #expect(HostLaunchArguments.parse(["/x/BattyHost", "--resume", "5"]) == .resume(fd: 5))
+    }
+
+    @Test func handoffVersions() {
+        #expect(HostLaunchArguments.parse(["/x/BattyHost", "--handoff-versions"]) == .handoffVersions)
+    }
+
+    @Test func noArgumentsIsFresh() {
+        #expect(HostLaunchArguments.parse(["/x/BattyHost"]) == .fresh)
+    }
+
+    @Test func malformedResumeIsFresh() {
+        #expect(HostLaunchArguments.parse(["/x/BattyHost", "--resume"]) == .fresh)
+        #expect(HostLaunchArguments.parse(["/x/BattyHost", "--resume", "two"]) == .fresh)
+        #expect(HostLaunchArguments.parse(["/x/BattyHost", "--resume", "1"]) == .fresh)
+    }
+}

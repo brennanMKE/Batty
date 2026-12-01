@@ -25,4 +25,28 @@ struct FeatureFlagsTests {
         #expect(ServiceNames.current == .prod)
         #expect(!FeatureFlags.current.sharedProjectImages)
     }
+
+    @Test func ptyHostOnInBetaOffInProd() {
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).ptyHost)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).ptyHost)
+        #expect(!FeatureFlags.current.ptyHost)
+    }
+
+    @Test func ptyHostOffForUnknownBundle() {
+        #expect(!FeatureFlags.resolved(bundleIdentifier: "com.example.other", environment: [:]).ptyHost)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: nil, environment: [:]).ptyHost)
+    }
+
+    @Test func uiTestOverrideForcesPTYHostOff() {
+        let forceOff = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForcePTYHostOffVar: "1"]
+        let flags = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: forceOff)
+        #expect(!flags.ptyHost)
+        #expect(flags.sharedProjectImages)
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [FeatureFlags.uiTestForcePTYHostOffVar: "1"]).ptyHost)
+    }
+
+    @Test func uiTestOverrideCannotForcePTYHostOn() {
+        let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForcePTYHostOffVar: "0"]
+        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: env).ptyHost)
+    }
 }

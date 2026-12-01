@@ -53,6 +53,10 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
 
     func snapshot() -> ProcessSnapshot { ProcessSnapshot(Array(records.values)) }
     func environment(of pid: pid_t) -> [String]? { environments[pid] }
+
+    /// A PTY host whose children are Tab shells too (#0696).
+    var hostPid: pid_t?
+    var shellParentPids: Set<pid_t> { hostPid.map { [selfPid, $0] } ?? [selfPid] }
 }
 
 final class FakeHTTPProbe: HTTPProbing, @unchecked Sendable {

@@ -25,6 +25,10 @@ let package = Package(
             name: "BattyBroker",
             targets: ["BattyBroker"]
         ),
+        .executable(
+            name: "BattyHost",
+            targets: ["BattyHost"]
+        ),
     ],
     dependencies: [
         .package(
@@ -60,11 +64,31 @@ let package = Package(
             name: "BattyXPCCore",
             swiftSettings: swiftSettings
         ),
+        // #0696 experiment: forkpty + execve in C, so nothing runs in Swift
+        // between fork and exec.
+        .target(
+            name: "PTYShim"
+        ),
+        // #0696 experiment: what the app and a PTY host share. Foundation and
+        // PTYShim only, so a bare Mach-O helper can link it.
+        .target(
+            name: "HostProtocol",
+            dependencies: ["PTYShim"],
+            swiftSettings: swiftSettings
+        ),
+        // #0696 experiment: the PTY host's state, a library so tests can
+        // reach it. Dependency-free like the broker, for the same reason.
+        .target(
+            name: "BattyHostCore",
+            dependencies: ["BattyXPCCore", "HostProtocol", "PTYShim"],
+            swiftSettings: swiftSettings
+        ),
         .target(
             name: "BattyKit",
             dependencies: [
                 "BattyCLICore",
                 "BattyXPCCore",
+                "HostProtocol",
                 .product(name: "GhosttyKit", package: "libghostty-spm"),
                 .product(name: "GhosttyTerminal", package: "libghostty-spm"),
                 .product(name: "GhosttyTheme", package: "libghostty-spm"),
@@ -97,6 +121,13 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
+        // #0696 experiment: the LaunchAgent that owns Terminal Sessions'
+        // PTYs. Embedded by the "Embed Host" phase, Beta only.
+        .executableTarget(
+            name: "BattyHost",
+            dependencies: ["BattyHostCore", "BattyXPCCore", "HostProtocol"],
+            swiftSettings: swiftSettings
+        ),
         // Renders website/docs/snippets/ (tools/build-agent-snippets.sh).
         .executableTarget(
             name: "BattyAgentSnippets",
@@ -112,7 +143,7 @@ let package = Package(
         .testTarget(
             name: "BattyKitTests",
             dependencies: [
-                "BattyKit", "batty",
+                "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             resources: [

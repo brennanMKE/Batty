@@ -248,4 +248,48 @@ struct ServerJobOwnershipTests {
         #expect(record.map(baseline.precedes) == true)
         #expect(table.snapshot().ancestors(of: getpid()).contains(getppid()))
     }
+
+    // MARK: - #0696: shells parented by BattyHost
+
+    private static let host: pid_t = 100_960
+    private static let hostShell: pid_t = 100_965
+
+    private func tableWithHostShell(environment: [String]) -> FakeProcessTable {
+        let table = FakeProcessTable(tabID: UUID())
+        table.hostPid = Self.host
+        table.add(ProcessRecord(pid: Self.host, ppid: 1, pgid: Self.host))
+        table.add(ProcessRecord(pid: Self.hostShell, ppid: Self.host, pgid: Self.hostShell))
+        table.environments[Self.hostShell] = environment
+        return table
+    }
+
+    @Test func locatesShellParentedByHelper() {
+        let table = tableWithHostShell(environment: [ServerJobResolver.tabEnvironmentEntry(tabID)])
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: nil, snapshot: table.snapshot(), table: table)?.pid == Self.hostShell)
+    }
+
+    @Test func reportedShellPidWinsOverEnvironmentScan() {
+        // zsh hides its environment, so only the helper's report finds it.
+        let table = tableWithHostShell(environment: [])
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: nil, snapshot: table.snapshot(), table: table) == nil)
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: nil, snapshot: table.snapshot(), table: table, reportedShellPID: Self.hostShell)?.pid == Self.hostShell)
+    }
+
+    @Test func reportedPidOutsideTheShellParentsIsIgnored() {
+        let table = tableWithHostShell(environment: [])
+        table.hostPid = nil
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: nil, snapshot: table.snapshot(), table: table, reportedShellPID: Self.hostShell) == nil)
+    }
+
+    @Test func helperPidIsProtected() {
+        let table = tableWithHostShell(environment: [])
+        let previous = HostProcessIdentity.helperPID
+        HostProcessIdentity.helperPID = Self.host
+        defer { HostProcessIdentity.helperPID = previous }
+        let plan = StopPlan(target: .processTree(Self.host), anchor: table.records[Self.host]?.stamp)
+        guard case .refuse = ServerJobResolver.check(plan, snapshot: table.snapshot(), selfPid: table.selfPid) else {
+            Issue.record("BattyHost must never be stopped")
+            return
+        }
+    }
 }

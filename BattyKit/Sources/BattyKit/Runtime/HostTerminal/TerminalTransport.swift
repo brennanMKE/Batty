@@ -1,0 +1,30 @@
+// TerminalTransport.swift
+
+import Foundation
+import HostProtocol
+
+nonisolated enum TransportEvent: Sendable, Equatable {
+    case output(Data)
+    /// Earlier output replayed on attach, parsed as history.
+    case snapshot(Data)
+    /// `status` is the shell's exit code, or 128 plus the signal.
+    case exited(status: Int32, runtimeMilliseconds: UInt64)
+    case failed(String)
+    /// The helper couldn't be reached, so nothing was started or attached.
+    case unavailable(String)
+}
+
+/// Where a host-managed Tab's bytes go: a PTY in this process (Phase 0) or a
+/// helper that owns it. Events arrive on the transport's own queue.
+nonisolated protocol TerminalTransport: AnyObject, Sendable {
+    func start(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16, events: @escaping @Sendable (TransportEvent) -> Void)
+    func attach(sessionID: UUID, events: @escaping @Sendable (TransportEvent) -> Void)
+    func sendInput(_ data: Data)
+    func resize(cols: UInt16, rows: UInt16, xpixel: UInt16, ypixel: UInt16)
+    /// Ends the Terminal Session: the Tab is gone.
+    func close()
+    /// Leaves the Terminal Session running: the app is quitting.
+    func detach()
+    /// Drops an exited Terminal Session the Tab has shown.
+    func forget()
+}

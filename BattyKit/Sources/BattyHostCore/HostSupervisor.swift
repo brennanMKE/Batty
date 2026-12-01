@@ -1,0 +1,599 @@
+// HostSupervisor.swift
+
+import Darwin
+import Foundation
+import HostProtocol
+import os
+
+nonisolated private let logger = Logger(subsystem: HostLogging.subsystem, category: "HostSupervisor")
+
+/// The helper's whole state: its Terminal Sessions, its clients and when it
+/// may exit. Everything runs on `queue`.
+public nonisolated final class HostSupervisor: @unchecked Sendable {
+    public struct Configuration: Sendable {
+        public var ringCapacity = 2 * 1024 * 1024
+        /// A client's queued bytes above which the sessions streaming to it
+        /// stop reading their masters.
+        public var highWater = 1024 * 1024
+        public var lowWater = 256 * 1024
+        public var idleExitGrace: TimeInterval = 30
+        /// Between SIGHUP and SIGTERM, and between SIGTERM and SIGKILL.
+        public var escalationDelay: TimeInterval = 2
+        /// How long an unclaimed Terminal Session waits for an attach after
+        /// `restoreComplete` before it is closed.
+        public var unclaimedGrace: TimeInterval = 10
+        public var snapshotChunk = 512 * 1024
+        public var helperPID: Int32 = getpid()
+
+        public init() {}
+    }
+
+    public enum Event: Sendable, Equatable {
+        case spawned(UUID, pid: Int32)
+        /// Output read while no client was attached: ring only.
+        case buffered(UUID, bytes: Int)
+        case readingSuspended(UUID)
+        case readingResumed(UUID)
+        case signalled(pgid: Int32, signal: Int32)
+        case reaped(UUID, status: Int32)
+        case dropped(UUID)
+        case terminationFinished(pgid: Int32)
+        case clientClosed
+        case exiting
+    }
+
+    public let queue: DispatchQueue
+    private let configuration: Configuration
+    private let dependencies: HostSupervisorDependencies
+    private let observer: (@Sendable (Event) -> Void)?
+    private var sessions: [UUID: PTYSession] = [:]
+    private var clients: [UUID: HostClientConnection] = [:]
+    /// A process group still being escalated: the next signals and when the
+    /// first is due, kept so a handoff can carry the stage (#0716).
+    private struct PendingTermination {
+        var work: HostScheduledWork
+        var remaining: [Int32]
+        var dueAt: Date
+    }
+
+    /// Process groups still being escalated, by pgid.
+    private var terminations: [pid_t: PendingTermination] = [:]
+    /// Sessions whose reading stopped because of a client's backlog.
+    private var blocked: [UUID: Set<UUID>] = [:]
+    /// A `create` for an id whose Terminal Session is still being closed
+    /// waits here and spawns once the old record is dropped, so the client
+    /// never attaches to a dying shell.
+    private var createsAfterDrop: [UUID: (create: HostCreate, client: HostClientConnection)] = [:]
+    private var idleTimer: HostScheduledWork?
+    private var shuttingDown = false
+    private var exited = false
+    /// Called on `queue` after a client closes. Set before `start()`.
+    public var clientClosedHandler: (@Sendable () -> Void)?
+
+    public init(configuration: Configuration = Configuration(), dependencies: HostSupervisorDependencies, queue: DispatchQueue = DispatchQueue(label: "co.sstools.Batty.HostSupervisor"), observer: (@Sendable (Event) -> Void)? = nil) {
+        self.configuration = configuration
+        self.dependencies = dependencies
+        self.queue = queue
+        self.observer = observer
+    }
+
+    /// Arms the idle timer, so a helper nobody connects to goes away.
+    public func start() {
+        queue.async { self.updateIdleTimer() }
+    }
+
+    /// Takes ownership of one end of a connected stream socket.
+    public func addClient(fd: Int32) {
+        queue.async { [self] in
+            let client = HostClientConnection(fd: fd, queue: queue)
+            client.lowWater = configuration.lowWater
+            client.onMessage = { [weak self] client, message in self?.handle(message, from: client) }
+            client.onClosed = { [weak self] client in self?.clientClosed(client) }
+            client.onDrained = { [weak self] client in self?.clientDrained(client) }
+            clients[client.id] = client
+            client.start()
+            logger.info("client connected id=\(client.id, privacy: .public) clients=\(self.clients.count, privacy: .public)")
+            updateIdleTimer()
+        }
+    }
+
+    /// Runs `body` on the queue and returns its result. For tests and the
+    /// debug panel's snapshot of state.
+    public func sync<T>(_ body: () throws -> T) rethrows -> T {
+        try queue.sync(execute: body)
+    }
+
+    public var sessionInfos: [HostSessionInfo] {
+        sync { sessions.values.map { $0.info() }.sorted { $0.createdAt < $1.createdAt } }
+    }
+
+    public var clientCount: Int { sync { clients.count } }
+    public var pendingTerminationCount: Int { sync { terminations.count } }
+
+    public func pendingBytes(forClientOf sessionID: UUID) -> Int? {
+        sync { sessions[sessionID]?.attachedClient?.pendingBytes }
+    }
+
+    public func isReadingSuspended(_ sessionID: UUID) -> Bool? {
+        sync { sessions[sessionID]?.isReadingSuspended }
+    }
+
+    // MARK: - Messages
+
+    private func handle(_ message: HostMessage, from client: HostClientConnection) {
+        if case .hello(let hello) = message {
+            guard hello.protocolVersion == HostProtocolVersion.current else {
+                logger.error("protocol mismatch: client \(hello.protocolVersion, privacy: .public), helper \(HostProtocolVersion.current, privacy: .public)")
+                client.send(.error(HostErrorReply(code: .protocolMismatch, message: "Helper speaks protocol \(HostProtocolVersion.current); client \(hello.protocolVersion).")))
+                client.closeAfterFlush()
+                return
+            }
+            client.helloReceived = true
+            client.clientKind = hello.clientKind
+            client.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: HostProtocolVersion.helperVersion, helperPID: configuration.helperPID)))
+            return
+        }
+        guard client.helloReceived else {
+            client.send(.error(HostErrorReply(code: .helloRequired, message: "Send hello first.")))
+            client.closeAfterFlush()
+            return
+        }
+        switch message {
+        case .hello:
+            break
+        case .listSessions:
+            client.send(.sessions(sessions.values.map { $0.info() }.sorted { $0.createdAt < $1.createdAt }))
+        case .create(let create):
+            self.create(create, from: client)
+        case .attach(let id):
+            guard let session = session(id, for: client) else { return }
+            guard !session.closing else {
+                client.send(.error(HostErrorReply(code: .unknownSession, message: "Terminal \(id) is closing.", sessionID: id)))
+                return
+            }
+            attach(session, to: client)
+        case .detach(let id):
+            guard let session = session(id, for: client) else { return }
+            if session.attachedClient === client { detachClient(from: session) }
+        case .input(let id, let bytes):
+            sessions[id]?.write(bytes)
+        case .resize(let resize):
+            guard let session = session(resize.sessionID, for: client) else { return }
+            session.cols = resize.cols
+            session.rows = resize.rows
+            if session.masterFD >= 0 {
+                let result = dependencies.setSize(session.masterFD, resize.cols, resize.rows, resize.xpixel, resize.ypixel)
+                if result != 0 { logger.error("TIOCSWINSZ failed session=\(resize.sessionID, privacy: .public) errno=\(result, privacy: .public)") }
+            }
+        case .setMetadata(let id, let blob):
+            sessions[id]?.clientMetadata = blob
+        case .kill(let id, let sig):
+            guard let session = session(id, for: client), !session.isExited else { return }
+            signal(session.pid, sig)
+        case .close(let id):
+            if let session = sessions[id] { terminate(session) }
+        case .forget(let id):
+            if let session = sessions[id], session.isExited { terminate(session) }
+        case .heartbeat:
+            client.send(.heartbeat)
+        case .shutdown:
+            shutdown()
+        case .restoreComplete(let claimed):
+            restoreComplete(claimed: Set(claimed))
+        case .helloAck, .sessions, .created, .attached, .output, .snapshot, .exited, .error:
+            client.send(.error(HostErrorReply(code: .malformed, message: "\(message.type) is helper-to-client only.")))
+        }
+    }
+
+    private func session(_ id: UUID, for client: HostClientConnection) -> PTYSession? {
+        guard let session = sessions[id] else {
+            client.send(.error(HostErrorReply(code: .unknownSession, message: "No terminal \(id).", sessionID: id)))
+            return nil
+        }
+        return session
+    }
+
+    private func create(_ create: HostCreate, from client: HostClientConnection) {
+        if let existing = sessions[create.sessionID], existing.closing {
+            logger.info("create waits for the closing session=\(create.sessionID, privacy: .public) to be dropped")
+            createsAfterDrop[create.sessionID] = (create, client)
+            return
+        }
+        if let existing = sessions[create.sessionID] {
+            // A retry after a client crashed mid-create: same Terminal Session.
+            client.send(.created(sessionID: existing.id, pid: existing.pid))
+            attach(existing, to: client)
+            return
+        }
+        guard !shuttingDown else {
+            client.send(.error(HostErrorReply(code: .spawnFailed, message: "The helper is shutting down.", sessionID: create.sessionID)))
+            return
+        }
+        let child: SpawnedChild
+        do {
+            child = try dependencies.spawner.spawn(create.spec, xpixel: create.xpixel, ypixel: create.ypixel)
+        } catch {
+            logger.error("spawn failed session=\(create.sessionID, privacy: .public) path=\(create.spec.path, privacy: .public): \(String(describing: error), privacy: .public)")
+            client.send(.error(HostErrorReply(code: .spawnFailed, message: "Couldn't start \(create.spec.path): \(error)", sessionID: create.sessionID)))
+            return
+        }
+        let session = PTYSession(id: create.sessionID, child: child, cols: create.spec.cols, rows: create.spec.rows, createdAt: dependencies.scheduler.now, ringCapacity: configuration.ringCapacity, clientMetadata: create.clientMetadata, queue: queue)
+        session.onOutput = { [weak self] session, chunk in self?.forward(chunk, from: session) }
+        sessions[session.id] = session
+        session.attachedClient = client
+        session.start()
+        watchChild(session)
+        logger.info("spawned session=\(session.id, privacy: .public) pid=\(child.pid, privacy: .public) sessions=\(self.sessions.count, privacy: .public)")
+        observer?(.spawned(session.id, pid: child.pid))
+        client.send(.created(sessionID: session.id, pid: child.pid))
+        updateIdleTimer()
+    }
+
+    private func attach(_ session: PTYSession, to client: HostClientConnection) {
+        if let previous = session.attachedClient, previous !== client {
+            detachClient(from: session)
+        }
+        session.unclaimedTimer?.cancel()
+        session.unclaimedTimer = nil
+        session.unclaimedDeadline = nil
+        session.attachedClient = client
+        let snapshot = session.replaySnapshot()
+        var offset = 0
+        while offset < snapshot.count {
+            let end = min(offset + configuration.snapshotChunk, snapshot.count)
+            client.send(.snapshot(sessionID: session.id, snapshot.subdata(in: offset..<end)))
+            offset = end
+        }
+        client.send(.attached(session.info()))
+        if let status = session.exitStatus {
+            client.send(.exited(HostExited(sessionID: session.id, status: status, runtimeMilliseconds: session.runtimeMilliseconds)))
+        } else if session.modes.alternateScreenActive, session.masterFD >= 0 {
+            // A full-screen program redraws itself, which fixes whatever the
+            // raw replay got wrong.
+            let group = dependencies.foregroundGroup(session.masterFD)
+            if group > 0 { signal(group, SIGWINCH) }
+        }
+        applyBackpressure(session, client: client)
+    }
+
+    private func detachClient(from session: PTYSession) {
+        if let client = session.attachedClient {
+            blocked[client.id]?.remove(session.id)
+        }
+        session.attachedClient = nil
+        if session.isReadingSuspended {
+            session.resumeReading()
+            observer?(.readingResumed(session.id))
+        }
+    }
+
+    // MARK: - Output and backpressure
+
+    private func forward(_ chunk: Data, from session: PTYSession) {
+        guard let client = session.attachedClient else {
+            observer?(.buffered(session.id, bytes: chunk.count))
+            return
+        }
+        var offset = 0
+        while offset < chunk.count {
+            let end = min(offset + HostFrame.maxDataChunk, chunk.count)
+            client.send(.output(sessionID: session.id, chunk.subdata(in: offset..<end)))
+            offset = end
+        }
+        applyBackpressure(session, client: client)
+    }
+
+    private func applyBackpressure(_ session: PTYSession, client: HostClientConnection) {
+        guard client.pendingBytes > configuration.highWater, !session.isReadingSuspended, !session.isExited else { return }
+        session.suspendReading()
+        blocked[client.id, default: []].insert(session.id)
+        logger.debug("reading suspended session=\(session.id, privacy: .public) pending=\(client.pendingBytes, privacy: .public)")
+        observer?(.readingSuspended(session.id))
+    }
+
+    private func clientDrained(_ client: HostClientConnection) {
+        guard let ids = blocked.removeValue(forKey: client.id) else { return }
+        for id in ids {
+            guard let session = sessions[id], session.isReadingSuspended else { continue }
+            session.resumeReading()
+            logger.debug("reading resumed session=\(id, privacy: .public)")
+            observer?(.readingResumed(id))
+        }
+    }
+
+    private func clientClosed(_ client: HostClientConnection) {
+        clients.removeValue(forKey: client.id)
+        blocked.removeValue(forKey: client.id)
+        createsAfterDrop = createsAfterDrop.filter { $0.value.client !== client }
+        for session in sessions.values where session.attachedClient === client {
+            detachClient(from: session)
+        }
+        logger.info("client closed id=\(client.id, privacy: .public) clients=\(self.clients.count, privacy: .public)")
+        observer?(.clientClosed)
+        clientClosedHandler?()
+        updateIdleTimer()
+    }
+
+    // MARK: - Exit and termination
+
+    private func childExited(_ session: PTYSession, status: Int32) {
+        guard sessions[session.id] === session, !session.isExited else { return }
+        session.drain()
+        session.markExited(status: status)
+        session.watch = nil
+        logger.info("reaped session=\(session.id, privacy: .public) pid=\(session.pid, privacy: .public) status=\(status, privacy: .public)")
+        observer?(.reaped(session.id, status: status))
+        if session.closing {
+            session.attachedClient?.send(.exited(HostExited(sessionID: session.id, status: status, runtimeMilliseconds: session.runtimeMilliseconds)))
+            drop(session)
+            if terminations[session.pid] != nil, groupIsGone(session.pid) {
+                terminations.removeValue(forKey: session.pid)?.work.cancel()
+                observer?(.terminationFinished(pgid: session.pid))
+            }
+        } else {
+            session.closeMaster()
+            session.attachedClient?.send(.exited(HostExited(sessionID: session.id, status: status, runtimeMilliseconds: session.runtimeMilliseconds)))
+        }
+        updateIdleTimer()
+    }
+
+    /// The one shutdown routine for close, forget, unclaimed and shutdown:
+    /// SIGHUP to the group and the tty hung up, then SIGTERM, then SIGKILL,
+    /// while any member of the group is left. The shell is always reaped and
+    /// the record and ring dropped.
+    private func terminate(_ session: PTYSession) {
+        guard !session.closing else { return }
+        session.closing = true
+        session.unclaimedTimer?.cancel()
+        session.unclaimedTimer = nil
+        session.unclaimedDeadline = nil
+        if session.attachedClient != nil { detachClient(from: session) }
+        if session.isExited {
+            drop(session)
+            return
+        }
+        let pgid = session.pid
+        // Armed before the signal, as in `escalate`.
+        escalate(pgid: pgid, next: [SIGTERM, SIGKILL])
+        signal(pgid, SIGHUP)
+        session.closeMaster()
+    }
+
+    private func escalate(pgid: pid_t, next: [Int32], after delay: TimeInterval? = nil) {
+        guard let signal = next.first else {
+            terminations.removeValue(forKey: pgid)
+            observer?(.terminationFinished(pgid: pgid))
+            updateIdleTimer()
+            return
+        }
+        let delay = delay ?? configuration.escalationDelay
+        let work = dependencies.scheduler.schedule(after: delay, on: queue) { [weak self] in
+            guard let self, terminations[pgid] != nil else { return }
+            if groupIsGone(pgid) {
+                terminations.removeValue(forKey: pgid)
+                observer?(.terminationFinished(pgid: pgid))
+                updateIdleTimer()
+                return
+            }
+            let rest = Array(next.dropFirst())
+            if rest.isEmpty {
+                self.signal(pgid, signal)
+                escalate(pgid: pgid, next: rest)
+            } else {
+                // Arm the next step first, so whoever sees this signal (a
+                // test advancing a manual clock) finds that step pending.
+                escalate(pgid: pgid, next: rest)
+                self.signal(pgid, signal)
+            }
+        }
+        terminations[pgid] = PendingTermination(work: work, remaining: next, dueAt: dependencies.scheduler.now.addingTimeInterval(delay))
+    }
+
+    private func groupIsGone(_ pgid: pid_t) -> Bool {
+        // The leader still unreaped keeps the group alive as a zombie, so
+        // only trust ESRCH once nobody holds that pid any more.
+        let leaderAlive = sessions.values.contains { $0.pid == pgid && !$0.isExited }
+        return !leaderAlive && dependencies.signalGroup(pgid, 0) == ESRCH
+    }
+
+    private func signal(_ pgid: pid_t, _ signal: Int32) {
+        let result = dependencies.signalGroup(pgid, signal)
+        logger.info("signal \(signal, privacy: .public) to group \(pgid, privacy: .public) -> \(result, privacy: .public)")
+        observer?(.signalled(pgid: pgid, signal: signal))
+    }
+
+    private func drop(_ session: PTYSession) {
+        session.closeMaster()
+        session.onOutput = nil
+        sessions.removeValue(forKey: session.id)
+        logger.info("dropped session=\(session.id, privacy: .public) sessions=\(self.sessions.count, privacy: .public)")
+        observer?(.dropped(session.id))
+        if let waiting = createsAfterDrop.removeValue(forKey: session.id), clients[waiting.client.id] === waiting.client {
+            create(waiting.create, from: waiting.client)
+        }
+        updateIdleTimer()
+    }
+
+    private func restoreComplete(claimed: Set<UUID>) {
+        for session in sessions.values where !claimed.contains(session.id) && session.attachedClient == nil && !session.closing {
+            armUnclaimed(session, after: configuration.unclaimedGrace)
+        }
+    }
+
+    private func armUnclaimed(_ session: PTYSession, after delay: TimeInterval) {
+        session.unclaimedTimer?.cancel()
+        let id = session.id
+        session.unclaimedDeadline = dependencies.scheduler.now.addingTimeInterval(delay)
+        session.unclaimedTimer = dependencies.scheduler.schedule(after: delay, on: queue) { [weak self] in
+            guard let self, let session = sessions[id], session.attachedClient == nil else { return }
+            logger.info("unclaimed session=\(id, privacy: .public) closed after grace")
+            terminate(session)
+        }
+    }
+
+    private func shutdown() {
+        logger.notice("shutdown requested sessions=\(self.sessions.count, privacy: .public)")
+        shuttingDown = true
+        for session in Array(sessions.values) { terminate(session) }
+        updateIdleTimer()
+    }
+
+    // MARK: - Handoff across exec (#0716)
+
+    public enum HandoffError: Error, Equatable {
+        case clientConnected
+        case shuttingDown
+    }
+
+    public struct HandoffReadiness: Equatable, Sendable {
+        /// A client that completed hello is connected.
+        public var helloClients: Bool
+        /// No Terminal Sessions and no terminations pending.
+        public var isEmpty: Bool
+
+        public init(helloClients: Bool, isEmpty: Bool) {
+            self.helloClients = helloClients
+            self.isEmpty = isEmpty
+        }
+    }
+
+    /// Call on `queue`.
+    public func handoffReadiness() -> HandoffReadiness {
+        dispatchPrecondition(condition: .onQueue(queue))
+        return HandoffReadiness(helloClients: clients.values.contains { $0.helloReceived }, isEmpty: sessions.isEmpty && terminations.isEmpty)
+    }
+
+    /// Everything the next image needs. Changes nothing. Refused while a
+    /// client that said hello is connected (it would lose its Terminal
+    /// Sessions mid-use) or while shutting down. Call on `queue`.
+    public func exportHandoff() throws -> HostHandoffState {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !shuttingDown, !exited else { throw HandoffError.shuttingDown }
+        guard !clients.values.contains(where: { $0.helloReceived }) else { throw HandoffError.clientConnected }
+        // Without a hello'd client nothing is attached, blocked or waiting
+        // to be created, so none of that needs carrying.
+        let ordered = sessions.values.sorted { $0.createdAt < $1.createdAt }
+        let pending = terminations.map { HostHandoffState.Termination(pgid: $0.key, remainingSignals: $0.value.remaining, dueAt: $0.value.dueAt) }.sorted { $0.pgid < $1.pgid }
+        return HostHandoffState(writtenByHelperVersion: HostProtocolVersion.helperVersion, protocolVersion: HostProtocolVersion.current, writtenAt: dependencies.scheduler.now, sessions: ordered.map { $0.handoffState() }, terminations: pending)
+    }
+
+    /// Rebuilds the registry from a handed-over state, on the inherited
+    /// masters. Call on `queue`, before `start()`.
+    public func resume(from state: HostHandoffState, fdControl: any HostFDControl) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let now = dependencies.scheduler.now
+        var invalid: [PTYSession] = []
+        for saved in state.sessions {
+            let session = PTYSession(restoring: saved, queue: queue)
+            session.onOutput = { [weak self] session, chunk in self?.forward(chunk, from: session) }
+            sessions[session.id] = session
+            if session.masterFD >= 0 {
+                if fdControl.isValidTerminal(session.masterFD) {
+                    fdControl.setCloseOnExec(session.masterFD, true)
+                    session.start()
+                    session.flushRestoredInput()
+                } else {
+                    logger.error("handoff: master \(session.masterFD, privacy: .public) of session=\(session.id, privacy: .public) is not valid")
+                    session.abandonMaster()
+                    if !session.isExited { invalid.append(session) }
+                }
+            }
+            if !session.isExited {
+                watchChild(session)
+            }
+            if let deadline = saved.unclaimedDeadline, !session.closing, !session.isExited {
+                armUnclaimed(session, after: max(0, deadline.timeIntervalSince(now)))
+            }
+        }
+        for termination in state.terminations {
+            escalate(pgid: termination.pgid, next: termination.remainingSignals, after: max(0, termination.dueAt.timeIntervalSince(now)))
+        }
+        for session in invalid where !session.closing {
+            terminate(session)
+        }
+        logger.notice("resumed from handoff: sessions=\(state.sessions.count, privacy: .public) version=\(state.stateVersion, privacy: .public) previous=\(state.writtenByHelperVersion, privacy: .public)")
+        updateIdleTimer()
+    }
+
+    /// A handoff that can't be used: every listed shell that really is our
+    /// child goes through the termination routine, and the listed masters
+    /// are closed. With no readable table, every child. Call on `queue`.
+    public func salvage(_ entries: [HostHandoffSalvageEntry]?, fdControl: any HostFDControl) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let children = Set(fdControl.childPIDs())
+        for entry in entries ?? [] where entry.masterFD > 2 {
+            fdControl.close(entry.masterFD)
+        }
+        let pids = entries.map { Set($0.map(\.pid)).intersection(children) } ?? children
+        logger.error("handoff unusable: terminating \(pids.count, privacy: .public) inherited shells")
+        for pid in pids.sorted() where pid > 1 {
+            adoptForTermination(pid: pid)
+        }
+        updateIdleTimer()
+    }
+
+    /// Takes on a child it has no record for, only to terminate and reap
+    /// it. Call on `queue`.
+    public func adoptForTermination(pid: pid_t) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let session = PTYSession(id: UUID(), child: SpawnedChild(masterFD: -1, pid: pid), cols: 80, rows: 24, createdAt: dependencies.scheduler.now, ringCapacity: 1, clientMetadata: nil, queue: queue)
+        sessions[session.id] = session
+        watchChild(session)
+        terminate(session)
+    }
+
+    private func watchChild(_ session: PTYSession) {
+        session.watch = dependencies.childWatcher.watch(pid: session.pid, queue: queue) { [weak self, weak session] status in
+            guard let self, let session else { return }
+            self.childExited(session, status: status)
+        }
+    }
+
+    /// Every Terminal Session through the termination routine, then exit.
+    /// Call on `queue`.
+    public func shutdownOnQueue() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        shutdown()
+    }
+
+    /// Exit at once, holding nothing: launchd starts the replacement on the
+    /// next lookup. Call on `queue`.
+    public func exitForReplacement() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard sessions.isEmpty, terminations.isEmpty else { return }
+        logger.notice("replaced on disk with nothing held")
+        exitNow()
+    }
+
+    // MARK: - Lifetime
+
+    private func updateIdleTimer() {
+        guard !exited else { return }
+        let nothingLeft = sessions.isEmpty && terminations.isEmpty
+        if shuttingDown, nothingLeft {
+            exitNow()
+            return
+        }
+        guard nothingLeft, clients.isEmpty else {
+            idleTimer?.cancel()
+            idleTimer = nil
+            return
+        }
+        guard idleTimer == nil else { return }
+        idleTimer = dependencies.scheduler.schedule(after: configuration.idleExitGrace, on: queue) { [weak self] in
+            guard let self else { return }
+            idleTimer = nil
+            guard sessions.isEmpty, terminations.isEmpty, clients.isEmpty else { return }
+            exitNow()
+        }
+    }
+
+    private func exitNow() {
+        guard !exited else { return }
+        exited = true
+        logger.notice("exiting: no terminals and no clients")
+        for client in Array(clients.values) { client.close() }
+        observer?(.exiting)
+        dependencies.exitProcess()
+    }
+}

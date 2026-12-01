@@ -1,0 +1,220 @@
+// InProcessPTYTransport.swift
+
+import Darwin
+import Foundation
+import HostProtocol
+import OSLog
+import PTYShim
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "InProcessPTYTransport")
+
+/// A PTY this process owns, read and written outside libghostty. Its
+/// Terminal Session ends with the app, so `attach` is unsupported. All state
+/// lives on `queue`.
+nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sendable {
+    static let readChunk = 64 * 1024
+
+    private let spawner: any PTYSpawner
+    private let queue: DispatchQueue
+    private var child: SpawnedChild?
+    private var readSource: DispatchSourceRead?
+    private var writeSource: DispatchSourceWrite?
+    private var writeSourceSuspended = true
+    private var exitSource: DispatchSourceProcess?
+    private var pendingWrites = Data()
+    private var events: (@Sendable (TransportEvent) -> Void)?
+    private var startedAt: DispatchTime = .now()
+    private var closed = false
+    private var reaped = false
+    /// Kept until the child is reaped, so closing a Tab never leaves a zombie.
+    private var keepAlive: InProcessPTYTransport?
+    /// Called on `queue` once the child is reaped, whether or not the
+    /// transport was closed first. Tests await it.
+    private let onReaped: (@Sendable (_ pid: pid_t, _ exitCode: Int32) -> Void)?
+
+    init(spawner: any PTYSpawner = ShimPTYSpawner(), label: String = "co.sstools.Batty.InProcessPTYTransport", onReaped: (@Sendable (pid_t, Int32) -> Void)? = nil) {
+        self.spawner = spawner
+        self.queue = DispatchQueue(label: label)
+        self.onReaped = onReaped
+    }
+
+    var childPID: pid_t? {
+        queue.sync { child?.pid }
+    }
+
+    func start(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16, events: @escaping @Sendable (TransportEvent) -> Void) {
+        queue.async { [self] in
+            guard child == nil, !closed else { return }
+            self.events = events
+            let spawned: SpawnedChild
+            do {
+                spawned = try spawner.spawn(spec, xpixel: xpixel, ypixel: ypixel)
+            } catch {
+                logger.error("spawn failed session=\(sessionID, privacy: .public) path=\(spec.path, privacy: .public): \(String(describing: error), privacy: .public)")
+                events(.failed("Couldn't start \(spec.path): \(error)"))
+                return
+            }
+            child = spawned
+            startedAt = .now()
+            keepAlive = self
+            logger.info("spawned session=\(sessionID, privacy: .public) pid=\(spawned.pid, privacy: .public)")
+            let fd = spawned.masterFD
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+
+            let read = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            read.setEventHandler { [weak self] in self?.readAvailable() }
+            read.setCancelHandler { Darwin.close(fd) }
+            readSource = read
+
+            let write = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+            write.setEventHandler { [weak self] in self?.flushWrites() }
+            writeSource = write
+
+            let exit = DispatchSource.makeProcessSource(identifier: spawned.pid, eventMask: .exit, queue: queue)
+            exit.setEventHandler { [weak self] in self?.reapIfExited() }
+            exitSource = exit
+
+            read.resume()
+            exit.resume()
+            // A child that exited before the source existed raises no event.
+            reapIfExited()
+        }
+    }
+
+    func attach(sessionID: UUID, events: @escaping @Sendable (TransportEvent) -> Void) {
+        queue.async {
+            events(.failed("This terminal can't be reattached."))
+        }
+    }
+
+    func sendInput(_ data: Data) {
+        guard !data.isEmpty else { return }
+        queue.async { [self] in
+            guard child != nil, !closed, !reaped else { return }
+            pendingWrites.append(data)
+            flushWrites()
+        }
+    }
+
+    func resize(cols: UInt16, rows: UInt16, xpixel: UInt16, ypixel: UInt16) {
+        queue.async { [self] in
+            guard let child, !reaped, !closed else { return }
+            let result = batty_pty_set_size(child.masterFD, cols, rows, xpixel, ypixel)
+            if result != 0 {
+                logger.error("TIOCSWINSZ failed pid=\(child.pid, privacy: .public) errno=\(result, privacy: .public)")
+            }
+        }
+    }
+
+    /// Ends the Terminal Session the way libghostty's exec backend does:
+    /// SIGHUP to the shell's process group (the shell leads its own, by
+    /// `setsid`), and the master closed so the tty hangs up. The exit source
+    /// then reaps the shell. Unlike the exec backend, which repeats `killpg`
+    /// until the shell is reaped, this signals once, so a group member that
+    /// ignores SIGHUP outlives the Tab.
+    func close() {
+        queue.async { [self] in
+            guard !closed else { return }
+            closed = true
+            events = nil
+            pendingWrites.removeAll()
+            if let child, !reaped {
+                ProcessSignal.send(SIGHUP, toGroup: child.pid)
+            }
+            cancelIOSources()
+            if child == nil { keepAlive = nil }
+        }
+    }
+
+    func detach() {}
+
+    func forget() {}
+
+    private func readAvailable() {
+        guard let child else { return }
+        var buffer = [UInt8](repeating: 0, count: Self.readChunk)
+        for _ in 0..<4 {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(child.masterFD, $0.baseAddress, Self.readChunk) }
+            if count > 0 {
+                events?(.output(Data(buffer[0..<count])))
+                continue
+            }
+            if count < 0, errno == EAGAIN || errno == EINTR { return }
+            // 0 or EIO: every slave fd is closed.
+            cancelIOSources()
+            return
+        }
+    }
+
+    private func flushWrites() {
+        guard let child, readSource != nil else { return }
+        while !pendingWrites.isEmpty {
+            let written = pendingWrites.withUnsafeBytes { Darwin.write(child.masterFD, $0.baseAddress, $0.count) }
+            if written > 0 {
+                pendingWrites.removeFirst(written)
+                continue
+            }
+            if written < 0, errno == EINTR { continue }
+            if written < 0, errno == EAGAIN {
+                if writeSourceSuspended {
+                    writeSourceSuspended = false
+                    writeSource?.resume()
+                }
+                return
+            }
+            logger.error("write to master failed pid=\(child.pid, privacy: .public) errno=\(errno, privacy: .public)")
+            pendingWrites.removeAll()
+            break
+        }
+        if !writeSourceSuspended {
+            writeSourceSuspended = true
+            writeSource?.suspend()
+        }
+    }
+
+    private func reapIfExited() {
+        guard let child, !reaped else { return }
+        var status: Int32 = 0
+        let result = waitpid(child.pid, &status, WNOHANG)
+        guard result == child.pid else { return }
+        reaped = true
+        let elapsed = (DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds) / 1_000_000
+        let code = batty_wait_status_exit_code(status)
+        logger.info("reaped pid=\(child.pid, privacy: .public) code=\(code, privacy: .public)")
+        // Output written just before exit is still in the PTY.
+        if readSource != nil { readAvailableToEnd() }
+        cancelIOSources()
+        exitSource?.cancel()
+        exitSource = nil
+        events?(.exited(status: code, runtimeMilliseconds: elapsed))
+        events = nil
+        onReaped?(child.pid, code)
+        keepAlive = nil
+    }
+
+    private func readAvailableToEnd() {
+        while readSource != nil {
+            guard let child else { return }
+            var buffer = [UInt8](repeating: 0, count: Self.readChunk)
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(child.masterFD, $0.baseAddress, Self.readChunk) }
+            if count > 0 {
+                events?(.output(Data(buffer[0..<count])))
+            } else {
+                return
+            }
+        }
+    }
+
+    private func cancelIOSources() {
+        if let writeSource {
+            if writeSourceSuspended {
+                writeSourceSuspended = false
+                writeSource.resume()
+            }
+            writeSource.cancel()
+            self.writeSource = nil
+        }
+        readSource?.cancel()
+        readSource = nil
+    }
+}
