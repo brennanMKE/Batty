@@ -836,6 +836,30 @@ final class ProjectEditorViewModel {
 
     // MARK: - Save, open, revert, delete
 
+    /// A synced change may have replaced the stored Project after the draft
+    /// was loaded. Each definition group the draft left at its loaded value
+    /// takes the stored value, so a Save doesn't revert another Mac's change.
+    /// Only the groups a Shared Project syncs and a Session shows are rebased.
+    static func keepSyncedFields(of stored: Project, notEditedFrom baseline: Project, in project: inout Project) {
+        if project.name == baseline.name, stored.name != baseline.name { project.name = stored.name }
+        if project.color == baseline.color, project.customColorHex == baseline.customColorHex,
+           stored.color != baseline.color || stored.customColorHex != baseline.customColorHex {
+            project.color = stored.color
+            project.customColorHex = stored.customColorHex
+        }
+        if project.symbol == baseline.symbol, project.customSymbolName == baseline.customSymbolName,
+           stored.symbol != baseline.symbol || stored.customSymbolName != baseline.customSymbolName {
+            project.symbol = stored.symbol
+            project.customSymbolName = stored.customSymbolName
+        }
+        if project.theme == baseline.theme, stored.theme != baseline.theme { project.theme = stored.theme }
+        if project.background == baseline.background, project.sharedImage == baseline.sharedImage,
+           stored.background != baseline.background || stored.sharedImage != baseline.sharedImage {
+            project.background = stored.background
+            project.sharedImage = stored.sharedImage
+        }
+    }
+
     /// Writes exactly the edited Project to the store. Nil, with
     /// `saveError` or the field messages showing why, when it did not.
     @discardableResult
@@ -856,6 +880,7 @@ final class ProjectEditorViewModel {
             project.approvedCommandsHash = current.approvedCommandsHash
             project.lastOpenedAt = current.lastOpenedAt
             if draft.isShared == baseline?.isShared { project.isShared = current.isShared }
+            if let baseline { Self.keepSyncedFields(of: current, notEditedFrom: baseline, in: &project) }
         }
         do {
             try store.upsert(project)

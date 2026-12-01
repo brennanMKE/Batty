@@ -138,11 +138,12 @@ final class SharedProjectImages {
     }
 
     /// Opening the Project or showing it in the editor is the user action that
-    /// may reach the folder.
+    /// may reach the folder; a change synced from another Mac is not, and
+    /// passes `userInitiated: false` so it never prompts (#0674).
     @discardableResult
-    func requestTabImage(digest: String, name: String, projectID: UUID) -> Task<Void, Never> {
+    func requestTabImage(digest: String, name: String, projectID: UUID, userInitiated: Bool = true) -> Task<Void, Never> {
         requestedTabDigests.insert(digest)
-        return reconcile(userInitiated: true)
+        return reconcile(userInitiated: userInitiated)
     }
 
     /// A Project-level item, or a Tab item someone asked for.

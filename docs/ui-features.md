@@ -1023,6 +1023,9 @@ with no content window.
   left alone survives. Layout, Pane and Tab backgrounds, Tab directories,
   startup commands and mute wait for the next open. Revert and Discard
   Changes apply nothing (#0653).
+- A change to a Shared Project synced from another Mac applies to open
+  Sessions the same way. An open draft is not changed; its Save keeps the
+  synced value of any field the draft didn't edit (#0806).
 
 - Edits are a draft, and the editor is explicit-save (#0654). Nothing is
   written to `ProjectStore` until Save: the Save button, Return, or ⌘S.

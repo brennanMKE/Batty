@@ -75,7 +75,7 @@ extension AppStateStore {
     /// Sessions, and marks `touching` as recently used. Nothing is requested
     /// for a custom image without a transport.
     @discardableResult
-    func requestTabImages(for project: Project, touching: Set<String> = []) -> Task<Void, Never> {
+    func requestTabImages(for project: Project, touching: Set<String> = [], userInitiated: Bool = true) -> Task<Void, Never> {
         let cache = downloadedImages
         var pending: [ProjectTabImage] = []
         for tab in project.layout.backgroundEntries {
@@ -94,7 +94,7 @@ extension AppStateStore {
                 tabImageDownloads[image] = task
                 started.append(task)
             case .custom(let digest, let name):
-                sharedProjectImages?.requestTabImage(digest: digest, name: name, projectID: project.id)
+                sharedProjectImages?.requestTabImage(digest: digest, name: name, projectID: project.id, userInitiated: userInitiated)
             }
         }
         let task = Task {

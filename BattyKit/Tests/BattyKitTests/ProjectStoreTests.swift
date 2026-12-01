@@ -27,6 +27,61 @@ struct ProjectStoreTests {
         ProjectStore(fileURL: url, clock: { Self.stamp }, backend: backend, home: "/Users/test")
     }
 
+    @Test func mergeRemoteReportsPreviousAndMergedForAReplacedDefinition() throws {
+        let url = makeTempURL(); defer { cleanup(url) }
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = store(url, backend: backend)
+        try store.upsert(project("Site", isShared: true))
+        try store.upsert(project("Other", isShared: true))
+        let before = store.projects[0]
+        var record = before.syncRecord(home: "/Users/test")
+        record.modifiedAt = Self.stamp.addingTimeInterval(60)
+        record.symbol = .hammer
+        record.name = "Renamed"
+        var entries = backend.snapshot()
+        entries[record.id] = .record(record)
+        backend.receive(entries)
+        var reported: [[ProjectRemoteChange]] = []
+        store.onRemoteMerge = { reported.append($0) }
+
+        store.mergeRemote()
+
+        #expect(reported.count == 1)
+        #expect(reported.first?.map(\.previous) == [before])
+        #expect(reported.first?.map(\.merged) == [store.projects[0]])
+        #expect(store.projects[0].symbol == .hammer)
+    }
+
+    @Test func mergeRemoteReportsNothingForWithdrawalsTombstonesNewOrOlderRecords() throws {
+        let url = makeTempURL(); defer { cleanup(url) }
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = store(url, backend: backend)
+        try store.upsert(project("Withdrawn", isShared: true))
+        try store.upsert(project("Deleted", isShared: true))
+        try store.upsert(project("Older", isShared: true))
+        let withdrawn = store.projects[0], deleted = store.projects[1], older = store.projects[2]
+        var stale = older.syncRecord(home: "/Users/test")
+        stale.modifiedAt = (older.modifiedAt ?? Self.stamp).addingTimeInterval(-60)
+        stale.symbol = .hammer
+        var incoming = project("New", isShared: true).syncRecord(home: "/Users/test")
+        incoming.modifiedAt = Self.stamp.addingTimeInterval(60)
+        backend.receive([
+            deleted.id: .tombstone(deletedAt: Self.stamp.addingTimeInterval(60)),
+            older.id: .record(stale),
+            incoming.id: .record(incoming),
+        ])
+        var reported: [[ProjectRemoteChange]] = []
+        store.onRemoteMerge = { reported.append($0) }
+
+        store.mergeRemote()
+
+        #expect(reported.isEmpty)
+        #expect(store.project(id: withdrawn.id)?.isShared == false)
+        #expect(store.project(id: deleted.id) == nil)
+        #expect(store.project(id: older.id) == older)
+        #expect(store.project(id: incoming.id) != nil)
+    }
+
     @Test func upsertDeleteAndReorderPersistThroughAFreshStore() throws {
         let url = makeTempURL()
         defer { cleanup(url) }
