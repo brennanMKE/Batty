@@ -154,6 +154,12 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         (lock.withLock { transport } as? HostSocketTransport)?.shellPID
     }
 
+    /// Follows the active transport, so a fallback swap to the in-process
+    /// PTY turns it false.
+    var keepsRunningAfterQuit: Bool {
+        lock.withLock { transport }.keepsRunningAfterQuit
+    }
+
     var isStarted: Bool {
         lock.withLock { started }
     }

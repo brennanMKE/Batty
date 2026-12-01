@@ -27,4 +27,6 @@ nonisolated protocol TerminalTransport: AnyObject, Sendable {
     func detach()
     /// Drops an exited Terminal Session the Tab has shown.
     func forget()
+    /// True when the Terminal Session outlives Batty's process (BattyHost holds it).
+    var keepsRunningAfterQuit: Bool { get }
 }

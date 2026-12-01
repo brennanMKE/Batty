@@ -9,6 +9,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// A Terminal Session BattyHost owns, reached through ``HostClient``. Quitting
 /// the app leaves it running; `close` ends it.
 nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Sendable {
+    let keepsRunningAfterQuit = true
+
     private let client: HostClient
     private let lock = NSLock()
     private var sessionID: UUID?

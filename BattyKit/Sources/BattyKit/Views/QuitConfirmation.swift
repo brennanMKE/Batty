@@ -3,6 +3,11 @@
 import AppKit
 import Foundation
 
+struct QuitTerminalCount: Equatable {
+    var open: Int
+    var closing: Int
+}
+
 @MainActor
 public enum QuitConfirmation {
     /// Environment variable set by BattyUITests to bypass the modal
@@ -38,23 +43,56 @@ public enum QuitConfirmation {
         // `store` must be resolved before the setting can be read, since the
         // setting comes from `store.preferences`, not `.standard` — a nil
         // store falls through to `true` either way, matching the fallback
-        // below for a store with no open tabs.
-        guard let store else { return true }
-        guard SettingsPreference.resolvedConfirmQuit(defaults: store.preferences) else { return true }
-        let openTabs = openTerminalTabCount(store: store)
-        guard openTabs > 0 else { return true }
+        // for a store with nothing to warn about.
+        guard let store, let text = alertText(store: store) else { return true }
 
         let alert = NSAlert()
         alert.messageText = String(localized: "Quit Batty?")
-        alert.informativeText = informativeText(
-            openTabs: openTabs,
-            pendingReminders: store.pendingReminderCount,
-            remindersStillNotify: store.remindersStillNotifyAfterQuit
-        )
+        alert.informativeText = text
         alert.addButton(withTitle: String(localized: "Quit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.alertStyle = .warning
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// The quit alert's body for `store`, or nil when quitting needs no
+    /// alert: "Confirm quit when terminals are open" is off, or nothing
+    /// would be lost.
+    static func alertText(store: AppStateStore) -> String? {
+        guard SettingsPreference.resolvedConfirmQuit(defaults: store.preferences) else { return nil }
+        return alertText(
+            count: terminalCount(store: store),
+            keepsTerminals: SettingsPreference.ptyHostEnabled(flags: store.featureFlags, defaults: store.preferences),
+            pendingReminders: store.pendingReminderCount,
+            remindersStillNotify: store.remindersStillNotifyAfterQuit
+        )
+    }
+
+    /// With `keepsTerminals` off this is `informativeText` for every open
+    /// terminal. With it on, only the terminals BattyHost doesn't hold are
+    /// counted, and Sessions are restored on the next launch, so the
+    /// Reminder clause drops "their Sessions will close". When every
+    /// terminal is held, the alert appears only for Reminders that would be
+    /// cancelled.
+    static func alertText(count: QuitTerminalCount, keepsTerminals: Bool, pendingReminders: Int, remindersStillNotify: Bool) -> String? {
+        guard count.open > 0 else { return nil }
+        guard keepsTerminals else {
+            return informativeText(openTabs: count.open, pendingReminders: pendingReminders, remindersStillNotify: remindersStillNotify)
+        }
+        if count.closing == 0 {
+            guard pendingReminders > 0, !remindersStillNotify else { return nil }
+            return String(localized: "\(pendingReminders) pending reminder(s) will be cancelled.")
+                + " " + String(localized: "Your terminals keep running.")
+        }
+        var text = count.closing == count.open
+            ? String(localized: "There \(count.open) open terminal(s).")
+            : String(localized: "\(count.closing) terminal(s) will close. The other terminals keep running.")
+        if pendingReminders > 0 {
+            text += " " + (remindersStillNotify
+                ? String(localized: "\(pendingReminders) pending reminder(s) will still notify you.")
+                : String(localized: "\(pendingReminders) pending reminder(s) will be cancelled."))
+        }
+        return text
     }
 
     /// Quitting adds no confirmation of its own for Reminders; when this
@@ -71,9 +109,15 @@ public enum QuitConfirmation {
         return text
     }
 
-    /// The count `shouldQuitOrPrompt` shows the user ("There are N open
-    /// terminal(s)"). Extracted so the counting logic is unit-testable
-    /// without triggering the modal `NSAlert` above.
+    /// Every open terminal Tab, as `terminalCount(store:).open`.
+    static func openTerminalTabCount(store: AppStateStore) -> Int {
+        terminalCount(store: store).open
+    }
+
+    /// The terminal Tabs a quit would affect: `open` is every one, `closing`
+    /// those whose Terminal Session doesn't outlive Batty
+    /// (`TabRuntime.keepsRunningAfterQuit` false). Extracted so the counting
+    /// logic is unit-testable without triggering the modal `NSAlert` above.
     ///
     /// Walks all windows' sessions so a Cmd-Q with running processes in any
     /// window triggers the confirmation (#0239: widened from windows[0]).
@@ -82,14 +126,17 @@ public enum QuitConfirmation {
     /// Session behind it (`PaneRuntime.kind`'s doc comment) — counting it
     /// here would inflate this user-facing prompt with panes that were
     /// never terminals (#0315 review round 1, finding 3).
-    static func openTerminalTabCount(store: AppStateStore) -> Int {
-        store.windows.reduce(0) { windowAcc, window in
-            windowAcc + window.sessions.reduce(0) { sessionAcc, session in
-                sessionAcc + session.tree.allPanes.reduce(0) { paneAcc, pane in
-                    paneAcc + (pane.kind == .terminal ? pane.tabs.count : 0)
+    static func terminalCount(store: AppStateStore) -> QuitTerminalCount {
+        var count = QuitTerminalCount(open: 0, closing: 0)
+        for window in store.windows {
+            for session in window.sessions {
+                for pane in session.tree.allPanes where pane.kind == .terminal {
+                    count.open += pane.tabs.count
+                    count.closing += pane.tabs.filter { !$0.keepsRunningAfterQuit }.count
                 }
             }
         }
+        return count
     }
 
     /// Whether any tab across all windows of `store` has a running process

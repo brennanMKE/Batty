@@ -12,6 +12,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// Terminal Session ends with the app, so `attach` is unsupported. All state
 /// lives on `queue`.
 nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sendable {
+    let keepsRunningAfterQuit = false
+
     static let readChunk = 64 * 1024
 
     private let spawner: any PTYSpawner

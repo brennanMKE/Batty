@@ -207,6 +207,10 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     let hostBridge: HostTerminalBridge?
 
+    /// True when BattyHost holds this Tab's Terminal Session, so it survives
+    /// a quit. Read only by the quit path.
+    var keepsRunningAfterQuit: Bool { hostBridge?.keepsRunningAfterQuit ?? false }
+
     /// Taken when the Tab is created, before its shell can start, so a
     /// server backend for this Tab always has a baseline its shell follows.
     @ObservationIgnored public let spawnBaseline: ShellSpawnBaseline

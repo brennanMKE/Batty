@@ -16,9 +16,14 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
         case forget
     }
 
+    let keepsRunningAfterQuit: Bool
     private let lock = NSLock()
     private var recorded: [Call] = []
     private var events: (@Sendable (TransportEvent) -> Void)?
+
+    init(keepsRunningAfterQuit: Bool = false) {
+        self.keepsRunningAfterQuit = keepsRunningAfterQuit
+    }
 
     var calls: [Call] {
         lock.withLock { recorded }
@@ -287,6 +292,23 @@ nonisolated struct HostTerminalBridgeTests {
         bridge.handleWrite(Data("x".utf8))
         #expect(local.calls.last == .input(Data("x".utf8)))
         #expect(!helper.calls.contains(.input(Data("x".utf8))))
+    }
+
+    @Test func keepsRunningAfterQuitFollowsTheActiveTransport() {
+        let helper = FakeTransport(keepsRunningAfterQuit: true)
+        let local = FakeTransport()
+        let bridge = HostTerminalBridge(tabID: tabID, inputs: inputs(), transport: helper, mode: .start, fallback: { local })
+        bridge.setSink(FakeSurfaceSink())
+        #expect(bridge.keepsRunningAfterQuit)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        helper.emit(.unavailable("no helper"))
+        #expect(bridge.isOnFallback)
+        #expect(!bridge.keepsRunningAfterQuit)
+    }
+
+    @Test func realTransportsDeclareWhetherTheyOutliveBatty() {
+        #expect(HostSocketTransport(client: HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard)).keepsRunningAfterQuit == true)
+        #expect(InProcessPTYTransport().keepsRunningAfterQuit == false)
     }
 
     @Test func restoredTabFallsBackToo() {

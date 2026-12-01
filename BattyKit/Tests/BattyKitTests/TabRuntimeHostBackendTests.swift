@@ -113,6 +113,27 @@ struct TabRuntimeHostBackendTests {
         }
     }
 
+    @Test func execTabDoesNotKeepRunningAfterQuit() {
+        let tab = TabRuntime(hostBridgeFactory: .disabled)
+        #expect(!tab.keepsRunningAfterQuit)
+    }
+
+    @Test func helperTabKeepsRunningAfterQuit() {
+        let tab = TabRuntime(hostBridgeFactory: gatedFactory(flag: true, optIn: true))
+        #expect(tab.keepsRunningAfterQuit)
+    }
+
+    /// The in-process debug transport is never on fallback, yet its PTY
+    /// still dies with Batty.
+    @Test func inProcessDebugTabDoesNotKeepRunningAfterQuit() throws {
+        let factory = gatedFactory(flag: true, optIn: true)
+        testDefaults.defaults.set(true, forKey: HostBridgeFactory.inProcessDebugKey)
+        let tab = TabRuntime(hostBridgeFactory: factory)
+        let bridge = try #require(tab.hostBridge)
+        #expect(!bridge.isOnFallback)
+        #expect(!tab.keepsRunningAfterQuit)
+    }
+
     /// Decision 2 for a Tab restored at launch that was never shown: it has
     /// no terminal view, and closing it must still end its Terminal Session.
     @Test func closingARestoredTabThatWasNeverShownClosesItsHostSession() throws {
