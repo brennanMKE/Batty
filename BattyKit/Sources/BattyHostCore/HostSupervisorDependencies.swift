@@ -56,29 +56,27 @@ public nonisolated protocol ChildWatching: Sendable {
     func watch(pid: pid_t, queue: DispatchQueue, onExit: @escaping @Sendable (Int32) -> Void) -> HostScheduledWork
 }
 
-/// A process-exit dispatch source, then `waitpid`.
+/// A ``ChildReaper`` behind ``ChildWatching``.
 public nonisolated struct ProcessChildWatcher: ChildWatching {
-    public init() {}
+    private let waiter: any ChildWaiting
+    private let exitObserver: any ProcessExitObserving
+    private let blockingQueue: DispatchQueue
+
+    public init(
+        waiter: any ChildWaiting = SystemChildWaiter(),
+        exitObserver: any ProcessExitObserving = DispatchProcessExitObserver(),
+        blockingQueue: DispatchQueue = .global(qos: .utility)
+    ) {
+        self.waiter = waiter
+        self.exitObserver = exitObserver
+        self.blockingQueue = blockingQueue
+    }
 
     public func watch(pid: pid_t, queue: DispatchQueue, onExit: @escaping @Sendable (Int32) -> Void) -> HostScheduledWork {
-        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
-        let reaped = HostScheduledWork()
-        let check: @Sendable () -> Void = {
-            guard !reaped.isCancelled else { return }
-            var status: Int32 = 0
-            let result = waitpid(pid, &status, WNOHANG)
-            guard result == pid || (result < 0 && errno == ECHILD) else { return }
-            reaped.cancel()
-            source.cancel()
-            onExit(result == pid ? batty_wait_status_exit_code(status) : 255)
+        let reaper = ChildReaper.watch(pid: pid, queue: queue, waiter: waiter, exitObserver: exitObserver, blockingQueue: blockingQueue) { outcome in
+            onExit(outcome.exitCode)
         }
-        source.setEventHandler(handler: check)
-        source.resume()
-        // A child that exited before the source existed raises no event.
-        queue.async(execute: check)
-        return HostScheduledWork {
-            source.cancel()
-        }
+        return HostScheduledWork { reaper.cancel() }
     }
 }
 

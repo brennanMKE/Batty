@@ -122,6 +122,72 @@ nonisolated struct InProcessPTYTransportTests {
         }
         #expect(message.contains("/nonexistent/batty-shell"))
     }
+    /// The #0811 race, forced: every non-blocking wait answers "not yet",
+    /// as when the exit event beats the child becoming a zombie.
+    @Test func exitNotifiedBeforeReapableStillReportsExited() async throws {
+        let transport = InProcessPTYTransport(childWaiter: NotYetReapableWaiter())
+        let result = try #require(await runToExit(transport, "read x; echo tail-marker; exit 4") {
+            transport.sendInput(Data("go\r".utf8))
+        })
+        #expect(result.output.contains("tail-marker"))
+        guard case .exited(let status, _) = result.exit else {
+            Issue.record("no exit event: \(String(describing: result.exit))")
+            return
+        }
+        #expect(status == 4)
+    }
+
+    @Test func childReapedElsewhereStillReportsExited() async throws {
+        let waiter = ReapedElsewhereWaiter()
+        let transport = InProcessPTYTransport(childWaiter: waiter)
+        let result = try #require(await runToExit(transport, "read x; exit 2") {
+            transport.sendInput(Data("go\r".utf8))
+        })
+        guard case .exited(let status, _) = result.exit else {
+            Issue.record("no exit event: \(String(describing: result.exit))")
+            return
+        }
+        #expect(status == 255)
+        let pid = try #require(waiter.reapedPID)
+        #expect(waitpid(pid, nil, WNOHANG) == -1 && errno == ECHILD, "no zombie")
+    }
+
+    @Test func largeTailBeforeExitArrivesBeforeExited() async throws {
+        let transport = InProcessPTYTransport()
+        let result = try #require(await runToExit(transport, "read x; seq 1 20000; echo END-MARKER; exit 0") {
+            transport.sendInput(Data("go\r".utf8))
+        })
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("END-MARKER"))
+        guard case .exited(let status, _) = result.exit else {
+            Issue.record("no exit event: \(String(describing: result.exit))")
+            return
+        }
+        #expect(status == 0)
+    }
+}
+
+/// Never reapable without blocking: forces the fallback blocking wait.
+nonisolated struct NotYetReapableWaiter: ChildWaiting {
+    nonisolated func wait(pid: pid_t, blocking: Bool) -> ChildWaitResult {
+        blocking ? SystemChildWaiter().wait(pid: pid, blocking: true) : .running
+    }
+}
+
+/// Reaps for real, then answers as if another reaper had won the child.
+nonisolated final class ReapedElsewhereWaiter: ChildWaiting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pid: pid_t?
+
+    nonisolated func wait(pid: pid_t, blocking: Bool) -> ChildWaitResult {
+        let result = SystemChildWaiter().wait(pid: pid, blocking: blocking)
+        guard case .exited = result else { return result }
+        lock.withLock { self.pid = pid }
+        return .gone(errno: ECHILD)
+    }
+
+    var reapedPID: pid_t? {
+        lock.withLock { pid }
+    }
 }
 
 nonisolated final class LockedEvents: @unchecked Sendable {

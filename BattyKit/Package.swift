@@ -69,11 +69,12 @@ let package = Package(
         .target(
             name: "PTYShim"
         ),
-        // #0696 experiment: what the app and a PTY host share. Foundation and
-        // PTYShim only, so a bare Mach-O helper can link it.
+        // #0696 experiment: what the app and a PTY host share. Foundation,
+        // PTYShim and the dependency-free BattyXPCCore only, so a bare Mach-O
+        // helper can link it.
         .target(
             name: "HostProtocol",
-            dependencies: ["PTYShim"],
+            dependencies: ["PTYShim", "BattyXPCCore"],
             swiftSettings: swiftSettings
         ),
         // #0696 experiment: the PTY host's state, a library so tests can

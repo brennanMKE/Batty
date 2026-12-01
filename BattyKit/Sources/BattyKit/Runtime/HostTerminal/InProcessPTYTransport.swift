@@ -22,7 +22,10 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
     private var readSource: DispatchSourceRead?
     private var writeSource: DispatchSourceWrite?
     private var writeSourceSuspended = true
-    private var exitSource: DispatchSourceProcess?
+    private var reaper: ChildReaper?
+    private let childWaiter: any ChildWaiting
+    private let exitObserver: any ProcessExitObserving
+    private let blockingQueue: DispatchQueue
     private var pendingWrites = Data()
     private var events: (@Sendable (TransportEvent) -> Void)?
     private var startedAt: DispatchTime = .now()
@@ -34,8 +37,18 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
     /// transport was closed first. Tests await it.
     private let onReaped: (@Sendable (_ pid: pid_t, _ exitCode: Int32) -> Void)?
 
-    init(spawner: any PTYSpawner = ShimPTYSpawner(), label: String = "co.sstools.Batty.InProcessPTYTransport", onReaped: (@Sendable (pid_t, Int32) -> Void)? = nil) {
+    init(
+        spawner: any PTYSpawner = ShimPTYSpawner(),
+        label: String = "co.sstools.Batty.InProcessPTYTransport",
+        childWaiter: any ChildWaiting = SystemChildWaiter(),
+        exitObserver: any ProcessExitObserving = DispatchProcessExitObserver(),
+        blockingQueue: DispatchQueue = .global(qos: .utility),
+        onReaped: (@Sendable (pid_t, Int32) -> Void)? = nil
+    ) {
         self.spawner = spawner
+        self.childWaiter = childWaiter
+        self.exitObserver = exitObserver
+        self.blockingQueue = blockingQueue
         self.queue = DispatchQueue(label: label)
         self.onReaped = onReaped
     }
@@ -72,14 +85,10 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
             write.setEventHandler { [weak self] in self?.flushWrites() }
             writeSource = write
 
-            let exit = DispatchSource.makeProcessSource(identifier: spawned.pid, eventMask: .exit, queue: queue)
-            exit.setEventHandler { [weak self] in self?.reapIfExited() }
-            exitSource = exit
-
             read.resume()
-            exit.resume()
-            // A child that exited before the source existed raises no event.
-            reapIfExited()
+            reaper = ChildReaper.watch(pid: spawned.pid, queue: queue, waiter: childWaiter, exitObserver: exitObserver, blockingQueue: blockingQueue) { [weak self] outcome in
+                self?.childReaped(outcome)
+            }
         }
     }
 
@@ -110,8 +119,8 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
 
     /// Ends the Terminal Session the way libghostty's exec backend does:
     /// SIGHUP to the shell's process group (the shell leads its own, by
-    /// `setsid`), and the master closed so the tty hangs up. The exit source
-    /// then reaps the shell. Unlike the exec backend, which repeats `killpg`
+    /// `setsid`), and the master closed so the tty hangs up. The reaper then
+    /// reaps the shell. Unlike the exec backend, which repeats `killpg`
     /// until the shell is reaped, this signals once, so a group member that
     /// ignores SIGHUP outlives the Tab.
     func close() {
@@ -174,20 +183,16 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
         }
     }
 
-    private func reapIfExited() {
+    private func childReaped(_ outcome: ReapOutcome) {
         guard let child, !reaped else { return }
-        var status: Int32 = 0
-        let result = waitpid(child.pid, &status, WNOHANG)
-        guard result == child.pid else { return }
         reaped = true
         let elapsed = (DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds) / 1_000_000
-        let code = batty_wait_status_exit_code(status)
+        let code = outcome.exitCode
         logger.info("reaped pid=\(child.pid, privacy: .public) code=\(code, privacy: .public)")
         // Output written just before exit is still in the PTY.
         if readSource != nil { readAvailableToEnd() }
         cancelIOSources()
-        exitSource?.cancel()
-        exitSource = nil
+        reaper = nil
         events?(.exited(status: code, runtimeMilliseconds: elapsed))
         events = nil
         onReaped?(child.pid, code)
