@@ -75,7 +75,8 @@ public nonisolated struct GitStatusRawScan: Sendable, Equatable {
 /// Runs `git status` (and the cheap shape checks) against a directory and
 /// reports the result, off the main thread. Production conformer:
 /// `ProcessGitStatusScanner`, spawning the user's real `git` resolved via
-/// `$PATH` (`docs/design/git-status-view.md` §4). A test double (in
+/// the app's `PATH` with `UserToolPath`'s directories appended
+/// (`docs/design/git-status-view.md` §4). A test double (in
 /// `BattyKitTests`) returns canned results with no subprocess.
 public protocol GitStatusScanning: Sendable {
     nonisolated func scan(atPath path: String) async -> GitStatusScanResult
@@ -200,7 +201,8 @@ public nonisolated final class FSEventsGitStatusWatcher: GitStatusWatching, @unc
 // MARK: - Production scanner
 
 /// Real `git`-subprocess-backed conformer of `GitStatusScanning`. Spawns
-/// `git` via `/usr/bin/env` so it resolves through `$PATH` — the user's
+/// `git` via `/usr/bin/env` so it resolves through the app's `PATH`, with
+/// `UserToolPath`'s directories appended for tools git itself spawns — the user's
 /// real `git`, config, and hooks
 /// (`docs/design/git-status-view.md` §4's "consistency with the terminal
 /// the user is already looking at" reasoning).
@@ -279,7 +281,10 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
     /// `TestClock` and advances it instead of waiting out the bound.
     private let teardownClock: SchedulingClock
 
-    public init(teardownWaitBound: TimeInterval = 0.3, teardownReapRegistry: PendingTeardownReapRegistry = .shared, reapGate: TeardownReapGate = OpenTeardownReapGate(), teardownClock: SchedulingClock = SystemClock()) {
+    private let childEnvironment: [String: String]
+
+    public init(teardownWaitBound: TimeInterval = 0.3, teardownReapRegistry: PendingTeardownReapRegistry = .shared, reapGate: TeardownReapGate = OpenTeardownReapGate(), teardownClock: SchedulingClock = SystemClock(), environment: [String: String] = ProcessInfo.processInfo.environment, toolDirectories: [String] = UserToolPath.standardDirectories) {
+        self.childEnvironment = UserToolPath.environment(base: environment, appending: toolDirectories)
         self.teardownWaitBound = teardownWaitBound
         self.teardownReapRegistry = teardownReapRegistry
         self.reapGate = reapGate
@@ -553,6 +558,7 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git"] + arguments
+        process.environment = childEnvironment
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
