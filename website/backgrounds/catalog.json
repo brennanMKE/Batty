@@ -90,6 +90,19 @@
         { "title": "Tokyo at Blue Hour", "thumbnail": "world-cities/07-tokyo-blue-hour-thumb.png", "full": "world-cities/07-tokyo-blue-hour.png" },
         { "title": "Sydney Harbour at Night", "thumbnail": "world-cities/08-sydney-harbour-night-thumb.png", "full": "world-cities/08-sydney-harbour-night.png" }
       ]
+    },
+    {
+      "name": "Winter Snow",
+      "images": [
+        { "title": "Reindeer in Snow", "thumbnail": "winter-snow/01-reindeer-snowfield-thumb.png", "full": "winter-snow/01-reindeer-snowfield.png" },
+        { "title": "Snowy Valley Road", "thumbnail": "winter-snow/02-valley-road-evergreens-thumb.png", "full": "winter-snow/02-valley-road-evergreens.png" },
+        { "title": "Backyard Snowman", "thumbnail": "winter-snow/03-backyard-snowman-playset-thumb.png", "full": "winter-snow/03-backyard-snowman-playset.png" },
+        { "title": "Cabin by a Frozen Lake", "thumbnail": "winter-snow/04-cabin-frozen-lake-thumb.png", "full": "winter-snow/04-cabin-frozen-lake.png" },
+        { "title": "Moonlit Pine Forest", "thumbnail": "winter-snow/05-moonlit-pine-forest-thumb.png", "full": "winter-snow/05-moonlit-pine-forest.png" },
+        { "title": "Red Fox at Blue Hour", "thumbnail": "winter-snow/06-red-fox-blue-hour-thumb.png", "full": "winter-snow/06-red-fox-blue-hour.png" },
+        { "title": "Mountain Village at Twilight", "thumbnail": "winter-snow/07-mountain-village-twilight-thumb.png", "full": "winter-snow/07-mountain-village-twilight.png" },
+        { "title": "Lone Tree in Snowfall", "thumbnail": "winter-snow/08-snowfall-lone-tree-thumb.png", "full": "winter-snow/08-snowfall-lone-tree.png" }
+      ]
     }
   ]
 }

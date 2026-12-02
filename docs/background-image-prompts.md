@@ -8,7 +8,7 @@ subject kept away from where text sits.
 
 ## What to generate now
 
-Nothing. Sets 1–7 are complete: all eight images in each are in the catalog. A new set goes in as a new
+Nothing. Sets 1–8 are complete: all eight images in each are in the catalog. A new set goes in as a new
 `## Set N` section below, with its eight prompts, then into the catalog as described under "Catalog" in
 "Output".
 
@@ -509,3 +509,74 @@ World Cities rules. Add this block to every Set 7 prompt, in place of the block 
    low on the right, softly lit warm, with the CBD towers behind them blurred into dim haze.
    The dark harbour water holds long soft reflections. The upper two-thirds is a clean, smooth
    navy sky fading to a thin teal band at the horizon.
+
+## Set 8: Winter Snow
+
+Snow scenes at night, moonlight or late blue hour. Snow is the hard part: it pulls every image
+toward bright white, so this set replaces the house rules block with its own, which keeps snow
+dim and blue-grey. Real animals and natural photography are wanted. Palette: deep navy and
+cold slate blue, with a restrained accent of warm amber window or lamp light.
+
+Winter Snow rules. Add this block to every Set 8 prompt, in place of the block for every image:
+
+> Background wallpaper for a terminal app, shown behind lines of monospaced text. 16:10
+> landscape. No text, letters, numbers, signs, logos, brand marks, license plates, watermarks,
+> frames or UI of any kind. Night, moonlight or late blue hour only, never daylight. Dark
+> overall: most of the frame in deep blue shadow, with only small, soft highlights. Snow reads
+> as dim blue-grey in shadow, never bright or pure white, and no large bright snow fields.
+> Low contrast, muted and slightly desaturated, limited to one or two main hues. Keep the
+> upper-left two-thirds of the frame calm and simple (smooth night sky, haze, soft gradients or
+> soft out-of-focus snowfall) because that is where text appears; place the main subject
+> toward the right side and the bottom third. Avoid fine, busy, high-frequency detail such as
+> sharp branches, dense needles, grain, noise, small repeating patterns or star fields,
+> especially in the calm area. Soft focus, atmospheric haze and shallow depth of field are
+> welcome. Natural, believable photography, not CGI, cartoon or holiday-card kitsch. Animals
+> are anatomically accurate. No people, no recognizable real landmarks or places. The image
+> should still read as a pleasant picture when shown at 20–40% opacity over a black background.
+
+1. **`winter-snow/01-reindeer-snowfield.png`** — A real reindeer with full, branching antlers
+   standing in deep snow on the right third of the frame at blue hour, seen in three-quarter
+   profile, wildlife-photography realism; no harness, bells or sleigh. Soft breath vapour
+   around its muzzle. Behind it, a softly blurred line of snow-covered spruce along the bottom
+   third fades into haze. The upper two-thirds is a smooth, deep blue twilight sky.
+
+2. **`winter-snow/02-valley-road-evergreens.png`** — A narrow road, its snow lightly rutted,
+   winds from the bottom of the frame up through the middle of a wide mountain valley at
+   night, between tall evergreens heavy with snow on both sides. The trees read as soft dark
+   silhouettes dusted blue-grey under moonlight. The far valley and mountains dissolve into
+   haze, and the upper two-thirds is a calm, dark navy sky with no stars.
+
+3. **`winter-snow/03-backyard-snowman-playset.png`** — A quiet backyard at dusk after fresh
+   snow. A simple snowman with a scarf stands in the lower right beside a small wooden
+   children's playset, its slide, swing seats and roof all capped with thick snow. A faint
+   warm glow from an unseen house window falls across the snow. The rest of the frame is a
+   dark blue, softly blurred hedge line and smooth evening sky.
+
+4. **`winter-snow/04-cabin-frozen-lake.png`** — A small timber cabin on the far shore of a
+   frozen lake at late dusk, low on the right, with a single warm amber window glowing and a
+   thin trail of chimney smoke. The lake ice is smooth, dark blue-grey with a soft reflection
+   of the window. Snowy pines around the cabin are soft silhouettes. Above, an even gradient
+   from deep navy to a dim slate blue at the horizon.
+
+5. **`winter-snow/05-moonlit-pine-forest.png`** — The edge of a pine forest at night under a
+   hidden moon, the snow-laden trees on the right side and along the bottom third rendered as
+   soft, rounded shapes with pale blue-grey snow on their boughs and deep blue shadows
+   between them. A gentle haze sits among the trunks. The upper left is smooth, dark sky with
+   a faint moonlit glow and no visible moon disc.
+
+6. **`winter-snow/06-red-fox-blue-hour.png`** — A real red fox trotting through fresh, deep
+   snow in the lower right at blue hour, low and in side profile, its russet coat muted by the
+   cold light, a soft trail of paw prints behind it. Shallow depth of field: the snowy ground
+   and a few out-of-focus grasses blur away. The rest of the frame is a smooth, dark blue
+   gradient with no detail.
+
+7. **`winter-snow/07-mountain-village-twilight.png`** — A small, unnamed mountain village in
+   a snowy valley at twilight, seen from far above: clustered chalet roofs thick with snow and
+   a scatter of warm amber windows in the lower right, softened by low mist. Dark, snow-streaked
+   mountain flanks rise behind it into haze. The upper two-thirds is a clean, deep blue sky.
+
+8. **`winter-snow/08-snowfall-lone-tree.png`** — A single bare tree standing alone in a dark,
+   snow-covered meadow on the right third of the frame at night, during gentle snowfall. The
+   falling flakes are large, soft and out of focus, sparse and dim, never bright specks. The
+   meadow is a smooth blue-grey plane along the bottom third, and the sky is an even, dark
+   navy haze.
