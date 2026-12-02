@@ -62,6 +62,65 @@ struct ProcessGitStatusScannerTests {
         try? FileManager.default.removeItem(atPath: path)
     }
 
+    /// A repo whose `*.bin` files go through a required clean filter named by
+    /// a bare command that lives only in the returned tool directory, with
+    /// `data.bin`'s stat data dirtied so `git status` must run the filter.
+    nonisolated private static func makeRepoWithARequiredCleanFilter() -> (repo: String, toolDirectory: String) {
+        let toolDirectory = makeTempDirectory()
+        let script = toolDirectory + "/batty-test-clean-filter"
+        FileManager.default.createFile(atPath: script, contents: Data("#!/bin/sh\nexec cat\n".utf8))
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+
+        let repo = makeRepoWithOneCommit()
+        FileManager.default.createFile(atPath: repo + "/.gitattributes", contents: Data("*.bin filter=battytest\n".utf8))
+        runGit(["config", "filter.battytest.clean", script], in: repo)
+        runGit(["config", "filter.battytest.required", "true"], in: repo)
+        FileManager.default.createFile(atPath: repo + "/data.bin", contents: Data("payload\n".utf8))
+        runGit(["add", "."], in: repo)
+        runGit(["commit", "-q", "-m", "filtered"], in: repo)
+        runGit(["config", "filter.battytest.clean", "batty-test-clean-filter"], in: repo)
+        try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: repo + "/data.bin")
+        return (repo, toolDirectory)
+    }
+
+    nonisolated private static var filterTestEnvironment: [String: String] {
+        ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+    }
+
+    // MARK: - Tool directories (#0812)
+
+    @Test nonisolated func scanFindsAFilterCommandInAnAppendedToolDirectory() async {
+        let fixture = Self.makeRepoWithARequiredCleanFilter()
+        defer {
+            Self.removeTempDirectory(fixture.repo)
+            Self.removeTempDirectory(fixture.toolDirectory)
+        }
+
+        let scanner = ProcessGitStatusScanner(environment: Self.filterTestEnvironment, toolDirectories: [fixture.toolDirectory])
+        let result = await scanner.scan(atPath: fixture.repo)
+        guard case .snapshot(let raw) = result else {
+            Issue.record("expected .snapshot, got \(result)")
+            return
+        }
+        #expect(!raw.statusOutput.contains("data.bin"))
+    }
+
+    @Test nonisolated func scanReportsScanFailedWhenARequiredFilterCommandIsNotOnPATH() async {
+        let fixture = Self.makeRepoWithARequiredCleanFilter()
+        defer {
+            Self.removeTempDirectory(fixture.repo)
+            Self.removeTempDirectory(fixture.toolDirectory)
+        }
+
+        let scanner = ProcessGitStatusScanner(environment: Self.filterTestEnvironment, toolDirectories: [])
+        let result = await scanner.scan(atPath: fixture.repo)
+        guard case .scanFailed(let message) = result else {
+            Issue.record("expected .scanFailed, got \(result)")
+            return
+        }
+        #expect(!message.isEmpty)
+    }
+
     // MARK: - Basic scan
 
     @Test nonisolated func scanOfACleanRepoReturnsASnapshotWithTheCorrectBranch() async {

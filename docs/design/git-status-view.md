@@ -410,7 +410,10 @@ pattern, though `BattyKit` itself spawns no subprocess today (verified:
 no `Process()` call anywhere under `BattyKit/Sources/BattyKit`). Spawning
 the user's real `git` — resolved via `$PATH`, so it picks up whatever
 `git` the user has configured (custom builds, corporate wrappers,
-`git-lfs` filters, credential helpers) — is consistent with the project's
+`git-lfs` filters, credential helpers). Because a Finder/Dock launch
+inherits launchd's `PATH`, the scanner appends the standard Homebrew and
+MacPorts directories (`UserToolPath`) to the app's `PATH` so tools git
+spawns, such as `git-lfs`, are found (#0812). This is consistent with the project's
 existing trust model: `AGENTS.md`'s architectural rules state the app is
 **unsandboxed** specifically because "Terminal apps run arbitrary user
 processes... and can't fit App Store sandbox rules." A view that shells
