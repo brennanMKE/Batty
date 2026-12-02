@@ -209,10 +209,11 @@ else
 fi
 
 # 9. Notarization history --------------------------------------------------
+NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
 step "Recent notarization submissions (informational)"
-xcrun notarytool history --keychain-profile Issues-notary 2>/dev/null \
+xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" 2>/dev/null \
     | awk '/^    --|createdDate|name|status/' | sed 's/^/    /' | head -20 || \
-    print "    (skipped — keychain profile 'Issues-notary' not configured on this machine)"
+    print "    (skipped — keychain profile '$NOTARY_PROFILE' not configured on this machine)"
 
 # Summary ------------------------------------------------------------------
 print

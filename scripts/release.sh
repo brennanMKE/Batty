@@ -9,6 +9,7 @@
 #   scripts/release.sh                     # gated: aborts if this machine
 #                                           # can't sign/notarize/publish (#0306)
 #   scripts/release.sh --skip-credential-check   # deliberate override
+#   BATTY_NOTARY_PROFILE=<name>  notarytool keychain profile (default sstools-notary)
 
 set -euo pipefail
 
@@ -25,7 +26,7 @@ EXPORT_PLIST="$BUILD_DIR/exportOptions.plist"
 ENTITLEMENTS_PLIST="$BUILD_DIR/app-entitlements.plist"
 RELEASE_OWNED=( "$ARCHIVE_PATH" "$EXPORT_DIR" "$EXPORT_PLIST" "$ENTITLEMENTS_PLIST" )
 
-NOTARY_PROFILE="Batty-notary"
+NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
 TEAM_ID="XV8BAAVZ6V"
 SIGN_IDENTITY="Developer ID Application: Brennan Stehling ($TEAM_ID)"
 

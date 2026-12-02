@@ -24,7 +24,7 @@ It checks, grouped by what breaks if the item is missing:
 |---|---|
 | Developer ID Application identity + private key | `codesign` fails immediately |
 | Certificate expiry | Nothing yet — warns inside a 30-day window |
-| `Batty-notary` notarytool keychain profile | `notarytool submit` fails |
+| `sstools-notary` notarytool keychain profile (override with `BATTY_NOTARY_PROFILE`) | `notarytool submit` fails |
 | ASC API key `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8` | Can't *recreate* the profile above on this machine |
 | `create-dmg`, `fileicon` | `release.sh` exits before archiving |
 | `codesign`, `xcodebuild`, `notarytool`, `stapler`, `spctl`, `hdiutil`, `PlistBuddy`, `xmllint`, `rsync` | Various pipeline steps |
@@ -104,7 +104,7 @@ equivalent of what they automate.
 
 ### 1. Notary access — copy the `.p8`, then re-run setup
 
-The `Batty-notary` keychain profile itself **cannot be exported** — it's a
+The `sstools-notary` keychain profile itself **cannot be exported** — it's a
 machine-local keychain item, `notarytool store-credentials` writes it fresh
 each time. But this project already uses the ASC API key form (not an Apple
 ID + app-specific password), and that key *is* a portable file:
@@ -126,6 +126,19 @@ profile is missing. Confirm with `scripts/preflight.sh --credentials-only`.
 `import-release-credentials.sh` installs the `.p8` to this same path and
 either runs `setup-keys.sh` for you (`--run-setup-keys`) or prints the
 command to run yourself — it never calls Apple on its own initiative.
+
+#### Notary profile name (#0816)
+
+The scripts use the `sstools-notary` profile, shared with Switchyard.
+`BATTY_NOTARY_PROFILE` overrides the name in `release.sh`, `build-beta.sh`,
+`preflight.sh`, `setup-keys.sh` and `verify-dmg.sh`. Migrating from the old
+`Batty-notary` profile (notarytool has no rename):
+
+1. Create `sstools-notary` with `scripts/setup-keys.sh` or
+   `xcrun notarytool store-credentials sstools-notary` (same key).
+2. Until then, `BATTY_NOTARY_PROFILE=Batty-notary` keeps the old profile working.
+3. Once `scripts/preflight.sh --credentials-only` passes without the override,
+   delete `Batty-notary` in Keychain Access.
 
 ### 2. Developer ID Application cert + private key — export/import a `.p12`
 

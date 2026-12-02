@@ -240,7 +240,7 @@ Release scripts live in `scripts/`:
 
 - `scripts/release.sh` — full pipeline: archive → sign → notarize → DMG → staple → verify. Output: `dist/Batty-<sha>.dmg`.
 - `scripts/verify-dmg.sh <path/to/file.dmg>` — verifies signing, notarization, stapling, and Gatekeeper acceptance under quarantine.
-- `scripts/setup-keys.sh` — one-time setup of the `Batty-notary` keychain profile.
+- `scripts/setup-keys.sh` — one-time setup of the `sstools-notary` keychain profile (shared with Switchyard; `BATTY_NOTARY_PROFILE` overrides).
 
 **Do not run `scripts/release.sh` autonomously.** Notarization submits the binary to Apple, which counts as modifying a shared system. Get explicit go-ahead each time.
 

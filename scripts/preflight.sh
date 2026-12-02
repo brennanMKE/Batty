@@ -20,6 +20,8 @@
 #                        network calls, no website checks. This is the command
 #                        to run on a candidate release machine before starting;
 #                        see scripts/RELEASE-CREDENTIALS.md.
+#   BATTY_NOTARY_PROFILE=<name>  (env) notarytool keychain profile
+#                        (default sstools-notary)
 #   -h | --help          this help
 
 set -uo pipefail
@@ -33,6 +35,7 @@ APP_XCCONFIG="$REPO_ROOT/Configuration/App.xcconfig"
 INFO_PLIST_SRC="$REPO_ROOT/Configuration/Info.plist"
 PBXPROJ="$REPO_ROOT/Batty.xcodeproj/project.pbxproj"
 PACKAGE_SWIFT="$REPO_ROOT/BattyKit/Package.swift"
+NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
 
 STRICT=0
 ALLOW_DIRTY=0
@@ -313,11 +316,11 @@ else
 fi
 
 NOTARY_PROFILE_OK=0
-if xcrun notarytool history --keychain-profile Batty-notary >/dev/null 2>&1; then
+if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
     NOTARY_PROFILE_OK=1
-    cred_pass "notarytool keychain profile 'Batty-notary' configured" "notary_profile"
+    cred_pass "notarytool keychain profile '$NOTARY_PROFILE' configured" "notary_profile"
 else
-    cred_fail "notarytool 'Batty-notary' keychain profile missing or invalid — this machine cannot notarize right now. Run: scripts/setup-keys.sh (requires the .p8 below)" "notary_profile"
+    cred_fail "notarytool '$NOTARY_PROFILE' keychain profile missing or invalid — this machine cannot notarize right now. Run: scripts/setup-keys.sh (requires the .p8 below), or set BATTY_NOTARY_PROFILE to an existing profile" "notary_profile"
 fi
 
 # The ASC API key file is what makes the notary profile *re-creatable* on

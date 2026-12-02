@@ -78,7 +78,7 @@ does not qualify: same `TeamIdentifier`, wrong certificate type.
    so they are checked one by one.
 4. It builds the DMG with `create-dmg` and signs it:
    `codesign --sign "$SIGN_IDENTITY" --timestamp`.
-5. `notarytool submit --keychain-profile Batty-notary --wait`, then
+5. `notarytool submit --keychain-profile sstools-notary --wait`, then
    `stapler staple` and `spctl -a -t open`.
 
 `scripts/verify-dmg.sh <dmg>` checks the finished DMG from the recipient's
@@ -247,7 +247,7 @@ The fast, complete check:
 scripts/preflight.sh --credentials-only
 ```
 
-It covers the Developer ID identity and its expiry, the `Batty-notary`
+It covers the Developer ID identity and its expiry, the `sstools-notary` (override with `BATTY_NOTARY_PROFILE`, see `scripts/RELEASE-CREDENTIALS.md`)
 profile, the App Store Connect API key, the Sparkle key and the release tools.
 `scripts/release.sh` runs it first and aborts if anything fails.
 
@@ -263,7 +263,7 @@ security find-certificate -c "Developer ID Application" -p \
     | openssl x509 -noout -subject -enddate
 
 # Notary credentials (recreate with scripts/setup-keys.sh if this fails)
-xcrun notarytool history --keychain-profile Batty-notary
+xcrun notarytool history --keychain-profile sstools-notary
 ```
 
 In Keychain Access, open the login keychain and choose My Certificates. A

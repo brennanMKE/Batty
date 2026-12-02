@@ -20,6 +20,7 @@
 #                                         writes dist/Batty-Beta-<sha>-unnotarized.dmg and submits nothing
 #   scripts/build-beta.sh --teardown      print the teardown steps; makes no changes
 #   scripts/build-beta.sh -h | --help     this text
+#   BATTY_NOTARY_PROFILE=<name>  notarytool keychain profile (default sstools-notary)
 #
 # BUILD NUMBER (#0713)
 #
@@ -360,7 +361,7 @@ fi
 notarize_flow() {
     local TEAM_ID="XV8BAAVZ6V"
     local SIGN_IDENTITY="Developer ID Application: Brennan Stehling ($TEAM_ID)"
-    local NOTARY_PROFILE="Batty-notary"
+    local NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
     local BUNDLE_ID="co.sstools.Batty.beta"
     local PROFILE_NAME="Batty Beta Developer ID"
     local WORK_ROOT="$BUILD_ROOT/notarize"

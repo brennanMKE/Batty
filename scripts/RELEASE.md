@@ -25,8 +25,9 @@ refuses to start on a machine that fails it — see "Gate" in that doc.
   checks that, the install state and the expiry. See `docs/code-signing.md`,
   "Provisioning profiles".
 - **Notary keychain profile.** Run `scripts/setup-keys.sh` and follow the
-  prompts. This stores an app-specific Apple ID password under the
-  `Batty-notary` profile that `notarytool` looks for.
+  prompts. This stores the App Store Connect API key under the
+  `sstools-notary` profile that `notarytool` looks for (shared with
+  Switchyard; see "Notary profile name" in `RELEASE-CREDENTIALS.md`).
 - **Sparkle EdDSA key**: `generate_keys` stores the private key in your
   keychain; the public key goes into `Info.plist` as `SUPublicEDKey`.
   See `scripts/SPARKLE.md`.
@@ -284,7 +285,7 @@ private key) in one pair of commands, non-destructively.
   fine.** Stapling-before-DMG vs after issue. The script staples the DMG;
   re-test via `verify-dmg.sh` rather than the raw `.app`.
 - **Notarization rejected.** `xcrun notarytool log <submission-id>
-  --keychain-profile Batty-notary` prints the actual issues. Most common
+  --keychain-profile sstools-notary` prints the actual issues. Most common
   causes: hardened runtime missing on a binary, embedded `.dylib`s without
   a signature, or a mismatched bundle ID.
 - **DMG fails Gatekeeper on the test Mac.** Make sure the test Mac actually
