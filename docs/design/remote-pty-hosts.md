@@ -1,7 +1,8 @@
 # Remote Terminal Sessions
 
 Status: proposal, not scheduled. Builds on BattyHost ("Keep terminals running", #0696, 1.6.0).
-Reviewed 2026-12-02 (Fable); findings folded in, see "Review history".
+Reviewed 2026-12-02 (Fable); decisions from the user the same day: SSH is the transport, no
+Tailscale integration.
 
 ## Why
 
@@ -12,24 +13,102 @@ included. `screen`/`tmux` fix that but add a second multiplexer with its own key
 Batty's Panes and Tabs.
 
 This feature keeps the PTY on the Mac that runs the work (the **Remote Mac**, e.g. a Mac
-mini) and lets Batty on another Mac attach to it. Detaching only drops the link;
-reattaching redraws the same Tab with nothing to type.
+mini) and lets Batty on another Mac attach to it. A dropped connection only drops the link;
+reconnecting redraws the same Tab with nothing to type.
 
-BattyHost already owns PTYs independently of the UI and replays on reattach; today its only
-client is the Batty on the same Mac. This feature adds a client on another Mac.
+The one requirement: **a dropped connection never ends the shell.**
+
+## Decisions (user, 2026-12-02)
+
+1. **SSH is the transport.** Batty adds no listener, no pairing, no keys of its own.
+2. **No Tailscale integration.** Batty connects to whatever name `ssh` reaches: a `.local`
+   name at home, an alias in `~/.ssh/config`, or a tailnet name the user's SSH config already
+   uses. Reachability away from home is the user's SSH setup, not Batty's.
+
+## How it works: `ssh <remote> <relay> --stdio`
+
+```
+MacBook                                   Mac mini
+-------                                   --------
+Batty ── Tab (libghostty)                 launchd (gui/<uid>)
+  │                                         └─ BattyHost ── PTY ── zsh ── claude …
+  │ RemoteTransport                               ▲
+  │ frames over stdin/stdout                      │ local socket (HostProtocol)
+  └─ /usr/bin/ssh mini <relay> --stdio ═════ sshd ─ <relay> --stdio
+            (encrypted SSH channel, no remote PTY)
+```
+
+1. **Batty starts `ssh` as a plain child process**, with no `-t`, so sshd allocates no PTY
+   on the Mac mini. The SSH channel is just a byte pipe: Batty writes frames to ssh's stdin
+   and reads frames from its stdout.
+2. **sshd runs the relay** (a small binary inside Batty.app on the Mac mini) as the remote
+   command. Its stdin/stdout are that byte pipe. The relay isn't a shell and isn't attached
+   to any terminal.
+3. **The relay connects to BattyHost locally** and forwards frames both ways, after checking
+   each one (see "Relay").
+4. **BattyHost creates the PTY and the shell.** The shell is BattyHost's child, under
+   launchd, not a child of sshd or of the relay. Output goes PTY → BattyHost → relay → SSH →
+   Batty → libghostty; keystrokes go the other way.
+5. **The connection drops** (lid closed, Wi-Fi changes). On the Mac mini, sshd notices
+   (TCP error or a missed `ServerAliveInterval`), tears down the channel, and the relay sees
+   EOF on stdin and exits. Nothing else happens: SIGHUP is only sent to processes whose
+   controlling terminal is the one sshd allocated, and sshd allocated none. The shell's
+   controlling terminal is BattyHost's PTY, which stays open. BattyHost marks the session
+   detached and keeps reading its output into its replay buffer, so programs never block.
+6. **Batty reconnects** when the network is back: a new `ssh`, a new relay, then `attach`
+   with the session id it saved. BattyHost replays recent output (bounded) and sends a resize,
+   so full-screen programs like Claude Code redraw. The Tab is back where it was.
+
+What SSH already does, so Batty doesn't: encryption, host-key verification (a spoofed Mac
+mini fails `known_hosts`), user authentication with the user's keys and agent, revocation
+(`authorized_keys`), logging (`sshd`), and all addressing (`~/.ssh/config`, `ProxyJump`, any
+VPN including Tailscale).
+
+### SSH options Batty passes
+
+- `-T` (no remote PTY), `-o BatchMode=yes` (fail with a message instead of prompting for a
+  password; key setup is the user's job, Settings links to instructions).
+- `-o ServerAliveInterval=… -o ServerAliveCountMax=…` so a dead link is noticed in seconds,
+  not at TCP timeout.
+- Everything else comes from the user's `~/.ssh/config` (host aliases, keys, `ProxyJump`,
+  `ControlMaster`).
+- Host-key prompts for a never-seen host: Batty runs the first connection in a visible Pane
+  (`ssh mini true`), so the user answers `known_hosts` themselves, the same rule as other
+  commands that need input.
+
+### Finding the relay on the Remote Mac
+
+A non-interactive SSH command gets a minimal environment (zsh reads only `.zshenv`), so the
+relay is never found through `PATH`. Batty runs an absolute path:
+`/Applications/Batty.app/Contents/MacOS/batty-relay` (or the Beta's), and falls back to
+`mdfind kMDItemCFBundleIdentifier=co.sstools.Batty` when Batty lives elsewhere, caching the
+result per Remote Mac. A missing relay or a too-old Batty gives a clear message on the client.
+
+### The relay reaching BattyHost (spike first)
+
+Today Batty reaches BattyHost through an XPC Mach service (`co.sstools.Batty.host.xpc`) in the
+user's GUI launchd domain, and launchd starts BattyHost on that lookup. A process started by
+sshd runs in a different bootstrap context and may not be able to look up GUI-domain Mach
+services. Options, to settle in a spike:
+
+- BattyHost also listens on a Unix domain socket in the user's Application Support folder
+  (mode 0600, peer uid checked with `getpeereid`), and the relay starts BattyHost if needed
+  with `launchctl kickstart gui/$UID/<label>`.
+- Or the relay re-execs itself in the GUI domain (`launchctl asuser` needs root, so likely
+  not).
+
+Either way the Remote Mac must have a logged-in GUI session (see "Remote Mac availability").
 
 ## Goals
 
 - A Tab on one Mac shows a PTY that runs on a Remote Mac, and survives the client's sleep,
   network changes and quits.
-- Works on a local network with no Tailscale; the same Remote Mac is reachable from anywhere
-  over the tailnet when there is one.
 - Typing, resize, bells and recent scrollback feel like a local Tab.
 - Off by default on both Macs, behind a feature flag until it ships (AGENTS.md).
 
 ## Non-goals (first version)
 
-- Reaching a Remote Mac with neither a shared network nor a tailnet (no relay service).
+- Any network setup beyond what `ssh` already reaches.
 - Browser clients; local echo prediction (mosh-style); remote status views.
 - Several Macs attached to one terminal at once (single attach with takeover instead).
 - Attaching to terminals started in the Remote Mac's own Batty: only terminals created
@@ -39,278 +118,165 @@ client is the Batty on the same Mac. This feature adds a client on another Mac.
 
 ## Concepts (to add to `Concepts.md` once settled)
 
-- **Remote Mac**: a Mac with "Allow other Macs to open terminals here" on. (Not "host", which
-  `Concepts.md` already uses for BattyHost and agent hosts.)
+- **Remote Mac**: a Mac with "Allow other Macs to open terminals here" on and Remote Login
+  enabled. (Not "host", which `Concepts.md` already uses for BattyHost and agent hosts.)
 - **Remote Terminal Session**: a Terminal Session whose PTY runs on a Remote Mac. It appears as
   a Tab in a local Pane, marked with the Remote Mac's name. Unlike a local Terminal Session,
   closing its Tab detaches by default; the shell keeps running until ended explicitly.
-- **Paired Mac**: a client Mac the Remote Mac trusts.
 
-## The main decision: transport
+## Choosing a Remote Mac
 
-### Option A (recommended): SSH as the transport
+- **Add by name** (always available): "Add Remote Mac…" takes the name the user would type
+  after `ssh`. Batty can offer the `Host` aliases from `~/.ssh/config` as suggestions.
+- **Bonjour (optional convenience):** a Mac with Remote Login on already advertises
+  `_ssh._tcp`. A Remote Mac's Batty also advertises `_batty._tcp` while hosting is on, with a
+  minimal TXT record (`v`, a random `id`), so the client can list "Macs on this network
+  running Batty". Selecting one fills in its `.local` name. Browse only while the picker or
+  Settings is open.
+  - App configuration: `NSBonjourServices` = `_batty._tcp`, `_ssh._tcp` (new);
+    `NSLocalNetworkUsageDescription` exists and gains a clause about finding other Macs.
+  - Many users already answered the Local Network prompt (terminal child processes are
+    attributed to Batty), possibly with Deny: Settings handles the denied state and points to
+    System Settings > Privacy & Security > Local Network.
+  - Phase 2; the feature is complete without it.
+- The client saves each Remote Mac: display name, SSH name, last session ids.
 
-The client runs `ssh <remote> <relay> --stdio` (the way VS Code Remote and Eternal Terminal
-work) and speaks the remote protocol over that stdin/stdout. The relay is a small binary
-inside Batty.app on the Remote Mac that talks to BattyHost locally. Persistence stays in
-BattyHost; SSH only carries bytes, so a dropped SSH connection drops the link, not the shell.
+## Relay
 
-What SSH provides with no new code: encryption, host-key verification, user authentication
-(the user's existing SSH keys, agent and `~/.ssh/config`), headless setup, revocation
-(`authorized_keys`), and audit (`sshd` logs). There is no Batty listener, no firewall prompt,
-no pairing UI, no key storage, and no new cryptography.
+The relay is the only new code that receives input from another machine (already
+authenticated by SSH). It:
 
-Cost: Remote Login must be on, and the user needs working key-based SSH to the Remote Mac.
-Most developers who want this already have it. Batty runs `/usr/bin/ssh` with `BatchMode=yes`
-so a missing key fails with a clear message instead of a password prompt (setting it up is
-the user's job; Settings links to instructions).
-
-### Option B: Batty's own TLS listener
-
-A Batty listener with its own pairing and keys. It avoids the Remote Login requirement but has
-to build, correctly, everything Option A gets from SSH. If chosen, it needs at least:
-
-- **Pairing that resists a man in the middle.** Showing a code derived from a TLS exporter is
-  not enough: an attacker in the middle can search server randoms offline until its code
-  matches (TLS 1.3 lets the server side choose last), and the exporter doesn't cover the
-  client certificate. Add a commit-reveal step inside the channel (client sends `H(nc)`,
-  host sends `nh`, client reveals `nc`; code = truncated `H(exporter || host key || client
-  key || nc || nh)`), **and** confirm the code on both Macs; host-only confirmation lets a
-  fake "Mac mini" on the LAN pair with the client and collect passwords typed into a fake
-  terminal. Alternatively a one-time pairing string (fingerprint plus a 128-bit secret)
-  copied from the Remote Mac to the client. A code used as a TLS PSK is out: the PSK binder
-  lets an eavesdropper test guesses offline.
-- **Key storage.** Network.framework needs a `SecIdentity` (key plus X.509 certificate); there
-  is no public API to make a self-signed certificate, so it needs swift-certificates or hand
-  DER. The data-protection keychain needs an entitlement routine builds don't have; the login
-  keychain prompts across rebuilds. Spike first; 0600 key files (as OpenSSH does for host keys)
-  may be simpler.
-- **Listener hardening.** TLS 1.3 only, an ALPN value, no early data, unknown keys refused in
-  the verify block before any frame is parsed, a cap on unauthenticated connections, a
-  handshake timeout, a small frame cap before authentication (BattyHost allows 1 MiB).
-- **Headless pairing and revocation** through CLI verbs usable over SSH (a Mac mini often has
-  no one at its screen), revocation that drops live connections at once, and an SSH-style
-  refusal when a Remote Mac's identity changes (reinstall, Migration Assistant).
-- **Prompts.** The firewall asks only for unnotarized builds or when "automatically allow
-  signed software" is off, and names the listening binary; "Block all incoming connections"
-  silently breaks it. The pairing request appears only inside the Settings pane while "Accept
-  new Macs" is on, never as a popup caused by the network.
-- **Interfaces.** Decide whether a laptop acting as Remote Mac listens on public Wi-Fi.
-
-Recommendation: ship Option A. Revisit B only if requiring Remote Login turns out to block
-real users.
-
-## Discovery
-
-Bonjour on the local network; the tailnet for reaching known Remote Macs from elsewhere.
-
-- With Option A, a Mac with Remote Login on already advertises `_ssh._tcp`. The Remote Mac's
-  Batty additionally advertises `_batty._tcp` only while hosting is on, so the client can tell
-  which SSH hosts run a Batty that accepts remote terminals.
-- TXT carries as little as possible, because everyone on the network (café, office) can read
-  it and anyone can advertise a fake one:
-
-  | Key | Meaning |
-  |---|---|
-  | `v` | TXT schema version |
-  | `id` | Stable Remote Mac id (random UUID; not a key fingerprint) |
-  | `ts` | Tailnet name, if any (see below) |
-
-  The Bonjour instance name carries the display name; protocol versions are exchanged in the
-  protocol's hello, not TXT.
-- **`ts` in TXT (user decision).** It lets the client learn the tailnet endpoint before
-  connecting, so a Remote Mac first seen at home is reachable away from home. The cost,
-  accepted: anyone on the same network learns the machine's MagicDNS name. The Remote Mac
-  reads its name from `tailscale status --json` through the existing `TailscaleCLI` seam; with
-  MagicDNS off it uses its 100.x address. With Option A the client can also learn it after
-  connecting, so `ts` could move out of TXT later without losing anything.
-- The client saves each Remote Mac it connects to: `id`, display name, and every endpoint seen
-  (LAN `.local` name, tailnet name). Remote Macs are stable machines, so the saved record is
-  what reconnection uses; Bonjour finds new ones and says which known ones are on this network.
-- Networks that block multicast: "Add Remote Mac…" by name, the same name `ssh` would use.
-- Browse only while the picker or Settings pane is open, not continuously.
-
-### Connecting
-
-1. If Bonjour sees the Remote Mac (by `id`), try its LAN name.
-2. On failure or if not seen, try the tailnet name.
-3. Otherwise show it as unreachable.
-
-Try them in order rather than racing. A spoofed `id` on the LAN fails SSH host-key
-verification and falls through to the tailnet. On a network change the link drops; the client
-reconnects by the same rules (`NWPathMonitor` better-path and viability events make this
-faster than waiting for heartbeats, which are 5 s × 3 today).
-
-### App configuration
-
-- `NSBonjourServices`: `_batty._tcp` (and `_ssh._tcp` to browse) — new.
-- `NSLocalNetworkUsageDescription`: present; its text gains a clause about finding other Macs
-  running Batty.
-- Local Network permission: child processes of terminals are attributed to Batty, so many
-  users have already answered the prompt, possibly with Deny. Design the denied state:
-  Bonjour fails with a policy error and Settings points to System Settings > Privacy &
-  Security > Local Network. Both Macs need it (advertising is Bonjour too). Spike: how macOS
-  attributes Bonjour use by a binary inside the app bundle (TN3179).
+- Negotiates a protocol version range with the client (two Macs don't update together;
+  unknown frame types within a negotiated version are skipped, not fatal).
+- Enforces a per-message allowlist: `create`, `attach`, `detach`, `input`, `resize`,
+  `kill`, `close`, `heartbeat`, `listSessions`. Rejects `restoreComplete`, `shutdown`,
+  `setMetadata` and anything else.
+- Generates session ids for remote creates and checks ownership on every id; filters
+  `listSessions` to remote-owned sessions.
+- Builds the spawn environment on the Remote Mac (its own `PATH`, `TERM`, no client
+  environment forwarded) and lets the client choose only working directory, size and an
+  optional command.
+- Always drains BattyHost and keeps its own bounded queue toward SSH; on overflow it drops the
+  queue and asks for a bounded resync (see "Flow control").
+- Exits on stdin EOF, which is how a dropped connection looks from the relay.
 
 ## Changes BattyHost needs (verified against `BattyHostCore`)
 
-These hold for either transport.
-
-- **Lifetime.** BattyHost starts on demand when Batty connects and exits 30 s after it has no
-  sessions and no clients. Remote Terminal Sessions keep it alive while they exist; with
-  Option A the relay is started by `sshd` on demand, which starts BattyHost through launchd. No
-  always-on process is needed. After a reboot there are no remote terminals to keep anyway.
-- **Updates.** The in-place BattyHost update hand-off (#0716) refuses while any client is
-  connected. The relay connects only while a remote client is attached, so it blocks updates
-  only during use; Sparkle on the Remote Mac must treat attached remote clients like the busy
-  check does for local Tabs.
 - **Ownership.** `restoreComplete(claimed:)` ends every unattached, unclaimed session after
   10 s, and the restore pass may adopt sessions it finds. A Remote Terminal Session whose
   client is asleep is exactly that, so launching Batty on the Remote Mac would kill it. Each
-  session gets an owner (`local` or a remote client id), stored by BattyHost so it survives a
-  relay restart and a BattyHost hand-off; local restore ignores remote-owned sessions.
-- **Authorization.** BattyHost trusts its client: `input`, `setMetadata`, `close` and
-  `forget` act on any session id, `create` with an existing id attaches, and `listSessions`
-  returns everything. The relay enforces, per message type, an allowlist (`restoreComplete`,
-  `shutdown`, `setMetadata` from remote: rejected), ownership checks on every id,
-  server-generated ids for remote creates, and a filtered list.
-- **Single attach.** BattyHost attaches one client per session; a new attach takes over. That
-  is the first-version behaviour: attaching from a second Mac takes the terminal over, and the
-  first shows "Opened on MacBook Air".
-- **Spawn environment.** `HostSpawnSpecBuilder` builds `BATTY_*` from local Tab/Pane/Session
-  ids and the app's environment and Ghostty resources. It moves to a shared module so the
-  relay can build a spawn spec from launchd's environment; see "CLI inside a remote terminal".
+  session gets an owner (`local` or `remote`), stored by BattyHost so it survives a relay exit
+  and a BattyHost hand-off; local restore ignores remote-owned sessions.
+- **Lifetime.** BattyHost exits 30 s after it has no sessions and no clients; remote-owned
+  sessions keep it alive, as local kept sessions do.
+- **Updates.** The in-place hand-off (#0716) refuses while any client is connected. The relay
+  is connected only while a client is attached; Sparkle on the Remote Mac treats attached
+  remote clients like the busy check treats local Tabs.
+- **Single attach.** One client per session; a new attach takes over. Attaching from a second
+  Mac takes the terminal over and the first shows "Opened on another Mac".
+- **Spawn spec.** `HostSpawnSpecBuilder` moves to a shared module so the relay can build a
+  spec from launchd's environment without app-only inputs.
+- **Reachability from SSH.** See "The relay reaching BattyHost".
 
-## Protocol
+## Flow control and scrollback
 
-Remote frames reuse `HostMessage` (create, attach, detach, input, output, resize, exited,
-kill, close, heartbeat), with:
-
-- **Versions.** The hello carries a min-max range; both sides use the highest common version,
-  because two Macs don't update together. Unknown frame types today close the connection; the
-  remote decoder must skip unknown types within a negotiated version.
-- **Create.** A remote client chooses working directory, size and optionally a command; the
-  Remote Mac builds the environment itself. The client's environment is never forwarded.
-- **Flow control.** BattyHost stops reading the PTY when a client's queue passes 1 MB, so a
-  slow link would stall the shell. The relay always drains BattyHost and keeps its own bounded
-  queue toward the network; on overflow it drops the queue and sends a bounded resync: the
-  last N KB of the output ring (capped well below the 2 MB ring) plus a SIGWINCH so
-  full-screen programs redraw, as local attach already does. True screen-state snapshots are
-  out of scope.
-- **Scrollback.** On reattach the client gets at most the output ring (2 MB), replayed at the
-  width it was written. Anything older is gone; Settings says so.
+BattyHost stops reading the PTY when a client's queue passes 1 MB, so a slow link would stall
+the shell. The relay therefore always drains BattyHost. Toward the network it keeps a bounded
+queue; on overflow it drops it and sends a bounded resync: the last part of the output ring
+(capped well below its 2 MB) plus a resize so full-screen programs redraw, as local attach
+already does. On reattach the client gets at most that ring, replayed at the width it was
+written; older output is gone, and Settings says so.
 
 ## Client UI
 
-- **Opening.** File > "New Terminal on" lists Remote Macs, known ones first. The menu and its
-  Command Palette entry exist only after the client setting is on; unpaired Macs are not
-  listed in menus (pairing happens in Settings).
+- **Opening.** File > "New Terminal on" lists saved Remote Macs. The menu and its Command
+  Palette entry exist only after the client setting is on.
 - **In a Pane.** A Remote Terminal Session is a Tab in a local Pane; the Tab chip shows the
   Remote Mac's name. The client owns layout; the Remote Mac owns only PTYs.
 - **Disconnected.** The Tab dims and shows "Reconnecting to Mac mini…"; input is not accepted.
-  On reconnect it redraws from the resync.
+  Batty retries with backoff and immediately on network change (`NWPathMonitor`).
 - **Closing.** ⌘W detaches silently; the Tab menu has "End Terminal on Mac mini". The quit
   alert does not count Remote Terminal Sessions (like kept terminals, #0805).
-- **Relaunch.** Remote Tabs are restored with the window layout and reattach when reachable
-  (decide: also in Projects?). "Terminals on Mac mini" lists remote-owned sessions not shown in
-  any Tab, for reattaching.
+- **Relaunch.** Remote Tabs are restored with the window layout and reattach when reachable.
+  "Terminals on Mac mini" lists remote-owned sessions not shown in any Tab, for reattaching.
 - **Lifetime.** Exited remote terminals are forgotten when their Tab closes; a per-client limit
-  and idle expiry (decide values) stop forgotten shells piling up on the Remote Mac.
+  and idle expiry stop forgotten shells piling up on the Remote Mac (values to decide).
 
 ## CLI and MCP inside a remote terminal
 
-The spawn spec sets `BATTY_SESSION_ID`/`TAB_ID`/`PANE_ID` from the displaying Batty's ids.
-On the Remote Mac those ids don't exist, so an agent calling `batty pane split` would fail
-or act on the wrong thing. Forwarding the CLI back to the client would let a compromised
-Remote Mac run `pane split --command` on the client or read other Panes: code execution in
-the reverse direction.
-
-First version: don't set `BATTY_SESSION_ID`, `BATTY_TAB_ID` or `BATTY_PANE_ID` in Remote
-Terminal Sessions, so agents there see "not in Batty" and use plain tools. Later, possibly
-forward a small allowlist (`notify`, `session remind`) and never `--command`, `pane output`
-or servers.
+`BATTY_SESSION_ID`/`TAB_ID`/`PANE_ID` name the displaying Batty's objects, which don't exist on
+the Remote Mac, and forwarding the CLI back to the client would let a compromised Remote Mac run
+commands on the client. First version: don't set those variables in Remote Terminal Sessions,
+so agents there see "not in Batty". Later, possibly forward a small allowlist (`notify`,
+`session remind`), never `--command`, `pane output` or servers.
 
 ## Other features in a Remote Terminal Session
 
-- **Bells and OSC 9.** Ring on the client showing the Tab, into its Bell Feed.
-- **Untrusted output.** Remote output can set titles and write the clipboard (OSC 52), as
-  with SSH; the existing OSC 52 policy applies unchanged.
-- **File drop.** Not supported in the first version; the drop shows "Files can't be dropped
-  into a terminal on Mac mini" instead of inserting a client path.
-- **Servers.** Ports opened remotely are on the Remote Mac; local server detection doesn't see
-  them. Existing tailnet server sharing covers reaching them.
+- **Bells and OSC 9** ring on the client showing the Tab, into its Bell Feed.
+- **Untrusted output** (titles, OSC 52 clipboard writes) follows the existing policy, as SSH
+  output does today.
+- **File drop** shows "Files can't be dropped into a terminal on Mac mini".
+- **Servers** opened remotely are on the Remote Mac; local server detection doesn't see them.
 
-## Security notes common to both options
+## Security
 
-- A remote shell runs as the Remote Mac's user, and shells started by BattyHost inherit
-  Batty's privacy grants (Full Disk Access if the user gave it) (to verify). Settings says
-  this plainly; with Option A it is no more than what Remote Login already allows, except for
-  those grants.
-- Connection history (device, network, time) is kept in a small list shown in Settings; the
-  unified log alone expires.
-- A Remote Mac can be revoked from the client side (forget it) and, with Option A, on the
-  Remote Mac by removing the key from `authorized_keys`, from anywhere over SSH.
+- SSH authenticates both ends and encrypts; Batty adds nothing to configure.
+- A remote shell runs as the Remote Mac's user, like any SSH login. Shells started by BattyHost
+  may also inherit Batty's privacy grants (Full Disk Access if given) — to verify; Settings
+  says so if true.
+- Revoking a client is removing its key from `authorized_keys`.
 
 ## Remote Mac availability
 
-The Remote Mac must be logged in and awake. After a reboot with FileVault, nobody is logged in
-until someone unlocks it at the machine; power cuts and automatic updates have the same
-effect. Decide whether BattyHost holds a sleep-prevention assertion while Remote Terminal
-Sessions exist (recommended, with a Settings note). Waking a sleeping Mac on the LAN through a
-Bonjour Sleep Proxy may work and is not relied on; it never applies over the tailnet. With
-fast user switching, each user has their own BattyHost; with Option A, SSH's user selects it.
+The Remote Mac must have Remote Login on, be logged in to its desktop and awake. After a reboot
+with FileVault, nobody is logged in until someone unlocks it at the machine. Decide whether
+BattyHost holds a sleep-prevention assertion while Remote Terminal Sessions exist
+(recommended, with a Settings note).
 
-## Settings (both Macs, Settings > Advanced > Remote Terminals)
+## Settings (Settings > Advanced > Remote Terminals)
 
-Behind a new feature flag, on in Beta and off in Prod; requires `FeatureFlags.ptyHost` and,
-on the Remote Mac, "Keep terminals running when Batty quits".
+Behind a new feature flag, on in Beta and off in Prod; requires `FeatureFlags.ptyHost` and, on
+the Remote Mac, "Keep terminals running when Batty quits".
 
-- Remote Mac: "Allow other Macs to open terminals here" (off). Text explains Remote Login (Option
-  A), what remote shells can do, staying awake, and the system prompts the user will see
-  (Local Network; Login Items "background item added").
-- Client: "Show Macs running Batty on this network" (off), known Remote Macs with Remove, "Add
-  Remote Mac…", connection history.
-- CLI verbs for headless setup: `batty remote enable|disable|list|forget`.
+- Remote Mac: "Allow other Macs to open terminals here" (off), with text on Remote Login, what
+  remote shells can do, and staying awake. Shows whether Remote Login is on.
+- Client: saved Remote Macs (Add, Remove, Test connection), "Show Macs running Batty on this
+  network" (off; Bonjour).
+- CLI: `batty remote enable|disable|list` for setting up a Remote Mac over SSH.
 - Help page and changelog; nothing announced in the UI.
 
 ## Testing
 
-- Unit: TXT encode/decode; endpoint order and fallback; version range negotiation; relay
-  allowlist and ownership checks; flow-control overflow turning into a bounded resync;
-  restore ignoring remote-owned sessions. Loopback and injected clocks, no sleeps.
-- Integration on one Mac: relay over `ssh localhost` (or a stdio pipe in tests) plus BattyHost
-  plus a client.
-- Two Macs: manual checklist (LAN, tailnet, network switch mid-session, lid close, Remote Mac
-  reboot, takeover from a second Mac, forget).
-- Spikes: Local Network attribution of the relay; Bonjour inside Tart. A two-VM test needs the
-  user's permission (one VM at a time today).
+- Unit: relay allowlist, ownership and id checks; version negotiation; overflow into a bounded
+  resync; restore ignoring remote-owned sessions; reconnect state machine. Stdio pipes and
+  injected clocks, no sleeps.
+- Integration on one Mac: client → `ssh localhost` (or a direct stdio pipe) → relay →
+  BattyHost; kill the ssh process mid-session and check the shell survives and reattaches.
+- Two Macs: manual checklist (LAN, network switch mid-session, lid close, Remote Mac reboot,
+  takeover from a second Mac, key removed from `authorized_keys`).
+- Spikes: the relay reaching BattyHost from an SSH session; Local Network attribution for
+  Bonjour.
 - Release `-O` archive check for new generic types.
 
 ## Phases
 
-1. BattyHost changes (ownership, restore, authorization in the relay, spawn spec module).
-2. Relay over stdio + SSH, client transport, "Add Remote Mac…", Tab UI. Usable without Bonjour.
-3. Bonjour discovery and the tailnet endpoint; reconnection across networks.
+1. Spike: relay → BattyHost from an SSH session. BattyHost ownership and restore changes.
+2. Relay, client transport over `ssh`, "Add Remote Mac…", Tab UI, reconnect.
+3. Bonjour discovery.
 4. Limited CLI forwarding, if wanted.
 
-## Open questions for the user
+## Open questions
 
-1. Transport: Option A (SSH, recommended) or Option B (Batty's own listener)?
-2. Keep `ts` in TXT (accepting the MagicDNS-name leak on shared networks), or learn it after
-   connecting?
-3. Should remote Tabs be allowed in Projects?
-4. Limits: terminals per client, idle expiry for detached remote terminals.
-5. Keep the Remote Mac awake while Remote Terminal Sessions exist?
+1. Can Projects contain remote Tabs?
+2. Limits: terminals per client, idle expiry for detached remote terminals.
+3. Keep the Remote Mac awake while Remote Terminal Sessions exist?
 
 ## Review history
 
-2026-12-02, Fable review of the first draft. Changes made: pairing redesigned (exporter code
-alone is forceable; client confirmation required) and moved under Option B; SSH transport added
-and recommended; BattyHost lifetime, update hand-off, restore-kills-unclaimed, single attach and
-missing authorization documented as required changes; flow control and "snapshot" corrected
-(the snapshot is a byte replay, and BattyHost back-pressures the PTY); CLI env vars dropped in
-remote terminals; key storage and firewall claims corrected; TXT trimmed; vocabulary aligned
-with `Concepts.md`; feature flag and prompts listed; CloudKit claim removed (Shared Projects
-sync through iCloud key-value storage and iCloud Drive, not CloudKit); multi-attach, the
-permission matrix, endpoint racing, file-drop upload and CloudKit trust cut from the first
-version.
+2026-12-02, Fable review of the first draft (a Batty TLS listener with its own pairing). Main
+findings: the pairing code could be forced by a man in the middle; key storage, firewall and
+listener hardening were underspecified; SSH as the transport avoids all of it. BattyHost's
+restore kills unclaimed sessions, it trusts its client fully, attaches one client at a time,
+back-pressures the PTY, and blocks hand-off while a client is connected; these became required
+changes. The user then chose SSH and dropped Tailscale integration, which removed the listener,
+pairing, key storage, TLS, firewall and tailnet sections.
