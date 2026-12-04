@@ -116,21 +116,27 @@ struct ShortcutDocsSyncTests {
 
     /// Scans `markdown` for every pipe table whose header row's cells —
     /// after stripping code-span backticks — equal `headerColumns` exactly,
-    /// and returns each table's data rows (raw cells, code spans intact).
-    /// Multiple matching tables in one document are all included, so this
-    /// works for `05-shortcuts.md`'s four "Action | Default" subsections.
-    private static func parseTables(in markdown: String, headerColumns: [String]) -> [[String]] {
+    /// and returns each table's data rows (raw cells, code spans intact)
+    /// paired with the nearest preceding `### ` heading ("" if none).
+    private static func parseTablesWithHeadings(
+        in markdown: String,
+        headerColumns: [String]
+    ) -> [(heading: String, row: [String])] {
         let lines = markdown.components(separatedBy: "\n")
-        var rows: [[String]] = []
+        var rows: [(heading: String, row: [String])] = []
+        var heading = ""
         var i = 0
         while i < lines.count {
-            if let header = parseRow(lines[i]),
+            if lines[i].hasPrefix("### ") {
+                heading = String(lines[i].dropFirst(4)).trimmingCharacters(in: .whitespaces)
+                i += 1
+            } else if let header = parseRow(lines[i]),
                header.map(stripCodeSpan) == headerColumns,
                i + 1 < lines.count,
                isSeparatorRow(lines[i + 1]) {
                 var j = i + 2
                 while j < lines.count, let row = parseRow(lines[j]) {
-                    rows.append(row)
+                    rows.append((heading, row))
                     j += 1
                 }
                 i = j
@@ -139,6 +145,34 @@ struct ShortcutDocsSyncTests {
             }
         }
         return rows
+    }
+
+    private static func parseTables(in markdown: String, headerColumns: [String]) -> [[String]] {
+        parseTablesWithHeadings(in: markdown, headerColumns: headerColumns).map(\.row)
+    }
+
+    /// Checks that catalog rows appear grouped by `ShortcutSection`, in
+    /// section order, with rows in `section.actions` order. `actionFor`
+    /// returns nil for rows outside the catalog, which are ignored.
+    private static func expectSectionOrder(
+        _ rows: [(heading: String, row: [String])],
+        file: String,
+        actionFor: ([String]) -> ShortcutAction?
+    ) {
+        var headings: [String] = []
+        var byHeading: [String: [ShortcutAction]] = [:]
+        for (heading, row) in rows {
+            guard let action = actionFor(row) else { continue }
+            if headings.last != heading { headings.append(heading) }
+            byHeading[heading, default: []].append(action)
+        }
+        #expect(headings == ShortcutSection.allCases.map(\.displayName), "\(file): section order \(headings)")
+        for section in ShortcutSection.allCases {
+            #expect(
+                byHeading[section.displayName] == section.actions,
+                "\(file): rows under '\(section.displayName)' don't match ShortcutSection.actions"
+            )
+        }
     }
 
     // MARK: - 05-shortcuts.md (shipped in-app Help catalog)
@@ -217,6 +251,25 @@ struct ShortcutDocsSyncTests {
         #expect(missing.isEmpty, "05-shortcuts.md is missing: \(missing.map(\.rawValue).sorted())")
     }
 
+    @Test func helpCatalogRowsSitUnderTheirSectionHeading() throws {
+        let text = try String(contentsOf: Self.helpCatalogURL(), encoding: .utf8)
+        let rows = Self.parseTablesWithHeadings(in: text, headerColumns: ["Action", "Default"])
+        #expect(!rows.isEmpty)
+        for (heading, row) in rows {
+            guard let action = Self.byDisplayName[row.first ?? ""] else { continue }
+            #expect(
+                heading == action.section.displayName,
+                "05-shortcuts.md: \(action.rawValue) is under '\(heading)', expected '\(action.section.displayName)'"
+            )
+        }
+    }
+
+    @Test func helpCatalogSectionsMatchSettingsOrder() throws {
+        let text = try String(contentsOf: Self.helpCatalogURL(), encoding: .utf8)
+        let rows = Self.parseTablesWithHeadings(in: text, headerColumns: ["Action", "Default"])
+        Self.expectSectionOrder(rows, file: "05-shortcuts.md") { Self.byDisplayName[$0.first ?? ""] }
+    }
+
     // MARK: - docs/shortcuts.md (Section 2 catalog table)
 
     private static func docsCatalogRows() throws -> [[String]] {
@@ -258,6 +311,33 @@ struct ShortcutDocsSyncTests {
         let rawValuesInDocs = Set(rows.compactMap { $0.count == 4 ? Self.stripCodeSpan($0[0]) : nil })
         let missing = ShortcutAction.allCases.filter { !rawValuesInDocs.contains($0.rawValue) }
         #expect(missing.isEmpty, "docs/shortcuts.md catalog table is missing: \(missing.map(\.rawValue).sorted())")
+    }
+
+    private static func docsCatalogRowsWithHeadings() throws -> [(heading: String, row: [String])] {
+        let text = try String(contentsOf: docsCatalogURL(), encoding: .utf8)
+        return parseTablesWithHeadings(in: text, headerColumns: ["rawValue", "Display name", "Default", "Action"])
+    }
+
+    @Test func docsCatalogRowsSitUnderTheirSectionHeading() throws {
+        let rows = try Self.docsCatalogRowsWithHeadings()
+        #expect(!rows.isEmpty)
+        for (heading, row) in rows {
+            guard let action = ShortcutAction(rawValue: Self.stripCodeSpan(row.first ?? "")) else {
+                Issue.record("docs/shortcuts.md: unknown catalog row \(row)")
+                continue
+            }
+            #expect(
+                heading == action.section.displayName,
+                "docs/shortcuts.md: \(action.rawValue) is under '\(heading)', expected '\(action.section.displayName)'"
+            )
+        }
+    }
+
+    @Test func docsCatalogSectionsMatchSettingsOrder() throws {
+        let rows = try Self.docsCatalogRowsWithHeadings()
+        Self.expectSectionOrder(rows, file: "docs/shortcuts.md") {
+            ShortcutAction(rawValue: Self.stripCodeSpan($0.first ?? ""))
+        }
     }
 
     // MARK: - docs/shortcuts.md (Section 1 curated-subset table)
