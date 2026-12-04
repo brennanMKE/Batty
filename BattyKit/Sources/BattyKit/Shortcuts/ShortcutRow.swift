@@ -19,12 +19,14 @@ struct ShortcutRow: View {
                 Spacer()
                 KeyboardShortcutRecorder(binding: bindingProxy)
                     .frame(width: 130, height: KeyboardShortcutRecorder.preferredHeight)
+                    .accessibilityIdentifier("shortcuts.recorder.\(action.rawValue)")
 
                 Button("Reset") {
                     store.resetToDefault(action)
                 }
                 .controlSize(.small)
                 .disabled(current == action.defaultBinding)
+                .accessibilityIdentifier("shortcuts.reset.\(action.rawValue)")
             }
 
             if reserved {
@@ -33,6 +35,8 @@ struct ShortcutRow: View {
                 warning(String(localized: "Used by \(other.displayName)"))
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shortcuts.row.\(action.rawValue)")
     }
 
     /// Bridges `KeyboardShortcutRecorder`'s `@Binding<ShortcutBinding>` to the

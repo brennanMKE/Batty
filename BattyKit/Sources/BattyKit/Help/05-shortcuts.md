@@ -11,38 +11,6 @@ Every shortcut Batty understands, how to change the ones you don't like, and the
 | New Session | `Cmd-N` |
 | Select Session 1–9 | `Cmd-1` … `Cmd-9` |
 
-### Panes
-
-| Action | Default |
-|---|---|
-| Split Horizontally | `Cmd-D` |
-| Split Vertically | `Cmd-Shift-D` |
-| Split Full-Height Column | `Cmd-Option-D` |
-| Split Full-Width Row | `Cmd-Shift-Option-D` |
-| Split Horizontally (Git Status) | `Cmd-G` |
-| Split Vertically (Git Status) | `Cmd-Shift-G` |
-| Split Horizontally (Process Status) | `Cmd-J` |
-| Split Vertically (Process Status) | `Cmd-Shift-J` |
-| Split Horizontally (LM Studio Dashboard) | `Cmd-Y` |
-| Split Vertically (LM Studio Dashboard) | `Cmd-Shift-Y` |
-| Split Horizontally (System Metrics) | `Cmd-E` |
-| Split Vertically (System Metrics) | `Cmd-Shift-E` |
-| Focus Pane Left | `Cmd-Option-←` |
-| Focus Pane Right | `Cmd-Option-→` |
-| Focus Pane Above | `Cmd-Option-↑` |
-| Focus Pane Below | `Cmd-Option-↓` |
-| Move Split Divider Left | `Cmd-Ctrl-←` |
-| Move Split Divider Right | `Cmd-Ctrl-→` |
-| Move Split Divider Up | `Cmd-Ctrl-↑` |
-| Move Split Divider Down | `Cmd-Ctrl-↓` |
-
-The Pane menu opens with an "Open View" section naming Git Status,
-Process Status, System Metrics, and LM Studio Dashboard; each opens beside
-the focused Pane and shows its horizontal chord from the table above.
-"Split Horizontally" and "Split Vertically" are submenus for choosing the
-direction: Terminal first (same as the plain chord above), then the four
-views.
-
 ### Tabs
 
 | Action | Default |
@@ -54,21 +22,73 @@ views.
 | Exit Shell | `Cmd-Shift-X` |
 | Select Tab 1–9 | `Cmd-Option-1` … `Cmd-Option-9` |
 
-### Other
+### Panes and Splits
 
 | Action | Default |
 |---|---|
+| Split Horizontally | `Cmd-D` |
+| Split Vertically | `Cmd-Shift-D` |
+| Split Full-Height Column | `Cmd-Option-D` |
+| Split Full-Width Row | `Cmd-Shift-Option-D` |
+| Focus Pane Left | `Cmd-Option-←` |
+| Focus Pane Right | `Cmd-Option-→` |
+| Focus Pane Above | `Cmd-Option-↑` |
+| Focus Pane Below | `Cmd-Option-↓` |
+| Move Split Divider Left | `Cmd-Ctrl-←` |
+| Move Split Divider Right | `Cmd-Ctrl-→` |
+| Move Split Divider Up | `Cmd-Ctrl-↑` |
+| Move Split Divider Down | `Cmd-Ctrl-↓` |
+
+### Pane Views
+
+| Action | Default |
+|---|---|
+| Split Horizontally (Git Status) | `Cmd-G` |
+| Split Vertically (Git Status) | `Cmd-Shift-G` |
+| Split Horizontally (Process Status) | `Cmd-J` |
+| Split Vertically (Process Status) | `Cmd-Shift-J` |
+| Split Horizontally (LM Studio Dashboard) | `Cmd-Y` |
+| Split Vertically (LM Studio Dashboard) | `Cmd-Shift-Y` |
+| Split Horizontally (System Metrics) | `Cmd-E` |
+| Split Vertically (System Metrics) | `Cmd-Shift-E` |
+
+The Pane menu opens with an "Open View" section naming Git Status,
+Process Status, System Metrics, and LM Studio Dashboard; each opens beside
+the focused Pane and shows its horizontal chord from this table.
+"Split Horizontally" and "Split Vertically" are submenus for choosing the
+direction: Terminal first (same as the plain chord in Panes and Splits), then the four
+views.
+
+### Window and Sidebar
+
+| Action | Default |
+|---|---|
+| New Window | `Cmd-Shift-N` |
 | Toggle Sidebar | `Cmd-B` |
 | Toggle Symbols-Only Sidebar | `Cmd-Option-B` |
+
+### Bell Feed and Reminders
+
+| Action | Default |
+|---|---|
 | Toggle Bell Feed | `Cmd-Shift-B` |
 | Jump to Latest Unread Bell | `Cmd-Option-J` |
+| Remind Me… | `Cmd-Shift-R` |
+| Show Reminders | `Cmd-Option-R` |
+
+### Palettes and Pickers
+
+| Action | Default |
+|---|---|
 | Open Command Palette | `Cmd-Shift-P` |
 | Open Quickly | `Cmd-Shift-O` |
 | Open Layout Picker | `Cmd-Shift-L` |
 | Open Theme Selector | `Cmd-Shift-T` |
-| Remind Me… | `Cmd-Shift-R` |
-| Show Reminders | `Cmd-Option-R` |
-| New Window | `Cmd-Shift-N` |
+
+### Fixed
+
+| Action | Default |
+|---|---|
 | Settings | `Cmd-,` |
 | Help | `Cmd-?` |
 | Copy | `Cmd-C` |
