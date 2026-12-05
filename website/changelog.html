@@ -15,6 +15,23 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-5-1">
+            <h2>1.5.1 — 2026-12-04</h2>
+            <p class="meta">Shared Project changes reach open Sessions, the Git Status Pane works in repositories that use Git LFS, and Settings &rarr; Shortcuts is easier to scan.</p>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Shared Project changes update open Sessions.</strong> When another Mac changes a Shared Project's
+                symbol, color, name, Theme, background or opacity, the Sessions already open from it on this Mac now take the
+                change when it syncs, without reopening the Project. (#0806)</li>
+                <li><strong>Git Status works with Git LFS.</strong> Opened from the Dock or Finder, Batty couldn't find tools
+                installed by Homebrew or MacPorts, so the Git Status Pane showed "git-lfs: command not found" in repositories
+                that use Git LFS. It now looks in those locations too. (#0812)</li>
+                <li><strong>Shortcuts are grouped.</strong> Settings &rarr; Shortcuts lists its shortcuts in seven sections
+                (Sessions, Tabs, Panes and Splits, Pane Views, Window and Sidebar, Bell Feed and Reminders, Palettes and
+                Pickers), the same sections Help uses. Your custom shortcuts are kept. Each shortcut recorder is also now
+                readable by VoiceOver. (#0819, #0820)</li>
+            </ul>
+        </article>
         <article id="v1-5-0">
             <h2>1.5.0 — 2026-11-30</h2>
             <p class="meta">Coding agents can drive Batty: they know which Pane they're in, set themselves up from Settings, run commands and dev servers in Panes you can watch, and share pages on your tailnet. Plus quieter bell notifications and a symbols-only Sidebar.</p>

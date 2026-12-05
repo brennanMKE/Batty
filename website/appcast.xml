@@ -27,6 +27,23 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.5.1</title>
+      <pubDate>Sat, 05 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-5-1</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Fixes</h2>
+        <p>Changes to a Shared Project from another Mac now update the Sessions you already have open. The Git Status Pane finds Homebrew tools such as git-lfs when Batty is opened from the Dock or Finder. Settings &rarr; Shortcuts is grouped into sections, matching Help.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.5.1.dmg"
+        sparkle:version="202612050212"
+        sparkle:shortVersionString="1.5.1"
+        sparkle:edSignature="7il2bKQylD9MCmMyBj4oEvA99/Q4xF10dpTC7d2NcYYqdKLcYiZAVTAJPjhUbw9VjlY+xrXfrlftG3wUhoNdAQ=="
+        length="34178669"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.5.0</title>
       <pubDate>Mon, 30 Nov 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
