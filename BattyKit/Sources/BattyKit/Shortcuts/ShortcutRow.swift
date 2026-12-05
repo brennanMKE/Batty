@@ -17,9 +17,12 @@ struct ShortcutRow: View {
             HStack {
                 Text(verbatim: action.displayName)
                 Spacer()
-                KeyboardShortcutRecorder(binding: bindingProxy)
-                    .frame(width: 130, height: KeyboardShortcutRecorder.preferredHeight)
-                    .accessibilityIdentifier("shortcuts.recorder.\(action.rawValue)")
+                KeyboardShortcutRecorder(
+                    binding: bindingProxy,
+                    axLabel: action.displayName,
+                    axIdentifier: "shortcuts.recorder.\(action.rawValue)"
+                )
+                .frame(width: 130, height: KeyboardShortcutRecorder.preferredHeight)
 
                 Button("Reset") {
                     store.resetToDefault(action)

@@ -111,21 +111,12 @@ final class RecorderView: NSView {
         }
         path.stroke()
 
-        let label: String
         let color: NSColor
         if isRecording {
-            if binding.key.isEmpty {
-                label = String(localized: "Press a shortcut…")
-                color = NSColor.secondaryLabelColor
-            } else {
-                label = binding.displayString
-                color = NSColor.secondaryLabelColor
-            }
+            color = NSColor.secondaryLabelColor
         } else if binding.key.isEmpty {
-            label = String(localized: "Click to record")
             color = NSColor.tertiaryLabelColor
         } else {
-            label = binding.displayString
             color = NSColor.labelColor
         }
 
@@ -133,7 +124,7 @@ final class RecorderView: NSView {
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: color,
         ]
-        let attributed = NSAttributedString(string: label, attributes: attrs)
+        let attributed = NSAttributedString(string: displayText, attributes: attrs)
         let textSize = attributed.size()
         let textRect = NSRect(
             x: (bounds.width - textSize.width) / 2,
@@ -142,6 +133,24 @@ final class RecorderView: NSView {
             height: textSize.height
         )
         attributed.draw(in: textRect)
+    }
+
+    private var displayText: String {
+        if !binding.key.isEmpty { return binding.displayString }
+        return isRecording ? String(localized: "Press a shortcut…") : String(localized: "Click to record")
+    }
+
+    // MARK: - Accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+
+    override func accessibilityValue() -> Any? { displayText }
+
+    override func accessibilityPerformPress() -> Bool {
+        window?.makeFirstResponder(self)
+        return true
     }
 
     // MARK: - Event translation
