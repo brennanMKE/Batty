@@ -100,6 +100,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
         AppStateStore.shared.reminderScheduler.observeSystemEvents()
         TerminalHostStore.shared.startOccludedSurfaceTicking()
         TerminalMetalMetricsLogger.startIfEnabled()
+        MemoryPressureMonitor.shared.start()
         // onAllSessionsClosed is wired per-window in AppStateStore.init and
         // openWindowRuntime(for:) — each window's closure closes itself when its
         // last session goes. The app terminates when the last content window

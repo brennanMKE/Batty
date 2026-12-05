@@ -76,4 +76,17 @@ struct BackgroundImageThumbnailerTests {
         #expect(second.image != nil)
         #expect(counter.count == 1)
     }
+
+    @Test func removingMemosMakesTheNextThumbnailDecodeAgain() async throws {
+        let counter = Counter()
+        let picture = try entry(try BackgroundTestImage.encoded(width: 64))
+        let thumbnailer = thumbnailer(counting: counter)
+        _ = await thumbnailer.thumbnail(for: picture)
+        #expect(await thumbnailer.hasMemo(for: picture))
+        await thumbnailer.removeAllMemos()
+        #expect(await !thumbnailer.hasMemo(for: picture))
+        let again = await thumbnailer.thumbnail(for: picture)
+        #expect(again.image != nil)
+        #expect(counter.count == 2)
+    }
 }

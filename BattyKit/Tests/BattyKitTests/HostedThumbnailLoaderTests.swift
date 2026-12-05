@@ -27,6 +27,20 @@ struct HostedThumbnailLoaderTests {
         #expect(f.fetcher.count(image.thumbnail) == 1)
     }
 
+    @Test func removingMemosRedecodesFromTheDiskCacheAfterRevalidation() async throws {
+        let image = try thumbnailImage(thumbnail: try BackgroundTestImage.encoded(width: 64, height: 40))
+        let loader = loader()
+        _ = await loader.thumbnail(for: image, catalogURL: f.catalogURL)
+        #expect(await loader.hasMemo(for: image, catalogURL: f.catalogURL))
+        await loader.removeAllMemos()
+        #expect(await !loader.hasMemo(for: image, catalogURL: f.catalogURL))
+        f.fetcher.set(.notModified, for: image.thumbnail)
+        let again = await loader.thumbnail(for: image, catalogURL: f.catalogURL)
+        #expect(again.state == .usable)
+        #expect(again.image?.width == 64)
+        #expect(await loader.hasMemo(for: image, catalogURL: f.catalogURL))
+    }
+
     @Test func aChangedPictureAtTheSameURLIsPickedUpOnRevalidation() async throws {
         let image = try thumbnailImage(thumbnail: try BackgroundTestImage.encoded(width: 64, height: 40))
         _ = await loader().thumbnail(for: image, catalogURL: f.catalogURL)
