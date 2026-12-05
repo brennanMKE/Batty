@@ -87,7 +87,9 @@ nonisolated final class ShortcutsSettingsTests: XCTestCase {
 
         let recorder = element(app, "shortcuts.recorder.newWindow")
         let reset = element(app, "shortcuts.reset.newWindow")
-        XCTAssertTrue(recorder.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "shortcuts.row.newWindow").waitForExistence(timeout: 5),
+                      "row missing: Form did not build it")
+        XCTAssertTrue(recorder.waitForExistence(timeout: 5), "recorder not in AX tree")
         bringIntoView(app, recorder)
         recorder.click()
         app.typeKey("k", modifierFlags: [.command, .shift])
