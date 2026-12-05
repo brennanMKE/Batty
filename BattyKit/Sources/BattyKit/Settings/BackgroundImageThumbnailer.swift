@@ -48,6 +48,14 @@ actor BackgroundImageThumbnailer {
         return BackgroundImageThumbnail(image: image, state: .usable)
     }
 
+    func removeAllMemos() {
+        memo.removeAllObjects()
+    }
+
+    func hasMemo(for entry: BackgroundImageEntry) -> Bool {
+        memo.object(forKey: entry.digest as NSString) != nil
+    }
+
     nonisolated static func downsample(_ url: URL) -> CGImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }

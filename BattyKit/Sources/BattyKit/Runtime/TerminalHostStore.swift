@@ -758,6 +758,29 @@ public final class TerminalHostStore {
         occludedSurfaceTicker.onTick = handler
     }
 
+    // MARK: - Memory pressure (#0817)
+
+    /// How ``redrawVisibleSurfaces()`` makes one view draw a new frame.
+    /// `fitToSize()` with an unchanged size resizes nothing (no SIGWINCH)
+    /// and asks for an immediate tick, whose `ghostty_surface_draw` always
+    /// renders a whole new frame rather than re-presenting the last target.
+    var redrawTerminalView: (AppTerminalView) -> Void = { $0.fitToSize() }
+
+    /// Draws a new frame in every terminal that is on screen, so one whose
+    /// backing store the system purged under memory pressure comes back.
+    /// Hidden and occluded views can't draw; they draw on becoming visible.
+    @discardableResult
+    func redrawVisibleSurfaces() -> Int {
+        var count = 0
+        for (id, view) in terminalViews {
+            let windowVisible = tabWindowMap[id].flatMap { windowOcclusionVisible[$0] } ?? true
+            guard Self.effectiveSurfaceVisible(placementVisible: !view.isHidden, windowVisible: windowVisible) else { continue }
+            redrawTerminalView(view)
+            count += 1
+        }
+        return count
+    }
+
     // MARK: - Types
 
     /// Host-local placement for a single terminal view, the input of the

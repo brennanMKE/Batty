@@ -34,9 +34,21 @@ actor HostedThumbnailLoader {
         self.decode = decode
     }
 
+    private static func memoKey(image: HostedBackgroundImage, catalogURL: URL) -> NSString {
+        "\(catalogURL.absoluteString)\n\(image.full.absoluteString)\n\(image.thumbnail.absoluteString)" as NSString
+    }
+
+    func removeAllMemos() {
+        memo.removeAllObjects()
+    }
+
+    func hasMemo(for image: HostedBackgroundImage, catalogURL: URL) -> Bool {
+        memo.object(forKey: Self.memoKey(image: image, catalogURL: catalogURL)) != nil
+    }
+
     func thumbnail(for image: HostedBackgroundImage, catalogURL: URL) async -> BackgroundImageThumbnail {
         let file = image.thumbnail
-        let key = "\(catalogURL.absoluteString)\n\(image.full.absoluteString)\n\(file.absoluteString)" as NSString
+        let key = Self.memoKey(image: image, catalogURL: catalogURL)
         if let known = memo.object(forKey: key) {
             return BackgroundImageThumbnail(image: known.image, state: .usable)
         }
