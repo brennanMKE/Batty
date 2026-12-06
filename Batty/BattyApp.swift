@@ -88,9 +88,15 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         GhosttyConfigSweeper.sweepInBackground()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            BattyShortcuts.handle(event) ? nil : PlainShellKeyRewrite.rewrite(event)
+            CopyDiagnostics.noteKeyDown(event)
+            if BattyShortcuts.handle(event) {
+                CopyDiagnostics.noteShortcutConsumed()
+                return nil
+            }
+            return PlainShellKeyRewrite.rewrite(event)
         }
         TerminalClickFocusMonitor.start()
+        CopyDiagnostics.start()
         appearanceObserver = AppearanceObserver(store: AppStateStore.shared)
         AppStateStore.shared.nameSuggester = FoundationModelsNameSuggester.makeIfAvailable()
         AppStateStore.shared.symbolSuggester = FoundationModelsSymbolSuggester.makeIfAvailable()
