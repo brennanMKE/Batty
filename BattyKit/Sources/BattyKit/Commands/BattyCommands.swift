@@ -319,7 +319,7 @@ public struct BattyCommands: Commands {
             .keyboardShortcut("v", modifiers: .command)
 
             Button("Copy") {
-                NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+                CopyDiagnostics.menuCopy()
             }
             .keyboardShortcut("c", modifiers: .command)
 
