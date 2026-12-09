@@ -3,10 +3,10 @@
 import Foundation
 
 public nonisolated enum GatewayProtocolVersion {
-    public static let current = 6
+    public static let current = 7
     /// Bumped by hand when the gateway's behaviour changes; independent of
     /// the wire version.
-    public static let gatewayVersion = "0831.1"
+    public static let gatewayVersion = "0832.1"
 }
 
 /// Unknown types are a decoding error, so a new type needs a version bump.
@@ -19,6 +19,15 @@ public nonisolated enum GatewayMessageType: UInt8, Sendable, CaseIterable {
     case request = 5
     /// Gateway to app: the `GatewayResponse` to one request.
     case response = 6
+    /// App to gateway: open a Belfry terminal stream (`GatewayStreamOpen`).
+    case streamOpen = 7
+    /// Both ways: one `StreamFrame` of an open stream, binary
+    /// (`GatewayStreamData`).
+    case streamData = 8
+    /// App to gateway: detach from a stream (`GatewayStreamClose`).
+    case streamClose = 9
+    /// Gateway to app: a stream ended (`GatewayStreamEnded`).
+    case streamEnded = 10
 }
 
 public nonisolated enum GatewayFrameError: Error, Equatable {

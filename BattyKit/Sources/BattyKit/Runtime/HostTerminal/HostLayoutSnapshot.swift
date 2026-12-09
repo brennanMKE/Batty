@@ -240,12 +240,15 @@ extension HostLayoutSnapshot {
     private static func capture(node: SplitTreeNode) -> Node? {
         switch node {
         case .leaf(let pane):
-            guard pane.kind == .terminal, !pane.tabs.isEmpty else { return nil }
+            // Remote Tabs would come back as local shells; they aren't restored.
+            let tabs = pane.tabs.filter { !$0.isRemote }
+            guard pane.kind == .terminal, let first = tabs.first else { return nil }
+            let activeTabID = tabs.contains { $0.id == pane.activeTabID } ? pane.activeTabID : first.id
             return .pane(Pane(
                 id: pane.id,
                 isHidden: pane.isHidden,
-                activeTabID: pane.activeTabID,
-                tabs: pane.tabs.map { tab in
+                activeTabID: activeTabID,
+                tabs: tabs.map { tab in
                     Tab(
                         id: tab.id,
                         titleOverride: tab.titleOverride,

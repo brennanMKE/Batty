@@ -1,0 +1,167 @@
+// RemoteTabTests.swift
+
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// The app side of a remote Tab: the store API's gate, and what quit, the
+/// layout snapshot, the close item and new Tabs do with one.
+@MainActor
+struct RemoteTabTests {
+    private let testDefaults = TestDefaults()
+    static let server = RemoteServerRef(pin: "aa11bb22", name: "gordon")
+
+    private func spec(_ request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller)) -> RemoteTabSpec {
+        RemoteTabSpec(server: Self.server, request: request, channel: FakeRemoteChannel(), clock: TestClock())
+    }
+
+    private func makeStore(flag: Bool = true, optIn: Bool = true, sessions: [SessionRuntime]? = nil) -> AppStateStore {
+        let defaults = testDefaults.defaults
+        defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        defaults.set(true, forKey: SettingsPreference.confirmQuitKey)
+        defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
+        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: flag)
+        let store = AppStateStore(sessions: sessions ?? [], preferences: defaults, featureFlags: flags)
+        store.isBattyActiveProvider = { false }
+        return store
+    }
+
+    /// A Pane can't be built empty: start local, then remove the local Tab.
+    private func remoteOnlyPane() -> PaneRuntime {
+        let local = TabRuntime(hostBridgeFactory: .disabled)
+        let pane = PaneRuntime(tabs: [local])
+        pane.addRemoteTab(spec())
+        pane.removeTab(id: local.id)
+        return pane
+    }
+
+    @Test(arguments: [(false, true), (true, false), (false, false)])
+    func openRemoteTerminalReturnsNilWithTheGateOff(flag: Bool, optIn: Bool) {
+        defer { testDefaults.tearDown() }
+        let store = makeStore(flag: flag, optIn: optIn)
+        let pane = store.sessions[0].tree.allPanes[0]
+        #expect(store.openRemoteTerminal(spec(), inPaneID: pane.id) == nil)
+        #expect(pane.tabs.count == 1)
+        #expect(store.remoteTabs().isEmpty)
+    }
+
+    @Test func openRemoteTerminalAddsAConnectingRemoteTab() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = try #require(store.openRemoteTerminal(spec(), inPaneID: pane.id))
+        #expect(pane.tabs.count == 2)
+        #expect(pane.activeTabID == tab.id)
+        #expect(tab.isRemote)
+        #expect(tab.remote?.connection == .connecting)
+        #expect(tab.remote?.server == Self.server)
+        #expect(tab.keepsRunningAfterQuit)
+        #expect(tab.needsConfirmClose == false)
+        #expect(store.remoteTabs().map(\.id) == [tab.id])
+        #expect(store.openRemoteTerminal(spec(), inPaneID: UUID()) == nil)
+    }
+
+    @Test func remoteTabsAreNotCounted() {
+        defer { testDefaults.tearDown() }
+        let pane = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
+        pane.addRemoteTab(spec())
+        pane.addRemoteTab(spec())
+        let store = makeStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))])
+        #expect(QuitConfirmation.terminalCount(store: store) == QuitTerminalCount(open: 1, closing: 1))
+
+        let remoteOnly = remoteOnlyPane()
+        let other = makeStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(remoteOnly)))])
+        #expect(QuitConfirmation.terminalCount(store: other) == QuitTerminalCount(open: 0, closing: 0))
+    }
+
+    @Test func remoteTabsAreNotCaptured() throws {
+        defer { testDefaults.tearDown() }
+        let local = TabRuntime(hostBridgeFactory: .disabled)
+        let pane = PaneRuntime(tabs: [local])
+        let remote = try #require(pane.addRemoteTab(spec()))
+        #expect(pane.activeTabID == remote.id)
+        let window = WindowRuntime(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+        let snapshot = HostLayoutSnapshot.capture(windows: [window]) { _ in nil }
+        guard case .pane(let captured) = snapshot.windows.first?.sessions.first?.layout else {
+            Issue.record("expected the Pane")
+            return
+        }
+        #expect(captured.tabs.map(\.id) == [local.id])
+        #expect(captured.activeTabID == local.id)
+    }
+
+    @Test func paneWithOnlyRemoteTabsIsDropped() {
+        defer { testDefaults.tearDown() }
+        let pane = remoteOnlyPane()
+        let window = WindowRuntime(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+        #expect(HostLayoutSnapshot.capture(windows: [window]) { _ in nil }.windows.isEmpty)
+    }
+
+    @Test func closeItemReadsDisconnectForAConnectedRemoteTab() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let local = try #require(pane.activeTab)
+        #expect(store.windows[0].closeFocusedItemTitle == "Close Tab")
+        _ = try #require(store.openRemoteTerminal(spec(), inPaneID: pane.id))
+        #expect(store.windows[0].closeFocusedItemTitle == "Disconnect")
+        pane.activeTabID = local.id
+        #expect(store.windows[0].closeFocusedItemTitle == "Close Tab")
+    }
+
+    @Test func newTabDoesNotInheritARemoteWorkingDirectory() throws {
+        defer { testDefaults.tearDown() }
+        let pane = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
+        let remote = try #require(pane.addRemoteTab(spec()))
+        remote.terminal.configuration.workingDirectory = "/srv/on-the-server"
+        let added = pane.addTab(inheritingCWDFrom: remote)
+        #expect(added.terminal.configuration.workingDirectory != "/srv/on-the-server")
+        #expect(!added.isRemote)
+    }
+}
+
+@MainActor
+struct RemoteTabModelTests {
+    private func snapshot(_ connection: RemoteConnectionState) -> RemoteTerminalSnapshot {
+        RemoteTerminalSnapshot(terminalID: "t1", connection: connection)
+    }
+
+    @Test func stripWaitsTwoSecondsForReconnecting() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.live(.controller)))
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        #expect(model.stripText == nil)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .milliseconds(1999)) == 0)
+        #expect(await clock.advance(by: .milliseconds(1)) == 1)
+        await model.stripTask?.value
+        #expect(model.stripText == "Reconnecting to gordon\u{2026}")
+        // A later attempt keeps it up.
+        model.apply(snapshot(.reconnecting(attempt: 2)))
+        #expect(model.stripText == "Reconnecting to gordon\u{2026}")
+    }
+
+    @Test func stripShowsAtOnceWhenStopped() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        model.apply(snapshot(.stopped(.gone)))
+        #expect(model.stripText == "This terminal no longer exists on gordon.")
+        model.apply(snapshot(.ended(exitCode: 1)))
+        #expect(model.stripText == "Ended on gordon (exit 1)")
+    }
+
+    @Test func stripClearsWhenLive() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        #expect(await clock.waitForSleepers(1))
+        model.apply(snapshot(.live(.observer)))
+        #expect(model.stripText == nil)
+        // The pending strip was cancelled with it.
+        #expect(clock.pendingCount == 0)
+        #expect(model.chipIndicator.systemImage == "eye")
+        #expect(model.statusLine == "Observing on gordon")
+    }
+}

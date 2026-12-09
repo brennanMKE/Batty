@@ -192,7 +192,8 @@ public struct PaneView: View {
                         },
                         startupWaiting: startupWaiting(for: tab),
                         onRunStartupCommand: { tab.runWaitingStartupCommand() },
-                        onDismissStartupCommand: { tab.dismissWaitingStartupCommand() }
+                        onDismissStartupCommand: { tab.dismissWaitingStartupCommand() },
+                        remoteIndicator: tab.remote?.chipIndicator
                     )
                     .frame(width: chipWidth)
                     .accessibilityIdentifier("tab-chip.\(chipTitle(for: tab))")
@@ -211,6 +212,12 @@ public struct PaneView: View {
                 isSeeThrough: windowIsSeeThrough,
                 windowBackground: themeChrome?.windowBackground
             ))
+
+            // Laid out, not overlaid, so the terminal's frame makes room. No
+            // state that shows it has a controller stream, so no remote resize.
+            if let text = pane.activeTab?.remote?.stripText {
+                RemoteStatusStrip(text: text, paneID: pane.id)
+            }
 
             ZStack {
                 ForEach(pane.tabs) { tab in
@@ -567,6 +574,15 @@ public struct PaneView: View {
 
     @ViewBuilder
     private func tabContextMenu(for tab: TabRuntime) -> some View {
+        if let remote = tab.remote {
+            Text(remote.statusLine)
+                .accessibilityIdentifier("tab-context.status")
+            if remote.canRetry {
+                Button("Try Again") { appStore?.retryRemoteTab(tabID: tab.id) }
+                    .accessibilityIdentifier("tab-context.try-again")
+            }
+            Divider()
+        }
         if startupWaiting(for: tab) != nil {
             Button("Run Startup Command Now") { tab.runWaitingStartupCommand() }
             Button("Dismiss Startup Command") { tab.dismissWaitingStartupCommand() }
@@ -602,10 +618,11 @@ public struct PaneView: View {
         Button("Duplicate Tab") {
             addTabFocusingPane(inheritingCWDFrom: tab)
         }
+        .disabled(tab.isRemote)
 
         Divider()
 
-        Button("Close Tab") {
+        Button(tab.remote?.isConnectedOrConnecting == true ? "Disconnect" : "Close Tab") {
             if let appStore {
                 appStore.requestCloseTab(id: tab.id)
             } else {
@@ -620,6 +637,13 @@ public struct PaneView: View {
             }
         }
         .disabled(pane.tabs.count < 2)
+        if let remote = tab.remote, remote.canCloseRemoteSession {
+            Divider()
+            Button("Close Remote Session") {
+                Task { await appStore?.closeRemoteSession(tabID: tab.id) }
+            }
+            .accessibilityIdentifier("tab-context.close-remote-session")
+        }
     }
 
     private func startupWaiting(for tab: TabRuntime) -> StartupCommandWaiting? {

@@ -35,6 +35,9 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let pairings: GatewayPairings
     private let now: @Sendable () -> Date
     private let maxResponseLength: Int
+    private let writerHighWater: Int
+    private let writerLowWater: Int
+    private let onStreamPaused: (@Sendable (UInt64) -> Void)?
     private let onIdle: @Sendable () -> Void
     private let pid: Int32
     private var cachedKey: GatewayLoadedKey?
@@ -51,6 +54,10 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         var decoder = GatewayFrameDecoder()
         var greeted = false
         var calls: [UInt64: Task<Void, Never>] = [:]
+        var streams: [UInt64: GatewayStreamRelay] = [:]
+        /// Stream pumps paused until the writer drains; resumed with false
+        /// when the client goes away.
+        var roomWaiters: [(Bool) -> Void] = []
 
         init(id: UInt64, fd: Int32, source: DispatchSourceRead, writer: GatewaySocketWriter) {
             self.id = id
@@ -60,7 +67,9 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         }
     }
 
-    /// `maxResponseLength` bounds a response frame; tests lower it.
+    /// `maxResponseLength` bounds a response frame; tests lower it, and the
+    /// writer marks. `onStreamPaused` reports a stream waiting for the app to
+    /// read, for tests.
     public init(
         pid: Int32 = getpid(),
         loadKey: @escaping @Sendable () -> GatewayLoadedKey,
@@ -69,8 +78,14 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         startPairing: @escaping BelfryPairingStarter = BelfryClients.livePairing,
         now: @escaping @Sendable () -> Date = Date.init,
         maxResponseLength: Int = Int(GatewayFrame.maxFrameLength),
+        writerHighWater: Int = 4 * 1024 * 1024,
+        writerLowWater: Int = 1024 * 1024,
+        onStreamPaused: (@Sendable (UInt64) -> Void)? = nil,
         onIdle: @escaping @Sendable () -> Void
     ) {
+        self.onStreamPaused = onStreamPaused
+        self.writerHighWater = writerHighWater
+        self.writerLowWater = writerLowWater
         self.pid = pid
         self.loadKey = loadKey
         self.openStore = openStore
@@ -90,14 +105,22 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             nextClientID += 1
             let id = nextClientID
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-            let writer = GatewaySocketWriter(fd: fd, queue: queue) { [weak self] in
+            // Both the read source and the writer must finish cancelling first.
+            let closer = DescriptorCloser(fd: fd, holders: 2)
+            let writer = GatewaySocketWriter(fd: fd, queue: queue, highWater: writerHighWater, lowWater: writerLowWater, onCancelled: { closer.release() }) { [weak self] in
                 guard let self, let client = clients[id] else { return }
                 logger.error("closing a client: it isn't reading")
                 remove(client)
             }
             let client = Client(id: id, fd: fd, source: source, writer: writer)
+            writer.onBelowLowWater = { [weak client] in
+                guard let client else { return }
+                let waiters = client.roomWaiters
+                client.roomWaiters.removeAll()
+                waiters.forEach { $0(true) }
+            }
             source.setEventHandler { [weak self] in self?.readAvailable(id: id) }
-            source.setCancelHandler { Darwin.close(fd) }
+            source.setCancelHandler { closer.release() }
             clients[id] = client
             source.resume()
         }
@@ -142,30 +165,98 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key)), to: client)
         case .request(let request) where client.greeted:
             start(request, for: client)
+        case .streamOpen(let open) where client.greeted:
+            openStream(open, for: client)
+        case .streamData(let streamID, let frame) where client.greeted:
+            if let relay = client.streams[streamID] {
+                relay.send(frame)
+            } else {
+                logger.debug("data for unknown stream \(streamID, privacy: .public) ignored")
+            }
+        case .streamClose(let close) where client.greeted:
+            client.streams.removeValue(forKey: close.streamID)?.close()
         default:
             if !client.greeted { reject(client, .helloRequired, "the first frame must be hello") }
         }
     }
 
-    private func start(_ request: GatewayRequest, for client: Client) {
+    private func makeRelay() -> Result<GatewayRelay, GatewayCallError> {
         let key = currentKey()
         guard let identity = key.identity else {
             let reason = switch key.status {
             case .failed(let reason): reason
             case .ready: "the key's identity couldn't be built"
             }
-            respond(request.id, .failure(.keyUnavailable(reason: reason)), to: client)
-            return
+            return .failure(.keyUnavailable(reason: reason))
         }
-        let store: PairedServerStore
-        switch currentStore() {
+        return currentStore().map { GatewayRelay(identity: identity, store: $0, makeClient: makeClient, now: now) }
+    }
+
+    private func openStream(_ open: GatewayStreamOpen, for client: Client) {
+        let streamID = open.streamID
+        client.streams.removeValue(forKey: streamID)?.close()
+        let relay: GatewayRelay
+        switch makeRelay() {
+        case .failure(let error):
+            send(.streamEnded(GatewayStreamEnded(streamID: streamID, reason: .failed(error))), to: client)
+            return
+        case .success(let made):
+            relay = made
+        }
+        let clientID = client.id
+        let stream = GatewayStreamRelay(
+            open: open,
+            relay: relay,
+            deliver: { [weak self] data in await self?.deliver(data, streamID: streamID, clientID: clientID) ?? false },
+            onEnd: { [weak self] ended in
+                guard let self else { return }
+                queue.async { self.streamEnded(ended, clientID: clientID) }
+            }
+        )
+        client.streams[streamID] = stream
+        stream.start()
+    }
+
+    /// Writes one stream frame and returns once the client's writer is below
+    /// its high-water mark; false when the client is gone.
+    private func deliver(_ frame: Data, streamID: UInt64, clientID: UInt64) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            queue.async { [self] in
+                guard let client = clients[clientID], client.streams[streamID] != nil else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                send(.streamData(streamID: streamID, frame: frame), to: client)
+                guard clients[clientID] != nil else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                if client.writer.isAboveHighWater {
+                    client.roomWaiters.append { continuation.resume(returning: $0) }
+                    onStreamPaused?(streamID)
+                } else {
+                    continuation.resume(returning: true)
+                }
+            }
+        }
+    }
+
+    private func streamEnded(_ ended: GatewayStreamEnded, clientID: UInt64) {
+        guard let client = clients[clientID], client.streams.removeValue(forKey: ended.streamID) != nil else { return }
+        send(.streamEnded(ended), to: client)
+    }
+
+    private func start(_ request: GatewayRequest, for client: Client) {
+        let relay: GatewayRelay
+        switch makeRelay() {
         case .failure(let error):
             respond(request.id, .failure(error), to: client)
             return
-        case .success(let opened):
-            store = opened
+        case .success(let made):
+            relay = made
         }
-        let relay = GatewayRelay(identity: identity, store: store, makeClient: makeClient, now: now)
+        let identity = relay.identity
+        let store = relay.store
         let pairings = pairings
         let clientID = client.id
         let requestID = request.id
@@ -184,13 +275,23 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 await relay.perform(call)
             }
             guard let self else { return }
-            queue.async { self.finish(clientID: clientID, requestID: requestID, result: result) }
+            queue.async {
+                if case .remove(let pin) = call, case .success = result { self.endStreams(pin: pin) }
+                self.finish(clientID: clientID, requestID: requestID, result: result)
+            }
         }
     }
 
     private func finish(clientID: UInt64, requestID: UInt64, result: GatewayResult) {
         guard let client = clients[clientID], client.calls.removeValue(forKey: requestID) != nil else { return }
         respond(requestID, result, to: client)
+    }
+
+    /// The server was unpaired, so every client's streams to it end as not paired.
+    private func endStreams(pin: String) {
+        for client in clients.values {
+            client.streams.values.filter { $0.pin.lowercased() == pin.lowercased() }.forEach { $0.endNotPaired() }
+        }
     }
 
     private func respond(_ id: UInt64, _ result: GatewayResult, to client: Client) {
@@ -238,6 +339,11 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private func remove(_ client: Client) {
         guard clients.removeValue(forKey: client.id) != nil else { return }
         pairings.cancelAll(clientID: client.id)
+        client.streams.values.forEach { $0.close() }
+        client.streams.removeAll()
+        let waiters = client.roomWaiters
+        client.roomWaiters.removeAll()
+        waiters.forEach { $0(false) }
         client.calls.values.forEach { $0.cancel() }
         client.calls.removeAll()
         client.writer.cancel()

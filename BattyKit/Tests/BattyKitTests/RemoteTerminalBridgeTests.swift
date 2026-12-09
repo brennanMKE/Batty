@@ -1,0 +1,417 @@
+// RemoteTerminalBridgeTests.swift
+
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+nonisolated final class FakeRemoteHandle: RemoteStreamHandle, @unchecked Sendable {
+    let sent = AsyncMailbox<StreamFrame>()
+    let closed = AsyncMailbox<Bool>()
+
+    func send(_ frame: StreamFrame) { sent.put(frame) }
+    func close() { closed.put(true) }
+}
+
+/// Plays the gateway channel: records each open and call; the test drives
+/// the stream events itself.
+nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Sendable {
+    struct Open: Sendable {
+        var terminalID: String
+        var role: TerminalRole
+        var events: @Sendable (GatewayStreamEvent) -> Void
+        var handle: FakeRemoteHandle
+    }
+
+    private let lock = NSLock()
+    private var currentStatus: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey))
+    private var replies: (GatewayCall) -> Result<GatewayReply, GatewayCallError> = { _ in .success(.done) }
+    let opens = AsyncMailbox<Open>()
+    let calls = AsyncMailbox<GatewayCall>()
+
+    func setStatus(_ status: GatewayClient.Status) { lock.withLock { currentStatus = status } }
+    func reply(_ replies: @escaping (GatewayCall) -> Result<GatewayReply, GatewayCallError>) { lock.withLock { self.replies = replies } }
+
+    func awaitConnected() async -> GatewayClient.Status { lock.withLock { currentStatus } }
+
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
+        let handle = FakeRemoteHandle()
+        opens.put(Open(terminalID: terminalID, role: role, events: events, handle: handle))
+        return handle
+    }
+
+    func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
+        calls.put(call)
+        switch lock.withLock({ replies })(call) {
+        case .success(let reply): return reply
+        case .failure(let error): throw error
+        }
+    }
+}
+
+nonisolated final class RecordingRemoteSink: RemoteSurfaceSink, @unchecked Sendable {
+    enum Call: Equatable, Sendable {
+        case receive(Data)
+        case replay(Data)
+        case discard
+        case finish(UInt32)
+        case wait
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Call] = []
+    var calls: [Call] { lock.withLock { recorded } }
+
+    func reset() { lock.withLock { recorded.removeAll() } }
+    func receive(_ data: Data) { lock.withLock { recorded.append(.receive(data)) } }
+    func receiveReplay(_ data: Data) { lock.withLock { recorded.append(.replay(data)) } }
+    func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) { lock.withLock { recorded.append(.finish(exitCode)) } }
+    func waitForPendingOutput() -> Bool { lock.withLock { recorded.append(.wait) }; return true }
+    func discardPendingOutput() -> Int { lock.withLock { recorded.append(.discard) }; return 0 }
+}
+
+nonisolated struct RemoteTerminalBridgeTests {
+    static let server = RemoteServerRef(pin: "aa11bb22cc33", name: "gordon")
+    static let grid = TerminalGrid(columns: 100, rows: 30, pixelWidth: 800, pixelHeight: 600)
+
+    final class Harness: @unchecked Sendable {
+        let channel = FakeRemoteChannel()
+        let sink = RecordingRemoteSink()
+        let clock = TestClock()
+        let states = AsyncMailbox<RemoteTerminalSnapshot>()
+        let bridge: RemoteTerminalBridge
+
+        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller)) {
+            let states = states
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock) { states.put($0) }
+            bridge.setSink(sink)
+        }
+
+        /// Starts and returns the first open.
+        func start() async throws -> FakeRemoteChannel.Open {
+            bridge.start()
+            bridge.handleResize(RemoteTerminalBridgeTests.grid)
+            return try await nextOpen()
+        }
+
+        func nextOpen() async throws -> FakeRemoteChannel.Open {
+            let open = try #require(await channel.opens.next())
+            await bridge.pendingAttach?.value
+            return open
+        }
+
+        func state(where predicate: @escaping @Sendable (RemoteConnectionState) -> Bool) async -> RemoteConnectionState? {
+            await states.next { predicate($0.connection) }?.connection
+        }
+    }
+
+    @Test func replayChunksAreFedOnceAtReplayEnd() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replay(Data("ab".utf8))))
+        open.events(.frame(.replay(Data("cd".utf8))))
+        #expect(harness.sink.calls.isEmpty)
+        open.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(Data("abcd".utf8))])
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+    }
+
+    @Test func firstAttachReplayHasNoResetPrefix() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replay(Data("x".utf8))))
+        open.events(.frame(.replayEnd))
+        #expect(harness.sink.calls.last == .replay(Data("x".utf8)))
+    }
+
+    @Test func reattachReplayStartsWithReset() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        first.events(.frame(.replayEnd))
+        harness.bridge.reattach(role: .controller)
+        let second = try await harness.nextOpen()
+        #expect(await first.handle.closed.next() == true)
+        harness.sink.reset()
+        second.events(.frame(.replay(Data("y".utf8))))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Data("y".utf8))])
+    }
+
+    @Test func writesBeforeReplayEndAreDropped() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        harness.bridge.handleWrite(Data("\u{1B}[?1;2c".utf8))
+        open.events(.frame(.replayEnd))
+        harness.bridge.handleWrite(Data("ls".utf8))
+        // The resize sent at replayEnd, then only the later write.
+        #expect(await open.handle.sent.next() == .resize(Self.grid))
+        #expect(await open.handle.sent.next() == .input(Data("ls".utf8)))
+    }
+
+    @Test func liveOutputGoesThroughReceive() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.output(Data("hi".utf8))))
+        #expect(harness.sink.calls.last == .receive(Data("hi".utf8)))
+    }
+
+    @Test func outputPastTheChunkWaitsForTheParser() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.output(Data(count: RemoteTerminalBridge.backpressureChunk))))
+        #expect(harness.sink.calls.last == .wait)
+    }
+
+    @Test func controllerResizeBecomesResizeFrame() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        #expect(await open.handle.sent.next() == .resize(Self.grid))
+        let smaller = TerminalGrid(columns: 40, rows: 10)
+        harness.bridge.handleResize(smaller)
+        #expect(await open.handle.sent.next() == .resize(smaller))
+    }
+
+    @Test func observerSendsNothing() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        open.events(.frame(.replayEnd))
+        harness.bridge.handleWrite(Data("x".utf8))
+        harness.bridge.handleResize(TerminalGrid(columns: 10, rows: 5))
+        #expect(open.handle.sent.buffered.isEmpty)
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+    }
+
+    @Test func roleObserverFrameDemotesTheTab() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        #expect(await open.handle.sent.next() == .resize(Self.grid))
+        open.events(.frame(.role(.observer)))
+        harness.bridge.handleWrite(Data("x".utf8))
+        #expect(open.handle.sent.buffered.isEmpty)
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+    }
+
+    @Test func geometryMetadataAndStatusAreStored() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.geometry(Self.grid)))
+        open.events(.frame(.metadata(TerminalMetadata(title: "vim"))))
+        open.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/srv"))))
+        let snapshot = harness.bridge.snapshot
+        #expect(snapshot.grid == Self.grid)
+        #expect(snapshot.metadata == TerminalMetadata(title: "vim", workingDirectory: "/srv"))
+    }
+
+    @Test func controllerExitFinishesTheSurface() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 1, runtimeMilliseconds: 9)))
+        #expect(harness.sink.calls.last == .finish(1))
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 1))
+    }
+
+    @Test func observerExitKeepsTheTabOpen() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 1, runtimeMilliseconds: 9)))
+        #expect(!harness.sink.calls.contains(.finish(1)))
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 1))
+        // The stream's end after an exit schedules nothing.
+        open.events(.ended(.finished, terminal: nil))
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func closeAfterControllerExitForgets() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        harness.bridge.close()
+        #expect(await open.handle.closed.next() == true)
+        #expect(await harness.channel.calls.next() == .forget(Self.server.target, id: "t1"))
+    }
+
+    @Test func closeWithoutExitNeverTerminatesOrForgets() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.bridge.close()
+        harness.bridge.close()
+        #expect(await open.handle.closed.next() == true)
+        #expect(harness.channel.calls.buffered.isEmpty)
+        // Nothing reaches the surface after the close.
+        harness.sink.reset()
+        open.events(.frame(.output(Data("late".utf8))))
+        #expect(harness.sink.calls.isEmpty)
+    }
+
+    @Test func endOnServerSendsTerminate() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        guard case .success = await harness.bridge.endOnServer() else {
+            Issue.record("expected success")
+            return
+        }
+        #expect(await harness.channel.calls.next() == .terminate(Self.server.target, id: "t1"))
+        #expect(open.handle.closed.buffered.isEmpty)
+    }
+
+    @Test func detachClosesTheStreamOnly() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        harness.bridge.detach()
+        #expect(await open.handle.closed.next() == true)
+        #expect(harness.channel.calls.buffered.isEmpty)
+    }
+
+    @Test func dropSchedulesReconnectOnTheClock() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        first.events(.frame(.replay(Data("a".utf8))))
+        first.events(.frame(.replayEnd))
+        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 1))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller)
+        harness.sink.reset()
+        second.events(.frame(.replay(Data("b".utf8))))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Data("b".utf8))])
+    }
+
+    @Test func backoffDoublesAndCaps() async throws {
+        let harness = Harness()
+        var open = try await harness.start()
+        let expected: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30)]
+        for (index, delay) in expected.enumerated() {
+            open.events(.ended(.failed(.gatewayUnavailable(reason: "closed")), terminal: nil))
+            #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: index + 1))
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect(await harness.clock.advance(by: delay - .milliseconds(1)) == 0)
+            #expect(await harness.clock.advance(by: .milliseconds(1)) == 1)
+            open = try await harness.nextOpen()
+        }
+    }
+
+    @Test func liveResetsBackoff() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        first.events(.ended(.failed(.gatewayUnavailable(reason: "closed")), terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        second.events(.frame(.replayEnd))
+        second.events(.ended(.failed(.gatewayUnavailable(reason: "closed")), terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 1))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+    }
+
+    @Test(arguments: [
+        (GatewayStreamEnded.Reason.gone, RemoteStopReason.gone),
+        (.refused("observe only"), .refused("observe only")),
+        (.failed(.notPaired(pin: "aa")), .notPaired),
+        (.failed(.belfry(.http(status: 404, message: "no terminal"))), .gone),
+        (.failed(.belfry(.http(status: 409, message: "not permitted"))), .refused("not permitted")),
+    ])
+    func stopReasonsStopRetries(reason: GatewayStreamEnded.Reason, expected: RemoteStopReason) async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.ended(reason, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .stopped(expected))
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func formerControllerReattachesAsObserverWhenSomeoneElseControls() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        let other = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: "MacBook Pro")
+        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: other))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .observer)
+    }
+
+    @Test func retryNowSkipsTheDelay() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        first.events(.ended(.failed(.gatewayUnavailable(reason: "closed")), terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        harness.bridge.retryNow()
+        let second = try await harness.nextOpen()
+        #expect(second.terminalID == "t1")
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func createThenAttachesAsController() async throws {
+        let harness = Harness(request: .create(workingDirectory: "/srv", command: nil, labels: ["k": "v"]))
+        let created = TerminalInfo(id: "new1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 100, rows: 30)
+        harness.channel.reply { call in
+            if case .create = call { return .success(.created(created, usage: nil)) }
+            return .success(.done)
+        }
+        let open = try await harness.start()
+        guard case .create(let target, let body)? = await harness.channel.calls.next() else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(target == Self.server.target)
+        #expect(body.columns == 100 && body.rows == 30)
+        #expect(body.workingDirectory == "/srv")
+        #expect(body.labels == ["k": "v"])
+        #expect(body.purpose == .interactive)
+        #expect(open.terminalID == "new1")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.terminalID == "new1")
+    }
+
+    @Test func createFailureStopsWithoutRetry() async throws {
+        let harness = Harness(request: .create(workingDirectory: nil, command: nil, labels: [:]))
+        harness.channel.reply { _ in .failure(.belfry(.http(status: 400, message: "bad dir"))) }
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        let state = await harness.state { if case .stopped = $0 { true } else { false } }
+        #expect(state == .stopped(.createFailed(.belfry(.http(status: 400, message: "bad dir")))))
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func staleGenerationEventsAreIgnored() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        harness.bridge.reattach(role: .controller)
+        let second = try await harness.nextOpen()
+        first.events(.frame(.replay(Data("old".utf8))))
+        first.events(.frame(.replayEnd))
+        #expect(harness.sink.calls.isEmpty)
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard])
+    }
+
+    @Test func unreachableGatewayRetries() async throws {
+        let harness = Harness()
+        harness.channel.setStatus(.unavailable("no helper"))
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        #expect(await harness.state { $0 == .reconnecting(attempt: 1) } != nil)
+        #expect(await harness.clock.waitForSleepers(1))
+        harness.channel.setStatus(.connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey)))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        #expect(try await harness.nextOpen().terminalID == "t1")
+    }
+}

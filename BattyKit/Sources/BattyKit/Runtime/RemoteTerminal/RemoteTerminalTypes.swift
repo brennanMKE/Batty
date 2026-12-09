@@ -1,0 +1,113 @@
+// RemoteTerminalTypes.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+
+/// A paired Belfry server, as a remote Tab names it.
+public nonisolated struct RemoteServerRef: Sendable, Hashable {
+    /// Hex `KeyPin` of the server.
+    public var pin: String
+    public var name: String
+
+    public init(pin: String, name: String) {
+        self.pin = pin
+        self.name = name
+    }
+
+    var target: GatewayServerTarget { GatewayServerTarget(pin: pin) }
+
+    /// For logs: never the whole pin.
+    var logLabel: String { "\(name) \(pin.prefix(8))" }
+}
+
+public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
+    /// Creates a terminal, then attaches as controller.
+    case create(workingDirectory: String?, command: String?, labels: [String: String])
+    case attach(terminalID: String, role: TerminalRole)
+}
+
+public nonisolated enum RemoteStopReason: Sendable, Equatable {
+    /// The server refused the stream; its text.
+    case refused(String)
+    case gone
+    case notPaired
+    case createFailed(GatewayCallError)
+    case unavailable(GatewayCallError)
+}
+
+public nonisolated enum RemoteConnectionState: Sendable, Equatable {
+    case connecting
+    case live(TerminalRole)
+    case reconnecting(attempt: Int)
+    case stopped(RemoteStopReason)
+    case ended(exitCode: Int32)
+
+    /// Disconnect, not Close, is what closing such a Tab does.
+    public var isConnectedOrConnecting: Bool {
+        switch self {
+        case .connecting, .live, .reconnecting: true
+        case .stopped, .ended: false
+        }
+    }
+}
+
+nonisolated enum RemoteRetryDecision: Sendable, Equatable {
+    case retry
+    case stop(RemoteStopReason)
+}
+
+extension RemoteStopReason {
+    /// The one table of which stream ends are retried. A clean finish
+    /// without an exit (the server restarted) is retried too.
+    nonisolated static func classify(_ reason: GatewayStreamEnded.Reason) -> RemoteRetryDecision {
+        switch reason {
+        case .finished:
+            return .retry
+        case .refused(let text):
+            return .stop(.refused(text))
+        case .gone:
+            return .stop(.gone)
+        case .failed(let error):
+            switch error {
+            case .notPaired:
+                return .stop(.notPaired)
+            case .belfry(.http(let status, _)) where status == 404:
+                return .stop(.gone)
+            case .belfry(.http(let status, let message)) where status == 403 || status == 409:
+                return .stop(.refused(message))
+            case .belfry(.unauthorized), .belfry(.protocolMismatch), .keyUnavailable, .storeUnreadable, .noAddress,
+                 .pairing, .nameTaken, .invalidName:
+                return .stop(.unavailable(error))
+            case .belfry, .transport, .storeUnwritable, .responseTooLarge, .gatewayUnavailable, .other:
+                return .retry
+            }
+        }
+    }
+}
+
+/// The strip and status-line sentences. Failures that carry a
+/// `GatewayCallError` use #0829's `RemoteTerminalError` wording.
+public nonisolated enum RemoteTabStatusText {
+    public static func statusLine(_ state: RemoteConnectionState, server: String) -> String {
+        switch state {
+        case .live(.controller): String(localized: "Connected to \(server)")
+        case .live(.observer): String(localized: "Observing on \(server)")
+        default: strip(state, server: server)
+        }
+    }
+
+    public static func strip(_ state: RemoteConnectionState, server: String) -> String {
+        switch state {
+        case .connecting: String(localized: "Connecting to \(server)…")
+        case .live: ""
+        case .reconnecting: String(localized: "Reconnecting to \(server)…")
+        case .stopped(.gone): String(localized: "This terminal no longer exists on \(server).")
+        case .stopped(.refused(let text)): String(localized: "\(server) refused the connection: \(text)")
+        case .stopped(.notPaired): String(localized: "This Mac isn't paired with \(server).")
+        case .stopped(.createFailed(let error)): RemoteTerminalError(error, operation: .create, serverName: server).message
+        case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).message
+        case .ended(let code): String(localized: "Ended on \(server) (exit \(code))")
+        }
+    }
+}

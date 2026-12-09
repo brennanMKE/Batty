@@ -207,9 +207,22 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     let hostBridge: HostTerminalBridge?
 
-    /// True when BattyHost holds this Tab's Terminal Session, so it survives
-    /// a quit. Read only by the quit path.
-    var keepsRunningAfterQuit: Bool { hostBridge?.keepsRunningAfterQuit ?? false }
+    /// Non-nil for a Tab whose Terminal Session lives on a Belfry server.
+    @ObservationIgnored
+    let remoteBridge: RemoteTerminalBridge?
+
+    /// Set once, for a remote Tab: its connection as the UI reads it.
+    @ObservationIgnored
+    public let remote: RemoteTabModel?
+
+    public var isRemote: Bool { remote != nil }
+
+    /// True when BattyHost or a Belfry server holds this Tab's Terminal
+    /// Session, so it survives a quit. Read only by the quit path.
+    var keepsRunningAfterQuit: Bool {
+        if let remoteBridge { return remoteBridge.keepsRunningAfterQuit }
+        return hostBridge?.keepsRunningAfterQuit ?? false
+    }
 
     /// Taken when the Tab is created, before its shell can start, so a
     /// server backend for this Tab always has a baseline its shell follows.
@@ -231,7 +244,8 @@ public final class TabRuntime: Identifiable {
         backgroundOverride: TerminalBackgroundSettings? = nil,
         sessionThemeOverride: ThemePair? = nil,
         commandRunClock: any SchedulingClock = SystemClock(),
-        hostBridgeFactory: HostBridgeFactory = .live
+        hostBridgeFactory: HostBridgeFactory = .live,
+        remote: RemoteTabSpec? = nil
     ) {
         self.spawnBaseline = ShellSpawnBaseline.now()
         self.id = id
@@ -259,13 +273,31 @@ public final class TabRuntime: Identifiable {
         // configuration when it creates the view.
         let exitReport = self.commandExitReport
         let hostCommand = command.flatMap { $0.isEmpty ? nil : CommandPaneLaunch.commandLine(for: $0, shell: SettingsPreference.resolvedShell(), exitReport: exitReport) }
-        let host = hostBridgeFactory.make(id, .live(tabID: id, paneID: nil, sessionID: nil, commandOverride: hostCommand, workingDirectory: workingDirectory))
-        self.hostBridge = host?.0
-        if let bridge = host?.0 {
+        if let remote {
+            // A remote Tab never takes the local path.
+            let model = RemoteTabModel(server: remote.server, clock: remote.clock)
+            let (bridge, session) = RemoteTerminalBridge.makeLive(
+                tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock
+            ) { [weak model] snapshot in
+                DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
+            }
+            self.remote = model
+            self.remoteBridge = bridge
+            self.hostBridge = nil
             TerminalHostStore.shared.registerHostBridge(bridge, forTabID: id)
-        }
-        if let session = host?.1 {
             state.configuration.backend = .inMemory(session)
+            bridge.start()
+        } else {
+            self.remote = nil
+            self.remoteBridge = nil
+            let host = hostBridgeFactory.make(id, .live(tabID: id, paneID: nil, sessionID: nil, commandOverride: hostCommand, workingDirectory: workingDirectory))
+            self.hostBridge = host?.0
+            if let bridge = host?.0 {
+                TerminalHostStore.shared.registerHostBridge(bridge, forTabID: id)
+            }
+            if let session = host?.1 {
+                state.configuration.backend = .inMemory(session)
+            }
         }
         self.terminal = state
         self.terminalDelegate = TerminalDelegateProxy(state: state)

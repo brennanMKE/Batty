@@ -1,0 +1,214 @@
+// GatewayStreamRelayTests.swift
+
+@testable import BattyKit
+import BattyGatewayCore
+import BelfryClient
+import BelfryProtocol
+import Darwin
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// A real `GatewayService` and `GatewayClient` over a socket pair, with a
+/// scripted Belfry stream behind the relay.
+nonisolated struct GatewayStreamRelayTests {
+    private struct Attached {
+        var handle: GatewayStreamHandle
+        var events: AsyncMailbox<GatewayStreamEvent>
+        var opened: OpenedStream
+    }
+
+    private func attach(_ harness: RelayHarness, target: GatewayServerTarget = RelayHarness.target, role: TerminalRole = .controller) async throws -> Attached {
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        let handle = harness.client.openStream(target: target, terminalID: "t1", role: role) { events.put($0) }
+        let opened = try #require(await harness.fake.openedStreams.next())
+        return Attached(handle: handle, events: events, opened: opened)
+    }
+
+    private func ended(_ events: AsyncMailbox<GatewayStreamEvent>) async -> (GatewayStreamEnded.Reason, TerminalInfo?)? {
+        guard case .ended(let reason, let terminal)? = await events.next(where: { if case .ended = $0 { true } else { false } }) else { return nil }
+        return (reason, terminal)
+    }
+
+    @Test func framesReachTheAppInOrder() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        #expect(attached.opened.terminalID == "t1")
+        #expect(attached.opened.role == .controller)
+        let grid = TerminalGrid(columns: 100, rows: 30)
+        attached.opened.stream.yield(.replay(Data("ab".utf8)), .replayEnd, .geometry(grid), .output(Data("cd".utf8)))
+        #expect(await attached.events.next() == .frame(.replay(Data("ab".utf8))))
+        #expect(await attached.events.next() == .frame(.replayEnd))
+        #expect(await attached.events.next() == .frame(.geometry(grid)))
+        #expect(await attached.events.next() == .frame(.output(Data("cd".utf8))))
+        harness.client.stop()
+    }
+
+    @Test func appInputReachesTheServerStream() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.handle.send(.input(Data("ls\r".utf8)))
+        attached.handle.send(.resize(TerminalGrid(columns: 90, rows: 20)))
+        #expect(await attached.opened.stream.sent.next() == .input(Data("ls\r".utf8)))
+        #expect(await attached.opened.stream.sent.next() == .resize(TerminalGrid(columns: 90, rows: 20)))
+        harness.client.stop()
+    }
+
+    @Test func appCloseClosesTheBelfryStreamWithoutTerminate() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.handle.close()
+        #expect(await attached.opened.stream.closed.next() == true)
+        // A call after the close proves the close was handled first.
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        #expect(!harness.fake.calls.contains { if case .terminate = $0 { true } else { false } })
+        #expect(attached.events.buffered.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func clientDisconnectClosesItsStreams() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        harness.client.stop()
+        #expect(await attached.opened.stream.closed.next() == true)
+        guard case (.failed(.gatewayUnavailable), _)? = await ended(attached.events) else {
+            Issue.record("expected gatewayUnavailable")
+            return
+        }
+    }
+
+    @Test func errorBeforeReplayEndIsRefused() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.error("not permitted: observe only"))
+        attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+        #expect(await ended(attached.events)?.0 == .refused("not permitted: observe only"))
+        harness.client.stop()
+    }
+
+    @Test func failureBeforeReplayEndWithTerminalAbsentIsGone() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.finish(throwing: URLError(.badServerResponse))
+        #expect(await ended(attached.events)?.0 == .gone)
+        #expect(harness.fake.calls.contains(.terminals([:])))
+        harness.client.stop()
+    }
+
+    @Test func failureBeforeReplayEndWithTerminalPresentCarriesIt() async throws {
+        let harness = try RelayHarness()
+        harness.fake.list = [TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24, controller: "Other Mac")]
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+        guard case (.failed(.transport), let terminal?)? = await ended(attached.events) else {
+            Issue.record("expected a transport failure with the terminal")
+            return
+        }
+        #expect(terminal.controller == "Other Mac")
+        harness.client.stop()
+    }
+
+    @Test func failureBeforeReplayEndWithProbeRefusedKeepsTheError() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        harness.fake.fail(with: BelfryClientError.http(status: 409, message: "not permitted"))
+        attached.opened.stream.finish(throwing: URLError(.badServerResponse))
+        #expect(await ended(attached.events)?.0 == .failed(.belfry(.http(status: 409, message: "not permitted"))))
+        harness.client.stop()
+    }
+
+    @Test func failureAfterReplayEndIsFailed() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+        guard case (.failed(.transport), nil)? = await ended(attached.events) else {
+            Issue.record("expected a transport failure")
+            return
+        }
+        harness.client.stop()
+    }
+
+    @Test func cleanFinishAfterExitIsFinished() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd, .exited(code: 1, runtimeMilliseconds: 5))
+        attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+        #expect(await attached.events.next(where: { if case .frame(.exited) = $0 { true } else { false } }) == .frame(.exited(code: 1, runtimeMilliseconds: 5)))
+        #expect(await ended(attached.events)?.0 == .finished)
+        harness.client.stop()
+    }
+
+    @Test func notPairedTargetEndsAtOnce() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        _ = harness.client.openStream(target: GatewayServerTarget(pin: "ff00"), terminalID: "t1", role: .controller) { events.put($0) }
+        guard case (.failed(.notPaired), _)? = await ended(events) else {
+            Issue.record("expected notPaired")
+            return
+        }
+        #expect(harness.fake.openedStreams.buffered.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func removingTheServerEndsItsStreamsAsNotPaired() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        _ = try await harness.call(.remove(pin: RelayHarness.target.pin)).get()
+        #expect(await attached.opened.stream.closed.next() == true)
+        guard case (.failed(.notPaired), _)? = await ended(attached.events) else {
+            Issue.record("expected notPaired")
+            return
+        }
+        harness.client.stop()
+    }
+
+    @Test func replayEndRecordsSuccess() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        #expect(await attached.events.next() == .frame(.replayEnd))
+        #expect(try harness.folder.store().server(pin: RelayHarness.serverPin)?.lastConnectedAt == RelayHarness.now)
+        harness.client.stop()
+    }
+
+    /// The app side here is a raw peer that stops reading after the hello.
+    @Test func slowAppPausesThePull() async throws {
+        let paused = AsyncMailbox<UInt64>()
+        let harness = try RelayHarness(writerHighWater: 64 * 1024, writerLowWater: 16 * 1024, onStreamPaused: { paused.put($0) })
+        let (serviceFD, peerFD) = GatewaySocketPair.make()
+        harness.service.addClient(fd: serviceFD)
+        func write(_ message: GatewayMessage) {
+            let data = message.encoded()
+            _ = data.withUnsafeBytes { Darwin.write(peerFD, $0.baseAddress, $0.count) }
+        }
+        write(.hello(GatewayHello(protocolVersion: GatewayProtocolVersion.current, clientKind: "test")))
+        write(.streamOpen(GatewayStreamOpen(streamID: 5, target: RelayHarness.target, terminalID: "t1", role: .controller)))
+        let opened = try #require(await harness.fake.openedStreams.next())
+        let chunk = StreamFrame.output(Data(repeating: 0x41, count: 128 * 1024))
+        for _ in 0..<64 { opened.stream.yield(chunk) }
+        #expect(await paused.next() == 5)
+        // The pump is parked on the writer: its pull count is fixed while the app doesn't read.
+        let pullsAtPause = opened.stream.pulls.buffered.last ?? 0
+        let peer = RawGatewayPeer(fd: peerFD)
+        let resumed = await opened.stream.pulls.next(where: { $0 > pullsAtPause })
+        #expect(resumed != nil)
+        #expect(await peer.messages.next(where: { if case .streamData = $0 { true } else { false } }) != nil)
+        opened.stream.close()
+        peer.close()
+        Darwin.close(peerFD)
+    }
+}

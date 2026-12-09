@@ -1,0 +1,203 @@
+// GatewayStreamRelay.swift
+
+import BattyXPCCore
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import os
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GatewayStreamRelay")
+
+/// Relays one Belfry terminal stream to one app stream id. Frames go to the
+/// app through `deliver`, which returns only once the app's socket has room,
+/// so a slow app pauses the pull from Belfry instead of piling up output.
+///
+/// Logs carry the stream id, the terminal id, the pin prefix and the end
+/// reason: never frame bytes, titles or directories.
+public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
+    public typealias Deliver = @Sendable (_ frame: Data) async -> Bool
+
+    public let streamID: UInt64
+    private let open: GatewayStreamOpen
+    private let relay: GatewayRelay
+    private let deliver: Deliver
+    private let onEnd: @Sendable (GatewayStreamEnded) -> Void
+    private let maxFrameLength: Int
+    private let lock = NSLock()
+    private var stream: (any BelfryStreaming)?
+    private var pump: Task<Void, Never>?
+    private var sendTail: Task<Void, Never>?
+    private var closed = false
+
+    /// `deliver` returns false when the app is gone; `onEnd` runs once unless
+    /// `close()` came first.
+    public init(open: GatewayStreamOpen, relay: GatewayRelay, maxFrameLength: Int = Int(GatewayFrame.maxFrameLength), deliver: @escaping Deliver, onEnd: @escaping @Sendable (GatewayStreamEnded) -> Void) {
+        self.streamID = open.streamID
+        self.open = open
+        self.relay = relay
+        self.maxFrameLength = maxFrameLength
+        self.deliver = deliver
+        self.onEnd = onEnd
+    }
+
+    private var logPrefix: String {
+        "stream \(streamID) terminal \(open.terminalID) server \(open.target.pin.prefix(8))"
+    }
+
+    public func start() {
+        switch relay.resolve(open.target) {
+        case .failure(let error):
+            logger.notice("\(self.logPrefix, privacy: .public) not opened: \(GatewayRelay.summary(error), privacy: .public)")
+            onEnd(GatewayStreamEnded(streamID: streamID, reason: .failed(error)))
+        case .success(let resolved):
+            let stream = resolved.client.openStream(open.terminalID, role: open.role)
+            let started = lock.withLock { () -> Bool in
+                guard !closed else { return false }
+                self.stream = stream
+                return true
+            }
+            guard started else {
+                stream.close()
+                return
+            }
+            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public) at \(resolved.address.host, privacy: .public)")
+            let task = Task { [self] in await run(stream, resolved: resolved) }
+            lock.withLock { pump = task }
+        }
+    }
+
+    /// One `StreamFrame` from the app, sent in arrival order.
+    public func send(_ frameData: Data) {
+        guard let frame = try? StreamFrame(decoding: frameData) else {
+            logger.debug("\(self.logPrefix, privacy: .public): undecodable frame from the app ignored")
+            return
+        }
+        lock.withLock {
+            guard !closed, let stream else { return }
+            let previous = sendTail
+            sendTail = Task { [streamID] in
+                await previous?.value
+                do {
+                    try await stream.send(frame)
+                } catch {
+                    // The receive side ends the stream when the socket is gone.
+                    logger.notice("stream \(streamID, privacy: .public): a send failed: \(String(describing: type(of: error)), privacy: .public)")
+                }
+            }
+        }
+    }
+
+    /// Detaches; never terminates.
+    public func close() {
+        let (stream, pump, sendTail) = lock.withLock { () -> ((any BelfryStreaming)?, Task<Void, Never>?, Task<Void, Never>?) in
+            guard !closed else { return (nil, nil, nil) }
+            closed = true
+            return (self.stream, self.pump, self.sendTail)
+        }
+        pump?.cancel()
+        sendTail?.cancel()
+        if let stream {
+            logger.notice("\(self.logPrefix, privacy: .public) detached")
+            stream.close()
+        }
+    }
+
+    /// Hex `KeyPin` of the stream's server.
+    public var pin: String { open.target.pin }
+
+    /// The server was unpaired: detaches and reports `notPaired`.
+    public func endNotPaired() {
+        let (stream, pump, sendTail) = lock.withLock { (self.stream, self.pump, self.sendTail) }
+        end(.failed(.notPaired(pin: open.target.pin)), terminal: nil)
+        pump?.cancel()
+        sendTail?.cancel()
+        stream?.close()
+    }
+
+    private var isClosed: Bool { lock.withLock { closed } }
+
+    private func run(_ stream: any BelfryStreaming, resolved: GatewayRelay.Resolved) async {
+        var replayDone = false
+        var sawExit = false
+        var refusal: String?
+        var failure: (any Error)?
+        do {
+            for try await frame in stream.frames {
+                switch frame {
+                case .replayEnd:
+                    replayDone = true
+                    logger.notice("\(self.logPrefix, privacy: .public) live")
+                    do {
+                        try relay.store.recordSuccess(pin: resolved.pin, address: resolved.address, at: relay.now())
+                    } catch {
+                        logger.error("\(self.logPrefix, privacy: .public): couldn't record a success: \(String(describing: error), privacy: .public)")
+                    }
+                case .exited(let code, _):
+                    sawExit = true
+                    logger.notice("\(self.logPrefix, privacy: .public) exited code=\(code, privacy: .public)")
+                case .error(let text) where !replayDone:
+                    refusal = text
+                default:
+                    break
+                }
+                let data = frame.encoded()
+                let length = 1 + GatewayStreamData.headerLength + data.count
+                guard length <= maxFrameLength else {
+                    logger.error("\(self.logPrefix, privacy: .public): a frame of \(length, privacy: .public) bytes is over the limit")
+                    stream.close()
+                    end(.failed(.responseTooLarge(bytes: length)), terminal: nil)
+                    return
+                }
+                guard await deliver(data) else {
+                    stream.close()
+                    return
+                }
+            }
+        } catch {
+            failure = error
+        }
+        guard !isClosed else { return }
+        if replayDone {
+            if failure == nil || sawExit {
+                end(.finished, terminal: nil)
+            } else {
+                end(.failed(GatewayCallError(failure!)), terminal: nil)
+            }
+            return
+        }
+        if let refusal {
+            logger.notice("\(self.logPrefix, privacy: .public) refused: \(refusal, privacy: .private)")
+            end(.refused(refusal), terminal: nil)
+            return
+        }
+        let streamError = failure.map { GatewayCallError($0) } ?? .other("The stream closed before its replay.")
+        // The handshake's status isn't exposed, so ask the server what it knows.
+        do {
+            let list = try await resolved.client.terminals(labels: [:])
+            if let terminal = list.first(where: { $0.id == open.terminalID }) {
+                end(.failed(streamError), terminal: terminal)
+            } else {
+                end(.gone, terminal: nil)
+            }
+        } catch {
+            end(.failed(GatewayCallError(error)), terminal: nil)
+        }
+    }
+
+    private func end(_ reason: GatewayStreamEnded.Reason, terminal: TerminalInfo?) {
+        let first = lock.withLock { () -> Bool in
+            guard !closed else { return false }
+            closed = true
+            return true
+        }
+        guard first else { return }
+        let summary: String = switch reason {
+        case .finished: "finished"
+        case .refused: "refused"
+        case .gone: "gone"
+        case .failed(let error): "failed \(GatewayRelay.summary(error))"
+        }
+        logger.notice("\(self.logPrefix, privacy: .public) ended: \(summary, privacy: .public)")
+        onEnd(GatewayStreamEnded(streamID: streamID, reason: reason, terminal: terminal))
+    }
+}

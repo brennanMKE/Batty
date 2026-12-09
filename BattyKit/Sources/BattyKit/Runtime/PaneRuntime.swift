@@ -291,8 +291,31 @@ public final class PaneRuntime: Identifiable {
             logger.error("addTab called on a non-terminal pane (kind=\(kindName, privacy: .public)); ignoring")
             return activeTab ?? tabs[0]
         }
-        let cwd = workingDirectory ?? source?.terminal.workingDirectory ?? source?.terminal.configuration.workingDirectory
+        // A remote Tab's directory is a path on its server.
+        let local = source?.isRemote == true ? nil : source
+        let cwd = workingDirectory ?? local?.terminal.workingDirectory ?? local?.terminal.configuration.workingDirectory
         let tab = TabRuntime(workingDirectory: cwd, command: command, notifyOnExit: notifyOnExit, backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride)
+        let sibling = activeTabID
+        tabs.append(tab)
+        if select {
+            activeTabID = tab.id
+        }
+        if let sessionID {
+            tab.attachContext(paneID: id, sessionID: sessionID)
+        }
+        tree?.terminalTabAdded(tab, sibling: sibling)
+        return tab
+    }
+
+    /// The remote twin of ``addTab(inheritingCWDFrom:workingDirectory:command:notifyOnExit:select:)``:
+    /// a Tab whose Terminal Session lives on a Belfry server.
+    @discardableResult
+    func addRemoteTab(_ spec: RemoteTabSpec, select: Bool = true) -> TabRuntime? {
+        guard kind == .terminal else {
+            logger.error("addRemoteTab called on a non-terminal pane; ignoring")
+            return nil
+        }
+        let tab = TabRuntime(backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride, remote: spec)
         let sibling = activeTabID
         tabs.append(tab)
         if select {

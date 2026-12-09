@@ -1,0 +1,477 @@
+// RemoteTerminalBridge.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import GhosttyTerminal
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteTerminalBridge")
+
+/// The surface side of a remote Tab. A screen already showing is rebuilt
+/// from a new replay, so pending output must be droppable first.
+nonisolated protocol RemoteSurfaceSink: HostSurfaceSink {
+    @discardableResult func discardPendingOutput() -> Int
+}
+
+nonisolated extension InMemoryTerminalSession: RemoteSurfaceSink {}
+
+nonisolated protocol RemoteStreamHandle: Sendable {
+    func send(_ frame: StreamFrame)
+    /// Detaches; no `ended` event follows.
+    func close()
+}
+
+nonisolated extension GatewayStreamHandle: RemoteStreamHandle {}
+
+/// What the bridge needs from the gateway channel: `GatewayClient` in
+/// production, a scripted fake in tests.
+nonisolated protocol RemoteGatewayChannel: Sendable {
+    func awaitConnected() async -> GatewayClient.Status
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle
+    func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply
+}
+
+nonisolated extension GatewayClient: RemoteGatewayChannel {
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
+        openStream(target: target, terminalID: terminalID, role: role, events: events)
+    }
+}
+
+/// What a remote Tab shows about its connection, sent on every change.
+nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
+    var terminalID: String?
+    var connection: RemoteConnectionState
+    var grid: TerminalGrid?
+    var metadata: TerminalMetadata?
+    var status: TerminalStatusReport?
+}
+
+/// Joins one remote Tab's `.inMemory` surface to a Belfry stream relayed by
+/// the gateway. The surface calls `handleWrite`/`handleResize` from its own
+/// threads, and stream events arrive on the gateway client's queue, so state
+/// is lock-guarded.
+///
+/// Replay chunks collect until `replayEnd` and go to the surface in one
+/// `receiveReplay`; every attach after the first puts a reset (RIS) in front,
+/// so a reconnect rebuilds the screen rather than appending to it. Surface
+/// writes are dropped until then, and always as an observer.
+nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
+    /// After this many bytes go to the surface, the gateway queue waits for
+    /// the parser, which pushes back to the gateway and then to Belfry.
+    static let backpressureChunk = 256 * 1024
+    static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
+    static let reset = Data("\u{1B}c".utf8)
+
+    let tabID: UUID
+    let server: RemoteServerRef
+    private let request: RemoteTerminalRequest
+    private let channel: any RemoteGatewayChannel
+    private let clock: any SchedulingClock
+    private let onStateChange: @Sendable (RemoteTerminalSnapshot) -> Void
+    private let lock = NSLock()
+    private var sink: (any RemoteSurfaceSink)?
+    private var terminalID: String?
+    private var role: TerminalRole
+    private var connection: RemoteConnectionState = .connecting
+    private var grid: TerminalGrid?
+    private var metadata: TerminalMetadata?
+    private var status: TerminalStatusReport?
+    private var viewport: TerminalGrid?
+    private var requested = false
+    private var begun = false
+    private var closed = false
+    private var exitedAsController = false
+    private var hasAttached = false
+    private var replayDone = false
+    private var pendingReplay = Data()
+    private var bytesSinceWait = 0
+    private var failures = 0
+    /// Bumped on every attach; events from an older stream are ignored.
+    private var generation = 0
+    private var streamHandle: (any RemoteStreamHandle)?
+    /// The create, attach or delayed reconnect in flight; one at a time.
+    private var retryTask: Task<Void, Never>?
+
+    /// The attach in flight, so tests can await it.
+    var pendingAttach: Task<Void, Never>? { lock.withLock { retryTask } }
+
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }) {
+        self.tabID = tabID
+        self.server = server
+        self.request = request
+        self.channel = channel
+        self.clock = clock
+        self.onStateChange = onStateChange
+        switch request {
+        case .create:
+            role = .controller
+        case .attach(let id, let role):
+            terminalID = id
+            self.role = role
+        }
+    }
+
+    deinit {
+        retryTask?.cancel()
+        streamHandle?.close()
+    }
+
+    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
+        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, onStateChange: onStateChange)
+        let session = InMemoryTerminalSession(
+            write: { [weak bridge] data in bridge?.handleWrite(data) },
+            resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
+        )
+        bridge.setSink(session)
+        return (bridge, session)
+    }
+
+    func setSink(_ sink: any RemoteSurfaceSink) {
+        lock.withLock { self.sink = sink }
+    }
+
+    var snapshot: RemoteTerminalSnapshot {
+        lock.withLock { snapshotLocked() }
+    }
+
+    private func snapshotLocked() -> RemoteTerminalSnapshot {
+        RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status)
+    }
+
+    private var logLabel: String {
+        "tab \(tabID) server \(server.logLabel) terminal \(lock.withLock { terminalID } ?? "-")"
+    }
+
+    /// Connects once the surface has a size, so a create gets the Pane's grid.
+    func start() {
+        let ready = lock.withLock { () -> Bool in
+            guard !requested, !closed else { return false }
+            requested = true
+            return viewport != nil
+        }
+        if ready { begin() }
+    }
+
+    private func begin() {
+        lock.withLock {
+            guard requested, !begun, !closed else { return }
+            begun = true
+            // Made under the lock, so a stop or retry it causes replaces it, not the reverse.
+            retryTask = Task { [self] in
+                if case .create(let workingDirectory, let command, let labels) = request, lock.withLock({ terminalID }) == nil {
+                    guard await create(workingDirectory: workingDirectory, command: command, labels: labels) else { return }
+                }
+                await attach(role: lock.withLock { role })
+            }
+        }
+    }
+
+    private func create(workingDirectory: String?, command: String?, labels: [String: String]) async -> Bool {
+        let size = lock.withLock { viewport } ?? TerminalGrid(columns: 80, rows: 24)
+        let body = CreateTerminalRequest(
+            workingDirectory: workingDirectory, command: command, columns: Int(size.columns), rows: Int(size.rows),
+            pixelWidth: Int(size.pixelWidth), pixelHeight: Int(size.pixelHeight), labels: labels, purpose: .interactive
+        )
+        let result: Result<GatewayReply, GatewayCallError>
+        if case .connected = await channel.awaitConnected() {
+            do throws(GatewayCallError) {
+                result = .success(try await channel.call(.create(server.target, body)))
+            } catch {
+                result = .failure(error)
+            }
+        } else {
+            result = .failure(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected."))
+        }
+        switch result {
+        case .success(.created(let terminal, _)):
+            let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+                guard !closed else { return nil }
+                terminalID = terminal.id
+                return snapshotLocked()
+            }
+            guard let snapshot else { return false }
+            logger.notice("\(self.logLabel, privacy: .public) created")
+            onStateChange(snapshot)
+            return true
+        case .success:
+            stop(.createFailed(.other("The server answered a create with something else.")))
+            return false
+        case .failure(let error):
+            // Never retried: a retry could create a second terminal.
+            stop(.createFailed(error))
+            return false
+        }
+    }
+
+    private func attach(role: TerminalRole) async {
+        let status = await channel.awaitConnected()
+        let opened = lock.withLock { () -> (Int, String)? in
+            guard !closed, let terminalID else { return nil }
+            generation += 1
+            self.role = role
+            replayDone = false
+            pendingReplay = Data()
+            bytesSinceWait = 0
+            streamHandle?.close()
+            streamHandle = nil
+            return (generation, terminalID)
+        }
+        guard let (current, terminalID) = opened else { return }
+        guard case .connected = status else {
+            handle(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected.")), terminal: nil), generation: current)
+            return
+        }
+        logger.notice("\(self.logLabel, privacy: .public) opening as \(role.rawValue, privacy: .public)")
+        let newHandle = channel.openRemoteStream(target: server.target, terminalID: terminalID, role: role) { [weak self] event in
+            self?.handle(event, generation: current)
+        }
+        let stale = lock.withLock { () -> Bool in
+            guard !closed, generation == current else { return true }
+            streamHandle = newHandle
+            return false
+        }
+        if stale { newHandle.close() }
+    }
+
+    func handleWrite(_ data: Data) {
+        let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
+            guard !closed, replayDone, role == .controller, case .live = connection else { return nil }
+            return streamHandle
+        }
+        handle?.send(.input(data))
+    }
+
+    func handleResize(_ viewport: InMemoryTerminalViewport) {
+        handleResize(TerminalGrid(columns: viewport.columns, rows: viewport.rows, pixelWidth: UInt16(clamping: viewport.widthPixels), pixelHeight: UInt16(clamping: viewport.heightPixels)))
+    }
+
+    func handleResize(_ grid: TerminalGrid) {
+        let (handle, needsBegin) = lock.withLock { () -> ((any RemoteStreamHandle)?, Bool) in
+            guard !closed else { return (nil, false) }
+            viewport = grid
+            let live = replayDone && role == .controller && { if case .live = connection { true } else { false } }()
+            return (live ? streamHandle : nil, requested && !begun)
+        }
+        handle?.send(.resize(grid))
+        if needsBegin { begin() }
+    }
+
+    private func handle(_ event: GatewayStreamEvent, generation eventGeneration: Int) {
+        let sink = lock.withLock { () -> (any RemoteSurfaceSink)? in
+            guard !closed, eventGeneration == generation else { return nil }
+            return self.sink
+        }
+        guard let sink else { return }
+        switch event {
+        case .frame(let frame):
+            handle(frame, sink: sink)
+        case .ended(let reason, let terminal):
+            ended(reason, terminal: terminal)
+        }
+    }
+
+    private func handle(_ frame: StreamFrame, sink: any RemoteSurfaceSink) {
+        switch frame {
+        case .replay(let data):
+            lock.withLock { pendingReplay.append(data) }
+        case .replayEnd:
+            let (replay, resize, snapshot) = lock.withLock { () -> (Data, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot) in
+                var replay = hasAttached ? Self.reset : Data()
+                replay.append(pendingReplay)
+                pendingReplay = Data()
+                hasAttached = true
+                replayDone = true
+                failures = 0
+                connection = .live(role)
+                let resize = role == .controller ? viewport.flatMap { grid in streamHandle.map { (grid, $0) } } : nil
+                return (replay, resize, snapshotLocked())
+            }
+            sink.discardPendingOutput()
+            if !replay.isEmpty { sink.receiveReplay(replay) }
+            if let (grid, handle) = resize { handle.send(.resize(grid)) }
+            logger.notice("\(self.logLabel, privacy: .public) live as \(self.lock.withLock { self.role }.rawValue, privacy: .public)")
+            onStateChange(snapshot)
+        case .output(let data):
+            sink.receive(data)
+            let shouldWait = lock.withLock { () -> Bool in
+                bytesSinceWait += data.count
+                guard bytesSinceWait >= Self.backpressureChunk else { return false }
+                bytesSinceWait = 0
+                return true
+            }
+            if shouldWait { sink.waitForPendingOutput() }
+        case .geometry(let grid):
+            update { $0.grid = grid }
+        case .metadata(let change):
+            update { bridge in
+                var merged = bridge.metadata ?? TerminalMetadata()
+                if let title = change.title { merged.title = title }
+                if let directory = change.workingDirectory { merged.workingDirectory = directory }
+                if let labels = change.labels { merged.labels = labels }
+                bridge.metadata = merged
+            }
+        case .status(let report):
+            update { $0.status = report }
+        case .role(let newRole):
+            logger.notice("\(self.logLabel, privacy: .public) role is now \(newRole.rawValue, privacy: .public)")
+            update { bridge in
+                bridge.role = newRole
+                if bridge.replayDone { bridge.connection = .live(newRole) }
+            }
+        case .exited(let code, let runtimeMilliseconds):
+            logger.notice("\(self.logLabel, privacy: .public) exited code=\(code, privacy: .public)")
+            let asController = lock.withLock { () -> Bool in
+                exitedAsController = role == .controller
+                return exitedAsController
+            }
+            update { $0.connection = .ended(exitCode: code) }
+            // An observer keeps its Tab on the final screen; the controller's closes.
+            if asController {
+                sink.finish(exitCode: UInt32(bitPattern: code), runtimeMilliseconds: runtimeMilliseconds)
+            }
+        case .error(let text):
+            logger.notice("\(self.logLabel, privacy: .public) server error: \(text, privacy: .private)")
+        case .input, .resize, .sequencedInput, .inputAck, .closeInput:
+            break
+        }
+    }
+
+    private func update(_ change: (RemoteTerminalBridge) -> Void) {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot in
+            change(self)
+            return snapshotLocked()
+        }
+        onStateChange(snapshot)
+    }
+
+    private func ended(_ reason: GatewayStreamEnded.Reason, terminal: TerminalInfo?) {
+        if case .ended = lock.withLock({ connection }) { return }
+        switch RemoteStopReason.classify(reason) {
+        case .stop(let stopReason):
+            stop(stopReason)
+        case .retry:
+            scheduleRetry(terminal: terminal)
+        }
+    }
+
+    private func stop(_ reason: RemoteStopReason) {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed else { return nil }
+            retryTask?.cancel()
+            retryTask = nil
+            streamHandle?.close()
+            streamHandle = nil
+            replayDone = false
+            connection = .stopped(reason)
+            return snapshotLocked()
+        }
+        guard let snapshot else { return }
+        logger.notice("\(self.logLabel, privacy: .public) stopped: \(String(describing: reason), privacy: .public)")
+        onStateChange(snapshot)
+    }
+
+    private func scheduleRetry(terminal: TerminalInfo?) {
+        let scheduled = lock.withLock { () -> (Duration, Int, TerminalRole, RemoteTerminalSnapshot)? in
+            guard !closed else { return nil }
+            streamHandle = nil
+            replayDone = false
+            failures += 1
+            let delay = Self.backoff[min(failures, Self.backoff.count) - 1]
+            // Never take control back by itself from another client.
+            var nextRole = role
+            if role == .controller, terminal?.controller != nil {
+                nextRole = .observer
+            }
+            role = nextRole
+            connection = .reconnecting(attempt: failures)
+            retryTask?.cancel()
+            let clock = clock
+            retryTask = Task { [weak self] in
+                await clock.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                await attach(role: nextRole)
+            }
+            return (delay, failures, nextRole, snapshotLocked())
+        }
+        guard let (delay, attempt, nextRole, snapshot) = scheduled else { return }
+        logger.notice("\(self.logLabel, privacy: .public) dropped; reconnect \(attempt, privacy: .public) in \(delay.components.seconds, privacy: .public) s as \(nextRole.rawValue, privacy: .public)")
+        onStateChange(snapshot)
+    }
+
+    /// Try Again: skips the wait, or restarts after a stop that a retry can fix.
+    func retryNow() {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed, terminalID != nil else { return nil }
+            switch connection {
+            case .reconnecting, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused):
+                break
+            default:
+                return nil
+            }
+            retryTask?.cancel()
+            if case .stopped = connection { connection = .reconnecting(attempt: failures) }
+            let role = self.role
+            retryTask = Task { [self] in await attach(role: role) }
+            return snapshotLocked()
+        }
+        if let snapshot { onStateChange(snapshot) }
+    }
+
+    /// Reopens the stream in `role`; for Take Control and Observe Only.
+    func reattach(role: TerminalRole) {
+        lock.withLock {
+            guard !closed, terminalID != nil else { return }
+            retryTask?.cancel()
+            retryTask = Task { [self] in await attach(role: role) }
+        }
+    }
+
+    /// Ends the terminal on the server; its `exited` then closes the Tab.
+    func endOnServer() async -> Result<Void, GatewayCallError> {
+        guard let terminalID = lock.withLock({ terminalID }) else { return .failure(.other("The terminal isn't known yet.")) }
+        logger.notice("\(self.logLabel, privacy: .public) terminate")
+        do throws(GatewayCallError) {
+            _ = try await channel.call(.terminate(server.target, id: terminalID))
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Detaches when the Tab closes. Forgets the record only when this Tab
+    /// controlled the terminal and saw it end. Idempotent.
+    func close() {
+        let taken = lock.withLock { () -> (handle: (any RemoteStreamHandle)?, forget: String?)? in
+            guard !closed else { return nil }
+            closed = true
+            retryTask?.cancel()
+            retryTask = nil
+            defer { streamHandle = nil }
+            return (streamHandle, exitedAsController ? terminalID : nil)
+        }
+        guard let taken else { return }
+        taken.handle?.close()
+        logger.notice("\(self.logLabel, privacy: .public) detached")
+        if let id = taken.forget {
+            let channel = channel
+            let target = server.target
+            logger.notice("\(self.logLabel, privacy: .public) forget")
+            Task { _ = try? await channel.call(.forget(target, id: id)) }
+        }
+    }
+
+    /// Quitting: the stream closes and nothing else is sent.
+    func detach() {
+        let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
+            closed = true
+            retryTask?.cancel()
+            retryTask = nil
+            defer { streamHandle = nil }
+            return streamHandle
+        }
+        handle?.close()
+    }
+
+    var keepsRunningAfterQuit: Bool { true }
+}

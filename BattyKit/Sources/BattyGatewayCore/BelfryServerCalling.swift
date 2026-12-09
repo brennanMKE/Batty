@@ -14,9 +14,25 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func create(_ request: CreateTerminalRequest) async throws -> CreatedTerminal
     func terminate(_ id: String) async throws
     func forget(_ id: String) async throws
+    /// Opens a terminal stream; the WebSocket connects in the background.
+    func openStream(_ id: String, role: TerminalRole) -> any BelfryStreaming
 }
 
-extension BelfryClient: BelfryServerCalling {}
+/// A terminal stream: `BelfryStream` in production.
+public nonisolated protocol BelfryStreaming: Sendable {
+    var frames: AsyncThrowingStream<StreamFrame, any Error> { get }
+    func send(_ frame: StreamFrame) async throws
+    /// Detaches; the terminal keeps running.
+    func close()
+}
+
+nonisolated extension BelfryStream: BelfryStreaming {}
+
+nonisolated extension BelfryClient: BelfryServerCalling {
+    public func openStream(_ id: String, role: TerminalRole) -> any BelfryStreaming {
+        stream(id, role: role)
+    }
+}
 
 /// One pairing in progress with a server. `BelfryPairing` in production; a
 /// fake in tests. The session must stay alive until `confirm` or `cancel`

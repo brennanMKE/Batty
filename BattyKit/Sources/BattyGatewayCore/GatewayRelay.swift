@@ -27,6 +27,25 @@ public nonisolated struct GatewayRelay: Sendable {
         self.now = now
     }
 
+    /// A resolved paired server: the client to reach it and what to log and
+    /// record about it.
+    public struct Resolved: Sendable {
+        public var client: any BelfryServerCalling
+        public var pin: KeyPin
+        public var address: GatewayServerAddress
+    }
+
+    /// Shared by calls and streams.
+    public func resolve(_ target: GatewayServerTarget) -> Result<Resolved, GatewayCallError> {
+        switch store.resolve(target) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let (pin, address)):
+            guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
+            return .success(Resolved(client: makeClient(baseURL, pin, identity), pin: pin, address: address))
+        }
+    }
+
     public func perform(_ call: GatewayCall) async -> GatewayResult {
         switch call {
         case .rename(let pinHex, let name):
@@ -43,17 +62,15 @@ public nonisolated struct GatewayRelay: Sendable {
             break
         }
         guard let target = call.target else { return .success(.servers(store.servers())) }
-        let pin: KeyPin
-        let address: GatewayServerAddress
-        switch store.resolve(target) {
+        let resolved: Resolved
+        switch resolve(target) {
         case .failure(let error):
             logger.notice("\(call.kind, privacy: .public) not sent: \(String(describing: error), privacy: .public)")
             return .failure(error)
-        case .success(let resolved):
-            (pin, address) = resolved
+        case .success(let value):
+            resolved = value
         }
-        guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
-        let client = makeClient(baseURL, pin, identity)
+        let (client, pin, address) = (resolved.client, resolved.pin, resolved.address)
         let prefix = String(pin.hex.prefix(8))
         do {
             let reply = try await run(call, on: client)
@@ -107,7 +124,7 @@ public nonisolated struct GatewayRelay: Sendable {
         }
     }
 
-    private static func summary(_ error: GatewayCallError) -> String {
+    static func summary(_ error: GatewayCallError) -> String {
         switch error {
         case .belfry(.http(let status, _)): "http \(status)"
         case .belfry(.limit(let refusal)): "limit \(refusal.description)"

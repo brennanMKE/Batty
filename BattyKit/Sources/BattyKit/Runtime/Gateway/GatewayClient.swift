@@ -1,6 +1,7 @@
 // GatewayClient.swift
 
 import BattyXPCCore
+import BelfryProtocol
 import Darwin
 import Foundation
 import GatewayProtocol
@@ -52,9 +53,36 @@ nonisolated struct XPCGatewayChannelOpener: GatewayChannelOpening {
     }
 }
 
-/// The app's connection to BattyGateway (#0827): a hello/status exchange for
-/// now. All state lives on `queue`. A lost connection is not retried; calling
-/// `start()` again reconnects.
+/// What an open stream reports, on the client's queue, in order.
+nonisolated enum GatewayStreamEvent: Sendable, Equatable {
+    case frame(StreamFrame)
+    /// Never delivered after the app's own `close()`.
+    case ended(GatewayStreamEnded.Reason, terminal: TerminalInfo?)
+}
+
+/// One open terminal stream on the gateway channel.
+nonisolated final class GatewayStreamHandle: Sendable {
+    let streamID: UInt64
+    private let client: GatewayClient
+
+    init(streamID: UInt64, client: GatewayClient) {
+        self.streamID = streamID
+        self.client = client
+    }
+
+    func send(_ frame: StreamFrame) {
+        client.sendStreamFrame(frame, streamID: streamID)
+    }
+
+    /// Detaches; no `ended` event follows.
+    func close() {
+        client.closeStream(streamID)
+    }
+}
+
+/// The app's connection to BattyGateway (#0827): hello/status, calls and
+/// terminal streams. All state lives on `queue`. A lost connection is not
+/// retried; `start()` or `awaitConnected()` reconnects.
 nonisolated final class GatewayClient: @unchecked Sendable {
     enum Status: Sendable, Equatable {
         case disabled
@@ -82,8 +110,20 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     private var timeoutTask: Task<Void, Never>?
     private var statusObservers: [@Sendable (Status) -> Void] = []
     private var pending: [UInt64: CheckedContinuation<GatewayResult, Never>] = [:]
-    private var cancelledCalls: Set<UInt64> = []
+    private var writer: GatewaySocketWriter?
+    private var streams: [UInt64: @Sendable (GatewayStreamEvent) -> Void] = [:]
+    private var connectWaiters: [(Status) -> Void] = []
     private let callIDs = CallIDs()
+    private let streamIDs = CallIDs()
+
+    /// Shared by a call's queue block and its cancellation handler, so a
+    /// cancel that arrives first is seen, and nothing outlives the call.
+    private final class CallState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelledFlag = false
+        var isCancelled: Bool { lock.withLock { cancelledFlag } }
+        func cancel() { lock.withLock { cancelledFlag = true } }
+    }
 
     private final class CallIDs: @unchecked Sendable {
         private let lock = NSLock()
@@ -108,31 +148,48 @@ nonisolated final class GatewayClient: @unchecked Sendable {
 
     /// Connects unless already connecting or connected.
     func start() {
-        queue.async { [self] in
-            switch status {
-            case .connecting, .connected: return
-            default: break
+        queue.async { [self] in beginConnecting() }
+    }
+
+    /// Connects if needed and returns once connected or refused.
+    func awaitConnected() async -> Status {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Status, Never>) in
+            queue.async { [self] in
+                switch status {
+                case .connected, .versionMismatch:
+                    continuation.resume(returning: status)
+                default:
+                    connectWaiters.append { continuation.resume(returning: $0) }
+                    beginConnecting()
+                }
             }
-            setStatus(.connecting)
-            generation += 1
-            let current = generation
-            logger.notice("connecting to the Remote Terminals helper")
-            opener.open { [weak self] fd, reason in
-                guard let self else {
+        }
+    }
+
+    private func beginConnecting() {
+        switch status {
+        case .connecting, .connected: return
+        default: break
+        }
+        setStatus(.connecting)
+        generation += 1
+        let current = generation
+        logger.notice("connecting to the Remote Terminals helper")
+        opener.open { [weak self] fd, reason in
+            guard let self else {
+                if let fd { Darwin.close(fd) }
+                return
+            }
+            queue.async {
+                guard current == self.generation, case .connecting = self.status else {
                     if let fd { Darwin.close(fd) }
                     return
                 }
-                queue.async {
-                    guard current == self.generation, case .connecting = self.status else {
-                        if let fd { Darwin.close(fd) }
-                        return
-                    }
-                    guard let fd else {
-                        self.fail(.unavailable(reason ?? "The Remote Terminals helper isn't available."))
-                        return
-                    }
-                    self.adopt(fd: fd)
+                guard let fd else {
+                    self.fail(.unavailable(reason ?? "The Remote Terminals helper isn't available."))
+                    return
                 }
+                self.adopt(fd: fd)
             }
         }
     }
@@ -150,10 +207,11 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     /// is cancelled, so no caller is left waiting.
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
         let id = callIDs.next()
+        let state = CallState()
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<GatewayResult, Never>) in
                 queue.async { [self] in
-                    if cancelledCalls.remove(id) != nil {
+                    if state.isCancelled {
                         continuation.resume(returning: .failure(.gatewayUnavailable(reason: "cancelled")))
                         return
                     }
@@ -170,17 +228,13 @@ nonisolated final class GatewayClient: @unchecked Sendable {
                     }
                     pending[id] = continuation
                     logger.info("call \(id, privacy: .public): \(call.kind, privacy: .public)")
-                    // Requests are small; a blocking write is fine here.
-                    writeData(data)
+                    writer?.enqueue(data)
                 }
             }
         } onCancel: {
+            state.cancel()
             queue.async { [self] in
-                if let continuation = pending.removeValue(forKey: id) {
-                    continuation.resume(returning: .failure(.gatewayUnavailable(reason: "cancelled")))
-                } else {
-                    cancelledCalls.insert(id)
-                }
+                pending.removeValue(forKey: id)?.resume(returning: .failure(.gatewayUnavailable(reason: "cancelled")))
             }
         }
         switch result {
@@ -189,18 +243,61 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         }
     }
 
+    /// Calls waiting for an answer; for tests.
+    func pendingCallCount() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in continuation.resume(returning: pending.count) }
+        }
+    }
+
+    /// Opens a terminal stream. `events` runs on `queue`, in order; while not
+    /// connected it gets `.ended(.failed(.gatewayUnavailable))` at once.
+    func openStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> GatewayStreamHandle {
+        let id = streamIDs.next()
+        queue.async { [self] in
+            guard case .connected = status, fd >= 0 else {
+                events(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected.")), terminal: nil))
+                return
+            }
+            streams[id] = events
+            write(.streamOpen(GatewayStreamOpen(streamID: id, target: target, terminalID: terminalID, role: role)))
+        }
+        return GatewayStreamHandle(streamID: id, client: self)
+    }
+
+    fileprivate func sendStreamFrame(_ frame: StreamFrame, streamID: UInt64) {
+        queue.async { [self] in
+            guard streams[streamID] != nil else { return }
+            write(.streamData(streamID: streamID, frame: frame.encoded()))
+        }
+    }
+
+    fileprivate func closeStream(_ streamID: UInt64) {
+        queue.async { [self] in
+            guard streams.removeValue(forKey: streamID) != nil else { return }
+            write(.streamClose(GatewayStreamClose(streamID: streamID)))
+        }
+    }
+
     private func adopt(fd: Int32) {
         self.fd = fd
         SIGPIPESuppression.apply(to: fd)
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         decoder = GatewayFrameDecoder()
+        // Both the read source and the writer must finish cancelling first.
+        let closer = DescriptorCloser(fd: fd, holders: 2)
+        let current = generation
+        writer = GatewaySocketWriter(fd: fd, queue: queue, onCancelled: { closer.release() }) { [weak self] in
+            guard let self, current == generation else { return }
+            fail(.unavailable("The Remote Terminals helper isn't reading."))
+        }
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.readAvailable() }
-        source.setCancelHandler { Darwin.close(fd) }
+        source.setCancelHandler { closer.release() }
         readSource = source
         source.resume()
         write(.hello(GatewayHello(protocolVersion: protocolVersion, clientKind: "app")))
-        let current = generation
         let clock = clock
         let timeout = helloTimeout
         timeoutTask = Task { [weak self] in
@@ -264,42 +361,43 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             continuation.resume(returning: response.result)
         case .error(let error):
             logger.error("Remote Terminals helper error \(error.code.rawValue, privacy: .public): \(error.message, privacy: .public)")
-        case .hello, .request:
+        case .streamData(let streamID, let data):
+            guard let events = streams[streamID] else { return }
+            do throws(StreamFrame.DecodeError) {
+                events(.frame(try StreamFrame(decoding: data)))
+            } catch .unknownType {
+                // Kinds are only ever added; skip one this build doesn't know.
+            } catch {
+                logger.notice("stream \(streamID, privacy: .public): a malformed frame was skipped")
+            }
+        case .streamEnded(let ended):
+            streams.removeValue(forKey: ended.streamID)?(.ended(ended.reason, terminal: ended.terminal))
+        case .hello, .request, .streamOpen, .streamClose:
             break
         }
     }
 
     private func write(_ message: GatewayMessage) {
-        writeData(message.encoded())
-    }
-
-    private func writeData(_ data: Data) {
-        guard fd >= 0 else { return }
-        var data = data
-        while fd >= 0, !data.isEmpty {
-            let written = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-            if written > 0 {
-                data.removeFirst(written)
-            } else if written < 0, errno == EINTR {
-                continue
-            } else {
-                fail(.unavailable("Writing to the Remote Terminals helper failed (errno \(errno))."))
-                return
-            }
-        }
+        writer?.enqueue(message.encoded())
     }
 
     private func closeSocket() {
         timeoutTask?.cancel()
         timeoutTask = nil
+        writer?.cancel()
+        writer = nil
         readSource?.cancel()
         readSource = nil
         fd = -1
         let waiting = pending
         pending.removeAll()
-        cancelledCalls.removeAll()
         for continuation in waiting.values {
             continuation.resume(returning: .failure(.gatewayUnavailable(reason: "The Remote Terminals helper connection closed.")))
+        }
+        let open = streams
+        streams.removeAll()
+        for events in open.values {
+            events(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper connection closed.")), terminal: nil))
         }
     }
 
@@ -312,6 +410,14 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     private func setStatus(_ newStatus: Status) {
         status = newStatus
         statusObservers.forEach { $0(newStatus) }
+        switch newStatus {
+        case .connected, .versionMismatch, .unavailable, .disabled:
+            let waiters = connectWaiters
+            connectWaiters.removeAll()
+            waiters.forEach { $0(newStatus) }
+        case .connecting:
+            break
+        }
     }
 }
 

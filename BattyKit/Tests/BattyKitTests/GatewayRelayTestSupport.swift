@@ -104,6 +104,82 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         try record(.forget(id))
         await wait(id)
     }
+
+    /// Each stream the relay opens, in order.
+    let openedStreams = AsyncMailbox<OpenedStream>()
+
+    func openStream(_ id: String, role: TerminalRole) -> any BelfryStreaming {
+        let stream = FakeBelfryStream()
+        openedStreams.put(OpenedStream(terminalID: id, role: role, stream: stream))
+        return stream
+    }
+}
+
+nonisolated struct OpenedStream: Sendable {
+    var terminalID: String
+    var role: TerminalRole
+    var stream: FakeBelfryStream
+}
+
+/// A scripted Belfry stream. Each pull of `frames` is counted, and takes the
+/// next scripted item; `close()` ends the frames.
+nonisolated final class FakeBelfryStream: BelfryStreaming, @unchecked Sendable {
+    private enum Item: Sendable {
+        case frame(StreamFrame)
+        case finish
+        case fail(any Error)
+    }
+
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var pulls = 0
+        var done = false
+    }
+
+    private let script = AsyncMailbox<Item>()
+    /// The running pull count, each time the relay asks for the next frame.
+    let pulls = AsyncMailbox<Int>()
+    let sent = AsyncMailbox<StreamFrame>()
+    let closed = AsyncMailbox<Bool>()
+    let frames: AsyncThrowingStream<StreamFrame, any Error>
+
+    init() {
+        let script = script
+        let pulls = pulls
+        let state = State()
+        frames = AsyncThrowingStream(unfolding: {
+            guard let n = state.lock.withLock({ state.done ? nil : { state.pulls += 1; return state.pulls }() }) else { return nil }
+            pulls.put(n)
+            let item = await script.next(bound: 3600)
+            switch item {
+            case .frame(let frame)?:
+                return frame
+            case .fail(let error)?:
+                state.lock.withLock { state.done = true }
+                throw error
+            case .finish?, nil:
+                state.lock.withLock { state.done = true }
+                return nil
+            }
+        })
+    }
+
+    func yield(_ frames: StreamFrame...) {
+        frames.forEach { script.put(.frame($0)) }
+    }
+
+    func finish(throwing error: (any Error)? = nil) {
+        script.put(error.map { .fail($0) } ?? .finish)
+    }
+
+    func send(_ frame: StreamFrame) async throws {
+        sent.put(frame)
+    }
+
+    func close() {
+        closed.put(true)
+        script.put(.finish)
+    }
 }
 
 /// What the client factory was given.
@@ -147,7 +223,10 @@ nonisolated final class RelayHarness: @unchecked Sendable {
         keyFailure: String? = nil,
         seed: Bool = true,
         seedAddress: GatewayServerAddress? = RelayHarness.address,
-        maxResponseLength: Int = Int(GatewayFrame.maxFrameLength)
+        maxResponseLength: Int = Int(GatewayFrame.maxFrameLength),
+        writerHighWater: Int = 4 * 1024 * 1024,
+        writerLowWater: Int = 1024 * 1024,
+        onStreamPaused: (@Sendable (UInt64) -> Void)? = nil
     ) throws {
         let identity = try DeviceIdentity.ephemeral(name: "gateway")
         self.identity = identity
@@ -166,6 +245,9 @@ nonisolated final class RelayHarness: @unchecked Sendable {
             makeClient: factory.factory(fake),
             now: { Self.now },
             maxResponseLength: maxResponseLength,
+            writerHighWater: writerHighWater,
+            writerLowWater: writerLowWater,
+            onStreamPaused: onStreamPaused,
             onIdle: {}
         )
         service.addClient(fd: opener.peerFD)

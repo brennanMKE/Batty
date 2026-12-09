@@ -754,6 +754,9 @@ public final class WindowRuntime {
     /// matching the item's disabled state in that case.
     public var closeFocusedItemTitle: String {
         guard let session = selectedSession, session.focusedPaneAnyKind.kind != .terminal else {
+            if let remote = selectedSession?.focusedPaneAnyKind.activeTab?.remote, remote.isConnectedOrConnecting {
+                return String(localized: "Disconnect")
+            }
             return String(localized: "Close Tab")
         }
         return String(localized: "Close Pane")

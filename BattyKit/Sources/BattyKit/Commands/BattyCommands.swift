@@ -33,6 +33,7 @@ public struct BattyCommands: Commands {
     @AppStorage(SettingsPreference.cmdNumberTargetKey) private var cmdNumberTarget: String = SettingsPreference.defaultCmdNumberTarget
     /// #0696: File › Restart shows only with this opt-in and `FeatureFlags.ptyHost`.
     @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = false
+    @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteTerminalsOptIn = false
     @Environment(\.colorScheme) private var colorScheme
 
     /// The theme name for whichever appearance is currently active.
@@ -200,6 +201,21 @@ public struct BattyCommands: Commands {
                     } label: {
                         Label("Restart", systemImage: "arrow.clockwise")
                     }
+                }
+
+                // Only with Remote Terminals on; nothing changes otherwise.
+                if store.featureFlags.remoteTerminals, remoteTerminalsOptIn {
+                    let remoteTab = keyWindow?.selectedSession?.focusedTerminalPane?.activeTab
+                    Divider()
+
+                    Button("Close Remote Session") {
+                        guard let tab = actionWindow?.selectedSession?.focusedTerminalPane?.activeTab, tab.isRemote else { return }
+                        logger.notice("File → Close Remote Session tab=\(tab.id, privacy: .public)")
+                        Task { await store.closeRemoteSession(tabID: tab.id) }
+                    }
+                    .keyboardShortcut("w", modifiers: [.command, .option])
+                    .accessibilityIdentifier("menu.file.closeRemoteSession")
+                    .disabled(remoteTab?.remote?.canCloseRemoteSession != true)
                 }
             }
 

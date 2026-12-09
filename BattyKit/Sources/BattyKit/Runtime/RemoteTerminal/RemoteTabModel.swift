@@ -1,0 +1,102 @@
+// RemoteTabModel.swift
+
+import BelfryProtocol
+import Foundation
+import Observation
+
+/// A remote Tab's connection as the UI reads it. Written only from the
+/// bridge's state changes (event-origin), hopped to the main actor.
+@MainActor
+@Observable
+public final class RemoteTabModel {
+    /// Connecting and reconnecting show in the Pane only after this long,
+    /// so a quick reconnect doesn't flash.
+    static let stripDelay: Duration = .seconds(2)
+
+    public let server: RemoteServerRef
+    public private(set) var terminalID: String?
+    public private(set) var connection: RemoteConnectionState = .connecting
+    /// The controller's grid, from `geometry`.
+    public private(set) var lastGrid: TerminalGrid?
+    public private(set) var metadata: TerminalMetadata?
+    /// Kept for the remote terminals list; never shown in the Session row.
+    public private(set) var status: TerminalStatusReport?
+    /// The Pane's one-line strip; nil while live.
+    public private(set) var stripText: String?
+
+    @ObservationIgnored private let clock: any SchedulingClock
+    /// The pending delayed strip write; tests await it.
+    @ObservationIgnored private(set) var stripTask: Task<Void, Never>?
+
+    init(server: RemoteServerRef, clock: any SchedulingClock = SystemClock()) {
+        self.server = server
+        self.clock = clock
+    }
+
+    public var isConnectedOrConnecting: Bool { connection.isConnectedOrConnecting }
+
+    public var statusLine: String {
+        RemoteTabStatusText.statusLine(connection, server: server.name)
+    }
+
+    /// True while a live stream can end the terminal.
+    public var canCloseRemoteSession: Bool {
+        guard terminalID != nil else { return false }
+        if case .live = connection { return true }
+        return false
+    }
+
+    /// Try Again applies.
+    public var canRetry: Bool {
+        switch connection {
+        case .reconnecting, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused): true
+        default: false
+        }
+    }
+
+    /// The chip's glyph and whether it is dimmed.
+    public var chipIndicator: BattyTabChip.RemoteIndicator {
+        let (symbol, dimmed): (String, Bool) = switch connection {
+        case .live(.controller): ("network", false)
+        case .live(.observer): ("eye", false)
+        case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true)
+        case .stopped: ("network.slash", false)
+        case .ended: ("stop.circle", true)
+        }
+        return BattyTabChip.RemoteIndicator(systemImage: symbol, dimmed: dimmed, server: server.name)
+    }
+
+    func apply(_ snapshot: RemoteTerminalSnapshot) {
+        if terminalID != snapshot.terminalID { terminalID = snapshot.terminalID }
+        if lastGrid != snapshot.grid { lastGrid = snapshot.grid }
+        if metadata != snapshot.metadata { metadata = snapshot.metadata }
+        if status != snapshot.status { status = snapshot.status }
+        guard connection != snapshot.connection else { return }
+        connection = snapshot.connection
+        updateStrip()
+    }
+
+    private func updateStrip() {
+        stripTask?.cancel()
+        stripTask = nil
+        let state = connection
+        switch state {
+        case .live:
+            stripText = nil
+        case .stopped, .ended:
+            stripText = RemoteTabStatusText.strip(state, server: server.name)
+        case .connecting, .reconnecting:
+            // Already showing: a later attempt keeps the strip up.
+            if stripText != nil {
+                stripText = RemoteTabStatusText.strip(state, server: server.name)
+                return
+            }
+            let clock = clock
+            stripTask = Task { [weak self] in
+                await clock.sleep(for: Self.stripDelay)
+                guard !Task.isCancelled, let self, connection == state else { return }
+                stripText = RemoteTabStatusText.strip(state, server: server.name)
+            }
+        }
+    }
+}

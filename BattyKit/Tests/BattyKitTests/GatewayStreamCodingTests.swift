@@ -1,0 +1,47 @@
+// GatewayStreamCodingTests.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+nonisolated struct GatewayStreamCodingTests {
+    private func roundTrip(_ message: GatewayMessage) throws -> GatewayMessage {
+        var decoder = GatewayFrameDecoder()
+        let frames = try decoder.append(message.encoded())
+        #expect(frames.count == 1)
+        return try GatewayMessage(frame: try #require(frames.first))
+    }
+
+    @Test func streamMessagesRoundTrip() throws {
+        let target = GatewayServerTarget(pin: "aa11", address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7443))
+        let terminal = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24, controller: "Mac")
+        let messages: [GatewayMessage] = [
+            .streamOpen(GatewayStreamOpen(streamID: 9, target: target, terminalID: "t1", role: .observer)),
+            .streamClose(GatewayStreamClose(streamID: 9)),
+            .streamEnded(GatewayStreamEnded(streamID: 9, reason: .finished)),
+            .streamEnded(GatewayStreamEnded(streamID: 9, reason: .refused("not permitted"))),
+            .streamEnded(GatewayStreamEnded(streamID: 9, reason: .gone)),
+            .streamEnded(GatewayStreamEnded(streamID: 9, reason: .failed(.notPaired(pin: "aa11")), terminal: terminal)),
+        ]
+        for message in messages {
+            #expect(try roundTrip(message) == message)
+        }
+    }
+
+    @Test func streamDataCarriesBinaryFrames() throws {
+        let frame = StreamFrame.output(Data([0, 1, 2, 0xFF])).encoded()
+        let message = GatewayMessage.streamData(streamID: 0x0102_0304_0506_0708, frame: frame)
+        let encoded = try message.frame()
+        #expect(encoded.type == .streamData)
+        #expect(encoded.payload.prefix(8) == Data([1, 2, 3, 4, 5, 6, 7, 8]))
+        #expect(encoded.payload.dropFirst(8) == frame)
+        #expect(try roundTrip(message) == message)
+    }
+
+    @Test func shortStreamDataIsMalformed() {
+        #expect(throws: GatewayFrameError.malformed(.streamData)) {
+            _ = try GatewayMessage(frame: GatewayFrame(type: .streamData, payload: Data(repeating: 0, count: 8)))
+        }
+    }
+}

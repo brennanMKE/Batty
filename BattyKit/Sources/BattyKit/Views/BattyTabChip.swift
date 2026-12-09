@@ -9,6 +9,18 @@ import SwiftUI
 /// Middle-truncation kicks in inside the chip when the parent's
 /// allocated width is narrower than the natural text width.
 public struct BattyTabChip: View {
+    /// A remote Tab's state glyph and server name.
+    public struct RemoteIndicator: Equatable, Sendable {
+        public var systemImage: String
+        public var dimmed: Bool
+        public var server: String
+
+        public init(systemImage: String, dimmed: Bool, server: String) {
+            self.systemImage = systemImage
+            self.dimmed = dimmed
+            self.server = server
+        }
+    }
 
     private let title: String
     private let isActive: Bool
@@ -18,6 +30,7 @@ public struct BattyTabChip: View {
     private let startupWaiting: StartupCommandWaiting?
     private let onRunStartupCommand: (() -> Void)?
     private let onDismissStartupCommand: (() -> Void)?
+    private let remoteIndicator: RemoteIndicator?
 
     @Environment(\.themeChrome) private var themeChrome
     @State private var isHovered: Bool = false
@@ -34,8 +47,10 @@ public struct BattyTabChip: View {
         onClose: (() -> Void)? = nil,
         startupWaiting: StartupCommandWaiting? = nil,
         onRunStartupCommand: (() -> Void)? = nil,
-        onDismissStartupCommand: (() -> Void)? = nil
+        onDismissStartupCommand: (() -> Void)? = nil,
+        remoteIndicator: RemoteIndicator? = nil
     ) {
+        self.remoteIndicator = remoteIndicator
         self.title = title
         self.isActive = isActive
         self.isPaneFocused = isPaneFocused
@@ -96,6 +111,14 @@ public struct BattyTabChip: View {
         return themeChrome?.tabInactiveStroke ?? Color.gray.opacity(0.25)
     }
 
+    private var titleText: some View {
+        Text(title)
+            .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+            .foregroundStyle(primaryColor)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
     public var body: some View {
         HStack(spacing: 6) {
             ZStack {
@@ -108,12 +131,26 @@ public struct BattyTabChip: View {
                 }
             }
 
-            Text(title)
-                .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(primaryColor)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let remoteIndicator {
+                Image(systemName: remoteIndicator.systemImage)
+                    .font(.system(size: 12))
+                    .foregroundStyle(remoteIndicator.systemImage == "network.slash" ? Color.orange : secondaryColor)
+                    .opacity(remoteIndicator.dimmed ? 0.5 : 1)
+                    .accessibilityIdentifier("tab-remote-indicator")
+                HStack(spacing: 0) {
+                    titleText
+                    Text(" · \(remoteIndicator.server)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryColor)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityIdentifier("tab-remote-server")
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                titleText
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             if let startupWaiting {
                 startupWaitingIndicator(startupWaiting)

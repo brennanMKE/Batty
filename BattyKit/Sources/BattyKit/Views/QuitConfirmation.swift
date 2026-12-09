@@ -134,8 +134,10 @@ public enum QuitConfirmation {
         for window in store.windows {
             for session in window.sessions {
                 for pane in session.tree.allPanes where pane.kind == .terminal {
-                    count.open += pane.tabs.count
-                    count.closing += pane.tabs.filter { !$0.keepsRunningAfterQuit }.count
+                    // A remote Tab's terminal runs on its server; quitting only detaches.
+                    let local = pane.tabs.filter { !$0.isRemote }
+                    count.open += local.count
+                    count.closing += local.filter { !$0.keepsRunningAfterQuit }.count
                 }
             }
         }

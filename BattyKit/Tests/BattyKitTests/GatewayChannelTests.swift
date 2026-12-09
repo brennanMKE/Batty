@@ -2,6 +2,7 @@
 
 @testable import BattyKit
 import BattyGatewayCore
+import BelfryProtocol
 import Darwin
 import Foundation
 import GatewayProtocol
@@ -254,5 +255,129 @@ nonisolated struct GatewayChannelTests {
         _ = await connectedAck(box)
         client.stop()
         #expect(await idle.next() == true)
+    }
+}
+
+/// Calls and streams on the app's side of the channel, against a raw peer.
+nonisolated struct GatewayChannelStreamTests {
+    private struct Connected {
+        let client: GatewayClient
+        let peer: RawGatewayPeer
+        let opener: GatewaySocketPairOpener
+    }
+
+    private func connect() async throws -> Connected {
+        let opener = GatewaySocketPairOpener()
+        let peer = RawGatewayPeer(fd: opener.peerFD)
+        let client = GatewayClient(opener: opener, clock: TestClock())
+        client.start()
+        guard case .hello? = await peer.messages.next() else { throw CancellationError() }
+        peer.send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey)))
+        #expect(await client.awaitConnected() != .connecting)
+        return Connected(client: client, peer: peer, opener: opener)
+    }
+
+    @Test func cancellingAWaitingCallFailsIt() async throws {
+        let connected = try await connect()
+        let client = connected.client
+        let waiting = Task { () -> Result<GatewayReply, GatewayCallError> in
+            do throws(GatewayCallError) { return .success(try await client.call(.servers)) } catch { return .failure(error) }
+        }
+        guard case .request? = await connected.peer.messages.next() else {
+            Issue.record("no request")
+            return
+        }
+        waiting.cancel()
+        #expect(await waiting.value == .failure(.gatewayUnavailable(reason: "cancelled")))
+        #expect(await client.pendingCallCount() == 0)
+        client.stop()
+        Darwin.close(connected.opener.peerFD)
+    }
+
+    @Test func finishedCallLeavesNoCancellationState() async throws {
+        let connected = try await connect()
+        let client = connected.client
+        let waiting = Task { () -> Result<GatewayReply, GatewayCallError> in
+            do throws(GatewayCallError) { return .success(try await client.call(.servers)) } catch { return .failure(error) }
+        }
+        guard case .request(let request)? = await connected.peer.messages.next() else {
+            Issue.record("no request")
+            return
+        }
+        connected.peer.send(.response(GatewayResponse(id: request.id, result: .success(.servers([])))))
+        #expect(await waiting.value == .success(.servers([])))
+        // Cancelling a finished call leaves nothing behind.
+        waiting.cancel()
+        #expect(await client.pendingCallCount() == 0)
+        client.stop()
+        Darwin.close(connected.opener.peerFD)
+    }
+
+    @Test func gatewayClosingEndsOpenStreams() async throws {
+        let connected = try await connect()
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        _ = connected.client.openStream(target: GatewayServerTarget(pin: "aa"), terminalID: "t1", role: .observer) { events.put($0) }
+        guard case .streamOpen(let open)? = await connected.peer.messages.next() else {
+            Issue.record("no streamOpen")
+            return
+        }
+        #expect(open.role == .observer)
+        connected.peer.close()
+        guard case .ended(.failed(.gatewayUnavailable), _)? = await events.next() else {
+            Issue.record("expected the stream to end")
+            return
+        }
+        Darwin.close(connected.opener.peerFD)
+    }
+
+    @Test func unknownStreamFrameKindIsSkipped() async throws {
+        let connected = try await connect()
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        _ = connected.client.openStream(target: GatewayServerTarget(pin: "aa"), terminalID: "t1", role: .controller) { events.put($0) }
+        guard case .streamOpen(let open)? = await connected.peer.messages.next() else {
+            Issue.record("no streamOpen")
+            return
+        }
+        connected.peer.send(.streamData(streamID: open.streamID, frame: StreamFrame.output(Data("a".utf8)).encoded()))
+        connected.peer.send(.streamData(streamID: open.streamID, frame: Data([99, 1, 2])))
+        connected.peer.send(.streamData(streamID: open.streamID, frame: StreamFrame.output(Data("b".utf8)).encoded()))
+        #expect(await events.next() == .frame(.output(Data("a".utf8))))
+        #expect(await events.next() == .frame(.output(Data("b".utf8))))
+        connected.client.stop()
+        Darwin.close(connected.opener.peerFD)
+    }
+
+    @Test func streamCloseSendsCloseAndNoEnded() async throws {
+        let connected = try await connect()
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        let handle = connected.client.openStream(target: GatewayServerTarget(pin: "aa"), terminalID: "t1", role: .controller) { events.put($0) }
+        guard case .streamOpen(let open)? = await connected.peer.messages.next() else {
+            Issue.record("no streamOpen")
+            return
+        }
+        handle.close()
+        #expect(await connected.peer.messages.next() == .streamClose(GatewayStreamClose(streamID: open.streamID)))
+        connected.peer.send(.streamEnded(GatewayStreamEnded(streamID: open.streamID, reason: .finished)))
+        #expect(await connected.client.pendingCallCount() == 0)
+        #expect(events.buffered.isEmpty)
+        connected.client.stop()
+        Darwin.close(connected.opener.peerFD)
+    }
+
+    /// The peer never reads: the client's queue must stay free.
+    @Test func largeWritesDoNotBlockTheClientQueue() async throws {
+        let opener = GatewaySocketPairOpener()
+        let client = GatewayClient(opener: opener, clock: TestClock())
+        let ack = GatewayMessage.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey)).encoded()
+        _ = ack.withUnsafeBytes { Darwin.write(opener.peerFD, $0.baseAddress, $0.count) }
+        guard case .connected = await client.awaitConnected() else {
+            Issue.record("not connected")
+            return
+        }
+        let handle = client.openStream(target: GatewayServerTarget(pin: "aa"), terminalID: "t1", role: .controller) { _ in }
+        for _ in 0..<32 { handle.send(.input(Data(repeating: 0x61, count: 128 * 1024))) }
+        #expect(await client.pendingCallCount() == 0)
+        client.stop()
+        Darwin.close(opener.peerFD)
     }
 }

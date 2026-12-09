@@ -245,6 +245,7 @@ public final class TerminalHostStore {
         tabWindowMap[tab.id] = windowID
         tabRuntimes[tab.id] = WeakTabRuntime(tab)
         if let bridge = tab.hostBridge { registerHostBridge(bridge, forTabID: tab.id) }
+        if let bridge = tab.remoteBridge { registerHostBridge(bridge, forTabID: tab.id) }
         tab.terminalNSView = view
         logger.debug("created terminal view for tab \(tab.id, privacy: .public) in window \(windowID.value, privacy: .public); host has \(self.terminalViews.count, privacy: .public) view(s)")
         return view
@@ -326,7 +327,7 @@ public final class TerminalHostStore {
 
     /// Called when a Tab with a host bridge is made, so closing it reaches
     /// the helper even if it never gets a view.
-    func registerHostBridge(_ bridge: HostTerminalBridge, forTabID id: UUID) {
+    func registerHostBridge(_ bridge: any TabTerminalBridge, forTabID id: UUID) {
         hostBridges = hostBridges.filter { $0.value.bridge != nil }
         hostBridges[id] = WeakHostBridge(bridge: bridge)
     }
@@ -826,7 +827,7 @@ public final class TerminalHostStore {
     }
 
     private struct WeakHostBridge {
-        weak var bridge: HostTerminalBridge?
+        weak var bridge: (any TabTerminalBridge)?
     }
 
     private struct WeakTabRuntime {
@@ -834,3 +835,13 @@ public final class TerminalHostStore {
         init(_ runtime: TabRuntime) { self.runtime = runtime }
     }
 }
+
+/// What the Tab-close path does to a Tab's bridge: `close()` normally,
+/// `detach()` while quitting.
+nonisolated protocol TabTerminalBridge: AnyObject, Sendable {
+    func close()
+    func detach()
+}
+
+nonisolated extension HostTerminalBridge: TabTerminalBridge {}
+nonisolated extension RemoteTerminalBridge: TabTerminalBridge {}

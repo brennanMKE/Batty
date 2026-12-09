@@ -78,3 +78,57 @@ nonisolated struct GatewaySocketWriterTests {
         close(harness.writerFD)
     }
 }
+
+nonisolated struct GatewaySocketWriterWaterMarkTests {
+    @Test func belowLowWaterFiresAfterHighWater() async {
+        let queue = DispatchQueue(label: "GatewaySocketWriterWaterMarkTests")
+        let (writerFD, readerFD) = GatewaySocketPair.make()
+        _ = fcntl(writerFD, F_SETFL, fcntl(writerFD, F_GETFL) | O_NONBLOCK)
+        let drained = AsyncMailbox<Bool>()
+        nonisolated(unsafe) var writer: GatewaySocketWriter!
+        let above = queue.sync { () -> Bool in
+            writer = GatewaySocketWriter(fd: writerFD, queue: queue, highWater: 256 * 1024, lowWater: 64 * 1024) {}
+            writer.onBelowLowWater = { drained.put(true) }
+            writer.enqueue(Data(repeating: 3, count: 1024 * 1024))
+            return writer.isAboveHighWater
+        }
+        #expect(above)
+        #expect(drained.buffered.isEmpty)
+        let total = await Task.detached { () -> Int in
+            var total = 0
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            while total < 1024 * 1024 {
+                let count = buffer.withUnsafeMutableBytes { read(readerFD, $0.baseAddress, $0.count) }
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { break }
+                total += count
+            }
+            return total
+        }.value
+        #expect(total == 1024 * 1024)
+        #expect(await drained.next() == true)
+        queue.sync { writer.cancel() }
+        close(writerFD)
+        close(readerFD)
+    }
+
+    @Test(arguments: [false, true])
+    func cancelReportsCancelledWithAndWithoutASource(fillFirst: Bool) async {
+        let queue = DispatchQueue(label: "GatewaySocketWriterWaterMarkTests.cancel")
+        let (writerFD, readerFD) = GatewaySocketPair.make()
+        _ = fcntl(writerFD, F_SETFL, fcntl(writerFD, F_GETFL) | O_NONBLOCK)
+        let cancelled = AsyncMailbox<Bool>()
+        queue.sync {
+            let writer = GatewaySocketWriter(fd: writerFD, queue: queue, onCancelled: { cancelled.put(true) }) {}
+            // A peer that never reads makes the writer wait on a write source.
+            if fillFirst { writer.enqueue(Data(repeating: 1, count: 2 * 1024 * 1024)) }
+            writer.cancel()
+            writer.cancel()
+        }
+        #expect(await cancelled.next() == true)
+        queue.sync {}
+        #expect(cancelled.buffered.isEmpty)
+        close(writerFD)
+        close(readerFD)
+    }
+}

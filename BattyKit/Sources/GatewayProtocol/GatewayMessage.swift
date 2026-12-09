@@ -80,6 +80,11 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
     case error(GatewayErrorReply)
     case request(GatewayRequest)
     case response(GatewayResponse)
+    case streamOpen(GatewayStreamOpen)
+    /// `frame` is a `StreamFrame.encoded()` message.
+    case streamData(streamID: UInt64, frame: Data)
+    case streamClose(GatewayStreamClose)
+    case streamEnded(GatewayStreamEnded)
 
     public var type: GatewayMessageType {
         switch self {
@@ -89,6 +94,10 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .error: .error
         case .request: .request
         case .response: .response
+        case .streamOpen: .streamOpen
+        case .streamData: .streamData
+        case .streamClose: .streamClose
+        case .streamEnded: .streamEnded
         }
     }
 
@@ -109,11 +118,20 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .error(let value): try encoder.encode(value)
         case .request(let value): try belfry.encode(value)
         case .response(let value): try belfry.encode(value)
+        case .streamOpen(let value): try belfry.encode(value)
+        case .streamData(let id, let frame): GatewayStreamData.encode(streamID: id, frame: frame)
+        case .streamClose(let value): try encoder.encode(value)
+        case .streamEnded(let value): try belfry.encode(value)
         }
         return GatewayFrame(type: type, payload: payload)
     }
 
     public init(frame: GatewayFrame) throws(GatewayFrameError) {
+        if frame.type == .streamData {
+            let (id, data) = try GatewayStreamData.decode(frame.payload)
+            self = .streamData(streamID: id, frame: data)
+            return
+        }
         let decoder = JSONDecoder()
         let belfry = BelfryJSON.decoder()
         do {
@@ -124,6 +142,10 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
             case .error: self = .error(try decoder.decode(GatewayErrorReply.self, from: frame.payload))
             case .request: self = .request(try belfry.decode(GatewayRequest.self, from: frame.payload))
             case .response: self = .response(try belfry.decode(GatewayResponse.self, from: frame.payload))
+            case .streamOpen: self = .streamOpen(try belfry.decode(GatewayStreamOpen.self, from: frame.payload))
+            case .streamData: throw GatewayFrameError.malformed(.streamData)
+            case .streamClose: self = .streamClose(try decoder.decode(GatewayStreamClose.self, from: frame.payload))
+            case .streamEnded: self = .streamEnded(try belfry.decode(GatewayStreamEnded.self, from: frame.payload))
             }
         } catch {
             throw .malformed(frame.type)
