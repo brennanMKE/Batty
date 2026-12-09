@@ -1,0 +1,204 @@
+// GatewayRelayTestSupport.swift
+
+@testable import BattyKit
+import BattyGatewayCore
+import BelfryIdentity
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Security
+import Testing
+
+/// Plays a Belfry server for the relay: records each call, returns scripted
+/// results, and can hold a terminate/forget until the test releases it.
+nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendable {
+    enum Recorded: Equatable, Sendable {
+        case info
+        case device
+        case terminals([String: String])
+        case create(CreateTerminalRequest)
+        case terminate(String)
+        case forget(String)
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Recorded] = []
+    private var failure: (any Error)?
+    private var gates: [String: AsyncMailbox<Bool>] = [:]
+    /// Each gated id, when its call arrives.
+    let entered = AsyncMailbox<String>()
+    /// Each gated id whose task was cancelled.
+    let cancelled = AsyncMailbox<String>()
+
+    var serverInfo = ServerInfo(name: "mini", serverVersion: "test", keyHash: "aa11")
+    var deviceInfo = DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn", "observeOthers"])
+    var list: [TerminalInfo] = []
+    var created = CreatedTerminal(
+        terminal: TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24),
+        secrets: ProcessSecrets(control: ProcessSecret(value: "control-secret-value"), status: ProcessSecret(value: "status-secret-value"))
+    )
+
+    var calls: [Recorded] { lock.withLock { recorded } }
+
+    func fail(with error: (any Error)?) {
+        lock.withLock { failure = error }
+    }
+
+    /// Holds terminate/forget of `id` until `release(id)`.
+    func gate(_ id: String) {
+        lock.withLock { gates[id] = AsyncMailbox<Bool>() }
+    }
+
+    func release(_ id: String) {
+        lock.withLock { gates[id] }?.put(true)
+    }
+
+    private func record(_ call: Recorded) throws {
+        let failure = lock.withLock {
+            recorded.append(call)
+            return self.failure
+        }
+        if let failure { throw failure }
+    }
+
+    private func wait(_ id: String) async {
+        guard let gate = lock.withLock({ gates[id] }) else { return }
+        entered.put(id)
+        await withTaskCancellationHandler {
+            _ = await gate.next()
+        } onCancel: {
+            self.cancelled.put(id)
+            gate.put(false)
+        }
+    }
+
+    func info() async throws -> ServerInfo {
+        try record(.info)
+        return serverInfo
+    }
+
+    func device() async throws -> DeviceInfo {
+        try record(.device)
+        return deviceInfo
+    }
+
+    func terminals(labels: [String: String]) async throws -> [TerminalInfo] {
+        try record(.terminals(labels))
+        return list.filter { info in labels.allSatisfy { info.labels[$0.key] == $0.value } }
+    }
+
+    func create(_ request: CreateTerminalRequest) async throws -> CreatedTerminal {
+        try record(.create(request))
+        var created = created
+        created.terminal.labels = request.labels
+        return created
+    }
+
+    func terminate(_ id: String) async throws {
+        try record(.terminate(id))
+        await wait(id)
+    }
+
+    func forget(_ id: String) async throws {
+        try record(.forget(id))
+        await wait(id)
+    }
+}
+
+/// What the client factory was given.
+nonisolated struct FactoryCall: Equatable, Sendable {
+    var baseURL: URL
+    var serverPin: KeyPin
+    var identityPin: KeyPin?
+}
+
+nonisolated final class FactoryRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [FactoryCall] = []
+    var calls: [FactoryCall] { lock.withLock { recorded } }
+
+    func factory(_ server: FakeBelfryServer) -> BelfryClientFactory {
+        { baseURL, pin, identity in
+            var certificate: SecCertificate?
+            SecIdentityCopyCertificate(identity, &certificate)
+            let identityPin = certificate.flatMap { try? KeyPin(certificateDER: SecCertificateCopyData($0) as Data) }
+            self.lock.withLock { self.recorded.append(FactoryCall(baseURL: baseURL, serverPin: pin, identityPin: identityPin)) }
+            return server
+        }
+    }
+}
+
+/// A real `GatewayService` and `GatewayClient` over a socket pair, with a fake
+/// Belfry server and a temp-dir store.
+nonisolated final class RelayHarness: @unchecked Sendable {
+    static let serverPin = KeyPin(hex: "aa11")
+    static let address = GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: 7443)
+    static let now = Date(timeIntervalSince1970: 1_850_000_000)
+    static var target: GatewayServerTarget { GatewayServerTarget(pin: serverPin.hex) }
+
+    let folder = PairedServerFolder()
+    let fake = FakeBelfryServer()
+    let factory = FactoryRecorder()
+    let identity: DeviceIdentity
+    let service: GatewayService
+    let client: GatewayClient
+    let statuses = AsyncMailbox<GatewayClient.Status>()
+    let opener = GatewaySocketPairOpener()
+
+    init(
+        keyFailure: String? = nil,
+        seed: Bool = true,
+        seedAddress: GatewayServerAddress? = RelayHarness.address,
+        maxResponseLength: Int = Int(GatewayFrame.maxFrameLength)
+    ) throws {
+        let identity = try DeviceIdentity.ephemeral(name: "gateway")
+        self.identity = identity
+        if seed {
+            try folder.store().save(PairedDevice(pin: Self.serverPin, name: "mini", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: seedAddress)
+        }
+        let folder = folder
+        let key: GatewayLoadedKey = if let keyFailure {
+            GatewayLoadedKey(status: .failed(reason: keyFailure), identity: nil)
+        } else {
+            GatewayLoadedKey(status: .ready(GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: identity.pin.hex)), identity: identity)
+        }
+        service = GatewayService(
+            loadKey: { key },
+            openStore: { folder.open() },
+            makeClient: factory.factory(fake),
+            now: { Self.now },
+            maxResponseLength: maxResponseLength,
+            onIdle: {}
+        )
+        service.addClient(fd: opener.peerFD)
+        client = GatewayClient(opener: opener, clock: TestClock())
+        let statuses = statuses
+        client.observeStatus { statuses.put($0) }
+    }
+
+    /// Starts the client and waits for the hello exchange.
+    func connect() async throws {
+        client.start()
+        let status = await statuses.next { status in
+            switch status {
+            case .connected, .unavailable, .versionMismatch: true
+            default: false
+            }
+        }
+        guard case .connected? = status else {
+            throw HarnessError.notConnected(String(describing: status))
+        }
+    }
+
+    func call(_ call: GatewayCall) async -> Result<GatewayReply, GatewayCallError> {
+        do throws(GatewayCallError) {
+            return .success(try await client.call(call))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    enum HarnessError: Error {
+        case notConnected(String)
+    }
+}

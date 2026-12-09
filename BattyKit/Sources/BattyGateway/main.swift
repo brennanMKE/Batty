@@ -57,8 +57,16 @@ if launch == .selfCheck {
     exit(passed ? 0 : 1)
 }
 
+let serversURL = GatewayPaths.standardPairedServersURL(for: ServiceNames.current)
+let addressesURL = GatewayPaths.standardServerAddressesURL(for: ServiceNames.current)
+
 let service = GatewayService(
-    keyStatus: { loader.load(createIfMissing: true).status },
+    loadKey: {
+        let (status, key) = loader.load(createIfMissing: true)
+        let identity = key.flatMap { try? DeviceIdentity(privateKey: $0.privateKey, name: "Batty") }
+        return GatewayLoadedKey(status: status, identity: identity)
+    },
+    openStore: { PairedServerStore.open(serversURL: serversURL, addressesURL: addressesURL) },
     onIdle: {
         // launchd starts it again on the next lookup.
         logger.notice("no clients left; exiting")

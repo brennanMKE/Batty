@@ -3,10 +3,10 @@
 import Foundation
 
 public nonisolated enum GatewayProtocolVersion {
-    public static let current = 1
+    public static let current = 2
     /// Bumped by hand when the gateway's behaviour changes; independent of
     /// the wire version.
-    public static let gatewayVersion = "0827.1"
+    public static let gatewayVersion = "0828.1"
 }
 
 /// Unknown types are a decoding error, so a new type needs a version bump.
@@ -15,6 +15,10 @@ public nonisolated enum GatewayMessageType: UInt8, Sendable, CaseIterable {
     case helloAck = 2
     case status = 3
     case error = 4
+    /// App to gateway: a `GatewayRequest`.
+    case request = 5
+    /// Gateway to app: the `GatewayResponse` to one request.
+    case response = 6
 }
 
 public nonisolated enum GatewayFrameError: Error, Equatable {
@@ -27,7 +31,9 @@ public nonisolated enum GatewayFrameError: Error, Equatable {
 /// One message on the app/gateway socket: a 4-byte big-endian length
 /// covering the type byte and the payload, the type byte, then the payload.
 public nonisolated struct GatewayFrame: Sendable, Equatable {
-    public static let maxFrameLength: UInt32 = 1024 * 1024
+    /// Belfry's stream message limit. A terminal list is unbounded upstream; a
+    /// response that would pass this is answered with `.responseTooLarge`.
+    public static let maxFrameLength: UInt32 = 16 * 1024 * 1024
     static let headerLength = 4
 
     public var type: GatewayMessageType

@@ -1,0 +1,193 @@
+// GatewayCalls.swift
+
+import BelfryProtocol
+import Foundation
+
+/// Where a paired server was reached. Belfry's `PairedDevice` has no address,
+/// so the gateway keeps these in its own file.
+public nonisolated struct GatewayServerAddress: Codable, Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable {
+        case manual
+        case bonjour
+        case tailnet
+    }
+
+    public var kind: Kind
+    public var host: String
+    public var port: UInt16
+    /// The Bonjour service name, for a `.bonjour` entry.
+    public var serviceName: String?
+
+    public init(kind: Kind, host: String, port: UInt16, serviceName: String? = nil) {
+        self.kind = kind
+        self.host = host
+        self.port = port
+        self.serviceName = serviceName
+    }
+
+    /// Parses `host:port` or `[v6]:port` as a manual address.
+    public init?(hostPort text: String, kind: Kind = .manual) {
+        let host: Substring
+        let portText: Substring
+        if text.hasPrefix("[") {
+            guard let close = text.firstIndex(of: "]") else { return nil }
+            host = text[text.index(after: text.startIndex)..<close]
+            let rest = text[text.index(after: close)...]
+            guard rest.hasPrefix(":") else { return nil }
+            portText = rest.dropFirst()
+        } else {
+            guard let colon = text.lastIndex(of: ":") else { return nil }
+            host = text[..<colon]
+            guard !host.contains(":") else { return nil }
+            portText = text[text.index(after: colon)...]
+        }
+        guard !host.isEmpty, let port = UInt16(portText), port > 0 else { return nil }
+        self.init(kind: kind, host: String(host), port: port)
+    }
+
+    public var baseURL: URL? {
+        let literal = host.contains(":") ? "[\(host)]" : host
+        return URL(string: "https://\(literal):\(port)")
+    }
+}
+
+public nonisolated struct GatewayServerTarget: Codable, Sendable, Equatable {
+    /// Hex `KeyPin` of the server.
+    public var pin: String
+    /// Nil uses the address that worked last, else the first one recorded.
+    public var address: GatewayServerAddress?
+
+    public init(pin: String, address: GatewayServerAddress? = nil) {
+        self.pin = pin
+        self.address = address
+    }
+}
+
+/// The app's view of a server this Mac paired with.
+public nonisolated struct GatewayPairedServer: Codable, Sendable, Equatable {
+    public var pin: String
+    public var name: String
+    public var pairedAt: Date
+    public var lastConnectedAt: Date?
+    public var addresses: [GatewayServerAddress]
+    public var lastWorkingAddress: GatewayServerAddress?
+
+    public init(pin: String, name: String, pairedAt: Date, lastConnectedAt: Date?, addresses: [GatewayServerAddress], lastWorkingAddress: GatewayServerAddress?) {
+        self.pin = pin
+        self.name = name
+        self.pairedAt = pairedAt
+        self.lastConnectedAt = lastConnectedAt
+        self.addresses = addresses
+        self.lastWorkingAddress = lastWorkingAddress
+    }
+}
+
+public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
+    case servers
+    case info(GatewayServerTarget)
+    case device(GatewayServerTarget)
+    case terminals(GatewayServerTarget, labels: [String: String])
+    case create(GatewayServerTarget, CreateTerminalRequest)
+    case terminate(GatewayServerTarget, id: String)
+    case forget(GatewayServerTarget, id: String)
+
+    /// For logs: never the arguments.
+    public var kind: String {
+        switch self {
+        case .servers: "servers"
+        case .info: "info"
+        case .device: "device"
+        case .terminals: "terminals"
+        case .create: "create"
+        case .terminate: "terminate"
+        case .forget: "forget"
+        }
+    }
+
+    public var target: GatewayServerTarget? {
+        switch self {
+        case .servers: nil
+        case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
+             .terminate(let target, _), .forget(let target, _): target
+        }
+    }
+}
+
+public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
+    case servers([GatewayPairedServer])
+    case info(ServerInfo)
+    case device(DeviceInfo)
+    case terminals([TerminalInfo])
+    /// The created terminal. The creator's secrets stay in the gateway.
+    case created(TerminalInfo)
+    case done
+}
+
+/// A Codable `BelfryAuthChallenge`.
+public nonisolated struct GatewayAuthChallenge: Codable, Sendable, Equatable {
+    public var error: String?
+    public var description: String?
+    public var maxAge: Int?
+
+    public init(error: String?, description: String?, maxAge: Int?) {
+        self.error = error
+        self.description = description
+        self.maxAge = maxAge
+    }
+
+    public init(_ challenge: BelfryAuthChallenge) {
+        self.init(error: challenge.error?.rawValue, description: challenge.description, maxAge: challenge.maxAge)
+    }
+
+    public var belfry: BelfryAuthChallenge {
+        BelfryAuthChallenge(error: error.flatMap(BelfryAuthChallenge.Code.init(rawValue:)), description: description, maxAge: maxAge)
+    }
+}
+
+/// `BelfryClientError`, case for case, so the app can map it in one place.
+public nonisolated enum GatewayBelfryError: Codable, Sendable, Equatable {
+    case http(status: Int, message: String)
+    case invalidResponse
+    case protocolMismatch(serverMin: Int, serverMax: Int)
+    case unauthorized(GatewayAuthChallenge)
+}
+
+public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
+    /// The server answered with a Belfry error.
+    case belfry(GatewayBelfryError)
+    /// URL loading failed: TLS, a pin mismatch, a refused connection.
+    case transport(domain: String, code: Int, message: String)
+    case keyUnavailable(reason: String)
+    case storeUnreadable(reason: String)
+    case notPaired(pin: String)
+    case noAddress(pin: String)
+    case responseTooLarge(bytes: Int)
+    /// App side: not connected, or the channel closed while waiting.
+    case gatewayUnavailable(reason: String)
+    case other(String)
+}
+
+public nonisolated enum GatewayResult: Codable, Sendable, Equatable {
+    case success(GatewayReply)
+    case failure(GatewayCallError)
+}
+
+public nonisolated struct GatewayRequest: Codable, Sendable, Equatable {
+    public var id: UInt64
+    public var call: GatewayCall
+
+    public init(id: UInt64, call: GatewayCall) {
+        self.id = id
+        self.call = call
+    }
+}
+
+public nonisolated struct GatewayResponse: Codable, Sendable, Equatable {
+    public var id: UInt64
+    public var result: GatewayResult
+
+    public init(id: UInt64, result: GatewayResult) {
+        self.id = id
+        self.result = result
+    }
+}

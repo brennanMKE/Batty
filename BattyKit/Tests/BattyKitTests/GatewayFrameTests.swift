@@ -1,6 +1,7 @@
 // GatewayFrameTests.swift
 
 import BattyGatewayCore
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Testing
@@ -12,6 +13,9 @@ nonisolated struct GatewayFrameTests {
         .helloAck(GatewayHelloAck(protocolVersion: 1, gatewayVersion: "t", pid: 7, key: .failed(reason: "nope"))),
         .status(.ready(GatewayKeyInfo(protection: .software, fallbackReason: "no enclave", pin: "cd"))),
         .error(GatewayErrorReply(code: .protocolMismatch, message: "m")),
+        .request(GatewayRequest(id: 3, call: .terminals(GatewayServerTarget(pin: "ef"), labels: ["batty.project": "p1"]))),
+        .response(GatewayResponse(id: 3, result: .success(.done))),
+        .response(GatewayResponse(id: 4, result: .failure(.belfry(.http(status: 409, message: "not permitted: x"))))),
     ]
 
     @Test func roundTripsEveryMessage() throws {
@@ -35,6 +39,12 @@ nonisolated struct GatewayFrameTests {
         var data = Data()
         withUnsafeBytes(of: length.bigEndian) { data.append(contentsOf: $0) }
         #expect(throws: GatewayFrameError.oversize(length)) { try decoder.append(data) }
+    }
+
+    @Test func acceptsAFrameOfSeveralMegabytes() throws {
+        let frame = GatewayFrame(type: .response, payload: Data(repeating: 0x41, count: 5 * 1024 * 1024))
+        var decoder = GatewayFrameDecoder()
+        #expect(try decoder.append(frame.encoded()) == [frame])
     }
 
     @Test func rejectsUnknownType() {

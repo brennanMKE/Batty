@@ -48,6 +48,9 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
         // Belfry client milestone pin (#0825). The app and BattyKit link BelfryProtocol only.
         .package(url: "https://github.com/brennanMKE/Belfry", revision: "7c54018d888a18878aac8a6101f044851bd95d94"),
+        // Test-only, for NetworkTransport.TLSIdentity in the in-process Belfry server tests (#0828);
+        // never linked by a shipped target. Keep the range in step with Belfry's manifest.
+        .package(url: "https://github.com/brennanMKE/PhotonHTTP.git", from: "0.0.2"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)
@@ -90,10 +93,13 @@ let package = Package(
             dependencies: ["BattyXPCCore", "HostProtocol", "PTYShim"],
             swiftSettings: swiftSettings
         ),
-        // The app/BattyGateway wire types (#0827). Foundation only, so the app
-        // links it without any Belfry identity or client code.
+        // The app/BattyGateway wire types (#0827). Foundation and the dependency-free
+        // BelfryProtocol only, so the app links it without any Belfry identity or client code.
         .target(
             name: "GatewayProtocol",
+            dependencies: [
+                .product(name: "BelfryProtocol", package: "Belfry"),
+            ],
             swiftSettings: swiftSettings
         ),
         // BattyGateway's logic, a library so tests can reach it. Dependency-free
@@ -185,6 +191,9 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),
                 .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryClient", package: "Belfry"),
+                .product(name: "BelfryServer", package: "Belfry"),
+                .product(name: "NetworkTransport", package: "PhotonHTTP"),
             ],
             resources: [
                 .copy("Fixtures"),

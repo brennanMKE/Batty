@@ -1,0 +1,201 @@
+// PairedServerStoreTests.swift
+
+import BattyGatewayCore
+import BattyXPCCore
+import BelfryIdentity
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// A temp folder holding one store's two files.
+nonisolated final class PairedServerFolder: @unchecked Sendable {
+    let root: URL
+    let servers: URL
+    let addresses: URL
+
+    init() {
+        root = FileManager.default.temporaryDirectory.appending(path: "PairedServerStore-\(UUID().uuidString)", directoryHint: .isDirectory)
+        servers = root.appending(path: "Belfry/paired-servers.json")
+        addresses = root.appending(path: "Belfry/paired-server-addresses.json")
+    }
+
+    deinit {
+        chmod(servers.path, 0o600)
+        chmod(addresses.path, 0o600)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func open() -> Result<PairedServerStore, GatewayCallError> {
+        PairedServerStore.open(serversURL: servers, addressesURL: addresses)
+    }
+
+    func store() throws -> PairedServerStore {
+        try open().get()
+    }
+
+    func mode(_ url: URL) throws -> Int {
+        try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
+    }
+}
+
+nonisolated struct PairedServerStoreTests {
+    static let pairedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    static let device = PairedDevice(pin: KeyPin(hex: "aa11"), name: "mini", pairedAt: pairedAt, permissions: [])
+    static let manual = GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: 7443)
+    static let tailnet = GatewayServerAddress(kind: .tailnet, host: "mini.tail1234.ts.net", port: 7443)
+
+    @Test func savesAndReloadsServersAndAddresses() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        let reopened = try folder.store()
+        #expect(reopened.server(pin: Self.device.pin) == Self.device)
+        #expect(reopened.addresses(pin: Self.device.pin) == [Self.manual])
+        #expect(reopened.servers() == [GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.pairedAt, lastConnectedAt: nil, addresses: [Self.manual], lastWorkingAddress: nil)])
+    }
+
+    @Test func filesAre0600InA0700Folder() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        #expect(try folder.mode(folder.servers) == 0o600)
+        #expect(try folder.mode(folder.addresses) == 0o600)
+        #expect(try folder.mode(folder.servers.deletingLastPathComponent()) == 0o700)
+    }
+
+    @Test func belfrysFileHoldsNoAddresses() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        let data = try Data(contentsOf: folder.servers)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        #expect(try decoder.decode([PairedDevice].self, from: data) == [Self.device])
+        let raw = String(decoding: data, as: UTF8.self)
+        #expect(!raw.contains("addresses"))
+        #expect(!raw.contains("host"))
+        #expect(!raw.contains("127.0.0.1"))
+    }
+
+    private func expectUnreadableAndUntouched(_ folder: PairedServerFolder, _ url: URL) throws {
+        let bytes = try Data(contentsOf: url)
+        let mode = try folder.mode(url)
+        for _ in 0..<2 {
+            guard case .failure(.storeUnreadable(let reason)) = folder.open() else {
+                Issue.record("expected storeUnreadable")
+                return
+            }
+            #expect(reason.contains(url.path))
+        }
+        #expect(try Data(contentsOf: url) == bytes)
+        #expect(try folder.mode(url) == mode)
+    }
+
+    @Test func unparseableServersFileIsReportedAndNotOverwritten() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        try Data("not json".utf8).write(to: folder.servers)
+        try expectUnreadableAndUntouched(folder, folder.servers)
+    }
+
+    @Test func unreadableServersFileIsReportedAndNotOverwritten() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        let bytes = try Data(contentsOf: folder.servers)
+        chmod(folder.servers.path, 0)
+        guard case .failure(.storeUnreadable(let reason)) = folder.open() else {
+            Issue.record("expected storeUnreadable")
+            return
+        }
+        #expect(reason.contains(folder.servers.path))
+        #expect(try folder.mode(folder.servers) == 0)
+        chmod(folder.servers.path, 0o600)
+        #expect(try Data(contentsOf: folder.servers) == bytes)
+        #expect(try folder.store().server(pin: Self.device.pin) == Self.device)
+    }
+
+    @Test func unreadableAddressFileIsReportedAndNotOverwritten() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        let bytes = try Data(contentsOf: folder.addresses)
+        chmod(folder.addresses.path, 0)
+        guard case .failure(.storeUnreadable(let reason)) = folder.open() else {
+            Issue.record("expected storeUnreadable")
+            return
+        }
+        #expect(reason.contains(folder.addresses.path))
+        chmod(folder.addresses.path, 0o600)
+        #expect(try Data(contentsOf: folder.addresses) == bytes)
+    }
+
+    @Test func unparseableAddressFileIsReportedAndNotOverwritten() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        try Data("{".utf8).write(to: folder.addresses)
+        try expectUnreadableAndUntouched(folder, folder.addresses)
+    }
+
+    @Test func recordSuccessUpdatesLastConnectedAtAndLastWorkingAddress() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        let when = Date(timeIntervalSince1970: 1_900_000_000)
+        try store.recordSuccess(pin: Self.device.pin, address: Self.tailnet, at: when)
+        let reopened = try folder.store()
+        #expect(reopened.server(pin: Self.device.pin)?.lastConnectedAt == when)
+        let server = try #require(reopened.servers().first)
+        #expect(server.lastWorkingAddress == Self.tailnet)
+        #expect(server.addresses == [Self.manual, Self.tailnet])
+        guard case .success(let resolved) = reopened.resolve(GatewayServerTarget(pin: "aa11")) else {
+            Issue.record("expected a resolved address")
+            return
+        }
+        #expect(resolved.address == Self.tailnet)
+    }
+
+    @Test func removeDropsBothRecords() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        try store.remove(pin: Self.device.pin)
+        let reopened = try folder.store()
+        #expect(reopened.servers().isEmpty)
+        #expect(reopened.addresses(pin: Self.device.pin).isEmpty)
+        #expect(!String(decoding: try Data(contentsOf: folder.addresses), as: UTF8.self).contains("aa11"))
+    }
+
+    @Test func resolveReportsNotPairedAndNoAddress() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        guard case .failure(.notPaired(pin: "bb22")) = store.resolve(GatewayServerTarget(pin: "BB22")) else {
+            Issue.record("expected notPaired")
+            return
+        }
+        try store.save(Self.device, address: nil)
+        guard case .failure(.noAddress(pin: "aa11")) = store.resolve(GatewayServerTarget(pin: "aa11")) else {
+            Issue.record("expected noAddress")
+            return
+        }
+        guard case .success(let resolved) = store.resolve(GatewayServerTarget(pin: "aa11", address: Self.tailnet)) else {
+            Issue.record("expected the override")
+            return
+        }
+        #expect(resolved.address == Self.tailnet)
+    }
+
+    @Test func addressParsingAcceptsHostPortAndBracketedIPv6() {
+        #expect(GatewayServerAddress(hostPort: "localhost:7443") == GatewayServerAddress(kind: .manual, host: "localhost", port: 7443))
+        #expect(GatewayServerAddress(hostPort: "127.0.0.1:7443")?.host == "127.0.0.1")
+        let v6 = GatewayServerAddress(hostPort: "[::1]:7443")
+        #expect(v6?.host == "::1")
+        #expect(v6?.baseURL?.absoluteString == "https://[::1]:7443")
+        #expect(GatewayServerAddress(hostPort: "mini.tail1234.ts.net:7443")?.baseURL?.absoluteString == "https://mini.tail1234.ts.net:7443")
+        for bad in ["localhost", "localhost:", "localhost:0", "localhost:70000", ":7443", "::1:7443", "[::1]", "[::1]7443"] {
+            #expect(GatewayServerAddress(hostPort: bad) == nil, "\(bad)")
+        }
+    }
+
+    @Test func pathsArePerVariant() {
+        let support = URL(fileURLWithPath: "/tmp/support", isDirectory: true)
+        #expect(GatewayPaths.pairedServersURL(for: .beta, applicationSupport: support).path == "/tmp/support/co.sstools.Batty.beta/Belfry/paired-servers.json")
+        #expect(GatewayPaths.serverAddressesURL(for: .beta, applicationSupport: support).path == "/tmp/support/co.sstools.Batty.beta/Belfry/paired-server-addresses.json")
+        #expect(GatewayPaths.pairedServersURL(for: .prod, applicationSupport: support).path == "/tmp/support/co.sstools.Batty/Belfry/paired-servers.json")
+    }
+}

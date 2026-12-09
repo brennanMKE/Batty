@@ -1,5 +1,6 @@
 // GatewayMessage.swift
 
+import BelfryProtocol
 import Foundation
 
 public nonisolated struct GatewayHello: Codable, Sendable, Equatable {
@@ -77,6 +78,8 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
     /// Gateway to app, pushed when the key status changes.
     case status(GatewayKeyStatus)
     case error(GatewayErrorReply)
+    case request(GatewayRequest)
+    case response(GatewayResponse)
 
     public var type: GatewayMessageType {
         switch self {
@@ -84,32 +87,43 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .helloAck: .helloAck
         case .status: .status
         case .error: .error
+        case .request: .request
+        case .response: .response
         }
     }
 
+    /// Empty when the payload can't be encoded, so nothing is sent.
     public func encoded() -> Data {
-        frame().encoded()
+        (try? frame())?.encoded() ?? Data()
     }
 
-    public func frame() -> GatewayFrame {
+    /// Throws rather than sending an empty payload.
+    public func frame() throws -> GatewayFrame {
         let encoder = JSONEncoder()
-        let payload: Data? = switch self {
-        case .hello(let value): try? encoder.encode(value)
-        case .helloAck(let value): try? encoder.encode(value)
-        case .status(let value): try? encoder.encode(value)
-        case .error(let value): try? encoder.encode(value)
+        // Requests and responses carry Belfry models: Belfry's date format.
+        let belfry = BelfryJSON.encoder()
+        let payload: Data = switch self {
+        case .hello(let value): try encoder.encode(value)
+        case .helloAck(let value): try encoder.encode(value)
+        case .status(let value): try encoder.encode(value)
+        case .error(let value): try encoder.encode(value)
+        case .request(let value): try belfry.encode(value)
+        case .response(let value): try belfry.encode(value)
         }
-        return GatewayFrame(type: type, payload: payload ?? Data())
+        return GatewayFrame(type: type, payload: payload)
     }
 
     public init(frame: GatewayFrame) throws(GatewayFrameError) {
         let decoder = JSONDecoder()
+        let belfry = BelfryJSON.decoder()
         do {
             switch frame.type {
             case .hello: self = .hello(try decoder.decode(GatewayHello.self, from: frame.payload))
             case .helloAck: self = .helloAck(try decoder.decode(GatewayHelloAck.self, from: frame.payload))
             case .status: self = .status(try decoder.decode(GatewayKeyStatus.self, from: frame.payload))
             case .error: self = .error(try decoder.decode(GatewayErrorReply.self, from: frame.payload))
+            case .request: self = .request(try belfry.decode(GatewayRequest.self, from: frame.payload))
+            case .response: self = .response(try belfry.decode(GatewayResponse.self, from: frame.payload))
             }
         } catch {
             throw .malformed(frame.type)

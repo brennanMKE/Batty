@@ -1,0 +1,85 @@
+// GatewayCallCodingTests.swift
+
+import BattyGatewayCore
+import BelfryClient
+import BelfryIdentity
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+nonisolated struct GatewayCallCodingTests {
+    static let target = GatewayServerTarget(pin: "aa11", address: GatewayServerAddress(kind: .bonjour, host: "mini.local", port: 7443, serviceName: "mini"))
+    static let date = Date(timeIntervalSince1970: 1_800_000_000)
+    static let terminal = TerminalInfo(
+        id: "t1", title: "zsh", workingDirectory: "/tmp", createdAt: date, columns: 80, rows: 24, state: .exited(code: 1),
+        creator: .device(name: "Batty", keyHash: "cc33"), labels: ["batty.project": "p1"], controllerPolicy: .creatorOnly,
+        attention: TerminalAttention(level: .question, reason: "waiting"), status: TerminalStatus(schema: "test/1", body: "{}")
+    )
+
+    private func roundTrip<T: Codable>(_ value: T) throws -> T {
+        try BelfryJSON.decoder().decode(T.self, from: BelfryJSON.encoder().encode(value))
+    }
+
+    @Test func everyCallAndReplyRoundTrips() throws {
+        let calls: [GatewayCall] = [
+            .servers, .info(Self.target), .device(GatewayServerTarget(pin: "aa11")),
+            .terminals(Self.target, labels: ["batty.project": "p1"]),
+            .create(Self.target, CreateTerminalRequest(workingDirectory: "/tmp", labels: ["k": "v"], kind: .pipe, controllerPolicy: .creatorOnly)),
+            .terminate(Self.target, id: "t1"), .forget(Self.target, id: "t1"),
+        ]
+        for call in calls { #expect(try roundTrip(call) == call) }
+        let replies: [GatewayReply] = [
+            .servers([GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: Self.date, addresses: [Self.target.address!], lastWorkingAddress: Self.target.address)]),
+            .info(ServerInfo(name: "mini", serverVersion: "1", keyHash: "aa11")),
+            .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])),
+            .terminals([Self.terminal]), .created(Self.terminal), .done,
+        ]
+        for reply in replies { #expect(try roundTrip(reply) == reply) }
+    }
+
+    @Test func everyBelfryClientErrorCaseSurvivesEncoding() throws {
+        for error in GatewayRelayTests.belfryErrors {
+            let decoded = try roundTrip(GatewayBelfryError(error))
+            #expect(decoded.belfryClientError == error)
+            #expect(try roundTrip(GatewayCallError.belfry(decoded)) == GatewayCallError(error))
+        }
+    }
+
+    @Test func urlErrorsBecomeTransportErrors() {
+        for code in [NSURLErrorClientCertificateRequired, NSURLErrorServerCertificateUntrusted, NSURLErrorCannotConnectToHost, NSURLErrorCancelled] {
+            guard case .transport(let domain, let mapped, _) = GatewayCallError(URLError(URLError.Code(rawValue: code))) else {
+                Issue.record("expected a transport error for \(code)")
+                continue
+            }
+            #expect(domain == NSURLErrorDomain)
+            #expect(mapped == code)
+        }
+    }
+
+    @Test func createdTerminalIsRelayedWithoutSecrets() async throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: Self.date), address: RelayHarness.address)
+        let fake = FakeBelfryServer()
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _ in fake })
+        let result = await relay.perform(.create(RelayHarness.target, CreateTerminalRequest()))
+        #expect(result == .success(.created(fake.created.terminal)))
+        let encoded = String(decoding: GatewayMessage.response(GatewayResponse(id: 1, result: result)).encoded(), as: UTF8.self)
+        #expect(!encoded.contains(fake.created.secrets.control.value))
+        #expect(!encoded.contains(fake.created.secrets.status.value))
+        #expect(!encoded.contains("secrets"))
+    }
+
+    @Test func requestAndResponseFramesRoundTrip() throws {
+        let messages: [GatewayMessage] = [
+            .request(GatewayRequest(id: 9, call: .create(Self.target, CreateTerminalRequest(labels: ["a": "b"])))),
+            .response(GatewayResponse(id: 9, result: .success(.created(Self.terminal)))),
+            .response(GatewayResponse(id: 10, result: .failure(.transport(domain: NSURLErrorDomain, code: -1206, message: "m")))),
+            .response(GatewayResponse(id: 11, result: .failure(.belfry(.unauthorized(GatewayAuthChallenge(error: "invalid_token", description: nil, maxAge: nil)))))),
+        ]
+        var decoder = GatewayFrameDecoder()
+        let frames = try decoder.append(messages.reduce(Data()) { $0 + $1.encoded() })
+        #expect(try frames.map { try GatewayMessage(frame: $0) } == messages)
+    }
+}

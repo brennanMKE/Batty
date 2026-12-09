@@ -73,6 +73,18 @@ nonisolated final class RawGatewayPeer: @unchecked Sendable {
     }
 }
 
+nonisolated extension GatewayService {
+    /// A service with only a key status: calls fail with `keyUnavailable`.
+    convenience init(pid: Int32 = getpid(), keyStatus: @escaping @Sendable () -> GatewayKeyStatus, onIdle: @escaping @Sendable () -> Void) {
+        self.init(
+            pid: pid,
+            loadKey: { GatewayLoadedKey(status: keyStatus(), identity: nil) },
+            openStore: { .failure(.storeUnreadable(reason: "no store in this test")) },
+            onIdle: onIdle
+        )
+    }
+}
+
 nonisolated final class KeyLoadCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
@@ -147,11 +159,12 @@ nonisolated struct GatewayChannelTests {
         let opener = GatewaySocketPairOpener()
         let service = GatewayService(keyStatus: { Self.readyKey }, onIdle: {})
         service.addClient(fd: opener.peerFD)
-        let client = GatewayClient(opener: opener, clock: TestClock(), protocolVersion: 2)
+        let appVersion = GatewayProtocolVersion.current + 1
+        let client = GatewayClient(opener: opener, clock: TestClock(), protocolVersion: appVersion)
         let box = statuses(client)
         client.start()
         let status = await box.next { if case .versionMismatch = $0 { true } else { false } }
-        #expect(status == .versionMismatch(gateway: nil, app: 2))
+        #expect(status == .versionMismatch(gateway: nil, app: appVersion))
     }
 
     @Test func firstFrameMustBeHello() async {
