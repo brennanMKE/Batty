@@ -182,7 +182,50 @@ private struct RemoteServerRow: View {
     }
 }
 
-private struct RemoteServerAddSheet: View {
+/// One fixed width with the buttons outside the `Form`, so long captions wrap instead of widening the sheet and squeezing the label column.
+struct RemoteServerSheetLayout<Content: View, Buttons: View>: View {
+    static var width: CGFloat { 460 }
+
+    @ViewBuilder let content: Content
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            content
+            HStack {
+                Spacer()
+                buttons
+            }
+        }
+        .padding(20)
+        .frame(width: Self.width)
+    }
+}
+
+/// A label/control row: a `.columns` `Form` sized its label column narrower than "This Mac's name", so the sheets lay out their own grid.
+private struct RemoteServerFieldRow<Control: View>: View {
+    let label: String?
+    @ViewBuilder let control: Control
+
+    init(_ label: String? = nil, @ViewBuilder control: () -> Control) {
+        self.label = label
+        self.control = control()
+    }
+
+    var body: some View {
+        GridRow {
+            Text(label ?? "")
+                .fixedSize()
+                .gridColumnAlignment(.trailing)
+                .accessibilityHidden(true)
+            control
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct RemoteServerAddSheet: View {
     let servers: RemoteServersModel
     let pairing: RemoteServerPairingModel
     @Environment(\.dismiss) private var dismiss
@@ -190,76 +233,93 @@ private struct RemoteServerAddSheet: View {
     @State private var error: String?
     @State private var isWorking = false
 
-    init(servers: RemoteServersModel, pairing: RemoteServerPairingModel) {
+    init(servers: RemoteServersModel, pairing: RemoteServerPairingModel, error: String? = nil) {
         self.servers = servers
         self.pairing = pairing
+        _error = State(initialValue: error)
         _draft = State(initialValue: RemoteServerDraft(port: String(servers.defaultPort), deviceName: String(servers.localHostName.prefix(64))))
     }
 
     var body: some View {
         if let offer = pairing.offer {
             RemoteServerPairingCodeView(pairing: pairing, offer: offer)
-                .padding()
-                .frame(minWidth: 380)
         } else {
             form
         }
     }
 
     private var form: some View {
-        Form {
-            TextField("Name", text: Binding(
-                get: { draft.shortName },
-                set: { text in
-                    draft.shortName = text.lowercased()
-                    draft.shortNameEdited = true
-                }
-            ))
-            .accessibilityIdentifier("settings.remoteTerminals.add.name")
-            TextField("Address", text: Binding(
-                get: { draft.host },
-                set: { text in
-                    draft.host = text
-                    refreshName()
-                }
-            ), prompt: Text("gordon.tail1234.ts.net or localhost"))
-            .accessibilityIdentifier("settings.remoteTerminals.add.host")
-            TextField("Port", text: Binding(
-                get: { draft.port },
-                set: { text in
-                    draft.port = text
-                    refreshName()
-                }
-            ))
-            .accessibilityIdentifier("settings.remoteTerminals.add.port")
-            TextField("This Mac's name", text: $draft.deviceName)
-                .accessibilityIdentifier("settings.remoteTerminals.add.deviceName")
-            Text("The server shows this name when you pair. Open pairing on the server first.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        RemoteServerSheetLayout {
+            fields
+        } buttons: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Pair") { add() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(isWorking || !canAdd)
+                .accessibilityIdentifier("settings.remoteTerminals.add.confirm")
+        }
+    }
+
+    private var fields: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 10) {
+            RemoteServerFieldRow("Name") {
+                TextField("Name", text: Binding(
+                    get: { draft.shortName },
+                    set: { text in
+                        draft.shortName = text.lowercased()
+                        draft.shortNameEdited = true
+                    }
+                ))
+                .accessibilityIdentifier("settings.remoteTerminals.add.name")
+            }
+            RemoteServerFieldRow("Address") {
+                TextField("Address", text: Binding(
+                    get: { draft.host },
+                    set: { text in
+                        draft.host = text
+                        refreshName()
+                    }
+                ), prompt: Text("gordon.tail1234.ts.net or localhost"))
+                .accessibilityIdentifier("settings.remoteTerminals.add.host")
+            }
+            RemoteServerFieldRow("Port") {
+                TextField("Port", text: Binding(
+                    get: { draft.port },
+                    set: { text in
+                        draft.port = text
+                        refreshName()
+                    }
+                ))
+                .accessibilityIdentifier("settings.remoteTerminals.add.port")
+            }
+            RemoteServerFieldRow("This Mac's name") {
+                TextField("This Mac's name", text: $draft.deviceName)
+                    .accessibilityIdentifier("settings.remoteTerminals.add.deviceName")
+            }
+            RemoteServerFieldRow {
+                Text("The server shows this name when you pair. Open pairing on the server first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if pairing.phase == .starting {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Starting pairing…").font(.caption)
+                RemoteServerFieldRow {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Starting pairing…").font(.caption)
+                    }
                 }
             }
             if let error {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Pair") { add() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isWorking || !canAdd)
-                    .accessibilityIdentifier("settings.remoteTerminals.add.confirm")
+                RemoteServerFieldRow {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .padding()
-        .frame(minWidth: 380)
     }
 
     private var canAdd: Bool {
@@ -286,7 +346,7 @@ private struct RemoteServerAddSheet: View {
     }
 }
 
-private struct RemoteServerRenameSheet: View {
+struct RemoteServerRenameSheet: View {
     let servers: RemoteServersModel
     let row: RemoteServersModel.Row
     @Environment(\.dismiss) private var dismiss
@@ -294,32 +354,36 @@ private struct RemoteServerRenameSheet: View {
     @State private var error: String?
     @State private var isWorking = false
 
-    init(servers: RemoteServersModel, row: RemoteServersModel.Row) {
+    init(servers: RemoteServersModel, row: RemoteServersModel.Row, error: String? = nil) {
         self.servers = servers
         self.row = row
         _name = State(initialValue: row.shortName)
+        _error = State(initialValue: error)
     }
 
     var body: some View {
-        Form {
-            TextField("Name", text: Binding(get: { name }, set: { name = $0.lowercased() }))
-                .accessibilityIdentifier("settings.remoteTerminals.rename.name")
-            if let error {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+        RemoteServerSheetLayout {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 10) {
+                RemoteServerFieldRow("Name") {
+                    TextField("Name", text: Binding(get: { name }, set: { name = $0.lowercased() }))
+                        .accessibilityIdentifier("settings.remoteTerminals.rename.name")
+                }
+                if let error {
+                    RemoteServerFieldRow {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Rename") { rename() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isWorking || name.isEmpty)
-            }
+        } buttons: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Rename") { rename() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(isWorking || name.isEmpty)
         }
-        .padding()
-        .frame(minWidth: 320)
     }
 
     private func rename() {
@@ -337,7 +401,7 @@ private struct RemoteServerRenameSheet: View {
 }
 
 /// The code step of pairing: shown in Add Server… once the server answered.
-private struct RemoteServerPairingCodeView: View {
+struct RemoteServerPairingCodeView: View {
     let pairing: RemoteServerPairingModel
     let offer: GatewayPairingOffer
 
@@ -347,50 +411,54 @@ private struct RemoteServerPairingCodeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Pair with \(offer.serverName)")
-                .font(.headline)
-            Text(Self.grouped(offer.code))
-                .font(.system(size: 34, weight: .semibold, design: .monospaced))
-                .textSelection(.enabled)
-                .accessibilityIdentifier("settings.remoteTerminals.pairing.code")
-            Text("Check that the server shows the same code.")
-            HStack(spacing: 4) {
-                Text("Time left:")
-                Text(timerInterval: Date.now...max(Date.now, offer.expiresAt), countsDown: true)
-                    .monospacedDigit()
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            if offer.alreadyPaired {
-                Text("This Mac is already paired with this server; pairing again keeps its permissions there.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            TextField("Name", text: Binding(get: { pairing.shortName }, set: { pairing.shortName = $0.lowercased() }))
-                .disabled(isConfirming)
-                .accessibilityIdentifier("settings.remoteTerminals.pairing.name")
-            if let problem = pairing.message ?? pairing.shortNameProblem {
-                Text(problem)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-            if isConfirming {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Waiting for the server to approve…").font(.caption)
+        RemoteServerSheetLayout {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Pair with \(offer.serverName)")
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(Self.grouped(offer.code))
+                    .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("settings.remoteTerminals.pairing.code")
+                Text("Check that the server shows the same code.")
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 4) {
+                    Text("Time left:")
+                    Text(timerInterval: Date.now...max(Date.now, offer.expiresAt), countsDown: true)
+                        .monospacedDigit()
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                if offer.alreadyPaired {
+                    Text("This Mac is already paired with this server; pairing again keeps its permissions there.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                TextField("Name", text: Binding(get: { pairing.shortName }, set: { pairing.shortName = $0.lowercased() }))
+                    .disabled(isConfirming)
+                    .accessibilityIdentifier("settings.remoteTerminals.pairing.name")
+                if let problem = pairing.message ?? pairing.shortNameProblem {
+                    Text(problem)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if isConfirming {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Waiting for the server to approve…").font(.caption)
+                    }
                 }
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { pairing.cancel() }
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("settings.remoteTerminals.pairing.cancel")
-                Button("Codes Match") { pairing.codesMatch() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isConfirming || pairing.shortNameProblem != nil)
-                    .accessibilityIdentifier("settings.remoteTerminals.pairing.codesMatch")
-            }
+        } buttons: {
+            Button("Cancel", role: .cancel) { pairing.cancel() }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("settings.remoteTerminals.pairing.cancel")
+            Button("Codes Match") { pairing.codesMatch() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(isConfirming || pairing.shortNameProblem != nil)
+                .accessibilityIdentifier("settings.remoteTerminals.pairing.codesMatch")
         }
     }
 
