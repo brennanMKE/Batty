@@ -116,7 +116,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             setStatus(.connecting)
             generation += 1
             let current = generation
-            logger.info("connecting to the Remote Terminals helper")
+            logger.notice("connecting to the Remote Terminals helper")
             opener.open { [weak self] fd, reason in
                 guard let self else {
                     if let fd { Darwin.close(fd) }
@@ -243,7 +243,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         switch message {
         case .helloAck(let ack):
             guard case .connecting = status else { return }
-            logger.info("connected to the Remote Terminals helper pid=\(ack.pid, privacy: .public) key ready=\(ack.key.isReady, privacy: .public)")
+            logger.notice("connected to the Remote Terminals helper pid=\(ack.pid, privacy: .public) key ready=\(ack.key.isReady, privacy: .public)")
             timeoutTask?.cancel()
             timeoutTask = nil
             setStatus(.connected(ack))

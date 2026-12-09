@@ -550,3 +550,13 @@ Renders `website/docs/cli/index.md` and `website/docs/cli/index.html` from `webs
 - `--refresh-json` first replaces the JSON with the CLI's own stdout, byte for byte. With `--cli-version X.Y.Z` it runs `swift run` on the `batty` target with `-DBATTY_VARIANT_BETA` (every release flag on) in its own scratch path, `BattyKit/.build/cli-reference`, so it never forces a rebuild of `BattyKit/.build`; that binary reports `"unknown"`, and the script stamps the given version on that one line. With `--cli PATH` (the installed release build, at release time) the output is kept verbatim and `--cli-version` is refused.
 
 `CapabilitiesReferenceSiteTests` fails until the JSON is refreshed after any change to a verb's name, abstract, aliases, schema or annotations. `build-cli-reference-selftest.py` covers the script offline.
+
+## collect-beta-diagnostics.sh (#0842)
+
+```
+tools/collect-beta-diagnostics.sh [--last 2h] [--out ~/Gibson/Batty/diagnostics] [--app "/Applications/Batty Beta.app"] [--belfry-app "/Applications/Belfry Beta.app"]
+```
+
+Collects Batty Beta and Belfry Beta diagnostics (versions and signatures, the Beta-subsystem unified log, Beta crash reports, Beta LaunchAgent state, `status --json`, the gateway `--self-check`, paired-server metadata) into one redacted `batty-beta-diagnostics-<yyyymmdd-hhmmss>.tar.gz` with a `MANIFEST.txt`. Beta only: it refuses a non-Beta `--app` or `--belfry-app` and reads no Prod bundle id, subsystem, LaunchAgent label or folder. It only reads.
+
+The redaction, paired-server extraction, crash-report filter and log predicate live in `collect-beta-diagnostics.py` (run with `python3 -I`), which must sit beside the script. Selftest: `python3 -I tools/collect-beta-diagnostics-selftest.py` (stubs `log`, `launchctl`, `codesign`, `batty-beta` and `belfry-beta`; never queries the host). User-facing README: `docs/beta-diagnostics.md`.

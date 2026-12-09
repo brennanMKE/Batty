@@ -52,6 +52,8 @@ if launch == .selfCheck {
             line["error"] = "the key's identity couldn't be built"
         }
     }
+    let pinPrefix = String((line["pin"] ?? "").prefix(8))
+    logger.notice("self-check: passed=\(passed, privacy: .public) protection=\(line["protection"] ?? "-", privacy: .public) pin=\(pinPrefix, privacy: .public) error=\(line["error"] ?? "-", privacy: .public)")
     let data = (try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys])) ?? Data()
     print(String(decoding: data, as: UTF8.self))
     exit(passed ? 0 : 1)
@@ -108,6 +110,6 @@ if let requirement = PeerCodeSigningRequirement.requirement(forTeamIdentifier: O
 
 listener.delegate = delegate
 listener.resume()
-logger.info("listening on \(ServiceNames.gatewayMachService, privacy: .public) pid=\(getpid(), privacy: .public) version=\(GatewayProtocolVersion.gatewayVersion, privacy: .public)")
+logger.notice("listening on \(ServiceNames.gatewayMachService, privacy: .public) pid=\(getpid(), privacy: .public) version=\(GatewayProtocolVersion.gatewayVersion, privacy: .public)")
 
 RunLoop.main.run()

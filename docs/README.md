@@ -11,6 +11,9 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
   one JSON Lines record per Bell event plus a later `summary` record, the
   field list, schema versioning, the `entryID` join rules (shared with
   #0524's `rating` records), rotation, and example `jq` queries.
+- [`beta-diagnostics.md`](beta-diagnostics.md) — the user-facing guide to
+  `tools/collect-beta-diagnostics.sh` (#0842): how to collect a redacted Batty
+  Beta diagnostics archive after a bug, what it collects and never collects.
 - [`ui-testing-vm.md`](ui-testing-vm.md) — why `BattyUITests` only ever runs
   inside a disposable Tart VM (#0412, mitigating #0409's external-XCUITest
   crash of the user's running Prod Batty), the golden image and its
