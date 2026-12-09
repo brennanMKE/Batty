@@ -12,26 +12,32 @@ import Testing
 /// The gateway's pairing path (`BelfryClients.livePairing`, real
 /// `BelfryPairing` over mutual TLS) against a `BelfryServer` whose
 /// `PairingCoordinator` the test plays the server's user on. Every wait is on
-/// the coordinator's events or an awaited call.
-@Suite(.timeLimit(.minutes(1)))
+/// the coordinator's events or an awaited call, each bounded by
+/// `TestBounds.hangGuard`.
 nonisolated struct GatewayBelfryPairingEndToEndTests {
-    /// Reads the coordinator's events in order.
+    /// Reads the coordinator's events in order, each read bounded.
     final class Events: @unchecked Sendable {
-        private var iterator: AsyncStream<PairingCoordinator.Event>.AsyncIterator
+        private let mailbox = AsyncMailbox<PairingCoordinator.Event>()
+        private let pump: Task<Void, Never>
 
         init(_ coordinator: PairingCoordinator) async {
-            iterator = await coordinator.events().makeAsyncIterator()
+            // Subscribed before init returns, so events after `open()` are buffered.
+            let stream = await coordinator.events()
+            let mailbox = mailbox
+            pump = Task { for await event in stream { mailbox.put(event) } }
         }
 
-        func next(where predicate: (PairingCoordinator.Event) -> Bool) async -> PairingCoordinator.Event? {
-            while let event = await iterator.next() {
+        deinit { pump.cancel() }
+
+        func next(bound: TimeInterval = TestBounds.hangGuard, where predicate: (PairingCoordinator.Event) -> Bool) async -> PairingCoordinator.Event? {
+            while let event = await mailbox.next(bound: bound) {
                 if predicate(event) { return event }
             }
             return nil
         }
 
-        func request() async -> PairingCoordinator.Request? {
-            guard case .request(let request)? = await next(where: { if case .request = $0 { true } else { false } }) else { return nil }
+        func request(bound: TimeInterval = TestBounds.hangGuard) async -> PairingCoordinator.Request? {
+            guard case .request(let request)? = await next(bound: bound, where: { if case .request = $0 { true } else { false } }) else { return nil }
             return request
         }
     }
@@ -61,6 +67,25 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
         return offer
     }
 
+    private func awaitRequest(_ setup: Setup) async throws -> PairingCoordinator.Request {
+        guard let request = await setup.events.request() else {
+            await setup.harness.shutdown()
+            throw GatewayPairingsTests.RecordedFailure("the server saw no pairing request within TestBounds.hangGuard")
+        }
+        return request
+    }
+
+    /// On failure, records it and shuts the harness down, which fails any
+    /// outstanding `pairConfirm` so the caller's `async let` returns.
+    private func awaitClientConfirmed(_ setup: Setup, _ request: PairingCoordinator.Request) async -> Bool {
+        guard await setup.events.next(where: { $0 == .clientConfirmed(id: request.id) }) != nil else {
+            Issue.record("the server never saw the client confirm")
+            await setup.harness.shutdown()
+            return false
+        }
+        return true
+    }
+
     private func servers(_ harness: EndToEndHarness) async -> [GatewayPairedServer]? {
         guard case .success(.servers(let list)) = await harness.call(.servers) else { return nil }
         return list
@@ -69,7 +94,7 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     @Test func pairingCodeMatchesTheServersAndConfirmStoresTheServer() async throws {
         let setup = try await setup()
         let offer = try await offer(setup)
-        let request = try #require(await setup.events.request())
+        let request = try await awaitRequest(setup)
         #expect(offer.code == request.code)
         #expect(offer.code.count == 6)
         #expect(offer.serverPin == setup.harness.serverIdentity.pin.hex)
@@ -80,7 +105,7 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
 
         let harness = setup.harness
         async let confirmed = harness.call(.pairConfirm(handle: offer.handle, shortName: "loopback"))
-        _ = await setup.events.next { $0 == .clientConfirmed(id: request.id) }
+        guard await awaitClientConfirmed(setup, request) else { return }
         _ = try await setup.coordinator.confirm(request.id)
         guard case .success(.paired(let server)) = await confirmed else {
             Issue.record("expected paired")
@@ -103,10 +128,10 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     @Test func serverRejectionIs409AndStoresNothing() async throws {
         let setup = try await setup()
         let offer = try await offer(setup)
-        let request = try #require(await setup.events.request())
+        let request = try await awaitRequest(setup)
         let harness = setup.harness
         async let confirmed = harness.call(.pairConfirm(handle: offer.handle, shortName: "loopback"))
-        _ = await setup.events.next { $0 == .clientConfirmed(id: request.id) }
+        guard await awaitClientConfirmed(setup, request) else { return }
         await setup.coordinator.reject(request.id)
         #expect(await confirmed == .failure(.belfry(.http(status: 409, message: "pairing was rejected on the server"))))
         #expect(await servers(harness) == [])
@@ -116,7 +141,7 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     @Test func clientCancelEndsTheServersRequest() async throws {
         let setup = try await setup()
         let offer = try await offer(setup)
-        let request = try #require(await setup.events.request())
+        let request = try await awaitRequest(setup)
         #expect(await setup.harness.call(.pairCancel(handle: offer.handle)) == .success(.done))
         #expect(await setup.events.next { if case .failed = $0 { true } else { false } } == .failed(id: request.id, .cancelled))
         #expect(await servers(setup.harness) == [])
@@ -126,10 +151,10 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     @Test func cancelWhileConfirmingEndsTheWait() async throws {
         let setup = try await setup()
         let offer = try await offer(setup)
-        let request = try #require(await setup.events.request())
+        let request = try await awaitRequest(setup)
         let harness = setup.harness
         async let confirmed = harness.call(.pairConfirm(handle: offer.handle, shortName: "loopback"))
-        _ = await setup.events.next { $0 == .clientConfirmed(id: request.id) }
+        guard await awaitClientConfirmed(setup, request) else { return }
         #expect(await harness.call(.pairCancel(handle: offer.handle)) == .success(.done))
         #expect(await confirmed == .failure(.belfry(.http(status: 409, message: "pairing was cancelled"))))
         #expect(await servers(harness) == [])
@@ -139,7 +164,7 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     @Test func appDisconnectCancelsThePairing() async throws {
         let setup = try await setup()
         _ = try await offer(setup)
-        let request = try #require(await setup.events.request())
+        let request = try await awaitRequest(setup)
         setup.harness.client.stop()
         #expect(await setup.events.next { if case .failed = $0 { true } else { false } } == .failed(id: request.id, .cancelled))
         await setup.harness.shutdown()
@@ -148,10 +173,10 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     @Test func expiredWindowIs409AndStoresNothing() async throws {
         let setup = try await setup()
         let offer = try await offer(setup)
-        let request = try #require(await setup.events.request())
+        let request = try await awaitRequest(setup)
         let harness = setup.harness
         async let confirmed = harness.call(.pairConfirm(handle: offer.handle, shortName: "loopback"))
-        _ = await setup.events.next { $0 == .clientConfirmed(id: request.id) }
+        guard await awaitClientConfirmed(setup, request) else { return }
         harness.pairingClock.now = offer.expiresAt.addingTimeInterval(1)
         await setup.coordinator.expireIfNeeded()
         #expect(await confirmed == .failure(.belfry(.http(status: 409, message: "the pairing window closed"))))
@@ -190,6 +215,23 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
         #expect(offer.alreadyPaired)
         #expect(await setup.harness.call(.pairCancel(handle: offer.handle)) == .success(.done))
         await setup.harness.shutdown()
+    }
+
+    @Test func eventsWaitReturnsNilAtItsBoundWhenNoRequestArrives() async throws {
+        let setup = try await setup(open: false)
+        #expect(await setup.events.request(bound: 0.2) == nil)
+        await setup.harness.shutdown()
+    }
+
+    @Test func unansweredCallFailsAtItsBoundWithTheGuardsReason() async throws {
+        let setup = try await setup()
+        let offer = try await offer(setup)
+        _ = try await awaitRequest(setup)
+        let harness = setup.harness
+        let result = await harness.call(.pairConfirm(handle: offer.handle, shortName: "loopback"), bound: 0.2)
+        #expect(result == .failure(.gatewayUnavailable(reason: EndToEndHarness.hangGuardReason)))
+        #expect(await harness.call(.pairCancel(handle: offer.handle)) == .success(.done))
+        await harness.shutdown()
     }
 
     @Test func removeUnpairsLocallyAndLaterCallsAreNotPaired() async throws {

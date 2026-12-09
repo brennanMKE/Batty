@@ -73,7 +73,6 @@ nonisolated final class NowBox: @unchecked Sendable {
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
 nonisolated struct GatewayPairingsTests {
     static let now = Date(timeIntervalSince1970: 1_850_000_000)
     static let address = GatewayServerAddress(kind: .manual, host: "gordon.tail1234.ts.net", port: 7632)

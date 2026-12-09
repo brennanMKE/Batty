@@ -300,6 +300,9 @@ For every shape:
   including time spent queued for the main actor in a full parallel run.
   Never put one on a `@MainActor` suite whose awaits are already bounded;
   it fires before the guard can tell a backlog from a hang (#0859).
+  In a `nonisolated` suite, bound each signal wait with
+  `awaitBounded`/`awaitBoundedValue` and assert the result instead of
+  adding a `.timeLimit` (#0861).
 
   Two categories are deliberately excluded from
   `TestBounds.hangGuard` and must keep their own literal:
@@ -307,6 +310,9 @@ For every shape:
     `TestTeardownReapGateTests` — negative tests that expect the wait to
     expire and assert `false`; routing them through the 60s constant would
     make each of those tests take the full 60s to *pass*, not fail.
+    The same goes for the `0.2` bounds in `AwaitBoundedTests` and in
+    `GatewayBelfryPairingEndToEndTests`' `eventsWaitReturnsNilAtItsBoundWhenNoRequestArrives`
+    and `unansweredCallFailsAtItsBoundWithTheGuardsReason` (#0861).
   - `PendingTeardownReapRegistry.register(process:label:bound:)`'s `bound`
     — production reap behavior, not a test wait.
 - **Never continue past a failed readiness wait as if it had succeeded.**

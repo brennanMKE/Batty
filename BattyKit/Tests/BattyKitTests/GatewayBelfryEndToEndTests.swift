@@ -130,14 +130,20 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         let (stopSignal, stop) = AsyncStream<Void>.makeStream()
         self.stop = stop
         let server = server
-        task = Task {
+        let task = Task {
+            defer { listened.finish() }
             try await server.run(onListening: { listened.yield($0) }) {
                 for await _ in stopSignal { return }
             }
         }
-        var iterator = listening.makeAsyncIterator()
-        guard let address = await iterator.next()?.first, let port = address.split(separator: ":").last.flatMap({ UInt16($0) }) else {
+        self.task = task
+        let addresses = await awaitBoundedValue { () -> [String]? in
+            var iterator = listening.makeAsyncIterator()
+            return await iterator.next()
+        } ?? nil
+        guard let address = addresses?.first, let port = address.split(separator: ":").last.flatMap({ UInt16($0) }) else {
             stop.yield()
+            task.cancel()
             throw SetupError.notListening
         }
         self.port = port
@@ -172,22 +178,33 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// The pin the gateway's store holds for this server.
     let target: GatewayServerTarget
 
-    func call(_ call: GatewayCall) async -> Result<GatewayReply, GatewayCallError> {
-        do throws(GatewayCallError) {
-            return .success(try await client.call(call))
-        } catch {
-            return .failure(error)
+    static let hangGuardReason = "no answer within the test's hang guard"
+
+    /// A call that gets no answer within `bound` is cancelled and fails as
+    /// `.gatewayUnavailable(reason: hangGuardReason)`.
+    func call(_ call: GatewayCall, bound: TimeInterval = TestBounds.hangGuard) async -> Result<GatewayReply, GatewayCallError> {
+        let client = client
+        let result = await awaitBoundedValue(bound: bound) { () -> Result<GatewayReply, GatewayCallError> in
+            do throws(GatewayCallError) {
+                return .success(try await client.call(call))
+            } catch {
+                return .failure(error)
+            }
         }
+        return result ?? .failure(.gatewayUnavailable(reason: Self.hangGuardReason))
     }
 
     func shutdown() async {
         client.stop()
         stop.yield()
-        _ = try? await task.value
+        let task = task
+        if !(await awaitBounded { _ = try? await task.value }) {
+            Issue.record("the Belfry server did not stop within TestBounds.hangGuard")
+            task.cancel()
+        }
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
 nonisolated struct GatewayBelfryEndToEndTests {
     @Test func infoAndDeviceOverMutualTLS() async throws {
         let harness = try await EndToEndHarness()
