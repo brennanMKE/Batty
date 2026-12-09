@@ -1,0 +1,212 @@
+# Release plan: Batty 1.6.0 and 2.0.0, with Belfry
+
+Status: decided for 1.6.0 (user, 2026-12-09); 2.0.0 is direction, confirmed when 2.0 is scheduled.
+Covers Batty (this repo) and Belfry (https://github.com/brennanMKE/Belfry, local
+`~/Developer/brennanMKE/Belfry`).
+
+## Decisions (user, 2026-12-09)
+
+1. **Local terminals survive restarts and updates through BattyHost, in 1.6.0.** BattyHost, the
+   helper from the prototype, ships in 1.6.0 behind the "Keep terminals running when Batty quits"
+   opt-in. It keeps its own local protocol (`HostProtocol` v1); the earlier plan to move it onto
+   Belfry's protocol in 1.6.0 is dropped, so the release's headline doesn't depend on new code.
+2. **Batty never requires Belfry.** Local terminals, restore and updates work with no Belfry, no
+   gateway and no network. Belfry is only for remote terminals, which the user turns on.
+3. **Remote Belfry terminals are a preview in 1.6.0,** opted into in Settings › Remote Terminals
+   (Preview), off by default. The website documents the preview and asks for feedback, which
+   shapes 2.0.0.
+4. **Belfry gets its own Mac app** for the Macs that serve terminals (the Mac minis): it installs
+   and updates Belfry's LaunchAgent, confirms pairing codes and lists paired devices. Batty doesn't
+   need it; it's only for serving Macs.
+5. **In 2.0, BattyHost builds Belfry in as a library** (direction, to confirm when 2.0 is
+   scheduled), so local and remote Tabs become one kind of terminal and any Tab can be reached
+   from another Mac. Belfry stays a library inside Batty, not a separate install Batty depends on;
+   Belfry.app stays the way to serve terminals on a Mac without Batty. This replaces the earlier
+   plan for a standalone Belfry helper to own every PTY and take over BattyHost's live terminals,
+   which was the riskiest item in the old 2.0 plan.
+
+## The shape of each release
+
+| | 1.6.0 | 2.0.0 |
+|---|---|---|
+| Headline | Update and restart keep every Session and terminal | Terminals on any of your Macs, local and remote alike |
+| Local terminals | BattyHost, `HostProtocol` v1, opt-in | BattyHost with Belfry's server built in |
+| Remote terminals | Preview, opt-in: Batty connects to Macs running Belfry.app | Full: any Batty Tab reachable from your other Macs; Belfry.app for Macs without Batty |
+| Batty needs Belfry? | No | No (it's a library inside Batty) |
+| Remote views, web UI, remote MCP | no | candidates (`docs/design/remote-views-belfry.md`) |
+
+## Architecture for 1.6.0
+
+```
+Your MacBook                                     A Mac mini (gordon)
+Batty.app                                        Belfry.app (menu bar)
+ ├─ Batty (UI)                                    ├─ install, update, pairing, devices
+ ├─ BattyHost  local PTYs, survives restarts      └─ belfry-host (LaunchAgent)
+ └─ BattyGateway (only with the preview on)             PTYs + BelfryServer (mutual TLS)
+        BelfryClient ─────── mutual TLS, pinned keys ───────▲
+```
+
+- **BattyHost** owns local PTYs and never touches the network. Unchanged protocol.
+- **BattyGateway** (#0827) is the only Batty process that holds the device key and talks to the
+  network. In 1.6.0 it's a **client only**: it connects to paired Belfry servers and relays to the
+  app (#0828). Serving this Mac's own Batty terminals to other Macs is a 2.0 item.
+- **Belfry.app** on each serving Mac runs `belfry-host`, which owns those PTYs and serves the
+  paired-device API. Terminals created there (by Batty from another Mac, by agents through the CLI,
+  by `belfry`) keep running when the client disconnects or changes networks.
+- Batty on the serving Mac itself can open those terminals over localhost like any remote ones;
+  its own local Tabs stay in BattyHost.
+
+## 1.6.0 work
+
+### Track A: update and restore (the headline; must ship)
+
+| Item | Issue | Notes |
+|---|---|---|
+| Ship-readiness test plan: real SMAppService install, real Sparkle dialog, downgrade, failures, load, logout and reboot, Prod build | #0726 | release gate |
+| Replay through `receiveReplay` instead of the racy `replaying` flag | #0803 | |
+| Sparkle update keeps every terminal (exec hand-off) | #0716 resolved | re-verify with `tools/run-sparkle-update-vm.sh` |
+| Restart, quit and reminders restore | #0798, #0805, #0808 resolved | regression checks |
+| Prod packaging: a Prod host plist (only `co.sstools.Batty.beta.host.plist` exists), flag on in Prod | new | Prod currently embeds no host |
+| Help, changelog and the Settings text for "Keep terminals running when Batty quits" | new | |
+
+"Keep terminals running" stays opt-in in 1.6.0: registering a LaunchAgent shows macOS's
+"background item added" notification and can need approval, which must only happen after the user
+asks for it (AGENTS.md progressive disclosure, #0674).
+
+### Track B: remote terminals preview (Batty side)
+
+The client milestone under umbrella #0825, in order: #0826 (dependency, flag, opt-in; merged),
+#0827 (gateway, client role; merged), #0828 (paired servers and REST relay; merged), #0836 (Belfry
+re-pin), #0829 (errors), #0830 (Settings servers, discovery, short names, agent limits), #0831
+(pairing), #0832 (the remote Tab: replay, roles, context menu, reconnect across networks), #0833
+(menus, Remote Terminals toolbar icon), #0834 (CLI and MCP, including output and summaries),
+#0835 (OIDC sign-in, only once a server requires it). The UX is in
+`docs/design/belfry-terminals-ux.md`.
+
+What the preview includes: pairing with a 6-digit code, short names for servers, remote Tabs beside
+local ones, Disconnect (⌘W) versus Close Remote Session (⌥⌘W), observe with Take Control in the
+Tab's context menu, the Remote Terminals toolbar icon, reconnecting after network and tailnet
+changes, and `batty remote` CLI and MCP verbs with limits for agents. Not included: serving this
+Mac's Batty terminals to other Macs, remote views, the web UI, remote MCP on the server.
+
+### Track C: Belfry (Belfry's repo)
+
+Filed in Belfry as 0022 to 0027 (Belfry 7fe39a3); 0023 to 0027 await the user's approval. Order:
+0021 (exit race, in progress), 0023 (paired-device API, the preview's critical path), 0024
+(`belfry pair`, `belfry devices`), 0022 (output read, alongside 0024), 0025 (exec hand-off),
+0026 (Belfry.app, built alongside 0025 but no update ships before it), 0027 (tag 0.1.0). Belfry.app
+must first remove the hand-installed `co.sstools.belfry-host` agent on the minis.
+
+- **Belfry.app:** a menu bar app (no Dock icon) that installs and uninstalls `belfry-host` as a
+  LaunchAgent with `SMAppService`, shows status, opens the pairing window and confirms codes, lists
+  paired devices and permissions, holds the limits in Settings, and updates with Sparkle.
+  Developer ID signed and notarized with the existing certificate (no new certificate, no portal
+  work; see AGENTS.md "Developer ID certificate").
+- **`belfry-host` serves the paired-device API** (mutual TLS, pairing, permissions, limits), not
+  only the browser UI and local socket as today.
+- **Updates must not end terminals:** `belfry-host` needs an exec hand-off like BattyHost's (#0716)
+  before Belfry.app ships updates; otherwise each update ends the agent work on the server.
+- **`belfry pair`** over the local socket, so a pairing can be approved from a terminal (including a
+  remote Belfry terminal) without Screen Sharing.
+- **A Belfry Beta variant, like Batty Beta** (user, 2026-12-09): "Belfry Beta.app"
+  (`co.sstools.Belfry.beta`) with its own LaunchAgent label, data folder (key, paired devices),
+  ports, Bonjour variant, local socket, `belfry-beta` CLI and Sparkle beta feed, so development
+  builds run beside the release Belfry on the same Mac. Batty Beta paired with Belfry Beta (same
+  Mac over localhost, or across Macs) is the development setup; Batty's discovery labels Beta
+  servers "gordon (Beta)".
+- Output reads and activity times for summaries (Belfry 0022).
+- **Tag `0.1.0`** when the above is in and protocol version 1 is frozen; Batty pins it.
+
+## 1.6.0 milestones (orchestrator, 2026-12-09)
+
+| Milestone | Issues, in order | Notes |
+|---|---|---|
+| M1 Keep terminals running | #0803, #0837, #0726, #0839 | #0837 needs a `scripts/` change (release signing of BattyHost), user-confirmed |
+| M2 Remote client | #0836, #0829, #0830, #0831, #0832, #0833, #0834 | #0831/#0832 two-Mac testing needs Belfry 0023 pinned |
+| M3 Prod preview and docs | #0838, #0840 | #0838 also needs the `scripts/` change for BattyGateway |
+| Later | #0835 (OIDC, once a server requires it), #0841 (Scripting docs, 1.6.x) | |
+| Belfry (its repo) | 0021, 0022, 0023, 0024, 0025, 0026, then 0027 tag with the user | |
+
+Superseded by M2, for the user to close or rewrite: #0695, #0727, #0728, #0729, #0730, #0731, #0732.
+
+## Website and feedback
+
+- A "Remote Terminals (Preview)" page: what it does, setting up Belfry.app on the serving Mac,
+  pairing, short names, the Remote Terminals icon, ⌘W versus ⌥⌘W, the CLI and MCP, limits, and
+  what isn't in the preview.
+- A clear way to send feedback from the page (and Help), so preview users shape 2.0.0. The
+  channel is the user's choice (decision 4 below).
+- Help and the changelog in the app. No onboarding, banners or prompts (AGENTS.md).
+
+## 2.0.0 direction
+
+- **One kind of terminal:** BattyHost builds in Belfry's server library (`BelfryLocalServer`
+  locally, `BelfryServer` through the gateway), so restore and remote attach run the same code and
+  any Batty Tab can be opened from another Mac. This is where the protocol move dropped from 1.6.0
+  happens, tested with the Sparkle VM runner.
+- **Belfry.app continues** for Macs without Batty, and both speak the same protocol.
+- **Candidates, shaped by preview feedback:** remote views (`docs/design/remote-views-belfry.md`),
+  the web dashboard, remote MCP, account sign-in (Portiko), "Keep terminals running" on by default.
+
+## Compatibility
+
+- Batty and Belfry interoperate through `BelfryProtocolVersion` negotiation; a mismatch is refused
+  with a clear message on both sides.
+- Local: the app and BattyHost come from the same bundle; after a Sparkle update the new app meets
+  the old host until the hand-off finishes, so each side accepts a range of `HostProtocol` versions.
+- The device key and paired-server store live under
+  `~/Library/Application Support/<bundle id>/Belfry/` from 1.6 on, so 2.0 keeps every pairing.
+
+## Release gates for 1.6.0
+
+- [ ] #0726's test plan done on Beta and on a Prod-signed build: a Sparkle update with `top`
+      running keeps the same shell pids; no zombies; the host exits when idle.
+- [ ] `tools/run-sparkle-update-vm.sh` passes on the install-and-relaunch and install-on-quit paths.
+- [ ] VM UI suite and `./build.sh unit --full` pass; the Release `-O` universal archive builds.
+- [ ] With the Settings opt-ins off, nothing is registered, nothing listens, nothing is advertised.
+- [ ] Preview: the two-Mac checklist (MacBook to a Mac mini running Belfry.app) passes; per-device
+      identity is enforced (Belfry 0007, done).
+- [ ] Help, changelog and the website preview page with a feedback link.
+
+## Risks
+
+- **The preview depends on Belfry.app**, which is new work in another repo. Track A ships without
+  it; the preview waits for it.
+- **`belfry-host` updates ending terminals** until its hand-off exists (Track C).
+- **Undocumented Secure Enclave attribute ("toid")** in a Developer ID-signed, hardened-runtime
+  build; there's a fallback to a software key (#0827).
+- **Background item approval.** Users who decline it lose "keep terminals"; Settings explains it.
+
+## Decisions (user, 2026-12-09, continued)
+
+6. **The preview ships in 1.6.0 Prod, optional.** No remote UI appears (toolbar icon, menus,
+   Tab states) until the user turns on Remote Terminals (Preview) in Settings and adds a Belfry
+   server; with no server added, Batty looks exactly as before.
+7. **Belfry tags `0.1.0` for Batty 1.6.0** and `1.0.0` for Batty 2.0.0.
+8. **"Keep terminals running" stays opt-in in 1.6.0.** Adding a Belfry server is the user's opt-in
+   to all the remote behavior.
+9. **Feedback moves to 1.7.0.** For 1.6.0, preview feedback goes through GitHub issues, linked
+   from the website's preview page and Help.
+
+## 1.7.0 ideas (user, 2026-12-09; to explore, nothing decided)
+
+- **Feedback:** Help › Send Feedback… (Help already exists, so this is one menu item) and a website
+  form, as proposed below.
+- **Telemetry:** opt-in only, off by default, explained in Settings (AGENTS.md progressive
+  disclosure).
+- **Website accounts and profiles:** a profile with the user's own background photo sets.
+- **Sharing:** background sets others can subscribe to (or follow their author), and once recipes
+  exist (`docs/design/scripting-and-recipes.md`), shared recipes. Shared recipes are code: running
+  one needs the same approval as a Project's startup commands.
+
+## Feedback channel (proposal, for 1.7.0)
+
+- **In the app:** Help › Send Feedback… (a menu item only, no button or prompt). It opens the
+  user's browser on a prefilled form with the Batty version, macOS version and whether the preview
+  is on; nothing is sent without the user submitting it, and no logs or terminal content are
+  attached.
+- **On the website:** a Feedback page with a short form (what you tried, what happened, contact
+  email optional) for people without a GitHub account, plus a "Report an issue on GitHub" link
+  using an issue template for the preview.
+- **Where it lands:** the form posts to a small endpoint on the website's server that files or
+  emails it to the user; nothing third-party. GitHub issues stay the public tracker.
