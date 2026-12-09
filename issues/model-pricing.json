@@ -1,5 +1,5 @@
 {
-  "fetched": "2026-11-30",
+  "fetched": "2026-12-08",
   "source": "https://platform.claude.com/docs/en/about-claude/pricing",
   "currency": "USD per MTok",
   "models": {
@@ -7,7 +7,7 @@
       "input": 10,
       "output": 50,
       "cache_write_5m": 12.5,
-      "cache_read": 1.0
+      "cache_read": 1
     },
     "claude-opus-5": {
       "input": 5,
