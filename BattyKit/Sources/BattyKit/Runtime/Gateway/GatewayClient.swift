@@ -1,0 +1,272 @@
+// GatewayClient.swift
+
+import BattyXPCCore
+import Darwin
+import Foundation
+import GatewayProtocol
+import HostProtocol
+import Observation
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GatewayClient")
+
+/// How the client gets its socket to BattyGateway. XPC in production; a
+/// socket pair in tests, with the test playing the gateway.
+nonisolated protocol GatewayChannelOpening: Sendable {
+    func open(completion: @escaping @Sendable (_ fd: Int32?, _ reason: String?) -> Void)
+}
+
+/// Looks up BattyGateway's Mach service (launchd starts it on demand), checks
+/// its code signature and asks it for a socket.
+nonisolated struct XPCGatewayChannelOpener: GatewayChannelOpening {
+    let machServiceName: String
+
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        nonisolated(unsafe) let connection = NSXPCConnection(machServiceName: machServiceName)
+        connection.remoteObjectInterface = XPCInterfaces.gatewayBootstrap
+        OutgoingCodeSigningEnforcement.apply(to: connection, context: "GatewayClient")
+        let once = HostOnce()
+        connection.invalidationHandler = { @Sendable in
+            if once.claim() { completion(nil, "The Remote Terminals helper isn't available.") }
+        }
+        connection.resume()
+        let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+            if once.claim() { completion(nil, error.localizedDescription) }
+            connection.invalidate()
+        } as? BattyGatewayBootstrap
+        guard let proxy else {
+            if once.claim() { completion(nil, "The Remote Terminals helper has the wrong interface.") }
+            connection.invalidate()
+            return
+        }
+        proxy.openChannel(clientKind: "app") { handle, reason in
+            // The handle owns its descriptor; keep a duplicate.
+            let fd = handle.map { dup($0.fileDescriptor) }
+            if once.claim() {
+                completion(fd.flatMap { $0 >= 0 ? $0 : nil }, reason)
+            } else if let fd, fd >= 0 {
+                Darwin.close(fd)
+            }
+            connection.invalidate()
+        }
+    }
+}
+
+/// The app's connection to BattyGateway (#0827): a hello/status exchange for
+/// now. All state lives on `queue`. A lost connection is not retried; calling
+/// `start()` again reconnects.
+nonisolated final class GatewayClient: @unchecked Sendable {
+    enum Status: Sendable, Equatable {
+        case disabled
+        case connecting
+        case connected(GatewayHelloAck)
+        case versionMismatch(gateway: Int?, app: Int)
+        case unavailable(String)
+    }
+
+    static let shared: GatewayClient = {
+        let variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
+        return GatewayClient(opener: XPCGatewayChannelOpener(machServiceName: ServiceNames.gatewayMachService(for: variant)))
+    }()
+
+    let queue = DispatchQueue(label: "co.sstools.Batty.GatewayClient")
+    private let opener: any GatewayChannelOpening
+    private let clock: any SchedulingClock
+    private let helloTimeout: Duration
+    private let protocolVersion: Int
+    private var status: Status = .disabled
+    private var fd: Int32 = -1
+    private var readSource: DispatchSourceRead?
+    private var decoder = GatewayFrameDecoder()
+    private var generation = 0
+    private var timeoutTask: Task<Void, Never>?
+    private var statusObservers: [@Sendable (Status) -> Void] = []
+
+    init(opener: any GatewayChannelOpening, clock: any SchedulingClock = SystemClock(), helloTimeout: Duration = .seconds(5), protocolVersion: Int = GatewayProtocolVersion.current) {
+        self.opener = opener
+        self.clock = clock
+        self.helloTimeout = helloTimeout
+        self.protocolVersion = protocolVersion
+    }
+
+    /// Called on the client's queue with the current status and every change.
+    func observeStatus(_ observer: @escaping @Sendable (Status) -> Void) {
+        queue.async { [self] in
+            statusObservers.append(observer)
+            observer(status)
+        }
+    }
+
+    /// Connects unless already connecting or connected.
+    func start() {
+        queue.async { [self] in
+            switch status {
+            case .connecting, .connected: return
+            default: break
+            }
+            setStatus(.connecting)
+            generation += 1
+            let current = generation
+            logger.info("connecting to the Remote Terminals helper")
+            opener.open { [weak self] fd, reason in
+                guard let self else {
+                    if let fd { Darwin.close(fd) }
+                    return
+                }
+                queue.async {
+                    guard current == self.generation, case .connecting = self.status else {
+                        if let fd { Darwin.close(fd) }
+                        return
+                    }
+                    guard let fd else {
+                        self.fail(.unavailable(reason ?? "The Remote Terminals helper isn't available."))
+                        return
+                    }
+                    self.adopt(fd: fd)
+                }
+            }
+        }
+    }
+
+    func stop() {
+        queue.async { [self] in
+            generation += 1
+            closeSocket()
+            setStatus(.disabled)
+        }
+    }
+
+    private func adopt(fd: Int32) {
+        self.fd = fd
+        SIGPIPESuppression.apply(to: fd)
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        decoder = GatewayFrameDecoder()
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.readAvailable() }
+        source.setCancelHandler { Darwin.close(fd) }
+        readSource = source
+        source.resume()
+        write(.hello(GatewayHello(protocolVersion: protocolVersion, clientKind: "app")))
+        let current = generation
+        let clock = clock
+        let timeout = helloTimeout
+        timeoutTask = Task { [weak self] in
+            await clock.sleep(for: timeout)
+            guard let self, !Task.isCancelled else { return }
+            self.queue.async {
+                guard current == self.generation, case .connecting = self.status else { return }
+                self.fail(.unavailable("The Remote Terminals helper didn't answer."))
+            }
+        }
+    }
+
+    private func readAvailable() {
+        guard fd >= 0 else { return }
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        if count < 0, errno == EAGAIN || errno == EINTR { return }
+        guard count > 0 else {
+            if case .versionMismatch = status {
+                closeSocket()
+            } else {
+                fail(.unavailable("The Remote Terminals helper closed the connection."))
+            }
+            return
+        }
+        let frames: [GatewayFrame]
+        do {
+            frames = try decoder.append(Data(buffer[0..<count]))
+        } catch {
+            fail(.unavailable("The Remote Terminals helper sent a bad frame: \(error)"))
+            return
+        }
+        for frame in frames {
+            guard fd >= 0, let message = try? GatewayMessage(frame: frame) else { continue }
+            handle(message)
+        }
+    }
+
+    private func handle(_ message: GatewayMessage) {
+        switch message {
+        case .helloAck(let ack):
+            guard case .connecting = status else { return }
+            logger.info("connected to the Remote Terminals helper pid=\(ack.pid, privacy: .public) key ready=\(ack.key.isReady, privacy: .public)")
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            setStatus(.connected(ack))
+        case .status(let key):
+            guard case .connected(var ack) = status else { return }
+            ack.key = key
+            setStatus(.connected(ack))
+        case .error(let error) where error.code == .protocolMismatch:
+            logger.error("Remote Terminals helper protocol mismatch: \(error.message, privacy: .public)")
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            setStatus(.versionMismatch(gateway: nil, app: protocolVersion))
+        case .error(let error):
+            logger.error("Remote Terminals helper error \(error.code.rawValue, privacy: .public): \(error.message, privacy: .public)")
+        case .hello:
+            break
+        }
+    }
+
+    private func write(_ message: GatewayMessage) {
+        guard fd >= 0 else { return }
+        var data = message.encoded()
+        while fd >= 0, !data.isEmpty {
+            let written = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            if written > 0 {
+                data.removeFirst(written)
+            } else if written < 0, errno == EINTR {
+                continue
+            } else {
+                fail(.unavailable("Writing to the Remote Terminals helper failed (errno \(errno))."))
+                return
+            }
+        }
+    }
+
+    private func closeSocket() {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        readSource?.cancel()
+        readSource = nil
+        fd = -1
+    }
+
+    private func fail(_ newStatus: Status) {
+        logger.notice("Remote Terminals helper connection: \(String(describing: newStatus), privacy: .public)")
+        closeSocket()
+        setStatus(newStatus)
+    }
+
+    private func setStatus(_ newStatus: Status) {
+        status = newStatus
+        statusObservers.forEach { $0(newStatus) }
+    }
+}
+
+/// Settings' main-actor view of the client.
+@MainActor
+@Observable
+final class GatewayClientStatusModel {
+    static let shared = GatewayClientStatusModel(client: .shared)
+
+    private(set) var status: GatewayClient.Status = .disabled
+    @ObservationIgnored let client: GatewayClient
+    @ObservationIgnored private var observing = false
+
+    init(client: GatewayClient) {
+        self.client = client
+    }
+
+    /// Starts mirroring status; idempotent. Called from a Settings action,
+    /// never from `body`.
+    func observe() {
+        guard !observing else { return }
+        observing = true
+        client.observeStatus { [weak self] status in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.status = status } }
+        }
+    }
+}

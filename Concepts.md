@@ -148,6 +148,15 @@ The actual running terminal — one libghostty surface with a PTY, a shell proce
 - **Identity:** the helper's records are keyed by the Tab's id.
 - In user-facing copy say "terminals" and "background helper", not "sessions".
 
+## Remote Terminals gateway (BattyGateway)
+
+**Batty Beta only, behind `FeatureFlags.remoteTerminals` and the Settings › Advanced › Remote Terminals (Preview) opt-in (#0827).** A per-user LaunchAgent, `BattyGateway`, embedded at `Contents/Resources/bin/BattyGateway` with no entitlements. It is the only process that holds this Mac's Belfry device key (`~/Library/Application Support/<bundle id>/Belfry/device.key`) and the only one that makes Belfry connections; the app never does Belfry TLS.
+
+- **Registered** only when the user turns the opt-in on; turning it off unregisters it. launchd starts it on the app's XPC lookup, and it exits when its last client closes.
+- **Channel:** XPC hands the app one end of a socket pair (the BattyHost pattern, with the code-signing check on the XPC connection); GatewayProtocol frames go over the socket.
+- **Key:** a load failure never replaces the key; the gateway reports it and the file is left as it is.
+- In user-facing copy say "background helper".
+
 ---
 
 # Layout & UI primitives

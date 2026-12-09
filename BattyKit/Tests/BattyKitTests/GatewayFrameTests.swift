@@ -1,0 +1,58 @@
+// GatewayFrameTests.swift
+
+import BattyGatewayCore
+import Foundation
+import GatewayProtocol
+import Testing
+
+nonisolated struct GatewayFrameTests {
+    static let messages: [GatewayMessage] = [
+        .hello(GatewayHello(protocolVersion: 1, clientKind: "app")),
+        .helloAck(GatewayHelloAck(protocolVersion: 1, gatewayVersion: "t", pid: 7, key: .ready(GatewayKeyInfo(protection: .secureEnclave, fallbackReason: nil, pin: "ab")))),
+        .helloAck(GatewayHelloAck(protocolVersion: 1, gatewayVersion: "t", pid: 7, key: .failed(reason: "nope"))),
+        .status(.ready(GatewayKeyInfo(protection: .software, fallbackReason: "no enclave", pin: "cd"))),
+        .error(GatewayErrorReply(code: .protocolMismatch, message: "m")),
+    ]
+
+    @Test func roundTripsEveryMessage() throws {
+        var decoder = GatewayFrameDecoder()
+        let frames = try decoder.append(Self.messages.reduce(Data()) { $0 + $1.encoded() })
+        #expect(try frames.map { try GatewayMessage(frame: $0) } == Self.messages)
+    }
+
+    @Test func decodesAcrossSplitReads() throws {
+        var decoder = GatewayFrameDecoder()
+        var frames: [GatewayFrame] = []
+        for byte in Self.messages.reduce(Data(), { $0 + $1.encoded() }) {
+            frames += try decoder.append(Data([byte]))
+        }
+        #expect(try frames.map { try GatewayMessage(frame: $0) } == Self.messages)
+    }
+
+    @Test func rejectsOversizeFrame() {
+        var decoder = GatewayFrameDecoder()
+        let length = GatewayFrame.maxFrameLength + 1
+        var data = Data()
+        withUnsafeBytes(of: length.bigEndian) { data.append(contentsOf: $0) }
+        #expect(throws: GatewayFrameError.oversize(length)) { try decoder.append(data) }
+    }
+
+    @Test func rejectsUnknownType() {
+        var decoder = GatewayFrameDecoder()
+        #expect(throws: GatewayFrameError.unknownType(99)) { try decoder.append(Data([0, 0, 0, 1, 99])) }
+    }
+}
+
+nonisolated struct GatewayLaunchArgumentsTests {
+    @Test func noArgumentsServes() {
+        #expect(GatewayLaunchArguments.parse(["BattyGateway"]) == .serve)
+    }
+
+    @Test func selfCheckFlag() {
+        #expect(GatewayLaunchArguments.parse(["BattyGateway", "--self-check"]) == .selfCheck)
+    }
+
+    @Test func unknownArgumentsServe() {
+        #expect(GatewayLaunchArguments.parse(["BattyGateway", "--bogus"]) == .serve)
+    }
+}

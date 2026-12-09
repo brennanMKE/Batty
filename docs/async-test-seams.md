@@ -491,7 +491,7 @@ XNU raises `NOTE_EXIT` before the child becomes a zombie, so `waitpid(pid, &stat
 
 ## 9. Pipes and sockets: no SIGPIPE (#0810)
 
-The test process, like the app, keeps SIGPIPE at its default, so one write to a pipe or socket whose reader is gone kills the whole run (every unfinished test then reports as failed). Only BattyHost ignores SIGPIPE process-wide.
+The test process, like the app, keeps SIGPIPE at its default, so one write to a pipe or socket whose reader is gone kills the whole run (every unfinished test then reports as failed). Only BattyHost and BattyGateway ignore SIGPIPE process-wide.
 
 - Any fd that test or production code writes in-process gets `SIGPIPESuppression.apply(to:)` (`HostProtocol`). It sets `F_SETNOSIGPIPE`, which covers pipes and sockets, is harmless on a PTY master, and stays with the open file description across `dup` and fd passing. The write then fails with `EPIPE`.
 - Never change the process's SIGPIPE disposition in a test. A test that needs a non-default disposition to prove something uses another signal (`PTYShimTests/childSignalDispositionsAreDefault()` uses SIGVTALRM).

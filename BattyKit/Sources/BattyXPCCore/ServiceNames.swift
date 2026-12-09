@@ -172,6 +172,34 @@ public nonisolated enum ServiceNames {
     /// `hostCheckNotification(for:)` for `current`, what BattyHost listens for.
     public static var hostCheckNotification: String { hostCheckNotification(for: current) }
 
+    // MARK: - BattyGateway (#0827, Remote Terminals, Beta only)
+    //
+    // The same four-string rule as the host. Only Beta embeds a gateway
+    // plist; Prod's names exist so they can be checked never to collide.
+
+    /// `variant`'s gateway launch agent `Label`.
+    public static func gatewayLabel(for variant: Variant) -> String {
+        "\(variant.appBundleIdentifier).gateway"
+    }
+
+    /// `variant`'s gateway Mach service, what the app connects to.
+    public static func gatewayMachService(for variant: Variant) -> String {
+        "\(gatewayLabel(for: variant)).xpc"
+    }
+
+    /// `variant`'s gateway launch agent plist filename, inside
+    /// `Contents/Library/LaunchAgents/`.
+    public static func gatewayAgentPlistName(for variant: Variant) -> String {
+        "\(gatewayLabel(for: variant)).plist"
+    }
+
+    /// The gateway binary's path relative to the bundle root, the plist's
+    /// `BundleProgram`.
+    public static let gatewayBundleProgram = "Contents/Resources/bin/BattyGateway"
+
+    /// The gateway Mach service for `current`, what BattyGateway listens on.
+    public static var gatewayMachService: String { gatewayMachService(for: current) }
+
     // MARK: - Baked "current" variant (bare Mach-Os only)
     //
     // `batty` and `BattyBroker` are bare Mach-Os at `Contents/Resources/bin/`

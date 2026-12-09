@@ -1,0 +1,118 @@
+// GatewayMessage.swift
+
+import Foundation
+
+public nonisolated struct GatewayHello: Codable, Sendable, Equatable {
+    public var protocolVersion: Int
+    public var clientKind: String
+
+    public init(protocolVersion: Int, clientKind: String) {
+        self.protocolVersion = protocolVersion
+        self.clientKind = clientKind
+    }
+}
+
+public nonisolated enum GatewayKeyProtection: String, Codable, Sendable, Equatable {
+    case secureEnclave
+    case software
+}
+
+public nonisolated struct GatewayKeyInfo: Codable, Sendable, Equatable {
+    public var protection: GatewayKeyProtection
+    /// Why a Secure Enclave key was asked for and a software key made. Known
+    /// only to the run that created the key.
+    public var fallbackReason: String?
+    /// Hex `KeyPin` of the device key, for pairing.
+    public var pin: String
+
+    public init(protection: GatewayKeyProtection, fallbackReason: String?, pin: String) {
+        self.protection = protection
+        self.fallbackReason = fallbackReason
+        self.pin = pin
+    }
+}
+
+public nonisolated enum GatewayKeyStatus: Codable, Sendable, Equatable {
+    case ready(GatewayKeyInfo)
+    case failed(reason: String)
+
+    public var isReady: Bool {
+        if case .ready = self { true } else { false }
+    }
+}
+
+public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
+    public var protocolVersion: Int
+    public var gatewayVersion: String
+    public var pid: Int32
+    public var key: GatewayKeyStatus
+
+    public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus) {
+        self.protocolVersion = protocolVersion
+        self.gatewayVersion = gatewayVersion
+        self.pid = pid
+        self.key = key
+    }
+}
+
+public nonisolated struct GatewayErrorReply: Codable, Sendable, Equatable {
+    public enum Code: String, Codable, Sendable {
+        case protocolMismatch
+        case helloRequired
+        case malformed
+    }
+
+    public var code: Code
+    public var message: String
+
+    public init(code: Code, message: String) {
+        self.code = code
+        self.message = message
+    }
+}
+
+public nonisolated enum GatewayMessage: Sendable, Equatable {
+    case hello(GatewayHello)
+    case helloAck(GatewayHelloAck)
+    /// Gateway to app, pushed when the key status changes.
+    case status(GatewayKeyStatus)
+    case error(GatewayErrorReply)
+
+    public var type: GatewayMessageType {
+        switch self {
+        case .hello: .hello
+        case .helloAck: .helloAck
+        case .status: .status
+        case .error: .error
+        }
+    }
+
+    public func encoded() -> Data {
+        frame().encoded()
+    }
+
+    public func frame() -> GatewayFrame {
+        let encoder = JSONEncoder()
+        let payload: Data? = switch self {
+        case .hello(let value): try? encoder.encode(value)
+        case .helloAck(let value): try? encoder.encode(value)
+        case .status(let value): try? encoder.encode(value)
+        case .error(let value): try? encoder.encode(value)
+        }
+        return GatewayFrame(type: type, payload: payload ?? Data())
+    }
+
+    public init(frame: GatewayFrame) throws(GatewayFrameError) {
+        let decoder = JSONDecoder()
+        do {
+            switch frame.type {
+            case .hello: self = .hello(try decoder.decode(GatewayHello.self, from: frame.payload))
+            case .helloAck: self = .helloAck(try decoder.decode(GatewayHelloAck.self, from: frame.payload))
+            case .status: self = .status(try decoder.decode(GatewayKeyStatus.self, from: frame.payload))
+            case .error: self = .error(try decoder.decode(GatewayErrorReply.self, from: frame.payload))
+            }
+        } catch {
+            throw .malformed(frame.type)
+        }
+    }
+}

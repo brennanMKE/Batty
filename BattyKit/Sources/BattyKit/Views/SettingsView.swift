@@ -595,7 +595,7 @@ private struct AdvancedSettingsView: View {
                 HostTerminalSettings()
             }
             if let flags = store?.featureFlags, RemoteTerminalsSettingsModel.sectionVisible(flags: flags) {
-                RemoteTerminalsSettings()
+                RemoteTerminalsSettings(flags: flags)
             }
             Section("Memory") {
                 FootprintSoftLimitRow()

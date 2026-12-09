@@ -29,6 +29,10 @@ let package = Package(
             name: "BattyHost",
             targets: ["BattyHost"]
         ),
+        .executable(
+            name: "BattyGateway",
+            targets: ["BattyGateway"]
+        ),
     ],
     dependencies: [
         .package(
@@ -43,7 +47,7 @@ let package = Package(
         ),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
         // Belfry client milestone pin (#0825). The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", revision: "bd367dcbb693b94df0e554b34131407e1f1c3376"),
+        .package(url: "https://github.com/brennanMKE/Belfry", revision: "7c54018d888a18878aac8a6101f044851bd95d94"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)
@@ -86,10 +90,32 @@ let package = Package(
             dependencies: ["BattyXPCCore", "HostProtocol", "PTYShim"],
             swiftSettings: swiftSettings
         ),
+        // The app/BattyGateway wire types (#0827). Foundation only, so the app
+        // links it without any Belfry identity or client code.
+        .target(
+            name: "GatewayProtocol",
+            swiftSettings: swiftSettings
+        ),
+        // BattyGateway's logic, a library so tests can reach it. Dependency-free
+        // like BattyHost (never BattyKit); the only target holding Belfry's
+        // device key and client.
+        .target(
+            name: "BattyGatewayCore",
+            dependencies: [
+                "GatewayProtocol",
+                "BattyXPCCore",
+                "HostProtocol",
+                .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryClient", package: "Belfry"),
+                .product(name: "BelfryProtocol", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
         .target(
             name: "BattyKit",
             dependencies: [
                 "BattyCLICore",
+                "GatewayProtocol",
                 "BattyXPCCore",
                 "HostProtocol",
                 .product(name: "GhosttyKit", package: "libghostty-spm"),
@@ -132,6 +158,13 @@ let package = Package(
             dependencies: ["BattyHostCore", "BattyXPCCore", "HostProtocol"],
             swiftSettings: swiftSettings
         ),
+        // #0827: the Remote Terminals LaunchAgent, the only process holding
+        // this Mac's Belfry device key. Embedded by "Embed Gateway", Beta only.
+        .executableTarget(
+            name: "BattyGateway",
+            dependencies: ["BattyGatewayCore", "GatewayProtocol", "BattyXPCCore", "HostProtocol"],
+            swiftSettings: swiftSettings
+        ),
         // Renders website/docs/snippets/ (tools/build-agent-snippets.sh).
         .executableTarget(
             name: "BattyAgentSnippets",
@@ -148,8 +181,10 @@ let package = Package(
             name: "BattyKitTests",
             dependencies: [
                 "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim",
+                "BattyGatewayCore", "GatewayProtocol",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
             ],
             resources: [
                 .copy("Fixtures"),
