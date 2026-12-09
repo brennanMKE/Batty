@@ -45,14 +45,14 @@ struct RemoteTerminalsMenuTests {
         #expect(commands(state(servers: [])).isEmpty)
     }
 
-    @Test func paletteOneServerHasUnnamedNewRemoteSession() {
+    @Test func paletteOneServerHasUnnamedNewRemoteTerminal() {
         let titles = commands(state()).map(\.title)
-        #expect(titles == ["New Remote Session", "New Remote Session\u{2026}", "Show Remote Terminals\u{2026}"])
+        #expect(titles == ["New Remote Terminal", "New Remote Terminal\u{2026}", "Show Remote Terminals\u{2026}"])
     }
 
     @Test func paletteTwoServersHaveOneEntryEachByShortName() {
         let titles = commands(state(servers: [Self.gordon, Self.joe])).map(\.title)
-        #expect(titles.prefix(2) == ["New Remote Session on gordon", "New Remote Session on joe"])
+        #expect(titles.prefix(2) == ["New Remote Terminal on gordon", "New Remote Terminal on joe"])
     }
 
     @Test func paletteIdsAreStableAndContentDerived() {

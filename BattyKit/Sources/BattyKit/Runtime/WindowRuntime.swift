@@ -1615,12 +1615,12 @@ public final class WindowRuntime {
 }
 
 public enum RemoteSheet: Identifiable, Equatable, Sendable {
-    case newSession(preselectedPin: String?)
+    case newTerminal(preselectedPin: String?)
     case terminals
 
     public var id: String {
         switch self {
-        case .newSession: "newSession"
+        case .newTerminal: "newTerminal"
         case .terminals: "terminals"
         }
     }

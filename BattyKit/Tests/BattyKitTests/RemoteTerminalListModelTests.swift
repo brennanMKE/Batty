@@ -132,12 +132,12 @@ struct RemoteTerminalListModelTests {
 
     @Test func openHereRowShowsTab() {
         let actions = RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), openHere: true)
-        #expect(actions == [.showTab, .closeRemoteSession])
+        #expect(actions == [.showTab, .endRemoteTerminal])
     }
 
     @Test func ownRunningRowOffersControlFirst() {
         let actions = RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), openHere: false)
-        #expect(actions == [.control, .observe, .closeRemoteSession])
+        #expect(actions == [.control, .observe, .endRemoteTerminal])
     }
 
     @Test func othersTerminalOffersObserveOnly() {
@@ -170,6 +170,12 @@ struct RemoteTerminalListModelTests {
         return rows(model).first
     }
 
+    @Test func endActionTitleSaysEndRemoteTerminal() async {
+        terminals([Self.terminal("t1")])
+        guard let row = await loadedRow(model()) else { Issue.record("no row"); return }
+        #expect(row.title(for: .endRemoteTerminal) == "End Remote Terminal\u{2026}")
+    }
+
     @Test func controlAttachesAsController() async {
         terminals([Self.terminal("t1")])
         device(["controlOwn"])
@@ -189,24 +195,24 @@ struct RemoteTerminalListModelTests {
         #expect(recorder.opened.first?.1 == .attach(terminalID: "t1", role: .observer))
     }
 
-    @Test func closeRemoteSessionOfOpenTabUsesTheTab() async {
+    @Test func endRemoteTerminalOfOpenTabUsesTheTab() async {
         terminals([Self.terminal("t1")])
         let recorder = Recorder()
         let tabID = UUID()
         recorder.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "t1", tabID: tabID, isController: true)]
         let model = model(recorder: recorder)
         guard let row = await loadedRow(model) else { Issue.record("no row"); return }
-        #expect(!(await model.perform(.closeRemoteSession, row: row, server: Self.gordon)))
+        #expect(!(await model.perform(.endRemoteTerminal, row: row, server: Self.gordon)))
         #expect(recorder.closed == [tabID])
         #expect(!calls.calls.contains { $0.kind == "terminate" })
     }
 
-    @Test func closeRemoteSessionWithoutTabTerminatesAndReloads() async {
+    @Test func endRemoteTerminalWithoutTabTerminatesAndReloads() async {
         terminals([Self.terminal("t1")])
         let model = model()
         guard let row = await loadedRow(model) else { Issue.record("no row"); return }
         let before = calls.calls.filter { $0.kind == "terminals" }.count
-        await model.perform(.closeRemoteSession, row: row, server: Self.gordon)
+        await model.perform(.endRemoteTerminal, row: row, server: Self.gordon)
         #expect(calls.calls.contains(.terminate(GatewayServerTarget(pin: "aa11"), id: "t1")))
         #expect(calls.calls.filter { $0.kind == "terminals" }.count == before + 1)
     }
@@ -225,7 +231,7 @@ struct RemoteTerminalListModelTests {
         calls.answer("terminate", pin: "aa11", with: .failure(.noAddress(pin: "x")))
         let model = model()
         guard let row = await loadedRow(model) else { Issue.record("no row"); return }
-        await model.perform(.closeRemoteSession, row: row, server: Self.gordon)
+        await model.perform(.endRemoteTerminal, row: row, server: Self.gordon)
         #expect(model.sections[0].actionError == RemoteTerminalError(.noAddress(pin: "x"), operation: .terminate, serverName: "gordon").message)
     }
 

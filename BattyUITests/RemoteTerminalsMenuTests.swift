@@ -19,7 +19,7 @@ nonisolated final class RemoteTerminalsMenuTests: XCTestCase {
         app.menuBars.firstMatch.menuBarItems["File"].click()
         let menuBar = app.menuBars.firstMatch
         XCTAssertTrue(menuBar.menuItems["New Window"].waitForExistence(timeout: 5))
-        for identifier in ["menu.file.newRemoteSession", "menu.file.showRemoteTerminals", "menu.file.closeRemoteSession"] {
+        for identifier in ["menu.file.newRemoteTerminal", "menu.file.showRemoteTerminals", "menu.file.endRemoteTerminal"] {
             XCTAssertFalse(menuBar.menuItems[identifier].exists, "\(identifier) must be hidden with the opt-in off")
         }
         app.typeKey(.escape, modifierFlags: [])

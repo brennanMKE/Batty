@@ -37,10 +37,10 @@ struct RemoteTerminalListView: View {
             pendingClose.map { "End \($0.row.name) on \($0.server.name)? Its program stops." } ?? "",
             isPresented: Binding(get: { pendingClose != nil }, set: { if !$0 { pendingClose = nil } })
         ) {
-            Button("Close Remote Session", role: .destructive) {
+            Button("End Remote Terminal", role: .destructive) {
                 guard let pending = pendingClose else { return }
                 pendingClose = nil
-                Task { await model.perform(.closeRemoteSession, row: pending.row, server: pending.server) }
+                Task { await model.perform(.endRemoteTerminal, row: pending.row, server: pending.server) }
             }
             Button("Cancel", role: .cancel) { pendingClose = nil }
         }
@@ -78,7 +78,7 @@ struct RemoteTerminalListView: View {
     }
 
     private func run(_ action: RemoteTerminalListModel.Action, row: RemoteTerminalListModel.Row, server: RemoteServerRef) {
-        if action == .closeRemoteSession {
+        if action == .endRemoteTerminal {
             pendingClose = (row, server)
             return
         }

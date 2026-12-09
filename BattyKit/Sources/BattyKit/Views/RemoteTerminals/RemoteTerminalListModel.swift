@@ -22,7 +22,7 @@ struct OpenRemoteTab: Equatable {
 @Observable
 final class RemoteTerminalListModel {
     enum Action: Equatable, Hashable {
-        case showTab, control, observe, closeRemoteSession, forget
+        case showTab, control, observe, endRemoteTerminal, forget
     }
 
     struct Row: Identifiable, Equatable {
@@ -45,7 +45,7 @@ final class RemoteTerminalListModel {
                 isRunning
                     ? String(localized: "Observe", comment: "Remote Terminals list: open the terminal read-only")
                     : String(localized: "Show Output", comment: "Remote Terminals list: open an ended terminal's output")
-            case .closeRemoteSession: String(localized: "Close Remote Session\u{2026}", comment: "Remote Terminals list: end the terminal on its server")
+            case .endRemoteTerminal: String(localized: "End Remote Terminal\u{2026}", comment: "Remote Terminals list: end the terminal on its server")
             case .forget: String(localized: "Forget", comment: "Remote Terminals list: remove an ended terminal's record")
             }
         }
@@ -227,7 +227,7 @@ final class RemoteTerminalListModel {
             if access.offers(.control, on: terminal) { actions.append(.control) }
             if access.offers(.observe, on: terminal) { actions.append(.observe) }
         }
-        if canEnd { actions.append(.closeRemoteSession) }
+        if canEnd { actions.append(.endRemoteTerminal) }
         return actions
     }
 
@@ -243,7 +243,7 @@ final class RemoteTerminalListModel {
             guard let tabID = row.openTabID else { return false }
             showTab(tabID)
             return true
-        case .closeRemoteSession:
+        case .endRemoteTerminal:
             let result: Result<Void, GatewayCallError>
             if let tabID = row.openTabID {
                 result = await closeOpenTab(tabID)
@@ -300,7 +300,7 @@ extension RemoteTerminalListModel {
                     }
                 }
             },
-            closeOpenTab: { tabID in await store.closeRemoteSession(tabID: tabID) },
+            closeOpenTab: { tabID in await store.endRemoteTerminal(tabID: tabID) },
             directory: .shared
         )
     }

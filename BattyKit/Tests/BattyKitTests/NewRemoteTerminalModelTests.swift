@@ -1,32 +1,32 @@
-// NewRemoteSessionModelTests.swift
+// NewRemoteTerminalModelTests.swift
 
 @testable import BattyKit
 import Foundation
 import Testing
 
 @MainActor
-struct NewRemoteSessionModelTests {
+struct NewRemoteTerminalModelTests {
     private let testDefaults = TestDefaults()
     private var defaults: UserDefaults { testDefaults.defaults }
     static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
     static let joe = RemoteServerRef(pin: "bb22", name: "joe")
 
-    private func model(preselected: String? = nil, focused: String? = nil) -> NewRemoteSessionModel {
-        NewRemoteSessionModel(servers: [Self.gordon, Self.joe], preselectedPin: preselected, focusedTabPin: focused, defaults: defaults)
+    private func model(preselected: String? = nil, focused: String? = nil) -> NewRemoteTerminalModel {
+        NewRemoteTerminalModel(servers: [Self.gordon, Self.joe], preselectedPin: preselected, focusedTabPin: focused, defaults: defaults)
     }
 
     @Test func preselectsTheFocusedRemoteTabsServer() {
-        defaults.set("aa11", forKey: NewRemoteSessionModel.lastServerPinKey)
+        defaults.set("aa11", forKey: NewRemoteTerminalModel.lastServerPinKey)
         #expect(model(focused: "bb22").selectedPin == "bb22")
     }
 
     @Test func preselectsTheLastUsedServer() {
-        defaults.set("bb22", forKey: NewRemoteSessionModel.lastServerPinKey)
+        defaults.set("bb22", forKey: NewRemoteTerminalModel.lastServerPinKey)
         #expect(model().selectedPin == "bb22")
     }
 
     @Test func fallsBackToTheFirstServer() {
-        defaults.set("gone", forKey: NewRemoteSessionModel.lastServerPinKey)
+        defaults.set("gone", forKey: NewRemoteTerminalModel.lastServerPinKey)
         #expect(model(focused: "unknown").selectedPin == "aa11")
     }
 
@@ -57,12 +57,12 @@ struct NewRemoteSessionModelTests {
         let opened = model.open(using: { _, _, pane in seenPane = pane; return TabRuntime() }, paneID: paneID)
         #expect(opened)
         #expect(seenPane == paneID)
-        #expect(defaults.string(forKey: NewRemoteSessionModel.lastServerPinKey) == "bb22")
+        #expect(defaults.string(forKey: NewRemoteTerminalModel.lastServerPinKey) == "bb22")
     }
 
     @Test func failedOpenDoesNotRecordTheServer() {
         let model = model(preselected: "bb22")
         #expect(!model.open(using: { _, _, _ in nil }, paneID: nil))
-        #expect(defaults.string(forKey: NewRemoteSessionModel.lastServerPinKey) == nil)
+        #expect(defaults.string(forKey: NewRemoteTerminalModel.lastServerPinKey) == nil)
     }
 }

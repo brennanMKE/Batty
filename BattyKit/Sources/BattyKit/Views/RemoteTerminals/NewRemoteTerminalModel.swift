@@ -1,12 +1,12 @@
-// NewRemoteSessionModel.swift
+// NewRemoteTerminalModel.swift
 
 import Foundation
 import Observation
 
-/// File › New Remote Session…: a server and an optional folder.
+/// File › New Remote Terminal…: a server and an optional folder.
 @MainActor
 @Observable
-final class NewRemoteSessionModel {
+final class NewRemoteTerminalModel {
     static let lastServerPinKey = "co.sstools.Batty.remoteTerminals.lastServerPin"
 
     let servers: [RemoteServerRef]

@@ -1,6 +1,6 @@
 # Belfry terminals: UI and UX design
 
-Status: design proposal, 2026-12-08, **revision 4** after the user's reviews the same day. No code.
+Status: design proposal, 2026-12-08, **revision 4** after the user's reviews the same day. No code. Naming revised 2026-12-09 by #0858: "Remote Session" became "Remote Terminal" (New Remote Terminal, End Remote Terminal).
 Written for the engineer who plans #0830 to #0835 from it. Mockups of every screen named here are
 in the companion page (published by the orchestrator from `belfry-ux/index.html`).
 
@@ -23,8 +23,8 @@ unless told to end; a Project should be able to set the path on the Belfry serve
 What changed from the first draft, by the user's feedback item:
 
 1. **Menu titles no longer name the server.** The item that ends a remote terminal is File ›
-   **Close Remote Session** on ⌥⌘W. ⌘W on a remote Tab only disconnects. "End Terminal on ⟨server⟩…"
-   is gone everywhere; "Close Remote Session" is the one term (Q2).
+   **End Remote Terminal** on ⌥⌘W. ⌘W on a remote Tab only disconnects. "End Terminal on ⟨server⟩…"
+   is gone everywhere; "End Remote Terminal" is the one term (Q2; renamed from "Close Remote Session" by #0858).
 2. **Typing `exit` ends a remote terminal**, and the Tab then behaves exactly as a local Tab does
    when its shell exits: it closes (Q2 "After the terminal ends").
 3. **⌥⌘W is the explicit act.** It doesn't confirm, except when it would cut off another attached
@@ -47,7 +47,7 @@ What changed from the first draft, by the user's feedback item:
    called "Disconnected" is now **Can't connect**, so the two never read alike.
 
 Conflicts found while checking: ⌥⌘W is today AppKit's **Close All** (Q2 "⌥⌘W today"); "Remote
-Session" sits close to Batty's **Session** (open question 1); and Belfry lets a remote device set
+Session" sat close to Batty's **Session** (open question 1, decided by #0858: "Remote Terminal"); and Belfry lets a remote device set
 labels only at create, so an agent's reason can't change later (asks of Belfry).
 
 ## Revision 4 (user review, 2026-12-08): actions move to the Tab context menu
@@ -69,7 +69,7 @@ What changed:
    close group, mirrored in the Tab menu and the Command Palette. Exact items per state are in Q6
    "The Tab's context menu". Local Tabs' menus are unchanged.
 4. **Disconnect is an explicit item.** On a connected remote Tab the ⌘W item reads **Disconnect**
-   (it read Close Tab with a subtitle in revision 2), next to **Close Remote Session** (⌥⌘W).
+   (it read Close Tab with a subtitle in revision 2), next to **End Remote Terminal** (⌥⌘W).
 5. **"Observe Instead" is now "Observe Only".**
 6. **Typing into an observed Tab** pulses the chip's glyph once; no text appears in the Pane (Q6).
 7. **Being demoted** changes the chip glyph, and posts one Bell Feed row only if it interrupted
@@ -88,8 +88,8 @@ in the same Tab bar as local Tabs, reorders with them, and takes the same keys. 
 and the whole design is about making those two things obvious without adding noise:
 
 1. **Closing the Tab is not ending the terminal.** ⌘W disconnects this Mac's view. The terminal
-   belongs to the server and keeps running. Ending it takes its own key, ⌥⌘W (**Close Remote
-   Session**), or `exit` typed in its shell.
+   belongs to the server and keeps running. Ending it takes its own key, ⌥⌘W (**End Remote
+   Terminal**), or `exit` typed in its shell.
 2. **You may not be the one typing.** A terminal has one controller and any number of observers.
    The other party can be another Mac or an agent.
 
@@ -104,11 +104,11 @@ off, nothing below exists.
 | **Paired server** | A Belfry server this Mac has paired with (6-digit code). |
 | **Short name** | The user's own name for a paired server on this Mac: `a-z`, `0-9`, `-`. Set at pairing, changed with Rename…. Shown everywhere and accepted by `--server`. Stored by Batty, never sent to the server. |
 | **Remote Tab** | A Tab whose Terminal Session lives on a paired server. "Local Tab" is every other terminal Tab. |
-| **Remote session** | The UI's name for a remote Terminal Session: the terminal on the server, whether or not a Tab shows it. Used in **New Remote Session** and **Close Remote Session**. Lists and the toolbar icon say **Remote Terminals**. It is not a Batty **Session** (see open question 1). |
+| **Remote Terminal** | A terminal running on a Paired Server, shown in a Tab of an ordinary Session, whether or not a Tab shows it right now. Used in **New Remote Terminal** and **End Remote Terminal**; lists and the toolbar icon say **Remote Terminals**. Never "Remote Terminal": a Batty **Session** is the Sidebar item (#0858). |
 | **Controller / Observer** | The one client whose input and size drive the terminal / a read-only client that renders the controller's grid. |
 | **Disconnect** | Close this Mac's view; the terminal keeps running. ⌘W. On a connected remote Tab the ⌘W menu item reads **Disconnect** (revision 4). Replaces "detach" from revision 1. |
-| **Close Remote Session** | Stop the terminal on the server (`DELETE /v1/terminals/{id}`) and close its Tab. ⌥⌘W. Replaces "End Terminal". |
-| **Ended** | The state of a terminal whose program has exited (`exited(code)`), by `exit`, by Close Remote Session or by itself. |
+| **End Remote Terminal** | Stop the terminal on the server (`DELETE /v1/terminals/{id}`) and close its Tab. ⌥⌘W. Replaces "End Terminal" and "Close Remote Session". |
+| **Ended** | The state of a terminal whose program has exited (`exited(code)`), by `exit`, by End Remote Terminal or by itself. |
 | **Forget** | Drop an ended terminal's record on the server (`POST …/forget`). |
 | **Can't connect** | A remote Tab whose retries have stopped: unpaired, not permitted, sign-in needed. Was "Disconnected" in revision 1. |
 | **Remote Terminals icon / popover** | The toolbar button beside Reminders and the Bell Feed, and its list of active remote terminals. Hidden when the list is empty. |
@@ -127,8 +127,8 @@ names, not long hostnames."
 **Every paired server has one short name, chosen by the user, and Batty shows that name and only
 that name wherever a server is named:**
 
-- the server choices under File › New Remote Session, the + context menu and the New Remote
-  Session bar;
+- the server choices under File › New Remote Terminal, the + context menu and the New Remote
+  Terminal bar;
 - the Tab chip suffix (`zsh · gordon`), tooltip and accessibility label;
 - the context menu's status line and the Pane status strip (*Reconnecting to gordon…*);
 - the Remote Terminals popover's section headers;
@@ -242,7 +242,7 @@ close button. The glyph is never dropped; the suffix always is.
 
 ### The rule
 
-**⌘W disconnects. ⌥⌘W closes the remote session. `exit` ends it from inside.** For a local Tab
+**⌘W disconnects. ⌥⌘W ends the remote terminal. `exit` ends it from inside.** For a local Tab
 the view is the only thing holding the terminal, so closing ends it, as today. For a remote Tab
 the server holds it, so closing the Tab leaves it running.
 
@@ -252,7 +252,7 @@ the server holds it, so closing the Tab leaves it running.
 | Close Other Tabs, closing a Pane | Same, for each local Tab. | Disconnects each. | Stops observing each. |
 | Closing a Session, closing a Window | Same. | Disconnects each. | Stops observing each. |
 | Quit | Today's quit alert (or kept, with Keep terminals running). | Disconnects. Not counted by the alert. | Not counted. |
-| **File › Close Remote Session (⌥⌘W)** | Disabled. The key does nothing. | Ends the terminal on the server and closes the Tab. | Enabled only if this Mac created the terminal and has `controlOwn`; otherwise disabled, and the key does nothing. |
+| **File › End Remote Terminal (⌥⌘W)** | Disabled. The key does nothing. | Ends the terminal on the server and closes the Tab. | Enabled only if this Mac created the terminal and has `controlOwn`; otherwise disabled, and the key does nothing. |
 | Typing `exit`, Exit Shell (⇧⌘X) | Shell exits; the Tab closes. | Shell exits **on the server**; Belfry reports `exited`; the Tab closes, as a local Tab does. | Can't type. Exit Shell is disabled. |
 | Unpairing the server (#0831) | n/a | Tab goes to Can't connect; terminal keeps running. | Same. |
 
@@ -269,8 +269,8 @@ the server holds it, so closing the Tab leaves it running.
   alternate, **Close All** on ⌥⌘W. I did not press it in the running app (design only; the
   engineer confirms). If it is live, ⌥⌘W today asks to close every Window.
 
-Recommendation: with Remote Terminals on, **Close Remote Session** is a rebindable `ShortcutAction`
-(`closeRemoteSession`, default ⌥⌘W). Batty's key monitor runs before menus, so it wins; the Close
+Recommendation: with Remote Terminals on, **End Remote Terminal** is a rebindable `ShortcutAction`
+(`endRemoteTerminal`, default ⌥⌘W). Batty's key monitor runs before menus, so it wins; the Close
 All alternate is removed from the File menu in that state so the menu never shows two items on one
 key. With the gate off, nothing changes. On a **local Tab** the item is disabled and the monitor
 swallows the key: it must never fall through to Close All, or the same key would end one terminal
@@ -286,16 +286,16 @@ It confirms only when it would end more than the one terminal the user is lookin
 
 - another client is attached (`observerCount > 0`, or a controller that isn't this Tab, which
   includes an agent in control), or
-- it is the bulk form, Session › **Close Remote Sessions…**
+- it is the bulk form, Session › **End Remote Terminals in Session…**
 
 Sheet (`DialogButtonRow`, `confirmIsDefault: false`, so Return does not end it):
 
 > **Close "swift build" on gordon?**
 > 1 other viewer will be disconnected, and anything running in it will stop.
 >
-> [Cancel] [Close Remote Session]
+> [Cancel] [End Remote Terminal]
 
-For the bulk form: **Close 3 remote sessions?** with the titles and servers listed.
+For the bulk form: **End 3 remote terminals?** with the titles and servers listed.
 
 The same rule applies wherever the action appears (menu, chip context menu, popover row), so one
 action never behaves two ways.
@@ -307,26 +307,26 @@ No alert, no first-run sheet, no banner. The explanation sits on the controls al
 1. **The menu item says it.** For a connected remote Tab, the ⌘W item in the Tab menu and in the
    chip's context menu reads **Disconnect** (revision 4). The item already changes its title with
    what is focused (*Close Pane*, `WindowRuntime.closeFocusedItemTitle`).
-2. **File › Close Remote Session (⌥⌘W)** is enabled only on a remote Tab this Mac may end. The
-   chip's context menu shows Disconnect (⌘W) and Close Remote Session (⌥⌘W) one after the other,
+2. **File › End Remote Terminal (⌥⌘W)** is enabled only on a remote Tab this Mac may end. The
+   chip's context menu shows Disconnect (⌘W) and End Remote Terminal (⌥⌘W) one after the other,
    which teaches the difference in one glance.
-3. **The close button's tooltip:** *Close Tab. The remote session keeps running on gordon.*
+3. **The close button's tooltip:** *Close Tab. The remote terminal keeps running on gordon.*
 4. **The Remote Terminals icon stays in the toolbar** after a disconnect, because the terminal is
    still active (Q5). Its popover has the row, with **Control**. So a wrong guess
    costs nothing, and the icon itself says "something is still running".
-5. **Tab › Reconnect Last Remote Session** reopens the last remote Tab closed in this launch, in
+5. **Tab › Reconnect Last Remote Terminal** reopens the last remote Tab closed in this launch, in
    the focused Pane, in its old role.
 6. **Mixed confirmations say it when they already appear** (see "Mixed Panes and Sessions").
 7. **Settings and Help.** One caption line under the server list: *⌘W disconnects from a remote
-   session and leaves it running. ⌥⌘W closes it.*
+   terminal and leaves it running. ⌥⌘W ends it.*
 
-### Where Close Remote Session appears
+### Where End Remote Terminal appears
 
-- File › **Close Remote Session** (⌥⌘W)
-- Chip context menu › **Close Remote Session** (last item, after Disconnect and Close Other Tabs; Q6)
+- File › **End Remote Terminal** (⌥⌘W)
+- Chip context menu › **End Remote Terminal** (last item, after Disconnect and Close Other Tabs; Q6)
 - Remote Terminals popover, row `…` menu and ⌘⌫ with the row selected (Q5)
-- Session › **Close Remote Sessions…** (only when the Session has remote Tabs this Mac may end)
-- Command Palette: **Close Remote Session**
+- Session › **End Remote Terminals in Session…** (only when the Session has remote Tabs this Mac may end)
+- Command Palette: **End Remote Terminal**
 - CLI: `batty remote close` (Q8, #0834)
 
 ### After the terminal ends
@@ -340,7 +340,7 @@ match both:
 | How it ended | What the Tab does | The record on the server |
 |---|---|---|
 | `exit` or Exit Shell in a shell terminal, this Mac controlling | Closes, like a local shell Tab. | Batty forgets it. The user ended it and saw it end. |
-| ⌥⌘W / Close Remote Session | Closes. | Batty forgets it. |
+| ⌥⌘W / End Remote Terminal | Closes. | Batty forgets it. |
 | A terminal created **with a command** exits, this Mac controlling | Stays on the final screen with the text-only strip *Ended on gordon (exit 0)*. Any key closes it, as "Press any key" does locally; so does ⌘W. | Forgotten when the Tab closes. |
 | It ends while this Mac is **observing** | Stays on the final screen with *Ended on gordon (exit 1)*. ⌘W closes it. The observer did not cause it, so the Tab does not vanish under them. | Kept. Its creator decides. |
 | It ends while **no Tab is open here** (disconnected, or an agent's command finished) | Nothing to do. | Kept until **Forget**. Listed in the popover's **Ended** group (Q5). |
@@ -356,8 +356,8 @@ today. Remote Tabs never cause a confirmation and never appear in the count. Whe
 shown anyway, one sentence is appended:
 
 - Pane or Session: *"Session 2 has a tab that is still running a process. Closing it will end that
-  process.* **Its 2 remote sessions keep running.**"
-- Quit: the existing text, plus ***2 remote sessions keep running on their servers.***
+  process.* **Its 2 remote terminals keep running.**"
+- Quit: the existing text, plus ***2 remote terminals keep running on their servers.***
 
 A Session with only remote Tabs closes with no sheet.
 
@@ -367,7 +367,7 @@ In order of reach:
 
 1. **The Remote Terminals icon** (⌘U): every active remote terminal, with **Control** on each row
    and Observe in its `…` menu.
-2. **Tab › Reconnect Last Remote Session**: the last one closed in this launch. In-memory; no
+2. **Tab › Reconnect Last Remote Terminal**: the last one closed in this launch. In-memory; no
    network call until chosen.
 3. **Opening the Project** it belongs to (Q3) reconnects it.
 
@@ -623,12 +623,12 @@ else, remote terminals have their own entry, one level away.
 
 ```
 New Session                         ⌘N
-New Remote Session                  ⌃⌘T      (a submenu of servers when more than one is paired)
+New Remote Terminal                  ⌃⌘T      (a submenu of servers when more than one is paired)
 Show Remote Terminals               ⌘U
-Close Remote Session                ⌥⌘W
+End Remote Terminal                ⌥⌘W
 ```
 
-- **New Remote Session** (⌃⌘T, rebindable `ShortcutAction` `newRemoteSession`) creates at once, as
+- **New Remote Terminal** (⌃⌘T, rebindable `ShortcutAction` `newRemoteTerminal`) creates at once, as
   a new Tab in the focused Pane, as controller, with the focused Tab's grid. With one paired
   server there is nothing to choose. With several, the item is a submenu whose entries are the
   server names, and ⌃⌘T picks the server the folder rule below would pick (the focused remote
@@ -639,7 +639,7 @@ Close Remote Session                ⌥⌘W
   2. the Session is Project-backed and its Project names that server: the Project's remote folder;
   3. the folder last used on that server from this Mac;
   4. the server's home folder (no `workingDirectory` sent).
-- **New Remote Session…** (⇧⌃⌘T, later) opens the **New Remote Session bar**, a keyboard picker in
+- **New Remote Terminal…** (⇧⌃⌘T, later) opens the **New Remote Terminal bar**, a keyboard picker in
   the family of the Quick Reminder bar and Open Quickly:
   - a server row (only when more than one is paired; ⌃Tab cycles), starting on the server the rule
     above would pick;
@@ -649,15 +649,15 @@ Close Remote Session                ⌥⌘W
   - an optional command field, collapsed behind **Command…** (⌘K in the bar);
   - `PickerHintBar`: *↩ New Tab · ⌘↩ Split Right · ⌥⌘↩ Split Down · Esc to dismiss*.
 - **Show Remote Terminals** (⌘U) opens the toolbar icon's popover (Q5), which is where an existing
-  terminal is opened. **Close Remote Session** (⌥⌘W) is Q2's.
-- **Command Palette:** *New Remote Session* (one entry per server when there are several, named
-  *New Remote Session on gordon*, since a palette row has no submenu), *Show Remote Terminals*,
-  and for a focused remote Tab *Disconnect*, *Close Remote Session*, *Take Control*, *Observe
-  Only*, *Try Again*, *Forget*, *Reconnect Last Remote Session*, each only in the state it applies to. Stable content-derived ids (`remote.new.<serverKeyHash>` and so
+  terminal is opened. **End Remote Terminal** (⌥⌘W) is Q2's.
+- **Command Palette:** *New Remote Terminal* (one entry per server when there are several, named
+  *New Remote Terminal on gordon*, since a palette row has no submenu), *Show Remote Terminals*,
+  and for a focused remote Tab *Disconnect*, *End Remote Terminal*, *Take Control*, *Observe
+  Only*, *Try Again*, *Forget*, *Reconnect Last Remote Terminal*, each only in the state it applies to. Stable content-derived ids (`remote.new.<serverKeyHash>` and so
   on).
 - **Tab bar +:** unchanged on click. Its context menu (right-click) lists *New Tab* and *New
-  Remote Session*. A context menu on an existing control adds no visible UI.
-- **The popover's footer** has New Remote Session too (Q5).
+  Remote Terminal*. A context menu on an existing control adds no visible UI.
+- **The popover's footer** has New Remote Terminal too (Q5).
 - **Duplicate Tab** on a remote Tab creates a new terminal on the same server in the same folder.
 - **⌘T and ⌘D from a remote Tab** make a local Tab or Pane, except in a remote-first Session (Q3).
   The working directory comes from the most recently focused local Tab in the Session, else the
@@ -678,9 +678,9 @@ in the Pane status strip of that Tab, with the same texts as the Project table i
   it tries once; the strip says *Can't reach gordon. Nothing was created.* (Try Again is in the
   Tab's context menu.) A create
   is never retried by itself; only reattaching is.
-- **No `controlOwn`.** The server is left out of New Remote Session and the bar. Its terminals
+- **No `controlOwn`.** The server is left out of New Remote Terminal and the bar. Its terminals
   are still in the Remote Terminals popover under Show All, where they can be observed. If every
-  paired server is observe-only, New Remote Session is disabled, with the subtitle *No server
+  paired server is observe-only, New Remote Terminal is disabled, with the subtitle *No server
   lets this Mac create terminals*.
 - **Sign-in required.** The server's entry reads *gordon — Sign In…*. Choosing it runs sign-in
   (`ASWebAuthenticationSession`, #0835) and then creates. If the server wants a recent sign-in for
@@ -804,26 +804,26 @@ vocabulary.
 
 | Row state | Button (↩, row click) | `…` menu and keys |
 |---|---|---|
-| Running, yours, not open here | **Control** | Observe (⌥↩), Open in Split (⌘↩), Close Remote Session (⌘⌫) |
-| Open here, you control | **Show Tab** | Observe Only, Disconnect, Close Remote Session |
-| Open here, observing | **Show Tab** | Take Control, Disconnect, Close Remote Session (if yours) |
-| Agent terminal, agent in control | **Observe** | Take Over, Open in Split, Close Remote Session… |
-| Agent terminal, you took over | **Show Tab** | Hand Back, Disconnect, Close Remote Session… |
+| Running, yours, not open here | **Control** | Observe (⌥↩), Open in Split (⌘↩), End Remote Terminal (⌘⌫) |
+| Open here, you control | **Show Tab** | Observe Only, Disconnect, End Remote Terminal |
+| Open here, observing | **Show Tab** | Take Control, Disconnect, End Remote Terminal (if yours) |
+| Agent terminal, agent in control | **Observe** | Take Over, Open in Split, End Remote Terminal… |
+| Agent terminal, you took over | **Show Tab** | Hand Back, Disconnect, End Remote Terminal… |
 | Another device's or the server's (Show All) | **Observe** | Open in Split. No Control until Belfry 0016 allows it. |
-| Controlled from another client, `controllerPolicy: any`, yours | **Observe** | Take Control, Close Remote Session… |
+| Controlled from another client, `controllerPolicy: any`, yours | **Observe** | Take Control, End Remote Terminal… |
 | Ended | **Show Output** | Forget (⌫) |
 
 - **The button is always the safe action:** watch, or go to the Tab. Anything that changes who is
   typing or ends a terminal is one level down, in the `…` menu, the same depth as in the Tab's
   context menu.
 - Actions the device can't take are **hidden, not disabled** (#0829).
-- Close Remote Session follows Q2's confirmation rule. Forget never confirms; it removes a record.
+- End Remote Terminal follows Q2's confirmation rule. Forget never confirms; it removes a record.
 - **Where a Tab opens:** as a new Tab in the focused terminal Pane of the Window whose popover is
   open; Open in Split makes a Pane to the right. The popover closes when a Tab is opened or shown,
-  as the Bell Feed's does on a jump. It stays open for Forget, Hand Back and Close Remote Session.
+  as the Bell Feed's does on a jump. It stays open for Forget, Hand Back and End Remote Terminal.
 - Keys: ↑ ↓ move, ↩ primary, the others as in the table, Esc closes.
 
-**Footer:** **New Remote Session** (a menu of servers when more than one is paired; hidden where
+**Footer:** **New Remote Terminal** (a menu of servers when more than one is paired; hidden where
 none has `controlOwn`), **Show All** (a toggle, with the count: *4 more on gordon*), and **Forget
 All Ended** (only with Ended rows).
 
@@ -832,7 +832,7 @@ All Ended** (only with Ended rows).
 | Case | Text | Action |
 |---|---|---|
 | No paired servers | *No servers yet. Pair with another Mac in Settings to open its terminals here.* | [Open Settings…] |
-| Nothing active | *No remote terminals. Ones you start, and ones your agents start, appear here.* | [New Remote Session] |
+| Nothing active | *No remote terminals. Ones you start, and ones your agents start, appear here.* | [New Remote Terminal] |
 | Not reachable | section header *Can't reach gordon. Last seen today at 2:14 PM.* | [Try Again] |
 | Sign-in required | *Sign in to see the terminals on gordon.* | [Sign In…] |
 | Show All, nothing visible | *gordon isn't sharing other terminals with this Mac.* | none |
@@ -926,7 +926,7 @@ is unchanged**:
    for a Tab with a waiting startup command (Run Startup Command Now, Dismiss Startup Command), so
    the placement has a precedent. If both apply, the startup group comes first.
 2. **The close group at the bottom** reads **Disconnect** in place of Close Tab while the Tab has a
-   connection, and gains **Close Remote Session** after a divider.
+   connection, and gains **End Remote Terminal** after a divider.
 
 The remote group starts with one **status line**: a disabled item that says the state in words (and
 the server, which the chip suffix may have dropped). It replaces the sentence the old strip showed.
@@ -941,12 +941,12 @@ Rules for every state:
 
 - Items this Mac may not use are **hidden, not disabled** (#0829), except the existing local items,
   which keep today's enabled rules.
-- **Disconnect** shows ⌘W and **Close Remote Session** shows ⌥⌘W in the menu, so the two keys are
+- **Disconnect** shows ⌘W and **End Remote Terminal** shows ⌥⌘W in the menu, so the two keys are
   learned here. (The local menu shows no key equivalents today and still won't. The engineer
   confirms that a SwiftUI `contextMenu` renders `keyboardShortcut` on macOS; if it doesn't, the
   keys stay in the menu bar only.)
-- **Close Remote Session** has no ellipsis and no sheet when it ends only what this Tab shows. It
-  reads **Close Remote Session…** when Q2's rule says it will confirm: another client is attached,
+- **End Remote Terminal** has no ellipsis and no sheet when it ends only what this Tab shows. It
+  reads **End Remote Terminal…** when Q2's rule says it will confirm: another client is attached,
   or it is an agent terminal. The title is computed when the menu opens.
 - The menu acts on the Tab that was clicked, active or not, as today.
 
@@ -967,7 +967,7 @@ Duplicate Tab
 Disconnect                       ⌘W
 Close Other Tabs
 ─────────────
-Close Remote Session            ⌥⌘W
+End Remote Terminal            ⌥⌘W
 ```
 
 **2. Observer, connected** (another Mac is in control)
@@ -983,7 +983,7 @@ Actual Size
 Disconnect                       ⌘W
 Close Other Tabs
 ─────────────
-Close Remote Session…           ⌥⌘W    (only if this Mac created the terminal)
+End Remote Terminal…           ⌥⌘W    (only if this Mac created the terminal)
 ```
 
 - No controller: the status line reads *Observing · no one is in control*.
@@ -1004,7 +1004,7 @@ Disconnect                       ⌘W
 Close Other Tabs
 ```
 
-Close Remote Session is hidden: the server can't be asked.
+End Remote Terminal is hidden: the server can't be asked.
 
 **4. Can't connect**
 
@@ -1052,7 +1052,7 @@ Actual Size
 Disconnect                       ⌘W
 Close Other Tabs
 ─────────────
-Close Remote Session…           ⌥⌘W
+End Remote Terminal…           ⌥⌘W
 ```
 
 After Take Over:
@@ -1066,7 +1066,7 @@ Hand Back
 Disconnect                       ⌘W    (also hands back)
 Close Other Tabs
 ─────────────
-Close Remote Session…           ⌥⌘W
+End Remote Terminal…           ⌥⌘W
 ```
 
 A `--creator-only` agent terminal's status line reads *claude asked not to be interrupted*, and
@@ -1087,7 +1087,7 @@ Take Control                            (reads Take Over on an agent terminal)
 Observe Only                            (reads Hand Back after a Take Over)
 Try Again                               (reads Sign In… or Open Settings… by reason; disabled when connected)
 Forget                                  (ended Tabs)
-Reconnect Last Remote Session
+Reconnect Last Remote Terminal
 ─────────────
 Show Previous Tab …
 ```
@@ -1095,7 +1095,7 @@ Show Previous Tab …
 - The ⌘W item already changes its title with the focused item (*Close Pane* for a non-terminal
   Pane, `WindowRuntime.closeFocusedItemTitle`), so **Disconnect** for a connected remote Tab is the
   same mechanism, not a new one.
-- **Close Remote Session** (⌥⌘W) stays in the **File** menu, where revision 2 put it. It is not
+- **End Remote Terminal** (⌥⌘W) stays in the **File** menu, where revision 2 put it. It is not
   repeated in the Tab menu.
 - All of them are Command Palette entries for the focused remote Tab, and rebindable
   `ShortcutAction`s with no default key (open question 17).
@@ -1210,7 +1210,7 @@ Settings › Advanced › **Remote Terminals (Preview)**, top to bottom:
    in required* [Sign In…], *Not reachable*. Row menu: Rename, Check, Remove…
 4. **Add Server…** and, while the section is open, **Found Nearby** (Bonjour) and **On Your
    Tailnet**. Discovery runs only while this section is visible.
-5. Caption: *⌘W disconnects from a remote session and leaves it running. ⌥⌘W closes it.*
+5. Caption: *⌘W disconnects from a remote terminal and leaves it running. ⌥⌘W ends it.*
 6. Toggle **Always show Remote Terminals in the toolbar**, off (Q5).
 7. Toggle **Let agents create remote terminals**, off, with the caption *The batty CLI and MCP
    server can then start terminals on your paired servers and type into them. You can watch and
@@ -1227,7 +1227,7 @@ How it ties to the flows above:
 - The **short name** set at pairing or here (Rename…) is the name in every chip suffix, strip,
   status line, popover header and confirmation, and the value of `--server`. Menu titles don't use
   it, except as the choices in a list of servers.
-- The **access line** is what hides New Remote Session, Control and Close Remote Session for that
+- The **access line** is what hides New Remote Terminal, Control and End Remote Terminal for that
   server.
 - **Remove…** confirms with #0831's text; open Tabs go to Can't connect and stop retrying.
 - Every Open Settings… item (context menu, Tab menu, empty state) opens this section.
@@ -1258,7 +1258,7 @@ batty remote create --server <name> --name "ios-build" --reason "Run the iOS bui
 batty remote send   <id> [--server <name>] --text "…" | --key enter        # type into it
 batty remote output <id> [--lines N]                                        # read its last lines
 batty remote wait   <id> [--timeout S]                                      # until it ends; prints the exit code
-batty remote close  <id> | --pane P                                         # Close Remote Session
+batty remote close  <id> | --pane P                                         # End Remote Terminal
 ```
 
 - **`create` makes the terminal and opens no Tab** (`--open none` is the default). The agent's
@@ -1405,7 +1405,7 @@ requests reuse the Pane.
   - question: `questionmark.bubble` ***Claude asks:*** *Which migration should I run first?*
   - approval: `hand.raised` ***Claude needs approval:*** *Run `rm -rf build/`?*
   - review: `checklist` ***Ready for review:*** *Tests pass; 4 files changed.*
-  - no buttons. **Take Over**, **Open Thread in Agora** and **Close Remote Session…** are in the
+  - no buttons. **Take Over**, **Open Thread in Agora** and **End Remote Terminal…** are in the
     Tab's context menu, after a status line with the same sentence.
 - Body: the observer view of the process's readable output. A pipe has no grid, so it is plain
   scrolling text at the Pane's width, not letterboxed.
@@ -1439,20 +1439,20 @@ appear only as the choices in a list of servers.
 
 | Menu | Title | Shortcut | Notes |
 |---|---|---|---|
-| File | New Remote Session | ⌃⌘T | `newRemoteSession`, rebindable. One paired server: creates at once. Several: a submenu of server names, the last used first. ⌥ alternates: *in Split Right* / *in Split Down* |
-| File | New Remote Session… | ⇧⌃⌘T | Opens the New Remote Session bar (folder and command). Later |
+| File | New Remote Terminal | ⌃⌘T | `newRemoteTerminal`, rebindable. One paired server: creates at once. Several: a submenu of server names, the last used first. ⌥ alternates: *in Split Right* / *in Split Down* |
+| File | New Remote Terminal… | ⇧⌃⌘T | Opens the New Remote Terminal bar (folder and command). Later |
 | File | Show Remote Terminals | ⌘U | `toggleRemoteTerminals`; also in the Window menu beside Show Reminders |
-| File | Close Remote Session | ⌥⌘W | `closeRemoteSession`, rebindable. Enabled on a remote Tab this Mac may end |
+| File | End Remote Terminal | ⌥⌘W | `endRemoteTerminal`, rebindable. Enabled on a remote Tab this Mac may end |
 | Tab | Disconnect | ⌘W | The existing Close Tab item, retitled while the focused Tab is a connected remote Tab. Close Tab otherwise |
 | Tab | New Local Tab | none | Remote-first Sessions only (Q3) |
 | Tab | Take Control | none | Observer Tabs. Reads **Take Over** on an agent terminal |
 | Tab | Observe Only | none | Controller Tabs. Reads **Hand Back** after a Take Over |
 | Tab | Try Again | none | Reconnecting and Can't connect. Reads **Sign In…** or **Open Settings…** by reason |
 | Tab | Forget | none | Ended Tabs this Mac may forget |
-| Tab | Reconnect Last Remote Session | none | Enabled when one was closed this launch |
-| Session | Close Remote Sessions… | none | Sessions with remote Tabs this Mac may end. Always confirms |
-| Chip context menu (remote Tabs) | Top group: status line, then Take Control, Observe Only, Take Over, Hand Back, Start My Own, Scale to Fit, Actual Size, Try Again, Sign In…, Open Settings…, Open in Home Folder, Edit Project…, Forget, by state. Bottom group: Disconnect (⌘W), Close Other Tabs, Close Remote Session (⌥⌘W) | | Exact lists per state in Q6. The existing items stay between the two groups, unchanged |
-| + context menu | New Tab, New Remote Session (a submenu with several servers), New Local Tab | | |
+| Tab | Reconnect Last Remote Terminal | none | Enabled when one was closed this launch |
+| Session | End Remote Terminals in Session… | none | Sessions with remote Tabs this Mac may end. Always confirms |
+| Chip context menu (remote Tabs) | Top group: status line, then Take Control, Observe Only, Take Over, Hand Back, Start My Own, Scale to Fit, Actual Size, Try Again, Sign In…, Open Settings…, Open in Home Folder, Edit Project…, Forget, by state. Bottom group: Disconnect (⌘W), Close Other Tabs, End Remote Terminal (⌥⌘W) | | Exact lists per state in Q6. The existing items stay between the two groups, unchanged |
+| + context menu | New Tab, New Remote Terminal (a submenu with several servers), New Local Tab | | |
 
 Shortcut check against `ShortcutAction.defaultBinding`, `ShortcutsStore.reservedShortcuts`, the
 menus and `docs/shortcuts.md`:
@@ -1470,18 +1470,18 @@ Accessibility:
 | Chip glyph | `tab-remote-indicator` | *Remote, controller, connected* (state words from the Q1 table) |
 | Chip suffix | `tab-remote-server` | *on gordon* |
 | Chip (whole) | `tab-chip.<title>` (unchanged) | *zsh, on gordon, controller, connected*; an observer adds *MacBook Pro in control*; an agent terminal adds *claude in control. Reason: …*. Hint: *Open the context menu for actions* |
-| Chip close button | unchanged | *Close Tab. The remote session keeps running on gordon.* |
+| Chip close button | unchanged | *Close Tab. The remote terminal keeps running on gordon.* |
 | Pane status strip | `pane-status-strip.<paneID>` | the strip's sentence; static text, announced as a status change (polite), never taking VoiceOver focus |
-| Chip context menu, remote items | `tab-context.status`, `.take-control`, `.observe-only`, `.take-over`, `.hand-back`, `.start-my-own`, `.scale-to-fit`, `.actual-size`, `.try-again`, `.sign-in`, `.open-settings`, `.forget`, `.disconnect`, `.close-remote-session` | the item title. VoiceOver reaches them with VO-Shift-M on the chip |
+| Chip context menu, remote items | `tab-context.status`, `.take-control`, `.observe-only`, `.take-over`, `.hand-back`, `.start-my-own`, `.scale-to-fit`, `.actual-size`, `.try-again`, `.sign-in`, `.open-settings`, `.forget`, `.disconnect`, `.end-remote-terminal` | the item title. VoiceOver reaches them with VO-Shift-M on the chip |
 | Read-only cue | none (no element) | announcement *Read-only* once per burst; the one-time hint is announced once and has identifier `tab-remote-readonly-hint` |
 | Observer terminal | existing terminal identifier | adds *read-only, controlled from MacBook Pro* |
-| Close sheet | `close-remote-session.sheet`, `.confirm-button`, `.cancel-button` | titles as written |
-| File items | `menu.file.newRemoteSession`, `menu.file.newRemoteSession.<serverKeyHash>`, `menu.file.showRemoteTerminals`, `menu.file.closeRemoteSession` | titles |
+| Close sheet | `end-remote-terminal.sheet`, `.confirm-button`, `.cancel-button` | titles as written |
+| File items | `menu.file.newRemoteTerminal`, `menu.file.newRemoteTerminal.<serverKeyHash>`, `menu.file.showRemoteTerminals`, `menu.file.endRemoteTerminal` | titles |
 | Tab items | `menu.tab.takeControl`, `menu.tab.observeOnly`, `menu.tab.tryAgain`, `menu.tab.forget`, `menu.tab.reconnectLast`, `menu.tab.newLocalTab` | titles |
 | Toolbar icon | `toolbar.remote-terminals` | *Remote Terminals*; value *3 active, 1 needs you* |
 | Popover | `remote-terminals.popover`, rows `remote-terminals.row.<terminalID>`, `remote-terminals.show-all`, `remote-terminals.forget-ended`, `remote-terminals.new` | row: *ios-build. Run the iOS build while I keep editing. claude in control, started 8 minutes ago, on gordon* |
 | Row actions | the button: `remote-terminals.row.primary`; the menu: `remote-terminals.row.more`, with items `.control`, `.observe`, `.observe-only`, `.take-control`, `.take-over`, `.hand-back`, `.open-in-split`, `.disconnect`, `.close`, `.forget` | *Observe ios-build on gordon* and so on |
-| New Remote Session bar | `remote-session-bar`, `.server`, `.folder`, `.command` | *Server*, *Folder on gordon*, *Command* |
+| New Remote Terminal bar | `remote-terminal-bar`, `.server`, `.folder`, `.command` | *Server*, *Folder on gordon*, *Command* |
 | Project Editor | `project-editor.remote-server`, `.remote-folder`, `.opens-on`, Tab card `project-editor.tab.runs-on` | *Remote server*, *Remote folder*, *Open on*, *Runs on* |
 
 State is never carried by colour alone: every state has its own glyph shape and its own words.
@@ -1495,7 +1495,7 @@ State is never carried by colour alone: every state has its own glyph shape and 
 | **Short names: the store** (`shortName` in the gateway's paired-server address record, keyed by pin; default from the MagicDNS or Bonjour name; uniqueness and character rules; lookup by short name, hostname or pin prefix) | #0828, or a follow-up to it if #0828 is already merged |
 | Short names in Settings (the row's title, Rename… with validation) | #0830 |
 | Short names at pairing (the Name field and its default) | #0831 |
-| Short names in menus, the popover, the New Remote Session bar | #0833 |
+| Short names in menus, the popover, the New Remote Terminal bar | #0833 |
 | Short names in chips, tooltips, strips and status lines | #0832 |
 | Short names in the CLI and MCP: `--server` resolution, `batty remote servers rename`, the three identifiers in `servers --json` | #0834 |
 | Settings section order, server rows, access line, discovery, Add Server…, the ⌘W / ⌥⌘W caption, *Always show Remote Terminals in the toolbar* | #0830 |
@@ -1503,15 +1503,15 @@ State is never carried by colour alone: every state has its own glyph shape and 
 | Strings for refusals and access (every strip, status-line and empty-state text above) | #0829 |
 | Remote Tab chip: glyph, suffix, tooltip (now with who is in control), accessibility (Q1) | #0832 |
 | Pane status strip: **text only, no buttons**, only for reconnecting (after 2 s), can't connect, gone and ended (Q6) | #0832 |
-| **Chip context menu for remote Tabs**: the status line, the remote group per state, Disconnect and Close Remote Session in the close group; local Tabs' menu untouched (Q6) | #0832. It has to be here and not in #0833: with the strip's button gone, this menu is the only way #0832's own criteria (Take Control after a demotion, Try Again, Forget) can be met |
+| **Chip context menu for remote Tabs**: the status line, the remote group per state, Disconnect and End Remote Terminal in the close group; local Tabs' menu untouched (Q6) | #0832. It has to be here and not in #0833: with the strip's button gone, this menu is the only way #0832's own criteria (Take Control after a demotion, Try Again, Forget) can be met |
 | Observer letterbox, scale (Scale to Fit, Actual Size in the menu), hollow cursor | #0832 |
 | Read-only cue: the chip glyph pulse, once per burst; the one-time hint | #0832 |
 | Demotion (glyph change, Bell Feed row only when typing was interrupted), Take Control, Observe Only (behaviour), no automatic re-take on reconnect | #0832. Its description's "shows a quiet Observing state in the Pane with a Take Control action" needs a premise note: the state is the chip glyph, the action is the menu |
 | ⌘W disconnects with no confirmation; quit alert and mixed-close clauses | #0832 |
 | `exit` and `exited`: the Tab closes as a local Tab does; command terminals hold the final screen; automatic Forget (Q2 table) | #0832 |
-| Close Remote Session: the action, its confirmation rule and sheet | #0832 (action and sheet); #0833 (menu, ⌥⌘W, Close All alternate) |
-| File › New Remote Session, ⌥ split alternates, folder rule | #0833 |
-| File › Show Remote Terminals, File › Close Remote Session; the **Tab menu mirror** (Disconnect title on ⌘W, Take Control, Observe Only, Try Again, Forget, Reconnect Last Remote Session); Command Palette entries and their `ShortcutAction`s | #0833. Its text still says "End Terminal on <server>" and "Observe Instead"; both need a premise note |
+| End Remote Terminal: the action, its confirmation rule and sheet | #0832 (action and sheet); #0833 (menu, ⌥⌘W, Close All alternate) |
+| File › New Remote Terminal, ⌥ split alternates, folder rule | #0833 |
+| File › Show Remote Terminals, File › End Remote Terminal; the **Tab menu mirror** (Disconnect title on ⌘W, Take Control, Observe Only, Try Again, Forget, Reconnect Last Remote Terminal); Command Palette entries and their `ShortcutAction`s | #0833. Its text still says "End Terminal on <server>" and "Observe Instead"; both need a premise note |
 | **Remote Terminals toolbar icon and popover**: visibility groups, rows (one button and a `…` menu), refresh, empty states | #0833, re-scoped: it replaces the Terminals list Pane view there. #0833's "no toolbar button" line is superseded by the user's request (feedback 4 and 8) |
 | Terminals list as a `PaneContentKind` | Dropped from #0833. Possible follow-up, not planned |
 | Sign In… in server rows, the Tab's context menu and Tab menu, the popover header; recent sign-in prompts | #0835 |
@@ -1542,9 +1542,9 @@ After 1.6.0:
 7. **Per-Tab `runsOn`, Save as Project and Update Project capturing remote Tabs, Open with New
    Terminals.**
 8. **`batty project create` / `edit` flags for the remote.**
-9. **New Remote Session bar** (⇧⌃⌘T) with server, folder and command.
+9. **New Remote Terminal bar** (⇧⌃⌘T) with server, folder and command.
 10. **Recent folders per server** (device state) feeding the bar, the folder rule and the editor.
-11. **Session › Close Remote Sessions…** and the bulk sheet.
+11. **Session › End Remote Terminals in Session…** and the bulk sheet.
 12. **Tab bar + context menu** entries.
 13. **Relaunch restore of remote Tabs** (already noted as a follow-up in #0832).
 14. **Agent processes (Q8 part B):** the opt-in, the agent Pane, attention Tabs and their strip,
@@ -1574,11 +1574,7 @@ whether a list of remote terminals gets a toolbar icon, whether agents may creat
 (revision 4) where Take Control and the other Tab actions live: the Tab's context menu, not a
 button by the terminal.
 
-1. **"Remote Session" next to "Session".** The user's wording is "Close Remote Session", and
-   `Concepts.md` already says the running shell is a *Terminal Session*, so it is consistent. But
-   Batty's **Session** is the Sidebar item, and Session › Close Remote Sessions… reads oddly.
-   *Recommended: keep "Close Remote Session" and "New Remote Session" as asked, and keep "Remote
-   Terminals" for the icon and list. The alternative is "Close Remote Terminal" throughout.*
+1. **Decided (#0858, 2026-12-09): "Remote Terminal", not "Remote Session".** A Batty **Session** is the Sidebar's workspace, and a remote terminal always lives in a Tab of an ordinary Session, so File › New Remote Terminal…, End Remote Terminal (⌥⌘W) and Session › End Remote Terminals in Session…. The verb is End, not Close, so it differs from ⌘W's Close/Disconnect.
 2. **⌥⌘W confirms only when someone else is attached (another Mac, or an agent in control) or
    several terminals end at once.** *Recommended: yes. The alternative is never.*
 3. **The agent switch.** *Recommended: keep "Let agents create remote terminals" in Settings, off
@@ -1602,7 +1598,7 @@ button by the terminal.
     confirmation. *Recommended: yes; it is the user's own Mac.*
 12. **The noun "Belfry server"** in Settings, Help and `Concepts.md`, and only the machine's name
     elsewhere. *Recommended: yes.*
-13. **Shortcuts:** ⌃⌘T New Remote Session, ⌘U Show Remote Terminals, ⌥⌘W Close Remote Session;
+13. **Shortcuts:** ⌃⌘T New Remote Terminal, ⌘U Show Remote Terminals, ⌥⌘W End Remote Terminal;
     none by default for New Local Tab. *Recommended: as listed.* (Take Control and Observe Only
     are question 17.)
 14. **Agent attention (part B) opens an agent Pane in the work's Session,** behind its own opt-in.
@@ -1622,7 +1618,7 @@ New in revision 4:
     is one default key that toggles between the two (to be chosen against `docs/shortcuts.md`).*
 18. **A demotion posts a Bell Feed row only if it interrupted typing** (a key in that Tab in the
     last 10 s). *Recommended: yes. The alternative is never: glyph only.*
-19. **Close Remote Session in the context menu** confirms by Q2's rule, and shows an ellipsis only
+19. **End Remote Terminal in the context menu** confirms by Q2's rule, and shows an ellipsis only
     when it will confirm. *Recommended: yes, one rule everywhere. The alternative is to always
     confirm from the context menu, since it can target a Tab that isn't the one on screen.*
 20. **The context menu starts with a status line** (a disabled item such as *Observing · MacBook
@@ -1664,7 +1660,7 @@ The Settings switch that allows or denies agents creating remote terminals isn't
 
 - Ended terminals waiting for Forget don't count against the active limit, but their records count against a separate cap on kept records (proposed 256, oldest ended forgotten first), so a forgotten-never loop can't grow memory either.
 - A person's own creates (menus, ⌃⌘T, Projects) count toward the device total but not the agent limit, so an agent can't lock the person out.
-- `exit` or Close Remote Session frees a slot immediately; the rate limit is unaffected by ending terminals.
+- `exit` or End Remote Terminal frees a slot immediately; the rate limit is unaffected by ending terminals.
 
 ### Where it is enforced
 

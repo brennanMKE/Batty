@@ -637,12 +637,12 @@ public struct PaneView: View {
             }
         }
         .disabled(pane.tabs.count < 2)
-        if let remote = tab.remote, remote.canCloseRemoteSession {
+        if let remote = tab.remote, remote.canEndRemoteTerminal {
             Divider()
-            Button("Close Remote Session") {
-                Task { await appStore?.closeRemoteSession(tabID: tab.id) }
+            Button("End Remote Terminal") {
+                Task { await appStore?.endRemoteTerminal(tabID: tab.id) }
             }
-            .accessibilityIdentifier("tab-context.close-remote-session")
+            .accessibilityIdentifier("tab-context.end-remote-terminal")
         }
     }
 

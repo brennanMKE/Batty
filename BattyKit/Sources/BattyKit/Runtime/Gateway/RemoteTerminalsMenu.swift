@@ -48,7 +48,7 @@ nonisolated enum RemoteTerminalsMenu {
         if creatable.count == 1, let server = creatable.first {
             commands.append(PaletteCommand(
                 id: "remote.new.\(server.pin)",
-                title: String(localized: "New Remote Session", comment: "Command Palette: open a terminal on the one paired server"),
+                title: String(localized: "New Remote Terminal", comment: "Command Palette: open a terminal on the one paired server"),
                 keyHint: nil,
                 action: { create(server) }
             ))
@@ -56,7 +56,7 @@ nonisolated enum RemoteTerminalsMenu {
             for server in creatable {
                 commands.append(PaletteCommand(
                     id: "remote.new.\(server.pin)",
-                    title: String(localized: "New Remote Session on \(server.name)", comment: "Command Palette: open a terminal on the named paired server"),
+                    title: String(localized: "New Remote Terminal on \(server.name)", comment: "Command Palette: open a terminal on the named paired server"),
                     keyHint: nil,
                     action: { create(server) }
                 ))
@@ -65,7 +65,7 @@ nonisolated enum RemoteTerminalsMenu {
         if !creatable.isEmpty {
             commands.append(PaletteCommand(
                 id: "remote.new.sheet",
-                title: String(localized: "New Remote Session\u{2026}", comment: "Command Palette: choose a server and folder for a new remote terminal"),
+                title: String(localized: "New Remote Terminal\u{2026}", comment: "Command Palette: choose a server and folder for a new remote terminal"),
                 keyHint: nil,
                 action: showSheet
             ))

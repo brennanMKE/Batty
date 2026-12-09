@@ -1,17 +1,17 @@
-// NewRemoteSessionSheet.swift
+// NewRemoteTerminalSheet.swift
 
 import SwiftUI
 
-/// File › New Remote Session…: pick a paired server and, optionally, a folder.
-struct NewRemoteSessionSheet: View {
-    @State var model: NewRemoteSessionModel
+/// File › New Remote Terminal…: pick a paired server and, optionally, a folder.
+struct NewRemoteTerminalSheet: View {
+    @State var model: NewRemoteTerminalModel
     let paneID: UUID?
     let opener: (RemoteServerRef, RemoteTerminalRequest, UUID?) -> TabRuntime?
     let dismiss: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Remote Session")
+            Text("New Remote Terminal")
                 .font(.headline)
             if model.servers.count > 1 {
                 Picker("Server", selection: $model.selectedPin) {
@@ -19,14 +19,14 @@ struct NewRemoteSessionSheet: View {
                         Text(server.name).tag(Optional(server.pin))
                     }
                 }
-                .accessibilityIdentifier("remote-session-sheet.server")
+                .accessibilityIdentifier("remote-terminal-sheet.server")
             } else if let server = model.servers.first {
                 Text("on \(server.name)")
                     .foregroundStyle(.secondary)
             }
             TextField("Folder", text: $model.folder, prompt: Text("Home folder"))
                 .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("remote-session-sheet.folder")
+                .accessibilityIdentifier("remote-terminal-sheet.folder")
                 .onSubmit(openAndClose)
             HStack {
                 Spacer()
@@ -35,12 +35,12 @@ struct NewRemoteSessionSheet: View {
                 Button("Open", action: openAndClose)
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.selectedServer == nil)
-                    .accessibilityIdentifier("remote-session-sheet.open")
+                    .accessibilityIdentifier("remote-terminal-sheet.open")
             }
         }
         .padding(20)
         .frame(width: 380)
-        .accessibilityIdentifier("remote-session-sheet")
+        .accessibilityIdentifier("remote-terminal-sheet")
     }
 
     private func openAndClose() {

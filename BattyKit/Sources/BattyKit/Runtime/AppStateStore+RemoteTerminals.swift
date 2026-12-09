@@ -44,7 +44,7 @@ extension AppStateStore {
     /// Ends the terminal on its server (`terminate`); its exit then closes the
     /// Tab. A terminal the server no longer has closes the Tab at once.
     @discardableResult
-    public func closeRemoteSession(tabID: UUID) async -> Result<Void, GatewayCallError> {
+    public func endRemoteTerminal(tabID: UUID) async -> Result<Void, GatewayCallError> {
         guard let bridge = remoteTabs().first(where: { $0.id == tabID })?.remoteBridge else {
             return .failure(.other("Not a remote Tab."))
         }

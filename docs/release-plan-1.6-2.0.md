@@ -84,7 +84,7 @@ re-pin), #0829 (errors), #0830 (Settings servers, discovery, short names, agent 
 `docs/design/belfry-terminals-ux.md`.
 
 What the preview includes: pairing with a 6-digit code, short names for servers, remote Tabs beside
-local ones, Disconnect (⌘W) versus Close Remote Session (⌥⌘W), observe with Take Control in the
+local ones, Disconnect (⌘W) versus End Remote Terminal (⌥⌘W), observe with Take Control in the
 Tab's context menu, the Remote Terminals toolbar icon, reconnecting after network and tailnet
 changes, and `batty remote` CLI and MCP verbs with limits for agents. Not included: serving this
 Mac's Batty terminals to other Macs, remote views, the web UI, remote MCP on the server.

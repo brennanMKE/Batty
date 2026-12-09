@@ -210,12 +210,12 @@ public struct BattyCommands: Commands {
                     Divider()
 
                     Button {
-                        logger.notice("File → New Remote Session…")
-                        actionWindow?.remoteSheet = .newSession(preselectedPin: nil)
+                        logger.notice("File → New Remote Terminal…")
+                        actionWindow?.remoteSheet = .newTerminal(preselectedPin: nil)
                     } label: {
-                        Label("New Remote Session\u{2026}", systemImage: "network")
+                        Label("New Remote Terminal\u{2026}", systemImage: "network")
                     }
-                    .accessibilityIdentifier("menu.file.newRemoteSession")
+                    .accessibilityIdentifier("menu.file.newRemoteTerminal")
                     .disabled(keyWindow?.selectedSession?.focusedTerminalPane == nil
                         || RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied).isEmpty)
 
@@ -226,14 +226,14 @@ public struct BattyCommands: Commands {
                     .accessibilityIdentifier("menu.file.showRemoteTerminals")
                     .disabled(keyWindow == nil)
 
-                    Button("Close Remote Session") {
+                    Button("End Remote Terminal") {
                         guard let tab = actionWindow?.selectedSession?.focusedTerminalPane?.activeTab, tab.isRemote else { return }
-                        logger.notice("File → Close Remote Session tab=\(tab.id, privacy: .public)")
-                        Task { await store.closeRemoteSession(tabID: tab.id) }
+                        logger.notice("File → End Remote Terminal tab=\(tab.id, privacy: .public)")
+                        Task { await store.endRemoteTerminal(tabID: tab.id) }
                     }
                     .keyboardShortcut("w", modifiers: [.command, .option])
-                    .accessibilityIdentifier("menu.file.closeRemoteSession")
-                    .disabled(remoteTab?.remote?.canCloseRemoteSession != true)
+                    .accessibilityIdentifier("menu.file.endRemoteTerminal")
+                    .disabled(remoteTab?.remote?.canEndRemoteTerminal != true)
                 }
             }
 

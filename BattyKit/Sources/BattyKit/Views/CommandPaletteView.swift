@@ -257,7 +257,7 @@ struct CommandPaletteView: View {
             create: { server in
                 store.openRemoteTerminal(on: server, .create(workingDirectory: nil, command: nil, labels: [:]))
             },
-            showSheet: { runAfterDismiss { present?(.newSession(preselectedPin: nil)) } },
+            showSheet: { runAfterDismiss { present?(.newTerminal(preselectedPin: nil)) } },
             showList: { runAfterDismiss { present?(.terminals) } }
         )
     }

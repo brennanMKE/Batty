@@ -321,9 +321,9 @@ public struct SessionDetailView: View {
         let directory = RemoteServerDirectory.shared
         let close = { windowRuntime.remoteSheet = nil }
         switch sheet {
-        case .newSession(let preselectedPin):
-            NewRemoteSessionSheet(
-                model: NewRemoteSessionModel(
+        case .newTerminal(let preselectedPin):
+            NewRemoteTerminalSheet(
+                model: NewRemoteTerminalModel(
                     servers: RemoteTerminalsMenu.createServers(directory.servers, denied: directory.createDenied),
                     preselectedPin: preselectedPin,
                     focusedTabPin: windowRuntime.selectedSession?.focusedTerminalPane?.activeTab?.remote?.server.pin

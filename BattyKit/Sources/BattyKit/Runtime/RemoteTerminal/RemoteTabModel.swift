@@ -40,7 +40,7 @@ public final class RemoteTabModel {
     }
 
     /// True while a live stream can end the terminal.
-    public var canCloseRemoteSession: Bool {
+    public var canEndRemoteTerminal: Bool {
         guard terminalID != nil else { return false }
         if case .live = connection { return true }
         return false
