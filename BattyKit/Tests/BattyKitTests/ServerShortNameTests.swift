@@ -46,6 +46,12 @@ nonisolated struct ServerShortNameTests {
         #expect(suggest("localhost", port: 7622) == "cameron")
     }
 
+    @Test func suggestsFromTheServersAdvertisedName() {
+        #expect(ServerShortName.suggested(serverName: "Gordon's Mac mini", taken: []) == "gordon-s-mac-mini")
+        #expect(ServerShortName.suggested(serverName: "loopback", taken: ["Loopback"]) == "loopback-2")
+        #expect(ServerShortName.suggested(serverName: "☃︎", taken: []) == "server")
+    }
+
     @Test func takenNamesGetANumber() {
         #expect(suggest("gordon.local", taken: ["Gordon"]) == "gordon-2")
         #expect(suggest("gordon.local", taken: ["gordon", "gordon-2"]) == "gordon-3")

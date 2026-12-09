@@ -85,6 +85,40 @@ public nonisolated struct GatewayPairedServer: Codable, Sendable, Equatable {
     }
 }
 
+/// Starts pairing with the server at `address`; `deviceName` is what the
+/// server's user sees.
+public nonisolated struct GatewayPairStart: Codable, Sendable, Equatable {
+    public var address: GatewayServerAddress
+    public var deviceName: String
+
+    public init(address: GatewayServerAddress, deviceName: String) {
+        self.address = address
+        self.deviceName = deviceName
+    }
+}
+
+/// A pairing in progress, for the app to show. The code crosses only the
+/// local socket, to be shown; it is never logged.
+public nonisolated struct GatewayPairingOffer: Codable, Sendable, Equatable {
+    /// The gateway's handle for this pairing, not Belfry's pairing id.
+    public var handle: String
+    public var serverName: String
+    public var serverPin: String
+    public var code: String
+    public var expiresAt: Date
+    /// This Mac already has the server in its store.
+    public var alreadyPaired: Bool
+
+    public init(handle: String, serverName: String, serverPin: String, code: String, expiresAt: Date, alreadyPaired: Bool) {
+        self.handle = handle
+        self.serverName = serverName
+        self.serverPin = serverPin
+        self.code = code
+        self.expiresAt = expiresAt
+        self.alreadyPaired = alreadyPaired
+    }
+}
+
 public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case servers
     case info(GatewayServerTarget)
@@ -97,6 +131,13 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case rename(pin: String, shortName: String)
     /// Store-only: unpairs the server on this Mac. Never reaches the server.
     case remove(pin: String)
+    /// Starts pairing; answered with `.pairing(offer)`.
+    case pairStart(GatewayPairStart)
+    /// The user checked the code. The name is checked before the server is
+    /// told; answered with `.paired` once the server's user confirms.
+    case pairConfirm(handle: String, shortName: String?)
+    /// Ends the pairing on both sides; `.done` even for an unknown handle.
+    case pairCancel(handle: String)
 
     /// For logs: never the arguments.
     public var kind: String {
@@ -110,12 +151,15 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .forget: "forget"
         case .rename: "rename"
         case .remove: "remove"
+        case .pairStart: "pairStart"
+        case .pairConfirm: "pairConfirm"
+        case .pairCancel: "pairCancel"
         }
     }
 
     public var target: GatewayServerTarget? {
         switch self {
-        case .servers, .rename, .remove: nil
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _): target
         }
@@ -131,6 +175,8 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     /// creator's secrets stay in the gateway.
     case created(TerminalInfo, usage: TerminalUsage?)
     case done
+    case pairing(GatewayPairingOffer)
+    case paired(GatewayPairedServer)
 }
 
 /// A Codable `BelfryAuthChallenge`.

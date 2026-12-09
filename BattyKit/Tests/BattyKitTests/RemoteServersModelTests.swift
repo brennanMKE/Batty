@@ -125,8 +125,27 @@ struct RemoteServersModelTests {
         var draft = RemoteServerDraft(host: "localhost", port: String(model.defaultPort))
         draft.refreshSuggestedName(localHostName: model.localHostName, betaPort: RemoteServerDefaults.betaAPIPort, taken: model.takenNames)
         #expect(await model.addServer(draft) == nil)
-        #expect(pairing.requests == [RemoteServerPairingRequest(shortName: "cameron-beta", address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7632))])
+        #expect(pairing.requests == [RemoteServerPairingRequest(shortName: "cameron-beta", address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7632), deviceName: "Cameron")])
         #expect(calls.calls == [.servers])
+    }
+
+    @Test func addServerSendsTheTypedDeviceNameAndKnownNames() async {
+        let model = model()
+        await model.reload()
+        var draft = RemoteServerDraft(host: "10.0.0.5", port: "7622")
+        draft.deviceName = "  Studio Mac "
+        #expect(await model.addServer(draft) == nil)
+        #expect(pairing.requests.first?.deviceName == "Studio Mac")
+        #expect(pairing.requests.first?.shortName == nil)
+        #expect(pairing.requests.first?.knownNames == ["aa11": "gordon", "bb22": "cameron-beta"])
+    }
+
+    @Test func overlongDeviceNameNeverStartsPairing() async {
+        let model = model()
+        var draft = RemoteServerDraft(host: "localhost", port: "7632")
+        draft.deviceName = String(repeating: "m", count: 65)
+        #expect(await model.addServer(draft) == "This Mac's name must be 1 to 64 characters.")
+        #expect(pairing.requests.isEmpty)
     }
 
     @Test func addServerWithInvalidAddressNeverStartsPairing() async {

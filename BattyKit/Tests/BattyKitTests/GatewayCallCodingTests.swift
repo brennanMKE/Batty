@@ -35,6 +35,8 @@ nonisolated struct GatewayCallCodingTests {
             .create(Self.target, CreateTerminalRequest(purpose: .agent)),
             .terminate(Self.target, id: "t1"), .forget(Self.target, id: "t1"),
             .rename(pin: "aa11", shortName: "joe"), .remove(pin: "aa11"),
+            .pairStart(GatewayPairStart(address: Self.target.address!, deviceName: "Cameron")),
+            .pairConfirm(handle: "h1", shortName: "mini"), .pairConfirm(handle: "h1", shortName: nil), .pairCancel(handle: "h1"),
         ]
         for call in calls { #expect(try roundTrip(call) == call) }
         let replies: [GatewayReply] = [
@@ -44,6 +46,8 @@ nonisolated struct GatewayCallCodingTests {
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"], usage: GatewayRelayTests.usage)),
             .terminals([Self.terminal]), .created(Self.agentTerminal, usage: GatewayRelayTests.usage), .created(Self.agentTerminal, usage: nil), .done,
+            .pairing(GatewayPairingOffer(handle: "h1", serverName: "mini", serverPin: "aa11", code: "123456", expiresAt: Self.date, alreadyPaired: true)),
+            .paired(GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: nil, addresses: [Self.target.address!], lastWorkingAddress: nil, shortName: "mini")),
         ]
         for reply in replies { #expect(try roundTrip(reply) == reply) }
     }

@@ -84,6 +84,10 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     let devices: InMemoryPairedDeviceStore
     let provider = InMemoryTestPTYProvider()
     let server: BelfryServer
+    /// Set when built with `pairing`: the server's side of pairing.
+    let coordinator: PairingCoordinator?
+    /// The coordinator's clock; starts at the real time so Belfry's confirm timeout is sane.
+    let pairingClock: NowBox
     let folder = PairedServerFolder()
     let opener = GatewaySocketPairOpener()
     let service: GatewayService
@@ -99,17 +103,28 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     }
 
     /// `limits` run on a fixed clock at `now`, so retry seconds are exact.
-    init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits()) async throws {
+    /// With `pairing`, the server can pair (its window shut until `open()`).
+    /// `prepaired: false` leaves both sides' stores without the other.
+    init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
+         pairing: PairingCoordinator.Limits? = nil, prepaired: Bool = true) async throws {
         let gateway = try DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try DeviceIdentity.ephemeral(name: "server")
         self.gateway = gateway
         self.serverIdentity = serverIdentity
-        devices = InMemoryPairedDeviceStore([PairedDevice(pin: gateway.pin, name: "Batty", pairedAt: Date(), permissions: permissions)])
+        let devices = InMemoryPairedDeviceStore(prepaired ? [PairedDevice(pin: gateway.pin, name: "Batty", pairedAt: Date(), permissions: permissions)] : [])
+        self.devices = devices
         let now = Self.now
+        let pairingClock = NowBox(Date())
+        self.pairingClock = pairingClock
+        let coordinator = pairing.map { limits in
+            PairingCoordinator(serverName: "loopback", serverPin: serverIdentity.pin, devices: devices, limits: limits,
+                               now: { pairingClock.now }, schedulesExpiry: false)
+        }
+        self.coordinator = coordinator
         server = BelfryServer(
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex)),
-            provider: provider, devices: devices, limiter: TerminalLimiter(limits: limits, now: { now })
+            provider: provider, devices: devices, pairing: coordinator, limiter: TerminalLimiter(limits: limits, now: { now })
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()
         let (stopSignal, stop) = AsyncStream<Void>.makeStream()
@@ -127,10 +142,12 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         }
         self.port = port
         target = GatewayServerTarget(pin: (storedPin ?? serverIdentity.pin).hex)
-        try folder.store().save(
-            PairedDevice(pin: storedPin ?? serverIdentity.pin, name: "loopback", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)),
-            address: GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: port)
-        )
+        if prepaired {
+            try folder.store().save(
+                PairedDevice(pin: storedPin ?? serverIdentity.pin, name: "loopback", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)),
+                address: GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: port)
+            )
+        }
         let folder = folder
         let key = GatewayLoadedKey(status: .ready(GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: gateway.pin.hex)), identity: gateway)
         service = GatewayService(loadKey: { key }, openStore: { folder.open() }, now: { Self.now }, onIdle: {})

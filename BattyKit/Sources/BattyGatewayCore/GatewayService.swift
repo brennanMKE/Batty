@@ -32,6 +32,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let loadKey: @Sendable () -> GatewayLoadedKey
     private let openStore: @Sendable () -> Result<PairedServerStore, GatewayCallError>
     private let makeClient: BelfryClientFactory
+    private let pairings: GatewayPairings
     private let now: @Sendable () -> Date
     private let maxResponseLength: Int
     private let onIdle: @Sendable () -> Void
@@ -65,6 +66,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         loadKey: @escaping @Sendable () -> GatewayLoadedKey,
         openStore: @escaping @Sendable () -> Result<PairedServerStore, GatewayCallError>,
         makeClient: @escaping BelfryClientFactory = BelfryClients.live,
+        startPairing: @escaping BelfryPairingStarter = BelfryClients.livePairing,
         now: @escaping @Sendable () -> Date = Date.init,
         maxResponseLength: Int = Int(GatewayFrame.maxFrameLength),
         onIdle: @escaping @Sendable () -> Void
@@ -73,6 +75,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         self.loadKey = loadKey
         self.openStore = openStore
         self.makeClient = makeClient
+        pairings = GatewayPairings(startPairing: startPairing, now: now)
         self.now = now
         self.maxResponseLength = maxResponseLength
         self.onIdle = onIdle
@@ -163,12 +166,23 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             store = opened
         }
         let relay = GatewayRelay(identity: identity, store: store, makeClient: makeClient, now: now)
+        let pairings = pairings
         let clientID = client.id
         let requestID = request.id
         let call = request.call
         client.calls[requestID]?.cancel()
         client.calls[requestID] = Task { [weak self] in
-            let result = await relay.perform(call)
+            // A pairing spans several calls, so GatewayPairings holds it; the relay keeps no state.
+            let result = switch call {
+            case .pairStart(let start):
+                await pairings.start(start, clientID: clientID, identity: identity, store: store)
+            case .pairConfirm(let handle, let shortName):
+                await pairings.confirm(handle: handle, shortName: shortName, clientID: clientID, store: store)
+            case .pairCancel(let handle):
+                await pairings.cancel(handle: handle, clientID: clientID)
+            default:
+                await relay.perform(call)
+            }
             guard let self else { return }
             queue.async { self.finish(clientID: clientID, requestID: requestID, result: result) }
         }
@@ -223,6 +237,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
 
     private func remove(_ client: Client) {
         guard clients.removeValue(forKey: client.id) != nil else { return }
+        pairings.cancelAll(clientID: client.id)
         client.calls.values.forEach { $0.cancel() }
         client.calls.removeAll()
         client.writer.cancel()

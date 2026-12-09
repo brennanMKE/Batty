@@ -284,6 +284,17 @@ nonisolated struct PairedServerStoreTests {
         #expect(throws: GatewayCallError.notPaired(pin: "cc33")) { try store.rename(pin: KeyPin(hex: "cc33"), to: "joe") }
     }
 
+    @Test func checkShortNameRefusesLikeSaveWithoutWriting() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual, shortName: "gordon")
+        #expect(throws: GatewayCallError.nameTaken(name: "gordon")) { try store.checkShortName("gordon", for: Self.gordonDevice.pin) }
+        #expect(throws: GatewayCallError.invalidName(name: "Gor don")) { try store.checkShortName("Gor don", for: Self.gordonDevice.pin) }
+        try store.checkShortName("gordon", for: Self.device.pin)
+        #expect(store.server(pin: Self.gordonDevice.pin) == nil)
+        #expect(store.server(pinHex: "aa11")?.shortName == "gordon")
+    }
+
     @Test func saveWithShortNameStoresIt() throws {
         let folder = PairedServerFolder()
         try folder.store().save(Self.device, address: Self.manual, shortName: "cameron-beta")

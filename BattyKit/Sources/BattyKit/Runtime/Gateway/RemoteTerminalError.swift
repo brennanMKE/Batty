@@ -17,6 +17,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .forget: self = .forget
         case .rename: self = .rename
         case .remove: self = .remove
+        case .pairStart, .pairConfirm, .pairCancel: self = .pair
         }
     }
 }

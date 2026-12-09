@@ -57,6 +57,12 @@ public nonisolated enum ServerShortName {
         return unique(name, taken: taken)
     }
 
+    /// A name from the server's advertised name, for when the address gives none.
+    public static func suggested(serverName: String, taken: some Collection<String>) -> String {
+        let base = normalized(serverName)
+        return unique(base.isEmpty ? "server" : base, taken: taken)
+    }
+
     /// Pin → the name shown for each server: the stored short name, else one
     /// suggested from its address, else its advertised name. Unique, in
     /// `pairedAt` order.

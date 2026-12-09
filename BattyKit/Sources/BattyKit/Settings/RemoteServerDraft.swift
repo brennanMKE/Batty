@@ -15,6 +15,8 @@ nonisolated struct RemoteServerDraft: Sendable, Equatable {
     var port = ""
     var shortName = ""
     var shortNameEdited = false
+    /// What the server's user sees this Mac called; the computer name by default.
+    var deviceName = ""
 
     func parsedAddress() -> Result<GatewayServerAddress, DraftError> {
         var host = host.trimmingCharacters(in: .whitespaces)

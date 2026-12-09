@@ -1,6 +1,7 @@
 // RemoteTerminalsSettingsSection.swift
 
 import BattyXPCCore
+import GatewayProtocol
 import SwiftUI
 
 /// Owns the model, so nothing gateway-related is built unless the section is
@@ -8,14 +9,17 @@ import SwiftUI
 struct RemoteTerminalsSettings: View {
     @State private var model: RemoteTerminalsSettingsModel
     @State private var servers: RemoteServersModel
+    @State private var pairing: RemoteServerPairingModel
 
     init(flags: FeatureFlags) {
         _model = State(initialValue: RemoteTerminalsSettingsModel(agent: GatewayAgentController(), statusModel: .shared, flags: flags))
-        _servers = State(initialValue: RemoteServersModel())
+        let pairing = RemoteServerPairingModel()
+        _pairing = State(initialValue: pairing)
+        _servers = State(initialValue: RemoteServersModel(pairing: pairing))
     }
 
     var body: some View {
-        RemoteTerminalsSettingsSection(model: model, servers: servers)
+        RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: pairing)
             .onAppear { model.refresh() }
     }
 }
@@ -23,6 +27,7 @@ struct RemoteTerminalsSettings: View {
 struct RemoteTerminalsSettingsSection: View {
     let model: RemoteTerminalsSettingsModel
     let servers: RemoteServersModel
+    let pairing: RemoteServerPairingModel
 
     var body: some View {
         Section("Remote Terminals (Preview)") {
@@ -32,6 +37,12 @@ struct RemoteTerminalsSettingsSection: View {
                     set: { model.setEnabled($0) }
                 ))
                 .accessibilityIdentifier("settings.remoteTerminals.enabled")
+                // On the toggle, a single view, so it loads once: the list is
+                // several rows. Runs when the gateway's status flips to
+                // connected (an event), never from body.
+                .task(id: model.isOn && model.isGatewayConnected) {
+                    if model.isOn && model.isGatewayConnected { await servers.reload() }
+                }
                 Text("Lets this Mac open terminals on other Macs you pair with. Turning it on starts a background helper, and macOS may show a background item notification.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -55,11 +66,7 @@ struct RemoteTerminalsSettingsSection: View {
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("settings.remoteTerminals.key")
                     }
-                    RemoteServersList(servers: servers)
-                        // Loads when the gateway's status flips to connected (an event), never from body.
-                        .task(id: model.isGatewayConnected) {
-                            if model.isGatewayConnected { await servers.reload() }
-                        }
+                    RemoteServersList(servers: servers, pairing: pairing)
                 }
             } else {
                 Text("Not available in this build.")
@@ -84,6 +91,7 @@ private enum RemoteServerSheet: Identifiable {
 
 struct RemoteServersList: View {
     let servers: RemoteServersModel
+    let pairing: RemoteServerPairingModel
     @State private var sheet: RemoteServerSheet?
     @State private var removing: RemoteServersModel.Row?
 
@@ -111,9 +119,10 @@ struct RemoteServersList: View {
         }
         Button("Add Server…") { sheet = .add }
             .accessibilityIdentifier("settings.remoteTerminals.addServer")
-            .sheet(item: $sheet) { sheet in
+            // Esc, Cancel, or Settings closing while pairing ends it on the server too.
+            .sheet(item: $sheet, onDismiss: { pairing.cancel() }) { sheet in
                 switch sheet {
-                case .add: RemoteServerAddSheet(servers: servers)
+                case .add: RemoteServerAddSheet(servers: servers, pairing: pairing)
                 case .rename(let row): RemoteServerRenameSheet(servers: servers, row: row)
                 }
             }
@@ -175,17 +184,29 @@ private struct RemoteServerRow: View {
 
 private struct RemoteServerAddSheet: View {
     let servers: RemoteServersModel
+    let pairing: RemoteServerPairingModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft: RemoteServerDraft
     @State private var error: String?
     @State private var isWorking = false
 
-    init(servers: RemoteServersModel) {
+    init(servers: RemoteServersModel, pairing: RemoteServerPairingModel) {
         self.servers = servers
-        _draft = State(initialValue: RemoteServerDraft(port: String(servers.defaultPort)))
+        self.pairing = pairing
+        _draft = State(initialValue: RemoteServerDraft(port: String(servers.defaultPort), deviceName: String(servers.localHostName.prefix(64))))
     }
 
     var body: some View {
+        if let offer = pairing.offer {
+            RemoteServerPairingCodeView(pairing: pairing, offer: offer)
+                .padding()
+                .frame(minWidth: 380)
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         Form {
             TextField("Name", text: Binding(
                 get: { draft.shortName },
@@ -211,6 +232,17 @@ private struct RemoteServerAddSheet: View {
                 }
             ))
             .accessibilityIdentifier("settings.remoteTerminals.add.port")
+            TextField("This Mac's name", text: $draft.deviceName)
+                .accessibilityIdentifier("settings.remoteTerminals.add.deviceName")
+            Text("The server shows this name when you pair. Open pairing on the server first.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if pairing.phase == .starting {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Starting pairing…").font(.caption)
+                }
+            }
             if let error {
                 Text(error)
                     .font(.caption)
@@ -220,7 +252,7 @@ private struct RemoteServerAddSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Add") { add() }
+                Button("Pair") { add() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(isWorking || !canAdd)
                     .accessibilityIdentifier("settings.remoteTerminals.add.confirm")
@@ -301,5 +333,70 @@ private struct RemoteServerRenameSheet: View {
                 dismiss()
             }
         }
+    }
+}
+
+/// The code step of pairing: shown in Add Server… once the server answered.
+private struct RemoteServerPairingCodeView: View {
+    let pairing: RemoteServerPairingModel
+    let offer: GatewayPairingOffer
+
+    private var isConfirming: Bool {
+        if case .confirming = pairing.phase { return true }
+        return false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pair with \(offer.serverName)")
+                .font(.headline)
+            Text(Self.grouped(offer.code))
+                .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                .textSelection(.enabled)
+                .accessibilityIdentifier("settings.remoteTerminals.pairing.code")
+            Text("Check that the server shows the same code.")
+            HStack(spacing: 4) {
+                Text("Time left:")
+                Text(timerInterval: Date.now...max(Date.now, offer.expiresAt), countsDown: true)
+                    .monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if offer.alreadyPaired {
+                Text("This Mac is already paired with this server; pairing again keeps its permissions there.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            TextField("Name", text: Binding(get: { pairing.shortName }, set: { pairing.shortName = $0.lowercased() }))
+                .disabled(isConfirming)
+                .accessibilityIdentifier("settings.remoteTerminals.pairing.name")
+            if let problem = pairing.message ?? pairing.shortNameProblem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if isConfirming {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for the server to approve…").font(.caption)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { pairing.cancel() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("settings.remoteTerminals.pairing.cancel")
+                Button("Codes Match") { pairing.codesMatch() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isConfirming || pairing.shortNameProblem != nil)
+                    .accessibilityIdentifier("settings.remoteTerminals.pairing.codesMatch")
+            }
+        }
+    }
+
+    /// `123456` as `123 456`.
+    static func grouped(_ code: String) -> String {
+        guard code.count == 6 else { return code }
+        return "\(code.prefix(3)) \(code.suffix(3))"
     }
 }

@@ -191,6 +191,10 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect(map(.invalidName(name: "Gor don"), .rename).detail == "Gor don")
         #expect(RemoteOperation(.rename(pin: "aa", shortName: "x")) == .rename)
         #expect(RemoteOperation(.remove(pin: "aa")) == .remove)
+        let start = GatewayPairStart(address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7632), deviceName: "Mac")
+        #expect(RemoteOperation(.pairStart(start)) == .pair)
+        #expect(RemoteOperation(.pairConfirm(handle: "h", shortName: "x")) == .pair)
+        #expect(RemoteOperation(.pairCancel(handle: "h")) == .pair)
     }
 
     @Test func pairingErrorsMap() {

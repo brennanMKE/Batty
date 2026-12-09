@@ -15,6 +15,10 @@ extension GatewayClient: GatewayCalling {}
 nonisolated struct RemoteServerPairingRequest: Sendable, Equatable {
     var shortName: String?
     var address: GatewayServerAddress
+    /// What the server's user sees this Mac called.
+    var deviceName: String
+    /// Pin → the name each paired server shows, so a suggested name is unique.
+    var knownNames: [String: String] = [:]
 }
 
 nonisolated enum RemoteServerPairingOutcome: Sendable, Equatable {
@@ -162,7 +166,11 @@ final class RemoteServersModel {
             if servers.contains(where: { $0.shortName.lowercased() == typed }) { return Self.takenMessage(typed) }
             shortName = typed
         }
-        switch await pairing.startPairing(RemoteServerPairingRequest(shortName: shortName, address: address)) {
+        let typedDevice = draft.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let deviceName = typedDevice.isEmpty ? String(localHostName.prefix(64)) : typedDevice
+        guard (1...64).contains(deviceName.count) else { return "This Mac's name must be 1 to 64 characters." }
+        let known = Dictionary(servers.map { ($0.pin, $0.shortName) }, uniquingKeysWith: { first, _ in first })
+        switch await pairing.startPairing(RemoteServerPairingRequest(shortName: shortName, address: address, deviceName: deviceName, knownNames: known)) {
         case .paired:
             await reload()
             return nil
@@ -208,7 +216,7 @@ final class RemoteServersModel {
     }
 
     /// The computer name from System Settings › General › Sharing; no DNS lookup.
-    private static func thisMacName() -> String {
+    static func thisMacName() -> String {
         if let name = SCDynamicStoreCopyComputerName(nil, nil) as String? { return name }
         return String(ProcessInfo.processInfo.hostName.split(separator: ".").first ?? "")
     }

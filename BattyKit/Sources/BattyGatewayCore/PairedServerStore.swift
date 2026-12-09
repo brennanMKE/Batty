@@ -134,6 +134,17 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         try update(pin.hex, entry)
     }
 
+    /// Throws `.invalidName` or `.nameTaken` as `save` would, without saving.
+    public func checkShortName(_ name: String, for pin: KeyPin) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        try checkName(name, for: pin.hex)
+    }
+
+    public func server(pinHex: String) -> GatewayPairedServer? {
+        servers().first { $0.pin == pinHex }
+    }
+
     /// Call with `lock` held.
     private func checkName(_ name: String, for pin: String) throws(GatewayCallError) {
         guard ServerShortName.isValid(name) else { throw .invalidName(name: name) }

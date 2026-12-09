@@ -18,6 +18,22 @@ public nonisolated protocol BelfryServerCalling: Sendable {
 
 extension BelfryClient: BelfryServerCalling {}
 
+/// One pairing in progress with a server. `BelfryPairing` in production; a
+/// fake in tests. The session must stay alive until `confirm` or `cancel`
+/// returns: releasing a `BelfryPairing` invalidates its URL session.
+public nonisolated protocol GatewayPairingSession: AnyObject, Sendable {
+    var serverName: String { get }
+    var serverPin: KeyPin { get }
+    var code: String { get }
+    var expiresAt: Date { get }
+    func confirm() async throws -> PairedDevice
+    func cancel() async
+}
+
+extension BelfryPairing: GatewayPairingSession {}
+
+public typealias BelfryPairingStarter = @Sendable (_ baseURL: URL, _ identity: DeviceIdentity, _ deviceName: String) async throws -> any GatewayPairingSession
+
 /// Builds the client for one call. No token parameter: every request goes out
 /// with a nil token provider.
 public typealias BelfryClientFactory = @Sendable (_ baseURL: URL, _ serverPin: KeyPin, _ identity: DeviceIdentity) -> any BelfryServerCalling
@@ -26,5 +42,10 @@ public nonisolated enum BelfryClients {
     /// No token provider until the account step-up work (#0835).
     public static let live: BelfryClientFactory = { baseURL, serverPin, identity in
         BelfryClient(baseURL: baseURL, serverPin: serverPin, identity: identity, token: nil)
+    }
+
+    /// No pairing token until account-bound servers (#0835).
+    public static let livePairing: BelfryPairingStarter = { baseURL, identity, deviceName in
+        try await BelfryPairing.start(baseURL: baseURL, identity: identity, deviceName: deviceName, token: nil)
     }
 }

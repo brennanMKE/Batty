@@ -37,6 +37,8 @@ public nonisolated struct GatewayRelay: Sendable {
                 guard store.server(pin: pin) != nil else { throw .notPaired(pin: pin.hex) }
                 try store.remove(pin: pin)
             }
+        case .pairStart, .pairConfirm, .pairCancel:
+            return .failure(.other("pairing calls are handled by GatewayPairings"))
         default:
             break
         }
@@ -84,7 +86,7 @@ public nonisolated struct GatewayRelay: Sendable {
 
     private func run(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
         switch call {
-        case .servers, .rename, .remove:
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel:
             return .servers(store.servers())
         case .info:
             return .info(try await client.info())
