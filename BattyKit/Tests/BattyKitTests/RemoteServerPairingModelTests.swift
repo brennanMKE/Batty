@@ -6,9 +6,10 @@ import GatewayProtocol
 import Testing
 
 /// Records every call as it arrives; a gated kind answers only when the test
-/// puts its reply.
+/// puts its reply. The model makes its calls from main-actor Tasks, so the
+/// mailboxes' hang guards wait out a backlogged main queue.
 nonisolated final class GatedGatewayCalls: GatewayCalling, @unchecked Sendable {
-    let received = AsyncMailbox<GatewayCall>()
+    let received = AsyncMailbox<GatewayCall>(progressGuard: .live)
     private let lock = NSLock()
     private var replies: [String: Result<GatewayReply, GatewayCallError>] = [:]
     private var gates: [String: AsyncMailbox<Result<GatewayReply, GatewayCallError>>] = [:]
@@ -18,7 +19,7 @@ nonisolated final class GatedGatewayCalls: GatewayCalling, @unchecked Sendable {
     }
 
     func gate(_ kind: String) -> AsyncMailbox<Result<GatewayReply, GatewayCallError>> {
-        let gate = AsyncMailbox<Result<GatewayReply, GatewayCallError>>()
+        let gate = AsyncMailbox<Result<GatewayReply, GatewayCallError>>(progressGuard: .live)
         lock.withLock { gates[kind] = gate }
         return gate
     }
@@ -35,7 +36,6 @@ nonisolated final class GatedGatewayCalls: GatewayCalling, @unchecked Sendable {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
 struct RemoteServerPairingModelTests {
     static let address = GatewayServerAddress(kind: .manual, host: "localhost", port: 7632)
     static let offer = GatewayPairingOffer(handle: "h1", serverName: "Gordon", serverPin: "aa11", code: "123456",
@@ -56,6 +56,13 @@ struct RemoteServerPairingModelTests {
         RemoteServerPairingRequest(shortName: shortName, address: Self.address, deviceName: "Cameron", knownNames: known)
     }
 
+    /// The pairing's outcome, or `nil` if it never finishes. Bounded by a
+    /// main-queue progress guard, since every step of a pairing runs on
+    /// the main actor and waits behind the rest of a full run.
+    private func outcome(of task: Task<RemoteServerPairingOutcome, Never>) async -> RemoteServerPairingOutcome? {
+        await awaitMainQueueBoundedValue { await task.value }
+    }
+
     /// Starts pairing and returns once the code shows (the expiry timer is
     /// set right after, so its registration is the signal).
     private func showCode(_ request: RemoteServerPairingRequest) async -> Task<RemoteServerPairingOutcome, Never> {
@@ -72,19 +79,19 @@ struct RemoteServerPairingModelTests {
         #expect(model.shortName == "gordon-2")
         #expect(model.shortNameProblem == nil)
         model.cancel()
-        #expect(await task.value == .cancelled)
+        #expect(await outcome(of: task) == .cancelled)
     }
 
     @Test func theTypedNameWinsAndARePairKeepsItsStoredName() async {
         var task = await showCode(request(shortName: "mini"))
         #expect(model.shortName == "mini")
         model.cancel()
-        _ = await task.value
+        _ = await outcome(of: task)
         _ = await calls.received.next()
         task = await showCode(request(known: ["aa11": "joe"]))
         #expect(model.shortName == "joe")
         model.cancel()
-        _ = await task.value
+        _ = await outcome(of: task)
     }
 
     @Test func codesMatchSendsConfirmAndPairedEndsThePairing() async {
@@ -94,14 +101,14 @@ struct RemoteServerPairingModelTests {
         #expect(model.phase == .confirming(Self.offer))
         #expect(await calls.received.next() == .pairConfirm(handle: "h1", shortName: "gordon-2"))
         confirm.put(.success(.paired(Self.paired)))
-        #expect(await task.value == .paired)
+        #expect(await outcome(of: task) == .paired)
         #expect(model.phase == .idle)
     }
 
     @Test func cancelSendsPairCancelWithTheHandle() async {
         let task = await showCode(request())
         model.cancel()
-        #expect(await task.value == .cancelled)
+        #expect(await outcome(of: task) == .cancelled)
         #expect(model.phase == .idle)
         #expect(await calls.received.next() == .pairCancel(handle: "h1"))
     }
@@ -120,7 +127,7 @@ struct RemoteServerPairingModelTests {
         #expect(model.phase == .starting)
         model.cancel()
         start.put(.success(.pairing(Self.offer)))
-        #expect(await task.value == .cancelled)
+        #expect(await outcome(of: task) == .cancelled)
         #expect(await calls.received.next() == .pairCancel(handle: "h1"))
         #expect(model.phase == .idle)
     }
@@ -128,7 +135,7 @@ struct RemoteServerPairingModelTests {
     @Test func expiryCancelsAndSaysTheWindowClosed() async {
         let task = await showCode(request())
         #expect(await clock.advance(by: .seconds(120)) == 1)
-        #expect(await task.value == .failed("The pairing window closed. Open pairing on the server again, then try again."))
+        #expect(await outcome(of: task) == .failed("The pairing window closed. Open pairing on the server again, then try again."))
         #expect(await calls.received.next() == .pairCancel(handle: "h1"))
     }
 
@@ -140,14 +147,14 @@ struct RemoteServerPairingModelTests {
         #expect(model.phase == .confirming(Self.offer))
         _ = await calls.received.next()
         confirm.put(.success(.paired(Self.paired)))
-        #expect(await task.value == .paired)
+        #expect(await outcome(of: task) == .paired)
     }
 
     @Test func rejectionShowsTheMappedMessage() async {
         calls.answer("pairConfirm", with: .failure(.belfry(.http(status: 409, message: "pairing was rejected on the server"))))
         let task = await showCode(request())
         model.codesMatch()
-        #expect(await task.value == .failed("Pairing with Gordon didn't finish: pairing was rejected on the server."))
+        #expect(await outcome(of: task) == .failed("Pairing with Gordon didn't finish: pairing was rejected on the server."))
     }
 
     @Test func aRefusedNameReturnsToTheCodeWithTheReason() async {
@@ -163,7 +170,7 @@ struct RemoteServerPairingModelTests {
         model.shortName = "mini"
         #expect(model.message == nil)
         model.cancel()
-        #expect(await task.value == .cancelled)
+        #expect(await outcome(of: task) == .cancelled)
     }
 
     @Test func anInvalidOrTakenNameDisablesCodesMatch() async {
@@ -176,7 +183,7 @@ struct RemoteServerPairingModelTests {
         #expect(model.phase == .showingCode(Self.offer))
         #expect(calls.received.buffered.isEmpty)
         model.cancel()
-        _ = await task.value
+        _ = await outcome(of: task)
     }
 
     @Test func startFailuresSayWhatToDo() async {
@@ -191,7 +198,9 @@ struct RemoteServerPairingModelTests {
         ]
         for (error, message) in cases {
             calls.answer("pairStart", with: .failure(error))
-            #expect(await model.startPairing(request()) == .failed(message))
+            let model = model
+            let pairingRequest = request()
+            #expect(await awaitMainQueueBoundedValue { await model.startPairing(pairingRequest) } == .failed(message))
             #expect(model.phase == .idle)
         }
     }

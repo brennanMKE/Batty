@@ -175,3 +175,55 @@ nonisolated final class MainQueueProgressGuard: @unchecked Sendable {
         }
     }
 }
+
+/// `MainQueueProgressGuard` sibling of `awaitBoundedValue`: `nil` only after
+/// two `bound` intervals in which the main queue drained and `operation`
+/// still had not finished, after cancelling it. Use it for an operation
+/// whose steps hop through the main actor.
+nonisolated func awaitMainQueueBoundedValue<T: Sendable>(
+    bound: TimeInterval = TestBounds.hangGuard,
+    scheduler: ProgressGuardScheduler = .live,
+    _ operation: @escaping @Sendable () async -> T
+) async -> T? {
+    await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+        let once = ResumeOnce(continuation)
+        let operationTask = TaskBox()
+        let hangGuard = MainQueueProgressGuard(
+            bound: bound,
+            scheduler: scheduler,
+            progress: { 0 },
+            onExpire: { _ in
+                once.resume(nil)
+                operationTask.cancel()
+            }
+        )
+        once.setOnResumed { hangGuard.cancel() }
+        hangGuard.arm()
+        operationTask.set(Task {
+            let value = await operation()
+            once.resume(value)
+        })
+    }
+}
+
+private nonisolated final class TaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Never>?
+    private var cancelled = false
+
+    func set(_ task: Task<Void, Never>) {
+        let cancelNow = lock.withLock { () -> Bool in
+            self.task = task
+            return cancelled
+        }
+        if cancelNow { task.cancel() }
+    }
+
+    func cancel() {
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            cancelled = true
+            return self.task
+        }
+        task?.cancel()
+    }
+}

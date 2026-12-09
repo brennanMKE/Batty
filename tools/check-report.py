@@ -14,7 +14,10 @@ The outcome comes only from the tool's exit status and, for unit/ui, the
 .xcresult test counts. Log patterns only label the failure and build the
 digest: test logs carry runtime "error:" lines on passing runs, and neither
 xcodebuild nor swiftc exits 0 after a compile error, so error lines are not
-counted at all when the exit status is 0.
+counted at all when the exit status is 0. For unit and ui, a bare "error:"
+line with no file:line:col counts as a compile error only when the build
+itself failed; after a successful build it is runtime output (a logged child
+process's stderr, a Foundation error), not a compile error.
 tools/check-report-selftest.py runs the classification cases offline.
 
 On FAILED a digest of the relevant lines is written to <log>.failures.txt and
@@ -144,19 +147,20 @@ def parse(log_lines, stage, xcresult, root, rc):
                 seen_keys.add(key)
                 compile_errors.append(line)
             located_lines.add(line)
+    build_failed = rc != 0 and any(BUILD_FAILED_MARKER.search(l) for l in log_lines)
+    count_bare_errors = build_failed or stage not in ("unit", "ui")
     other_seen = set()
     for line in error_lines:
         if line in located_lines or LOCATED_ERROR.match(line) or LOCATED_WARNING.match(line):
             continue
         if ST_ISSUE.match(line):
             continue
-        if OTHER_ERROR.search(line):
+        if count_bare_errors and OTHER_ERROR.search(line):
             s = line.strip()
             if s not in other_seen:
                 other_seen.add(s)
                 compile_errors.append(s)
 
-    build_failed = rc != 0 and any(BUILD_FAILED_MARKER.search(l) for l in log_lines)
     failed_commands = []
     for i, line in enumerate(error_lines):
         if "The following build commands failed:" in line:

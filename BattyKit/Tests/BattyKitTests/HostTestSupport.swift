@@ -7,14 +7,25 @@ import HostProtocol
 
 /// A queue of values that tests await one at a time. Producers call `put`
 /// from any thread; `next` resumes as soon as a value is there. The bound is
-/// a hang guard only.
+/// a hang guard only: a one-shot wall-clock timeout by default, or, with
+/// `progressGuard`, a `MainQueueProgressGuard` that keeps waiting while the
+/// main queue is backlogged. Pass `.live` when the values are put from the
+/// main queue. A mailbox has one consumer at a time: a second concurrent
+/// `next` replaces the first waiter, which then gets `nil` at its bound.
 nonisolated final class AsyncMailbox<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [T] = []
     private var waiter: (id: UUID, resume: (T?) -> Void)?
+    private var puts = 0
+    private let progressGuard: ProgressGuardScheduler?
+
+    init(progressGuard: ProgressGuardScheduler? = nil) {
+        self.progressGuard = progressGuard
+    }
 
     func put(_ item: T) {
         lock.lock()
+        puts += 1
         if let waiter {
             self.waiter = nil
             lock.unlock()
@@ -42,7 +53,7 @@ nonisolated final class AsyncMailbox<T: Sendable>: @unchecked Sendable {
             }
             waiter = (id, { once.resume($0) })
             lock.unlock()
-            let timeout = DispatchWorkItem { [weak self] in
+            let expire: @Sendable () -> Void = { [weak self] in
                 guard let self else { return }
                 let mine = lock.withLock { () -> Bool in
                     guard waiter?.id == id else { return false }
@@ -51,8 +62,23 @@ nonisolated final class AsyncMailbox<T: Sendable>: @unchecked Sendable {
                 }
                 if mine { once.resume(nil) }
             }
-            once.setOnResumed { timeout.cancel() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + bound, execute: timeout)
+            if let progressGuard {
+                let hangGuard = MainQueueProgressGuard(
+                    bound: bound,
+                    scheduler: progressGuard,
+                    progress: { [weak self] in
+                        guard let self else { return 0 }
+                        return lock.withLock { puts }
+                    },
+                    onExpire: { _ in expire() }
+                )
+                once.setOnResumed { hangGuard.cancel() }
+                hangGuard.arm()
+            } else {
+                let timeout = DispatchWorkItem(block: expire)
+                once.setOnResumed { timeout.cancel() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + bound, execute: timeout)
+            }
         }
     }
 

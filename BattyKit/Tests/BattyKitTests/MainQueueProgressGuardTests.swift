@@ -109,4 +109,50 @@ nonisolated struct MainQueueProgressGuardTests {
         }
         #expect(log.all.count == 1)
     }
+
+    @Test func awaitMainQueueBoundedValueReturnsNilOnlyAfterTwoDrainedQuietIntervals() async {
+        let manual = ManualProgressGuardScheduler()
+        let gate = HeldGate()
+        defer { gate.release() }
+        let result = Task { await awaitMainQueueBoundedValue(scheduler: manual.scheduler) { await gate.wait(); return 1 } }
+        await manual.waitForPendingTimer()
+
+        manual.fireTimers()
+        manual.fireTimers()
+        quietInterval(manual)
+        quietInterval(manual)
+        #expect(await result.value == nil)
+    }
+
+    @Test func awaitMainQueueBoundedValueReturnsAFinishedValue() async {
+        let manual = ManualProgressGuardScheduler()
+        #expect(await awaitMainQueueBoundedValue(scheduler: manual.scheduler) { 7 } == 7)
+    }
+}
+
+/// An operation that stays suspended until the test releases it.
+private nonisolated final class HeldGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var released = false
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumeNow = lock.withLock { () -> Bool in
+                if released { return true }
+                self.continuation = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            released = true
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume()
+    }
 }

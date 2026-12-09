@@ -288,7 +288,18 @@ For every shape:
   `ManualProgressGuardScheduler`, never real time.
   `FakeSharedImageTransport.waitForHeldRead` uses it too, counting transport
   calls as progress (#0797), since a shared-image pass runs its first steps
-  on the main actor before any transport call.
+  on the main actor before any transport call. `AsyncMailbox(progressGuard: .live)`
+  (`HostTestSupport.swift`) counts `put` calls as progress, for mailboxes
+  whose values are put from the main queue, and `awaitMainQueueBoundedValue`
+  (beside the guard) is the main-queue sibling of `awaitBoundedValue`, for
+  an operation whose steps hop through the main actor (both #0859,
+  `RemoteServerPairingModelTests`).
+
+  No `.timeLimit` in `BattyKit/Tests` at or below `TestBounds.hangGuard`
+  (#0570): Swift Testing counts it in wall-clock time from the test's start,
+  including time spent queued for the main actor in a full parallel run.
+  Never put one on a `@MainActor` suite whose awaits are already bounded;
+  it fires before the guard can tell a backlog from a hang (#0859).
 
   Two categories are deliberately excluded from
   `TestBounds.hangGuard` and must keep their own literal:
