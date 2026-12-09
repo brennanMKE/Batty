@@ -56,6 +56,19 @@ nonisolated struct GatewayCallCodingTests {
         }
     }
 
+    @Test func pairingErrorsSurviveEncoding() throws {
+        for error in [GatewayPairingError.serverKeyMismatch, .noServerKey, .signingFailed] {
+            let response = GatewayResponse(id: 4, result: .failure(.pairing(error)))
+            #expect(try roundTrip(response) == response)
+        }
+    }
+
+    @Test func belfryPairingErrorsMapToPairing() {
+        #expect(GatewayCallError(BelfryPairingError.serverKeyMismatch) == .pairing(.serverKeyMismatch))
+        #expect(GatewayCallError(BelfryPairingError.noServerKey) == .pairing(.noServerKey))
+        #expect(GatewayCallError(BelfryPairingError.signingFailed) == .pairing(.signingFailed))
+    }
+
     @Test func storeErrorsSurviveEncoding() throws {
         for error in [
             GatewayCallError.storeUnreadable(reason: "can't read x"), .storeUnwritable(reason: "can't write x"),

@@ -1,0 +1,382 @@
+// RemoteTerminalError.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+
+public nonisolated enum RemoteOperation: String, Sendable {
+    case info, device, list, create, terminate, forget, pair, rename, remove
+
+    public init(_ call: GatewayCall) {
+        switch call {
+        case .servers, .terminals: self = .list
+        case .info: self = .info
+        case .device: self = .device
+        case .create: self = .create
+        case .terminate: self = .terminate
+        case .forget: self = .forget
+        case .rename: self = .rename
+        case .remove: self = .remove
+        }
+    }
+}
+
+public nonisolated enum RemoteErrorCategory: String, Sendable, CaseIterable {
+    case retryable, needsSignIn, notPermitted, limitReached, gone, serverProblem, localProblem, battyBug
+}
+
+public nonisolated enum RemoteErrorRemedy: String, Sendable {
+    case tryAgain, signIn, openSettings, none
+}
+
+public nonisolated enum RemoteRetryPolicy: Equatable, Sendable {
+    /// Retrying can't help until something changes.
+    case none
+    /// Transient. A caller that retries by itself backs off by `backoffDelay(attempt:)`; creates
+    /// are never retried automatically.
+    case backoff
+    /// A rate limit: no retry of any kind before `seconds`.
+    case notBefore(seconds: Int)
+
+    public static func rateLimit(retryAfter seconds: Int) -> RemoteRetryPolicy {
+        .notBefore(seconds: min(max(seconds, 0), 3600))
+    }
+
+    /// 1, 2, 4, 8, 16, then 30 seconds.
+    public static func backoffDelay(attempt: Int) -> TimeInterval {
+        let attempt = max(attempt, 0)
+        return attempt >= 5 ? 30 : TimeInterval(1 << attempt)
+    }
+
+    public func earliestRetry(failedAt: Date) -> Date? {
+        switch self {
+        case .none: nil
+        case .backoff: failedAt
+        case .notBefore(let seconds): failedAt.addingTimeInterval(TimeInterval(seconds))
+        }
+    }
+
+    public func allowsRetry(at now: Date, failedAt: Date) -> Bool {
+        guard let earliest = earliestRetry(failedAt: failedAt) else { return false }
+        return now >= earliest
+    }
+}
+
+/// Stable machine-readable kinds: the raw values are the CLI/MCP error codes.
+public nonisolated enum RemoteErrorKind: String, Sendable, CaseIterable {
+    case unreachable
+    case serverIdentity = "server-identity"
+    case connectionFailed = "connection-failed"
+    case cantIdentifyThisMac = "cant-identify-this-mac"
+    case ownerNotSignedIn = "owner-not-signed-in"
+    case notPairedOnServer = "not-paired-on-server"
+    case cantCreate = "cant-create"
+    case notPermitted = "not-permitted"
+    case conflict
+    case pairingRefused = "pairing-refused"
+    case alreadyForgotten = "already-forgotten"
+    case pairingExpired = "pairing-expired"
+    case gone
+    case folderMissing = "folder-missing"
+    case invalidRequest = "invalid-request"
+    case tooManyPairingAttempts = "too-many-pairing-attempts"
+    case serverStoreFailed = "server-store-failed"
+    case signInUnavailable = "sign-in-unavailable"
+    case serverError = "server-error"
+    case invalidResponse = "invalid-response"
+    case protocolMismatch = "protocol-mismatch"
+    case signInRequired = "sign-in-required"
+    case signInRejected = "sign-in-rejected"
+    case recentSignInRequired = "recent-sign-in-required"
+    case terminalLimit = "terminal-limit"
+    case agentTerminalLimit = "agent-terminal-limit"
+    case serverTerminalLimit = "server-terminal-limit"
+    case rateLimited = "rate-limited"
+    case atCapacity = "at-capacity"
+    case pairingKeyMismatch = "pairing-key-mismatch"
+    case pairingNoServerKey = "pairing-no-server-key"
+    case pairingSigningFailed = "pairing-signing-failed"
+    case keyUnavailable = "key-unavailable"
+    case storeUnreadable = "store-unreadable"
+    case storeUnwritable = "store-unwritable"
+    case notPaired = "not-paired"
+    case noAddress = "no-address"
+    case nameTaken = "name-taken"
+    case invalidName = "invalid-name"
+    case responseTooLarge = "response-too-large"
+    case gatewayUnavailable = "gateway-unavailable"
+    case cancelled
+    case `internal`
+}
+
+/// Every Belfry error, gateway error and transport failure as Batty shows it. The one mapping
+/// every remote terminal surface uses.
+public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
+    public let kind: RemoteErrorKind
+    public let category: RemoteErrorCategory
+    /// Localized and user-facing.
+    public let message: String
+    public let remedy: RemoteErrorRemedy
+    public let retry: RemoteRetryPolicy
+    /// The server's or system's own text, verbatim, for logs and `--json`; never shown alone.
+    public let detail: String?
+    /// From a limit refusal.
+    public let usage: TerminalUsage?
+
+    /// A 404 on forget: the record is already gone, which is what forget wanted.
+    public var meansSuccess: Bool { kind == .alreadyForgotten }
+
+    public static var genericServerName: String { String(localized: "the server", comment: "Remote terminal errors: stands in for a paired server's name when none is known") }
+
+    public init(kind: RemoteErrorKind, category: RemoteErrorCategory, message: String, remedy: RemoteErrorRemedy = .none,
+                retry: RemoteRetryPolicy = .none, detail: String? = nil, usage: TerminalUsage? = nil) {
+        self.kind = kind
+        self.category = category
+        self.message = message
+        self.remedy = remedy
+        self.retry = retry
+        self.detail = detail
+        self.usage = usage
+    }
+
+    /// `signInAvailable` stays false until Batty can sign in to a bound server.
+    public init(_ error: GatewayCallError, operation: RemoteOperation, serverName: String,
+                workingDirectory: String? = nil, signInAvailable: Bool = false) {
+        let server = serverName
+        switch error {
+        case .belfry(let belfry):
+            self = Self.map(belfry, operation: operation, server: server, workingDirectory: workingDirectory, signInAvailable: signInAvailable)
+        case .pairing(let pairing):
+            switch pairing {
+            case .serverKeyMismatch:
+                self.init(kind: .pairingKeyMismatch, category: .notPermitted,
+                          message: String(localized: "The server at this address isn't the one that offered to pair. Nothing was paired."))
+            case .noServerKey:
+                self.init(kind: .pairingNoServerKey, category: .serverProblem,
+                          message: String(localized: "\(server) didn't present a key, so Batty can't pair with it."))
+            case .signingFailed:
+                self.init(kind: .pairingSigningFailed, category: .localProblem,
+                          message: String(localized: "This Mac's key couldn't sign the pairing request."))
+            }
+        case .transport(let domain, let code, let message):
+            self = Self.mapTransport(domain: domain, code: code, message: message, server: server)
+        case .keyUnavailable(let reason):
+            self.init(kind: .keyUnavailable, category: .localProblem,
+                      message: String(localized: "This Mac's key couldn't be read: \(reason)."), remedy: .openSettings, detail: reason)
+        case .storeUnreadable(let reason):
+            self.init(kind: .storeUnreadable, category: .localProblem,
+                      message: String(localized: "Batty couldn't read its list of paired servers: \(reason)."), detail: reason)
+        case .storeUnwritable(let reason):
+            self.init(kind: .storeUnwritable, category: .localProblem,
+                      message: String(localized: "Batty couldn't save its list of paired servers: \(reason)."), detail: reason)
+        case .notPaired:
+            self.init(kind: .notPaired, category: .notPermitted,
+                      message: String(localized: "This Mac isn't paired with \(server)."), remedy: .openSettings)
+        case .noAddress:
+            self.init(kind: .noAddress, category: .localProblem,
+                      message: String(localized: "Batty doesn't know an address for \(server)."), remedy: .openSettings)
+        case .nameTaken(let name):
+            self.init(kind: .nameTaken, category: .localProblem,
+                      message: String(localized: "Another server is already called \(name)."), detail: name)
+        case .invalidName(let name):
+            self.init(kind: .invalidName, category: .localProblem,
+                      message: String(localized: "A server's name can use only 1 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit."),
+                      detail: name)
+        case .responseTooLarge(let bytes):
+            let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+            self.init(kind: .responseTooLarge, category: .serverProblem,
+                      message: String(localized: "\(server)'s answer was too large (\(size))."))
+        case .gatewayUnavailable(let reason):
+            self.init(kind: .gatewayUnavailable, category: .retryable,
+                      message: String(localized: "Batty's background helper isn't available: \(reason)."),
+                      remedy: .tryAgain, retry: .backoff, detail: reason)
+        case .other(let text):
+            if text == "cancelled" {
+                self.init(kind: .cancelled, category: .retryable,
+                          message: String(localized: "The request to \(server) was cancelled."), remedy: .tryAgain)
+            } else {
+                self.init(kind: .internal, category: .battyBug,
+                          message: String(localized: "Something went wrong in Batty: \(text)."), detail: text)
+            }
+        }
+    }
+
+    // MARK: - Belfry
+
+    /// Belfry's exact refusal texts at the pinned commit.
+    private enum BelfryText {
+        static let notPermittedPrefix = "not permitted: "
+        /// BelfryServer `Caller.swift`.
+        static let cantIdentify = "not permitted: the server can't identify this device"
+        /// BelfryServer `AccountBinding.swift`.
+        static let ownerNotSignedIn = "not permitted: the server's owner hasn't signed in on it"
+        /// BelfryServer `Caller.swift`.
+        static let notPaired = "not permitted: this device is not paired"
+        /// BelfryServer `Caller.swift`.
+        static let mayNotCreate = "not permitted: this device may not create terminals"
+        /// BelfryShell `ShellProvider.swift`.
+        static let folderMissing = "working directory not found"
+        /// BelfryServer `BelfryServer.pairingFailure`.
+        static let pairingNotSaved = "the server couldn't save the pairing"
+    }
+
+    private static func map(_ error: GatewayBelfryError, operation: RemoteOperation, server: String,
+                            workingDirectory: String?, signInAvailable: Bool) -> RemoteTerminalError {
+        switch error {
+        case .http(let status, let message):
+            return mapHTTP(status: status, message: message, operation: operation, server: server, workingDirectory: workingDirectory)
+        case .invalidResponse:
+            return RemoteTerminalError(kind: .invalidResponse, category: .serverProblem,
+                                       message: String(localized: "\(server) sent an answer Batty couldn't read."), remedy: .tryAgain)
+        case .protocolMismatch(let low, let high):
+            let theirs = rangeText(low...max(low, high))
+            let ours = rangeText(BelfryProtocolVersion.supported)
+            return RemoteTerminalError(kind: .protocolMismatch, category: .serverProblem,
+                                       message: String(localized: "\(server) speaks Belfry protocol \(theirs); this version of Batty speaks \(ours). Update the older one."),
+                                       detail: "server \(low)...\(high), client \(BelfryProtocolVersion.supported.lowerBound)...\(BelfryProtocolVersion.supported.upperBound)")
+        case .unauthorized(let challenge):
+            return mapUnauthorized(challenge, operation: operation, server: server, signInAvailable: signInAvailable)
+        case .limit(let refusal):
+            return mapLimit(refusal, server: server)
+        }
+    }
+
+    private static func mapHTTP(status: Int, message: String, operation: RemoteOperation, server: String,
+                                workingDirectory: String?) -> RemoteTerminalError {
+        func make(_ kind: RemoteErrorKind, _ category: RemoteErrorCategory, _ text: String,
+                  remedy: RemoteErrorRemedy = .none, retry: RemoteRetryPolicy = .none) -> RemoteTerminalError {
+            RemoteTerminalError(kind: kind, category: category, message: text, remedy: remedy, retry: retry, detail: message)
+        }
+        switch status {
+        case 409:
+            if operation == .pair {
+                return make(.pairingRefused, .notPermitted, String(localized: "Pairing with \(server) didn't finish: \(message)."), remedy: .tryAgain)
+            }
+            switch message {
+            case BelfryText.cantIdentify:
+                return make(.cantIdentifyThisMac, .serverProblem, String(localized: "\(server)'s Belfry can't identify this Mac yet."))
+            case BelfryText.ownerNotSignedIn:
+                return make(.ownerNotSignedIn, .needsSignIn, String(localized: "\(server)'s owner hasn't signed in on it yet. Sign in on \(server) first."))
+            case BelfryText.notPaired:
+                return make(.notPairedOnServer, .notPermitted, String(localized: "\(server) no longer has this Mac paired."), remedy: .openSettings)
+            case BelfryText.mayNotCreate:
+                return make(.cantCreate, .notPermitted, String(localized: "\(server) doesn't let this Mac create terminals."))
+            default:
+                if message.hasPrefix(BelfryText.notPermittedPrefix) {
+                    let why = String(message.dropFirst(BelfryText.notPermittedPrefix.count))
+                    return make(.notPermitted, .notPermitted, String(localized: "\(server) doesn't allow that: \(why)."))
+                }
+                return make(.conflict, .notPermitted, String(localized: "\(server) refused: \(message)."))
+            }
+        case 404:
+            switch operation {
+            case .forget:
+                return make(.alreadyForgotten, .gone, String(localized: "That terminal is already gone from \(server)."))
+            case .pair:
+                return make(.pairingExpired, .gone, String(localized: "That pairing request is gone from \(server). Start pairing again."), remedy: .tryAgain)
+            case .info, .device, .list, .create, .terminate, .rename, .remove:
+                return make(.gone, .gone, String(localized: "That terminal is gone from \(server)."))
+            }
+        case 400:
+            if message == BelfryText.folderMissing {
+                let text = if let workingDirectory {
+                    String(localized: "\(workingDirectory) doesn't exist on \(server).")
+                } else {
+                    String(localized: "That folder doesn't exist on \(server).")
+                }
+                return make(.folderMissing, .notPermitted, text)
+            }
+            return make(.invalidRequest, .battyBug, String(localized: "\(server) refused the request: \(message)."))
+        case 429:
+            return make(.tooManyPairingAttempts, .limitReached, String(localized: "Too many pairing attempts. Open pairing again on \(server)."))
+        case 503:
+            return make(.signInUnavailable, .serverProblem, String(localized: "\(server) can't check sign-ins yet: it hasn't fetched its sign-in keys."),
+                        remedy: .tryAgain, retry: .backoff)
+        default:
+            if status == 500, operation == .pair, message == BelfryText.pairingNotSaved {
+                return make(.serverStoreFailed, .serverProblem, String(localized: "\(server) couldn't save the pairing, so nothing was paired. Try again."), remedy: .tryAgain)
+            }
+            return make(.serverError, .serverProblem, String(localized: "\(server) had a problem (HTTP \(status)): \(message)."), remedy: .tryAgain)
+        }
+    }
+
+    private static func mapUnauthorized(_ challenge: GatewayAuthChallenge, operation: RemoteOperation, server: String,
+                                        signInAvailable: Bool) -> RemoteTerminalError {
+        let kind: RemoteErrorKind = switch challenge.error.flatMap(BelfryAuthChallenge.Code.init(rawValue:)) {
+        case nil: challenge.error == nil ? .signInRequired : .signInRejected
+        case .invalidToken: .signInRejected
+        case .insufficientUserAuthentication: .recentSignInRequired
+        }
+        let detail = [challenge.error, challenge.description, challenge.maxAge.map { "max_age=\($0)" }].compactMap { $0 }.joined(separator: " ")
+        guard signInAvailable else {
+            return RemoteTerminalError(kind: kind, category: .needsSignIn,
+                                       message: String(localized: "\(server) requires signing in, which this version of Batty doesn't support yet."),
+                                       detail: detail.isEmpty ? nil : detail)
+        }
+        let message = switch kind {
+        case .signInRejected: String(localized: "\(server) didn't accept your sign-in. Sign in again.")
+        case .recentSignInRequired:
+            operation == .create
+                ? String(localized: "\(server) needs a recent sign-in to create a terminal.")
+                : String(localized: "\(server) needs a recent sign-in to do that.")
+        default: String(localized: "Sign in to use \(server).")
+        }
+        return RemoteTerminalError(kind: kind, category: .needsSignIn, message: message, remedy: .signIn, detail: detail.isEmpty ? nil : detail)
+    }
+
+    private static func mapLimit(_ refusal: BelfryLimitRefusal, server: String) -> RemoteTerminalError {
+        switch refusal {
+        case .terminalLimit(let limit, let active, let scope, let usage):
+            let (kind, message): (RemoteErrorKind, String) = switch scope {
+            case .device: (.terminalLimit, String(localized: "\(server) already has \(active) of \(limit) terminals from this Mac running. End one to start another."))
+            case .agent: (.agentTerminalLimit, String(localized: "Agents on this Mac already have \(active) of \(limit) terminals running on \(server)."))
+            case .server: (.serverTerminalLimit, String(localized: "\(server) is running its limit of \(limit) terminals."))
+            }
+            return RemoteTerminalError(kind: kind, category: .limitReached, message: message, detail: refusal.description, usage: usage)
+        case .rateLimited(let seconds, let usage):
+            let retry = RemoteRetryPolicy.rateLimit(retryAfter: seconds)
+            let shown = if case .notBefore(let clamped) = retry { clamped } else { seconds }
+            return RemoteTerminalError(kind: .rateLimited, category: .limitReached,
+                                       message: String(localized: "Too many new terminals on \(server). Try again in \(shown) seconds."),
+                                       remedy: .tryAgain, retry: retry, detail: refusal.description, usage: usage)
+        case .atCapacity:
+            return RemoteTerminalError(kind: .atCapacity, category: .limitReached,
+                                       message: String(localized: "\(server) can't start more terminals right now."),
+                                       remedy: .tryAgain, retry: .backoff, detail: refusal.description)
+        }
+    }
+
+    private static func rangeText(_ range: ClosedRange<Int>) -> String {
+        range.lowerBound == range.upperBound ? "\(range.lowerBound)" : "\(range.lowerBound)–\(range.upperBound)"
+    }
+
+    // MARK: - Transport
+
+    nonisolated static let unreachableURLCodes: Set<Int> = [-1001, -1003, -1004, -1005, -1006, -1009, -1018, -1020]
+    nonisolated static let unreachablePOSIXCodes: Set<Int> = [
+        Int(ECONNREFUSED), Int(ETIMEDOUT), Int(EHOSTUNREACH), Int(EHOSTDOWN), Int(ENETUNREACH), Int(ENETDOWN), Int(ECONNRESET),
+    ]
+    /// -999 is Belfry's `PinningDelegate` cancelling the TLS challenge on a pin mismatch: a refused
+    /// server identity. A user cancel never reaches the app as a transport error. -1200…-1206 are
+    /// TLS failures: -1205 is a client certificate the server rejected, -1206 one it required, and
+    /// -1206 is also how URL loading reports a 403 over a client-certificate connection (Belfry
+    /// never sends one).
+    nonisolated static let identityURLCodes: Set<Int> = Set([-999]).union(-1206 ... -1200)
+
+    private static func mapTransport(domain: String, code: Int, message: String, server: String) -> RemoteTerminalError {
+        let detail = "\(domain) \(code): \(message)"
+        let isURL = domain == NSURLErrorDomain || domain == (kCFErrorDomainCFNetwork as String)
+        if (isURL && unreachableURLCodes.contains(code)) || (domain == NSPOSIXErrorDomain && unreachablePOSIXCodes.contains(code)) {
+            return RemoteTerminalError(kind: .unreachable, category: .retryable, message: String(localized: "Can't reach \(server)."),
+                                       remedy: .tryAgain, retry: .backoff, detail: detail)
+        }
+        if (isURL && identityURLCodes.contains(code)) || (domain == NSOSStatusErrorDomain && (-9899 ... -9800).contains(code)) {
+            return RemoteTerminalError(kind: .serverIdentity, category: .notPermitted,
+                                       message: String(localized: "Batty couldn't make a trusted connection to \(server). It may have a new key, or it may no longer have this Mac paired."),
+                                       remedy: .openSettings, detail: detail)
+        }
+        return RemoteTerminalError(kind: .connectionFailed, category: .retryable,
+                                   message: String(localized: "Batty couldn't connect to \(server): \(message)."),
+                                   remedy: .tryAgain, retry: .backoff, detail: detail)
+    }
+}

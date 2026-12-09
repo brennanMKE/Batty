@@ -1,0 +1,313 @@
+// RemoteTerminalErrorTests.swift
+
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+nonisolated struct RemoteTerminalErrorTests {
+    static let usage = GatewayRelayTests.usage
+
+    private func map(_ error: GatewayCallError, _ operation: RemoteOperation = .list, folder: String? = nil,
+                     signIn: Bool = false) -> RemoteTerminalError {
+        RemoteTerminalError(error, operation: operation, serverName: "gordon", workingDirectory: folder, signInAvailable: signIn)
+    }
+
+    private func http(_ status: Int, _ message: String, _ operation: RemoteOperation = .list) -> RemoteTerminalError {
+        map(.belfry(.http(status: status, message: message)), operation)
+    }
+
+    @Test func transportCodesMapToUnreachable() {
+        let url = [-1001, -1003, -1004, -1005, -1006, -1009, -1018, -1020].map { (NSURLErrorDomain, $0) }
+        let posix = [ECONNREFUSED, ETIMEDOUT, EHOSTUNREACH, EHOSTDOWN, ENETUNREACH, ENETDOWN, ECONNRESET].map { (NSPOSIXErrorDomain, Int($0)) }
+        for (domain, code) in url + posix {
+            let error = map(.transport(domain: domain, code: code, message: "m"))
+            #expect(error.kind == .unreachable, "\(domain) \(code)")
+            #expect(error.category == .retryable)
+            #expect(error.remedy == .tryAgain)
+            #expect(error.retry == .backoff)
+            #expect(error.message.contains("gordon"))
+        }
+    }
+
+    @Test func tlsAndPinFailuresMapToServerIdentity() {
+        let inputs = [-999, -1200, -1202, -1205, -1206].map { (NSURLErrorDomain, $0) } + [(NSOSStatusErrorDomain, -9808)]
+        for (domain, code) in inputs {
+            let error = map(.transport(domain: domain, code: code, message: "m"))
+            #expect(error.kind == .serverIdentity, "\(domain) \(code)")
+            #expect(error.category == .notPermitted)
+            #expect(error.retry == RemoteRetryPolicy.none)
+        }
+    }
+
+    @Test func otherTransportMapsToConnectionFailed() {
+        let error = map(.transport(domain: NSURLErrorDomain, code: -1011, message: "bad server response"))
+        #expect(error.kind == .connectionFailed)
+        #expect(error.message.contains("bad server response"))
+        #expect(error.detail == "\(NSURLErrorDomain) -1011: bad server response")
+    }
+
+    @Test func specialNotPermittedMessagesGetTheirOwnKinds() {
+        let cant = http(409, "not permitted: the server can't identify this device")
+        #expect(cant.kind == .cantIdentifyThisMac)
+        #expect(cant.category == .serverProblem)
+        #expect(cant.message == "gordon's Belfry can't identify this Mac yet.")
+        let owner = http(409, "not permitted: the server's owner hasn't signed in on it")
+        #expect(owner.kind == .ownerNotSignedIn)
+        #expect(owner.category == .needsSignIn)
+        #expect(http(409, "not permitted: this device is not paired").kind == .notPairedOnServer)
+        #expect(http(409, "not permitted: this device may not create terminals", .terminate).kind == .cantCreate)
+    }
+
+    @Test func otherNotPermittedShowsBelfrysReason() {
+        let error = http(409, "not permitted: this device may only observe")
+        #expect(error.kind == .notPermitted)
+        #expect(error.message.hasSuffix("this device may only observe."))
+        #expect(error.detail == "not permitted: this device may only observe")
+    }
+
+    @Test func conflictOnForgetShowsBelfrysMessage() {
+        let error = http(409, "terminal t1 is running", .forget)
+        #expect(error.kind == .conflict)
+        #expect(error.message.contains("terminal t1 is running"))
+    }
+
+    @Test func notFoundIsGoneAndNeverImpliesTheTerminalExists() {
+        for operation in [RemoteOperation.list, .terminate, .create] {
+            let error = http(404, "no terminal x", operation)
+            #expect(error.kind == .gone)
+            #expect(error.category == .gone)
+            #expect(!error.message.lowercased().contains("permission"))
+            #expect(!error.message.lowercased().contains("not permitted"))
+        }
+    }
+
+    @Test func notFoundOnForgetMeansAlreadyForgotten() {
+        #expect(http(404, "no terminal x", .forget).meansSuccess)
+        #expect(!http(404, "no terminal x", .terminate).meansSuccess)
+    }
+
+    @Test func missingFolderNamesTheFolder() {
+        let named = map(.belfry(.http(status: 400, message: "working directory not found")), .create, folder: "/srv/app")
+        #expect(named.kind == .folderMissing)
+        #expect(named.message == "/srv/app doesn't exist on gordon.")
+        let unnamed = map(.belfry(.http(status: 400, message: "working directory not found")), .create)
+        #expect(unnamed.message == "That folder doesn't exist on gordon.")
+    }
+
+    @Test func badRequestIsABattyBug() {
+        let error = http(400, "invalid label", .create)
+        #expect(error.kind == .invalidRequest)
+        #expect(error.category == .battyBug)
+    }
+
+    @Test func pairingHTTPErrorsMapByOperation() {
+        for text in ["pairing is not open on this server", "pairing was rejected on the server", "pairing was cancelled", "the pairing window closed"] {
+            #expect(http(409, text, .pair).kind == .pairingRefused)
+        }
+        #expect(http(404, "no such pairing", .pair).kind == .pairingExpired)
+        #expect(http(429, "too many pairing attempts; open pairing again on the server", .pair).kind == .tooManyPairingAttempts)
+        #expect(http(500, "the server couldn't save the pairing", .pair).kind == .serverStoreFailed)
+        #expect(http(409, "pairing was cancelled", .create).kind == .conflict)
+        #expect(http(500, "the server couldn't save the pairing", .info).kind == .serverError)
+    }
+
+    @Test func accountKeysUnavailableIs503() {
+        let error = http(503, "")
+        #expect(error.kind == .signInUnavailable)
+        #expect(error.category == .serverProblem)
+        #expect(error.retry == .backoff)
+    }
+
+    @Test func serverErrorsAndUnknownStatuses() {
+        for status in [500, 502, 418] {
+            let error = http(status, "spawn failed")
+            #expect(error.kind == .serverError)
+            #expect(error.message.contains("HTTP \(status)"))
+        }
+    }
+
+    @Test func unauthorizedMapsEachChallenge() {
+        let cases: [(GatewayAuthChallenge, RemoteErrorKind)] = [
+            (GatewayAuthChallenge(error: nil, description: nil, maxAge: nil), .signInRequired),
+            (GatewayAuthChallenge(error: "invalid_token", description: "expired", maxAge: nil), .signInRejected),
+            (GatewayAuthChallenge(error: "insufficient_user_authentication", description: nil, maxAge: 600), .recentSignInRequired),
+            (GatewayAuthChallenge(error: "something_new", description: nil, maxAge: nil), .signInRejected),
+        ]
+        for (challenge, kind) in cases {
+            let unsupported = map(.belfry(.unauthorized(challenge)), .create)
+            #expect(unsupported.kind == kind)
+            #expect(unsupported.category == .needsSignIn)
+            #expect(unsupported.remedy == .none)
+            #expect(unsupported.message == "gordon requires signing in, which this version of Batty doesn't support yet.")
+            let supported = map(.belfry(.unauthorized(challenge)), .create, signIn: true)
+            #expect(supported.kind == kind)
+            #expect(supported.category == .needsSignIn)
+            #expect(supported.remedy == .signIn)
+            #expect(supported.message != unsupported.message)
+        }
+        #expect(map(.belfry(.unauthorized(cases[2].0)), .create, signIn: true).message == "gordon needs a recent sign-in to create a terminal.")
+    }
+
+    @Test func protocolMismatchShowsBothRanges() {
+        let error = map(.belfry(.protocolMismatch(serverMin: 2, serverMax: 3)))
+        #expect(error.kind == .protocolMismatch)
+        #expect(error.message.contains("2–3"))
+        #expect(error.message.contains("\(BelfryProtocolVersion.supported.upperBound)"))
+    }
+
+    @Test func invalidResponseIsAServerProblem() {
+        let error = map(.belfry(.invalidResponse))
+        #expect(error.kind == .invalidResponse)
+        #expect(error.category == .serverProblem)
+    }
+
+    @Test func limitRefusalsMapToLimitReached() {
+        let scopes: [(LimitScope, RemoteErrorKind)] = [(.device, .terminalLimit), (.agent, .agentTerminalLimit), (.server, .serverTerminalLimit)]
+        for (scope, kind) in scopes {
+            let refusal = BelfryLimitRefusal.terminalLimit(limit: 4, active: 4, scope: scope, usage: Self.usage)
+            let error = map(.belfry(.limit(refusal)), .create)
+            #expect(error.kind == kind)
+            #expect(error.category == .limitReached)
+            #expect(error.message.contains("4"))
+            #expect(error.usage == Self.usage)
+            #expect(error.detail == refusal.description)
+        }
+        let rate = map(.belfry(.limit(.rateLimited(retryAfterSeconds: 7, usage: Self.usage))), .create)
+        #expect(rate.kind == .rateLimited)
+        #expect(rate.retry == .notBefore(seconds: 7))
+        #expect(rate.message.contains("7 seconds"))
+        #expect(rate.usage == Self.usage)
+        let full = map(.belfry(.limit(.atCapacity)), .create)
+        #expect(full.kind == .atCapacity)
+        #expect(full.retry == .backoff)
+    }
+
+    @Test func nameErrorsNameTheServerNameAndMapOperations() {
+        let taken = map(.nameTaken(name: "gordon"), .rename)
+        #expect(taken.message == "Another server is already called gordon.")
+        #expect(taken.detail == "gordon")
+        #expect(map(.invalidName(name: "Gor don"), .rename).detail == "Gor don")
+        #expect(RemoteOperation(.rename(pin: "aa", shortName: "x")) == .rename)
+        #expect(RemoteOperation(.remove(pin: "aa")) == .remove)
+    }
+
+    @Test func pairingErrorsMap() {
+        #expect(map(.pairing(.serverKeyMismatch), .pair).kind == .pairingKeyMismatch)
+        #expect(map(.pairing(.noServerKey), .pair).kind == .pairingNoServerKey)
+        let signing = map(.pairing(.signingFailed), .pair)
+        #expect(signing.kind == .pairingSigningFailed)
+        #expect(signing.category == .localProblem)
+    }
+
+    @Test func gatewaySideErrorsMap() {
+        let cases: [(GatewayCallError, RemoteErrorKind, RemoteErrorCategory)] = [
+            (.keyUnavailable(reason: "locked"), .keyUnavailable, .localProblem),
+            (.storeUnreadable(reason: "r"), .storeUnreadable, .localProblem),
+            (.storeUnwritable(reason: "w"), .storeUnwritable, .localProblem),
+            (.notPaired(pin: "aa"), .notPaired, .notPermitted),
+            (.noAddress(pin: "aa"), .noAddress, .localProblem),
+            (.nameTaken(name: "gordon"), .nameTaken, .localProblem),
+            (.invalidName(name: "Gor don"), .invalidName, .localProblem),
+            (.responseTooLarge(bytes: 9_000_000), .responseTooLarge, .serverProblem),
+            (.gatewayUnavailable(reason: "closed"), .gatewayUnavailable, .retryable),
+            (.other("cancelled"), .cancelled, .retryable),
+            (.other("x"), .internal, .battyBug),
+        ]
+        for (input, kind, category) in cases {
+            let error = map(input)
+            #expect(error.kind == kind)
+            #expect(error.category == category)
+        }
+    }
+
+    static var everyRowInput: [(GatewayCallError, RemoteOperation)] {
+        let t: (Int, String, RemoteOperation) -> (GatewayCallError, RemoteOperation) = { (.belfry(.http(status: $0, message: $1)), $2) }
+        return [
+            (.transport(domain: NSURLErrorDomain, code: -1004, message: ""), .list),
+            (.transport(domain: NSURLErrorDomain, code: -999, message: ""), .list),
+            (.transport(domain: NSURLErrorDomain, code: -1011, message: ""), .list),
+            t(409, "not permitted: the server can't identify this device", .list),
+            t(409, "not permitted: the server's owner hasn't signed in on it", .list),
+            t(409, "not permitted: this device is not paired", .list),
+            t(409, "not permitted: this device may not create terminals", .create),
+            t(409, "not permitted: this device may only observe", .list),
+            t(409, "terminal t is running", .forget),
+            t(409, "pairing was cancelled", .pair),
+            t(404, "no terminal t", .forget),
+            t(404, "no such pairing", .pair),
+            t(404, "no terminal t", .terminate),
+            t(400, "working directory not found", .create),
+            t(400, "bad", .create),
+            t(429, "too many", .pair),
+            t(500, "the server couldn't save the pairing", .pair),
+            t(503, "", .list),
+            t(500, "boom", .list),
+            (.belfry(.invalidResponse), .list),
+            (.belfry(.protocolMismatch(serverMin: 2, serverMax: 2)), .list),
+            (.belfry(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil))), .list),
+            (.belfry(.unauthorized(GatewayAuthChallenge(error: "invalid_token", description: nil, maxAge: nil))), .list),
+            (.belfry(.unauthorized(GatewayAuthChallenge(error: "insufficient_user_authentication", description: nil, maxAge: 1))), .list),
+            (.belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .device, usage: usage))), .create),
+            (.belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .agent, usage: usage))), .create),
+            (.belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .server, usage: usage))), .create),
+            (.belfry(.limit(.rateLimited(retryAfterSeconds: 1, usage: usage))), .create),
+            (.belfry(.limit(.atCapacity)), .create),
+            (.pairing(.serverKeyMismatch), .pair),
+            (.pairing(.noServerKey), .pair),
+            (.pairing(.signingFailed), .pair),
+            (.keyUnavailable(reason: ""), .list),
+            (.storeUnreadable(reason: ""), .list),
+            (.storeUnwritable(reason: ""), .list),
+            (.notPaired(pin: ""), .list),
+            (.noAddress(pin: ""), .list),
+            (.nameTaken(name: ""), .rename),
+            (.invalidName(name: ""), .rename),
+            (.responseTooLarge(bytes: 1), .list),
+            (.gatewayUnavailable(reason: ""), .list),
+            (.other("cancelled"), .list),
+            (.other("x"), .list),
+        ]
+    }
+
+    @Test func everyKindIsReachable() {
+        let kinds = Self.everyRowInput.map { map($0.0, $0.1).kind }
+        #expect(Set(kinds) == Set(RemoteErrorKind.allCases))
+        #expect(kinds.count == RemoteErrorKind.allCases.count)
+    }
+
+    @Test func kindRawValuesAreStable() {
+        #expect(RemoteErrorKind.allCases.map(\.rawValue) == [
+            "unreachable", "server-identity", "connection-failed", "cant-identify-this-mac", "owner-not-signed-in",
+            "not-paired-on-server", "cant-create", "not-permitted", "conflict", "pairing-refused", "already-forgotten",
+            "pairing-expired", "gone", "folder-missing", "invalid-request", "too-many-pairing-attempts", "server-store-failed",
+            "sign-in-unavailable", "server-error", "invalid-response", "protocol-mismatch", "sign-in-required", "sign-in-rejected",
+            "recent-sign-in-required", "terminal-limit", "agent-terminal-limit", "server-terminal-limit", "rate-limited",
+            "at-capacity", "pairing-key-mismatch", "pairing-no-server-key", "pairing-signing-failed", "key-unavailable",
+            "store-unreadable", "store-unwritable", "not-paired", "no-address", "name-taken", "invalid-name", "response-too-large", "gateway-unavailable",
+            "cancelled", "internal",
+        ])
+    }
+
+    @Test func retryPolicyEarliestRetry() {
+        let failedAt = Date(timeIntervalSince1970: 1_000)
+        #expect(RemoteRetryPolicy.none.earliestRetry(failedAt: failedAt) == nil)
+        #expect(RemoteRetryPolicy.backoff.earliestRetry(failedAt: failedAt) == failedAt)
+        let limited = RemoteRetryPolicy.notBefore(seconds: 7)
+        #expect(limited.earliestRetry(failedAt: failedAt) == failedAt.addingTimeInterval(7))
+        #expect(!limited.allowsRetry(at: failedAt.addingTimeInterval(6.9), failedAt: failedAt))
+        #expect(limited.allowsRetry(at: failedAt.addingTimeInterval(7), failedAt: failedAt))
+        #expect(!RemoteRetryPolicy.none.allowsRetry(at: failedAt.addingTimeInterval(1_000), failedAt: failedAt))
+    }
+
+    @Test func retryAfterIsClamped() {
+        #expect(RemoteRetryPolicy.rateLimit(retryAfter: -5) == .notBefore(seconds: 0))
+        #expect(RemoteRetryPolicy.rateLimit(retryAfter: 100_000) == .notBefore(seconds: 3600))
+        #expect(map(.belfry(.limit(.rateLimited(retryAfterSeconds: 100_000, usage: Self.usage)))).retry == .notBefore(seconds: 3600))
+    }
+
+    @Test func backoffDelayGrowsAndCaps() {
+        #expect((0...7).map(RemoteRetryPolicy.backoffDelay(attempt:)) == [1, 2, 4, 8, 16, 30, 30, 30])
+    }
+}

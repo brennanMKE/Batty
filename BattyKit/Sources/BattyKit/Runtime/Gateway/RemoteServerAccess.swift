@@ -1,0 +1,93 @@
+// RemoteServerAccess.swift
+
+import BelfryProtocol
+import Foundation
+
+/// Belfry's `DevicePermissions`, parsed from `DeviceInfo.permissions`. The app doesn't link
+/// `BelfryIdentity`; a test checks the two tables match.
+public nonisolated struct RemoteDevicePermissions: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let controlOwn = RemoteDevicePermissions(rawValue: 1 << 0)
+    public static let observeOthers = RemoteDevicePermissions(rawValue: 1 << 1)
+    public static let observeLocal = RemoteDevicePermissions(rawValue: 1 << 2)
+    public static let mcp = RemoteDevicePermissions(rawValue: 1 << 3)
+
+    /// Wire names in Belfry's bit order.
+    public static let named: [(name: String, permission: RemoteDevicePermissions)] = [
+        ("controlOwn", .controlOwn), ("observeOthers", .observeOthers), ("observeLocal", .observeLocal), ("mcp", .mcp),
+    ]
+
+    /// Names this build doesn't know are ignored.
+    public init(names: [String]) {
+        self = Self.named.filter { names.contains($0.name) }.reduce(into: []) { $0.formUnion($1.permission) }
+    }
+
+    public var names: [String] {
+        Self.named.filter { contains($0.permission) }.map(\.name)
+    }
+}
+
+public nonisolated enum RemoteTerminalAction: String, Sendable, CaseIterable {
+    case create, control, end, forget, observe
+}
+
+/// What this Mac may do on a paired server, and whether the server needs a sign-in. Actions the
+/// device can't take are hidden, not disabled.
+public nonisolated struct RemoteServerAccess: Equatable, Sendable {
+    public let permissions: RemoteDevicePermissions
+    public let deviceKeyHash: String?
+    public let account: AccountRequirements?
+
+    /// Either may be nil when its call failed. Without device info no permissions are known,
+    /// so nothing is offered.
+    public init(server: ServerInfo?, device: DeviceInfo?) {
+        permissions = device.map { RemoteDevicePermissions(names: $0.permissions) } ?? []
+        deviceKeyHash = device?.keyHash
+        account = server?.account
+    }
+
+    public var signInRequired: Bool { account != nil }
+
+    public var offeredActions: Set<RemoteTerminalAction> {
+        guard deviceKeyHash != nil else { return [] }
+        var actions: Set<RemoteTerminalAction> = [.observe]
+        if permissions.contains(.controlOwn) { actions.formUnion([.create, .control, .end, .forget]) }
+        return actions
+    }
+
+    /// Belfry's permission table for one terminal. `create` isn't per terminal.
+    public func offers(_ action: RemoteTerminalAction, on terminal: TerminalInfo) -> Bool {
+        guard let deviceKeyHash, action != .create else { return false }
+        switch terminal.creator {
+        case .device(_, let keyHash) where keyHash == deviceKeyHash:
+            return action == .observe || permissions.contains(.controlOwn)
+        case .device:
+            return action == .observe && permissions.contains(.observeOthers)
+        case .local, nil:
+            return action == .observe && permissions.contains(.observeLocal)
+        }
+    }
+
+    /// One line per fact, for the paired server's row in Settings.
+    public var settingsLines: [String] {
+        var lines: [String] = []
+        if permissions.contains(.controlOwn) {
+            lines.append(String(localized: "Can create terminals", comment: "Settings: a paired server lets this Mac create terminals"))
+        }
+        if permissions.contains(.observeOthers) {
+            lines.append(String(localized: "Can observe other Macs' terminals", comment: "Settings: a paired server lets this Mac observe terminals other devices created"))
+        }
+        if permissions.contains(.observeLocal) {
+            lines.append(String(localized: "Can observe terminals opened on the server", comment: "Settings: a paired server lets this Mac observe terminals its own user opened"))
+        }
+        if permissions.isDisjoint(with: [.controlOwn, .observeOthers, .observeLocal]) {
+            lines.append(String(localized: "Observe only", comment: "Settings: a paired server lets this Mac only observe its own terminals"))
+        }
+        if signInRequired {
+            lines.append(String(localized: "Sign-in required", comment: "Settings: a paired server is bound to an account and needs a sign-in"))
+        }
+        return lines
+    }
+}

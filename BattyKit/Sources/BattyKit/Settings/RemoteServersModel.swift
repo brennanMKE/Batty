@@ -195,6 +195,7 @@ final class RemoteServersModel {
         case .belfry(.protocolMismatch): "The server's Belfry version doesn't match this Mac's."
         case .belfry(.unauthorized): "The server needs you to sign in again."
         case .belfry(let other): String(describing: other)
+        case .pairing: "Pairing with the server didn't finish."
         case .keyUnavailable(let reason): "This Mac's key couldn't be read: \(reason)"
         case .storeUnreadable(let reason), .storeUnwritable(let reason): reason
         case .notPaired: "This server isn't paired."

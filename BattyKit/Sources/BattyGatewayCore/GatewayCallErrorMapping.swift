@@ -27,6 +27,16 @@ extension GatewayBelfryError {
     }
 }
 
+extension GatewayPairingError {
+    public nonisolated init(_ error: BelfryPairingError) {
+        switch error {
+        case .serverKeyMismatch: self = .serverKeyMismatch
+        case .noServerKey: self = .noServerKey
+        case .signingFailed: self = .signingFailed
+        }
+    }
+}
+
 extension GatewayCallError {
     /// URL loading's errors arrive as `URLError`/`NSError`; those domains are
     /// transport failures.
@@ -39,6 +49,8 @@ extension GatewayCallError {
             self = error
         } else if let error = error as? BelfryClientError {
             self = .belfry(GatewayBelfryError(error))
+        } else if let error = error as? BelfryPairingError {
+            self = .pairing(GatewayPairingError(error))
         } else if let error = error as? FilePairedDeviceStore.Error {
             switch error {
             case .unreadable(let message): self = .storeUnreadable(reason: message)

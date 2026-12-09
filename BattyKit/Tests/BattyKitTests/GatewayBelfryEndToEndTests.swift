@@ -224,11 +224,12 @@ nonisolated struct GatewayBelfryEndToEndTests {
         let impostor = try DeviceIdentity.ephemeral(name: "impostor")
         let harness = try await EndToEndHarness(storedPin: impostor.pin)
         let result = await harness.call(.info(harness.target))
-        guard case .failure(.transport) = result else {
+        guard case .failure(let error) = result, case .transport = error else {
             Issue.record("expected a transport error, got \(result)")
             await harness.shutdown()
             return
         }
+        #expect(RemoteTerminalError(error, operation: .info, serverName: "gordon").kind == .serverIdentity)
         #expect(try harness.folder.store().server(pin: impostor.pin)?.lastConnectedAt == nil)
         await harness.shutdown()
     }
@@ -237,6 +238,9 @@ nonisolated struct GatewayBelfryEndToEndTests {
         let harness = try await EndToEndHarness(permissions: [])
         let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
         #expect(result == .failure(.belfry(.http(status: 409, message: "not permitted: this device may not create terminals"))))
+        if case .failure(let error) = result {
+            #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").kind == .cantCreate)
+        }
         await harness.shutdown()
     }
 
@@ -244,6 +248,9 @@ nonisolated struct GatewayBelfryEndToEndTests {
         let harness = try await EndToEndHarness()
         let result = await harness.call(.terminate(harness.target, id: "nope"))
         #expect(result == .failure(.belfry(.http(status: 404, message: "no terminal nope"))))
+        if case .failure(let error) = result {
+            #expect(RemoteTerminalError(error, operation: .terminate, serverName: "gordon").kind == .gone)
+        }
         await harness.shutdown()
     }
 
@@ -263,6 +270,11 @@ nonisolated struct GatewayBelfryEndToEndTests {
         let missing = FileManager.default.temporaryDirectory.appending(path: "missing-\(UUID().uuidString)").path
         let result = await harness.call(.create(harness.target, CreateTerminalRequest(workingDirectory: missing)))
         #expect(result == .failure(.belfry(.http(status: 400, message: "working directory not found"))))
+        if case .failure(let error) = result {
+            let mapped = RemoteTerminalError(error, operation: .create, serverName: "gordon", workingDirectory: missing)
+            #expect(mapped.kind == .folderMissing)
+            #expect(mapped.message.contains(missing))
+        }
         await harness.shutdown()
     }
 
@@ -275,11 +287,13 @@ nonisolated struct GatewayBelfryEndToEndTests {
         }
         _ = try harness.server.unpair(harness.gateway.pin)
         let result = await harness.call(.terminals(harness.target, labels: [:]))
-        guard case .failure(.transport) = result else {
+        guard case .failure(let error) = result, case .transport = error else {
             Issue.record("expected a transport error, got \(result)")
             await harness.shutdown()
             return
         }
+        let mapped = RemoteTerminalError(error, operation: .list, serverName: "gordon")
+        #expect([.serverIdentity, .unreachable].contains(mapped.kind), "\(String(describing: mapped.detail))")
         await harness.shutdown()
     }
 
@@ -329,11 +343,12 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
-        guard case .failure(.belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .device, usage: _)))) = result else {
+        guard case .failure(let error) = result, case .belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .device, usage: _))) = error else {
             Issue.record("expected a device limit, got \(result)")
             await harness.shutdown()
             return
         }
+        #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").kind == .terminalLimit)
         #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }
@@ -346,11 +361,12 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         let result = await harness.call(.create(harness.target, CreateTerminalRequest(purpose: .agent)))
-        guard case .failure(.belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .agent, usage: _)))) = result else {
+        guard case .failure(let error) = result, case .belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .agent, usage: _))) = error else {
             Issue.record("expected an agent limit, got \(result)")
             await harness.shutdown()
             return
         }
+        #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").kind == .agentTerminalLimit)
         guard case .success(.created(let person, _)) = await harness.call(.create(harness.target, CreateTerminalRequest(purpose: .interactive))) else {
             Issue.record("expected an interactive create to work past the agent limit")
             await harness.shutdown()
@@ -369,11 +385,12 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
-        guard case .failure(.belfry(.limit(.rateLimited(retryAfterSeconds: 60, usage: _)))) = result else {
+        guard case .failure(let error) = result, case .belfry(.limit(.rateLimited(retryAfterSeconds: 60, usage: _))) = error else {
             Issue.record("expected a rate limit with 60 s, got \(result)")
             await harness.shutdown()
             return
         }
+        #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").retry == .notBefore(seconds: 60))
         #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }
@@ -388,7 +405,22 @@ nonisolated struct GatewayBelfryEndToEndTests {
         harness.provider.refuseCreatesAtCapacity()
         let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
         #expect(result == .failure(.belfry(.limit(.atCapacity))))
+        if case .failure(let error) = result {
+            #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").kind == .atCapacity)
+        }
         #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        await harness.shutdown()
+    }
+
+    @Test func forgetOfUnknownTerminalMeansAlreadyForgotten() async throws {
+        let harness = try await EndToEndHarness()
+        let result = await harness.call(.forget(harness.target, id: "nope"))
+        guard case .failure(let error) = result else {
+            Issue.record("expected a failure, got \(result)")
+            await harness.shutdown()
+            return
+        }
+        #expect(RemoteTerminalError(error, operation: .forget, serverName: "gordon").meansSuccess)
         await harness.shutdown()
     }
 }

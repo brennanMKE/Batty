@@ -163,9 +163,18 @@ public nonisolated enum GatewayBelfryError: Codable, Sendable, Equatable {
     case limit(BelfryLimitRefusal)
 }
 
+/// `BelfryPairingError`, case for case.
+public nonisolated enum GatewayPairingError: Codable, Sendable, Equatable {
+    case serverKeyMismatch
+    case noServerKey
+    case signingFailed
+}
+
 public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     /// The server answered with a Belfry error.
     case belfry(GatewayBelfryError)
+    /// Pairing failed on this side before or after the server answered.
+    case pairing(GatewayPairingError)
     /// URL loading failed: TLS, a pin mismatch, a refused connection.
     case transport(domain: String, code: Int, message: String)
     case keyUnavailable(reason: String)
