@@ -123,4 +123,28 @@ struct RemoteTerminalsSettingsModelTests {
         #expect(line(ack(.ready(GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: "p")))) == "This Mac's key: Stored in a file")
         #expect(line(ack(.failed(reason: "denied"))) == "This Mac's key couldn't be read: denied. Batty left it as it is.")
     }
+
+    @Test func approvalGuidanceNamesTheVariant() {
+        #expect(RemoteTerminalsSettingsModel.approvalGuidance(appName: ServiceNames.Variant.prod.appProductName) == "Allow Batty in System Settings › General › Login Items.")
+        #expect(RemoteTerminalsSettingsModel.approvalGuidance(appName: ServiceNames.Variant.beta.appProductName) == "Allow Batty Beta in System Settings › General › Login Items.")
+        let prod = RemoteTerminalsSettingsModel(
+            agent: FakeHostAgent(),
+            statusModel: GatewayClientStatusModel(client: GatewayClient(opener: FailingGatewayOpener(), clock: TestClock())),
+            flags: Self.flagOn, defaults: defaults, connect: {}, disconnect: {}, variant: .prod
+        )
+        #expect(prod.approvalGuidance == "Allow Batty in System Settings › General › Login Items.")
+    }
+
+    @Test func gatewayConnectedOnlyWhenTheKeyIsReady() {
+        func ack(_ key: GatewayKeyStatus) -> GatewayClient.Status {
+            .connected(GatewayHelloAck(protocolVersion: 1, gatewayVersion: "t", pid: 1, key: key))
+        }
+        let connected = RemoteTerminalsSettingsModel.isGatewayConnected
+        #expect(connected(ack(.ready(GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: "p")))))
+        #expect(!connected(ack(.failed(reason: "denied"))))
+        #expect(!connected(.connecting))
+        #expect(!connected(.disabled))
+        #expect(!connected(.unavailable("gone")))
+        #expect(!model().isGatewayConnected)
+    }
 }

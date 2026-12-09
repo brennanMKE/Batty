@@ -3,10 +3,10 @@
 import Foundation
 
 public nonisolated enum GatewayProtocolVersion {
-    public static let current = 3
+    public static let current = 4
     /// Bumped by hand when the gateway's behaviour changes; independent of
     /// the wire version.
-    public static let gatewayVersion = "0836.1"
+    public static let gatewayVersion = "0830.1"
 }
 
 /// Unknown types are a decoding error, so a new type needs a version bump.

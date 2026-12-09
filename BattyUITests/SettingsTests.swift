@@ -196,6 +196,23 @@ nonisolated final class SettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteTerminalsServerListHiddenWhileOptInOff() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(",", modifierFlags: [.command])
+        let advanced = app.toolbars.buttons["Advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+        advanced.click()
+
+        let toggle = app.descendants(matching: .any)["settings.remoteTerminals.enabled"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Advanced must show Remote Terminals (Preview)")
+        XCTAssertEqual("\(toggle.value ?? "")", "0", "Remote Terminals must be off by default")
+        XCTAssertFalse(app.descendants(matching: .any)["settings.remoteTerminals.addServer"].exists, "Add Server… must stay hidden while the opt-in is off")
+    }
+
+    @MainActor
     func testFreshLaunchShowsNoAgentSetupPrompt() throws {
         let app = BattyUITestHarness.launchBatty()
         defer { app.terminate() }

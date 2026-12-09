@@ -155,7 +155,7 @@ The actual running terminal — one libghostty surface with a PTY, a shell proce
 - **Registered** only when the user turns the opt-in on; turning it off unregisters it. launchd starts it on the app's XPC lookup, and it exits when its last client closes.
 - **Channel:** XPC hands the app one end of a socket pair (the BattyHost pattern, with the code-signing check on the XPC connection); GatewayProtocol frames go over the socket.
 - **Key:** a load failure never replaces the key; the gateway reports it and the file is left as it is.
-- **Servers:** it keeps the store of Belfry servers this Mac paired with and makes their REST calls for the app (#0828).
+- **Servers:** it keeps the store of Belfry servers this Mac paired with and makes their REST calls for the app (#0828). Each paired server has a short name (`[a-z0-9-]`, unique case-insensitively), stored by the gateway beside its addresses and never sent to the server (#0830).
 - In user-facing copy say "background helper".
 
 ---

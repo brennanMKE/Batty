@@ -71,14 +71,17 @@ public nonisolated struct GatewayPairedServer: Codable, Sendable, Equatable {
     public var lastConnectedAt: Date?
     public var addresses: [GatewayServerAddress]
     public var lastWorkingAddress: GatewayServerAddress?
+    /// The user's name for the server, kept by the gateway and never sent to it.
+    public var shortName: String?
 
-    public init(pin: String, name: String, pairedAt: Date, lastConnectedAt: Date?, addresses: [GatewayServerAddress], lastWorkingAddress: GatewayServerAddress?) {
+    public init(pin: String, name: String, pairedAt: Date, lastConnectedAt: Date?, addresses: [GatewayServerAddress], lastWorkingAddress: GatewayServerAddress?, shortName: String? = nil) {
         self.pin = pin
         self.name = name
         self.pairedAt = pairedAt
         self.lastConnectedAt = lastConnectedAt
         self.addresses = addresses
         self.lastWorkingAddress = lastWorkingAddress
+        self.shortName = shortName
     }
 }
 
@@ -90,6 +93,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case create(GatewayServerTarget, CreateTerminalRequest)
     case terminate(GatewayServerTarget, id: String)
     case forget(GatewayServerTarget, id: String)
+    /// Store-only: sets the server's short name. Never reaches the server.
+    case rename(pin: String, shortName: String)
+    /// Store-only: unpairs the server on this Mac. Never reaches the server.
+    case remove(pin: String)
 
     /// For logs: never the arguments.
     public var kind: String {
@@ -101,12 +108,14 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .create: "create"
         case .terminate: "terminate"
         case .forget: "forget"
+        case .rename: "rename"
+        case .remove: "remove"
         }
     }
 
     public var target: GatewayServerTarget? {
         switch self {
-        case .servers: nil
+        case .servers, .rename, .remove: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _): target
         }
@@ -167,6 +176,8 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     case storeUnwritable(reason: String)
     case notPaired(pin: String)
     case noAddress(pin: String)
+    case nameTaken(name: String)
+    case invalidName(name: String)
     case responseTooLarge(bytes: Int)
     /// App side: not connected, or the channel closed while waiting.
     case gatewayUnavailable(reason: String)

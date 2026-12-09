@@ -34,10 +34,12 @@ nonisolated struct GatewayCallCodingTests {
             .create(Self.target, CreateTerminalRequest(workingDirectory: "/tmp", labels: ["k": "v"], kind: .pipe, controllerPolicy: .creatorOnly)),
             .create(Self.target, CreateTerminalRequest(purpose: .agent)),
             .terminate(Self.target, id: "t1"), .forget(Self.target, id: "t1"),
+            .rename(pin: "aa11", shortName: "joe"), .remove(pin: "aa11"),
         ]
         for call in calls { #expect(try roundTrip(call) == call) }
         let replies: [GatewayReply] = [
             .servers([GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: Self.date, addresses: [Self.target.address!], lastWorkingAddress: Self.target.address)]),
+            .servers([GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "joe")]),
             .info(ServerInfo(name: "mini", serverVersion: "1", keyHash: "aa11")),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"], usage: GatewayRelayTests.usage)),
@@ -55,10 +57,20 @@ nonisolated struct GatewayCallCodingTests {
     }
 
     @Test func storeErrorsSurviveEncoding() throws {
-        for error in [GatewayCallError.storeUnreadable(reason: "can't read x"), .storeUnwritable(reason: "can't write x")] {
+        for error in [
+            GatewayCallError.storeUnreadable(reason: "can't read x"), .storeUnwritable(reason: "can't write x"),
+            .nameTaken(name: "gordon"), .invalidName(name: "Gor don"),
+        ] {
             let response = GatewayResponse(id: 3, result: .failure(error))
             #expect(try roundTrip(response) == response)
         }
+    }
+
+    @Test func pairedServerWithoutShortNameDecodes() throws {
+        let json = #"{"pin":"aa11","name":"mini","pairedAt":"2027-01-15T08:00:00Z","addresses":[]}"#
+        let server = try BelfryJSON.decoder().decode(GatewayPairedServer.self, from: Data(json.utf8))
+        #expect(server.shortName == nil)
+        #expect(server.name == "mini")
     }
 
     @Test func belfryStoreErrorsMapToStoreErrors() {

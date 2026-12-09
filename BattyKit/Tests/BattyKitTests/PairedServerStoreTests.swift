@@ -181,7 +181,7 @@ nonisolated struct PairedServerStoreTests {
         chmod(folder.belfryFolder.path, 0o500)
         defer { chmod(folder.belfryFolder.path, 0o700) }
         do throws(GatewayCallError) {
-            try store.save(Self.other, address: Self.tailnet)
+            try store.save(Self.gordonDevice, address: Self.tailnet)
             Issue.record("expected the save to fail")
         } catch {
             expectUnwritable(error, naming: folder.servers)
@@ -245,6 +245,70 @@ nonisolated struct PairedServerStoreTests {
             return
         }
         #expect(resolved.address == Self.tailnet)
+    }
+
+    static let gordonDevice = PairedDevice(pin: KeyPin(hex: "bb22"), name: "gordon", pairedAt: pairedAt.addingTimeInterval(60), permissions: [])
+
+    @Test func renameStoresTheShortNameInTheAddressFileOnly() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        let belfryBytes = try Data(contentsOf: folder.servers)
+        try store.rename(pin: Self.device.pin, to: "joe")
+        #expect(try Data(contentsOf: folder.servers) == belfryBytes)
+        let reopened = try folder.store()
+        #expect(reopened.servers().first?.shortName == "joe")
+        #expect(reopened.servers().first?.name == "mini")
+    }
+
+    @Test func renameRefusesAnInvalidName() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        #expect(throws: GatewayCallError.invalidName(name: "Joe")) { try store.rename(pin: Self.device.pin, to: "Joe") }
+        #expect(store.servers().first?.shortName == nil)
+    }
+
+    @Test func renameRefusesANameTakenCaseInsensitively() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual, shortName: "gordon")
+        try store.save(Self.gordonDevice, address: Self.tailnet)
+        #expect(throws: GatewayCallError.nameTaken(name: "gordon")) { try store.rename(pin: Self.gordonDevice.pin, to: "gordon") }
+        try store.rename(pin: Self.device.pin, to: "gordon")
+        #expect(store.servers().map(\.shortName) == ["gordon", nil])
+    }
+
+    @Test func renameOfAnUnknownPinIsNotPaired() throws {
+        let store = try PairedServerFolder().store()
+        #expect(throws: GatewayCallError.notPaired(pin: "cc33")) { try store.rename(pin: KeyPin(hex: "cc33"), to: "joe") }
+    }
+
+    @Test func saveWithShortNameStoresIt() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual, shortName: "cameron-beta")
+        #expect(try folder.store().servers().first?.shortName == "cameron-beta")
+    }
+
+    @Test func oldAddressFileWithoutShortNamesStillOpens() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: nil)
+        let json = """
+        {"servers":{"aa11":{"addresses":[{"host":"127.0.0.1","kind":"manual","port":7443}]}},"version":1}
+        """
+        try Data(json.utf8).write(to: folder.addresses)
+        let servers = try folder.store().servers()
+        #expect(servers.first?.addresses == [Self.manual])
+        #expect(servers.first?.shortName == nil)
+    }
+
+    @Test func removeDropsTheShortName() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual, shortName: "joe")
+        try store.remove(pin: Self.device.pin)
+        try store.save(Self.device, address: Self.manual)
+        #expect(store.servers().first?.shortName == nil)
     }
 
     @Test func removeDropsBothRecords() throws {

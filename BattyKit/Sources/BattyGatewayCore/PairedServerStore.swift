@@ -35,6 +35,8 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         struct Entry: Codable, Equatable {
             var addresses: [GatewayServerAddress]
             var lastWorking: GatewayServerAddress?
+            /// The user's name for the server; never sent to it.
+            var shortName: String?
         }
 
         var version = 1
@@ -92,7 +94,8 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
                 let entry = book.servers[device.pin.hex]
                 return GatewayPairedServer(
                     pin: device.pin.hex, name: device.name, pairedAt: device.pairedAt, lastConnectedAt: device.lastConnectedAt,
-                    addresses: entry?.addresses ?? [], lastWorkingAddress: entry?.lastWorking
+                    addresses: entry?.addresses ?? [], lastWorkingAddress: entry?.lastWorking,
+                    shortName: entry?.shortName
                 )
             }
         }
@@ -106,14 +109,37 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         lock.withLock { book.servers[pin.hex]?.addresses ?? [] }
     }
 
-    /// Saves `device`, and adds `address` to its record when new.
-    public func save(_ device: PairedDevice, address: GatewayServerAddress?) throws(GatewayCallError) {
+    /// Saves `device`, adds `address` to its record when new, and sets
+    /// `shortName` when given. The name is checked before anything is written.
+    public func save(_ device: PairedDevice, address: GatewayServerAddress?, shortName: String? = nil) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
+        if let shortName { try checkName(shortName, for: device.pin.hex) }
         try saveDevice(device)
         var entry = book.servers[device.pin.hex] ?? AddressBook.Entry(addresses: [])
         if let address, !entry.addresses.contains(address) { entry.addresses.append(address) }
+        if let shortName { entry.shortName = shortName }
         try update(device.pin.hex, entry)
+    }
+
+    /// Sets the server's short name in the address file only; Belfry's file
+    /// and the server's advertised name are untouched.
+    public func rename(pin: KeyPin, to name: String) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard devices.device(for: pin) != nil else { throw .notPaired(pin: pin.hex) }
+        try checkName(name, for: pin.hex)
+        var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
+        entry.shortName = name
+        try update(pin.hex, entry)
+    }
+
+    /// Call with `lock` held.
+    private func checkName(_ name: String, for pin: String) throws(GatewayCallError) {
+        guard ServerShortName.isValid(name) else { throw .invalidName(name: name) }
+        let lowered = name.lowercased()
+        let taken = book.servers.contains { key, entry in key != pin && entry.shortName?.lowercased() == lowered }
+        if taken { throw .nameTaken(name: name) }
     }
 
     /// Sets `lastConnectedAt` and the address that worked.

@@ -164,6 +164,48 @@ nonisolated struct GatewayRelayTests {
         harness.client.stop()
     }
 
+    @Test func renameReachesTheStoreWithoutAServerCall() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        #expect(try await harness.call(.rename(pin: RelayHarness.serverPin.hex, shortName: "joe")).get() == .done)
+        guard case .servers(let list) = try await harness.call(.servers).get() else {
+            Issue.record("expected servers")
+            return
+        }
+        #expect(list.map(\.shortName) == ["joe"])
+        #expect(harness.fake.calls.isEmpty)
+        #expect(harness.factory.calls.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func renameTakenNameIsReported() async throws {
+        let harness = try RelayHarness()
+        let other = PairedDevice(pin: KeyPin(hex: "bb22"), name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_100))
+        try harness.folder.store().save(other, address: RelayHarness.address, shortName: "gordon")
+        try await harness.connect()
+        #expect(await harness.call(.rename(pin: RelayHarness.serverPin.hex, shortName: "gordon")) == .failure(.nameTaken(name: "gordon")))
+        #expect(harness.fake.calls.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func removeDropsTheServerWithoutAServerCall() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        #expect(try await harness.call(.remove(pin: RelayHarness.serverPin.hex)).get() == .done)
+        #expect(try await harness.call(.servers).get() == .servers([]))
+        #expect(harness.fake.calls.isEmpty)
+        #expect(harness.factory.calls.isEmpty)
+        #expect(try harness.folder.store().server(pin: RelayHarness.serverPin) == nil)
+        harness.client.stop()
+    }
+
+    @Test func removeUnknownPinIsNotPaired() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        #expect(await harness.call(.remove(pin: "ffff")) == .failure(.notPaired(pin: "ffff")))
+        harness.client.stop()
+    }
+
     @Test func serverWithNoAddressIsReported() async throws {
         let harness = try RelayHarness(seedAddress: nil)
         try await harness.connect()

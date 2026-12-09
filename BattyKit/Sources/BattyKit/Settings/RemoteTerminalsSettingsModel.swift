@@ -21,6 +21,7 @@ final class RemoteTerminalsSettingsModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let connect: @MainActor () -> Void
     @ObservationIgnored private let disconnect: @MainActor () -> Void
+    @ObservationIgnored let variant: ServiceNames.Variant
 
     init(
         agent: any HostAgentControlling,
@@ -28,8 +29,10 @@ final class RemoteTerminalsSettingsModel {
         flags: FeatureFlags,
         defaults: UserDefaults = .standard,
         connect: @escaping @MainActor () -> Void = { GatewayClient.shared.start() },
-        disconnect: @escaping @MainActor () -> Void = { GatewayClient.shared.stop() }
+        disconnect: @escaping @MainActor () -> Void = { GatewayClient.shared.stop() },
+        variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
     ) {
+        self.variant = variant
         self.agent = agent
         self.statusModel = statusModel
         self.flags = flags
@@ -44,6 +47,20 @@ final class RemoteTerminalsSettingsModel {
 
     var showsApprovalGuidance: Bool {
         isOn && agentState == .requiresApproval
+    }
+
+    var approvalGuidance: String { Self.approvalGuidance(appName: variant.appProductName) }
+
+    static func approvalGuidance(appName: String) -> String {
+        "Allow \(appName) in System Settings › General › Login Items."
+    }
+
+    /// Calls can be made: the gateway answered and this Mac's key is ready.
+    var isGatewayConnected: Bool { Self.isGatewayConnected(statusModel.status) }
+
+    static func isGatewayConnected(_ status: GatewayClient.Status) -> Bool {
+        if case .connected(let ack) = status, case .ready = ack.key { return true }
+        return false
     }
 
     private var gateOn: Bool {

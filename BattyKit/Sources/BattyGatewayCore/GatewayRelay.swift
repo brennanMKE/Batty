@@ -28,6 +28,18 @@ public nonisolated struct GatewayRelay: Sendable {
     }
 
     public func perform(_ call: GatewayCall) async -> GatewayResult {
+        switch call {
+        case .rename(let pinHex, let name):
+            return storeOnly(call, pinHex) { () throws(GatewayCallError) in try store.rename(pin: KeyPin(hex: pinHex), to: name) }
+        case .remove(let pinHex):
+            return storeOnly(call, pinHex) { () throws(GatewayCallError) in
+                let pin = KeyPin(hex: pinHex)
+                guard store.server(pin: pin) != nil else { throw .notPaired(pin: pin.hex) }
+                try store.remove(pin: pin)
+            }
+        default:
+            break
+        }
         guard let target = call.target else { return .success(.servers(store.servers())) }
         let pin: KeyPin
         let address: GatewayServerAddress
@@ -57,9 +69,22 @@ public nonisolated struct GatewayRelay: Sendable {
         }
     }
 
+    /// A call that changes only the store: no client is built.
+    private func storeOnly(_ call: GatewayCall, _ pinHex: String, _ body: () throws(GatewayCallError) -> Void) -> GatewayResult {
+        let prefix = String(pinHex.prefix(8))
+        do {
+            try body()
+            logger.info("\(call.kind, privacy: .public) \(prefix, privacy: .public): ok")
+            return .success(.done)
+        } catch {
+            logger.notice("\(call.kind, privacy: .public) \(prefix, privacy: .public) failed: \(Self.summary(error), privacy: .public)")
+            return .failure(error)
+        }
+    }
+
     private func run(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
         switch call {
-        case .servers:
+        case .servers, .rename, .remove:
             return .servers(store.servers())
         case .info:
             return .info(try await client.info())
@@ -86,6 +111,8 @@ public nonisolated struct GatewayRelay: Sendable {
         case .belfry(.limit(let refusal)): "limit \(refusal.description)"
         case .belfry(let error): "\(error)"
         case .transport(let domain, let code, _): "\(domain) \(code)"
+        case .nameTaken: "name taken"
+        case .invalidName: "invalid name"
         default: "\(error)"
         }
     }

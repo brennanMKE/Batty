@@ -1,0 +1,149 @@
+// RemoteServersModelTests.swift
+
+@testable import BattyKit
+import BattyXPCCore
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// Records calls and answers each kind from a script.
+nonisolated final class FakeGatewayCalls: GatewayCalling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [GatewayCall] = []
+    private var replies: [String: Result<GatewayReply, GatewayCallError>] = [:]
+
+    var calls: [GatewayCall] { lock.withLock { recorded } }
+
+    func answer(_ kind: String, with result: Result<GatewayReply, GatewayCallError>) {
+        lock.withLock { replies[kind] = result }
+    }
+
+    func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
+        let result = lock.withLock {
+            recorded.append(call)
+            return replies[call.kind] ?? .success(.done)
+        }
+        return try result.get()
+    }
+}
+
+@MainActor
+final class FakePairing: RemoteServerPairingStarting {
+    var requests: [RemoteServerPairingRequest] = []
+    var outcome: RemoteServerPairingOutcome = .paired
+
+    func startPairing(_ request: RemoteServerPairingRequest) async -> RemoteServerPairingOutcome {
+        requests.append(request)
+        return outcome
+    }
+}
+
+@MainActor
+struct RemoteServersModelTests {
+    static let date = Date(timeIntervalSince1970: 1_800_000_000)
+    static let gordon = GatewayPairedServer(
+        pin: "aa11", name: "Gordon's Mac mini", pairedAt: date, lastConnectedAt: date,
+        addresses: [GatewayServerAddress(kind: .manual, host: "gordon.tail1234.ts.net", port: 7622)], lastWorkingAddress: nil, shortName: "gordon"
+    )
+    static let joe = GatewayPairedServer(
+        pin: "bb22", name: "Joe", pairedAt: date.addingTimeInterval(60), lastConnectedAt: nil,
+        addresses: [GatewayServerAddress(kind: .manual, host: "::1", port: 7632)], lastWorkingAddress: nil
+    )
+
+    let calls = FakeGatewayCalls()
+    let pairing = FakePairing()
+
+    private func model(variant: ServiceNames.Variant = .beta) -> RemoteServersModel {
+        calls.answer("servers", with: .success(.servers([Self.gordon, Self.joe])))
+        return RemoteServersModel(calls: calls, pairing: pairing, variant: variant, localHostName: "Cameron")
+    }
+
+    @Test func reloadListsServersWithShortNamesAndAddresses() async {
+        let model = model()
+        await model.reload()
+        #expect(model.servers == [
+            .init(pin: "aa11", shortName: "gordon", hostLine: "gordon.tail1234.ts.net:7622", lastConnectedAt: Self.date, advertisedName: "Gordon's Mac mini"),
+            .init(pin: "bb22", shortName: "cameron-beta", hostLine: "[::1]:7632", lastConnectedAt: nil, advertisedName: "Joe"),
+        ])
+        #expect(model.loadError == nil)
+    }
+
+    @Test func reloadErrorKeepsRowsAndShowsMessage() async {
+        let model = model()
+        await model.reload()
+        calls.answer("servers", with: .failure(.gatewayUnavailable(reason: "closed")))
+        await model.reload()
+        #expect(model.servers.count == 2)
+        #expect(model.loadError == "The background helper isn't connected.")
+    }
+
+    @Test func renameSendsNormalizedName() async {
+        let model = model()
+        await model.reload()
+        #expect(await model.rename(pin: "bb22", to: " Joe ") == nil)
+        #expect(calls.calls.contains(.rename(pin: "bb22", shortName: "joe")))
+        #expect(calls.calls.last == .servers)
+    }
+
+    @Test func renameRefusesDuplicateLocallyWithoutACall() async {
+        let model = model()
+        await model.reload()
+        #expect(await model.rename(pin: "bb22", to: "Gordon") == "Another server is already called gordon.")
+        #expect(calls.calls == [.servers])
+    }
+
+    @Test func renameGatewayNameTakenShowsSameWording() async {
+        let model = model()
+        await model.reload()
+        calls.answer("rename", with: .failure(.nameTaken(name: "mini")))
+        #expect(await model.rename(pin: "bb22", to: "mini") == "Another server is already called mini.")
+    }
+
+    @Test func removeSendsRemoveAndReloads() async {
+        let model = model()
+        await model.reload()
+        calls.answer("servers", with: .success(.servers([Self.gordon])))
+        await model.remove(pin: "bb22")
+        #expect(calls.calls == [.servers, .remove(pin: "bb22"), .servers])
+        #expect(model.servers.map(\.pin) == ["aa11"])
+    }
+
+    @Test func checkShowsServerNameOrError() async {
+        let model = model()
+        calls.answer("info", with: .success(.info(ServerInfo(name: "gordon", serverVersion: "0.9", keyHash: "aa11"))))
+        await model.check(pin: "aa11")
+        #expect(model.checkResults["aa11"] == .ok("Reachable: gordon, Belfry 0.9"))
+        #expect(calls.calls == [.info(GatewayServerTarget(pin: "aa11"))])
+        calls.answer("info", with: .failure(.transport(domain: NSURLErrorDomain, code: -1004, message: "refused")))
+        await model.check(pin: "aa11")
+        #expect(model.checkResults["aa11"] == .failed("Not reachable (refused)"))
+    }
+
+    @Test func addServerHandsOffToPairingWithAddressAndName() async {
+        let model = model()
+        var draft = RemoteServerDraft(host: "localhost", port: String(model.defaultPort))
+        draft.refreshSuggestedName(localHostName: model.localHostName, betaPort: RemoteServerDefaults.betaAPIPort, taken: model.takenNames)
+        #expect(await model.addServer(draft) == nil)
+        #expect(pairing.requests == [RemoteServerPairingRequest(shortName: "cameron-beta", address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7632))])
+        #expect(calls.calls == [.servers])
+    }
+
+    @Test func addServerWithInvalidAddressNeverStartsPairing() async {
+        let model = model()
+        #expect(await model.addServer(RemoteServerDraft(host: "my mac", port: "7632")) == "That address isn't valid.")
+        #expect(await model.addServer(RemoteServerDraft(host: "localhost", port: "0")) == "Enter a port from 1 to 65535.")
+        #expect(pairing.requests.isEmpty)
+    }
+
+    @Test func unavailablePairingShowsMessage() async {
+        let model = RemoteServersModel(calls: calls, variant: .beta, localHostName: "Cameron")
+        #expect(await model.addServer(RemoteServerDraft(host: "localhost", port: "7632")) == "Pairing with a server isn't available in this build yet.")
+        #expect(calls.calls.isEmpty)
+    }
+
+    @Test func defaultPortFollowsVariant() {
+        #expect(model(variant: .beta).defaultPort == 7632)
+        #expect(model(variant: .prod).defaultPort == 7622)
+    }
+}
