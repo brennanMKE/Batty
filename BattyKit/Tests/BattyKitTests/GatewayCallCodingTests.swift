@@ -17,6 +17,12 @@ nonisolated struct GatewayCallCodingTests {
         attention: TerminalAttention(level: .question, reason: "waiting"), status: TerminalStatus(schema: "test/1", body: "{}")
     )
 
+    static var agentTerminal: TerminalInfo {
+        var info = terminal
+        info.purpose = .agent
+        return info
+    }
+
     private func roundTrip<T: Codable>(_ value: T) throws -> T {
         try BelfryJSON.decoder().decode(T.self, from: BelfryJSON.encoder().encode(value))
     }
@@ -26,6 +32,7 @@ nonisolated struct GatewayCallCodingTests {
             .servers, .info(Self.target), .device(GatewayServerTarget(pin: "aa11")),
             .terminals(Self.target, labels: ["batty.project": "p1"]),
             .create(Self.target, CreateTerminalRequest(workingDirectory: "/tmp", labels: ["k": "v"], kind: .pipe, controllerPolicy: .creatorOnly)),
+            .create(Self.target, CreateTerminalRequest(purpose: .agent)),
             .terminate(Self.target, id: "t1"), .forget(Self.target, id: "t1"),
         ]
         for call in calls { #expect(try roundTrip(call) == call) }
@@ -33,7 +40,8 @@ nonisolated struct GatewayCallCodingTests {
             .servers([GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: Self.date, addresses: [Self.target.address!], lastWorkingAddress: Self.target.address)]),
             .info(ServerInfo(name: "mini", serverVersion: "1", keyHash: "aa11")),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])),
-            .terminals([Self.terminal]), .created(Self.terminal), .done,
+            .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"], usage: GatewayRelayTests.usage)),
+            .terminals([Self.terminal]), .created(Self.agentTerminal, usage: GatewayRelayTests.usage), .created(Self.agentTerminal, usage: nil), .done,
         ]
         for reply in replies { #expect(try roundTrip(reply) == reply) }
     }
@@ -44,6 +52,20 @@ nonisolated struct GatewayCallCodingTests {
             #expect(decoded.belfryClientError == error)
             #expect(try roundTrip(GatewayCallError.belfry(decoded)) == GatewayCallError(error))
         }
+    }
+
+    @Test func storeErrorsSurviveEncoding() throws {
+        for error in [GatewayCallError.storeUnreadable(reason: "can't read x"), .storeUnwritable(reason: "can't write x")] {
+            let response = GatewayResponse(id: 3, result: .failure(error))
+            #expect(try roundTrip(response) == response)
+        }
+    }
+
+    @Test func belfryStoreErrorsMapToStoreErrors() {
+        #expect(GatewayCallError(FilePairedDeviceStore.Error.unwritable("x")) == .storeUnwritable(reason: "x"))
+        #expect(GatewayCallError(FilePairedDeviceStore.Error.unreadable("y")) == .storeUnreadable(reason: "y"))
+        let wrapped = GatewayCallError.storeUnwritable(reason: "can't write /a: Permission denied")
+        #expect(GatewayCallError(wrapped as any Error) == wrapped)
     }
 
     @Test func urlErrorsBecomeTransportErrors() {
@@ -64,7 +86,7 @@ nonisolated struct GatewayCallCodingTests {
         let fake = FakeBelfryServer()
         let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _ in fake })
         let result = await relay.perform(.create(RelayHarness.target, CreateTerminalRequest()))
-        #expect(result == .success(.created(fake.created.terminal)))
+        #expect(result == .success(.created(fake.created.terminal, usage: GatewayRelayTests.usage)))
         let encoded = String(decoding: GatewayMessage.response(GatewayResponse(id: 1, result: result)).encoded(), as: UTF8.self)
         #expect(!encoded.contains(fake.created.secrets.control.value))
         #expect(!encoded.contains(fake.created.secrets.status.value))
@@ -74,7 +96,7 @@ nonisolated struct GatewayCallCodingTests {
     @Test func requestAndResponseFramesRoundTrip() throws {
         let messages: [GatewayMessage] = [
             .request(GatewayRequest(id: 9, call: .create(Self.target, CreateTerminalRequest(labels: ["a": "b"])))),
-            .response(GatewayResponse(id: 9, result: .success(.created(Self.terminal)))),
+            .response(GatewayResponse(id: 9, result: .success(.created(Self.terminal, usage: GatewayRelayTests.usage)))),
             .response(GatewayResponse(id: 10, result: .failure(.transport(domain: NSURLErrorDomain, code: -1206, message: "m")))),
             .response(GatewayResponse(id: 11, result: .failure(.belfry(.unauthorized(GatewayAuthChallenge(error: "invalid_token", description: nil, maxAge: nil)))))),
         ]

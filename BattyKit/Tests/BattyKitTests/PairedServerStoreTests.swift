@@ -19,7 +19,10 @@ nonisolated final class PairedServerFolder: @unchecked Sendable {
         addresses = root.appending(path: "Belfry/paired-server-addresses.json")
     }
 
+    var belfryFolder: URL { servers.deletingLastPathComponent() }
+
     deinit {
+        chmod(belfryFolder.path, 0o700)
         chmod(servers.path, 0o600)
         chmod(addresses.path, 0o600)
         try? FileManager.default.removeItem(at: root)
@@ -130,6 +133,100 @@ nonisolated struct PairedServerStoreTests {
         try folder.store().save(Self.device, address: Self.manual)
         try Data("{".utf8).write(to: folder.addresses)
         try expectUnreadableAndUntouched(folder, folder.addresses)
+    }
+
+    @Test func folderInPlaceOfServersFileIsReported() throws {
+        let folder = PairedServerFolder()
+        try FileManager.default.createDirectory(at: folder.servers, withIntermediateDirectories: true)
+        guard case .failure(.storeUnreadable(let reason)) = folder.open() else {
+            Issue.record("expected storeUnreadable")
+            return
+        }
+        #expect(reason.contains(folder.servers.path))
+        var isDirectory: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: folder.servers.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.servers.path).isEmpty)
+    }
+
+    @Test func symlinkedAddressFileIsReported() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: Self.manual)
+        let target = folder.root.appending(path: "elsewhere.json")
+        try FileManager.default.moveItem(at: folder.addresses, to: target)
+        try FileManager.default.createSymbolicLink(at: folder.addresses, withDestinationURL: target)
+        let bytes = try Data(contentsOf: target)
+        guard case .failure(.storeUnreadable(let reason)) = folder.open() else {
+            Issue.record("expected storeUnreadable")
+            return
+        }
+        #expect(reason.contains(folder.addresses.path))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: folder.addresses.path) == target.path)
+        #expect(try Data(contentsOf: target) == bytes)
+    }
+
+    static let other = PairedDevice(pin: KeyPin(hex: "bb22"), name: "studio", pairedAt: pairedAt, permissions: [])
+
+    private func expectUnwritable(_ error: GatewayCallError, naming url: URL) {
+        guard case .storeUnwritable(let reason) = error else {
+            Issue.record("expected storeUnwritable, got \(error)")
+            return
+        }
+        #expect(reason.contains(url.path))
+    }
+
+    @Test func saveThatCannotBeWrittenIsReportedAndChangesNothing() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        chmod(folder.belfryFolder.path, 0o500)
+        defer { chmod(folder.belfryFolder.path, 0o700) }
+        do throws(GatewayCallError) {
+            try store.save(Self.other, address: Self.tailnet)
+            Issue.record("expected the save to fail")
+        } catch {
+            expectUnwritable(error, naming: folder.servers)
+        }
+        #expect(store.servers().map(\.pin) == ["aa11"])
+        chmod(folder.belfryFolder.path, 0o700)
+        let reopened = try folder.store()
+        #expect(reopened.servers().map(\.pin) == ["aa11"])
+        #expect(reopened.addresses(pin: Self.other.pin).isEmpty)
+        #expect(!String(decoding: try Data(contentsOf: folder.addresses), as: UTF8.self).contains("bb22"))
+    }
+
+    @Test func removeThatCannotBeWrittenIsReportedAndChangesNothing() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        chmod(folder.belfryFolder.path, 0o500)
+        defer { chmod(folder.belfryFolder.path, 0o700) }
+        do throws(GatewayCallError) {
+            try store.remove(pin: Self.device.pin)
+            Issue.record("expected the remove to fail")
+        } catch {
+            expectUnwritable(error, naming: folder.servers)
+        }
+        #expect(store.servers().map(\.pin) == ["aa11"])
+        chmod(folder.belfryFolder.path, 0o700)
+        let reopened = try folder.store()
+        #expect(reopened.servers().map(\.pin) == ["aa11"])
+        #expect(reopened.addresses(pin: Self.device.pin) == [Self.manual])
+    }
+
+    @Test func recordSuccessThatCannotBeWrittenThrowsStoreUnwritable() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        chmod(folder.belfryFolder.path, 0o500)
+        defer { chmod(folder.belfryFolder.path, 0o700) }
+        do throws(GatewayCallError) {
+            try store.recordSuccess(pin: Self.device.pin, address: Self.tailnet, at: Date(timeIntervalSince1970: 1_900_000_000))
+            Issue.record("expected the record to fail")
+        } catch {
+            expectUnwritable(error, naming: folder.servers)
+        }
+        #expect(store.server(pin: Self.device.pin)?.lastConnectedAt == nil)
+        #expect(store.servers().first?.lastWorkingAddress == nil)
     }
 
     @Test func recordSuccessUpdatesLastConnectedAtAndLastWorkingAddress() throws {

@@ -7,7 +7,6 @@ import BelfryProtocol
 import BelfryServer
 import Foundation
 import GatewayProtocol
-import NetworkTransport
 import Testing
 
 /// Terminals in memory, for a `BelfryServer` in a test. Mirrors what the
@@ -16,6 +15,12 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
     private let lock = NSLock()
     private var list: [TerminalInfo] = []
     private var next = 0
+    private var refuseAtCapacity = false
+
+    /// Refuses every later create as the provider's own ceiling.
+    func refuseCreatesAtCapacity() {
+        lock.withLock { refuseAtCapacity = true }
+    }
 
     func terminals() async -> [TerminalInfo] {
         lock.withLock { list }
@@ -28,12 +33,14 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
                 throw PTYProviderError.invalidRequest("working directory not found")
             }
         }
+        if lock.withLock({ refuseAtCapacity }) { throw BelfryLimitRefusal.atCapacity }
         let info = lock.withLock {
             next += 1
             let info = TerminalInfo(
                 id: "t\(next)", title: "zsh", workingDirectory: request.workingDirectory, command: request.command,
                 createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: request.columns, rows: request.rows,
-                creator: client.creator, labels: request.labels, kind: request.kind, controllerPolicy: request.controllerPolicy
+                creator: client.creator, labels: request.labels, kind: request.kind, controllerPolicy: request.controllerPolicy,
+                purpose: request.purpose ?? .interactive
             )
             list.append(info)
             return info
@@ -75,6 +82,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     let gateway: DeviceIdentity
     let serverIdentity: DeviceIdentity
     let devices: InMemoryPairedDeviceStore
+    let provider = InMemoryTestPTYProvider()
     let server: BelfryServer
     let folder = PairedServerFolder()
     let opener = GatewaySocketPairOpener()
@@ -90,16 +98,18 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         case notConnected
     }
 
-    init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil) async throws {
+    /// `limits` run on a fixed clock at `now`, so retry seconds are exact.
+    init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits()) async throws {
         let gateway = try DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try DeviceIdentity.ephemeral(name: "server")
         self.gateway = gateway
         self.serverIdentity = serverIdentity
         devices = InMemoryPairedDeviceStore([PairedDevice(pin: gateway.pin, name: "Batty", pairedAt: Date(), permissions: permissions)])
+        let now = Self.now
         server = BelfryServer(
-            configuration: .init(host: "127.0.0.1", port: 0, identity: try TLSIdentity(secIdentity: serverIdentity.secIdentity),
-                                 info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex)),
-            provider: InMemoryTestPTYProvider(), devices: devices
+            configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
+                                     info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex)),
+            provider: provider, devices: devices, limiter: TerminalLimiter(limits: limits, now: { now })
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()
         let (stopSignal, stop) = AsyncStream<Void>.makeStream()
@@ -184,7 +194,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
         let harness = try await EndToEndHarness()
         let target = harness.target
         let labels = ["batty.project": "p1"]
-        guard case .success(.created(let created)) = await harness.call(.create(target, CreateTerminalRequest(labels: labels))) else {
+        guard case .success(.created(let created, _)) = await harness.call(.create(target, CreateTerminalRequest(labels: labels))) else {
             Issue.record("expected created")
             await harness.shutdown()
             return
@@ -263,7 +273,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
             await harness.shutdown()
             return
         }
-        harness.devices.remove(harness.gateway.pin)
+        _ = try harness.server.unpair(harness.gateway.pin)
         let result = await harness.call(.terminals(harness.target, labels: [:]))
         guard case .failure(.transport) = result else {
             Issue.record("expected a transport error, got \(result)")
@@ -281,6 +291,103 @@ nonisolated struct GatewayBelfryEndToEndTests {
             await harness.shutdown()
             return
         }
+        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        await harness.shutdown()
+    }
+
+    @Test func purposeAndUsageSurviveTheRelay() async throws {
+        let harness = try await EndToEndHarness()
+        let target = harness.target
+        guard case .success(.created(let info, let usage)) = await harness.call(.create(target, CreateTerminalRequest(purpose: .agent))) else {
+            Issue.record("expected created")
+            await harness.shutdown()
+            return
+        }
+        #expect(info.purpose == .agent)
+        #expect(usage?.active == 1)
+        #expect(usage?.agentActive == 1)
+        guard case .success(.terminals(let found)) = await harness.call(.terminals(target, labels: [:])) else {
+            Issue.record("expected a list")
+            await harness.shutdown()
+            return
+        }
+        #expect(found.map(\.purpose) == [.agent])
+        guard case .success(.device(let device)) = await harness.call(.device(target)) else {
+            Issue.record("expected device")
+            await harness.shutdown()
+            return
+        }
+        #expect(device.usage?.active == 1)
+        await harness.shutdown()
+    }
+
+    @Test func terminalLimitIsATypedRefusal() async throws {
+        let harness = try await EndToEndHarness(limits: TerminalLimits(activePerCreator: 1))
+        guard case .success(.created) = await harness.call(.create(harness.target, CreateTerminalRequest())) else {
+            Issue.record("expected the first create to work")
+            await harness.shutdown()
+            return
+        }
+        let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
+        guard case .failure(.belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .device, usage: _)))) = result else {
+            Issue.record("expected a device limit, got \(result)")
+            await harness.shutdown()
+            return
+        }
+        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        await harness.shutdown()
+    }
+
+    @Test func agentLimitIsATypedRefusal() async throws {
+        let harness = try await EndToEndHarness(limits: TerminalLimits(agentPerCreator: 1))
+        guard case .success(.created) = await harness.call(.create(harness.target, CreateTerminalRequest(purpose: .agent))) else {
+            Issue.record("expected the first create to work")
+            await harness.shutdown()
+            return
+        }
+        let result = await harness.call(.create(harness.target, CreateTerminalRequest(purpose: .agent)))
+        guard case .failure(.belfry(.limit(.terminalLimit(limit: 1, active: 1, scope: .agent, usage: _)))) = result else {
+            Issue.record("expected an agent limit, got \(result)")
+            await harness.shutdown()
+            return
+        }
+        guard case .success(.created(let person, _)) = await harness.call(.create(harness.target, CreateTerminalRequest(purpose: .interactive))) else {
+            Issue.record("expected an interactive create to work past the agent limit")
+            await harness.shutdown()
+            return
+        }
+        #expect(person.purpose == .interactive)
+        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        await harness.shutdown()
+    }
+
+    @Test func rateLimitCarriesRetryAfter() async throws {
+        let harness = try await EndToEndHarness(limits: TerminalLimits(createRate: .init(perMinute: 1, burst: 1)))
+        guard case .success(.created) = await harness.call(.create(harness.target, CreateTerminalRequest())) else {
+            Issue.record("expected the first create to work")
+            await harness.shutdown()
+            return
+        }
+        let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
+        guard case .failure(.belfry(.limit(.rateLimited(retryAfterSeconds: 60, usage: _)))) = result else {
+            Issue.record("expected a rate limit with 60 s, got \(result)")
+            await harness.shutdown()
+            return
+        }
+        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        await harness.shutdown()
+    }
+
+    @Test func atCapacityIsATypedRefusal() async throws {
+        let harness = try await EndToEndHarness()
+        guard case .success = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        harness.provider.refuseCreatesAtCapacity()
+        let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
+        #expect(result == .failure(.belfry(.limit(.atCapacity))))
         #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }

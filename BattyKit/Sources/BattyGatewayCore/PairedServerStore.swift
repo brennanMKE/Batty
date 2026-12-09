@@ -14,9 +14,16 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// to Belfry's file format.
 ///
 /// **An unreadable file is reported, never replaced.** `FilePairedDeviceStore`
-/// starts empty when its file exists but can't be read, and its next save
-/// would overwrite every pairing, so each file is opened first and the Belfry
-/// store isn't built when that fails.
+/// starts empty only when its file is missing and throws for one it can't read
+/// or decode. Batty's address file gets the same treatment here, and is also
+/// refused when it is a symlink.
+///
+/// **Belfry's file is written first.** It throws `.unwritable` before its
+/// memory changes, so the address file isn't touched then and nothing changes.
+/// When Belfry's write succeeds and the address file's write then fails, the
+/// pairing change (a save, `lastConnectedAt`, or a removal) stays in Belfry's
+/// file while the address file and its memory keep their old contents. Both
+/// failures throw `.storeUnwritable`, whose reason names the file.
 public nonisolated final class PairedServerStore: @unchecked Sendable {
     public let serversURL: URL
     public let addressesURL: URL
@@ -42,7 +49,7 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
     }
 
     public static func open(serversURL: URL, addressesURL: URL) -> Result<PairedServerStore, GatewayCallError> {
-        if let problem = unreadable(serversURL) ?? unreadable(addressesURL) {
+        if let problem = unreadable(addressesURL) {
             logger.error("paired-server store not opened, left as it is: \(problem, privacy: .public)")
             return .failure(.storeUnreadable(reason: problem))
         }
@@ -100,33 +107,54 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
     }
 
     /// Saves `device`, and adds `address` to its record when new.
-    public func save(_ device: PairedDevice, address: GatewayServerAddress?) throws {
-        try lock.withLock {
-            devices.save(device)
-            var entry = book.servers[device.pin.hex] ?? AddressBook.Entry(addresses: [])
-            if let address, !entry.addresses.contains(address) { entry.addresses.append(address) }
-            try update(device.pin.hex, entry)
-        }
+    public func save(_ device: PairedDevice, address: GatewayServerAddress?) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        try saveDevice(device)
+        var entry = book.servers[device.pin.hex] ?? AddressBook.Entry(addresses: [])
+        if let address, !entry.addresses.contains(address) { entry.addresses.append(address) }
+        try update(device.pin.hex, entry)
     }
 
     /// Sets `lastConnectedAt` and the address that worked.
-    public func recordSuccess(pin: KeyPin, address: GatewayServerAddress, at date: Date) throws {
-        try lock.withLock {
-            guard var device = devices.device(for: pin) else { return }
-            device.lastConnectedAt = date
-            devices.save(device)
-            var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
-            if !entry.addresses.contains(address) { entry.addresses.append(address) }
-            entry.lastWorking = address
-            try update(pin.hex, entry)
+    public func recordSuccess(pin: KeyPin, address: GatewayServerAddress, at date: Date) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var device = devices.device(for: pin) else { return }
+        device.lastConnectedAt = date
+        try saveDevice(device)
+        var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
+        if !entry.addresses.contains(address) { entry.addresses.append(address) }
+        entry.lastWorking = address
+        try update(pin.hex, entry)
+    }
+
+    public func remove(pin: KeyPin) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        do {
+            try devices.remove(pin)
+        } catch {
+            throw unwritable(error)
+        }
+        try update(pin.hex, nil)
+    }
+
+    /// Call with `lock` held.
+    private func saveDevice(_ device: PairedDevice) throws(GatewayCallError) {
+        do {
+            try devices.save(device)
+        } catch {
+            throw unwritable(error)
         }
     }
 
-    public func remove(pin: KeyPin) throws {
-        try lock.withLock {
-            devices.remove(pin)
-            try update(pin.hex, nil)
+    private func unwritable(_ error: FilePairedDeviceStore.Error) -> GatewayCallError {
+        let reason = switch error {
+        case .unreadable(let message), .unwritable(let message): "can't write \(serversURL.path): \(message)"
         }
+        logger.error("couldn't save paired servers: \(reason, privacy: .public)")
+        return .storeUnwritable(reason: reason)
     }
 
     /// The pin and address a call goes to: the target's address, else the one
@@ -141,7 +169,7 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
     }
 
     /// Call with `lock` held.
-    private func update(_ pin: String, _ entry: AddressBook.Entry?) throws {
+    private func update(_ pin: String, _ entry: AddressBook.Entry?) throws(GatewayCallError) {
         var next = book
         next.servers[pin] = entry
         guard next != book else { return }
@@ -150,8 +178,9 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         do {
             try PrivateFile.write(try encoder.encode(next), to: addressesURL)
         } catch {
-            logger.error("couldn't save server addresses: \(String(describing: error), privacy: .public)")
-            throw error
+            let reason = "can't write \(addressesURL.path): \(error.localizedDescription)"
+            logger.error("couldn't save server addresses: \(reason, privacy: .public)")
+            throw .storeUnwritable(reason: reason)
         }
         book = next
     }

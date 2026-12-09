@@ -39,7 +39,7 @@ public nonisolated struct GatewayRelay: Sendable {
             (pin, address) = resolved
         }
         guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
-        let client = makeClient(baseURL, pin, identity.secIdentity)
+        let client = makeClient(baseURL, pin, identity)
         let prefix = String(pin.hex.prefix(8))
         do {
             let reply = try await run(call, on: client)
@@ -69,7 +69,8 @@ public nonisolated struct GatewayRelay: Sendable {
             return .terminals(try await client.terminals(labels: labels))
         case .create(_, let request):
             // The creator's secrets matter only on the server's local tier; they stay here.
-            return .created(try await client.create(request).terminal)
+            let created = try await client.create(request)
+            return .created(created.terminal, usage: created.usage)
         case .terminate(_, let id):
             try await client.terminate(id)
             return .done
@@ -82,6 +83,7 @@ public nonisolated struct GatewayRelay: Sendable {
     private static func summary(_ error: GatewayCallError) -> String {
         switch error {
         case .belfry(.http(let status, _)): "http \(status)"
+        case .belfry(.limit(let refusal)): "limit \(refusal.description)"
         case .belfry(let error): "\(error)"
         case .transport(let domain, let code, _): "\(domain) \(code)"
         default: "\(error)"

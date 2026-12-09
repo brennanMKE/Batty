@@ -4,7 +4,6 @@ import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
 import Foundation
-import Security
 
 /// The REST calls the gateway makes on a paired server. `BelfryClient` in
 /// production; a fake in tests.
@@ -21,7 +20,7 @@ extension BelfryClient: BelfryServerCalling {}
 
 /// Builds the client for one call. No token parameter: every request goes out
 /// with a nil token provider.
-public typealias BelfryClientFactory = @Sendable (_ baseURL: URL, _ serverPin: KeyPin, _ identity: SecIdentity) -> any BelfryServerCalling
+public typealias BelfryClientFactory = @Sendable (_ baseURL: URL, _ serverPin: KeyPin, _ identity: DeviceIdentity) -> any BelfryServerCalling
 
 public nonisolated enum BelfryClients {
     /// No token provider until the account step-up work (#0835).

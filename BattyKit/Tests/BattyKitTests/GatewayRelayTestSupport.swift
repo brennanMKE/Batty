@@ -6,7 +6,6 @@ import BelfryIdentity
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
-import Security
 import Testing
 
 /// Plays a Belfry server for the relay: records each call, returns scripted
@@ -35,7 +34,8 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     var list: [TerminalInfo] = []
     var created = CreatedTerminal(
         terminal: TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24),
-        secrets: ProcessSecrets(control: ProcessSecret(value: "control-secret-value"), status: ProcessSecret(value: "status-secret-value"))
+        secrets: ProcessSecrets(control: ProcessSecret(value: "control-secret-value"), status: ProcessSecret(value: "status-secret-value")),
+        usage: GatewayRelayTests.usage
     )
 
     var calls: [Recorded] { lock.withLock { recorded } }
@@ -91,6 +91,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         try record(.create(request))
         var created = created
         created.terminal.labels = request.labels
+        created.terminal.purpose = request.purpose ?? .interactive
         return created
     }
 
@@ -109,7 +110,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
 nonisolated struct FactoryCall: Equatable, Sendable {
     var baseURL: URL
     var serverPin: KeyPin
-    var identityPin: KeyPin?
+    var identityPin: KeyPin
 }
 
 nonisolated final class FactoryRecorder: @unchecked Sendable {
@@ -119,10 +120,7 @@ nonisolated final class FactoryRecorder: @unchecked Sendable {
 
     func factory(_ server: FakeBelfryServer) -> BelfryClientFactory {
         { baseURL, pin, identity in
-            var certificate: SecCertificate?
-            SecIdentityCopyCertificate(identity, &certificate)
-            let identityPin = certificate.flatMap { try? KeyPin(certificateDER: SecCertificateCopyData($0) as Data) }
-            self.lock.withLock { self.recorded.append(FactoryCall(baseURL: baseURL, serverPin: pin, identityPin: identityPin)) }
+            self.lock.withLock { self.recorded.append(FactoryCall(baseURL: baseURL, serverPin: pin, identityPin: identity.pin)) }
             return server
         }
     }

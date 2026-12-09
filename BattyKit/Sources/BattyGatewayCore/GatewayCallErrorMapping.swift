@@ -1,6 +1,7 @@
 // GatewayCallErrorMapping.swift
 
 import BelfryClient
+import BelfryIdentity
 import Foundation
 import GatewayProtocol
 
@@ -11,6 +12,7 @@ extension GatewayBelfryError {
         case .invalidResponse: self = .invalidResponse
         case .protocolMismatch(let server): self = .protocolMismatch(serverMin: server.lowerBound, serverMax: server.upperBound)
         case .unauthorized(let challenge): self = .unauthorized(GatewayAuthChallenge(challenge))
+        case .limit(let refusal): self = .limit(refusal)
         }
     }
 
@@ -20,6 +22,7 @@ extension GatewayBelfryError {
         case .invalidResponse: .invalidResponse
         case .protocolMismatch(let low, let high): .protocolMismatch(server: low...max(low, high))
         case .unauthorized(let challenge): .unauthorized(challenge.belfry)
+        case .limit(let refusal): .limit(refusal)
         }
     }
 }
@@ -36,6 +39,11 @@ extension GatewayCallError {
             self = error
         } else if let error = error as? BelfryClientError {
             self = .belfry(GatewayBelfryError(error))
+        } else if let error = error as? FilePairedDeviceStore.Error {
+            switch error {
+            case .unreadable(let message): self = .storeUnreadable(reason: message)
+            case .unwritable(let message): self = .storeUnwritable(reason: message)
+            }
         } else if error is CancellationError {
             self = .other("cancelled")
         } else {

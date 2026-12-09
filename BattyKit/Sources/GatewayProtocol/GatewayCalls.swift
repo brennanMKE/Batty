@@ -118,8 +118,9 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case info(ServerInfo)
     case device(DeviceInfo)
     case terminals([TerminalInfo])
-    /// The created terminal. The creator's secrets stay in the gateway.
-    case created(TerminalInfo)
+    /// The created terminal and the creator's usage after the create. The
+    /// creator's secrets stay in the gateway.
+    case created(TerminalInfo, usage: TerminalUsage?)
     case done
 }
 
@@ -150,6 +151,7 @@ public nonisolated enum GatewayBelfryError: Codable, Sendable, Equatable {
     case invalidResponse
     case protocolMismatch(serverMin: Int, serverMax: Int)
     case unauthorized(GatewayAuthChallenge)
+    case limit(BelfryLimitRefusal)
 }
 
 public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
@@ -159,6 +161,10 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     case transport(domain: String, code: Int, message: String)
     case keyUnavailable(reason: String)
     case storeUnreadable(reason: String)
+    /// A store change couldn't be saved; `reason` names the file. When it is
+    /// the paired-servers file, nothing changed. When it is the address file,
+    /// the pairing change may already be saved without its address change.
+    case storeUnwritable(reason: String)
     case notPaired(pin: String)
     case noAddress(pin: String)
     case responseTooLarge(bytes: Int)

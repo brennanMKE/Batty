@@ -20,11 +20,23 @@ nonisolated struct GatewayRelayTests {
         .unauthorized(BelfryAuthChallenge()),
         .unauthorized(BelfryAuthChallenge(error: .invalidToken)),
         .unauthorized(BelfryAuthChallenge(error: .insufficientUserAuthentication, description: "sign in again", maxAge: 600)),
+        .http(status: 500, message: "the server couldn't save the pairing"),
+        .limit(.terminalLimit(limit: 32, active: 32, scope: .device, usage: usage)),
+        .limit(.terminalLimit(limit: 16, active: 16, scope: .agent, usage: usage)),
+        .limit(.terminalLimit(limit: 128, active: 128, scope: .server, usage: usage)),
+        .limit(.rateLimited(retryAfterSeconds: 7, usage: usage)),
+        .limit(.atCapacity),
     ]
+
+    /// Every field set and non-zero, so a dropped field shows.
+    static let usage = TerminalUsage(
+        active: 3, activeLimit: 32, agentActive: 2, agentLimit: 16, createsRemaining: 1, refillSeconds: 9,
+        server: ServerUsage(active: 7, limit: 128)
+    )
 
     static let fullRequest = CreateTerminalRequest(
         workingDirectory: "/tmp", command: "zsh", columns: 100, rows: 30, labels: ["batty.project": "p1", "batty.slot": "2"],
-        kind: .pipe, controllerPolicy: .creatorOnly, exportSecrets: [.control, .status]
+        kind: .pipe, controllerPolicy: .creatorOnly, exportSecrets: [.control, .status], purpose: .agent
     )
 
     @Test func eachCallReachesTheServerWithItsArguments() async throws {
@@ -36,7 +48,8 @@ nonisolated struct GatewayRelayTests {
         #expect(try await harness.call(.terminals(target, labels: ["batty.project": "p1"])).get() == .terminals([]))
         var expected = harness.fake.created.terminal
         expected.labels = Self.fullRequest.labels
-        #expect(try await harness.call(.create(target, Self.fullRequest)).get() == .created(expected))
+        expected.purpose = .agent
+        #expect(try await harness.call(.create(target, Self.fullRequest)).get() == .created(expected, usage: Self.usage))
         #expect(try await harness.call(.terminate(target, id: "t1")).get() == .done)
         #expect(try await harness.call(.forget(target, id: "t1")).get() == .done)
         #expect(harness.fake.calls == [.info, .device, .terminals(["batty.project": "p1"]), .create(Self.fullRequest), .terminate("t1"), .forget("t1")])
@@ -56,11 +69,14 @@ nonisolated struct GatewayRelayTests {
             TerminalInfo(id: "b", title: "b", createdAt: RelayHarness.now, columns: 80, rows: 24, labels: ["batty.project": "p2"]),
         ]
         try await harness.connect()
-        guard case .created(let created) = try await harness.call(.create(RelayHarness.target, CreateTerminalRequest(labels: labels))).get() else {
+        let request = CreateTerminalRequest(labels: labels, purpose: .agent)
+        guard case .created(let created, _) = try await harness.call(.create(RelayHarness.target, request)).get() else {
             Issue.record("expected created")
             return
         }
         #expect(created.labels == labels)
+        #expect(created.purpose == .agent)
+        #expect(harness.fake.calls == [.create(request)])
         let listed = try await harness.call(.terminals(RelayHarness.target, labels: ["batty.project": "p1"])).get()
         #expect(listed == .terminals([harness.fake.list[0]]))
         harness.client.stop()
@@ -77,6 +93,17 @@ nonisolated struct GatewayRelayTests {
                 #expect(mirror.belfryClientError == error)
             }
         }
+        harness.client.stop()
+    }
+
+    @Test func successThatCannotBeRecordedStillSucceeds() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        chmod(harness.folder.belfryFolder.path, 0o500)
+        let result = await harness.call(.info(RelayHarness.target))
+        chmod(harness.folder.belfryFolder.path, 0o700)
+        #expect(result == .success(.info(harness.fake.serverInfo)))
+        #expect(try harness.folder.store().server(pin: RelayHarness.serverPin)?.lastConnectedAt == nil)
         harness.client.stop()
     }
 
