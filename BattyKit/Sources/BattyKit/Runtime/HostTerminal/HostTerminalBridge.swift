@@ -9,9 +9,11 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 /// What the bridge needs from the surface side. `InMemoryTerminalSession` in
 /// production; a recording stand-in in tests, because its test initializer
-/// is internal to its package.
+/// is internal to its package. `receiveReplay` parses earlier output with
+/// the surface's replies to queries in it dropped inside libghostty.
 nonisolated protocol HostSurfaceSink: AnyObject, Sendable {
     func receive(_ data: Data)
+    func receiveReplay(_ data: Data)
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64)
     @discardableResult func waitForPendingOutput() -> Bool
 }
@@ -107,9 +109,9 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// Bumped on every start or attach; events from an earlier one (a
     /// transport given up for the fallback) are ignored.
     private var generation = 0
-    /// While replayed output is parsed, the surface's replies to queries in
-    /// it (DA, DSR, OSC colour) must not reach the live shell.
-    private var replaying = false
+    /// libghostty wants a whole screen in one replay write, and the helper
+    /// sends it in chunks, so they collect here until `.attached`.
+    private var pendingSnapshot = Data()
 
     init(tabID: UUID, inputs: HostSpawnInputs, transport: any TerminalTransport, mode: Mode = .start, fallback: (@Sendable () -> any TerminalTransport)? = nil) {
         self.tabID = tabID
@@ -174,7 +176,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     func handleWrite(_ data: Data) {
         lock.lock()
-        if closed || replaying {
+        if closed {
             lock.unlock()
             return
         }
@@ -302,18 +304,11 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         guard let sink else { return }
         switch event {
         case .snapshot(let data):
-            lock.withLock { replaying = true }
-            sink.receive(data)
-            if !sink.waitForPendingOutput() {
-                // No surface is attached yet, so the replay isn't parsed and the
-                // surface's answers to queries in it can still reach the shell.
-                logger.notice("Snapshot replay ended before a surface parsed it")
-            }
-            lock.withLock {
-                replaying = false
-                bytesSinceWait = 0
-            }
+            lock.withLock { pendingSnapshot.append(data) }
+        case .attached:
+            flushSnapshot(sink: sink)
         case .output(let data):
+            flushSnapshot(sink: sink)
             sink.receive(data)
             let shouldWait = lock.withLock {
                 receivedOutput = true
@@ -326,6 +321,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 sink.waitForPendingOutput()
             }
         case .exited(let status, let runtimeMilliseconds):
+            flushSnapshot(sink: sink)
             let restart = lock.withLock {
                 defer { restartAfterExit = false }
                 return restartAfterExit
@@ -336,11 +332,26 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 sink.finish(exitCode: UInt32(bitPattern: status), runtimeMilliseconds: runtimeMilliseconds)
             }
         case .unavailable(let message):
+            lock.withLock { pendingSnapshot = Data() }
             if !fallBack(sink: sink) {
                 fail(message, sink: sink)
             }
         case .failed(let message):
+            lock.withLock { pendingSnapshot = Data() }
             fail(message, sink: sink)
+        }
+    }
+
+    /// Only a freshly made sink is ever attached, so nothing is queued ahead
+    /// of the replay. A path that re-attaches a live surface should call
+    /// `discardPendingOutput()` on it right before `receiveReplay`.
+    private func flushSnapshot(sink: any HostSurfaceSink) {
+        let snapshot = lock.withLock {
+            defer { pendingSnapshot = Data() }
+            return pendingSnapshot
+        }
+        if !snapshot.isEmpty {
+            sink.receiveReplay(snapshot)
         }
     }
 
@@ -370,6 +381,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             return
         }
         generation += 1
+        pendingSnapshot = Data()
         let current = generation
         let spec = HostSpawnSpecBuilder.build(inputs, cols: viewport.cols, rows: viewport.rows)
         let held = pendingInput
@@ -400,7 +412,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         currentMode = .start
         restoreOutcome = nil
         restartAfterExit = false
-        replaying = false
+        pendingSnapshot = Data()
         started = false
         generation += 1
         lock.unlock()

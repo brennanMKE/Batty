@@ -104,6 +104,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
             lock.withLock { self.pid = pid }
         case .attached(let info):
             lock.withLock { self.pid = info.pid }
+            events(.attached)
         case .output(_, let bytes):
             events(.output(bytes))
         case .snapshot(_, let bytes):

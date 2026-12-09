@@ -72,6 +72,7 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
 nonisolated final class FakeSurfaceSink: HostSurfaceSink, @unchecked Sendable {
     enum Call: Equatable {
         case receive(Data)
+        case replay(Data)
         case finish(UInt32, UInt64)
         case wait
     }
@@ -85,6 +86,10 @@ nonisolated final class FakeSurfaceSink: HostSurfaceSink, @unchecked Sendable {
 
     func receive(_ data: Data) {
         lock.withLock { recorded.append(.receive(data)) }
+    }
+
+    func receiveReplay(_ data: Data) {
+        lock.withLock { recorded.append(.replay(data)) }
     }
 
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {
@@ -164,14 +169,50 @@ nonisolated struct HostTerminalBridgeTests {
         #expect(transport.calls == [.attach(tabID), .resize(80, 24)])
     }
 
-    @Test func snapshotEndsReplayWhenTheSinkReportsPendingOutput() {
+    @Test func snapshotChunksReplayOnceWhenTheAttachCompletes() {
         let (bridge, transport, sink) = makeBridge(mode: .reattach)
-        sink.pendingOutputParsed = false
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data("ab".utf8)))
+        transport.emit(.snapshot(Data("cd".utf8)))
+        #expect(sink.calls.isEmpty)
+        transport.emit(.attached)
+        #expect(sink.calls == [.replay(Data("abcd".utf8))])
+    }
+
+    @Test func inputDuringASnapshotReachesTheShell() {
+        let (bridge, transport, _) = makeBridge(mode: .reattach)
         bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
         transport.emit(.snapshot(Data("screen".utf8)))
         bridge.handleWrite(Data("x".utf8))
-        #expect(sink.calls == [.receive(Data("screen".utf8)), .wait])
         #expect(transport.calls.last == .input(Data("x".utf8)))
+        transport.emit(.attached)
+        bridge.handleWrite(Data("y".utf8))
+        #expect(transport.calls.last == .input(Data("y".utf8)))
+    }
+
+    @Test func attachedWithoutASnapshotReplaysNothing() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.attached)
+        #expect(sink.calls.isEmpty)
+    }
+
+    @Test func outputAfterAnUnfinishedSnapshotReplaysItFirst() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data("s".utf8)))
+        transport.emit(.output(Data("o".utf8)))
+        #expect(sink.calls == [.replay(Data("s".utf8)), .receive(Data("o".utf8))])
+        transport.emit(.attached)
+        #expect(sink.calls.count == 2)
+    }
+
+    @Test func failedAttachDropsAPartialSnapshot() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data("s".utf8)))
+        transport.emit(.failed("m"))
+        #expect(sink.calls == [.receive(HostTerminalBridge.dimmedLine("m")), .finish(127, 0)])
     }
 
     @Test func closeSendsCloseOnceAndStopsEverything() {
@@ -230,6 +271,15 @@ nonisolated struct HostTerminalBridgeTests {
         #expect(sink.calls.filter { $0 == .wait }.count == 1)
     }
 
+    @Test func replayedBytesDoNotTriggerBackpressure() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data(repeating: 0x61, count: HostTerminalBridge.backpressureChunk)))
+        transport.emit(.attached)
+        transport.emit(.output(Data(repeating: 0x62, count: HostTerminalBridge.backpressureChunk / 2)))
+        #expect(!sink.calls.contains(.wait))
+    }
+
     // MARK: - Restore (#0696 Phase 2)
 
     @Test func restoreWaitsForTheOutcomeThenAttaches() {
@@ -259,9 +309,10 @@ nonisolated struct HostTerminalBridgeTests {
         bridge.resolveRestore(.exited(status: 2))
         #expect(transport.calls == [.attach(tabID), .resize(80, 24)])
         transport.emit(.snapshot(Data("last words".utf8)))
+        transport.emit(.attached)
         transport.emit(.exited(status: 2, runtimeMilliseconds: 10))
         #expect(transport.calls.suffix(2) == [.forget, .start(tabID, HostSpawnSpecBuilder.build(inputs(), cols: 80, rows: 24))])
-        #expect(sink.calls.first == .receive(Data("last words".utf8)))
+        #expect(sink.calls.first == .replay(Data("last words".utf8)))
         #expect(sink.calls.contains(.receive(HostTerminalBridge.dimmedLine(HostTerminalBridge.exitedWhileAwayMessage(status: 2)))))
         #expect(!sink.calls.contains { if case .finish = $0 { true } else { false } })
         transport.emit(.exited(status: 0, runtimeMilliseconds: 5))
@@ -292,6 +343,19 @@ nonisolated struct HostTerminalBridgeTests {
         bridge.handleWrite(Data("x".utf8))
         #expect(local.calls.last == .input(Data("x".utf8)))
         #expect(!helper.calls.contains(.input(Data("x".utf8))))
+    }
+
+    @Test func fallbackDropsAPartialSnapshot() {
+        let (bridge, helper, local, sink) = makeFallbackBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.attach)
+        helper.emit(.snapshot(Data("s".utf8)))
+        helper.emit(.unavailable("no helper"))
+        #expect(bridge.isOnFallback)
+        local.emit(.attached)
+        local.emit(.output(Data("o".utf8)))
+        #expect(!sink.calls.contains(.replay(Data("s".utf8))))
+        #expect(sink.calls.last == .receive(Data("o".utf8)))
     }
 
     @Test func keepsRunningAfterQuitFollowsTheActiveTransport() {

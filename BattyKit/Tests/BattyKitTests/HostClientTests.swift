@@ -143,6 +143,27 @@ nonisolated struct HostClientTests {
         helper.close()
     }
 
+    @Test func attachDeliversSnapshotsThenAttached() async throws {
+        let (client, helper, _) = try await connected()
+        let transport = HostSocketTransport(client: client)
+        let events = AsyncMailbox<TransportEvent>()
+        let id = UUID()
+        transport.attach(sessionID: id) { events.put($0) }
+        guard case .attach? = await helper.next() else {
+            Issue.record("expected attach")
+            return
+        }
+        let info = HostSessionInfo(id: id, pid: 31, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running)
+        helper.send(.snapshot(sessionID: id, Data("a".utf8)))
+        helper.send(.snapshot(sessionID: id, Data("b".utf8)))
+        helper.send(.attached(info))
+        #expect(await events.next() == .snapshot(Data("a".utf8)))
+        #expect(await events.next() == .snapshot(Data("b".utf8)))
+        #expect(await events.next() == .attached)
+        #expect(transport.shellPID == 31)
+        helper.close()
+    }
+
     @Test func messagesWaitForHelloAck() async throws {
         let opener = SocketPairOpener()
         let client = HostClient(opener: opener, clock: TestClock(), helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
@@ -238,6 +259,7 @@ nonisolated struct HostClientTests {
             return
         }
         helper.send(.snapshot(sessionID: id, Data("replay".utf8)))
+        helper.send(.attached(HostSessionInfo(id: id, pid: 7, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running)))
         #expect(await sink.entered.next() != nil)
 
         let status = await awaitBoundedValue {
@@ -281,42 +303,22 @@ nonisolated final class BlockingSink: HostSurfaceSink, @unchecked Sendable {
     func receive(_ data: Data) {}
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {}
 
+    func receiveReplay(_ data: Data) {
+        block()
+    }
+
     func waitForPendingOutput() -> Bool {
+        block()
+        return true
+    }
+
+    private func block() {
         entered.put(())
         _ = gate.wait(timeout: .now() + TestBounds.hangGuard * 2)
-        return true
     }
 
     func release() {
         gate.signal()
-    }
-}
-
-/// A surface that answers a query while it parses replayed bytes.
-nonisolated final class ReplyingSink: HostSurfaceSink, @unchecked Sendable {
-    weak var bridge: HostTerminalBridge?
-
-    func receive(_ data: Data) {}
-    func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {}
-
-    func waitForPendingOutput() -> Bool {
-        bridge?.handleWrite(Data("\u{1B}[?62;22c".utf8))
-        return true
-    }
-}
-
-nonisolated struct HostBridgeReplayTests {
-    @Test func replayDropsSurfaceRepliesUntilParsed() {
-        let transport = FakeTransport()
-        let sink = ReplyingSink()
-        let bridge = HostTerminalBridge(tabID: UUID(), inputs: HostClientTests.inputs, transport: transport, mode: .reattach)
-        sink.bridge = bridge
-        bridge.setSink(sink)
-        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
-        transport.emit(.snapshot(Data("\u{1B}[c".utf8)))
-        #expect(!transport.calls.contains { if case .input = $0 { true } else { false } })
-        bridge.handleWrite(Data("typed".utf8))
-        #expect(transport.calls.last == .input(Data("typed".utf8)))
     }
 }
 
