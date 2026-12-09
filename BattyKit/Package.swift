@@ -42,6 +42,8 @@ let package = Package(
             revision: "5b06b811c0f5313b6b84bbef98c635a630638c38"
         ),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
+        // Belfry client milestone pin (#0825). The app and BattyKit link BelfryProtocol only.
+        .package(url: "https://github.com/brennanMKE/Belfry", revision: "bd367dcbb693b94df0e554b34131407e1f1c3376"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)
@@ -96,6 +98,7 @@ let package = Package(
                 .product(name: "SlidingTabs", package: "SlidingTabs"),
                 .product(name: "Sparkle", package: "Sparkle"),
                 .product(name: "Textual", package: "textual"),
+                .product(name: "BelfryProtocol", package: "Belfry"),
             ],
             resources: [
                 .process("Resources"),
@@ -146,6 +149,7 @@ let package = Package(
             dependencies: [
                 "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "BelfryProtocol", package: "Belfry"),
             ],
             resources: [
                 .copy("Fixtures"),

@@ -159,6 +159,43 @@ nonisolated final class SettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testAdvancedSettingsHidesRemoteTerminalsWhenFlagForcedOff() throws {
+        let app = BattyUITestHarness.launchBatty(
+            script: [],
+            extraEnvironment: ["BATTY_UI_TEST_FORCE_REMOTE_TERMINALS_OFF": "1"]
+        )
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(",", modifierFlags: [.command])
+        let advanced = app.toolbars.buttons["Advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+        advanced.click()
+
+        XCTAssertTrue(app.buttons["settings.agents.install"].waitForExistence(timeout: 5),
+                      "Advanced must have loaded")
+        XCTAssertFalse(app.descendants(matching: .any)["settings.remoteTerminals.enabled"].exists,
+                       "Remote Terminals must be hidden with the flag forced off")
+    }
+
+    /// Never toggles it: the VM app's preference must stay at its default.
+    @MainActor
+    func testAdvancedSettingsShowsRemoteTerminalsToggleOffByDefault() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(",", modifierFlags: [.command])
+        let advanced = app.toolbars.buttons["Advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+        advanced.click()
+
+        let toggle = app.descendants(matching: .any)["settings.remoteTerminals.enabled"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Advanced must show Remote Terminals (Preview)")
+        XCTAssertEqual("\(toggle.value ?? "")", "0", "Remote Terminals must be off by default")
+    }
+
+    @MainActor
     func testFreshLaunchShowsNoAgentSetupPrompt() throws {
         let app = BattyUITestHarness.launchBatty()
         defer { app.terminate() }

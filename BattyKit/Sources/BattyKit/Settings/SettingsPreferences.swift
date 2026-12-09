@@ -15,6 +15,17 @@ public enum SettingsPreference {
         flags.ptyHost && defaults.bool(forKey: keepTerminalsRunningKey)
     }
 
+    /// Remote terminals client opt-in (#0825), off by default. Read only
+    /// through ``remoteTerminalsEnabled(flags:defaults:)``.
+    public static let remoteTerminalsEnabledKey = "co.sstools.Batty.remoteTerminalsEnabled"
+
+    /// The single gate every remote-terminals site checks: the Beta-only flag
+    /// and the user's opt-in together. The client role does not need
+    /// `ptyHost` or Keep terminals running.
+    public static func remoteTerminalsEnabled(flags: FeatureFlags, defaults: UserDefaults) -> Bool {
+        flags.remoteTerminals && defaults.bool(forKey: remoteTerminalsEnabledKey)
+    }
+
     public static let defaultShellKey = "co.sstools.Batty.defaultShell"
     public static let fontSizeKey = "co.sstools.Batty.fontSize"
     public static let cursorStyleKey = "co.sstools.Batty.cursorStyle"

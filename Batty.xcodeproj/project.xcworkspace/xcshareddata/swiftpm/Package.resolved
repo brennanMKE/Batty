@@ -2,6 +2,14 @@
   "originHash" : "d7b55dc4675795fee24a3446adb030b5be1e26b0f19a651c96c8de2213dadda8",
   "pins" : [
     {
+      "identity" : "belfry",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/brennanMKE/Belfry",
+      "state" : {
+        "revision" : "bd367dcbb693b94df0e554b34131407e1f1c3376"
+      }
+    },
+    {
       "identity" : "displaylink",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Lakr233/DisplayLink.git",
@@ -16,6 +24,15 @@
       "location" : "https://github.com/brennanMKE/libghostty-spm",
       "state" : {
         "revision" : "f9eb73e7ffd555aef94b029f1a02aebadd4f85d0"
+      }
+    },
+    {
+      "identity" : "photonhttp",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/brennanMKE/PhotonHTTP.git",
+      "state" : {
+        "revision" : "72fd677353245854345f258861c8bcc2298b8bcb",
+        "version" : "0.0.2"
       }
     },
     {

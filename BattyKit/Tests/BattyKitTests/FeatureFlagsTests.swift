@@ -49,4 +49,38 @@ struct FeatureFlagsTests {
         let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForcePTYHostOffVar: "0"]
         #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: env).ptyHost)
     }
+
+    @Test func remoteTerminalsOnInBetaOffInProd() {
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).remoteTerminals)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).remoteTerminals)
+        #expect(!FeatureFlags.current.remoteTerminals)
+    }
+
+    @Test func remoteTerminalsOffForUnknownBundle() {
+        #expect(!FeatureFlags.resolved(bundleIdentifier: "com.example.other", environment: [:]).remoteTerminals)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: nil, environment: [:]).remoteTerminals)
+    }
+
+    @Test func uiTestOverrideForcesRemoteTerminalsOff() {
+        let beta = ServiceNames.Variant.beta.appBundleIdentifier
+        let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForceRemoteTerminalsOffVar: "1"]
+        let flags = FeatureFlags.resolved(bundleIdentifier: beta, environment: env)
+        #expect(!flags.remoteTerminals)
+        #expect(flags.ptyHost)
+        #expect(flags.sharedProjectImages)
+        let noScript = [FeatureFlags.uiTestForceRemoteTerminalsOffVar: "1"]
+        #expect(FeatureFlags.resolved(bundleIdentifier: beta, environment: noScript).remoteTerminals)
+    }
+
+    @Test func uiTestOverrideCannotForceRemoteTerminalsOn() {
+        let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForceRemoteTerminalsOffVar: "0"]
+        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: env).remoteTerminals)
+    }
+
+    @Test func ptyHostOverrideLeavesRemoteTerminalsOn() {
+        let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForcePTYHostOffVar: "1"]
+        let flags = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: env)
+        #expect(!flags.ptyHost)
+        #expect(flags.remoteTerminals)
+    }
 }
