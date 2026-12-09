@@ -42,7 +42,21 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.jumpToLatestBell.defaultBinding
             == ShortcutBinding(key: "j", modifiers: EventModifiers([.command, .option]).rawValue))
         #expect(ShortcutAction.jumpToLatestBell.displayName == "Jump to Latest Unread Bell")
-        #expect(ShortcutAction.allCases.last == .jumpToLatestBell, "the catalog is append-only")
+    }
+
+    @Test func newRemoteTerminalDefaultsToOptionCommandT() {
+        #expect(ShortcutAction.newRemoteTerminal.defaultBinding
+            == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .option]).rawValue))
+        #expect(ShortcutAction.newRemoteTerminal.displayName == "New Remote Terminal\u{2026}")
+        #expect(ShortcutAction.allCases.last == .newRemoteTerminal, "the catalog is append-only")
+    }
+
+    @Test func newRemoteTerminalDefaultCollidesWithNoOtherDefault() {
+        let binding = ShortcutAction.newRemoteTerminal.defaultBinding
+        for action in ShortcutAction.allCases where action != .newRemoteTerminal {
+            #expect(action.defaultBinding != binding, "\(action.rawValue)")
+        }
+        #expect(!ShortcutsStore.reservedShortcuts.contains(binding))
     }
 
     @Test func jumpToLatestBellDefaultCollidesWithNoOtherDefault() {

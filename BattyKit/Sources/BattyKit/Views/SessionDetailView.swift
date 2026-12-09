@@ -321,14 +321,17 @@ public struct SessionDetailView: View {
         let directory = RemoteServerDirectory.shared
         let close = { windowRuntime.remoteSheet = nil }
         switch sheet {
-        case .newTerminal(let preselectedPin):
+        case .newTerminal(let preselectedPin, let paneID, let folder):
+            let focused = windowRuntime.selectedSession?.focusedTerminalPane
+            let target = paneID.flatMap { id in windowRuntime.selectedSession?.tree.allPanes.first { $0.id == id } } ?? focused
             NewRemoteTerminalSheet(
                 model: NewRemoteTerminalModel(
                     servers: RemoteTerminalsMenu.createServers(directory.servers, denied: directory.createDenied),
                     preselectedPin: preselectedPin,
-                    focusedTabPin: windowRuntime.selectedSession?.focusedTerminalPane?.activeTab?.remote?.server.pin
+                    focusedTabPin: target?.activeTab?.remote?.server.pin,
+                    folder: folder
                 ),
-                paneID: windowRuntime.selectedSession?.focusedTerminalPane?.id,
+                paneID: paneID ?? focused?.id,
                 opener: { server, request, paneID in store.openRemoteTerminal(on: server, request, inPaneID: paneID) },
                 dismiss: close
             )

@@ -204,6 +204,9 @@ public final class AppStateStore {
     /// On in Batty Beta and off in Prod (`docs/feature-flags.md`).
     @ObservationIgnored public let featureFlags: FeatureFlags
 
+    /// The paired servers the remote gate reads. Tests replace it.
+    @ObservationIgnored var remoteServerDirectory: RemoteServerDirectory = .shared
+
     /// Every tracked server, app-wide (#0691).
     public let servers = ServerRegistry()
 
@@ -2163,7 +2166,7 @@ public final class AppStateStore {
         return pane.addTab(inheritingCWDFrom: source)
     }
 
-    private func locatePane(id: UUID) -> (WindowRuntime, PaneRuntime)? {
+    func locatePane(id: UUID) -> (WindowRuntime, PaneRuntime)? {
         for window in windows {
             for session in window.sessions {
                 if let pane = session.tree.allPanes.first(where: { $0.id == id }) {

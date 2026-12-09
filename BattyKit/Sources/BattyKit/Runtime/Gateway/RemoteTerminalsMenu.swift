@@ -40,7 +40,8 @@ nonisolated enum RemoteTerminalsMenu {
         hasTerminalPane: Bool,
         create: @escaping @MainActor (RemoteServerRef) -> Void,
         showSheet: @escaping @MainActor () -> Void,
-        showList: @escaping @MainActor () -> Void
+        showList: @escaping @MainActor () -> Void,
+        sheetKeyHint: String? = nil
     ) -> [PaletteCommand] {
         guard state.isVisible else { return [] }
         var commands: [PaletteCommand] = []
@@ -66,7 +67,7 @@ nonisolated enum RemoteTerminalsMenu {
             commands.append(PaletteCommand(
                 id: "remote.new.sheet",
                 title: String(localized: "New Remote Terminal\u{2026}", comment: "Command Palette: choose a server and folder for a new remote terminal"),
-                keyHint: nil,
+                keyHint: sheetKeyHint?.isEmpty == false ? sheetKeyHint : nil,
                 action: showSheet
             ))
         }

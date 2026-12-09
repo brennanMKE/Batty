@@ -176,7 +176,7 @@ public struct PaneView: View {
                 PaneTabStrip(
                     pane: pane,
                     activeID: activeIDBinding,
-                    onAdd: { addTabFocusingPane(inheritingCWDFrom: pane.activeTab) }
+                    onAdd: { addTabFromPlus() }
                 ) { tab, isActive, chipWidth in
                     BattyTabChip(
                         title: chipTitle(for: tab),
@@ -648,6 +648,17 @@ public struct PaneView: View {
 
     private func startupWaiting(for tab: TabRuntime) -> StartupCommandWaiting? {
         return tab.startupCommandWaiting
+    }
+
+    /// The Button action runs inside the click's event dispatch, so the
+    /// current modifier state is what the user held when clicking.
+    private func addTabFromPlus() {
+        guard let appStore else {
+            addTabFocusingPane(inheritingCWDFrom: pane.activeTab)
+            return
+        }
+        let optionHeld = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.option)
+        appStore.addTabFromTabBarPlus(paneID: pane.id, optionHeld: optionHeld)
     }
 
     private func addTabFocusingPane(inheritingCWDFrom source: TabRuntime?) {

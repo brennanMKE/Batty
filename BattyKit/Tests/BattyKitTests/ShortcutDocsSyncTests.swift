@@ -157,6 +157,7 @@ struct ShortcutDocsSyncTests {
     private static func expectSectionOrder(
         _ rows: [(heading: String, row: [String])],
         file: String,
+        expected: (ShortcutSection) -> [ShortcutAction] = { $0.actions },
         actionFor: ([String]) -> ShortcutAction?
     ) {
         var headings: [String] = []
@@ -169,7 +170,7 @@ struct ShortcutDocsSyncTests {
         #expect(headings == ShortcutSection.allCases.map(\.displayName), "\(file): section order \(headings)")
         for section in ShortcutSection.allCases {
             #expect(
-                byHeading[section.displayName] == section.actions,
+                byHeading[section.displayName, default: []] == expected(section),
                 "\(file): rows under '\(section.displayName)' don't match ShortcutSection.actions"
             )
         }
@@ -200,8 +201,9 @@ struct ShortcutDocsSyncTests {
         uniqueKeysWithValues: ShortcutAction.allCases.map { ($0.displayName, $0) }
     )
 
-    /// Help and `docs/shortcuts.md` both list every action.
-    private static let helpActions = ShortcutAction.allCases
+    /// Help ships in Prod, so it lists every ungated action; gated actions
+    /// appear only in `docs/shortcuts.md`.
+    private static let helpActions = ShortcutAction.allCases.filter { $0.gate == nil }
 
     private static func helpCatalogRows() throws -> [[String]] {
         let text = try String(contentsOf: helpCatalogURL(), encoding: .utf8)
@@ -267,7 +269,11 @@ struct ShortcutDocsSyncTests {
     @Test func helpCatalogSectionsMatchSettingsOrder() throws {
         let text = try String(contentsOf: Self.helpCatalogURL(), encoding: .utf8)
         let rows = Self.parseTablesWithHeadings(in: text, headerColumns: ["Action", "Default"])
-        Self.expectSectionOrder(rows, file: "05-shortcuts.md") { Self.byDisplayName[$0.first ?? ""] }
+        Self.expectSectionOrder(
+            rows,
+            file: "05-shortcuts.md",
+            expected: { ShortcutAction.visible($0.actions, isOpen: { _ in false }) }
+        ) { Self.byDisplayName[$0.first ?? ""] }
     }
 
     // MARK: - docs/shortcuts.md (Section 2 catalog table)

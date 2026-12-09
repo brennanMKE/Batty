@@ -164,6 +164,27 @@ nonisolated final class TabChipRenderingTests: XCTestCase {
         XCTAssertLessThanOrEqual(plusButton.frame.maxX, left.frame.maxX, "New tab button clipped by the pane edge (#0460)")
     }
 
+    /// UI-test launches have the Remote Terminals opt-in off, so an
+    /// Option-click on the Tab bar's + is a plain New Tab (#0852).
+    @MainActor
+    func testOptionClickPlusCreatesNewTabWhileRemoteTerminalsOff() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+
+        let chips = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-chip.'"))
+        XCTAssertTrue(waitFor({ chips.count >= 1 }, timeout: 5))
+        let before = chips.count
+        let plus = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'New tab'")).firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 5), "the New tab button must exist")
+
+        XCUIElement.perform(withKeyModifiers: .option) { plus.click() }
+
+        XCTAssertTrue(waitFor({ chips.count > before }, timeout: 5), "Option-click on + must add a Tab while Remote Terminals is off")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "remote-terminal-sheet").firstMatch.exists)
+    }
+
     // MARK: - Home dir tab shows "~" by default — [[0142]] default case
 
     /// A fresh tab (likely at $HOME) shows a non-empty chip title.

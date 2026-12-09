@@ -57,6 +57,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     case toggleReminders
     case toggleSidebarStyle
     case jumpToLatestBell
+    case newRemoteTerminal
 
     public var id: String { rawValue }
 
@@ -99,6 +100,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
         case .toggleReminders:  return String(localized: "Show Reminders")
         case .toggleSidebarStyle: return String(localized: "Toggle Symbols-Only Sidebar")
         case .jumpToLatestBell: return String(localized: "Jump to Latest Unread Bell")
+        case .newRemoteTerminal: return String(localized: "New Remote Terminal\u{2026}")
         }
     }
 
@@ -194,6 +196,31 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
             return ShortcutBinding(key: "b", modifiers: EventModifiers([.command, .option]).rawValue)
         case .jumpToLatestBell:
             return ShortcutBinding(key: "j", modifiers: EventModifiers([.command, .option]).rawValue)
+        case .newRemoteTerminal:
+            return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .option]).rawValue)
         }
     }
+
+    /// The gate a gated action sits behind, or nil. While its gate is closed
+    /// the action is left out of Settings › Shortcuts and the Command
+    /// Palette's catalog loop; its chord still dispatches, and `perform`
+    /// decides what it does then.
+    public var gate: ShortcutGate? {
+        switch self {
+        case .newRemoteTerminal:
+            return .remoteTerminals
+        default:
+            return nil
+        }
+    }
+
+    public static func visible(_ actions: [ShortcutAction], isOpen: (ShortcutGate) -> Bool) -> [ShortcutAction] {
+        actions.filter { $0.gate.map(isOpen) ?? true }
+    }
+}
+
+/// A feature gate some shortcut actions sit behind.
+public enum ShortcutGate: Sendable, Hashable {
+    /// The Remote Terminals flag, the opt-in and at least one paired server.
+    case remoteTerminals
 }

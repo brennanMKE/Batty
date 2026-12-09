@@ -137,6 +137,15 @@ public enum BattyShortcuts {
             window.selectedSession?.focusedTerminalPane?.addTab(
                 inheritingCWDFrom: window.selectedSession?.focusedTerminalPane?.activeTab
             )
+        case .newRemoteTerminal:
+            switch appStore.presentNewRemoteTerminal(paneID: nil, in: window) {
+            case .gateClosed:
+                perform(.newTab, in: window, appStore: appStore)
+            case .unavailable:
+                NSSound.beep()
+            case .presented:
+                break
+            }
         case .splitHorizontal:
             if let tree = window.selectedSession?.tree {
                 tree.splitFocusedPane(direction: .horizontal, inheritingFrom: tree.focusedPane)

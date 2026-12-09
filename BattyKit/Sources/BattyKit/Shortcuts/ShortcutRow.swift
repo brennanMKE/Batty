@@ -7,10 +7,11 @@ import SwiftUI
 struct ShortcutRow: View {
     let action: ShortcutAction
     let store: ShortcutsStore
+    var isOpen: (ShortcutGate) -> Bool = { _ in true }
 
     var body: some View {
         let current = store.binding(for: action)
-        let collisions = store.collisions(current, excluding: action)
+        let collisions = ShortcutAction.visible(store.collisions(current, excluding: action), isOpen: isOpen)
         let reserved = ShortcutsStore.isReserved(current)
 
         VStack(alignment: .leading, spacing: 4) {

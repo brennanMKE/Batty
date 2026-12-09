@@ -19,6 +19,13 @@ struct RemoteTerminalsMenuTests {
         RemoteMenuState(flags: flags, optIn: optIn, servers: servers, denied: denied)
     }
 
+    @Test func paletteSheetEntryCarriesTheKeyHint() throws {
+        let withHint = RemoteTerminalsMenu.paletteCommands(state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {}, sheetKeyHint: "\u{2325}\u{2318}T")
+        #expect(try #require(withHint.first { $0.id == "remote.new.sheet" }).keyHint == "\u{2325}\u{2318}T")
+        let empty = RemoteTerminalsMenu.paletteCommands(state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {}, sheetKeyHint: "")
+        #expect(try #require(empty.first { $0.id == "remote.new.sheet" }).keyHint == nil)
+    }
+
     @Test func hiddenWithTheFlagOff() {
         #expect(!RemoteTerminalsMenu.isVisible(flags: Self.off, optIn: true, servers: [Self.gordon]))
     }

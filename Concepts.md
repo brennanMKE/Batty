@@ -157,7 +157,7 @@ The actual running terminal — one libghostty surface with a PTY, a shell proce
 - **Availability:** Batty Beta only (`FeatureFlags.remoteTerminals`), after the user turns on the Settings opt-in and pairs at least one server (#0838).
 - **Roles:** one **controller** drives input and sets the terminal's size; **observers** render it read-only.
 - **Disconnect vs End:** ⌘W (**Disconnect**) closes this Mac's view and the terminal keeps running. File › **End Remote Terminal** (⌥⌘W) stops it on the server; its exit then closes the Tab.
-- **Created from:** File › New Remote Terminal…, or the Command Palette's New Remote Terminal entries. Listed in File › Show Remote Terminals…. It opens in a terminal Pane of an existing Session; nothing creates a Session.
+- **Created from:** File › New Remote Terminal… (⌥⌘T), Option-click on the Tab bar's +, or the Command Palette's New Remote Terminal entries. The sheet opens for that Pane with the Folder prefilled from its active Tab's folder, written `~`-relative when under this Mac's home. Listed in File › Show Remote Terminals…. It opens in a terminal Pane of an existing Session; nothing creates a Session.
 - **Lifetime:** lives on the server until it is ended or its program exits; it survives Disconnect and quitting Batty.
 - **Persisted:** Batty does not reopen remote Tabs after a relaunch, even with BattyHost keeping local terminals running. It keeps the Paired Servers and the last server used for New Remote Terminal; reopen a running terminal from Show Remote Terminals.
 - In user-facing copy say "Remote Terminal", never "Remote Session": a Session is the Sidebar's workspace (#0858).

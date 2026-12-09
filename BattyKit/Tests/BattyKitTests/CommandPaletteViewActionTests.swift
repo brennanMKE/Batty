@@ -259,6 +259,18 @@ struct CommandPaletteViewActionTests {
         #expect(remoteIDs(RemoteMenuState(flags: Self.remoteOn, optIn: false, servers: [server], denied: [])).isEmpty)
     }
 
+    @Test func paletteHasNoGatedShortcutActionEntries() {
+        let server = RemoteServerRef(pin: "aa11", name: "gordon")
+        for state in [
+            RemoteMenuState(flags: Self.remoteOff, optIn: false, servers: [], denied: []),
+            RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [server], denied: []),
+        ] {
+            var view = CommandPaletteView(isPresented: .constant(true), store: AppStateStore())
+            view.remoteMenuState = { state }
+            #expect(!view.allCommands.contains { $0.id == "action:\(ShortcutAction.newRemoteTerminal.rawValue)" })
+        }
+    }
+
     @Test func paletteHasNoRemoteEntriesWithNoServers() {
         #expect(remoteIDs(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [], denied: [])).isEmpty)
     }

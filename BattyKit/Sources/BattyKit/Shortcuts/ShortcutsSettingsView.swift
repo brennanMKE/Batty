@@ -7,17 +7,28 @@ import SwiftUI
 /// inline beneath the offending row.
 public struct ShortcutsSettingsView: View {
     private let store = ShortcutsStore.shared
+    @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteOptIn = false
 
     public init() {}
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let remoteOpen = RemoteTerminalsMenu.isVisible(
+            flags: AppStateStore.shared.featureFlags,
+            optIn: remoteOptIn,
+            servers: RemoteServerDirectory.shared.servers
+        )
+        let isOpen: (ShortcutGate) -> Bool = { gate in
+            switch gate {
+            case .remoteTerminals: remoteOpen
+            }
+        }
+        return VStack(alignment: .leading, spacing: 12) {
             Form {
                 ForEach(ShortcutSection.allCases) { section in
                     if !section.actions.isEmpty {
                         Section {
-                            ForEach(section.actions) { action in
-                                ShortcutRow(action: action, store: store)
+                            ForEach(ShortcutAction.visible(section.actions, isOpen: isOpen)) { action in
+                                ShortcutRow(action: action, store: store, isOpen: isOpen)
                             }
                         } header: {
                             Text(verbatim: section.displayName)

@@ -30,6 +30,12 @@ struct NewRemoteTerminalModelTests {
         #expect(model(focused: "unknown").selectedPin == "aa11")
     }
 
+    @Test func prefilledFolderSeedsTheField() {
+        let model = NewRemoteTerminalModel(servers: [Self.gordon], preselectedPin: nil, focusedTabPin: nil, folder: "~/x", defaults: defaults)
+        #expect(model.folder == "~/x")
+        #expect(model.request()?.1 == .create(workingDirectory: "~/x", command: nil, labels: [:]))
+    }
+
     @Test func emptyFolderMeansHome() {
         let model = model()
         model.folder = "   "

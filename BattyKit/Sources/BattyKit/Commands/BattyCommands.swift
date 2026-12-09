@@ -211,10 +211,11 @@ public struct BattyCommands: Commands {
 
                     Button {
                         logger.notice("File → New Remote Terminal…")
-                        actionWindow?.remoteSheet = .newTerminal(preselectedPin: nil)
+                        store.presentNewRemoteTerminal(paneID: nil, in: actionWindow)
                     } label: {
                         Label("New Remote Terminal\u{2026}", systemImage: "network")
                     }
+                    .keyboardShortcut(shortcuts.keyboardShortcut(for: .newRemoteTerminal))
                     .accessibilityIdentifier("menu.file.newRemoteTerminal")
                     .disabled(keyWindow?.selectedSession?.focusedTerminalPane == nil
                         || RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied).isEmpty)

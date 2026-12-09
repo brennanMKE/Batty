@@ -1615,7 +1615,9 @@ public final class WindowRuntime {
 }
 
 public enum RemoteSheet: Identifiable, Equatable, Sendable {
-    case newTerminal(preselectedPin: String?)
+    /// `paneID` is the Pane the Tab opens in (nil: the focused one);
+    /// `folder` seeds the sheet's Folder field.
+    case newTerminal(preselectedPin: String?, paneID: UUID? = nil, folder: String = "")
     case terminals
 
     public var id: String {

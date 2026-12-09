@@ -79,6 +79,18 @@ nonisolated final class ShortcutsSettingsTests: XCTestCase {
         XCTAssertLessThan(row.frame.minY, next.frame.minY)
     }
 
+    /// UI-test launches have the Remote Terminals opt-in off, so the gated
+    /// New Remote Terminal row is hidden (#0852).
+    @MainActor
+    func testNewRemoteTerminalRowHiddenWhileOptInOff() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+        openShortcuts(app)
+
+        XCTAssertTrue(element(app, "shortcuts.row.newTab").waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "shortcuts.row.newRemoteTerminal").exists)
+    }
+
     @MainActor
     func testRecordThenResetRestoresDefault() throws {
         let app = BattyUITestHarness.launchBatty()

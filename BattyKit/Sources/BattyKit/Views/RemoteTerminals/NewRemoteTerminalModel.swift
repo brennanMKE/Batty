@@ -15,8 +15,9 @@ final class NewRemoteTerminalModel {
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    init(servers: [RemoteServerRef], preselectedPin: String?, focusedTabPin: String?, defaults: UserDefaults = .standard) {
+    init(servers: [RemoteServerRef], preselectedPin: String?, focusedTabPin: String?, folder: String = "", defaults: UserDefaults = .standard) {
         self.servers = servers
+        self.folder = folder
         self.defaults = defaults
         let pins = Set(servers.map(\.pin))
         let candidates = [preselectedPin, focusedTabPin, defaults.string(forKey: Self.lastServerPinKey)]

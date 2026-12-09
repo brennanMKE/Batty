@@ -28,6 +28,26 @@ nonisolated final class KeyboardShortcutTests: XCTestCase {
         }, timeout: 5), "Expected new tab chip after Cmd-T")
     }
 
+    /// UI-test launches have the Remote Terminals opt-in off, so the gated
+    /// New Remote Terminal chord acts as New Tab (#0852).
+    @MainActor
+    func testOptionCmdTCreatesNewTabWhileRemoteTerminalsOff() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+
+        let chipsBefore = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-chip.'")).count
+        app.typeKey("t", modifierFlags: [.command, .option])
+
+        XCTAssertTrue(waitFor({
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-chip.'")).count
+                > chipsBefore
+        }, timeout: 5), "Expected new tab chip after Cmd-Option-T")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "remote-terminal-sheet").firstMatch.exists)
+    }
+
     @MainActor
     func testCmdDSplitsHorizontally() throws {
         let app = BattyUITestHarness.launchBatty()

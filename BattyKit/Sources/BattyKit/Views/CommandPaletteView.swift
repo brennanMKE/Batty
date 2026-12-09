@@ -73,7 +73,7 @@ struct CommandPaletteView: View {
         let shortcuts = ShortcutsStore.shared
         var cmds: [PaletteCommand] = []
 
-        for action in ShortcutAction.allCases where action != .commandPalette {
+        for action in ShortcutAction.allCases where action != .commandPalette && action.gate == nil {
             let hint = shortcuts.binding(for: action).displayString
             if action == .remindMe {
                 guard let window = store.keyWindowOrFirstRegistered(), let session = window.selectedSession else { continue }
@@ -257,8 +257,9 @@ struct CommandPaletteView: View {
             create: { server in
                 store.openRemoteTerminal(on: server, .create(workingDirectory: nil, command: nil, labels: [:]))
             },
-            showSheet: { runAfterDismiss { present?(.newTerminal(preselectedPin: nil)) } },
-            showList: { runAfterDismiss { present?(.terminals) } }
+            showSheet: { runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil) } },
+            showList: { runAfterDismiss { present?(.terminals) } },
+            sheetKeyHint: ShortcutsStore.shared.binding(for: .newRemoteTerminal).displayString
         )
     }
 
@@ -479,6 +480,9 @@ struct CommandPaletteView: View {
             NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
         case .jumpToLatestBell:
             runAfterDismiss { BellJumpAction.run(store: store) }
+        case .newRemoteTerminal:
+            // Gated actions get no catalog entry; `remoteCommands()` offers it.
+            runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil, in: window) }
         }
     }
 }
