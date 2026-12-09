@@ -18,14 +18,25 @@ struct RemoteTerminalsSettingsModelTests {
         var disconnects = 0
     }
 
-    private func model(agent: FakeHostAgent = FakeHostAgent(), flags: FeatureFlags = flagOn, calls: Calls = Calls()) -> RemoteTerminalsSettingsModel {
+    nonisolated private static let connected: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey))
+
+    private func isolatedDirectory(calls: FakeGatewayCalls = FakeGatewayCalls()) -> RemoteServerDirectory {
+        let defaults = defaults
+        let flags = Self.flagOn
+        return RemoteServerDirectory(calls: calls, awaitConnected: { Self.connected },
+                                     gateOn: { SettingsPreference.remoteTerminalsEnabled(flags: flags, defaults: defaults) },
+                                     localHostName: "Cameron")
+    }
+
+    private func model(agent: FakeHostAgent = FakeHostAgent(), flags: FeatureFlags = flagOn, calls: Calls = Calls(), directory: RemoteServerDirectory? = nil) -> RemoteTerminalsSettingsModel {
         RemoteTerminalsSettingsModel(
             agent: agent,
             statusModel: GatewayClientStatusModel(client: GatewayClient(opener: FailingGatewayOpener(), clock: TestClock())),
             flags: flags,
             defaults: defaults,
             connect: { calls.connects += 1 },
-            disconnect: { calls.disconnects += 1 }
+            disconnect: { calls.disconnects += 1 },
+            directory: directory ?? isolatedDirectory()
         )
     }
 
@@ -146,5 +157,24 @@ struct RemoteTerminalsSettingsModelTests {
         #expect(!connected(.disabled))
         #expect(!connected(.unavailable("gone")))
         #expect(!model().isGatewayConnected)
+    }
+
+    private static let gordon = GatewayPairedServer(pin: "aa11", name: "Gordon", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")
+
+    @Test func turningTheOptInOffClearsTheDirectory() {
+        let directory = isolatedDirectory()
+        directory.replace(with: [Self.gordon])
+        model(directory: directory).setEnabled(false)
+        #expect(directory.servers.isEmpty)
+    }
+
+    @Test func turningTheOptInOnReloadsTheDirectory() async {
+        let gateway = FakeGatewayCalls()
+        gateway.answer("servers", with: .success(.servers([Self.gordon])))
+        let directory = isolatedDirectory(calls: gateway)
+        let model = model(directory: directory)
+        model.setEnabled(true)
+        await model.directoryReload?.value
+        #expect(directory.servers == [RemoteServerRef(pin: "aa11", name: "gordon")])
     }
 }

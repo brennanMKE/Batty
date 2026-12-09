@@ -132,6 +132,9 @@ public final class WindowRuntime {
     /// present, the Sidebar footer button); cleared by the picker's
     /// onAction/onCancel and the sheet binding's setter.
     public var projectPickerShown: Bool = false
+    /// The remote-terminals sheet up on this window. Set only by the File
+    /// menu and Command Palette actions; cleared by the sheet's dismissal.
+    public var remoteSheet: RemoteSheet?
     /// Whether this window's Session Sidebar shows names or the symbols-only
     /// rail. Written only by
     /// `SidebarSplitBridgeView`, from the style command and the end of a
@@ -1608,5 +1611,17 @@ public final class WindowRuntime {
             return String(localized: "A process")
         }
         return "`\(title)`"
+    }
+}
+
+public enum RemoteSheet: Identifiable, Equatable, Sendable {
+    case newSession(preselectedPin: String?)
+    case terminals
+
+    public var id: String {
+        switch self {
+        case .newSession: "newSession"
+        case .terminals: "terminals"
+        }
     }
 }

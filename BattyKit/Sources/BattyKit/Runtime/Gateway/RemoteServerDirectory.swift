@@ -1,0 +1,100 @@
+// RemoteServerDirectory.swift
+
+import BattyXPCCore
+import Foundation
+import GatewayProtocol
+import Observation
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteServerDirectory")
+
+/// The paired Belfry servers the File menu and Command Palette offer. Every
+/// write happens in the methods below, called from launch, Settings actions
+/// and async completions, never from a view body.
+@MainActor
+@Observable
+public final class RemoteServerDirectory {
+    public static let shared = RemoteServerDirectory()
+
+    /// Sorted by short name; `name` is the short name.
+    public private(set) var servers: [RemoteServerRef] = []
+    /// Pins of servers known to refuse creating terminals, until the next reload.
+    public private(set) var createDenied: Set<String> = []
+
+    @ObservationIgnored private let calls: any GatewayCalling
+    @ObservationIgnored private let awaitConnected: @Sendable () async -> GatewayClient.Status
+    @ObservationIgnored private let gateOn: @MainActor () -> Bool
+    @ObservationIgnored private let localHostName: String
+
+    init(
+        calls: any GatewayCalling = GatewayClient.shared,
+        awaitConnected: @escaping @Sendable () async -> GatewayClient.Status = { await GatewayClient.shared.awaitConnected() },
+        gateOn: @escaping @MainActor () -> Bool = {
+            SettingsPreference.remoteTerminalsEnabled(flags: .resolved(), defaults: .standard)
+        },
+        localHostName: String? = nil
+    ) {
+        self.calls = calls
+        self.awaitConnected = awaitConnected
+        self.gateOn = gateOn
+        self.localHostName = localHostName ?? RemoteServersModel.thisMacName()
+    }
+
+    public func reload() async {
+        guard gateOn() else {
+            clear()
+            return
+        }
+        guard RemoteTerminalsSettingsModel.isGatewayConnected(await awaitConnected()) else {
+            logger.notice("gateway not connected; keeping \(self.servers.count, privacy: .public) servers")
+            return
+        }
+        do {
+            guard case .servers(let list) = try await calls.call(.servers) else { return }
+            replace(with: list)
+            setDenied([])
+        } catch {
+            logger.error("servers call failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// The Paired Servers list in Settings pushes its result here.
+    func replace(with list: [GatewayPairedServer]) {
+        let names = ServerShortName.displayNames(for: list, localHostName: localHostName, betaPort: RemoteServerDefaults.betaAPIPort)
+        let refs = list
+            .map { RemoteServerRef(pin: $0.pin, name: names[$0.pin] ?? $0.name) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        if servers != refs { servers = refs }
+        let pins = Set(refs.map(\.pin))
+        if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
+    }
+
+    func clear() {
+        if !servers.isEmpty { servers = [] }
+        setDenied([])
+    }
+
+    func noteAccess(pin: String, access: RemoteServerAccess) {
+        var denied = createDenied
+        if access.deviceKeyHash != nil, !access.offeredActions.contains(.create) {
+            denied.insert(pin)
+        } else if access.offeredActions.contains(.create) {
+            denied.remove(pin)
+        }
+        setDenied(denied)
+    }
+
+    func noteCreateRefused(pin: String) {
+        setDenied(createDenied.union([pin]))
+    }
+
+    /// At launch: only for a user who already opted in. Never registers.
+    public func connectIfEnabled() {
+        guard gateOn() else { return }
+        Task { await reload() }
+    }
+
+    private func setDenied(_ denied: Set<String>) {
+        if createDenied != denied { createDenied = denied }
+    }
+}

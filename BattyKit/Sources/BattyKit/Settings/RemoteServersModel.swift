@@ -69,13 +69,16 @@ final class RemoteServersModel {
     @ObservationIgnored private let pairing: any RemoteServerPairingStarting
     @ObservationIgnored let variant: ServiceNames.Variant
     @ObservationIgnored let localHostName: String
+    @ObservationIgnored private let directory: RemoteServerDirectory
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
         pairing: any RemoteServerPairingStarting = UnavailableRemoteServerPairing(),
         variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod,
-        localHostName: String? = nil
+        localHostName: String? = nil,
+        directory: RemoteServerDirectory = .shared
     ) {
+        self.directory = directory
         self.calls = calls
         self.pairing = pairing
         self.variant = variant
@@ -105,6 +108,7 @@ final class RemoteServersModel {
                 )
             }
             loadError = nil
+            directory.replace(with: list)
         } catch {
             loadError = Self.message(for: error)
         }

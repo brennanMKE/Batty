@@ -56,6 +56,11 @@ struct CommandPaletteView: View {
     /// Test seam for the Save Session as Project entries; nil opens the
     /// Project Editor on a captured draft.
     var saveSession: (@MainActor (SessionRuntime?, SaveSessionAsProject.Destination) -> Void)?
+    /// Presents a remote-terminals sheet on the window hosting this palette.
+    var presentRemoteSheet: (@MainActor (RemoteSheet) -> Void)?
+    /// Test seam for the remote entries' gate; nil reads the live flag,
+    /// opt-in and `RemoteServerDirectory.shared`.
+    var remoteMenuState: (@MainActor () -> RemoteMenuState)?
 
     @State private var query = ""
     @State private var selectedIndex = 0
@@ -197,6 +202,8 @@ struct CommandPaletteView: View {
             ))
         }
 
+        cmds.append(contentsOf: remoteCommands())
+
         for theme in BattyThemeCatalog.allThemes {
             cmds.append(PaletteCommand(
                 id: "theme:\(theme.name)",
@@ -239,6 +246,20 @@ struct CommandPaletteView: View {
             }
         }
         return cmds
+    }
+
+    private func remoteCommands() -> [PaletteCommand] {
+        let state = remoteMenuState?() ?? .live(flags: store.featureFlags)
+        let present = presentRemoteSheet
+        return RemoteTerminalsMenu.paletteCommands(
+            state: state,
+            hasTerminalPane: store.keyWindowOrFirstRegistered()?.selectedSession?.focusedTerminalPane != nil,
+            create: { server in
+                store.openRemoteTerminal(on: server, .create(workingDirectory: nil, command: nil, labels: [:]))
+            },
+            showSheet: { runAfterDismiss { present?(.newSession(preselectedPin: nil)) } },
+            showList: { runAfterDismiss { present?(.terminals) } }
+        )
     }
 
     static let uiTestClockSteps: [(title: String, seconds: TimeInterval)] = [

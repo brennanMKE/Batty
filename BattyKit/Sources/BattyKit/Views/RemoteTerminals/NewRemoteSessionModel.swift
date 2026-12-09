@@ -1,0 +1,41 @@
+// NewRemoteSessionModel.swift
+
+import Foundation
+import Observation
+
+/// File › New Remote Session…: a server and an optional folder.
+@MainActor
+@Observable
+final class NewRemoteSessionModel {
+    static let lastServerPinKey = "co.sstools.Batty.remoteTerminals.lastServerPin"
+
+    let servers: [RemoteServerRef]
+    var selectedPin: String?
+    var folder = ""
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(servers: [RemoteServerRef], preselectedPin: String?, focusedTabPin: String?, defaults: UserDefaults = .standard) {
+        self.servers = servers
+        self.defaults = defaults
+        let pins = Set(servers.map(\.pin))
+        let candidates = [preselectedPin, focusedTabPin, defaults.string(forKey: Self.lastServerPinKey)]
+        selectedPin = candidates.compactMap { $0 }.first { pins.contains($0) } ?? servers.first?.pin
+    }
+
+    var selectedServer: RemoteServerRef? { servers.first { $0.pin == selectedPin } }
+
+    /// The folder is the server's path, sent as typed (no `~` expansion).
+    func request() -> (RemoteServerRef, RemoteTerminalRequest)? {
+        guard let server = selectedServer else { return nil }
+        let trimmed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (server, .create(workingDirectory: trimmed.isEmpty ? nil : trimmed, command: nil, labels: [:]))
+    }
+
+    /// True when a Tab opened.
+    func open(using opener: (RemoteServerRef, RemoteTerminalRequest, UUID?) -> TabRuntime?, paneID: UUID?) -> Bool {
+        guard let (server, request) = request(), opener(server, request, paneID) != nil else { return false }
+        defaults.set(server.pin, forKey: Self.lastServerPinKey)
+        return true
+    }
+}

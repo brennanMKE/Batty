@@ -1,0 +1,68 @@
+// NewRemoteSessionModelTests.swift
+
+@testable import BattyKit
+import Foundation
+import Testing
+
+@MainActor
+struct NewRemoteSessionModelTests {
+    private let testDefaults = TestDefaults()
+    private var defaults: UserDefaults { testDefaults.defaults }
+    static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
+    static let joe = RemoteServerRef(pin: "bb22", name: "joe")
+
+    private func model(preselected: String? = nil, focused: String? = nil) -> NewRemoteSessionModel {
+        NewRemoteSessionModel(servers: [Self.gordon, Self.joe], preselectedPin: preselected, focusedTabPin: focused, defaults: defaults)
+    }
+
+    @Test func preselectsTheFocusedRemoteTabsServer() {
+        defaults.set("aa11", forKey: NewRemoteSessionModel.lastServerPinKey)
+        #expect(model(focused: "bb22").selectedPin == "bb22")
+    }
+
+    @Test func preselectsTheLastUsedServer() {
+        defaults.set("bb22", forKey: NewRemoteSessionModel.lastServerPinKey)
+        #expect(model().selectedPin == "bb22")
+    }
+
+    @Test func fallsBackToTheFirstServer() {
+        defaults.set("gone", forKey: NewRemoteSessionModel.lastServerPinKey)
+        #expect(model(focused: "unknown").selectedPin == "aa11")
+    }
+
+    @Test func emptyFolderMeansHome() {
+        let model = model()
+        model.folder = "   "
+        #expect(model.request()?.1 == .create(workingDirectory: nil, command: nil, labels: [:]))
+    }
+
+    @Test func folderIsTrimmedAndNotExpanded() {
+        let model = model()
+        model.folder = "  ~/src \n"
+        #expect(model.request()?.1 == .create(workingDirectory: "~/src", command: nil, labels: [:]))
+    }
+
+    @Test func requestIsCreateWithNoCommandAndNoLabels() {
+        let model = model(preselected: "bb22")
+        model.folder = "/tmp"
+        let request = model.request()
+        #expect(request?.0 == Self.joe)
+        #expect(request?.1 == .create(workingDirectory: "/tmp", command: nil, labels: [:]))
+    }
+
+    @Test func openRecordsTheLastUsedServer() {
+        let model = model(preselected: "bb22")
+        let paneID = UUID()
+        var seenPane: UUID?
+        let opened = model.open(using: { _, _, pane in seenPane = pane; return TabRuntime() }, paneID: paneID)
+        #expect(opened)
+        #expect(seenPane == paneID)
+        #expect(defaults.string(forKey: NewRemoteSessionModel.lastServerPinKey) == "bb22")
+    }
+
+    @Test func failedOpenDoesNotRecordTheServer() {
+        let model = model(preselected: "bb22")
+        #expect(!model.open(using: { _, _, _ in nil }, paneID: nil))
+        #expect(defaults.string(forKey: NewRemoteSessionModel.lastServerPinKey) == nil)
+    }
+}

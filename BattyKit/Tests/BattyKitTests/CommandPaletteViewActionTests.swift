@@ -1,5 +1,6 @@
 // CommandPaletteViewActionTests.swift
 
+import BattyXPCCore
 import Foundation
 import SwiftUI
 import Testing
@@ -241,5 +242,29 @@ struct CommandPaletteViewActionTests {
         #expect(f.target.tree.focusedPaneID == f.paneA.id)
         #expect(f.paneA.activeTabID == f.a2)
         #expect(!f.store.bellFeed.entries.contains { $0.tabID == f.a2 })
+    }
+
+    private static let remoteOn = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
+    private static let remoteOff = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+
+    private func remoteIDs(_ state: RemoteMenuState) -> [String] {
+        var view = CommandPaletteView(isPresented: .constant(true), store: AppStateStore())
+        view.remoteMenuState = { state }
+        return view.allCommands.map(\.id).filter { $0.hasPrefix("remote.") }
+    }
+
+    @Test func paletteHasNoRemoteEntriesWithTheGateOff() {
+        let server = RemoteServerRef(pin: "aa11", name: "gordon")
+        #expect(remoteIDs(RemoteMenuState(flags: Self.remoteOff, optIn: true, servers: [server], denied: [])).isEmpty)
+        #expect(remoteIDs(RemoteMenuState(flags: Self.remoteOn, optIn: false, servers: [server], denied: [])).isEmpty)
+    }
+
+    @Test func paletteHasNoRemoteEntriesWithNoServers() {
+        #expect(remoteIDs(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [], denied: [])).isEmpty)
+    }
+
+    @Test func paletteHasRemoteEntriesWithAServer() {
+        let ids = remoteIDs(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [RemoteServerRef(pin: "aa11", name: "gordon")], denied: []))
+        #expect(ids.contains("remote.list"))
     }
 }

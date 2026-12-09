@@ -1,0 +1,81 @@
+// RemoteTerminalsMenu.swift
+
+import BattyXPCCore
+import Foundation
+
+/// What the File menu and the Command Palette's remote entries read.
+struct RemoteMenuState {
+    var flags: FeatureFlags
+    var optIn: Bool
+    var servers: [RemoteServerRef]
+    var denied: Set<String>
+
+    @MainActor
+    static func live(flags: FeatureFlags) -> RemoteMenuState {
+        let directory = RemoteServerDirectory.shared
+        return RemoteMenuState(
+            flags: flags,
+            optIn: UserDefaults.standard.bool(forKey: SettingsPreference.remoteTerminalsEnabledKey),
+            servers: directory.servers,
+            denied: directory.createDenied
+        )
+    }
+
+    var isVisible: Bool { RemoteTerminalsMenu.isVisible(flags: flags, optIn: optIn, servers: servers) }
+}
+
+/// No remote entry appears without the flag, the opt-in and a paired server.
+nonisolated enum RemoteTerminalsMenu {
+    static func isVisible(flags: FeatureFlags, optIn: Bool, servers: [RemoteServerRef]) -> Bool {
+        flags.remoteTerminals && optIn && !servers.isEmpty
+    }
+
+    static func createServers(_ servers: [RemoteServerRef], denied: Set<String>) -> [RemoteServerRef] {
+        servers.filter { !denied.contains($0.pin) }
+    }
+
+    @MainActor
+    static func paletteCommands(
+        state: RemoteMenuState,
+        hasTerminalPane: Bool,
+        create: @escaping @MainActor (RemoteServerRef) -> Void,
+        showSheet: @escaping @MainActor () -> Void,
+        showList: @escaping @MainActor () -> Void
+    ) -> [PaletteCommand] {
+        guard state.isVisible else { return [] }
+        var commands: [PaletteCommand] = []
+        let creatable = hasTerminalPane ? createServers(state.servers, denied: state.denied) : []
+        if creatable.count == 1, let server = creatable.first {
+            commands.append(PaletteCommand(
+                id: "remote.new.\(server.pin)",
+                title: String(localized: "New Remote Session", comment: "Command Palette: open a terminal on the one paired server"),
+                keyHint: nil,
+                action: { create(server) }
+            ))
+        } else {
+            for server in creatable {
+                commands.append(PaletteCommand(
+                    id: "remote.new.\(server.pin)",
+                    title: String(localized: "New Remote Session on \(server.name)", comment: "Command Palette: open a terminal on the named paired server"),
+                    keyHint: nil,
+                    action: { create(server) }
+                ))
+            }
+        }
+        if !creatable.isEmpty {
+            commands.append(PaletteCommand(
+                id: "remote.new.sheet",
+                title: String(localized: "New Remote Session\u{2026}", comment: "Command Palette: choose a server and folder for a new remote terminal"),
+                keyHint: nil,
+                action: showSheet
+            ))
+        }
+        commands.append(PaletteCommand(
+            id: "remote.list",
+            title: String(localized: "Show Remote Terminals\u{2026}", comment: "Command Palette: list the paired servers' terminals"),
+            keyHint: nil,
+            action: showList
+        ))
+        return commands
+    }
+}

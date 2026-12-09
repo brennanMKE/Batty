@@ -42,6 +42,7 @@ public struct BattyCommands: Commands {
     }
 
     private var store: AppStateStore { AppStateStore.shared }
+    private var remoteDirectory: RemoteServerDirectory { RemoteServerDirectory.shared }
     private var shortcuts: ShortcutsStore { ShortcutsStore.shared }
     /// The key content window's runtime, if any. Menu commands that operate
     /// on sessions, panes, or tabs target this runtime instead of windows[0]
@@ -203,10 +204,27 @@ public struct BattyCommands: Commands {
                     }
                 }
 
-                // Only with Remote Terminals on; nothing changes otherwise.
-                if store.featureFlags.remoteTerminals, remoteTerminalsOptIn {
+                // Only with the flag, the opt-in and a paired server.
+                if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
                     let remoteTab = keyWindow?.selectedSession?.focusedTerminalPane?.activeTab
                     Divider()
+
+                    Button {
+                        logger.notice("File → New Remote Session…")
+                        actionWindow?.remoteSheet = .newSession(preselectedPin: nil)
+                    } label: {
+                        Label("New Remote Session\u{2026}", systemImage: "network")
+                    }
+                    .accessibilityIdentifier("menu.file.newRemoteSession")
+                    .disabled(keyWindow?.selectedSession?.focusedTerminalPane == nil
+                        || RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied).isEmpty)
+
+                    Button("Show Remote Terminals\u{2026}") {
+                        logger.notice("File → Show Remote Terminals…")
+                        actionWindow?.remoteSheet = .terminals
+                    }
+                    .accessibilityIdentifier("menu.file.showRemoteTerminals")
+                    .disabled(keyWindow == nil)
 
                     Button("Close Remote Session") {
                         guard let tab = actionWindow?.selectedSession?.focusedTerminalPane?.activeTab, tab.isRemote else { return }

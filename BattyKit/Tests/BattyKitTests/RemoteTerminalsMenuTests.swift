@@ -1,0 +1,79 @@
+// RemoteTerminalsMenuTests.swift
+
+@testable import BattyKit
+import BattyXPCCore
+import Testing
+
+@MainActor
+struct RemoteTerminalsMenuTests {
+    static let on = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
+    static let off = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+    static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
+    static let joe = RemoteServerRef(pin: "bb22", name: "joe")
+
+    private func commands(_ state: RemoteMenuState, hasTerminalPane: Bool = true) -> [PaletteCommand] {
+        RemoteTerminalsMenu.paletteCommands(state: state, hasTerminalPane: hasTerminalPane, create: { _ in }, showSheet: {}, showList: {})
+    }
+
+    private func state(flags: FeatureFlags = on, optIn: Bool = true, servers: [RemoteServerRef] = [gordon], denied: Set<String> = []) -> RemoteMenuState {
+        RemoteMenuState(flags: flags, optIn: optIn, servers: servers, denied: denied)
+    }
+
+    @Test func hiddenWithTheFlagOff() {
+        #expect(!RemoteTerminalsMenu.isVisible(flags: Self.off, optIn: true, servers: [Self.gordon]))
+    }
+
+    @Test func hiddenWithTheOptInOff() {
+        #expect(!RemoteTerminalsMenu.isVisible(flags: Self.on, optIn: false, servers: [Self.gordon]))
+    }
+
+    @Test func hiddenWithNoPairedServer() {
+        #expect(!RemoteTerminalsMenu.isVisible(flags: Self.on, optIn: true, servers: []))
+    }
+
+    @Test func shownWithFlagOptInAndAServer() {
+        #expect(RemoteTerminalsMenu.isVisible(flags: Self.on, optIn: true, servers: [Self.gordon]))
+    }
+
+    @Test func deniedServersAreNotOfferedForCreate() {
+        #expect(RemoteTerminalsMenu.createServers([Self.gordon, Self.joe], denied: ["aa11"]) == [Self.joe])
+    }
+
+    @Test func paletteIsEmptyWhenHidden() {
+        #expect(commands(state(flags: Self.off)).isEmpty)
+        #expect(commands(state(optIn: false)).isEmpty)
+        #expect(commands(state(servers: [])).isEmpty)
+    }
+
+    @Test func paletteOneServerHasUnnamedNewRemoteSession() {
+        let titles = commands(state()).map(\.title)
+        #expect(titles == ["New Remote Session", "New Remote Session\u{2026}", "Show Remote Terminals\u{2026}"])
+    }
+
+    @Test func paletteTwoServersHaveOneEntryEachByShortName() {
+        let titles = commands(state(servers: [Self.gordon, Self.joe])).map(\.title)
+        #expect(titles.prefix(2) == ["New Remote Session on gordon", "New Remote Session on joe"])
+    }
+
+    @Test func paletteIdsAreStableAndContentDerived() {
+        let s = state(servers: [Self.gordon, Self.joe])
+        #expect(commands(s).map(\.id) == commands(s).map(\.id))
+        #expect(commands(s).map(\.id) == ["remote.new.aa11", "remote.new.bb22", "remote.new.sheet", "remote.list"])
+    }
+
+    @Test func paletteDeniedServerHasNoCreateEntry() {
+        let ids = commands(state(servers: [Self.gordon, Self.joe], denied: ["aa11"])).map(\.id)
+        #expect(!ids.contains("remote.new.aa11"))
+        #expect(ids.contains("remote.new.bb22"))
+    }
+
+    @Test func paletteHasNoCreateEntriesWithoutATerminalPane() {
+        #expect(commands(state(), hasTerminalPane: false).map(\.id) == ["remote.list"])
+    }
+
+    @Test func paletteListsTheSheetAndListEntriesWhenVisible() {
+        let ids = commands(state()).map(\.id)
+        #expect(ids.contains("remote.new.sheet"))
+        #expect(ids.contains("remote.list"))
+    }
+}

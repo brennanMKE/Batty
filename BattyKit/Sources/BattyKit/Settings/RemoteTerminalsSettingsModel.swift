@@ -22,6 +22,9 @@ final class RemoteTerminalsSettingsModel {
     @ObservationIgnored private let connect: @MainActor () -> Void
     @ObservationIgnored private let disconnect: @MainActor () -> Void
     @ObservationIgnored let variant: ServiceNames.Variant
+    @ObservationIgnored private let directory: RemoteServerDirectory
+    /// The directory reload started by turning the opt-in on; tests await it.
+    @ObservationIgnored private(set) var directoryReload: Task<Void, Never>?
 
     init(
         agent: any HostAgentControlling,
@@ -30,8 +33,10 @@ final class RemoteTerminalsSettingsModel {
         defaults: UserDefaults = .standard,
         connect: @escaping @MainActor () -> Void = { GatewayClient.shared.start() },
         disconnect: @escaping @MainActor () -> Void = { GatewayClient.shared.stop() },
-        variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
+        variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod,
+        directory: RemoteServerDirectory = .shared
     ) {
+        self.directory = directory
         self.variant = variant
         self.agent = agent
         self.statusModel = statusModel
@@ -77,10 +82,13 @@ final class RemoteTerminalsSettingsModel {
                 agent.register()
                 statusModel.observe()
                 connect()
+                let directory = directory
+                directoryReload = Task { await directory.reload() }
             }
         } else {
             // The gateway holds nothing the user would lose.
             disconnect()
+            directory.clear()
             agent.unregister()
         }
         refreshAgent()

@@ -95,8 +95,12 @@ public struct SessionDetailView: View {
                 isPresented: $commandPaletteShown,
                 store: store,
                 afterDismiss: { afterCommandPalette = $0 },
-                presentProjectPicker: { presentProjectPicker() }
+                presentProjectPicker: { presentProjectPicker() },
+                presentRemoteSheet: { windowRuntime.remoteSheet = $0 }
             )
+        }
+        .sheet(item: remoteSheetBinding) { sheet in
+            remoteSheetContent(sheet)
         }
         .sheet(isPresented: $openQuicklyShown, onDismiss: runAfterOpenQuickly) {
             OpenQuicklyView(
@@ -303,6 +307,34 @@ public struct SessionDetailView: View {
             get: { windowRuntime.projectPickerShown },
             set: { if windowRuntime.projectPickerShown != $0 { windowRuntime.projectPickerShown = $0 } }
         )
+    }
+
+    private var remoteSheetBinding: Binding<RemoteSheet?> {
+        Binding(
+            get: { windowRuntime.remoteSheet },
+            set: { if windowRuntime.remoteSheet != $0 { windowRuntime.remoteSheet = $0 } }
+        )
+    }
+
+    @ViewBuilder
+    private func remoteSheetContent(_ sheet: RemoteSheet) -> some View {
+        let directory = RemoteServerDirectory.shared
+        let close = { windowRuntime.remoteSheet = nil }
+        switch sheet {
+        case .newSession(let preselectedPin):
+            NewRemoteSessionSheet(
+                model: NewRemoteSessionModel(
+                    servers: RemoteTerminalsMenu.createServers(directory.servers, denied: directory.createDenied),
+                    preselectedPin: preselectedPin,
+                    focusedTabPin: windowRuntime.selectedSession?.focusedTerminalPane?.activeTab?.remote?.server.pin
+                ),
+                paneID: windowRuntime.selectedSession?.focusedTerminalPane?.id,
+                opener: { server, request, paneID in store.openRemoteTerminal(on: server, request, inPaneID: paneID) },
+                dismiss: close
+            )
+        case .terminals:
+            RemoteTerminalListSheet(model: .live(store: store, servers: directory.servers), dismiss: close)
+        }
     }
 
     private var reminderBarBinding: Binding<SessionRuntime?> {

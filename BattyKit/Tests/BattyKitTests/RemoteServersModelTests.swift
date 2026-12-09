@@ -54,9 +54,11 @@ struct RemoteServersModelTests {
     let calls = FakeGatewayCalls()
     let pairing = FakePairing()
 
+    let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Cameron")
+
     private func model(variant: ServiceNames.Variant = .beta) -> RemoteServersModel {
         calls.answer("servers", with: .success(.servers([Self.gordon, Self.joe])))
-        return RemoteServersModel(calls: calls, pairing: pairing, variant: variant, localHostName: "Cameron")
+        return RemoteServersModel(calls: calls, pairing: pairing, variant: variant, localHostName: "Cameron", directory: directory)
     }
 
     @Test func reloadListsServersWithShortNamesAndAddresses() async {
@@ -164,5 +166,10 @@ struct RemoteServersModelTests {
     @Test func defaultPortFollowsVariant() {
         #expect(model(variant: .beta).defaultPort == 7632)
         #expect(model(variant: .prod).defaultPort == 7622)
+    }
+
+    @Test func reloadPushesServersToTheDirectory() async {
+        await model().reload()
+        #expect(directory.servers == [RemoteServerRef(pin: "bb22", name: "cameron-beta"), RemoteServerRef(pin: "aa11", name: "gordon")])
     }
 }
