@@ -17,7 +17,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// connection is reconnected on the #0832 backoff while any subscriber is
 /// unpaused, and every live subscription is opened again. One that never got
 /// going keeps backing off; only one that delivered data and stayed up
-/// `GatewayDataBackoff.healthyAfter` starts again at 1 s.
+/// `GatewayDataBackoff.healthyAfter` starts again at 1 s. A permissions change
+/// (4001) reconnects once at once, and again only after the link is healthy.
 ///
 /// Confined to `queue`: async Belfry work runs in tasks that hop back, and a
 /// generation on each link and share drops stale completions. Belfry calls on
@@ -107,6 +108,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         var connectedAt: Date?
         var deliveredPayload = false
         var lastError: GatewayCallError?
+        /// The one immediate reconnect after a permissions change is spent until the link is healthy.
+        var reconnectedForPermissions = false
         var generation = 0
         /// Bumped by each linger, so a timer from an earlier one never closes the link.
         var lingerToken = 0
@@ -140,6 +143,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
     private enum Outcome {
         case retry(GatewayCallError)
+        case reconnectNow(GatewayCallError)
         case final(GatewayDataEnded.Reason)
     }
 
@@ -647,6 +651,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         guard link.deliveredPayload, let connectedAt = link.connectedAt else { return }
         if Duration.seconds(clock.now.timeIntervalSince(connectedAt)) >= GatewayDataBackoff.healthyAfter {
             link.attempt = 0
+            link.reconnectedForPermissions = false
         }
     }
 
@@ -654,7 +659,17 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         switch outcome {
         case .final(let reason):
             finish(link, reason)
-        case .retry(let error):
+        case .reconnectNow where !link.reconnectedForPermissions:
+            link.state = .idle
+            guard hasUnpaused(link) else {
+                logger.notice("data connection to \(link.prefix, privacy: .public): permissions changed; every subscriber is paused, so it waits for a resume")
+                return
+            }
+            link.reconnectedForPermissions = true
+            link.lastError = nil
+            logger.notice("data connection to \(link.prefix, privacy: .public): permissions changed; reconnecting now")
+            connect(link)
+        case .retry(let error), .reconnectNow(let error):
             link.attempt += 1
             link.lastError = error
             let retrying = hasUnpaused(link)
@@ -717,7 +732,9 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     private static func classify(_ end: BelfryDataConnectionEnd) -> Outcome {
         switch end {
         case .restarting(let reason):
-            .retry(.transport(domain: endDomain, code: 1013, message: reason))
+            .retry(.transport(domain: endDomain, code: BelfryCloseCode.tryAgainLater, message: reason))
+        case .permissionsChanged(let reason):
+            .reconnectNow(.transport(domain: endDomain, code: BelfryCloseCode.permissionsChanged, message: reason))
         case .failed(let code, let reason):
             .retry(.transport(domain: endDomain, code: code ?? 0, message: reason))
         case .http(let status) where status >= 500:

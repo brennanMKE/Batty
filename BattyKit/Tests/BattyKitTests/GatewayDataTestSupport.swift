@@ -20,6 +20,7 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
     let closed = AsyncMailbox<Bool>()
     private let lock = NSLock()
     private var refusals: [DataError] = []
+    private var serviceRefusals: [String: DataError] = [:]
     private var endedValue: BelfryDataConnectionEnd?
     private var endWaiters: [CheckedContinuation<BelfryDataConnectionEnd, Never>] = []
     private var subscriptions: [FakeBelfryDataSubscription] = []
@@ -38,9 +39,15 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
         lock.withLock { refusals.append(error) }
     }
 
+    /// Every open of `service` is refused with `error`.
+    func refuse(service: String, with error: DataError) {
+        lock.withLock { serviceRefusals[service] = error }
+    }
+
     func open(_ open: DataOpen) async throws -> any BelfryDataSubscribing {
         let (refusal, end) = lock.withLock { () -> (DataError?, BelfryDataConnectionEnd?) in
             if let end = endedValue { return (nil, end) }
+            if let refusal = serviceRefusals[open.service] { return (refusal, nil) }
             return (refusals.isEmpty ? nil : refusals.removeFirst(), nil)
         }
         if let end { throw BelfryDataError.disconnected(end) }

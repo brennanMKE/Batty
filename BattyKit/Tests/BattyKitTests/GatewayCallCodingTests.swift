@@ -189,4 +189,11 @@ nonisolated struct GatewayCallCodingTests {
         let frames = try decoder.append(messages.reduce(Data()) { $0 + $1.encoded() })
         #expect(try frames.map { try GatewayMessage(frame: $0) } == messages)
     }
+
+    @Test func belfryStreamEndsBecomeTransportErrorsWithTheirCloseCode() {
+        #expect(GatewayCallError(BelfryStreamEnd.permissionsChanged(reason: "p")) == .transport(domain: "BelfryStream", code: 4001, message: "p"))
+        #expect(GatewayCallError(BelfryStreamEnd.policy(reason: "u")) == .transport(domain: "BelfryStream", code: 1008, message: "u"))
+        #expect(GatewayCallError(BelfryStreamEnd.tryAgainLater(reason: "r")) == .transport(domain: "BelfryStream", code: 1013, message: "r"))
+        #expect(GatewayCallError(BelfryStreamEnd.closed(code: 4999, reason: "x")) == .transport(domain: "BelfryStream", code: 4999, message: "x"))
+    }
 }

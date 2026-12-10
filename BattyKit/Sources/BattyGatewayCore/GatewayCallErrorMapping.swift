@@ -2,6 +2,7 @@
 
 import BelfryClient
 import BelfryIdentity
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 
@@ -55,6 +56,17 @@ extension GatewayCallError {
             switch error {
             case .unreadable(let message): self = .storeUnreadable(reason: message)
             case .unwritable(let message): self = .storeUnwritable(reason: message)
+            }
+        } else if let end = error as? BelfryStreamEnd {
+            switch end {
+            case .permissionsChanged(let reason):
+                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.permissionsChanged, message: reason)
+            case .policy(let reason):
+                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.policy, message: reason)
+            case .tryAgainLater(let reason):
+                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.tryAgainLater, message: reason)
+            case .closed(let code, let reason):
+                self = .transport(domain: "BelfryStream", code: code, message: reason)
             }
         } else if error is CancellationError {
             self = .other("cancelled")

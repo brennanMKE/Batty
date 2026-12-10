@@ -64,8 +64,8 @@ public nonisolated struct GatewayDataInterrupted: Codable, Sendable, Equatable {
 
 /// How a data connection ended when reconnecting can't help.
 public nonisolated enum GatewayDataDisconnect: Codable, Sendable, Equatable {
-    /// Closed by the server's policy (1008): not paired, no permission, too
-    /// many connections.
+    /// Closed by the server's policy (1008): not paired or unpaired, the account
+    /// owner changed, too many connections.
     case policy(reason: String)
     case protocolError(code: Int)
     /// The server needs its owner's sign-in.

@@ -138,6 +138,24 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    @Test func permissionsChangedAfterReplayEndIsARetryableTransportFailure() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.permissionsChanged(reason: BelfryCloseReason.permissionsChanged))
+        guard case (.failed(let error), nil)? = await ended(attached.events),
+              case .transport(let domain, let code, _) = error else {
+            Issue.record("expected a transport failure")
+            harness.client.stop()
+            return
+        }
+        #expect(domain == "BelfryStream")
+        #expect(code == BelfryCloseCode.permissionsChanged)
+        #expect(RemoteStopReason.classify(.failed(error)) == .retry)
+        harness.client.stop()
+    }
+
     @Test func cleanFinishAfterExitIsFinished() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
