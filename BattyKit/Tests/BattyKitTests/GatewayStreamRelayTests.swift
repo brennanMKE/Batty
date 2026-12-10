@@ -81,13 +81,44 @@ nonisolated struct GatewayStreamRelayTests {
         }
     }
 
+    private static let t1 = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24)
+
     @Test func errorBeforeReplayEndIsRefused() async throws {
         let harness = try RelayHarness()
+        harness.fake.list = [Self.t1]
         try await harness.connect()
         let attached = try await attach(harness)
         attached.opened.stream.yield(.error("not permitted: observe only"))
         attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+        let end = await ended(attached.events)
+        #expect(end?.0 == .refused("not permitted: observe only"))
+        #expect(end?.1 == nil)
+        #expect(harness.fake.calls.contains(.terminals([:])))
+        harness.client.stop()
+    }
+
+    /// Belfry refuses an unknown id with an `error` frame and 1008, like
+    /// any other refusal: the list lookup tells it apart.
+    @Test func errorBeforeReplayEndForAnAbsentTerminalIsGone() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.error("no terminal t1"))
+        attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+        #expect(await ended(attached.events)?.0 == .gone)
+        #expect(harness.fake.calls.contains(.terminals([:])))
+        harness.client.stop()
+    }
+
+    @Test func errorBeforeReplayEndWithProbeFailingStaysRefused() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        harness.fake.fail(with: BelfryClientError.http(status: 409, message: "not permitted"))
+        attached.opened.stream.yield(.error("not permitted: observe only"))
+        attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
         #expect(await ended(attached.events)?.0 == .refused("not permitted: observe only"))
+        #expect(harness.fake.calls.contains(.terminals([:])))
         harness.client.stop()
     }
 
@@ -102,6 +133,7 @@ nonisolated struct GatewayStreamRelayTests {
         attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
         #expect(await attached.events.next() == .frame(.refusal(refusal)))
         #expect(await ended(attached.events)?.0 == .refused(refusal.message))
+        #expect(!harness.fake.calls.contains { if case .terminals = $0 { true } else { false } })
         harness.client.stop()
     }
 

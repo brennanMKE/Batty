@@ -9,13 +9,89 @@ import Foundation
 import GatewayProtocol
 import Testing
 
+/// One attach to an `InMemoryTestPTYProvider` terminal: a fixed replay and
+/// grid, live frames the test emits, and every client frame Belfry forwards.
+nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked Sendable {
+    let terminalID: String
+    let replay: Data
+    let replayEndOffset: UInt64?
+    let grid: TerminalGrid
+    let frames: AsyncStream<StreamFrame>
+    /// Each frame Belfry forwards after `StreamGate`, in order.
+    let received = AsyncMailbox<StreamFrame>()
+    /// Put once, when Belfry detaches.
+    let detached = AsyncMailbox<Void>()
+    private let continuation: AsyncStream<StreamFrame>.Continuation
+    private let lock = NSLock()
+    private var currentRole: TerminalRole
+
+    init(terminalID: String, role: TerminalRole, replay: Data, replayEndOffset: UInt64?, grid: TerminalGrid) {
+        self.terminalID = terminalID
+        self.currentRole = role
+        self.replay = replay
+        self.replayEndOffset = replayEndOffset
+        self.grid = grid
+        (frames, continuation) = AsyncStream<StreamFrame>.makeStream()
+    }
+
+    var role: TerminalRole { lock.withLock { currentRole } }
+
+    func emit(_ frames: StreamFrame...) {
+        for frame in frames { continuation.yield(frame) }
+    }
+
+    /// Another client took control.
+    func demote() {
+        lock.withLock { currentRole = .observer }
+        continuation.yield(.role(.observer))
+    }
+
+    func receive(_ frame: StreamFrame) async {
+        received.put(frame)
+    }
+
+    func detach() async {
+        detached.put(())
+        continuation.finish()
+    }
+}
+
 /// Terminals in memory, for a `BelfryServer` in a test. Mirrors what the
 /// shell provider answers for the cases the gateway relays.
 nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendable {
+    struct Script {
+        var replay: Data
+        var outputOffset: UInt64
+        var grid: TerminalGrid
+    }
+
+    let tracksOutputOffsets: Bool
+    /// Each attachment made, for a test to await.
+    let attachments = AsyncMailbox<ScriptedTestAttachment>()
     private let lock = NSLock()
     private var list: [TerminalInfo] = []
+    private var scripts: [String: Script] = [:]
+    private var controllers: [String: ScriptedTestAttachment] = [:]
     private var next = 0
     private var refuseAtCapacity = false
+
+    init(tracksOutputOffsets: Bool = false) {
+        self.tracksOutputOffsets = tracksOutputOffsets
+    }
+
+    /// Adds a running terminal with this script without a REST call, so
+    /// nothing records a success before the stream does.
+    func add(_ id: String, creator: TerminalCreator, replay: Data, outputOffset: UInt64, grid: TerminalGrid = TerminalGrid(columns: 80, rows: 24)) {
+        lock.withLock {
+            list.append(TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: Int(grid.columns), rows: Int(grid.rows), creator: creator))
+            scripts[id] = Script(replay: replay, outputOffset: outputOffset, grid: grid)
+        }
+    }
+
+    func outputOffset(of id: String) async -> UInt64? {
+        guard tracksOutputOffsets else { return nil }
+        return lock.withLock { scripts[id]?.outputOffset }
+    }
 
     /// Refuses every later create as the provider's own ceiling.
     func refuseCreatesAtCapacity() {
@@ -43,6 +119,8 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
                 purpose: request.purpose ?? .interactive
             )
             list.append(info)
+            let replay = Data("hello\r\n".utf8)
+            scripts[info.id] = Script(replay: replay, outputOffset: UInt64(replay.count), grid: TerminalGrid(columns: UInt16(request.columns), rows: UInt16(request.rows)))
             return info
         }
         return CreatedTerminal(terminal: info, secrets: .generate())
@@ -63,8 +141,20 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
         }
     }
 
+    /// A controller attach demotes the terminal's earlier controller.
     func attach(_ id: String, role: TerminalRole, for client: ClientIdentity) async throws -> any TerminalAttachment {
-        throw PTYProviderError.notFound(id)
+        let (attachment, demoted) = try lock.withLock { () -> (ScriptedTestAttachment, ScriptedTestAttachment?) in
+            guard let script = scripts[id], list.contains(where: { $0.id == id }) else { throw PTYProviderError.notFound(id) }
+            let attachment = ScriptedTestAttachment(terminalID: id, role: role, replay: script.replay,
+                                                    replayEndOffset: tracksOutputOffsets ? script.outputOffset : nil, grid: script.grid)
+            guard role == .controller else { return (attachment, nil) }
+            let demoted = controllers[id]
+            controllers[id] = attachment
+            return (attachment, demoted)
+        }
+        demoted?.demote()
+        attachments.put(attachment)
+        return attachment
     }
 
     /// As if another client controls every terminal. `attachesIfUncontrolled`
@@ -95,7 +185,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     let gateway: DeviceIdentity
     let serverIdentity: DeviceIdentity
     let devices: InMemoryPairedDeviceStore
-    let provider = InMemoryTestPTYProvider()
+    let provider: InMemoryTestPTYProvider
     let server: BelfryServer
     /// Set when built with `pairing`: the server's side of pairing.
     let coordinator: PairingCoordinator?
@@ -122,8 +212,10 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// `prepaired: false` leaves both sides' stores without the other.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, prepaired: Bool = true, dataHub: DataHub? = nil,
-         dataClock: TestClock = TestClock()) async throws {
+         dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false) async throws {
         self.dataClock = dataClock
+        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets)
+        self.provider = provider
         let gateway = try DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try DeviceIdentity.ephemeral(name: "server")
         self.gateway = gateway
@@ -196,6 +288,9 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
 
     /// The pin the gateway's store holds for this server.
     let target: GatewayServerTarget
+
+    /// The gateway as the creator of a terminal, which `.standard` may control.
+    var creator: TerminalCreator { .device(name: "Batty", keyHash: gateway.pin.hex) }
 
     static let hangGuardReason = "no answer within the test's hang guard"
 
@@ -492,6 +587,174 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         #expect(RemoteTerminalError(error, operation: .forget, serverName: "gordon").meansSuccess)
+        await harness.shutdown()
+    }
+
+    // MARK: - Streams (#0849)
+
+    private func openStream(_ harness: EndToEndHarness, id: String, role: TerminalRole = .controller, since: UInt64? = nil) -> (GatewayStreamHandle, AsyncMailbox<GatewayStreamEvent>) {
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        let handle = harness.client.openStream(target: harness.target, terminalID: id, role: role, since: since) { events.put($0) }
+        return (handle, events)
+    }
+
+    /// The `.frame` events up to and including `last`; stops early at any other event.
+    private func frames(_ events: AsyncMailbox<GatewayStreamEvent>, through last: StreamFrame) async -> [StreamFrame] {
+        var frames: [StreamFrame] = []
+        while case .frame(let frame)? = await events.next() {
+            frames.append(frame)
+            if frame == last { break }
+        }
+        return frames
+    }
+
+    private func ended(_ events: AsyncMailbox<GatewayStreamEvent>) async -> (GatewayStreamEnded.Reason, TerminalInfo?)? {
+        guard case .ended(let reason, let terminal)? = await events.next(where: { if case .ended = $0 { true } else { false } }) else { return nil }
+        return (reason, terminal)
+    }
+
+    @Test func streamReplaysThenGoesLiveOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness()
+        let grid = TerminalGrid(columns: 120, rows: 40)
+        var replay = Data(repeating: 0x61, count: 64 * 1024)
+        replay.append(Data("0123456789".utf8))
+        harness.provider.add("t1", creator: harness.creator, replay: replay, outputOffset: UInt64(replay.count), grid: grid)
+        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == nil)
+        let (handle, events) = openStream(harness, id: "t1")
+        let attachment = try #require(await harness.provider.attachments.next())
+        let opening = await frames(events, through: .replayEnd)
+        #expect(opening == [.geometry(grid), .replay(replay.prefix(64 * 1024)), .replay(replay.suffix(10)), .replayEnd])
+        #expect(await events.next() == .frame(.geometry(grid)))
+        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        attachment.emit(.output(Data("live".utf8)))
+        #expect(await events.next() == .frame(.output(Data("live".utf8))))
+        handle.send(.input(Data("ls\r".utf8)))
+        handle.send(.resize(TerminalGrid(columns: 100, rows: 30)))
+        #expect(await attachment.received.next() == .input(Data("ls\r".utf8)))
+        #expect(await attachment.received.next() == .resize(TerminalGrid(columns: 100, rows: 30)))
+        handle.close()
+        #expect(await attachment.detached.next() != nil)
+        #expect(await harness.provider.terminals().map(\.state) == [.running])
+        #expect(events.buffered.isEmpty)
+        await harness.shutdown()
+    }
+
+    @Test func streamToUnknownTerminalEndsGone() async throws {
+        let harness = try await EndToEndHarness()
+        for role in [TerminalRole.controller, .observer] {
+            let (handle, events) = openStream(harness, id: "nope", role: role)
+            let end = await ended(events)
+            #expect(end?.0 == .gone, "\(role)")
+            #expect(end?.1 == nil)
+            if let reason = end?.0 {
+                #expect(RemoteStopReason.classify(reason) == .stop(.gone))
+            }
+            handle.close()
+        }
+        #expect(harness.provider.attachments.buffered.isEmpty)
+        await harness.shutdown()
+    }
+
+    /// URLSession reports a 1013 close as 1005 with the code in its payload;
+    /// the gateway still ends the stream as a server restart.
+    @Test func serverRestartAfterReplayEndsAsReconnectNowOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness()
+        harness.provider.add("t1", creator: harness.creator, replay: Data("x".utf8), outputOffset: 1)
+        let (handle, events) = openStream(harness, id: "t1")
+        #expect(await frames(events, through: .replayEnd).last == .replayEnd)
+        let dropped = harness.server.liveStreams.drop(harness.gateway.pin, .init(code: BelfryCloseCode.tryAgainLater, reason: BelfryCloseReason.serverRestarting), kinds: [.terminal])
+        #expect(dropped == 1)
+        guard case (.failed(let error), nil)? = await ended(events) else {
+            Issue.record("expected a failure")
+            handle.close()
+            await harness.shutdown()
+            return
+        }
+        #expect(error.isServerRestarting)
+        #expect(RemoteStopReason.classify(.failed(error)) == .reconnectNow)
+        handle.close()
+        await harness.shutdown()
+    }
+
+    @Test func sinceReplaysFromItsPositionOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        guard case .success(.info(let info)) = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        #expect(info.capabilities?.contains(ServerCapability.streamReplayTruncation) == true)
+        let grid = TerminalGrid(columns: 80, rows: 24)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("abcdef".utf8), outputOffset: 100, grid: grid)
+        let (first, firstEvents) = openStream(harness, id: "t1", since: 96)
+        #expect(await frames(firstEvents, through: .replayEnd) == [
+            .replayPosition(ReplayPosition(start: 94, end: 100, truncated: false, droppedBytes: 0)),
+            .geometry(grid), .replay(Data("abcdef".utf8)), .replayEnd,
+        ])
+        let (second, secondEvents) = openStream(harness, id: "t1", since: 90)
+        #expect(await secondEvents.next() == .frame(.replayPosition(ReplayPosition(start: 94, end: 100, truncated: true, droppedBytes: 4))))
+        first.close()
+        second.close()
+        await harness.shutdown()
+    }
+
+    /// Without `stream.replayTruncation` the gateway leaves `since` out, so
+    /// Belfry doesn't refuse it as `offsetsUnsupported`.
+    @Test func sinceIgnoredWithoutReplayTruncation() async throws {
+        let harness = try await EndToEndHarness()
+        guard case .success(.info) = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        let grid = TerminalGrid(columns: 80, rows: 24)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("abc".utf8), outputOffset: 3, grid: grid)
+        let (handle, events) = openStream(harness, id: "t1", since: 3)
+        #expect(await frames(events, through: .replayEnd) == [.geometry(grid), .replay(Data("abc".utf8)), .replayEnd])
+        handle.close()
+        await harness.shutdown()
+    }
+
+    @Test func sincePastTheEndIsRefusedWithItsRefusalFrame() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        guard case .success(.info) = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        harness.provider.add("t1", creator: harness.creator, replay: Data("abc".utf8), outputOffset: 100)
+        let (handle, events) = openStream(harness, id: "t1", since: 500)
+        guard case .frame(.refusal(let refusal))? = await events.next() else {
+            Issue.record("expected a refusal frame")
+            handle.close()
+            await harness.shutdown()
+            return
+        }
+        #expect(refusal.reason == StreamRefusalReason.sincePastEnd)
+        #expect(await ended(events)?.0 == .refused(refusal.message))
+        #expect(harness.provider.attachments.buffered.isEmpty)
+        handle.close()
+        await harness.shutdown()
+    }
+
+    @Test func takeControlDemotesTheEarlierControllerOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness()
+        harness.provider.add("t1", creator: harness.creator, replay: Data("x".utf8), outputOffset: 1)
+        let (first, firstEvents) = openStream(harness, id: "t1")
+        let firstAttachment = try #require(await harness.provider.attachments.next())
+        #expect(await frames(firstEvents, through: .replayEnd).last == .replayEnd)
+        let (second, secondEvents) = openStream(harness, id: "t1")
+        let secondAttachment = try #require(await harness.provider.attachments.next())
+        #expect(await firstEvents.next(where: { if case .frame(.role) = $0 { true } else { false } }) == .frame(.role(.observer)))
+        first.send(.input(Data("a".utf8)))
+        #expect(await firstEvents.next(where: { if case .frame(.error) = $0 { true } else { false } }) == .frame(.error("observers can't send input or resize")))
+        #expect(await frames(secondEvents, through: .replayEnd).last == .replayEnd)
+        second.send(.input(Data("b".utf8)))
+        #expect(await secondAttachment.received.next() == .input(Data("b".utf8)))
+        #expect(firstAttachment.received.buffered.isEmpty)
+        #expect(!firstEvents.buffered.contains { if case .ended = $0 { true } else { false } })
+        first.close()
+        second.close()
         await harness.shutdown()
     }
 }

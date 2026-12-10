@@ -132,6 +132,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         var replayDone = false
         var sawExit = false
         var refusal: String?
+        var refusedReplay = false
         var failure: (any Error)?
         do {
             for try await frame in stream.frames {
@@ -149,6 +150,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                     logger.notice("\(self.logPrefix, privacy: .public) exited code=\(code, privacy: .public)")
                 case .error(let text) where !replayDone:
                     refusal = text
+                case .refusal where !replayDone:
+                    refusedReplay = true
                 default:
                     break
                 }
@@ -188,23 +191,40 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             end(.failed(GatewayCallError(failure!)), terminal: nil)
             return
         }
-        if let refusal {
-            logger.notice("\(self.logPrefix, privacy: .public) refused: \(refusal, privacy: .private)")
-            end(.refused(refusal), terminal: nil)
+        // Belfry sends a `refusal` frame only when it refuses a `since` or
+        // `resume`, on a terminal it knows; the app retries on the refusal's
+        // text, so this skips the lookup.
+        if let refusal, refusedReplay {
+            endRefused(refusal)
             return
         }
+        // The handshake's status isn't exposed, and Belfry refuses an unknown
+        // id the same way as any other attach (an `error` frame, then 1008),
+        // so ask the server what it knows.
         let streamError = failure.map { GatewayCallError($0) } ?? .other("The stream closed before its replay.")
-        // The handshake's status isn't exposed, so ask the server what it knows.
         do {
             let list = try await resolved.client.terminals(labels: [:])
             if let terminal = list.first(where: { $0.id == open.terminalID }) {
-                end(.failed(streamError), terminal: terminal)
+                if let refusal {
+                    endRefused(refusal)
+                } else {
+                    end(.failed(streamError), terminal: terminal)
+                }
             } else {
                 end(.gone, terminal: nil)
             }
         } catch {
-            end(.failed(GatewayCallError(error)), terminal: nil)
+            if let refusal {
+                endRefused(refusal)
+            } else {
+                end(.failed(GatewayCallError(error)), terminal: nil)
+            }
         }
+    }
+
+    private func endRefused(_ refusal: String) {
+        logger.notice("\(self.logPrefix, privacy: .public) refused: \(refusal, privacy: .private)")
+        end(.refused(refusal), terminal: nil)
     }
 
     private func end(_ reason: GatewayStreamEnded.Reason, terminal: TerminalInfo?) {
