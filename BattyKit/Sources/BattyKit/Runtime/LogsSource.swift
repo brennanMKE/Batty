@@ -19,7 +19,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// - `stop()` is final, synchronous and idempotent. Nothing is delivered after it returns.
 /// - Every delivery is a main-actor call of `onEvent`, never made from `body`, `onAppear`,
 ///   geometry or focus callbacks (`docs/swiftui-observation-rules.md`), and records arrive in
-///   batches at most every `LocalLogsSource.flushInterval`, never one call per record.
+///   batches, never one call per record: at most every `LocalLogsSource.flushInterval` locally,
+///   and one per server batch from `RemoteLogsSource`, which Belfry paces.
 /// - The delivered types are Batty's own (`LogsEntry`); a remote source maps wire types onto them.
 @MainActor
 public protocol LogsSource: AnyObject {

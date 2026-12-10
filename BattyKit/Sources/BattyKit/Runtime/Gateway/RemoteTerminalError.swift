@@ -128,6 +128,15 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     public let detail: String?
     /// From a limit refusal.
     public let usage: TerminalUsage?
+    /// A data refusal's or end's own message from the server, verbatim (`log`'s words for a
+    /// Logs Pane); never shown alone.
+    public let serverMessage: String?
+    /// A data refusal's `DataError.reason` (`DataErrorReason`), verbatim: which limit a `limit`
+    /// refusal hit. Nil from older servers and for anything but a refusal.
+    public let serverReason: String?
+    /// A data refusal's `DataError.code` or a data end's `DataEnded.reason`, verbatim. Nil for
+    /// disconnects, transport failures and anything but a data refusal or end.
+    public let serverCode: String?
 
     /// A 404 on forget: the record is already gone, which is what forget wanted.
     public var meansSuccess: Bool { kind == .alreadyForgotten }
@@ -135,7 +144,8 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     public static var genericServerName: String { String(localized: "the server", comment: "Remote terminal errors: stands in for a paired server's name when none is known") }
 
     public init(kind: RemoteErrorKind, category: RemoteErrorCategory, message: String, remedy: RemoteErrorRemedy = .none,
-                retry: RemoteRetryPolicy = .none, detail: String? = nil, usage: TerminalUsage? = nil) {
+                retry: RemoteRetryPolicy = .none, detail: String? = nil, usage: TerminalUsage? = nil,
+                serverMessage: String? = nil, serverReason: String? = nil, serverCode: String? = nil) {
         self.kind = kind
         self.category = category
         self.message = message
@@ -143,6 +153,15 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
         self.retry = retry
         self.detail = detail
         self.usage = usage
+        self.serverMessage = serverMessage
+        self.serverReason = serverReason
+        self.serverCode = serverCode
+    }
+
+    /// The same error carrying the server's own code, message and reason.
+    func withServerFields(code: String, message text: String?, reason: String? = nil) -> RemoteTerminalError {
+        RemoteTerminalError(kind: kind, category: category, message: message, remedy: remedy, retry: retry,
+                            detail: detail, usage: usage, serverMessage: text, serverReason: reason, serverCode: code)
     }
 
     /// `signInAvailable` stays false until Batty can sign in to a bound server.
@@ -240,6 +259,11 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     }
 
     private static func mapRefusal(_ error: DataError, server: String) -> RemoteTerminalError {
+        mapRefusalCode(error, server: server)
+            .withServerFields(code: error.code.rawValue, message: error.message, reason: error.reason)
+    }
+
+    private static func mapRefusalCode(_ error: DataError, server: String) -> RemoteTerminalError {
         let detail = dataDetail(error.code.rawValue, error.message)
         switch error.code {
         // A static on `.other`, so it must come before the `.other` arm.
@@ -271,6 +295,10 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     }
 
     private static func mapEnded(_ ended: DataEnded, server: String) -> RemoteTerminalError {
+        mapEndedReason(ended, server: server).withServerFields(code: ended.reason.rawValue, message: ended.message)
+    }
+
+    private static func mapEndedReason(_ ended: DataEnded, server: String) -> RemoteTerminalError {
         let detail = dataDetail(ended.reason.rawValue, ended.message)
         switch ended.reason {
         case .targetEnded:

@@ -76,6 +76,28 @@ struct RemoteServerDirectoryTests {
         #expect(directory.createDenied.isEmpty)
     }
 
+    private static func withCapabilities(_ server: GatewayPairedServer, _ capabilities: [String]?) -> GatewayPairedServer {
+        var server = server
+        server.details = GatewayServerDetails(serverVersion: "1", platform: nil, capabilities: capabilities, learnedAt: .distantPast)
+        return server
+    }
+
+    @Test func replaceRecordsEachServersCapabilities() {
+        let directory = directory()
+        directory.replace(with: [Self.withCapabilities(Self.gordon, ["host/1", "logs/1+macos"]),
+                                 Self.withCapabilities(Self.joe, nil)])
+        #expect(directory.capabilities == ["aa11": ["host/1", "logs/1+macos"]])
+        directory.replace(with: [Self.joe])
+        #expect(directory.capabilities.isEmpty)
+    }
+
+    @Test func clearDropsCapabilities() {
+        let directory = directory()
+        directory.replace(with: [Self.withCapabilities(Self.gordon, ["logs/1+macos"])])
+        directory.clear()
+        #expect(directory.capabilities.isEmpty)
+    }
+
     @Test func deviceWithoutControlOwnDeniesCreate() {
         let directory = directory()
         directory.replace(with: [Self.gordon])

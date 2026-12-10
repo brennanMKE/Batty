@@ -29,6 +29,11 @@ nonisolated struct LogsRing {
         trim()
     }
 
+    mutating func appendDisconnected() {
+        add(.disconnected)
+        trim()
+    }
+
     mutating func removeAll() {
         rows.removeAll()
     }

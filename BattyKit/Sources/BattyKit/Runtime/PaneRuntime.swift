@@ -175,7 +175,8 @@ public final class PaneRuntime: Identifiable {
         case .systemMetrics: return SystemMetricsPaneContent(server: server)
         case .gitStatus: return GitStatusPaneContent(directoryPath: "~", server: server)
         case .processStatus: return ProcessStatusPaneContent(server: server, target: nil, tabLookup: tabLookup)
-        case .terminal, .lmStudioDashboard, .logs, .unavailable: return makeContent(for: kind)
+        case .logs: return LogsPaneContent(settings: LogsStreamSettings(predicate: ""), server: server)
+        case .terminal, .lmStudioDashboard, .unavailable: return makeContent(for: kind)
         }
     }
 

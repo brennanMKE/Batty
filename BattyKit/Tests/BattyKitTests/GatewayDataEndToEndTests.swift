@@ -217,6 +217,85 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    // MARK: - RemoteLogsSource against Belfry's own LogsDataService
+
+    @MainActor
+    private func remoteLogs(_ harness: EndToEndHarness, _ predicate: String) -> (RemoteLogsSource, AsyncMailbox<LogsSourceEvent>) {
+        let data = GatewayRemoteData(client: harness.client, isEnabled: { true })
+        let server = RemoteServerRef(pin: harness.target.pin, name: "loopback")
+        let source = RemoteLogsSource(server: server, data: data, capabilities: { _ in ["logs/1+macos"] })
+        let events = AsyncMailbox<LogsSourceEvent>()
+        source.start(settings: LogsStreamSettings(predicate: predicate), paused: false) { events.put($0) }
+        return (source, events)
+    }
+
+    private static func logsHub(_ runner: ScriptedLogCommandRunner) -> DataHub {
+        DataHub(services: [LogsDataService(runner: runner)], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
+    }
+
+    @MainActor
+    @Test func remoteLogsSourceStreamsBelfrysRealLogsService() async throws {
+        let runner = ScriptedLogCommandRunner(.stream([ScriptedLogCommandRunner.line(message: "hello from cameron")]))
+        let harness = try await EndToEndHarness(dataHub: Self.logsHub(runner))
+        let (source, events) = remoteLogs(harness, "subsystem == \"com.example.app\"")
+        #expect(await events.next() == .started)
+        guard case .batch(let entries, let dropped)? = await events.next() else {
+            Issue.record("expected a batch")
+            source.stop()
+            await harness.shutdown()
+            return
+        }
+        #expect(dropped == 0)
+        #expect(entries.map(\.message) == ["hello from cameron"])
+        #expect(entries.first?.process == "example")
+        #expect(entries.first?.pid == 42)
+        #expect(entries.first?.subsystem == "com.example.app")
+        #expect(runner.streamCount == 1)
+        source.stop()
+        await harness.shutdown()
+    }
+
+    @MainActor
+    @Test func remoteLogsSourceShowsLogsOwnRefusal() async throws {
+        let runner = ScriptedLogCommandRunner(.refuse(status: 64, stderr: "log: Bad predicate (subsystem ==)"))
+        let harness = try await EndToEndHarness(dataHub: Self.logsHub(runner))
+        let (source, events) = remoteLogs(harness, "subsystem ==")
+        #expect(await events.next() == .refused(message: "log: Bad predicate (subsystem ==)"))
+        source.stop()
+        await harness.shutdown()
+    }
+
+    @MainActor
+    @Test func twoRemoteLogsSourcesWithTheSamePredicateShareOneStream() async throws {
+        let runner = ScriptedLogCommandRunner(.stream([]))
+        let harness = try await EndToEndHarness(dataHub: Self.logsHub(runner))
+        let (first, firstEvents) = remoteLogs(harness, "subsystem == \"a\"")
+        #expect(await firstEvents.next() == .started)
+        let (second, secondEvents) = remoteLogs(harness, "subsystem == \"a\"")
+        #expect(await secondEvents.next() == .started)
+        #expect(runner.streamCount == 1)
+        first.stop()
+        second.stop()
+        await harness.shutdown()
+    }
+
+    @MainActor
+    @Test func thirdDistinctQueryFromThisMacIsRefusedAtTheDeviceLimit() async throws {
+        let runner = ScriptedLogCommandRunner(.stream([]))
+        let harness = try await EndToEndHarness(dataHub: Self.logsHub(runner))
+        let (first, firstEvents) = remoteLogs(harness, "subsystem == \"a\"")
+        #expect(await firstEvents.next() == .started)
+        let (second, secondEvents) = remoteLogs(harness, "subsystem == \"b\"")
+        #expect(await secondEvents.next() == .started)
+        let (third, thirdEvents) = remoteLogs(harness, "subsystem == \"c\"")
+        #expect(await thirdEvents.next() == .refused(message: RemoteLogsText.deviceLimit(server: "loopback")))
+        #expect(runner.streamCount == 2)
+        first.stop()
+        second.stop()
+        third.stop()
+        await harness.shutdown()
+    }
+
     @Test func logsOpenIsRefusedWithoutTheLogsBit() async throws {
         let hub = DataHub(services: [FakeLogsDataService()], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
         let harness = try await EndToEndHarness(permissions: [.controlOwn, .observeOthers], dataHub: hub)
@@ -393,5 +472,67 @@ private nonisolated final class FakeLogsDataService: DataService {
             }
         }
         return DataSubscriptionPlan(opened: DataOpened(service: name, version: version), source: "fake", events: plan)
+    }
+}
+
+/// A `/usr/bin/log stream` stand-in for Belfry's `LogsDataService`: each `stream` call either
+/// prints `log`'s header and the given ndjson lines, then runs until cancelled, or exits at once
+/// with a status and stderr, as `log` refusing a predicate does.
+private nonisolated final class ScriptedLogCommandRunner: CommandRunner, @unchecked Sendable {
+    enum Script {
+        case stream([String])
+        case refuse(status: Int32, stderr: String)
+    }
+
+    private let script: Script
+    private let lock = NSLock()
+    private var streams = 0
+    private var running: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    init(_ script: Script) {
+        self.script = script
+    }
+
+    var streamCount: Int { lock.withLock { streams } }
+
+    static func line(message: String) -> String {
+        #"{"eventType":"logEvent","messageType":"Default","timestamp":"2026-12-10 07:43:54.000001-0800","subsystem":"com.example.app","category":"general","processImagePath":"/usr/bin/example","processID":42,"eventMessage":"\#(message)"}"#
+    }
+
+    func run(_ command: CommandSpec) async throws(CommandError) -> CommandResult {
+        throw .invalidCommand("only streams")
+    }
+
+    func stream(_ command: CommandSpec, onLine: @escaping @Sendable (CommandOutputLine) -> Void) async throws(CommandError) -> CommandResult {
+        lock.withLock { streams += 1 }
+        switch script {
+        case .refuse(let status, let stderr):
+            return CommandResult(outcome: .exited(status), stderr: Data(stderr.utf8))
+        case .stream(let lines):
+            onLine(CommandOutputLine(bytes: Data("Filtering the log data using \"subsystem == \\\"x\\\"\"".utf8)))
+            for line in lines { onLine(CommandOutputLine(bytes: Data(line.utf8))) }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    let cancelled = lock.withLock { () -> Bool in
+                        if Task.isCancelled { return true }
+                        running[id] = continuation
+                        return false
+                    }
+                    if cancelled { continuation.resume() }
+                }
+            } onCancel: {
+                lock.withLock { running.removeValue(forKey: id) }?.resume()
+            }
+            return CommandResult(outcome: .interrupted)
+        }
+    }
+
+    func stop() async {
+        let all = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            defer { running.removeAll() }
+            return Array(running.values)
+        }
+        all.forEach { $0.resume() }
     }
 }

@@ -23,6 +23,9 @@ public final class RemoteServerDirectory {
     /// Pin → the hosts of the server's addresses, for `--server` matching by
     /// full hostname (`RemoteViewServerMatch`).
     @ObservationIgnored public private(set) var hostnames: [String: [String]] = [:]
+    /// Pin → the server's own capability list (`ServerInfo.capabilities`, not filtered by this
+    /// Mac's permissions), for servers whose info the gateway has learned.
+    @ObservationIgnored public private(set) var capabilities: [String: [String]] = [:]
 
     @ObservationIgnored private let calls: any GatewayCalling
     @ObservationIgnored private let awaitConnected: @Sendable () async -> GatewayClient.Status
@@ -68,6 +71,8 @@ public final class RemoteServerDirectory {
             .map { RemoteServerRef(pin: $0.pin, name: names[$0.pin] ?? $0.name) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         hostnames = Dictionary(list.map { ($0.pin, Self.hosts(of: $0)) }, uniquingKeysWith: { first, _ in first })
+        capabilities = Dictionary(list.compactMap { server in server.details?.capabilities.map { (server.pin, $0) } },
+                                  uniquingKeysWith: { first, _ in first })
         if servers != refs { servers = refs }
         let pins = Set(refs.map(\.pin))
         if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
@@ -75,6 +80,7 @@ public final class RemoteServerDirectory {
 
     func clear() {
         hostnames = [:]
+        capabilities = [:]
         if !servers.isEmpty { servers = [] }
         setDenied([])
     }

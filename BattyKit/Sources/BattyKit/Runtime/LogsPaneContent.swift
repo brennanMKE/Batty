@@ -7,7 +7,8 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "LogsPaneContent")
 
-/// A Logs Pane: this Mac's unified log, filtered by a `log` predicate.
+/// A Logs Pane: this Mac's unified log, or a paired server's through `RemoteLogsSource`, filtered
+/// by a `log` predicate.
 ///
 /// Observed state changes only from source events and from the view's button and submit actions
 /// (`docs/swiftui-observation-rules.md`). A batch is appended to a ring of the newest
@@ -15,7 +16,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// diffs at most once a flush tick.
 @MainActor
 @Observable
-public final class LogsPaneContent: PaneContentLifecycle {
+public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReporting {
     public struct Preset: Identifiable, Equatable, Sendable {
         public let title: String
         public let predicate: String
@@ -32,6 +33,12 @@ public final class LogsPaneContent: PaneContentLifecycle {
     public private(set) var droppedTotal: UInt64 = 0
     public private(set) var isFollowing = true
 
+    /// The server this Pane reads; nil for this Mac.
+    public let server: RemoteServerRef?
+    /// Nil for this Mac. Written only from the source's status callback (gateway events and the
+    /// source's own start, restart and resume), never from view code.
+    public private(set) var remoteStatus: RemoteViewStatus?
+
     @ObservationIgnored private var ring = LogsRing()
     @ObservationIgnored private let source: any LogsSource
     @ObservationIgnored private let controller = PaneLifecycleController()
@@ -39,17 +46,62 @@ public final class LogsPaneContent: PaneContentLifecycle {
     @ObservationIgnored private var isSourceRunning = false
     /// Set when the Pane is hidden while it has rows, so the next `.started` adds a gap marker.
     @ObservationIgnored private var gapPending = false
+    /// Set when a remote source reconnects, so the next `.started` adds a disconnected marker.
+    @ObservationIgnored private var disconnectPending = false
 
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
 
-    public init(settings: LogsStreamSettings = LogsStreamSettings(predicate: ""), source: any LogsSource = LocalLogsSource()) {
+    public init(settings: LogsStreamSettings = LogsStreamSettings(predicate: ""), source: any LogsSource = LocalLogsSource(),
+                server: RemoteServerRef? = nil) {
         self.settings = settings
         self.source = source
+        self.server = server
         self.status = Self.waitingStatus(for: settings) ?? .paused
+        if let remote = source as? RemoteLogsSource {
+            remote.onStatus = { [weak self] status in self?.receive(status: status) }
+        }
+    }
+
+    /// A Logs Pane reading `server`'s log.
+    public convenience init(settings: LogsStreamSettings, server: RemoteServerRef,
+                            data: any RemoteDataSubscribing = GatewayRemoteData.shared,
+                            capabilities: @escaping @MainActor (String) -> [String]? = { RemoteServerDirectory.shared.capabilities[$0] },
+                            now: @escaping () -> Date = Date.init) {
+        self.init(settings: settings,
+                  source: RemoteLogsSource(server: server, data: data, capabilities: capabilities, now: now),
+                  server: server)
+    }
+
+    /// A Logs Pane reading `source` with `settings` carried over from the Pane it replaces (Read
+    /// from). Rows don't carry: they came from the other machine.
+    static func switched(settings: LogsStreamSettings?, to source: PaneSource,
+                         data: any RemoteDataSubscribing = GatewayRemoteData.shared) -> LogsPaneContent {
+        let settings = settings ?? LogsStreamSettings(predicate: "")
+        guard let server = source.server else { return LogsPaneContent(settings: settings) }
+        return LogsPaneContent(settings: settings, server: server, data: data)
+    }
+
+    /// The presets the header offers: Batty's own subsystem and process for this Mac, Belfry's
+    /// subsystems for a server (Belfry filters its own records unless the predicate names them).
+    public var presets: [Preset] {
+        server == nil ? Self.localPresets : Self.serverPresets
+    }
+
+    static var serverPresets: [Preset] {
+        [
+            Preset(
+                title: String(localized: "Belfry", comment: "Logs Pane preset on a server: Belfry's log subsystem"),
+                predicate: "subsystem == \"co.sstools.Belfry\""
+            ),
+            Preset(
+                title: String(localized: "Belfry Beta", comment: "Logs Pane preset on a server: Belfry Beta's log subsystem"),
+                predicate: "subsystem == \"co.sstools.Belfry.beta\""
+            ),
+        ]
     }
 
     /// "This app's subsystem" and "This process", both naming Batty itself.
-    public static var presets: [Preset] {
+    static var localPresets: [Preset] {
         [
             Preset(
                 title: String(localized: "This App's Subsystem", comment: "Logs Pane preset: Batty's own log subsystem"),
@@ -143,6 +195,7 @@ public final class LogsPaneContent: PaneContentLifecycle {
         rowsVersion += 1
         droppedTotal = 0
         gapPending = false
+        disconnectPending = false
     }
 
     public func setFollowing(_ following: Bool) {
@@ -157,10 +210,15 @@ public final class LogsPaneContent: PaneContentLifecycle {
         switch event {
         case .started:
             status = .streaming
-            if appendPendingGap() { publishRows() }
+            let gap = appendPendingGap()
+            let disconnected = appendPendingDisconnect()
+            if gap || disconnected { publishRows() }
+        case .reconnected:
+            if !ring.rows.isEmpty { disconnectPending = true }
         case .batch(let entries, let dropped):
             // A flush tick can deliver the first batch before the `.started` hop runs.
             _ = appendPendingGap()
+            _ = appendPendingDisconnect()
             ring.append(entries, dropped: dropped)
             if dropped > 0 {
                 let (total, overflow) = droppedTotal.addingReportingOverflow(dropped)
@@ -180,6 +238,19 @@ public final class LogsPaneContent: PaneContentLifecycle {
         guard gapPending, !ring.rows.isEmpty else { return false }
         ring.appendGap()
         return true
+    }
+
+    /// Adds the "Disconnected" row once, ahead of the first rows after a reconnect.
+    private func appendPendingDisconnect() -> Bool {
+        defer { disconnectPending = false }
+        guard disconnectPending, !ring.rows.isEmpty else { return false }
+        ring.appendDisconnected()
+        return true
+    }
+
+    private func receive(status: RemoteViewStatus) {
+        guard controller.phase != .tornDown, status != remoteStatus else { return }
+        remoteStatus = status
     }
 
     private func publishRows() {

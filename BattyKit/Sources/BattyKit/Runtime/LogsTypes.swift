@@ -93,6 +93,8 @@ nonisolated public struct LogsRow: Identifiable, Equatable, Sendable {
         case skipped(UInt64)
         /// The stream was paused while the Pane was hidden; records in between aren't shown.
         case gap
+        /// The connection to the server dropped and came back; records in between aren't shown.
+        case disconnected
     }
 
     /// A monotonic sequence number, unique for the life of the Pane.
@@ -100,12 +102,17 @@ nonisolated public struct LogsRow: Identifiable, Equatable, Sendable {
     public let kind: Kind
 }
 
-/// What a `LogsSource` delivers, always on the main actor.
+/// What a `LogsSource` delivers, always on the main actor. A remote source delivers one `.batch`
+/// per server batch, which Belfry paces at most every 100 ms and the gateway bounds by dropping
+/// the oldest; it has no flush timer of its own.
 nonisolated public enum LogsSourceEvent: Equatable, Sendable {
     /// The source's `log` accepted the query and is streaming.
     case started
-    /// Records since the last batch, oldest first, and how many were dropped before them.
+    /// Records since the last batch, oldest first, and how many were dropped before them. A remote
+    /// source's count includes records the server dropped while the stream was paused.
     case batch(entries: [LogsEntry], dropped: UInt64)
+    /// A remote source's connection came back after it dropped; a `.started` follows.
+    case reconnected
     /// The query was refused before streaming: by validation, or by `log` itself, with its message.
     case refused(message: String)
     /// The stream ended after it started, or `log` exited cleanly before it did.

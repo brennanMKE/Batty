@@ -566,7 +566,7 @@ public final class SplitTree {
                     let resolvedPath = path ?? inherited.workingDirectory ?? NSHomeDirectory()
                     resolvedFactory = { _ in GitStatusPaneContent(directoryPath: resolvedPath) }
                 }
-            } else if kind == .systemMetrics, case .server = viewSource {
+            } else if kind == .systemMetrics || kind == .logs, case .server = viewSource {
                 resolvedSource = viewSource
                 resolvedFactory = { kind in PaneRuntime.makeContent(for: kind, source: viewSource, tabLookup: tabLookup) }
             } else {
@@ -583,16 +583,16 @@ public final class SplitTree {
     /// The source a view split that names no server gets: the inherited
     /// server with the gate open, else this Mac (the placeholder and a local
     /// view both count as this Mac). Git Status reads the folder's server
-    /// unless given a `path`; Process Status and System Metrics read the
-    /// followed Tab's server, Process Status only without a `pid`.
+    /// unless given a `path`; Process Status, System Metrics and Logs read
+    /// the followed Tab's server, Process Status only without a `pid`.
     private static func inheritedViewSource(kind: PaneContentKind, path: String?, processStatusPid: Int32?,
                                             inherited: InheritedSource, remoteViewsGateOpen: Bool) -> PaneSource {
         guard remoteViewsGateOpen else { return .thisMac }
         let server: RemoteServerRef? = switch kind {
         case .gitStatus: path == nil ? inherited.directoryServer : nil
         case .processStatus: processStatusPid == nil ? inherited.followedServer : nil
-        case .systemMetrics: inherited.followedServer
-        case .terminal, .lmStudioDashboard, .logs, .unavailable: nil
+        case .systemMetrics, .logs: inherited.followedServer
+        case .terminal, .lmStudioDashboard, .unavailable: nil
         }
         return server.map(PaneSource.server) ?? .thisMac
     }

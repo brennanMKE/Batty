@@ -1,5 +1,6 @@
 // LogsPaneContentTests.swift
 
+import BelfryProtocol
 import Darwin
 import Foundation
 import Observation
@@ -213,8 +214,97 @@ struct LogsPaneContentTests {
         content.tearDown()
     }
 
+    @Test func localPresetsNameBatty() {
+        let predicates = makeContent().presets.map(\.predicate)
+        #expect(predicates == ["subsystem == \"\(Logging.subsystem)\"", "processIdentifier == \(getpid())"])
+    }
+
+    @Test func remotePresetsNameBelfry() {
+        let content = LogsPaneContent(settings: valid, server: RemoteDataFixtures.server, data: FakeRemoteData(), capabilities: { _ in nil })
+        #expect(content.presets.map(\.predicate) == ["subsystem == \"co.sstools.Belfry\"", "subsystem == \"co.sstools.Belfry.beta\""])
+        for predicate in content.presets.map(\.predicate) {
+            #expect(LogsQueryValidation.error(for: LogsStreamSettings(predicate: predicate, level: .debug)) == nil)
+        }
+    }
+
+    @Test func remoteContentReportsServerAndStatus() {
+        let data = FakeRemoteData()
+        let content = LogsPaneContent(settings: valid, server: RemoteDataFixtures.server, data: data, capabilities: { _ in ["logs/1+macos"] })
+        #expect(content.server == RemoteDataFixtures.server)
+        #expect(content.remoteStatus == nil)
+        content.setUp(visible: true)
+        #expect(content.remoteStatus == .connecting)
+        #expect(data.subscribes(service: "logs").map(\.open) == [RemoteLogsSource.open(valid)])
+        data.subscription(service: "logs")?.send(.opened(DataOpened(service: "logs", version: 1, dialect: "macos")))
+        #expect(content.remoteStatus == .live)
+        #expect(content.status == .streaming)
+        content.tearDown()
+        #expect(makeContent().server == nil)
+    }
+
+    @Test func remoteStatusIsNotRewrittenWhenEqual() {
+        let data = FakeRemoteData()
+        let content = LogsPaneContent(settings: valid, server: RemoteDataFixtures.server, data: data, capabilities: { _ in nil })
+        content.setUp(visible: true)
+        let subscription = data.subscription(service: "logs")
+        subscription?.send(.opened(DataOpened(service: "logs", version: 1, dialect: "macos")))
+        let changed = ObservedFlag()
+        withObservationTracking { _ = content.remoteStatus } onChange: { changed.fired = true }
+        subscription?.send(.opened(DataOpened(service: "logs", version: 1, dialect: "macos")))
+        #expect(!changed.fired)
+        content.tearDown()
+    }
+
+    @Test func hidingAndShowingTheRemotePaneSendsPauseThenResume() {
+        let data = FakeRemoteData()
+        let content = LogsPaneContent(settings: valid, server: RemoteDataFixtures.server, data: data, capabilities: { _ in nil })
+        content.setUp(visible: true)
+        let subscription = data.subscription(service: "logs")
+        subscription?.send(.opened(DataOpened(service: "logs", version: 1, dialect: "macos")))
+        content.setVisible(false)
+        #expect(content.status == .paused)
+        content.setVisible(true)
+        #expect(subscription?.pausedValues == [true, false])
+        #expect(content.status == .streaming)
+        content.tearDown()
+        #expect(subscription?.cancelCount == 1)
+    }
+
+    @Test func reconnectedAddsOneDisconnectedRowBeforeTheNextRows() {
+        let content = makeContent()
+        content.setUp(visible: true)
+        source.send(.started)
+        source.send(.batch(entries: [LogsFixtures.entry("a")], dropped: 0))
+        source.send(.reconnected)
+        source.send(.started)
+        source.send(.batch(entries: [LogsFixtures.entry("b")], dropped: 0))
+        source.send(.started)
+        #expect(content.rows.map(\.kind) == [.record(LogsFixtures.entry("a")), .disconnected, .record(LogsFixtures.entry("b"))])
+        content.tearDown()
+    }
+
+    @Test func reconnectedWithNoRowsAddsNothing() {
+        let content = makeContent()
+        content.setUp(visible: true)
+        source.send(.reconnected)
+        source.send(.started)
+        source.send(.batch(entries: [LogsFixtures.entry("a")], dropped: 0))
+        #expect(content.rows.map(\.kind) == [.record(LogsFixtures.entry("a"))])
+        content.tearDown()
+    }
+
+    @Test func droppedFromARemoteBatchAddsToTheTotal() {
+        let content = makeContent()
+        content.setUp(visible: true)
+        source.send(.batch(entries: [LogsFixtures.entry("a")], dropped: 3))
+        source.send(.batch(entries: [], dropped: 5))
+        #expect(content.droppedTotal == 8)
+        #expect(content.rows.map(\.kind) == [.skipped(3), .record(LogsFixtures.entry("a")), .skipped(5)])
+        content.tearDown()
+    }
+
     @Test func presetsNameThisAppsSubsystemAndProcess() {
-        let predicates = LogsPaneContent.presets.map(\.predicate)
+        let predicates = LogsPaneContent.localPresets.map(\.predicate)
         #expect(predicates == ["subsystem == \"\(Logging.subsystem)\"", "processIdentifier == \(getpid())"])
         for predicate in predicates {
             #expect(LogsQueryValidation.error(for: LogsStreamSettings(predicate: predicate, level: .debug)) == nil)

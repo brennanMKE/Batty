@@ -18,6 +18,17 @@ nonisolated struct ReadFromMenuTests {
         #expect(ReadFromMenu.items(kind: kind, current: .thisMac, gateOpen: true, servers: Self.servers, defaultPin: nil).isEmpty)
     }
 
+    @Test func logsOffersReadFrom() {
+        let items = ReadFromMenu.items(kind: .logs, current: .server(Self.cameron), gateOpen: true, servers: Self.servers, defaultPin: nil)
+        #expect(items.map(\.title) == ["This Mac", "cameron", "gordon"])
+        #expect(items.map(\.isChecked) == [false, true, false])
+    }
+
+    @Test func serverRefusalAcceptsLogs() {
+        #expect(AppXPCService.serverRefusal(kind: .logs, viewOptions: nil) == nil)
+        #expect(AppXPCService.serverRefusal(kind: .lmStudioDashboard, viewOptions: nil) != nil)
+    }
+
     // MARK: - Process Status (#0899)
 
     @Test(arguments: [ProcessStatusPaneContent.Target.followingTab(UUID()), .followingName("node")])

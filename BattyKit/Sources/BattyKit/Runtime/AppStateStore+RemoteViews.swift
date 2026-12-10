@@ -37,8 +37,17 @@ extension AppStateStore {
             logger.notice("read from refused: dev server process status pane=\(paneID, privacy: .public)")
             return false
         }
+        // A Logs Pane keeps its predicate and level; its rows came from the other machine.
+        let logsSettings = (pane.content as? LogsPaneContent)?.settings
         let factory: @MainActor (PaneContentKind, PaneSource) -> (any PaneContentLifecycle)? = contentFactory ?? { kind, newSource in
-            kind == .processStatus ? tree.switchedProcessStatusContent(to: newSource) : PaneRuntime.makeContent(for: kind, source: newSource)
+            switch kind {
+            case .processStatus:
+                return tree.switchedProcessStatusContent(to: newSource)
+            case .logs:
+                return LogsPaneContent.switched(settings: logsSettings, to: newSource)
+            default:
+                return PaneRuntime.makeContent(for: kind, source: newSource)
+            }
         }
         guard pane.readFrom(source, contentFactory: factory) else { return false }
         let target: String

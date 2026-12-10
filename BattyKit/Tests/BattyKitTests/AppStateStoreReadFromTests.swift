@@ -336,6 +336,35 @@ struct AppStateStoreReadFromTests {
 
     // MARK: - Save as Project
 
+    @Test func readFromKeepsTheLogsPredicateAndLevel() throws {
+        let settings = LogsStreamSettings(predicate: "subsystem == \"x\"", level: .info)
+        let data = FakeRemoteData()
+        let toServer = LogsPaneContent.switched(settings: settings, to: .server(Self.gordonRef), data: data)
+        #expect(toServer.settings == settings)
+        #expect(toServer.server == Self.gordonRef)
+        let toMac = LogsPaneContent.switched(settings: settings, to: .thisMac, data: data)
+        #expect(toMac.settings == settings)
+        #expect(toMac.server == nil)
+        #expect(LogsPaneContent.switched(settings: nil, to: .thisMac).settings.isPredicateBlank)
+
+        // Through the store's own factory, a hidden server Logs Pane back to this Mac.
+        let f = Fixture()
+        defer { f.tearDown() }
+        let source = PaneSource.server(Self.gordonRef)
+        let split = f.store.splitPane(id: f.metrics.id, direction: .vertical, kind: .logs, contentFactory: { _ in
+            LogsPaneContent(settings: settings, server: Self.gordonRef, data: data, capabilities: { _ in nil })
+        }, source: source)
+        let logsID = try #require(split)
+        let pane = try #require(f.session.tree.allPanes.first { $0.id == logsID })
+        pane.content?.setVisible(false)
+        #expect(f.store.readFrom(paneID: logsID, source: .thisMac))
+        let local = try #require(pane.content as? LogsPaneContent)
+        #expect(local.server == nil)
+        #expect(local.settings == settings)
+        #expect(local.rows.isEmpty)
+        #expect(pane.source == .thisMac)
+    }
+
     @Test func projectCaptureLeavesOutAServerSourcePane() throws {
         let f = Fixture()
         defer { f.tearDown() }

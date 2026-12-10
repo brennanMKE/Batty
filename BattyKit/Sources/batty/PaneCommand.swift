@@ -129,7 +129,7 @@ struct PaneSplitCommand: ParsableCommand {
         }
     }
 
-    nonisolated static let serverDescription = "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status or process-status. --path is then a path on that server, sent as typed, and --pid a process on that server."
+    nonisolated static let serverDescription = "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status, process-status or logs. --path is then a path on that server, sent as typed, and --pid a process on that server."
 
     nonisolated static func listsServer(flags: FeatureFlags) -> Bool {
         flags.remoteViews && flags.remoteTerminals
@@ -146,8 +146,8 @@ struct PaneSplitCommand: ParsableCommand {
         guard let server else { return nil }
         guard listsServer(flags: flags) else { return "--server isn't available in this build" }
         guard !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "--server needs a server's short name" }
-        guard let view, view == .systemMetrics || view == .gitStatus || view == .processStatus else {
-            return "--server needs --view system-metrics, git-status or process-status"
+        guard let view, view == .systemMetrics || view == .gitStatus || view == .processStatus || view == .logs else {
+            return "--server needs --view system-metrics, git-status, process-status or logs"
         }
         return nil
     }
@@ -688,7 +688,7 @@ extension PaneSplitCommand: CapabilitiesDescribable {
             properties: properties,
             required: base.required,
             conflicts: base.conflicts + [
-                .requires(parameter: "server", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus, .processStatus, .systemMetrics].map(\.rawValue), allowsOmission: false, description: "--server needs --view system-metrics, git-status or process-status"),
+                .requires(parameter: "server", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus, .processStatus, .systemMetrics, .logs].map(\.rawValue), allowsOmission: false, description: "--server needs --view system-metrics, git-status, process-status or logs"),
             ]
         )
     }

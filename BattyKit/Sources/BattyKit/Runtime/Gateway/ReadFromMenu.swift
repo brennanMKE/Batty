@@ -18,11 +18,11 @@ nonisolated enum ReadFromMenu {
     /// Kinds whose Pane can switch between this Mac and a server in place.
     /// Process Status only while it follows a Tab, a name or nothing, and
     /// never a dev server's Pane (``canSwitch(kind:processTarget:isDevServerPane:)``).
-    static let switchableKinds: Set<PaneContentKind> = [.systemMetrics, .processStatus]
+    static let switchableKinds: Set<PaneContentKind> = [.systemMetrics, .processStatus, .logs]
 
     /// Kinds `PaneRuntime.makeContent(for:source:)` builds server content
     /// for, a real view or a placeholder; `pane split --server` accepts these.
-    static let serverKinds: Set<PaneContentKind> = [.systemMetrics, .gitStatus, .processStatus]
+    static let serverKinds: Set<PaneContentKind> = [.systemMetrics, .gitStatus, .processStatus, .logs]
 
     static func serverIdentifier(_ name: String) -> String {
         "pane-read-from.server.\(name)"

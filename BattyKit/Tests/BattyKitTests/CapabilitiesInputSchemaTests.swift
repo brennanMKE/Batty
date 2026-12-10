@@ -440,7 +440,7 @@ struct CapabilitiesInputSchemaTests {
         let server = try #require(conflicts.first { $0.parameter == "server" })
         #expect(server.kind == .requires)
         #expect(server.requiresParameter == "view")
-        #expect(Set(server.allowedValues ?? []) == ["git-status", "process-status", "system-metrics"])
+        #expect(Set(server.allowedValues ?? []) == ["git-status", "process-status", "system-metrics", "logs"])
         #expect(server.allowsOmission == false)
         // `--pid` pins a process on the server (#0873).
         #expect(!conflicts.contains { $0.kind == .mutuallyExclusive && ($0.parameters ?? []).contains("server") })

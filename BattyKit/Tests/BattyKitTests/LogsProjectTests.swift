@@ -157,6 +157,43 @@ struct LogsProjectTests {
         #expect(idleCapture.layout.panes.first == ProjectPane(kind: .logs))
     }
 
+    /// A local Logs Pane and a server Logs Pane, both with a non-default predicate.
+    private func treeWithLocalAndServerLogs(root: String) -> (SplitTree, local: PaneRuntime, server: PaneRuntime) {
+        let settings = LogsStreamSettings(predicate: Self.predicate, level: .info)
+        let server = RemoteDataFixtures.server
+        let local = PaneRuntime(kind: .logs, isSessionSelected: false) { _ in LogsPaneContent(settings: settings, source: FakeLogsSource()) }
+        let remote = PaneRuntime(kind: .logs, source: .server(server), isSessionSelected: false) { _ in
+            LogsPaneContent(settings: settings, server: server, data: FakeRemoteData(), capabilities: { _ in nil })
+        }
+        let terminal = PaneRuntime(tabs: [TabRuntime(workingDirectory: root, hostBridgeFactory: .disabled)])
+        let tree = SplitTree(root: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(terminal),
+                                          right: .split(id: UUID(), direction: .vertical, ratio: SplitRatio(0.5), left: .leaf(local), right: .leaf(remote))))
+        return (tree, local, remote)
+    }
+
+    @Test func serverLogsPaneIsLeftOutOfAProject() throws {
+        defer { cleanUp() }
+        let root = try makeRoot()
+        let (tree, local, remote) = treeWithLocalAndServerLogs(root: root.path)
+        defer { tree.allPanes.forEach { $0.content?.tearDown() } }
+        let capture = SessionProjectCapture.capture(session: SessionRuntime(tree: tree), root: root.path)
+        #expect(capture.layout.panes.map(\.kind) == [.terminal, .logs])
+        #expect(capture.layout.panes.last?.logPredicate == Self.predicate)
+        #expect(capture.paneIDs.values.contains(local.id))
+        #expect(!capture.paneIDs.values.contains(remote.id))
+    }
+
+    @Test func serverLogsPaneIsLeftOutOfTheHostLayoutSnapshot() throws {
+        let (tree, _, _) = treeWithLocalAndServerLogs(root: NSHomeDirectory())
+        defer { tree.allPanes.forEach { $0.content?.tearDown() } }
+        let window = WindowRuntime(sessions: [SessionRuntime(tree: tree)], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+        let snapshot = try #require(HostLayoutSnapshot.decode(try HostLayoutSnapshot.capture(windows: [window]) { _ in nil }.encoded()))
+        var specs: [HostLayoutRestorer.ViewSpec] = []
+        let windows = restore(snapshot, flags: Self.on) { specs.append($0) }
+        #expect(specs == [.logs(LogsStreamSettings(predicate: Self.predicate, level: .info))])
+        #expect(windows.first?.sessions.first?.tree.allPanes.map(\.kind) == [.terminal, .logs])
+    }
+
     // MARK: - CLI layout document
 
     private func layout(_ json: String, flags: FeatureFlags) throws -> ProjectLayout {

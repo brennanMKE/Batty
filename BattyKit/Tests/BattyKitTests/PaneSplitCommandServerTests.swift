@@ -26,14 +26,14 @@ nonisolated struct PaneSplitCommandServerTests {
 
     @Test(arguments: [nil, PaneContentKind.terminal])
     func serverWithoutViewOrWithTerminalIsRefused(view: PaneContentKind?) {
-        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: view, flags: Self.on) == "--server needs --view system-metrics, git-status or process-status")
+        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: view, flags: Self.on) == "--server needs --view system-metrics, git-status, process-status or logs")
     }
 
     @Test func serverWithLMStudioIsRefused() {
-        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: .lmStudioDashboard, flags: Self.on) == "--server needs --view system-metrics, git-status or process-status")
+        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: .lmStudioDashboard, flags: Self.on) == "--server needs --view system-metrics, git-status, process-status or logs")
     }
 
-    @Test(arguments: [PaneContentKind.systemMetrics, .gitStatus, .processStatus])
+    @Test(arguments: [PaneContentKind.systemMetrics, .gitStatus, .processStatus, .logs])
     func serverIsAcceptedWithEachServerKind(view: PaneContentKind) {
         #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: view, flags: Self.on) == nil)
     }

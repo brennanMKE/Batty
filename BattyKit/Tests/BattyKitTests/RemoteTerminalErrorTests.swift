@@ -283,6 +283,39 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect(kinds.count == RemoteErrorKind.allCases.count)
     }
 
+    @Test func dataRefusalKeepsTheServerMessage() {
+        let refused = RemoteTerminalError(dataEnded: .refused(DataError(code: .badParams, message: "log: Bad predicate (x)")), serverName: "cameron")
+        #expect(refused.serverMessage == "log: Bad predicate (x)")
+        #expect(refused.kind == .invalidRequest)
+        #expect(refused.serverReason == nil)
+        #expect(refused.serverCode == DataErrorCode.badParams.rawValue)
+        let request = RemoteTerminalError(.dataRequestFailed(DataError(code: .limit, message: "at most 2", reason: DataErrorReason.perDevice)),
+                                          operation: .data, serverName: "cameron")
+        #expect(request.serverMessage == "at most 2")
+        #expect(request.serverReason == DataErrorReason.perDevice)
+        #expect(request.serverCode == DataErrorCode.limit.rawValue)
+        let limit = RemoteTerminalError(dataEnded: .refused(DataError(code: .limit, reason: DataErrorReason.perHost)), serverName: "cameron")
+        #expect(limit.serverReason == DataErrorReason.perHost)
+        #expect(RemoteTerminalError(dataEnded: .refused(DataError(code: .badParams)), serverName: "cameron").serverMessage == nil)
+    }
+
+    @Test func dataEndedKeepsTheServerMessage() {
+        let ended = RemoteTerminalError(dataEnded: .ended(DataEnded(reason: .failed, message: "log exited with status 1")), serverName: "cameron")
+        #expect(ended.serverMessage == "log exited with status 1")
+        #expect(ended.kind == .serverError)
+        #expect(ended.detail == "failed: log exited with status 1")
+        #expect(ended.serverCode == DataEndReason.failed.rawValue)
+        let removed = RemoteTerminalError(dataEnded: .ended(DataEnded(reason: .permissionRemoved)), serverName: "cameron")
+        #expect(removed.serverCode == DataEndReason.permissionRemoved.rawValue)
+    }
+
+    @Test func disconnectHasNoServerCode() {
+        let policy = RemoteTerminalError(dataEnded: .disconnected(.policy(reason: "not paired")), serverName: "cameron")
+        #expect(policy.kind == .notPermitted)
+        #expect(policy.serverCode == nil)
+        #expect(policy.serverMessage == nil)
+    }
+
     @Test func needsPermissionOnServerAsksForPermissionOnTheServer() {
         let request = RemoteTerminalError(.dataRequestFailed(DataError(code: .needsPermissionOnServer, message: "m")),
                                           operation: .data, serverName: "cameron")

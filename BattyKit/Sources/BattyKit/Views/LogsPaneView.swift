@@ -23,10 +23,30 @@ public struct LogsPaneView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
             Divider()
-            rowsList
+            mainContent(for: content.remoteStatus)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("logs-pane")
+    }
+
+    @ViewBuilder
+    private func mainContent(for remoteStatus: RemoteViewStatus?) -> some View {
+        if let server = content.server, remoteStatus == .gateOff {
+            RemoteViewStateView(message: RemoteViewStatusText.gateOff(server: server.name), offersSettings: true,
+                                identifier: "logs.remote-gate-off")
+        } else if content.server != nil, case .stopped(let error)? = remoteStatus {
+            RemoteViewStateView(message: error.message, offersSettings: error.remedy == .openSettings,
+                                identifier: "logs.remote-stopped")
+        } else {
+            rowsList
+                .opacity(isRemoteStale ? 0.5 : 1)
+        }
+    }
+
+    /// The server can't be reached: the last rows stay, dimmed.
+    private var isRemoteStale: Bool {
+        if case .interrupted? = content.remoteStatus { return true }
+        return false
     }
 
     // MARK: - Header
@@ -53,7 +73,7 @@ public struct LogsPaneView: View {
                 .accessibilityIdentifier("logs.level")
 
                 Menu(String(localized: "Presets", comment: "Logs Pane: presets menu")) {
-                    ForEach(LogsPaneContent.presets) { preset in
+                    ForEach(content.presets) { preset in
                         Button(preset.title) {
                             predicateDraft = preset.predicate
                             apply(predicate: preset.predicate)
@@ -106,9 +126,10 @@ public struct LogsPaneView: View {
     }
 
     private var showsRestart: Bool {
+        if content.server != nil, case .stopped? = content.remoteStatus { return true }
         switch content.status {
-        case .ended, .refused: true
-        default: false
+        case .ended, .refused: return true
+        default: return false
         }
     }
 
@@ -182,6 +203,8 @@ private struct LogsRowView: View, Equatable {
             marker(String(localized: "\(count) skipped", comment: "Logs Pane: row standing for records dropped because the Pane couldn't keep up"))
         case .gap:
             marker(String(localized: "Paused while hidden; records in between aren't shown", comment: "Logs Pane: row marking the time the Pane was hidden"))
+        case .disconnected:
+            marker(String(localized: "Disconnected from the server; records in between aren't shown", comment: "Logs Pane: row marking the time the connection to the server dropped"))
         }
     }
 
