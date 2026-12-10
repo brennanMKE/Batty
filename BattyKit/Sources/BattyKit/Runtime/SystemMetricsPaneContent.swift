@@ -39,6 +39,9 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
     /// gateway events, never from view code. Recorded while hidden too: it is
     /// still true when the Pane is shown again.
     public private(set) var remoteStatus: RemoteViewStatus?
+    /// The server's process list state, nil for this Mac. Written like
+    /// `remoteStatus`, from gateway events only.
+    public private(set) var remoteProcessList: RemoteProcessListStatus?
 
     private let controller = PaneLifecycleController()
     @ObservationIgnored private let source: any SystemMetricsSource
@@ -50,6 +53,7 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
         self.server = server
         if let remote = source as? RemoteSystemMetricsSource {
             remote.onStatus = { [weak self] status in self?.receive(status: status) }
+            remote.onProcessList = { [weak self] status in self?.receive(processList: status) }
         }
     }
 
@@ -124,6 +128,11 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
     private func receive(status: RemoteViewStatus) {
         guard controller.phase != .tornDown, status != remoteStatus else { return }
         remoteStatus = status
+    }
+
+    private func receive(processList status: RemoteProcessListStatus) {
+        guard controller.phase != .tornDown, status != remoteProcessList else { return }
+        remoteProcessList = status
     }
 
     // Deliberately no `deinit`-based cleanup: the #0289 lesson this

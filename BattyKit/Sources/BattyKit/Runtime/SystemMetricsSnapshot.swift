@@ -129,6 +129,9 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
     /// False when the source doesn't report a thermal state; `thermalState`
     /// is then `.nominal` and not shown.
     public let hasThermalState: Bool
+    /// How many processes the source counted, when that differs from
+    /// `processes` (a server caps its list); nil means `processes.count`.
+    public let processTotalCount: Int?
 
     public init(
         thermalState: ProcessInfo.ThermalState,
@@ -138,7 +141,8 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         loadAverage: LoadAverage,
         processes: [ProcessRow],
         sampledAt: Date?,
-        hasThermalState: Bool = true
+        hasThermalState: Bool = true,
+        processTotalCount: Int? = nil
     ) {
         self.thermalState = thermalState
         self.smc = smc
@@ -148,6 +152,15 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         self.processes = processes
         self.sampledAt = sampledAt
         self.hasThermalState = hasThermalState
+        self.processTotalCount = processTotalCount
+    }
+
+    public var processCount: Int { max(processTotalCount ?? processes.count, processes.count) }
+
+    func replacingProcesses(_ rows: [ProcessRow], totalCount: Int?) -> SystemMetricsSnapshot {
+        SystemMetricsSnapshot(thermalState: thermalState, smc: smc, cpu: cpu, memory: memory,
+                              loadAverage: loadAverage, processes: rows, sampledAt: sampledAt,
+                              hasThermalState: hasThermalState, processTotalCount: totalCount)
     }
 
     /// The pre-first-sample state — `SystemMetricsPaneContent` starts here

@@ -54,3 +54,47 @@ public nonisolated enum RemoteViewStatusText {
         RemoteTabStatusText.strip(.connecting, server: server)
     }
 }
+
+/// How a remote System Metrics Pane's process list is doing. Separate from
+/// `RemoteViewStatus`: a refused list never hides or dims the host figures.
+public nonisolated enum RemoteProcessListStatus: Sendable, Equatable {
+    case waiting
+    case listed
+    /// The device may only observe the server.
+    case notPermitted
+    /// The server's Belfry doesn't offer `processes/1`.
+    case unsupported
+    case unavailable(RemoteTerminalError)
+}
+
+public nonisolated enum RemoteProcessListText {
+    public static func scope(server: String) -> String {
+        String(localized: "Only processes of Belfry's user on \(server).",
+               comment: "Remote process list: the list shows only the server user's processes")
+    }
+
+    public static func count(shown: Int, total: Int, server: String, locale: Locale = .current) -> String {
+        let totalText = total.formatted(.number.locale(locale))
+        guard total > shown else {
+            return String(localized: "\(totalText) total", comment: "Process list header: how many processes")
+        }
+        let shownText = shown.formatted(.number.locale(locale))
+        return String(localized: "Showing \(shownText) of \(totalText) processes on \(server).",
+                      comment: "Remote process list header when the server capped its list")
+    }
+
+    public static func observer(server: String) -> String {
+        String(localized: "This Mac can only observe \(server), so its processes aren't listed.",
+               comment: "Remote process list: the device is an observer")
+    }
+
+    public static func unsupported(server: String) -> String {
+        String(localized: "\(server)'s processes aren't listed here.",
+               comment: "Remote System Metrics: the server can't list processes")
+    }
+
+    public static func waiting(server: String) -> String {
+        String(localized: "Listing \(server)'s processes\u{2026}",
+               comment: "Remote process list: waiting for the first list")
+    }
+}

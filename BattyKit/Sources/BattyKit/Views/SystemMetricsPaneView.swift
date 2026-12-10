@@ -385,17 +385,62 @@ public struct SystemMetricsPaneView: View {
     @ViewBuilder
     private var processSection: some View {
         if let server = content.server {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("PROCESSES")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text("\(server.name)\u{2019}s processes aren\u{2019}t listed here.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("system-metrics-remote-processes-note")
-            }
+            remoteProcessSection(server.name)
         } else {
             localProcessSection
+        }
+    }
+
+    @ViewBuilder
+    private func remoteProcessSection(_ server: String) -> some View {
+        switch content.remoteProcessList {
+        case .listed:
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    processesTitle
+                    Spacer()
+                    Text(RemoteProcessListText.count(shown: content.snapshot.processes.count,
+                                                     total: content.snapshot.processCount, server: server))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityIdentifier("system-metrics-remote-process-count")
+                }
+                processNote(RemoteProcessListText.scope(server: server),
+                            identifier: "system-metrics-remote-process-scope")
+                processListHeader
+                processList(remote: true)
+            }
+        case .notPermitted:
+            remoteProcessNote(RemoteProcessListText.observer(server: server),
+                              identifier: "system-metrics-remote-processes-observer")
+        case .unsupported:
+            remoteProcessNote(RemoteProcessListText.unsupported(server: server),
+                              identifier: "system-metrics-remote-processes-note")
+        case .unavailable(let error):
+            remoteProcessNote(error.message, identifier: "system-metrics-remote-processes-note")
+        case .waiting, nil:
+            remoteProcessNote(RemoteProcessListText.waiting(server: server),
+                              identifier: "system-metrics-remote-processes-waiting")
+        }
+    }
+
+    private var processesTitle: some View {
+        Text("PROCESSES")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+    }
+
+    private func processNote(_ text: String, identifier: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier(identifier)
+    }
+
+    private func remoteProcessNote(_ text: String, identifier: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            processesTitle
+            processNote(text, identifier: identifier)
         }
     }
 
@@ -406,12 +451,12 @@ public struct SystemMetricsPaneView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(content.snapshot.processes.count) total")
+                Text("\(content.snapshot.processCount) total")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
             }
             processListHeader
-            processList
+            processList(remote: false)
         }
     }
 
@@ -451,10 +496,10 @@ public struct SystemMetricsPaneView: View {
     /// Rows scroll with the Pane's one `ScrollView`. A `List` nested here
     /// (its own `NSScrollView` and `NSTableView`) made hundreds of window
     /// update-constraints requests on every 1 s tick (#0606).
-    private var processList: some View {
+    private func processList(remote: Bool) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(content.sortedProcesses) { row in
-                Row(row: row, colors: colors).equatable()
+                Row(row: row, colors: colors, isRemote: remote).equatable()
             }
         }
         .background(colors.tableBackground ?? Color.clear)

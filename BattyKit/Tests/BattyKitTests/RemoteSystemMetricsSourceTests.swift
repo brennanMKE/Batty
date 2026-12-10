@@ -10,6 +10,7 @@ struct RemoteSystemMetricsSourceTests {
     private final class Recorder {
         var snapshots: [SystemMetricsSnapshot] = []
         var statuses: [RemoteViewStatus] = []
+        var listStatuses: [RemoteProcessListStatus] = []
     }
 
     private let server = RemoteDataFixtures.server
@@ -19,12 +20,22 @@ struct RemoteSystemMetricsSourceTests {
         let recorder = Recorder()
         let source = RemoteSystemMetricsSource(server: server, data: data, now: now)
         source.onStatus = { recorder.statuses.append($0) }
+        source.onProcessList = { recorder.listStatuses.append($0) }
         source.start(interval: .seconds(1), paused: paused) { recorder.snapshots.append($0) }
         return (source, recorder)
     }
 
     private func subscription(_ data: FakeRemoteData) throws -> FakeRemoteSubscription {
-        try #require(data.subscriptions.last)
+        try #require(data.subscription(service: "host"))
+    }
+
+    private func processes(_ data: FakeRemoteData) throws -> FakeRemoteSubscription {
+        try #require(data.subscription(service: "processes"))
+    }
+
+    private func sendList(_ data: FakeRemoteData, seq: UInt64 = 1,
+                          _ list: ProcessListSnapshot = RemoteDataFixtures.macProcessList) throws {
+        try processes(data).send(.snapshot(seq: seq, json: try RemoteDataFixtures.json(list)))
     }
 
     private func sendSnapshot(_ data: FakeRemoteData, seq: UInt64 = 1,
@@ -37,7 +48,7 @@ struct RemoteSystemMetricsSourceTests {
         let (source, recorder) = start(data)
         defer { source.stop() }
         let subscribe = try #require(data.subscribes.first)
-        #expect(data.subscribes.count == 1)
+        #expect(data.subscribes(service: "host").count == 1)
         #expect(subscribe.server == server)
         #expect(subscribe.open.service == "host")
         #expect(subscribe.open.version == 1)
@@ -51,7 +62,7 @@ struct RemoteSystemMetricsSourceTests {
         let data = FakeRemoteData()
         let (source, _) = start(data, paused: true)
         defer { source.stop() }
-        #expect(data.subscribes.map(\.paused) == [true])
+        #expect(data.subscribes.map(\.paused) == [true, true])
     }
 
     @Test func twoSourcesForOneServerOpenIdenticalSubscriptions() {
@@ -59,8 +70,11 @@ struct RemoteSystemMetricsSourceTests {
         let (first, _) = start(data)
         let (second, _) = start(data)
         defer { first.stop(); second.stop() }
-        #expect(data.subscribes.count == 2)
-        #expect(data.subscribes[0] == data.subscribes[1])
+        #expect(data.subscribes.count == 4)
+        let host = data.subscribes(service: "host")
+        let processes = data.subscribes(service: "processes")
+        #expect(host.count == 2 && host[0] == host[1])
+        #expect(processes.count == 2 && processes[0] == processes[1])
     }
 
     @Test func closedGateReportsGateOffAndSubscribesNothing() {
@@ -120,7 +134,7 @@ struct RemoteSystemMetricsSourceTests {
         defer { source.stop() }
         await source.refresh()
         #expect(recorder.snapshots.isEmpty)
-        #expect(data.subscribes.count == 1)
+        #expect(data.subscribes(service: "host").count == 1)
     }
 
     @Test func interruptedKeepsTheLastSnapshotAndReportsItsTime() throws {
@@ -163,7 +177,7 @@ struct RemoteSystemMetricsSourceTests {
         #expect(recorder.statuses.last == .stopped(error))
         source.setPaused(true)
         source.setPaused(false)
-        #expect(data.subscribes.count == 1)
+        #expect(data.subscribes(service: "host").count == 1)
         #expect(try subscription(data).pausedValues.isEmpty)
     }
 
@@ -178,6 +192,238 @@ struct RemoteSystemMetricsSourceTests {
         source.handle(.snapshot(seq: 2, json: try RemoteDataFixtures.json(RemoteDataFixtures.macSnapshot)))
         #expect(recorder.snapshots.isEmpty)
         #expect(recorder.statuses == [.connecting])
+    }
+
+    @Test func startSubscribesToTheProcessListWithTheIntervalInParams() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        #expect(data.subscribes.map(\.open.service) == ["host", "processes"])
+        let open = try #require(data.subscribes(service: "processes").first).open
+        #expect(open.version == ProcessesService.version)
+        #expect(open.topic == ProcessesService.listTopic)
+        #expect(try open.params?.decode(ProcessListParams.self) == ProcessListParams(interval: 1))
+        #expect(recorder.listStatuses == [.waiting])
+    }
+
+    @Test func processListOpenClampsTheInterval() throws {
+        let fast = RemoteSystemMetricsSource.processListOpen(interval: .milliseconds(200))
+        let slow = RemoteSystemMetricsSource.processListOpen(interval: .seconds(120))
+        #expect(try fast.params?.decode(ProcessListParams.self) == ProcessListParams(interval: 1))
+        #expect(try slow.params?.decode(ProcessListParams.self) == ProcessListParams(interval: 60))
+    }
+
+    @Test func closedGateSubscribesNeitherService() {
+        let data = FakeRemoteData(gateOpen: false)
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.statuses == [.gateOff])
+        #expect(recorder.listStatuses.isEmpty)
+    }
+
+    @Test func processListArrivingBeforeHostIsHeldUntilTheFirstHostSnapshot() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendList(data)
+        #expect(recorder.snapshots.isEmpty)
+        try sendSnapshot(data)
+        #expect(recorder.snapshots.count == 1)
+        #expect(recorder.snapshots.first?.processes.map(\.pid) == [10, 20, 5])
+    }
+
+    @Test func hostThenProcessListDeliversAMergedSnapshot() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendSnapshot(data)
+        try sendList(data)
+        #expect(recorder.snapshots.count == 2)
+        let merged = try #require(recorder.snapshots.last)
+        #expect(merged.sampledAt == RemoteDataFixtures.macSnapshot.sampledAt)
+        #expect(merged.cpu.aggregatePercent == 25)
+        #expect(merged.processes == ProcessListMapping.list(from: RemoteDataFixtures.macProcessList).rows)
+        #expect(merged.processTotalCount == 3)
+        #expect(recorder.listStatuses == [.waiting, .listed])
+    }
+
+    @Test func newHostSnapshotKeepsTheLatestProcessList() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendSnapshot(data, seq: 1)
+        try sendList(data)
+        var next = RemoteDataFixtures.macSnapshot
+        next.cpu = .init(coreCount: 4, aggregatePercent: 80, perCorePercent: [80, 80, 80, 80])
+        try sendSnapshot(data, seq: 2, next)
+        #expect(recorder.snapshots.last?.cpu.aggregatePercent == 80)
+        #expect(recorder.snapshots.last?.processes.count == 3)
+    }
+
+    @Test func newProcessListKeepsTheLatestHostFigures() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendSnapshot(data)
+        try sendList(data, seq: 1)
+        try sendList(data, seq: 2, RemoteDataFixtures.linuxProcessList)
+        #expect(recorder.snapshots.last?.cpu.aggregatePercent == 25)
+        #expect(recorder.snapshots.last?.processes.map(\.pid) == [300, 12, 77])
+    }
+
+    @Test func aRepeatedProcessSeqIsDeliveredOnce() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendSnapshot(data)
+        try sendList(data, seq: 3)
+        try sendList(data, seq: 3)
+        #expect(recorder.snapshots.count == 2)
+    }
+
+    @Test func processSeqIsTrackedApartFromHostSeq() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendSnapshot(data, seq: 5)
+        try sendList(data, seq: 1)
+        #expect(recorder.snapshots.count == 2)
+        #expect(recorder.snapshots.last?.processes.count == 3)
+    }
+
+    @Test func undecodableProcessListKeepsTheLastList() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendSnapshot(data)
+        try sendList(data, seq: 1)
+        try processes(data).send(.snapshot(seq: 2, json: Data("{\"nope\":true}".utf8)))
+        #expect(recorder.snapshots.count == 2)
+        try sendSnapshot(data, seq: 2)
+        #expect(recorder.snapshots.last?.processes.count == 3)
+    }
+
+    @Test func notPermittedHidesTheListAndHostStaysLive() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try subscription(data).send(.opened(DataOpened(service: "host", version: 1)))
+        try sendSnapshot(data, seq: 1)
+        try sendList(data)
+        try processes(data).send(.ended(RemoteDataFixtures.error(.notPermitted)))
+        #expect(recorder.listStatuses.last == .notPermitted)
+        #expect(recorder.snapshots.last?.processes == [])
+        #expect(recorder.snapshots.last?.processTotalCount == nil)
+        #expect(recorder.statuses.last == .live)
+        var next = RemoteDataFixtures.macSnapshot
+        next.cpu = .init(coreCount: 4, aggregatePercent: 70, perCorePercent: [70, 70, 70, 70])
+        try sendSnapshot(data, seq: 2, next)
+        #expect(recorder.snapshots.last?.cpu.aggregatePercent == 70)
+        #expect(try subscription(data).cancelCount == 0)
+        #expect(try subscription(data).pausedValues.isEmpty)
+        #expect(data.subscribes.count == 2)
+    }
+
+    @Test func oldServerWithoutProcessesReportsUnsupported() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try processes(data).send(.ended(RemoteDataFixtures.error(.unsupportedService)))
+        #expect(recorder.listStatuses.last == .unsupported)
+        try sendSnapshot(data)
+        #expect(recorder.snapshots.count == 1)
+        #expect(recorder.statuses.last == .live)
+    }
+
+    @Test func otherProcessListEndReportsUnavailable() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        let error = RemoteDataFixtures.error(.serverError)
+        try processes(data).send(.ended(error))
+        #expect(recorder.listStatuses.last == .unavailable(error))
+    }
+
+    @Test func processInterruptionDoesNotChangeTheViewStatus() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try sendSnapshot(data)
+        try sendList(data)
+        let statuses = recorder.statuses
+        try processes(data).send(.interrupted(RemoteDataFixtures.error(.unreachable), attempt: 1, retrying: true))
+        #expect(recorder.statuses == statuses)
+        #expect(recorder.snapshots.last?.processes.count == 3)
+        #expect(recorder.listStatuses.last == .listed)
+    }
+
+    @Test func setPausedPausesAndResumesBothSubscriptions() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        source.setPaused(true)
+        source.setPaused(false)
+        #expect(try subscription(data).pausedValues == [true, false])
+        #expect(try processes(data).pausedValues == [true, false])
+        try sendSnapshot(data, seq: 1)
+        try sendList(data, seq: 1)
+        #expect(recorder.snapshots.count == 2)
+    }
+
+    @Test func hostEndedAlsoCancelsTheProcessList() throws {
+        let data = FakeRemoteData()
+        let (source, _) = start(data)
+        defer { source.stop() }
+        try subscription(data).send(.ended(RemoteDataFixtures.error(.notPaired)))
+        #expect(try processes(data).cancelCount == 1)
+    }
+
+    @Test func stopCancelsBothAndDeliversNothingAfter() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        let host = try subscription(data)
+        let list = try processes(data)
+        source.stop()
+        #expect(host.cancelCount == 1)
+        #expect(list.cancelCount == 1)
+        source.handle(.snapshot(seq: 1, json: try RemoteDataFixtures.json(RemoteDataFixtures.macSnapshot)))
+        source.handleProcesses(.snapshot(seq: 1, json: try RemoteDataFixtures.json(RemoteDataFixtures.macProcessList)))
+        source.handleProcesses(.ended(RemoteDataFixtures.error(.notPermitted)))
+        #expect(recorder.snapshots.isEmpty)
+        #expect(recorder.statuses == [.connecting])
+        #expect(recorder.listStatuses == [.waiting])
+    }
+}
+
+nonisolated struct ProcessListMappingTests {
+    @Test func macRowMapsEveryField() {
+        let row = ProcessListMapping.row(from: RemoteDataFixtures.macProcessList.processes[0])
+        #expect(row == ProcessRow(pid: 10, name: "Xcode", path: "/Applications/Xcode.app/Contents/MacOS/Xcode",
+                                  cpuPercent: 12.5, physFootprintBytes: 2_000))
+    }
+
+    @Test func absentFieldsStayNil() {
+        let rows = ProcessListMapping.list(from: RemoteDataFixtures.macProcessList).rows
+        #expect(rows[1].cpuPercent == nil)
+        #expect(rows[1].physFootprintBytes == 500)
+        #expect(rows[2].path == nil && rows[2].cpuPercent == nil && rows[2].physFootprintBytes == nil)
+    }
+
+    @Test func linuxRowsWithoutCPUOrMemoryMap() {
+        let rows = ProcessListMapping.list(from: RemoteDataFixtures.linuxProcessList).rows
+        #expect(rows.count == 3)
+        #expect(rows.allSatisfy { $0.cpuPercent == nil && $0.physFootprintBytes == nil })
+        #expect(rows[0].path == "/proc/300/exe")
+    }
+
+    @Test func totalCountIsNeverBelowTheRowsReceived() {
+        #expect(ProcessListMapping.list(from: RemoteDataFixtures.cappedProcessList(shown: 10, total: 3)).totalCount == 10)
+        #expect(ProcessListMapping.list(from: RemoteDataFixtures.cappedProcessList(shown: 10, total: 50)).totalCount == 50)
+    }
+
+    @Test func rowsKeepServerOrder() {
+        #expect(ProcessListMapping.list(from: RemoteDataFixtures.linuxProcessList).rows.map(\.pid) == [300, 12, 77])
     }
 }
 

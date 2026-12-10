@@ -4,7 +4,7 @@ import AppKit
 import SwiftUI
 
 /// One row of System Metrics' process list. `Equatable` over exactly the
-/// two stored values, so `.equatable()` skips rows whose values didn't
+/// three stored values, so `.equatable()` skips rows whose values didn't
 /// change on a tick; keep closures and environment reads out of it.
 struct SystemMetricsProcessRowView: View, Equatable {
     static let pidColumnWidth: CGFloat = 48
@@ -14,9 +14,12 @@ struct SystemMetricsProcessRowView: View, Equatable {
 
     let row: ProcessRow
     let colors: SystemMetricsColors
+    /// A server's row: missing figures are never muted, since a server fills
+    /// only the groups it lists in `opened.groups`, and its path isn't on this Mac.
+    var isRemote = false
 
     var body: some View {
-        let denied = row.cpuPercent == nil && row.physFootprintBytes == nil
+        let denied = !isRemote && row.cpuPercent == nil && row.physFootprintBytes == nil
         HStack(spacing: Self.columnSpacing) {
             Text(row.name)
                 .font(.system(size: 11.5, design: .monospaced))
@@ -62,10 +65,12 @@ struct SystemMetricsProcessRowView: View, Equatable {
             pasteboard.clearContents()
             pasteboard.setString("\(row.pid)", forType: .string)
         }
-        Button("Reveal Executable in Finder") {
-            guard let path = row.path else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        if !isRemote {
+            Button("Reveal Executable in Finder") {
+                guard let path = row.path else { return }
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            }
+            .disabled(row.path == nil)
         }
-        .disabled(row.path == nil)
     }
 }

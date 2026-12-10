@@ -6,25 +6,38 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteSystemMetricsSource")
 
-/// Reads a paired server's `host/1` metrics through the gateway. The server
-/// pushes, so there is no clock here; pausing and stopping only message the
-/// gateway (see `RemoteDataSubscribing`). It never falls back to this Mac:
-/// with the remote views gate closed it reports `.gateOff` and holds nothing.
+/// Reads a paired server's `host/1` metrics and `processes/1 list` through
+/// the gateway, as two subscriptions it starts, pauses and stops together.
+/// The server pushes, so there is no clock here; pausing and stopping only
+/// message the gateway (see `RemoteDataSubscribing`). It never falls back to
+/// this Mac: with the remote views gate closed it reports `.gateOff` and
+/// holds nothing.
+///
+/// The two snapshots arrive at different times; each delivery is the latest
+/// host snapshot carrying the latest list. Nothing is delivered before the
+/// first host snapshot, whose `sampledAt` is the view's first-sample gate.
 @MainActor
 public final class RemoteSystemMetricsSource: SystemMetricsSource {
     public let server: RemoteServerRef
     /// Set by the content before `start`. Main-actor calls, from `start` and
     /// from gateway events.
     public var onStatus: (@MainActor (RemoteViewStatus) -> Void)?
+    /// The process list's state, set like `onStatus`. It never changes the
+    /// view status: a refused list leaves the host figures live.
+    public var onProcessList: (@MainActor (RemoteProcessListStatus) -> Void)?
 
     private let data: any RemoteDataSubscribing
     private let now: () -> Date
-    private var subscription: (any RemoteDataSubscription)?
+    private var hostSubscription: (any RemoteDataSubscription)?
+    private var processSubscription: (any RemoteDataSubscription)?
     private var onSnapshot: (@MainActor (SystemMetricsSnapshot) -> Void)?
     private var lastUpdated: Date?
-    /// The last delivered snapshot's `seq` since the latest `opened`. A resume
-    /// right after a pause can bring the same data twice.
-    private var lastSeq: UInt64?
+    /// Each subscription's last delivered `seq` since its latest `opened`. A
+    /// resume right after a pause can bring the same data twice.
+    private var hostLastSeq: UInt64?
+    private var processLastSeq: UInt64?
+    private var latestHost: SystemMetricsSnapshot?
+    private var latestList: ProcessListMapping.List?
     private var isStopped = false
 
     public init(server: RemoteServerRef, data: any RemoteDataSubscribing = GatewayRemoteData.shared,
@@ -37,30 +50,52 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
     /// The open every Pane builds for `interval`, byte for byte, so the
     /// gateway shares one Belfry subscription between them.
     public static func open(interval: Duration) -> DataOpen {
-        let whole = Double(interval.components.seconds)
-        let seconds = min(max(whole, HostService.intervalRange.lowerBound), HostService.intervalRange.upperBound)
+        let seconds = wholeSeconds(interval, in: HostService.intervalRange)
         return DataOpen(service: "host", version: HostService.version, topic: HostService.topic,
                         params: try? JSONValue(encoding: HostParams(interval: seconds)))
     }
 
+    /// The process list's open, shared between Panes like `open(interval:)`.
+    public static func processListOpen(interval: Duration) -> DataOpen {
+        let seconds = wholeSeconds(interval, in: ProcessesService.intervalRange)
+        return DataOpen(service: "processes", version: ProcessesService.version, topic: ProcessesService.listTopic,
+                        params: try? JSONValue(encoding: ProcessListParams(interval: seconds)))
+    }
+
+    private static func wholeSeconds(_ interval: Duration, in range: ClosedRange<Double>) -> Double {
+        min(max(Double(interval.components.seconds), range.lowerBound), range.upperBound)
+    }
+
     public func start(interval: Duration, paused: Bool, onSnapshot: @escaping @MainActor (SystemMetricsSnapshot) -> Void) {
-        guard !isStopped, subscription == nil else { return }
+        guard !isStopped, hostSubscription == nil else { return }
         self.onSnapshot = onSnapshot
-        let subscription = data.subscribe(server: server, open: Self.open(interval: interval), paused: paused) { [weak self] event in
+        let host = data.subscribe(server: server, open: Self.open(interval: interval), paused: paused) { [weak self] event in
             self?.handle(event)
         }
-        guard let subscription else {
+        guard let host else {
             logger.info("gate off for \(self.server.logLabel, privacy: .public)")
             self.onSnapshot = nil
             onStatus?(.gateOff)
             return
         }
-        self.subscription = subscription
+        hostSubscription = host
         onStatus?(.connecting)
+        let processes = data.subscribe(server: server, open: Self.processListOpen(interval: interval),
+                                       paused: paused) { [weak self] event in
+            self?.handleProcesses(event)
+        }
+        guard let processes else {
+            logger.info("no process list subscription for \(self.server.logLabel, privacy: .public)")
+            onProcessList?(.unsupported)
+            return
+        }
+        processSubscription = processes
+        onProcessList?(.waiting)
     }
 
     public func setPaused(_ paused: Bool) {
-        subscription?.setPaused(paused)
+        hostSubscription?.setPaused(paused)
+        processSubscription?.setPaused(paused)
     }
 
     public func refresh() async {}
@@ -68,20 +103,25 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
     public func stop() {
         guard !isStopped else { return }
         isStopped = true
-        subscription?.cancel()
-        subscription = nil
+        hostSubscription?.cancel()
+        hostSubscription = nil
+        processSubscription?.cancel()
+        processSubscription = nil
         onSnapshot = nil
         onStatus = nil
+        onProcessList = nil
+        latestHost = nil
+        latestList = nil
     }
 
     func handle(_ event: RemoteDataEvent) {
         guard !isStopped else { return }
         switch event {
         case .opened:
-            lastSeq = nil
+            hostLastSeq = nil
             onStatus?(.live)
         case .snapshot(let seq, let json):
-            if let lastSeq, seq <= lastSeq { return }
+            if let hostLastSeq, seq <= hostLastSeq { return }
             let decoded: HostSnapshot
             do {
                 decoded = try BelfryJSON.decoder().decode(HostSnapshot.self, from: json)
@@ -89,18 +129,58 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
                 logger.error("host/1 snapshot from \(self.server.logLabel, privacy: .public) didn't decode (\(json.count, privacy: .public) bytes)")
                 return
             }
-            lastSeq = seq
+            hostLastSeq = seq
             lastUpdated = now()
-            onSnapshot?(HostSnapshotMapping.snapshot(from: decoded))
+            latestHost = HostSnapshotMapping.snapshot(from: decoded)
+            deliver()
             onStatus?(.live)
         case .events:
             break
         case .interrupted(let error, _, _):
             onStatus?(.interrupted(error, lastUpdated: lastUpdated))
         case .ended(let error):
-            subscription = nil
+            hostSubscription = nil
+            processSubscription?.cancel()
+            processSubscription = nil
             onStatus?(.stopped(error))
         }
+    }
+
+    func handleProcesses(_ event: RemoteDataEvent) {
+        guard !isStopped else { return }
+        switch event {
+        case .opened:
+            processLastSeq = nil
+        case .snapshot(let seq, let json):
+            if let processLastSeq, seq <= processLastSeq { return }
+            let decoded: ProcessListSnapshot
+            do {
+                decoded = try BelfryJSON.decoder().decode(ProcessListSnapshot.self, from: json)
+            } catch {
+                logger.error("processes/1 list from \(self.server.logLabel, privacy: .public) didn't decode (\(json.count, privacy: .public) bytes)")
+                return
+            }
+            processLastSeq = seq
+            latestList = ProcessListMapping.list(from: decoded)
+            onProcessList?(.listed)
+            deliver()
+        case .events, .interrupted:
+            break
+        case .ended(let error):
+            processSubscription = nil
+            latestList = nil
+            switch error.kind {
+            case .notPermitted: onProcessList?(.notPermitted)
+            case .unsupportedService: onProcessList?(.unsupported)
+            default: onProcessList?(.unavailable(error))
+            }
+            deliver()
+        }
+    }
+
+    private func deliver() {
+        guard let latestHost else { return }
+        onSnapshot?(latestHost.replacingProcesses(latestList?.rows ?? [], totalCount: latestList?.totalCount))
     }
 
     // Deliberately no `deinit` cleanup: release happens synchronously in
@@ -155,5 +235,24 @@ public nonisolated enum HostSnapshotMapping {
         case .critical: .critical
         case .other, nil: nil
         }
+    }
+}
+
+/// Maps Belfry's `processes/1 list` onto Batty's `ProcessRow`s, in the
+/// server's order. Absent figures stay nil ("—"), never 0.
+public nonisolated enum ProcessListMapping {
+    public struct List: Equatable, Sendable {
+        public let rows: [ProcessRow]
+        public let totalCount: Int
+    }
+
+    public static func list(from snapshot: ProcessListSnapshot) -> List {
+        let rows = snapshot.processes.map(row(from:))
+        return List(rows: rows, totalCount: max(snapshot.totalCount, rows.count))
+    }
+
+    public static func row(from r: ProcessListRow) -> ProcessRow {
+        ProcessRow(pid: pid_t(r.pid), name: r.name, path: r.path, cpuPercent: r.cpuPercent,
+                   physFootprintBytes: r.memoryBytes)
     }
 }

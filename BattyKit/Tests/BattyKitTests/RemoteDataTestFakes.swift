@@ -26,14 +26,24 @@ final class FakeRemoteData: RemoteDataSubscribing {
                    onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) -> (any RemoteDataSubscription)? {
         guard gateOpen else { return nil }
         subscribes.append(Subscribe(server: server, open: open, paused: paused))
-        let subscription = FakeRemoteSubscription(onEvent: onEvent)
+        let subscription = FakeRemoteSubscription(open: open, onEvent: onEvent)
         subscriptions.append(subscription)
         return subscription
+    }
+
+    /// The latest subscription opened for `service`.
+    func subscription(service: String) -> FakeRemoteSubscription? {
+        subscriptions.last { $0.open.service == service }
+    }
+
+    func subscribes(service: String) -> [Subscribe] {
+        subscribes.filter { $0.open.service == service }
     }
 }
 
 @MainActor
 final class FakeRemoteSubscription: RemoteDataSubscription {
+    let open: DataOpen
     private(set) var pausedValues: [Bool] = []
     private(set) var cancelCount = 0
     private(set) var requests: [DataRequest] = []
@@ -41,7 +51,8 @@ final class FakeRemoteSubscription: RemoteDataSubscription {
     var respond: ((DataRequest) throws(RemoteTerminalError) -> JSONValue)?
     private var onEvent: (@MainActor (RemoteDataEvent) -> Void)?
 
-    init(onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) {
+    init(open: DataOpen, onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) {
+        self.open = open
         self.onEvent = onEvent
     }
 
@@ -86,6 +97,43 @@ nonisolated enum RemoteDataFixtures {
 
     static func json(_ snapshot: HostSnapshot) throws -> Data {
         try BelfryJSON.encoder().encode(snapshot)
+    }
+
+    private static let startedAt = Date(timeIntervalSince1970: 1_849_000_000)
+
+    /// One row with every field, one without CPU, one with only pid and name.
+    static let macProcessList = ProcessListSnapshot(
+        processes: [
+            ProcessListRow(pid: 10, name: "Xcode", path: "/Applications/Xcode.app/Contents/MacOS/Xcode", cpuPercent: 12.5,
+                           memoryBytes: 2_000, startedAt: startedAt),
+            ProcessListRow(pid: 20, name: "zsh", path: "/bin/zsh", memoryBytes: 500, startedAt: startedAt),
+            ProcessListRow(pid: 5, name: "launchd", startedAt: startedAt),
+        ],
+        totalCount: 3,
+        sampledAt: Date(timeIntervalSince1970: 1_850_000_001)
+    )
+
+    /// No CPU or memory in any row.
+    static let linuxProcessList = ProcessListSnapshot(
+        processes: [
+            ProcessListRow(pid: 300, name: "sshd", path: "/proc/300/exe", startedAt: startedAt),
+            ProcessListRow(pid: 12, name: "bash", path: "/proc/12/exe", startedAt: startedAt),
+            ProcessListRow(pid: 77, name: "belfry", path: "/proc/77/exe", startedAt: startedAt),
+        ],
+        totalCount: 3,
+        sampledAt: Date(timeIntervalSince1970: 1_850_000_001)
+    )
+
+    static func cappedProcessList(shown: Int, total: Int) -> ProcessListSnapshot {
+        ProcessListSnapshot(
+            processes: (0..<shown).map { ProcessListRow(pid: Int32($0 + 1), name: "p\($0)", memoryBytes: UInt64($0), startedAt: startedAt) },
+            totalCount: total,
+            sampledAt: Date(timeIntervalSince1970: 1_850_000_001)
+        )
+    }
+
+    static func json(_ list: ProcessListSnapshot) throws -> Data {
+        try BelfryJSON.encoder().encode(list)
     }
 
     static func json(_ update: GitStatusUpdate) throws -> Data {

@@ -788,7 +788,7 @@ struct SystemMetricsPaneContentTests {
         var snapshot = RemoteDataFixtures.macSnapshot
         if let sampledAt { snapshot.sampledAt = sampledAt }
         let json = try RemoteDataFixtures.json(snapshot)
-        try #require(data.subscriptions.last).send(.snapshot(seq: seq, json: json))
+        try #require(data.subscription(service: "host")).send(.snapshot(seq: seq, json: json))
     }
 
     @Test func remoteContentStartsConnectingAndPublishesStatus() throws {
@@ -806,7 +806,7 @@ struct SystemMetricsPaneContentTests {
         let data = FakeRemoteData()
         let content = remoteContent(data)
         defer { content.tearDown() }
-        let subscription = try #require(data.subscriptions.last)
+        let subscription = try #require(data.subscription(service: "host"))
         try sendSnapshot(data, seq: 1)
         content.setVisible(false)
         #expect(subscription.pausedValues == [true])
@@ -823,14 +823,15 @@ struct SystemMetricsPaneContentTests {
         try sendSnapshot(data, seq: 2, sampledAt: fresh)
         #expect(changes.fired)
         #expect(content.snapshot.sampledAt == fresh)
-        #expect(data.subscribes.count == 1)
+        #expect(data.subscribes(service: "host").count == 1)
+        #expect(data.subscribes(service: "processes").count == 1)
     }
 
     @Test func remoteSnapshotArrivingWhileHiddenIsNotPublished() throws {
         let data = FakeRemoteData()
         let content = remoteContent(data, visible: false)
         defer { content.tearDown() }
-        #expect(data.subscribes.map(\.paused) == [true])
+        #expect(data.subscribes.map(\.paused) == [true, true])
         try sendSnapshot(data, seq: 1)
         #expect(content.snapshot == .empty)
     }
@@ -841,14 +842,14 @@ struct SystemMetricsPaneContentTests {
         defer { content.tearDown() }
         content.setVisible(false)
         let error = RemoteDataFixtures.error(.unreachable)
-        try #require(data.subscriptions.last).send(.interrupted(error, attempt: 1, retrying: false))
+        try #require(data.subscription(service: "host")).send(.interrupted(error, attempt: 1, retrying: false))
         #expect(content.remoteStatus == .interrupted(error, lastUpdated: nil))
     }
 
     @Test func remoteTearDownCancelsTheSubscription() throws {
         let data = FakeRemoteData()
         let content = remoteContent(data)
-        let subscription = try #require(data.subscriptions.last)
+        let subscription = try #require(data.subscription(service: "host"))
         content.tearDown()
         #expect(subscription.cancelCount == 1)
         #expect(content.remoteStatus == .connecting)
@@ -867,7 +868,7 @@ struct SystemMetricsPaneContentTests {
         let data = FakeRemoteData()
         let content = remoteContent(data)
         defer { content.tearDown() }
-        let subscription = try #require(data.subscriptions.last)
+        let subscription = try #require(data.subscription(service: "host"))
         subscription.send(.opened(DataOpened(service: "host", version: 1)))
         #expect(content.remoteStatus == .live)
         let changed = ProcessSortChangeFlag()
@@ -878,5 +879,117 @@ struct SystemMetricsPaneContentTests {
         }
         subscription.send(.opened(DataOpened(service: "host", version: 1)))
         #expect(!changed.fired)
+    }
+
+    private func sendList(_ data: FakeRemoteData, seq: UInt64 = 1,
+                          _ list: ProcessListSnapshot = RemoteDataFixtures.macProcessList) throws {
+        try #require(data.subscription(service: "processes")).send(.snapshot(seq: seq, json: try RemoteDataFixtures.json(list)))
+    }
+
+    @Test func remoteContentSortsServerRowsWithTheDefaultSort() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        try sendSnapshot(data, seq: 1)
+        try sendList(data)
+        #expect(content.remoteProcessList == .listed)
+        #expect(content.sortedProcesses.map(\.pid) == [10, 20, 5])
+    }
+
+    @Test func remoteSortChangeResortsServerRows() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        try sendSnapshot(data, seq: 1)
+        try sendList(data)
+        content.setProcessSort(.init(field: .cpu, ascending: true))
+        #expect(content.sortedProcesses.map(\.pid) == [5, 20, 10])
+        try sendList(data, seq: 2, RemoteDataFixtures.linuxProcessList)
+        #expect(content.sortedProcesses.map(\.pid) == [12, 77, 300])
+    }
+
+    @Test func remoteCapKeepsTotalCount() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        try sendSnapshot(data, seq: 1)
+        try sendList(data, RemoteDataFixtures.cappedProcessList(shown: 4_000, total: 5_210))
+        #expect(content.snapshot.processes.count == 4_000)
+        #expect(content.snapshot.processCount == 5_210)
+    }
+
+    @Test func remoteNotPermittedKeepsHostFiguresLive() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        try sendSnapshot(data, seq: 1)
+        try sendList(data)
+        try #require(data.subscription(service: "processes")).send(.ended(RemoteDataFixtures.error(.notPermitted)))
+        #expect(content.remoteProcessList == .notPermitted)
+        #expect(content.remoteStatus == .live)
+        #expect(content.sortedProcesses.isEmpty)
+        var next = RemoteDataFixtures.macSnapshot
+        next.cpu = .init(coreCount: 4, aggregatePercent: 70, perCorePercent: [70, 70, 70, 70])
+        try #require(data.subscription(service: "host")).send(.snapshot(seq: 2, json: try RemoteDataFixtures.json(next)))
+        #expect(content.snapshot.cpu.aggregatePercent == 70)
+    }
+
+    @Test func remoteHidingPausesBothSubscriptions() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        try sendSnapshot(data, seq: 1)
+        content.setVisible(false)
+        try sendList(data)
+        #expect(content.snapshot.processes.isEmpty)
+        content.setVisible(true)
+        #expect(try #require(data.subscription(service: "host")).pausedValues == [true, false])
+        #expect(try #require(data.subscription(service: "processes")).pausedValues == [true, false])
+    }
+
+    @Test func remoteTearDownCancelsBothSubscriptions() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        let host = try #require(data.subscription(service: "host"))
+        let processes = try #require(data.subscription(service: "processes"))
+        content.tearDown()
+        #expect(host.cancelCount == 1)
+        #expect(processes.cancelCount == 1)
+    }
+
+    @Test func equalProcessListStatusWriteDoesNotNotify() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        try sendSnapshot(data, seq: 1)
+        try sendList(data, seq: 1)
+        #expect(content.remoteProcessList == .listed)
+        let changed = ProcessSortChangeFlag()
+        withObservationTracking {
+            _ = content.remoteProcessList
+        } onChange: {
+            changed.fired = true
+        }
+        try sendList(data, seq: 2)
+        #expect(!changed.fired)
+    }
+
+    @Test func twoRemotePanesOpenOneProcessListSubscriptionShape() {
+        let data = FakeRemoteData()
+        let first = remoteContent(data)
+        let second = remoteContent(data)
+        defer { first.tearDown(); second.tearDown() }
+        let opens = data.subscribes(service: "processes")
+        #expect(opens.count == 2)
+        #expect(opens[0] == opens[1])
+    }
+
+    @Test func localSnapshotProcessCountIsTheRowCount() {
+        let row = ProcessRow(pid: 1, name: "a", path: nil, cpuPercent: nil, physFootprintBytes: nil)
+        let snapshot = SystemMetricsSnapshot(thermalState: .nominal, smc: .unavailable, cpu: .unavailable,
+                                             memory: .unavailable, loadAverage: .zero, processes: [row, row],
+                                             sampledAt: nil)
+        #expect(snapshot.processTotalCount == nil)
+        #expect(snapshot.processCount == 2)
     }
 }

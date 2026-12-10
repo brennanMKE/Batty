@@ -40,7 +40,7 @@ struct PaneSourceTests {
         let content = try #require(pane.content as? SystemMetricsPaneContent)
         #expect(content.server == server)
         #expect(content.remoteStatus == .connecting)
-        #expect(data.subscribes.count == 1)
+        #expect(data.subscribes.count == 2)
         let built = try #require(PaneRuntime.makeContent(for: .systemMetrics, source: source) as? SystemMetricsPaneContent)
         #expect(built.server == server)
     }
