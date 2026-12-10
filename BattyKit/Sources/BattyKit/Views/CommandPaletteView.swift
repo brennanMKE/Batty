@@ -284,6 +284,13 @@ struct CommandPaletteView: View {
         } ?? .none
         let shortcuts = ShortcutsStore.shared
         let openSettings = openSettings
+        var reconnectLast: (@MainActor () -> Void)?
+        if store.lastClosedRemoteTab != nil, focusedPane != nil {
+            reconnectLast = {
+                guard let window = store.keyWindowOrFirstRegistered() else { return }
+                store.reconnectLastRemoteTerminal(in: window)
+            }
+        }
         return RemoteTerminalsMenu.paletteCommands(
             state: state,
             hasTerminalPane: focusedPane != nil,
@@ -295,14 +302,15 @@ struct CommandPaletteView: View {
             keyedPin: keyed?.pin,
             defaultPin: defaultPin,
             tab: offers,
+            reconnectLast: reconnectLast,
+            reconnectLastKeyHint: shortcuts.binding(for: .reconnectLastRemoteTerminal).displayString,
             keyHint: { command in
                 switch command {
                 case .control(let action): shortcuts.binding(for: action == .takeControl ? .takeControl : .observeOnly).displayString
                 case .tryAgain: shortcuts.binding(for: .retryRemoteTab).displayString
                 case .forget: shortcuts.binding(for: .forgetRemoteTerminal).displayString
                 case .disconnect: shortcuts.binding(for: .closeTab).displayString
-                // The File menu's fixed End Remote Terminal key.
-                case .end: "\u{2325}\u{2318}W"
+                case .end: shortcuts.binding(for: .endRemoteTerminal).displayString
                 case .remedy: nil
                 }
             },
@@ -314,7 +322,7 @@ struct CommandPaletteView: View {
                 case .remedy: runAfterDismiss { store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() }) }
                 case .forget: Task { await store.forgetRemoteTab(tabID: tabID) }
                 case .disconnect: store.requestCloseTab(id: tabID)
-                case .end: Task { await store.endRemoteTerminal(tabID: tabID) }
+                case .end: store.requestEndRemoteTerminal(tabID: tabID)
                 }
             }
         )
@@ -546,6 +554,10 @@ struct CommandPaletteView: View {
             store.retryRemoteTab(in: window)
         case .forgetRemoteTerminal:
             store.forgetRemoteTab(in: window)
+        case .endRemoteTerminal:
+            store.requestEndRemoteTerminal(in: window)
+        case .reconnectLastRemoteTerminal:
+            store.reconnectLastRemoteTerminal(in: window)
         }
     }
 }

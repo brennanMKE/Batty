@@ -64,6 +64,8 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     case observeOnly
     case retryRemoteTab
     case forgetRemoteTerminal
+    case endRemoteTerminal
+    case reconnectLastRemoteTerminal
 
     public var id: String { rawValue }
 
@@ -113,6 +115,8 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
         case .observeOnly: return String(localized: "Observe Only")
         case .retryRemoteTab: return String(localized: "Try Again")
         case .forgetRemoteTerminal: return String(localized: "Forget")
+        case .endRemoteTerminal: return String(localized: "End Remote Terminal")
+        case .reconnectLastRemoteTerminal: return String(localized: "Reconnect Last Remote Terminal")
         }
     }
 
@@ -212,7 +216,9 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
             return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .option]).rawValue)
         case .createRemoteTerminal:
             return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue)
-        case .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal:
+        case .endRemoteTerminal:
+            return ShortcutBinding(key: "w", modifiers: EventModifiers([.command, .option]).rawValue)
+        case .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .reconnectLastRemoteTerminal:
             return .unbound
         }
     }
@@ -223,7 +229,8 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     /// `dispatchesWhileGateClosed`.
     public var gate: ShortcutGate? {
         switch self {
-        case .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal:
+        case .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal,
+             .endRemoteTerminal, .reconnectLastRemoteTerminal:
             return .remoteTerminals
         default:
             return nil

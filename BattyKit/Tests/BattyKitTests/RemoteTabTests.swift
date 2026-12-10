@@ -70,11 +70,11 @@ struct RemoteTabTests {
         pane.addRemoteTab(spec())
         pane.addRemoteTab(spec())
         let store = makeStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))])
-        #expect(QuitConfirmation.terminalCount(store: store) == QuitTerminalCount(open: 1, closing: 1))
+        #expect(QuitConfirmation.terminalCount(store: store) == QuitTerminalCount(open: 1, closing: 1, remoteRunning: 2))
 
         let remoteOnly = remoteOnlyPane()
         let other = makeStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(remoteOnly)))])
-        #expect(QuitConfirmation.terminalCount(store: other) == QuitTerminalCount(open: 0, closing: 0))
+        #expect(QuitConfirmation.terminalCount(store: other) == QuitTerminalCount(open: 0, closing: 0, remoteRunning: 1))
     }
 
     @Test func remoteTabsAreNotCaptured() throws {
@@ -528,7 +528,7 @@ struct RemoteTabModelTests {
         #expect(model.stripText == nil)
         // The pending strip was cancelled with it.
         #expect(clock.pendingCount == 0)
-        #expect(model.chipIndicator.systemImage == "eye")
+        #expect(model.chipIndicator(title: "zsh").systemImage == "eye")
         #expect(model.statusLine == "Observing on gordon")
     }
 
@@ -693,7 +693,7 @@ struct RemoteTabModelTests {
         model.apply(demoted("MacBook Pro"))
         model.apply(demoted("MacBook Pro"))
         #expect(model.glyphPulse == 1)
-        #expect(model.chipIndicator.systemImage == "eye")
+        #expect(model.chipIndicator(title: "zsh").systemImage == "eye")
         model.apply(demoted(nil, sequence: 2))
         #expect(model.glyphPulse == 2)
     }
@@ -779,8 +779,8 @@ struct RemoteTabModelTests {
     @Test func unreachableGlyphIsNetworkSlash() {
         let model = model()
         model.apply(snapshot(.unreachable))
-        #expect(model.chipIndicator.systemImage == "network.slash")
-        #expect(!model.chipIndicator.dimmed)
+        #expect(model.chipIndicator(title: "zsh").systemImage == "network.slash")
+        #expect(!model.chipIndicator(title: "zsh").dimmed)
     }
 
     @Test func missedOutputShowsInTheStripThenClears() async {
@@ -798,5 +798,60 @@ struct RemoteTabModelTests {
         #expect(model.stripText == nil)
         model.apply(live)
         #expect(model.stripText == nil)
+    }
+
+    final class DimLog { var values: [Bool] = [] }
+
+    @Test func dimsScreenAfterStripDelayWhileReconnecting() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        let log = DimLog()
+        model.onDimsScreenChange = { log.values.append($0) }
+        model.apply(snapshot(.live(.controller)))
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        #expect(!model.dimsScreen)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: RemoteTabModel.stripDelay) == 1)
+        await model.stripTask?.value
+        #expect(model.dimsScreen)
+        #expect(log.values == [true])
+    }
+
+    @Test func dimsScreenClearsWhenLive() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        let log = DimLog()
+        model.onDimsScreenChange = { log.values.append($0) }
+        model.apply(snapshot(.live(.controller)))
+        model.apply(snapshot(.unreachable))
+        #expect(model.dimsScreen)
+        model.apply(snapshot(.live(.controller)))
+        #expect(!model.dimsScreen)
+        #expect(model.stripText == nil)
+        #expect(log.values == [true, false])
+    }
+
+    @Test func quickReconnectNeverDims() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        let log = DimLog()
+        model.onDimsScreenChange = { log.values.append($0) }
+        model.apply(snapshot(.live(.controller)))
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        #expect(await clock.waitForSleepers(1))
+        model.apply(snapshot(.live(.controller)))
+        #expect(clock.pendingCount == 0)
+        #expect(!model.dimsScreen)
+        #expect(log.values.isEmpty)
+    }
+
+    @Test func endedDoesNotDim() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        model.apply(snapshot(.live(.controller)))
+        model.apply(snapshot(.ended(exitCode: 0)))
+        #expect(!model.dimsScreen)
+        let gone = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        gone.apply(snapshot(.stopped(.gone)))
+        #expect(gone.dimsScreen)
     }
 }

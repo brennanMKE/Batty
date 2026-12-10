@@ -96,6 +96,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
             RemoteInputCue.noteKeyDown(event)
             return PlainShellKeyRewrite.rewrite(event)
         }
+        CloseAllAlternateGuard.install(store: AppStateStore.shared)
         TerminalClickFocusMonitor.start()
         CopyDiagnostics.start()
         appearanceObserver = AppearanceObserver(store: AppStateStore.shared)

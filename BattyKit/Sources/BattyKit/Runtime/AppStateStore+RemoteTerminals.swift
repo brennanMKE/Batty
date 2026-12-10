@@ -1,6 +1,7 @@
 // AppStateStore+RemoteTerminals.swift
 
 import AppKit
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import OSLog
@@ -17,6 +18,13 @@ enum NewRemoteTerminalOutcome: Equatable {
 enum RemoteCreatePlacement: Equatable {
     case tab
     case split(SplitDirection)
+}
+
+/// A remote Tab closed in this launch, for Reconnect Last Remote Terminal.
+public struct ClosedRemoteTab: Equatable, Sendable {
+    public var server: RemoteServerRef
+    public var terminalID: String
+    public var role: TerminalRole
 }
 
 enum RemoteCreateOutcome: Equatable {
@@ -304,10 +312,141 @@ extension AppStateStore {
         }
         let result = await bridge.endOnServer()
         if case .failure(.belfry(.http(404, _))) = result {
-            closeTab(id: tabID)
+            closeTabUnrecorded(id: tabID)
             return .success(())
         }
         return result
+    }
+
+    /// Closes a remote Tab whose terminal is gone, so Reconnect Last Remote
+    /// Terminal doesn't offer it.
+    func closeTabUnrecorded(id tabID: UUID) {
+        remoteTabsClosingUnrecorded.insert(tabID)
+        defer { remoteTabsClosingUnrecorded.remove(tabID) }
+        closeTab(id: tabID)
+    }
+
+    /// End Remote Terminal, asking first when other clients are attached
+    /// or when that can't be looked up. Nil when End doesn't apply (the
+    /// caller beeps); otherwise the lookup, for tests to await. A press
+    /// while this Tab's lookup or terminate runs, or its sheet shows, does
+    /// nothing. A Tab closed or replaced during the lookup is dropped.
+    /// `window` nil is the Window holding the Tab. Call from user-event
+    /// handlers.
+    @discardableResult
+    func requestEndRemoteTerminal(tabID: UUID, in window: WindowRuntime? = nil) -> Task<Void, Never>? {
+        guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteTabOffers(for: tab).end,
+              let bridge = tab.remoteBridge, let remote = tab.remote,
+              let window = window ?? windows.first(where: { $0.locate(tabID: tabID) != nil }) else { return nil }
+        if let running = remoteEndsInFlight[tabID] { return running.task }
+        if window.pendingRemoteEnd?.tabID == tabID { return Task {} }
+        let title = TabTitleFormatter.chipTitle(for: tab)
+        let server = remote.server.name
+        logger.notice("end remote terminal requested: tab \(tabID, privacy: .public)")
+        return runRemoteEnd(tabID: tabID) { [weak window] store in
+            let others = await bridge.attachedClients()
+            guard let window, window.locate(tabID: tabID) != nil,
+                  let current = store.remoteTabs().first(where: { $0.id == tabID }), current.remoteBridge === bridge,
+                  store.remoteTabOffers(for: current).end else {
+                logger.notice("end remote terminal dropped: tab \(tabID, privacy: .public) closed during the lookup")
+                return
+            }
+            if others == 0 {
+                await store.endRemoteTerminal(tabID: tabID)
+                return
+            }
+            window.pendingRemoteEnd = PendingRemoteEnd(
+                tabID: tabID, terminalTitle: title, server: server, others: others, bridge: bridge)
+        }
+    }
+
+    /// The End sheet's confirm. Ends nothing when the Tab is no longer a
+    /// remote Tab on the bridge the sheet asked about, or End no longer
+    /// applies (its terminal ended while the sheet showed).
+    func confirmRemoteEnd(_ request: PendingRemoteEnd) {
+        let tabID = request.tabID
+        guard let tab = remoteTabs().first(where: { $0.id == tabID }), let bridge = tab.remoteBridge,
+              bridge === request.bridge, remoteTabOffers(for: tab).end else {
+            logger.notice("end remote terminal confirm dropped: tab \(tabID, privacy: .public) changed while the sheet showed")
+            return
+        }
+        runRemoteEnd(tabID: tabID) { store in await store.endRemoteTerminal(tabID: tabID) }
+    }
+
+    /// Runs one End step for `tabID`, kept in `remoteEndsInFlight` until it
+    /// finishes.
+    @discardableResult
+    func runRemoteEnd(tabID: UUID, _ work: @escaping @MainActor (AppStateStore) async -> Void) -> Task<Void, Never> {
+        let token = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await work(self)
+            if self.remoteEndsInFlight[tabID]?.token == token { self.remoteEndsInFlight[tabID] = nil }
+        }
+        remoteEndsInFlight[tabID] = (token, task)
+        return task
+    }
+
+    /// End Remote Terminal on the focused remote Tab.
+    @discardableResult
+    func requestEndRemoteTerminal(in window: WindowRuntime) -> Task<Void, Never>? {
+        guard let tab = focusedRemoteTab(in: window) else { return nil }
+        return requestEndRemoteTerminal(tabID: tab.id, in: window)
+    }
+
+    /// *End Remote Terminal…* when the Tab already knows another client
+    /// controls the terminal, so ending asks first; otherwise without the
+    /// ellipsis. Whether it asks is decided by a lookup when chosen.
+    func endRemoteTerminalTitle(for tab: TabRuntime?) -> String {
+        if let control = tab?.remote?.control, control.controllerName != nil, !control.heldByThisMac,
+           case .live(.observer)? = tab?.remote?.connection {
+            return String(localized: "End Remote Terminal\u{2026}")
+        }
+        return String(localized: "End Remote Terminal")
+    }
+
+    /// Records the last closing remote Tab whose terminal still runs, for
+    /// Reconnect Last Remote Terminal. Called from every close path while
+    /// the Tabs are still in the tree.
+    func noteClosingRemoteTabs(_ ids: Set<UUID>) {
+        guard !HostTerminalLifecycle.isTerminating else { return }
+        var record: ClosedRemoteTab?
+        for tab in remoteTabs() where ids.contains(tab.id) && !remoteTabsClosingUnrecorded.contains(tab.id) {
+            guard let remote = tab.remote, let terminalID = remote.terminalID else { continue }
+            let connection = tab.remoteBridge?.currentConnection ?? remote.connection
+            switch connection {
+            case .ended, .stopped(.gone): continue
+            default: break
+            }
+            let role: TerminalRole = connection == .live(.controller) ? .controller : .observer
+            record = ClosedRemoteTab(server: remote.server, terminalID: terminalID, role: role)
+        }
+        if let record, record != lastClosedRemoteTab { lastClosedRemoteTab = record }
+    }
+
+    /// Reopens the last remote Tab closed in this launch in `window`'s
+    /// focused terminal Pane, in its old role. It reopens as a restore, so
+    /// the bridge asks the server first: a controller reopen observes while
+    /// another client or another Tab here holds control, and a terminal
+    /// that ended meanwhile shows as ended. A Tab here already showing that
+    /// terminal is selected instead. Nil when there is nothing to reopen.
+    /// Call from user-event handlers.
+    @discardableResult
+    func reconnectLastRemoteTerminal(in window: WindowRuntime) -> TabRuntime? {
+        guard remoteMenuState().isVisible, let record = lastClosedRemoteTab,
+              let session = window.selectedSession, let pane = session.focusedTerminalPane else { return nil }
+        if let open = remoteTabs().first(where: { $0.remote?.terminalID == record.terminalID && $0.remote?.server.pin == record.server.pin }) {
+            lastClosedRemoteTab = nil
+            if let (owner, location) = windows.lazy.compactMap({ w in w.locate(tabID: open.id).map { (w, $0) } }).first {
+                owner.jumpToTab(sessionID: location.session.id, tabID: open.id)
+            }
+            return open
+        }
+        let spec = remoteTabSpecFactory(record.server, .restore(terminalID: record.terminalID, savedRole: record.role))
+        guard let tab = openRemoteTerminal(spec, inPaneID: pane.id) else { return nil }
+        lastClosedRemoteTab = nil
+        logger.notice("reconnect last remote terminal: tab \(tab.id, privacy: .public) as \(record.role.rawValue, privacy: .public)")
+        return tab
     }
 
     /// What Start My Own needs for a remote Tab: the Tab, its Session, the
@@ -408,7 +547,7 @@ extension AppStateStore {
               let bridge = tab.remoteBridge else { return .failure(.other("Forget doesn't apply to this Tab.")) }
         logger.notice("forget: tab \(tabID, privacy: .public)")
         let result = await bridge.forgetOnServer()
-        if case .success = result { closeTab(id: tabID) }
+        if case .success = result { closeTabUnrecorded(id: tabID) }
         return result
     }
 

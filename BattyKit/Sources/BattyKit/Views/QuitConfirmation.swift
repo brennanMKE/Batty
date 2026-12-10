@@ -6,6 +6,9 @@ import Foundation
 struct QuitTerminalCount: Equatable {
     var open: Int
     var closing: Int
+    /// Remote Tabs whose terminals keep running on their servers. Never
+    /// counted in `open`, so they never make the alert appear.
+    var remoteRunning: Int = 0
 }
 
 @MainActor
@@ -78,6 +81,19 @@ public enum QuitConfirmation {
     /// snapshot can't keep. When every terminal is held, the alert appears
     /// only for such Reminders that would be cancelled.
     static func alertText(count: QuitTerminalCount, keepsTerminals: Bool, pendingReminders: Int, remindersStillNotify: Bool) -> String? {
+        guard let text = localAlertText(count: count, keepsTerminals: keepsTerminals, pendingReminders: pendingReminders, remindersStillNotify: remindersStillNotify) else { return nil }
+        guard let remote = remoteSentence(count.remoteRunning) else { return text }
+        return text + " " + remote
+    }
+
+    static func remoteSentence(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1
+            ? String(localized: "1 remote terminal keeps running on its server.")
+            : String(localized: "\(count) remote terminals keep running on their servers.")
+    }
+
+    private static func localAlertText(count: QuitTerminalCount, keepsTerminals: Bool, pendingReminders: Int, remindersStillNotify: Bool) -> String? {
         guard count.open > 0 else { return nil }
         guard keepsTerminals else {
             return informativeText(openTabs: count.open, pendingReminders: pendingReminders, remindersStillNotify: remindersStillNotify)
@@ -137,6 +153,7 @@ public enum QuitConfirmation {
                     // A remote Tab's terminal runs on its server; quitting only detaches.
                     let local = pane.tabs.filter { !$0.isRemote }
                     count.open += local.count
+                    count.remoteRunning += pane.tabs.filter { $0.remote?.keepsRunningOnServer == true }.count
                     count.closing += local.filter { !$0.keepsRunningAfterQuit }.count
                 }
             }

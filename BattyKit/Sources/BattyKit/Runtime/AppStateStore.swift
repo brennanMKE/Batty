@@ -211,6 +211,15 @@ public final class AppStateStore {
     /// Set when the launch restored a remote Tab (#0847) or a Project
     /// Session that opens on a server, or such a Project opened (#0855).
     @ObservationIgnored var followsRemoteServerNames = false
+    /// The last remote Tab closed in this launch that Reconnect Last Remote
+    /// Terminal can reopen. In memory only.
+    public internal(set) var lastClosedRemoteTab: ClosedRemoteTab?
+    /// Remote Tabs closing because their terminal was ended or forgotten,
+    /// which Reconnect Last Remote Terminal must not record.
+    @ObservationIgnored var remoteTabsClosingUnrecorded: Set<UUID> = []
+    /// End Remote Terminal's lookup or terminate still running, per Tab, so
+    /// a second press doesn't start another.
+    @ObservationIgnored var remoteEndsInFlight: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// The first ask for this Mac's own Belfry key hashes; tests await it.
     @ObservationIgnored var localKeyProbe: Task<Void, Never>?
     /// The launch snapshot's remote copy, when a closed gate kept its remote
@@ -3300,6 +3309,11 @@ public final class AppStateStore {
         }
         window.tabsClosingHandler = { [weak self] ids in
             self?.cancelAIWork(forClosingTabIDs: ids)
+            self?.noteClosingRemoteTabs(ids)
+            for id in ids { self?.remoteEndsInFlight[id] = nil }
+        }
+        window.remoteEndHandler = { [weak self] request in
+            self?.confirmRemoteEnd(request)
         }
         window.sessionClosingHandler = { [weak self] id in
             self?.cancelNameSuggestion(forSessionID: id)

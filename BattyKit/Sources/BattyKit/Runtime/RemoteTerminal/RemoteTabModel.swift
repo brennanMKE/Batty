@@ -57,6 +57,9 @@ public final class RemoteTabModel {
     public private(set) var glyphPulse = 0
     /// The once-per-Mac read-only callout under the chip.
     public private(set) var readOnlyHintVisible = false
+    /// The last screen is dimmed: reconnecting, can't connect or gone, once
+    /// the strip shows, so a quick reconnect doesn't flash. Clears with it.
+    public private(set) var dimsScreen = false
 
     @ObservationIgnored private let clock: any SchedulingClock
     /// The pending delayed strip write; tests await it.
@@ -84,6 +87,8 @@ public final class RemoteTabModel {
     @ObservationIgnored var announceReadOnly: @MainActor () -> Void = {
         AccessibilityNotification.Announcement(String(localized: "Read-only")).post()
     }
+    /// Called when `dimsScreen` changes, from a stream event or the strip's delay.
+    @ObservationIgnored var onDimsScreenChange: (@MainActor (Bool) -> Void)?
     /// Called from `apply` when `observedGrid` changes.
     @ObservationIgnored var onObservedGridChange: (@MainActor (TerminalGrid?) -> Void)?
     @ObservationIgnored private var displaysAsObserver = false
@@ -173,17 +178,25 @@ public final class RemoteTabModel {
             serverName: server.name, gateOpen: gateOpen, canControlOnServer: canControlOnServer)
     }
 
-    /// The chip's glyph and whether it is dimmed.
-    public var chipIndicator: BattyTabChip.RemoteIndicator {
-        let (symbol, dimmed): (String, Bool) = switch connection {
-        case .live(.controller): ("network", false)
-        case .live(.observer): ("eye", false)
-        case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true)
-        case .stopped, .unreachable: ("network.slash", false)
-        case .ended: ("stop.circle", true)
+    /// The chip's glyph, its motion and tint, the title's dimming, and the
+    /// tooltips, for a chip titled `title`.
+    public func chipIndicator(title: String) -> BattyTabChip.RemoteIndicator {
+        let (symbol, dimmed, rotates, titleDimmed, tint): (String, Bool, Bool, Bool, BattyTabChip.RemoteIndicator.Tint) = switch connection {
+        case .live(.controller): ("network", false, false, false, .secondary)
+        case .live(.observer): ("eye", false, false, false, .secondary)
+        case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true, true, true, .secondary)
+        case .stopped, .unreachable: ("network.slash", false, false, true, .warning)
+        case .ended: ("stop.circle", true, false, true, .secondary)
         }
-        return BattyTabChip.RemoteIndicator(systemImage: symbol, dimmed: dimmed, server: server.name)
+        return BattyTabChip.RemoteIndicator(
+            systemImage: symbol, dimmed: dimmed, server: server.name, rotates: rotates, titleDimmed: titleDimmed, tint: tint,
+            help: RemoteTabStatusText.chipHelp(title: title, connection: connection, server: server.name, control: control),
+            closeHelp: keepsRunningOnServer ? RemoteTabStatusText.closeHelp(server: server.name) : nil)
     }
+
+    /// Whether the terminal still runs on its server once this Tab closes:
+    /// live, connecting, reconnecting or unreachable.
+    public var keepsRunningOnServer: Bool { connection.isConnectedOrConnecting }
 
     /// Calls `body` once, from a later `apply`, with the terminal id as soon
     /// as it is known, or with nil if the terminal stops or ends first. A
@@ -351,6 +364,7 @@ public final class RemoteTabModel {
         stripTask?.cancel()
         stripTask = nil
         let state = connection
+        defer { updateDimsScreen() }
         switch state {
         case .live:
             stripText = nil
@@ -367,7 +381,18 @@ public final class RemoteTabModel {
                 await clock.sleep(for: Self.stripDelay)
                 guard !Task.isCancelled, let self, connection == state else { return }
                 stripText = RemoteTabStatusText.strip(state, server: server.name)
+                updateDimsScreen()
             }
         }
+    }
+
+    private func updateDimsScreen() {
+        let dims: Bool = switch connection {
+        case .reconnecting, .unreachable, .stopped: stripText != nil
+        case .connecting, .live, .ended: false
+        }
+        guard dims != dimsScreen else { return }
+        dimsScreen = dims
+        onDimsScreenChange?(dims)
     }
 }

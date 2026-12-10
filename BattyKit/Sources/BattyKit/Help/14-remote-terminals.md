@@ -51,13 +51,18 @@ A quick create uses the focused Tab's server when it is remote, else the default
 
 A remote Tab's chip shows the server's name after its title and a small symbol: a network symbol while you control it, an eye while you observe it. While Batty connects or reconnects, a strip in the Pane says so ("Reconnecting to gordon…"). If the connection drops, Batty keeps trying, waiting a little longer each time, up to 30 seconds. When the Mac loses the network, sleeps, or can't reach the server on the network it's on (another Wi-Fi or tailnet, for example), the Tab says so and stops trying; it reconnects as soon as the network changes or the Mac wakes. A server that restarts in place is reconnected at once. The terminal keeps running on the server meanwhile. If someone else took control while you were away, the Tab comes back as an observer. If the server's replay no longer reaches back to what the Tab last showed, the strip says some output was missed while disconnected. Right-click the Tab to see its status, and choose **Try Again** to try at once; it is also in the Tab menu and the Command Palette. When the fix is in Settings, for example a server that is no longer paired, **Open Settings…** appears beside Try Again. Try Again and Forget have no shortcut until you set one in **Settings › Shortcuts**.
 
+While a remote Tab connects or reconnects, its symbol turns slowly (it stays still with Reduce Motion) and its title is dimmed. A Tab that can't connect shows an orange symbol. While it reconnects, once the strip shows, the last screen is dimmed: you can still select and copy its text, and typing does nothing until it is back. When a Tab's chip is narrow, the server's name after the title is dropped first; hover over the chip to see the title, the server and whether you control or observe it. Hover over the close button to see that the terminal keeps running on the server.
+
 **File › Show Remote Terminals…** lists the terminals on each Paired Server: who controls each one, how many observe it, and when it started. From the list you can **Show Tab** (one already open here), **Control** or **Observe** one, **End Remote Terminal…**, or **Forget** one that has ended.
 
 ## Disconnect or End
 
 - **⌘W**, or **Disconnect** in the Tab's context menu, closes the Tab on this Mac. The terminal keeps running on the server, and you can open it again from Show Remote Terminals.
-- **File › End Remote Terminal** (⌥⌘W), also in the Tab's context menu, ends the terminal on the server. Its program stops, and the Tab closes.
-- **Tab › Forget**, on a Tab whose terminal has ended, removes the terminal from the server's list, so Show Remote Terminals no longer shows it, and closes the Tab. If the server refuses, the Tab stays and says why.
+- **File › End Remote Terminal** (⌥⌘W), also in the Tab's context menu, ends the terminal on the server. Its program stops, and the Tab closes. When another Mac or an agent is also attached to it, Batty asks first, and Return doesn't end it. You can change ⌥⌘W in **Settings › Shortcuts**. While Remote Terminals is on, ⌥⌘W never closes all Windows: on a local Tab it does nothing.
+- **Tab › Forget**, also in the Tab's context menu, on a Tab whose terminal has ended, removes the terminal from the server's list, so Show Remote Terminals no longer shows it, and closes the Tab. If the server refuses, the Tab stays and says why.
+- **Tab › Reconnect Last Remote Terminal** reopens the last remote Tab you closed since Batty opened, in the focused Pane, as controller or observer as it was before (it observes if someone else has taken control meanwhile). It has no shortcut until you set one.
+
+Closing a Session or Tabs never asks because of remote Tabs. When Batty asks anyway, for a program running in a local Tab, it says the remote terminals keep running, and so does the quit alert.
 
 The Command Palette lists **Disconnect** and **End Remote Terminal** for the focused remote Tab while they apply, and **Forget** once its terminal has ended.
 

@@ -895,6 +895,74 @@ nonisolated struct RemoteTerminalBridgeTests {
         open.events(.ended(.gone, terminal: nil))
         #expect(harness.bridge.persistedRecord == nil)
     }
+
+    @Test func attachedClientsReadsListedTerminal() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.channel.reply { call in
+            guard case .terminals = call else { return .success(.done) }
+            return .success(.terminals([TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: "me", observerCount: 2)]))
+        }
+        #expect(await harness.bridge.attachedClients() == 2)
+    }
+
+    @Test func attachedClientsNilWhenListFails() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.channel.reply { _ in .failure(.other("offline")) }
+        #expect(await harness.bridge.attachedClients() == nil)
+        harness.channel.reply { _ in .success(.terminals([])) }
+        #expect(await harness.bridge.attachedClients() == nil)
+    }
+
+    /// Live and positioned, so a plain reattach would ask from the offset reached.
+    private func liveWithPosition(_ harness: Harness) async throws -> FakeRemoteChannel.Open {
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 0, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replayEnd))
+        return open
+    }
+
+    @Test func unattachedOutputPastCapReattachesOnSurfaceAttach() async throws {
+        let harness = Harness()
+        let open = try await liveWithPosition(harness)
+        open.events(.frame(.output(Data(count: RemoteTerminalBridge.detachedOutputCap + 1))))
+        harness.sink.reset()
+        harness.bridge.surfaceAttached()
+        let second = try await harness.nextOpen()
+        #expect(second.since == 0)
+        #expect(second.role == .controller)
+        second.events(.frame(.replay(Data("y".utf8))))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Data("y".utf8))])
+        // Once only.
+        let before = harness.bridge.pendingAttach
+        harness.bridge.surfaceAttached()
+        #expect(harness.bridge.pendingAttach == before)
+    }
+
+    @Test func unattachedOutputUnderCapDoesNotReattach() async throws {
+        let harness = Harness()
+        let open = try await liveWithPosition(harness)
+        open.events(.frame(.output(Data(count: RemoteTerminalBridge.detachedOutputCap))))
+        let before = harness.bridge.pendingAttach
+        harness.bridge.surfaceAttached()
+        #expect(harness.bridge.pendingAttach == before)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func outputAfterAttachNeverReattaches() async throws {
+        let harness = Harness()
+        let open = try await liveWithPosition(harness)
+        harness.bridge.surfaceAttached()
+        open.events(.frame(.output(Data(count: RemoteTerminalBridge.detachedOutputCap + 1))))
+        let before = harness.bridge.pendingAttach
+        harness.bridge.surfaceAttached()
+        #expect(harness.bridge.pendingAttach == before)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
 }
 
 // MARK: - Project slots (#0855)

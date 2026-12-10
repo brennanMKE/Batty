@@ -1,0 +1,624 @@
+// RemoteTabFinishingTests.swift
+
+import AppKit
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// Shared setup: a live remote Tab on gordon in the fixture's first Pane.
+@MainActor
+enum RemoteFinishing {
+    nonisolated static let server = RemoteServerRef(pin: "aa11", name: "gordon")
+
+    nonisolated static func info(observers: Int, controller: String?) -> TerminalInfo {
+        TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, observerCount: observers)
+    }
+
+    nonisolated static func listing(_ info: TerminalInfo) -> (GatewayCall) -> Result<GatewayReply, GatewayCallError> {
+        { call in
+            if case .terminals = call { return .success(.terminals([info])) }
+            return .success(.done)
+        }
+    }
+
+    static func openLive(_ f: RemoteCreateFixture, channel: FakeRemoteChannel, role: TerminalRole) async throws -> TabRuntime {
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: role), channel: channel, clock: TestClock())
+        let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        let bridge = try #require(tab.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayEnd))
+        tab.remote?.apply(bridge.snapshot)
+        #expect(tab.remote?.connection == .live(role))
+        return tab
+    }
+
+    nonisolated static func isTerminate(_ call: GatewayCall) -> Bool {
+        if case .terminate = call { true } else { false }
+    }
+
+    nonisolated static func isList(_ call: GatewayCall) -> Bool {
+        if case .terminals = call { true } else { false }
+    }
+
+    /// Answers `.terminals` with `info` and `.info` with a server offering `ifUncontrolled`.
+    nonisolated static func serving(_ info: TerminalInfo) -> (GatewayCall) -> Result<GatewayReply, GatewayCallError> {
+        { call in
+            switch call {
+            case .terminals: .success(.terminals([info]))
+            case .info: .success(.info(ServerInfo(name: "gordon", serverVersion: "1", keyHash: server.pin, capabilities: [ServerCapability.streamIfUncontrolled])))
+            default: .success(.done)
+            }
+        }
+    }
+
+    /// Closes a live controller Tab on t1, then reopens it with Reconnect
+    /// Last on `channel`; returns the reopened Tab's first stream.
+    static func reconnectLastController(_ f: RemoteCreateFixture, channel: FakeRemoteChannel) async throws -> FakeRemoteChannel.Open {
+        let tab = try await openLive(f, channel: FakeRemoteChannel(), role: .controller)
+        f.store.closeTab(id: tab.id)
+        #expect(f.store.lastClosedRemoteTab?.role == .controller)
+        f.store.remoteTabSpecFactory = { server, request in
+            RemoteTabSpec(server: server, request: request, channel: channel, clock: TestClock())
+        }
+        let reopened = try #require(f.store.reconnectLastRemoteTerminal(in: f.window))
+        try #require(reopened.remoteBridge).handleResize(TerminalGrid(columns: 80, rows: 24))
+        return try #require(await channel.opens.next())
+    }
+}
+
+@MainActor
+struct RemoteTabEndTests {
+    private let server = RemoteFinishing.server
+
+    @Test func optionCommandWOnLocalTabIsSwallowed() {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        #expect(f.store.isShortcutGateOpen(.remoteTerminals))
+        let windows = f.store.windows.count
+        let sessions = f.window.sessions.count
+        let tabs = f.firstPane.tabs.count
+        #expect(f.store.requestEndRemoteTerminal(in: f.window) == nil)
+        BattyShortcuts.perform(.endRemoteTerminal, in: f.window, appStore: f.store)
+        #expect(f.store.windows.count == windows)
+        #expect(f.window.sessions.count == sessions)
+        #expect(f.firstPane.tabs.count == tabs)
+        #expect(f.window.pendingRemoteEnd == nil)
+    }
+
+    @Test func endWithNoOtherClientsEndsWithoutConfirmation() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 0, controller: "This Mac")))
+        _ = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let task = try #require(f.store.requestEndRemoteTerminal(in: f.window))
+        await task.value
+        let call = await channel.calls.next(where: RemoteFinishing.isTerminate)
+        #expect(call == .terminate(server.target, id: "t1"))
+        #expect(f.window.pendingRemoteEnd == nil)
+    }
+
+    @Test func endWithObserverAttachedAsksFirst() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 1, controller: "This Mac")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let task = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await task.value
+        let pending = try #require(f.window.pendingRemoteEnd)
+        #expect(pending.others == 1)
+        #expect(pending.tabID == tab.id)
+        #expect(pending.server == "gordon")
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+        f.window.confirmPendingRemoteEnd()
+        #expect(f.window.pendingRemoteEnd == nil)
+        let call = await channel.calls.next(where: RemoteFinishing.isTerminate)
+        #expect(call == .terminate(server.target, id: "t1"))
+    }
+
+    @Test func endFromObserverTabCountsControllerAsOther() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 1, controller: "MacBook Pro")))
+        _ = try await RemoteFinishing.openLive(f, channel: channel, role: .observer)
+        let task = try #require(f.store.requestEndRemoteTerminal(in: f.window))
+        await task.value
+        #expect(f.window.pendingRemoteEnd?.others == 1)
+    }
+
+    @Test func endWhenLookupFailsAsks() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        _ = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        channel.reply { _ in .failure(.other("offline")) }
+        let task = try #require(f.store.requestEndRemoteTerminal(in: f.window))
+        await task.value
+        let pending = try #require(f.window.pendingRemoteEnd)
+        #expect(pending.others == nil)
+        #expect(pending.message == "Other Macs may be viewing it. Anything running in it will stop.")
+    }
+
+    @Test func cancelPendingRemoteEndSendsNothing() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 2, controller: "This Mac")))
+        _ = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let task = try #require(f.store.requestEndRemoteTerminal(in: f.window))
+        await task.value
+        #expect(f.window.pendingRemoteEnd?.others == 2)
+        f.window.cancelPendingRemoteEnd()
+        #expect(f.window.pendingRemoteEnd == nil)
+        f.window.confirmPendingRemoteEnd()
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+    }
+
+    @Test func endTitleHasAnEllipsisOnlyWhenAnotherClientIsKnownToControl() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .observer)
+        #expect(f.store.endRemoteTerminalTitle(for: tab) == "End Remote Terminal")
+        let control = RemoteControlInfo(controllerName: "MacBook Pro", heldByThisMac: false, creatorIsMine: nil, creatorOnlyByOther: false)
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer), control: control))
+        #expect(f.store.endRemoteTerminalTitle(for: tab) == "End Remote Terminal\u{2026}")
+        #expect(f.store.endRemoteTerminalTitle(for: f.firstPane.tabs[0]) == "End Remote Terminal")
+    }
+
+    @Test(arguments: [0, 1])
+    func endDroppedWhenTabClosesDuringLookup(observers: Int) async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: observers, controller: "This Mac")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let task = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        f.store.closeTab(id: tab.id)
+        #expect(f.store.remoteEndsInFlight[tab.id] == nil)
+        await task.value
+        #expect(f.window.pendingRemoteEnd == nil)
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+    }
+
+    /// A sheet showing for a Tab with 2 observers on `channel`.
+    private func showSheet(_ f: RemoteCreateFixture, channel: FakeRemoteChannel) async throws -> TabRuntime {
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 2, controller: "This Mac")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let task = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await task.value
+        #expect(f.window.pendingRemoteEnd?.tabID == tab.id)
+        return tab
+    }
+
+    @Test func closeTabWhileSheetShowsDismissesIt() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let tab = try await showSheet(f, channel: channel)
+        f.store.closeTab(id: tab.id)
+        #expect(f.window.pendingRemoteEnd == nil)
+        #expect(f.store.remoteEndsInFlight[tab.id] == nil)
+        f.window.confirmPendingRemoteEnd()
+        #expect(f.store.remoteEndsInFlight[tab.id] == nil)
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+    }
+
+    @Test func removeSessionWhileSheetShowsDismissesIt() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let tab = try await showSheet(f, channel: channel)
+        let session = try #require(f.window.sessions.first { session in
+            session.tree.allPanes.contains { pane in pane.tabs.contains { $0.id == tab.id } }
+        })
+        f.store.removeSession(id: session.id)
+        #expect(f.window.pendingRemoteEnd == nil)
+        f.window.confirmPendingRemoteEnd()
+        #expect(f.store.remoteEndsInFlight[tab.id] == nil)
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+    }
+
+    @Test func confirmAfterTerminalEndedWhileSheetShowsSendsNoTerminate() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 2, controller: "This Mac")))
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .controller), channel: channel, clock: TestClock())
+        let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        let bridge = try #require(tab.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayEnd))
+        tab.remote?.apply(bridge.snapshot)
+        let task = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await task.value
+        #expect(f.window.pendingRemoteEnd?.tabID == tab.id)
+
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        tab.remote?.apply(bridge.snapshot)
+        #expect(tab.remote?.connection == .ended(exitCode: 0))
+        #expect(f.window.locate(tabID: tab.id) != nil)
+        f.window.confirmPendingRemoteEnd()
+        #expect(f.store.remoteEndsInFlight[tab.id] == nil)
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+    }
+
+    @Test func confirmForAnotherBridgeSendsNoTerminate() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let tab = try await showSheet(f, channel: channel)
+        let shown = try #require(f.window.pendingRemoteEnd)
+        f.window.pendingRemoteEnd = PendingRemoteEnd(
+            tabID: tab.id, terminalTitle: shown.terminalTitle, server: shown.server, others: shown.others
+        )
+        f.window.confirmPendingRemoteEnd()
+        #expect(f.store.remoteEndsInFlight[tab.id] == nil)
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+    }
+
+    @Test func endDoublePressWithNoOtherClientsTerminatesOnce() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 0, controller: "This Mac")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let first = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        let second = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await first.value
+        await second.value
+        #expect(channel.calls.buffered.filter(RemoteFinishing.isList).count == 1)
+        #expect(channel.calls.buffered.filter(RemoteFinishing.isTerminate).count == 1)
+        #expect(f.window.pendingRemoteEnd == nil)
+    }
+
+    @Test func endDoublePressWithOthersKeepsTheSheet() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 2, controller: "This Mac")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let first = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        let second = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await first.value
+        await second.value
+        let pending = try #require(f.window.pendingRemoteEnd)
+        let again = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await again.value
+        #expect(f.window.pendingRemoteEnd?.id == pending.id)
+        #expect(channel.calls.buffered.filter(RemoteFinishing.isList).count == 1)
+
+        f.window.confirmPendingRemoteEnd()
+        let during = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await during.value
+        #expect(f.window.pendingRemoteEnd == nil)
+        #expect(channel.calls.buffered.filter(RemoteFinishing.isList).count == 1)
+        #expect(channel.calls.buffered.filter(RemoteFinishing.isTerminate).count == 1)
+    }
+
+    @Test func pendingRemoteEndWording() {
+        #expect(PendingRemoteEnd.title(terminalTitle: "swift build", server: "gordon") == "End \u{201C}swift build\u{201D} on gordon?")
+        #expect(PendingRemoteEnd.message(others: 1) == "1 other viewer will be disconnected, and anything running in it will stop.")
+        #expect(PendingRemoteEnd.message(others: 3) == "3 other viewers will be disconnected, and anything running in it will stop.")
+    }
+
+    @Test func chipForgetUsesOffersRule() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        #expect(!f.store.remoteTabOffers(for: tab).forget)
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .ended(exitCode: 0)))
+        #expect(f.store.remoteTabOffers(for: tab).forget)
+    }
+}
+
+@MainActor
+struct RemoteTabReconnectLastTests {
+    private let server = RemoteFinishing.server
+
+    @Test func reconnectLastIsNilUntilARemoteTabCloses() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        #expect(f.store.reconnectLastRemoteTerminal(in: f.window) == nil)
+        let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
+        #expect(f.store.lastClosedRemoteTab == nil)
+        f.store.closeTab(id: tab.id)
+        #expect(f.store.lastClosedRemoteTab == ClosedRemoteTab(server: server, terminalID: "t1", role: .observer))
+    }
+
+    @Test func reconnectLastAfterDisconnectReopensInFocusedPaneAsObserverWhenItWasObserver() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
+        f.store.closeTab(id: tab.id)
+        let reopened = try #require(f.store.reconnectLastRemoteTerminal(in: f.window))
+        #expect(f.requests.last?.1 == .restore(terminalID: "t1", savedRole: .observer))
+        #expect(f.requests.last?.0.pin == server.pin)
+        #expect(f.firstPane.activeTabID == reopened.id)
+        #expect(f.store.lastClosedRemoteTab == nil)
+        #expect(f.store.reconnectLastRemoteTerminal(in: f.window) == nil)
+    }
+
+    @Test func reconnectLastKeepsTheControllerRole() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .controller)
+        f.store.closeTab(id: tab.id)
+        #expect(f.store.lastClosedRemoteTab?.role == .controller)
+        _ = try #require(f.store.reconnectLastRemoteTerminal(in: f.window))
+        #expect(f.requests.last?.1 == .restore(terminalID: "t1", savedRole: .controller))
+    }
+
+    @Test func reconnectLastObservesWhenAnotherClientControls() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.serving(RemoteFinishing.info(observers: 0, controller: "MacBook Pro")))
+        let open = try await RemoteFinishing.reconnectLastController(f, channel: channel)
+        #expect(open.role == .observer)
+        #expect(!open.ifUncontrolled)
+    }
+
+    @Test func reconnectLastObservesWhenAnotherTabHereControls() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let holder = FakeControlHolder(RemoteControlClaim(pin: server.pin, terminalID: "t1", restoring: false))
+        f.store.remoteControl.register(holder)
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.serving(RemoteFinishing.info(observers: 0, controller: nil)))
+        let open = try await RemoteFinishing.reconnectLastController(f, channel: channel)
+        #expect(open.role == .observer)
+        #expect(holder.yieldCount == 0)
+        withExtendedLifetime(holder) {}
+    }
+
+    @Test func reconnectLastTakesControlWhenNobodyControls() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.serving(RemoteFinishing.info(observers: 0, controller: nil)))
+        let open = try await RemoteFinishing.reconnectLastController(f, channel: channel)
+        #expect(open.role == .controller)
+        #expect(open.ifUncontrolled)
+        #expect(channel.calls.buffered.contains(where: RemoteFinishing.isList))
+    }
+
+    @Test func reconnectLastIgnoresEndedAndGoneTabs() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .controller), channel: channel, clock: TestClock())
+        let ended = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        let bridge = try #require(ended.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        f.store.closeTab(id: ended.id)
+        #expect(f.store.lastClosedRemoteTab == nil)
+
+        let goneChannel = FakeRemoteChannel()
+        let gone = try await RemoteFinishing.openLive(f, channel: goneChannel, role: .controller)
+        goneChannel.reply { _ in .failure(.belfry(.http(status: 404, message: "not found"))) }
+        guard case .success = await f.store.endRemoteTerminal(tabID: gone.id) else {
+            Issue.record("expected success")
+            return
+        }
+        #expect(!f.store.remoteTabs().contains { $0.id == gone.id })
+        #expect(f.store.lastClosedRemoteTab == nil)
+    }
+
+    @Test func reconnectLastShowsAlreadyOpenTab() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let closed = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
+        f.store.closeTab(id: closed.id)
+        let again = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
+        f.firstPane.activeTabID = f.firstPane.tabs[0].id
+        let shown = try #require(f.store.reconnectLastRemoteTerminal(in: f.window))
+        #expect(shown === again)
+        #expect(f.firstPane.activeTabID == again.id)
+        #expect(f.requests.isEmpty)
+        #expect(f.store.lastClosedRemoteTab == nil)
+    }
+
+    @Test func reconnectLastMakesNoCallUntilChosen() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let callsBefore = channel.calls.buffered.count
+        f.store.closeTab(id: tab.id)
+        #expect(f.store.lastClosedRemoteTab != nil)
+        #expect(f.requests.isEmpty)
+        #expect(channel.opens.buffered.isEmpty)
+        #expect(channel.calls.buffered.count == callsBefore)
+    }
+
+    @Test func reconnectLastNeedsTheGate() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
+        f.store.closeTab(id: tab.id)
+        f.store.remoteServerDirectory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        #expect(f.store.reconnectLastRemoteTerminal(in: f.window) == nil)
+        #expect(f.requests.isEmpty)
+    }
+}
+
+@MainActor
+struct RemoteCloseSentenceTests {
+    @Test func sessionCloseSheetAppendsRemoteSentence() throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        f.firstPane.tabs[0].needsConfirmCloseOverride = true
+        for _ in 0..<2 {
+            let spec = RemoteTabSpec(server: RemoteFinishing.server, request: .attach(terminalID: "t1", role: .observer), channel: FakeRemoteChannel(), clock: TestClock())
+            _ = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        }
+        f.window.requestRemoveSession(id: f.store.sessions[0].id)
+        let request = try #require(f.window.pendingCloseRequest)
+        #expect(request.message.hasSuffix(" Its 2 remote terminals keep running."))
+        #expect(request.message.contains("has a tab that is still running a process"))
+    }
+
+    @Test func sessionWithOnlyRemoteTabsClosesWithoutSheet() throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        f.window.addSession()
+        let session = f.window.sessions[0]
+        let pane = session.tree.allPanes[0]
+        pane.tabs[0].needsConfirmCloseOverride = false
+        let spec = RemoteTabSpec(server: RemoteFinishing.server, request: .attach(terminalID: "t1", role: .observer), channel: FakeRemoteChannel(), clock: TestClock())
+        let remote = try #require(f.store.openRemoteTerminal(spec, inPaneID: pane.id))
+        remote.needsConfirmCloseOverride = true
+        f.window.requestRemoveSession(id: session.id)
+        #expect(f.window.pendingCloseRequest == nil)
+        #expect(!f.window.sessions.contains { $0.id == session.id })
+    }
+
+    @Test func closeOtherTabsSheetAppendsRemoteSentence() throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let keeper = f.firstPane.tabs[0]
+        let busy = f.firstPane.addTab(workingDirectory: f.folder)
+        busy.needsConfirmCloseOverride = true
+        let spec = RemoteTabSpec(server: RemoteFinishing.server, request: .attach(terminalID: "t1", role: .observer), channel: FakeRemoteChannel(), clock: TestClock())
+        _ = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        f.window.requestCloseOtherTabs(paneID: f.firstPane.id, keepingTabID: keeper.id)
+        let request = try #require(f.window.pendingCloseRequest)
+        #expect(request.message.hasSuffix(" The remote terminal keeps running."))
+    }
+
+    @Test func remoteSentenceCounts() {
+        #expect(WindowRuntime.remoteKeepRunningSentence(count: 0, scope: .session) == nil)
+        #expect(WindowRuntime.remoteKeepRunningSentence(count: 1, scope: .session) == "Its remote terminal keeps running.")
+        #expect(WindowRuntime.remoteKeepRunningSentence(count: 3, scope: .tabs) == "The 3 remote terminals keep running.")
+    }
+}
+
+/// Pure: the chip's suffix, glyph, tint and tooltips.
+@MainActor
+struct RemoteTabChipTests {
+    private func model(_ connection: RemoteConnectionState, control: RemoteControlInfo? = nil) -> RemoteTabModel {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: connection, control: control))
+        return model
+    }
+
+    @Test func suffixShownAt150AndAbove() {
+        #expect(BattyTabChip.showsServerSuffix(chipWidth: 150))
+        #expect(BattyTabChip.showsServerSuffix(chipWidth: 220))
+        #expect(BattyTabChip.showsServerSuffix(chipWidth: nil))
+    }
+
+    @Test func suffixDroppedBelow150() {
+        #expect(!BattyTabChip.showsServerSuffix(chipWidth: 149.5))
+        #expect(!BattyTabChip.showsServerSuffix(chipWidth: 60))
+    }
+
+    @Test func indicatorRotatesWhileConnectingAndReconnecting() {
+        #expect(RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock()).chipIndicator(title: "zsh").rotates)
+        #expect(model(.reconnecting(attempt: 1)).chipIndicator(title: "zsh").rotates)
+        #expect(!model(.live(.controller)).chipIndicator(title: "zsh").rotates)
+        #expect(!model(.unreachable).chipIndicator(title: "zsh").rotates)
+        #expect(!model(.ended(exitCode: 0)).chipIndicator(title: "zsh").rotates)
+    }
+
+    @Test func titleDimmedForConnectingStoppedEnded() {
+        #expect(model(.reconnecting(attempt: 1)).chipIndicator(title: "zsh").titleDimmed)
+        #expect(model(.stopped(.gone)).chipIndicator(title: "zsh").titleDimmed)
+        #expect(model(.unreachable).chipIndicator(title: "zsh").titleDimmed)
+        #expect(model(.ended(exitCode: 0)).chipIndicator(title: "zsh").titleDimmed)
+        #expect(!model(.live(.controller)).chipIndicator(title: "zsh").titleDimmed)
+        #expect(!model(.live(.observer)).chipIndicator(title: "zsh").titleDimmed)
+    }
+
+    @Test func warningTintOnlyForCantConnect() {
+        #expect(model(.unreachable).chipIndicator(title: "zsh").tint == .warning)
+        #expect(model(.stopped(.notPaired)).chipIndicator(title: "zsh").tint == .warning)
+        for state: RemoteConnectionState in [.live(.controller), .live(.observer), .reconnecting(attempt: 1), .ended(exitCode: 0)] {
+            #expect(model(state).chipIndicator(title: "zsh").tint == .secondary)
+        }
+    }
+
+    @Test func chipHelpNamesServerAndRole() {
+        #expect(model(.live(.controller)).chipIndicator(title: "zsh").help == "zsh, on gordon, controller, connected")
+        #expect(model(.reconnecting(attempt: 1)).chipIndicator(title: "zsh").help == "zsh, on gordon, reconnecting")
+        #expect(model(.unreachable).chipIndicator(title: "zsh").help == "zsh, on gordon, can\u{2019}t connect")
+        #expect(model(.ended(exitCode: 0)).chipIndicator(title: "zsh").help == "zsh, on gordon, ended")
+    }
+
+    @Test func chipHelpNamesControllerWhileObserving() {
+        let control = RemoteControlInfo(controllerName: "MacBook Pro", heldByThisMac: false, creatorIsMine: nil, creatorOnlyByOther: false)
+        #expect(model(.live(.observer), control: control).chipIndicator(title: "htop").help == "htop, on gordon, observing, MacBook Pro in control")
+    }
+
+    @Test func closeHelpOnlyWhileTerminalRuns() {
+        let text = "Close Tab. The remote terminal keeps running on gordon."
+        #expect(model(.live(.controller)).chipIndicator(title: "zsh").closeHelp == text)
+        #expect(model(.reconnecting(attempt: 1)).chipIndicator(title: "zsh").closeHelp == text)
+        #expect(model(.unreachable).chipIndicator(title: "zsh").closeHelp == text)
+        #expect(model(.ended(exitCode: 0)).chipIndicator(title: "zsh").closeHelp == nil)
+        #expect(model(.stopped(.gone)).chipIndicator(title: "zsh").closeHelp == nil)
+    }
+}
+
+@MainActor
+struct CloseAllAlternateGuardTests {
+    private func fileMenu() -> (NSMenu, close: NSMenuItem, closeAll: NSMenuItem, end: NSMenuItem) {
+        let main = NSMenu()
+        let file = NSMenu(title: "File")
+        let fileItem = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
+        fileItem.submenu = file
+        main.addItem(fileItem)
+        let close = NSMenuItem(title: "Close", action: nil, keyEquivalent: "w")
+        close.keyEquivalentModifierMask = [.command]
+        let closeAll = NSMenuItem(title: "Close All", action: nil, keyEquivalent: "w")
+        closeAll.keyEquivalentModifierMask = [.command, .option]
+        closeAll.isAlternate = true
+        let end = NSMenuItem(title: "End Remote Terminal", action: nil, keyEquivalent: "w")
+        end.keyEquivalentModifierMask = [.command, .option]
+        file.addItem(close)
+        file.addItem(closeAll)
+        file.addItem(end)
+        return (main, close, closeAll, end)
+    }
+
+    @Test func hidesOptionCommandWAlternateWhenGateOpen() {
+        let (menu, _, closeAll, _) = fileMenu()
+        CloseAllAlternateGuard.apply(to: menu, gateOpen: true)
+        #expect(closeAll.isHidden)
+    }
+
+    @Test func restoresWhenGateClosed() {
+        let (menu, _, closeAll, _) = fileMenu()
+        CloseAllAlternateGuard.apply(to: menu, gateOpen: true)
+        CloseAllAlternateGuard.apply(to: menu, gateOpen: false)
+        #expect(!closeAll.isHidden)
+    }
+
+    @Test func leavesEndRemoteTerminalItemAlone() {
+        let (menu, _, _, end) = fileMenu()
+        CloseAllAlternateGuard.apply(to: menu, gateOpen: true)
+        #expect(!end.isHidden)
+    }
+
+    @Test func ignoresNonAlternateItems() {
+        let (menu, close, _, _) = fileMenu()
+        let other = NSMenuItem(title: "Other", action: nil, keyEquivalent: "w")
+        other.keyEquivalentModifierMask = [.command, .shift]
+        other.isAlternate = true
+        menu.items[0].submenu?.addItem(other)
+        CloseAllAlternateGuard.apply(to: menu, gateOpen: true)
+        #expect(!close.isHidden)
+        #expect(!other.isHidden)
+    }
+}

@@ -54,7 +54,21 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.createRemoteTerminal.defaultBinding
             == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue))
         #expect(ShortcutAction.createRemoteTerminal.displayName == "New Remote Terminal")
-        #expect(Array(ShortcutAction.allCases.suffix(6)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal], "the catalog is append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(8)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal], "the catalog is append-only")
+    }
+
+    @Test func endRemoteTerminalDefaultsToOptionCommandW() {
+        #expect(ShortcutAction.endRemoteTerminal.defaultBinding
+            == ShortcutBinding(key: "w", modifiers: EventModifiers([.command, .option]).rawValue))
+        #expect(ShortcutAction.endRemoteTerminal.displayName == "End Remote Terminal")
+        let others = ShortcutAction.allCases.filter { $0 != .endRemoteTerminal }.map(\.defaultBinding)
+        #expect(!others.contains(ShortcutAction.endRemoteTerminal.defaultBinding))
+        #expect(!ShortcutsStore.isReserved(ShortcutAction.endRemoteTerminal.defaultBinding))
+    }
+
+    @Test func reconnectLastRemoteTerminalIsUnbound() {
+        #expect(ShortcutAction.reconnectLastRemoteTerminal.defaultBinding.isUnbound)
+        #expect(ShortcutAction.reconnectLastRemoteTerminal.displayName == "Reconnect Last Remote Terminal")
     }
 
     @Test func createRemoteTerminalDefaultCollidesWithNoOtherDefault() {

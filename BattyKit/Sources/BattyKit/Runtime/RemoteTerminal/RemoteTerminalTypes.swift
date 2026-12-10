@@ -264,6 +264,32 @@ public nonisolated enum RemoteTabStatusText {
         }
     }
 
+    /// The remote chip's tooltip and accessibility label: the title, the
+    /// server, and the Tab's role or connection, at every chip width.
+    public static func chipHelp(title: String, connection: RemoteConnectionState, server: String, control: RemoteControlInfo?) -> String {
+        let state: String = switch connection {
+        case .live(.controller): String(localized: "controller, connected")
+        case .live(.observer):
+            if let control, control.heldByThisMac {
+                String(localized: "observing, another Tab here in control")
+            } else if let name = control?.controllerName {
+                String(localized: "observing, \(name) in control")
+            } else {
+                String(localized: "observing")
+            }
+        case .connecting: String(localized: "connecting")
+        case .reconnecting: String(localized: "reconnecting")
+        case .unreachable, .stopped: String(localized: "can\u{2019}t connect")
+        case .ended: String(localized: "ended")
+        }
+        return String(localized: "\(title), on \(server), \(state)")
+    }
+
+    /// The remote chip's close button tooltip while the terminal runs.
+    public static func closeHelp(server: String) -> String {
+        String(localized: "Close Tab. The remote terminal keeps running on \(server).")
+    }
+
     public static var missedOutput: String { String(localized: "Some output was missed while disconnected.") }
 
     static func forgetText(_ error: GatewayCallError, server: String) -> String {

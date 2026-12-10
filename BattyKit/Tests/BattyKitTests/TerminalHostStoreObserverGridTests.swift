@@ -225,4 +225,19 @@ struct TerminalHostStoreObserverGridTests {
         #expect(harness.fontsSet.isEmpty)
         #expect(harness.settled.isEmpty)
     }
+
+    @Test func remoteDimmedSetsAlphaAndAppliesToLaterView() {
+        let harness = Harness()
+        harness.store.setRemoteDimmed(true, forTabID: harness.tab.id)
+        #expect(harness.view.alphaValue == 0.5)
+        harness.store.setRemoteDimmed(false, forTabID: harness.tab.id)
+        #expect(harness.view.alphaValue == 1)
+
+        let later = TabRuntime(hostBridgeFactory: .disabled)
+        harness.store.setRemoteDimmed(true, forTabID: later.id)
+        let view = harness.store.terminalView(for: later, windowID: harness.windowID)
+        #expect(view?.alphaValue == 0.5)
+        harness.store.releaseTerminalView(forTabID: later.id)
+        #expect(!harness.store.isRemoteDimmed(tabID: later.id))
+    }
 }

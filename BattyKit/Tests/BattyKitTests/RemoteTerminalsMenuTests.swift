@@ -258,4 +258,19 @@ struct RemoteTerminalsMenuTests {
         #expect(hinted(s, keyedPin: "aa11").map(\.id) == commands(s).map(\.id))
         #expect(hinted(s, keyedPin: "aa11").map(\.title) == commands(s).map(\.title))
     }
+
+    @Test func paletteCommandsIncludeReconnectLastOnlyWhenAvailable() throws {
+        #expect(!commands(state()).contains { $0.id == "remote.reconnectLast" })
+        var ran = false
+        let with = RemoteTerminalsMenu.paletteCommands(state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
+                                                       reconnectLast: { ran = true }, reconnectLastKeyHint: "")
+        let entry = try #require(with.first { $0.id == "remote.reconnectLast" })
+        #expect(entry.title == "Reconnect Last Remote Terminal")
+        #expect(entry.keyHint == nil)
+        entry.action()
+        #expect(ran)
+        let closed = RemoteTerminalsMenu.paletteCommands(state: state(optIn: false), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
+                                                         reconnectLast: {})
+        #expect(closed.isEmpty)
+    }
 }

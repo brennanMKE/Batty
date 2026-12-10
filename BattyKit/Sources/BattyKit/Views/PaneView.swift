@@ -198,9 +198,10 @@ public struct PaneView: View {
                         startupWaiting: startupWaiting(for: tab),
                         onRunStartupCommand: { tab.runWaitingStartupCommand() },
                         onDismissStartupCommand: { tab.dismissWaitingStartupCommand() },
-                        remoteIndicator: tab.remote?.chipIndicator,
+                        remoteIndicator: tab.remote?.chipIndicator(title: chipTitle(for: tab)),
                         glyphPulse: tab.remote?.glyphPulse ?? 0,
-                        readOnlyHint: tab.remote?.readOnlyHintVisible ?? false
+                        readOnlyHint: tab.remote?.readOnlyHintVisible ?? false,
+                        chipWidth: chipWidth
                     )
                     .frame(width: chipWidth)
                     .accessibilityIdentifier("tab-chip.\(chipTitle(for: tab))")
@@ -674,6 +675,10 @@ public struct PaneView: View {
                         .accessibilityIdentifier("tab-context.remedy")
                 }
             }
+            if appStore?.remoteTabOffers(for: tab).forget == true {
+                Button("Forget") { Task { await appStore?.forgetRemoteTab(tabID: tab.id) } }
+                    .accessibilityIdentifier("tab-context.forget")
+            }
             Divider()
         }
         if startupWaiting(for: tab) != nil {
@@ -738,8 +743,8 @@ public struct PaneView: View {
         .disabled(pane.tabs.count < 2)
         if let remote = tab.remote, remote.canEndRemoteTerminal {
             Divider()
-            Button("End Remote Terminal") {
-                Task { await appStore?.endRemoteTerminal(tabID: tab.id) }
+            Button(appStore?.endRemoteTerminalTitle(for: tab) ?? String(localized: "End Remote Terminal")) {
+                if appStore?.requestEndRemoteTerminal(tabID: tab.id) == nil { NSSound.beep() }
             }
             .accessibilityIdentifier("tab-context.end-remote-terminal")
         }

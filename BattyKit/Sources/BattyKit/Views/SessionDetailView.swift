@@ -156,6 +156,13 @@ public struct SessionDetailView: View {
                 onCancel: { store.cancelStartupTrust(requestID: request.id) }
             )
         }
+        .sheet(item: pendingRemoteEndBinding) { request in
+            EndRemoteTerminalSheet(
+                request: request,
+                onConfirm: { windowRuntime.confirmPendingRemoteEnd() },
+                onCancel: { windowRuntime.cancelPendingRemoteEnd() }
+            )
+        }
         .confirmationDialog(
             windowRuntime.pendingCloseRequest?.title ?? "",
             isPresented: pendingCloseBinding,
@@ -399,6 +406,15 @@ public struct SessionDetailView: View {
             get: { windowRuntime.pendingCloseRequest != nil },
             set: { newValue in
                 if !newValue { windowRuntime.cancelPendingClose() }
+            }
+        )
+    }
+
+    private var pendingRemoteEndBinding: Binding<PendingRemoteEnd?> {
+        Binding(
+            get: { windowRuntime.pendingRemoteEnd },
+            set: { newValue in
+                if newValue == nil { windowRuntime.cancelPendingRemoteEnd() }
             }
         )
     }

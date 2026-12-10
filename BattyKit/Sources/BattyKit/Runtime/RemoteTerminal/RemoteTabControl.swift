@@ -172,3 +172,18 @@ public nonisolated enum RemoteTabControl {
         )
     }
 }
+
+/// How many clients other than this Tab a remote terminal has, from its
+/// listed `observerCount` and `controller`. Ending it ends their view too.
+public nonisolated enum RemoteAttachedClients {
+    /// A controller Tab counts every observer. An observer Tab is itself one
+    /// of the observers and counts whoever controls the terminal, an agent
+    /// included.
+    public static func others(observerCount: Int, controller: String?, thisTabRole: TerminalRole) -> Int {
+        let count: Int = switch thisTabRole {
+        case .controller: observerCount
+        case .observer: observerCount - 1 + (controller != nil ? 1 : 0)
+        }
+        return max(0, count)
+    }
+}

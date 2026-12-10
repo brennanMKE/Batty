@@ -343,6 +343,7 @@ public final class TabRuntime: Identifiable {
         }
         terminalDelegate.onSurfaceAttached = { [weak self] in
             self?.commandRun.surfaceAttached()
+            self?.remoteBridge?.surfaceAttached()
         }
         terminalDelegate.onCommandFinished = { [weak self] exitCode, durationNanos in
             self?.receiveCommandFinished()
@@ -352,6 +353,7 @@ public final class TabRuntime: Identifiable {
         }
         if let model = self.remote {
             model.onObservedGridChange = { [weak self] grid in self?.observedGridChanged(grid) }
+            model.onDimsScreenChange = { [id] dimmed in TerminalHostStore.shared.setRemoteDimmed(dimmed, forTabID: id) }
             // Published from libghostty's delegate a main-queue turn later,
             // never inside a SwiftUI update.
             surfaceSizeSubscription = terminal.$surfaceSize.sink { [id] metrics in

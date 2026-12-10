@@ -120,6 +120,8 @@ patching a row, so they stay checkable against source at a glance.
 | `observeOnly` | Observe Only | `none` | `store.performRemoteControl(.observeOnly, in: window)`: the focused remote Tab gives up control and keeps watching; beeps when it doesn't apply; no default chord, gated like the remote actions |
 | `retryRemoteTab` | Try Again | `none` | `store.retryRemoteTab(in: window)`: reconnects the focused failed remote Tab now; beeps when it doesn't apply; no default chord, gated like the remote actions |
 | `forgetRemoteTerminal` | Forget | `none` | `store.forgetRemoteTab(in: window)`: removes the focused ended remote Tab's terminal from its server's list and closes the Tab; beeps when it doesn't apply; no default chord, gated like the remote actions |
+| `endRemoteTerminal` | End Remote Terminal | `Cmd-Option-W` | `store.requestEndRemoteTerminal(in: window)`: ends the focused remote Tab's terminal, asking first only when another client is attached (or that can't be looked up); on a local Tab it beeps and is still consumed, so the chord never reaches File › Close All; gated like the remote actions |
+| `reconnectLastRemoteTerminal` | Reconnect Last Remote Terminal | `none` | `store.reconnectLastRemoteTerminal(in: window)`: reopens the last remote Tab closed in this launch in the focused Pane, in its old role; beeps when there is none; no default chord, gated like the remote actions |
 
 ### Panes and Splits
 
@@ -201,7 +203,11 @@ terminal program; with the gate open but no server allowing creates it beeps
 (#0860). The File item's ⌥ (*in Split Right*) and ⌥⇧ (*in Split Down*)
 alternates are `modifierKeyAlternate` menu items, not catalog actions; their
 chords derive from `createRemoteTerminal`'s binding (⌃⌥⌘T and ⌃⌥⇧⌘T by
-default), which no other default or reserved shortcut uses. The gated actions are the last cases, so a user binding of another
+default), which no other default or reserved shortcut uses.
+`endRemoteTerminal` (⌥⌘W) is not consumed while the gate is closed, so
+AppKit's File › Close All keeps the chord then; while the gate is open
+`CloseAllAlternateGuard` hides that alternate, so the menu never has two
+items on ⌥⌘W, and the key monitor consumes the chord on every Tab. The gated actions are the last cases, so a user binding of another
 action to the same chord wins.
 
 Related issues per action: `closeTab` → `#0062`; `newSession` → `#0063`;

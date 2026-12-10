@@ -1,0 +1,50 @@
+// PendingRemoteEnd.swift
+
+import Foundation
+
+/// End Remote Terminal on a terminal other clients may be viewing: the
+/// sheet asks first, since ending it ends their view too.
+public struct PendingRemoteEnd: Identifiable, Equatable {
+    public let id = UUID()
+    public let tabID: UUID
+    public let terminalTitle: String
+    public let server: String
+    /// Other attached clients; nil when the lookup failed.
+    public let others: Int?
+    /// The bridge the lookup ran on; confirm ends nothing if the Tab has
+    /// another by then.
+    let bridge: RemoteTerminalBridge?
+
+    public init(tabID: UUID, terminalTitle: String, server: String, others: Int?) {
+        self.init(tabID: tabID, terminalTitle: terminalTitle, server: server, others: others, bridge: nil)
+    }
+
+    init(tabID: UUID, terminalTitle: String, server: String, others: Int?, bridge: RemoteTerminalBridge?) {
+        self.tabID = tabID
+        self.terminalTitle = terminalTitle
+        self.server = server
+        self.others = others
+        self.bridge = bridge
+    }
+
+    public static func == (lhs: PendingRemoteEnd, rhs: PendingRemoteEnd) -> Bool {
+        lhs.id == rhs.id && lhs.tabID == rhs.tabID && lhs.terminalTitle == rhs.terminalTitle
+            && lhs.server == rhs.server && lhs.others == rhs.others && lhs.bridge === rhs.bridge
+    }
+
+    public var title: String { Self.title(terminalTitle: terminalTitle, server: server) }
+    public var message: String { Self.message(others: others) }
+
+    static func title(terminalTitle: String, server: String) -> String {
+        String(localized: "End \u{201C}\(terminalTitle)\u{201D} on \(server)?")
+    }
+
+    static func message(others: Int?) -> String {
+        guard let others else {
+            return String(localized: "Other Macs may be viewing it. Anything running in it will stop.")
+        }
+        return others == 1
+            ? String(localized: "1 other viewer will be disconnected, and anything running in it will stop.")
+            : String(localized: "\(others) other viewers will be disconnected, and anything running in it will stop.")
+    }
+}

@@ -374,4 +374,40 @@ struct CommandPaletteViewActionTests {
         #expect(f.firstPane.tabs.count == 2)
         #expect(f.firstPane.activeTab?.isRemote == true)
     }
+
+    @Test func dispatchEndRemoteTerminalAsksWhenOthersAttached() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 1, controller: "This Mac")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .controller)
+        let view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.dispatch(.endRemoteTerminal)
+        let task = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
+        await task.value
+        #expect(f.window.pendingRemoteEnd?.others == 1)
+        #expect(!channel.calls.buffered.contains(where: RemoteFinishing.isTerminate))
+    }
+
+    @Test func paletteEndKeyHintFollowsBinding() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .controller)
+        _ = tab
+        var view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.remoteMenuState = { f.store.remoteMenuState() }
+        let end = try #require(view.allCommands.first { $0.id == "remote.end" })
+        #expect(end.keyHint == ShortcutsStore.shared.binding(for: .endRemoteTerminal).displayString)
+    }
+
+    @Test func reconnectLastPaletteEntryOnlyAfterClose() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        var view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.remoteMenuState = { f.store.remoteMenuState() }
+        #expect(!view.allCommands.contains { $0.id == "remote.reconnectLast" })
+        let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
+        f.store.closeTab(id: tab.id)
+        #expect(view.allCommands.contains { $0.id == "remote.reconnectLast" })
+    }
 }

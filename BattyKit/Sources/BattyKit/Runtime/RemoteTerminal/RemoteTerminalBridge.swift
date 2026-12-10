@@ -102,6 +102,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     static let heldReplayFallback: Duration = .seconds(2)
     static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
     static let reset = Data("\u{1B}c".utf8)
+    /// The pinned libghostty-spm fork keeps at most this many bytes of live
+    /// output for a surface not yet attached and drops the oldest
+    /// (`InMemoryTerminalSurfaceAccess.pendingWriteByteLimit`); replays are
+    /// exempt. Past it, the screen is rebuilt from a replay on attach.
+    static let detachedOutputCap = 1 << 20
 
     let tabID: UUID
     let server: RemoteServerRef
@@ -200,6 +205,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var lastIfUncontrolled = false
     /// The create, attach or delayed reconnect in flight; one at a time.
     private var retryTask: Task<Void, Never>?
+    /// False until the surface first attaches.
+    private var surfaceHasAttached = false
+    /// Live bytes handed to the sink since the last replay while no surface
+    /// was attached.
+    private var liveBytesUnattached = 0
+    /// More live output than the detached cap went to an unattached
+    /// surface, so its oldest bytes were dropped.
+    private var needsCleanReplay = false
     private var closeForgetTask: Task<Void, Never>?
 
     /// The attach in flight, so tests can await it.
@@ -263,6 +276,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     var snapshot: RemoteTerminalSnapshot {
         lock.withLock { snapshotLocked() }
+    }
+
+    /// The connection now, ahead of the main actor's copy.
+    var currentConnection: RemoteConnectionState {
+        lock.withLock { connection }
     }
 
     /// Every snapshot is made under the lock, so its sequence is lock order.
@@ -845,6 +863,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 hasAttached = true
                 wasLive = true
                 replayDone = true
+                liveBytesUnattached = 0
+                needsCleanReplay = false
                 restoring = false
                 failures = 0
                 afterNetworkBack = false
@@ -905,6 +925,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let shouldWait = lock.withLock { () -> Bool in
                 guard isCurrentLocked(generation) else { return false }
                 if streamPositionKnown { outputOffset? += UInt64(data.count) }
+                if !surfaceHasAttached {
+                    liveBytesUnattached += data.count
+                    if liveBytesUnattached > Self.detachedOutputCap { needsCleanReplay = true }
+                }
                 bytesSinceWait += data.count
                 guard bytesSinceWait >= Self.backpressureChunk else { return false }
                 bytesSinceWait = 0
@@ -1369,6 +1393,26 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// The surface attached. A Tab never shown while more live output than
+    /// the detached cap arrived reattaches for a full replay, so it shows a
+    /// clean screen rather than one missing the dropped bytes.
+    func surfaceAttached() {
+        let role = lock.withLock { () -> TerminalRole? in
+            guard !surfaceHasAttached else { return nil }
+            surfaceHasAttached = true
+            liveBytesUnattached = 0
+            guard needsCleanReplay else { return nil }
+            needsCleanReplay = false
+            guard !closed, terminalID != nil, case .live = connection else { return nil }
+            // From the start of what the server keeps, as a first attach asks.
+            outputOffset = nil
+            return role
+        }
+        guard let role else { return }
+        logger.notice("\(self.logLabel, privacy: .public) output passed the detached cap before the surface attached; reattaching for a clean replay")
+        reattach(role: role)
+    }
+
     /// Reopens the stream in `role`.
     func reattach(role: TerminalRole) {
         lock.withLock {
@@ -1377,6 +1421,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             retryTask?.cancel()
             retryTask = Task { [self] in await attach(role: role) }
         }
+    }
+
+    /// How many other clients are attached to the terminal, from one listing
+    /// made now. Nil when the listing fails or doesn't name the terminal.
+    func attachedClients() async -> Int? {
+        let (wanted, role) = lock.withLock { (terminalID, role) }
+        guard let wanted else { return nil }
+        guard case .terminals(let list)? = try? await channel.call(.terminals(server.target, labels: [:])),
+              let info = list.first(where: { $0.id == wanted }) else { return nil }
+        return RemoteAttachedClients.others(observerCount: info.observerCount, controller: info.controller, thisTabRole: role)
     }
 
     /// Ends the terminal on the server; its `exited` then closes the Tab.

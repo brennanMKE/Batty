@@ -292,12 +292,12 @@ public struct BattyCommands: Commands {
                     .accessibilityIdentifier("menu.file.showRemoteTerminals")
                     .disabled(keyWindow == nil)
 
-                    Button("End Remote Terminal") {
-                        guard let tab = actionWindow?.selectedSession?.focusedTerminalPane?.activeTab, tab.isRemote else { return }
-                        logger.notice("File → End Remote Terminal tab=\(tab.id, privacy: .public)")
-                        Task { await store.endRemoteTerminal(tabID: tab.id) }
+                    Button(store.endRemoteTerminalTitle(for: remoteTab)) {
+                        guard let actionWindow else { return }
+                        logger.notice("File → End Remote Terminal")
+                        if store.requestEndRemoteTerminal(in: actionWindow) == nil { NSSound.beep() }
                     }
-                    .keyboardShortcut("w", modifiers: [.command, .option])
+                    .keyboardShortcut(optionalShortcut(for: .endRemoteTerminal))
                     .accessibilityIdentifier("menu.file.endRemoteTerminal")
                     .disabled(remoteTab?.remote?.canEndRemoteTerminal != true)
                 }
@@ -867,6 +867,14 @@ public struct BattyCommands: Commands {
                 .keyboardShortcut(optionalShortcut(for: .forgetRemoteTerminal))
                 .disabled(!offers.forget)
                 .accessibilityIdentifier("menu.tab.forget")
+                Button("Reconnect Last Remote Terminal") {
+                    guard let actionWindow else { return }
+                    logger.notice("Tab → Reconnect Last Remote Terminal")
+                    if store.reconnectLastRemoteTerminal(in: actionWindow) == nil { NSSound.beep() }
+                }
+                .keyboardShortcut(optionalShortcut(for: .reconnectLastRemoteTerminal))
+                .disabled(store.lastClosedRemoteTab == nil || focusedTerminalPane == nil)
+                .accessibilityIdentifier("menu.tab.reconnectLast")
             }
 
             Divider()

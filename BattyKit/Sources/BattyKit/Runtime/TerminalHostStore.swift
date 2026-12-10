@@ -108,6 +108,9 @@ public final class TerminalHostStore {
     /// publishes only on a change, and a surface usually has its size before
     /// any `geometry` arrives, so a new fit starts from these.
     private var remoteSurfaceMetrics: [UUID: TerminalGridMetrics] = [:]
+    /// Remote Tabs whose last screen is dimmed while they reconnect.
+    private var dimmedTabIDs: Set<UUID> = []
+    static let remoteDimmedAlpha: CGFloat = 0.5
 
     /// Every `tab.id` passed to ``releaseTerminalView(forTabID:)``. A
     /// released tab never gets a view or placement again: SwiftUI can
@@ -258,6 +261,7 @@ public final class TerminalHostStore {
         if let bridge = tab.hostBridge { registerHostBridge(bridge, forTabID: tab.id) }
         if let bridge = tab.remoteBridge { registerHostBridge(bridge, forTabID: tab.id) }
         tab.terminalNSView = view
+        if dimmedTabIDs.contains(tab.id) { view.alphaValue = Self.remoteDimmedAlpha }
         logger.debug("created terminal view for tab \(tab.id, privacy: .public) in window \(windowID.value, privacy: .public); host has \(self.terminalViews.count, privacy: .public) view(s)")
         return view
     }
@@ -467,6 +471,7 @@ public final class TerminalHostStore {
         frames.removeValue(forKey: id)
         observerFits.removeValue(forKey: id)
         remoteSurfaceMetrics.removeValue(forKey: id)
+        dimmedTabIDs.remove(id)
         if let bridge = hostBridges.removeValue(forKey: id)?.bridge {
             if HostTerminalLifecycle.isTerminating {
                 bridge.detach()
@@ -780,6 +785,19 @@ public final class TerminalHostStore {
         }
         updateHairline(view, paneRect: paneRect, forTabID: id)
     }
+
+    /// Dims a remote Tab's last screen while it reconnects. AppKit alpha,
+    /// not a SwiftUI overlay, so clicks, selection and drops still reach the
+    /// surface. Called only from `RemoteTabModel` (a stream event or the
+    /// strip's delay), never from a view.
+    func setRemoteDimmed(_ dimmed: Bool, forTabID id: UUID) {
+        guard !releasedTabIDs.contains(id) else { return }
+        if dimmed { dimmedTabIDs.insert(id) } else { dimmedTabIDs.remove(id) }
+        let alpha: CGFloat = dimmed ? Self.remoteDimmedAlpha : 1
+        if let view = terminalViews[id], view.alphaValue != alpha { view.alphaValue = alpha }
+    }
+
+    func isRemoteDimmed(tabID id: UUID) -> Bool { dimmedTabIDs.contains(id) }
 
     /// The grid an observer remote Tab draws at, or nil when it stops
     /// observing. Called only from `RemoteTabModel.apply` (a stream event),

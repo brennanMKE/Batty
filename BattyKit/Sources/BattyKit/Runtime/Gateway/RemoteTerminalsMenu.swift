@@ -61,6 +61,8 @@ nonisolated enum RemoteTerminalsMenu {
         keyedPin: String? = nil,
         defaultPin: String? = nil,
         tab: RemoteTabOffers = .none,
+        reconnectLast: (@MainActor () -> Void)? = nil,
+        reconnectLastKeyHint: String? = nil,
         keyHint: (RemotePaletteTabCommand) -> String? = { _ in nil },
         perform: @escaping @MainActor (RemotePaletteTabCommand) -> Void = { _ in }
     ) -> [PaletteCommand] {
@@ -100,6 +102,14 @@ nonisolated enum RemoteTerminalsMenu {
                 title: title,
                 keyHint: hint?.isEmpty == false ? hint : nil,
                 action: { perform(command) }
+            ))
+        }
+        if let reconnectLast {
+            commands.append(PaletteCommand(
+                id: "remote.reconnectLast",
+                title: String(localized: "Reconnect Last Remote Terminal", comment: "Command Palette: reopen the last remote Tab closed since Batty opened"),
+                keyHint: reconnectLastKeyHint?.isEmpty == false ? reconnectLastKeyHint : nil,
+                action: reconnectLast
             ))
         }
         commands.append(PaletteCommand(

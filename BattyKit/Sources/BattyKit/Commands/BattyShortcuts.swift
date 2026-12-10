@@ -18,6 +18,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 public enum BattyShortcuts {
     /// Returns true when the event was consumed.
     public static func handle(_ event: NSEvent) -> Bool {
+        if CloseAllAlternateGuard.isOptionCommandW(event) {
+            CloseAllAlternateGuard.applyToMainMenu(store: AppStateStore.shared)
+        }
         // If the user is recording a new shortcut in Settings, the keystroke
         // belongs to the recorder, not to our action dispatch. Let it fall
         // through to RecorderView.performKeyEquivalent / keyDown.
@@ -160,6 +163,12 @@ public enum BattyShortcuts {
             if !appStore.retryRemoteTab(in: window) { NSSound.beep() }
         case .forgetRemoteTerminal:
             if appStore.forgetRemoteTab(in: window) == nil { NSSound.beep() }
+        case .endRemoteTerminal:
+            // Consumed on a local Tab too, so ⌥⌘W never reaches File ›
+            // Close All while Remote Terminals is on.
+            if appStore.requestEndRemoteTerminal(in: window) == nil { NSSound.beep() }
+        case .reconnectLastRemoteTerminal:
+            if appStore.reconnectLastRemoteTerminal(in: window) == nil { NSSound.beep() }
         case .splitHorizontal:
             appStore.splitFollowingHome(in: window, direction: .horizontal)
         case .splitVertical:

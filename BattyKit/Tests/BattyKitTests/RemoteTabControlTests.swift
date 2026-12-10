@@ -140,4 +140,20 @@ nonisolated struct RemoteTabControlTests {
     func nothingOffersWithTheGateClosed(state: RemoteConnectionState) {
         #expect(offers(state, gateOpen: false) == .none)
     }
+
+    @Test func attachedClientsControllerCountsObservers() {
+        #expect(RemoteAttachedClients.others(observerCount: 0, controller: "me", thisTabRole: .controller) == 0)
+        #expect(RemoteAttachedClients.others(observerCount: 2, controller: "me", thisTabRole: .controller) == 2)
+    }
+
+    @Test func attachedClientsObserverExcludesItselfAndCountsController() {
+        #expect(RemoteAttachedClients.others(observerCount: 1, controller: nil, thisTabRole: .observer) == 0)
+        #expect(RemoteAttachedClients.others(observerCount: 1, controller: "agent", thisTabRole: .observer) == 1)
+        #expect(RemoteAttachedClients.others(observerCount: 3, controller: "MacBook Pro", thisTabRole: .observer) == 3)
+    }
+
+    @Test func attachedClientsNeverNegative() {
+        #expect(RemoteAttachedClients.others(observerCount: 0, controller: nil, thisTabRole: .observer) == 0)
+        #expect(RemoteAttachedClients.others(observerCount: -1, controller: nil, thisTabRole: .controller) == 0)
+    }
 }

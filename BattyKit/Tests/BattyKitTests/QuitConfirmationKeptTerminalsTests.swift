@@ -178,4 +178,19 @@ struct QuitConfirmationKeptTerminalsTests {
         try #require(store.setReminder(.after(minutes: 15), note: "kept", forSessionID: store.sessions[0].id) != nil)
         #expect(QuitConfirmation.alertText(store: store) == "There 6 open terminal(s). 1 pending reminder(s) will be cancelled.")
     }
+
+    @Test func remoteSentenceAppendedWhenAlertShows() throws {
+        let text = try #require(QuitConfirmation.alertText(count: QuitTerminalCount(open: 2, closing: 2, remoteRunning: 2), keepsTerminals: false, pendingReminders: 0, remindersStillNotify: false))
+        #expect(text.hasSuffix(" 2 remote terminals keep running on their servers."))
+    }
+
+    @Test func remoteTabsAloneNeverShowAlert() {
+        #expect(QuitConfirmation.alertText(count: QuitTerminalCount(open: 0, closing: 0, remoteRunning: 3), keepsTerminals: false, pendingReminders: 0, remindersStillNotify: false) == nil)
+        #expect(QuitConfirmation.alertText(count: QuitTerminalCount(open: 2, closing: 0, remoteRunning: 3), keepsTerminals: true, pendingReminders: 0, remindersStillNotify: false) == nil)
+    }
+
+    @Test func oneRemoteTerminalSingular() throws {
+        let text = try #require(QuitConfirmation.alertText(count: QuitTerminalCount(open: 1, closing: 1, remoteRunning: 1), keepsTerminals: true, pendingReminders: 0, remindersStillNotify: false))
+        #expect(text.hasSuffix(" 1 remote terminal keeps running on its server."))
+    }
 }
