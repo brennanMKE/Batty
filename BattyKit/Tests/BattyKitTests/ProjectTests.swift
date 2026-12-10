@@ -36,6 +36,7 @@ struct ProjectTests {
         )
         let decoded = try roundTrip(project)
         #expect(decoded == project)
+        #expect(decoded.layout.panes.allSatisfy { $0.unrecognized == nil })
         #expect(Set(decoded.layout.panes.map(\.kind)) == Set(PaneContentKind.projectSlotKinds))
         #expect(decoded.paneCount == 5)
         #expect(decoded.tabCount == 2)
@@ -129,8 +130,85 @@ struct ProjectTests {
         #expect(try decodeProject(json).paneCount == 1)
     }
 
-    @Test func unknownKindFailsTheDecode() {
-        #expect(throws: DecodingError.self) { try decodeProject(projectJSON(pane: #"{"kind":"hologram"}"#)) }
+    private func unknownKindProject() throws -> Project {
+        try decodeProject(#"{"id":"\#(validID)","name":"P","rootPath":"/tmp/p","layout":\#(UnknownPaneKindFixture.layoutJSON)}"#)
+    }
+
+    @Test func anUnknownKindDecodesToAnUnavailablePaneThatKeepsEveryField() throws {
+        let project = try unknownKindProject()
+        #expect(project.paneCount == 2)
+        let terminal = project.layout.panes[0]
+        #expect(terminal == ProjectPane.terminal(tabs: [ProjectTab(title: "server", workingDirectory: "web", startupCommand: "npm start")]))
+        let unknown = project.layout.panes[1]
+        #expect(unknown.kind == .unavailable)
+        #expect(unknown.unrecognized?.kind == "logs")
+        #expect(unknown.tabs.isEmpty)
+        #expect(unknown.isHidden)
+        #expect(unknown.repositoryPath == nil && unknown.background == nil && unknown.activeTab == nil)
+        let stored = try ProjectsFile.encoder.encode(ProjectJSONValue.object(try #require(unknown.unrecognized).object))
+        #expect(UnknownPaneKindFixture.object(stored) == UnknownPaneKindFixture.paneObject)
+    }
+
+    @Test func anUnknownKindPaneEncodesBackToExactlyWhatWasRead() throws {
+        let data = try ProjectsFile.encoder.encode(try unknownKindProject())
+        #expect(UnknownPaneKindFixture.unknownPaneObject(in: data) == UnknownPaneKindFixture.paneObject)
+        let reread = try ProjectsFile.decoder.decode(Project.self, from: data)
+        #expect(reread == (try unknownKindProject()))
+    }
+
+    @Test func showingAnUnknownKindPaneRemovesOnlyItsStoredHiddenFlag() throws {
+        var pane = try #require(try UnknownPaneKindFixture.layout().panes.last)
+        #expect(pane.isHidden)
+        pane.isHidden = false
+
+        let data = try ProjectsFile.encoder.encode(pane)
+        let expected = UnknownPaneKindFixture.paneObject.mutableCopy() as! NSMutableDictionary
+        expected.removeObject(forKey: "isHidden")
+        #expect(UnknownPaneKindFixture.object(data) == expected)
+        let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: data)
+        #expect(reread.kind == .unavailable)
+        #expect(reread.unrecognized?.kind == "logs")
+        #expect(!reread.isHidden)
+        #expect(UnknownPaneKindFixture.object(try ProjectsFile.encoder.encode(reread)) == expected)
+    }
+
+    @Test func hidingAnUnknownKindPaneAddsOnlyItsStoredHiddenFlag() throws {
+        let shown = UnknownPaneKindFixture.paneObject.mutableCopy() as! NSMutableDictionary
+        shown.removeObject(forKey: "isHidden")
+        let shownData = try JSONSerialization.data(withJSONObject: shown)
+        var pane = try ProjectsFile.decoder.decode(ProjectPane.self, from: shownData)
+        #expect(!pane.isHidden)
+        pane.isHidden = true
+
+        let data = try ProjectsFile.encoder.encode(pane)
+        #expect(UnknownPaneKindFixture.object(data) == UnknownPaneKindFixture.paneObject)
+        let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: data)
+        #expect(reread.kind == .unavailable)
+        #expect(reread.unrecognized?.kind == "logs")
+        #expect(reread.isHidden)
+        #expect(UnknownPaneKindFixture.object(try ProjectsFile.encoder.encode(reread)) == UnknownPaneKindFixture.paneObject)
+    }
+
+    @Test func aStoredUnavailableKindIsKeptAsUnknown() throws {
+        let pane = #"{"kind":"unavailable","extra":{"n":7}}"#
+        let project = try decodeProject(projectJSON(pane: pane))
+        let decoded = try #require(project.layout.panes.first)
+        #expect(decoded.kind == .unavailable)
+        #expect(decoded.unrecognized?.kind == "unavailable")
+        #expect(!decoded.isHidden)
+        let data = try ProjectsFile.encoder.encode(decoded)
+        #expect(UnknownPaneKindFixture.object(data) == UnknownPaneKindFixture.object(pane))
+    }
+
+    @Test func anUnknownKindPaneAddsNoStartupCommandsOrTabs() throws {
+        let project = try unknownKindProject()
+        #expect(project.tabCount == 1)
+        #expect(project.startupCommands == [ProjectStartupCommand(paneIndex: 0, tabIndex: 0, command: "npm start")])
+    }
+
+    @Test func aNonObjectPaneStillFailsTheDecode() {
+        #expect(throws: DecodingError.self) { try decodeProject(projectJSON(pane: #"["logs"]"#)) }
+        #expect(throws: DecodingError.self) { try decodeProject(projectJSON(pane: #"{"kind":7}"#)) }
     }
 
     @Test func missingKindDoesNotBecomeTerminal() {

@@ -65,7 +65,7 @@ enum ProjectValidator {
                     directoryExists: directoryExists,
                     missingFolderWarning: String(localized: "This folder does not exist yet; the Git Status view will not find a repository there.", comment: "Project Editor warning"),
                     into: &result)
-            case .processStatus, .systemMetrics, .lmStudioDashboard:
+            case .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable:
                 break
             }
         }

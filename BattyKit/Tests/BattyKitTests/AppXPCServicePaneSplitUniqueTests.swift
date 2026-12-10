@@ -89,6 +89,20 @@ struct AppXPCServicePaneSplitUniqueTests {
         #expect(session.tree.allPanes.count == beforeCount + 2)
     }
 
+    @Test(arguments: [false, true])
+    func paneSplitRefusesTheUnavailableKind(unique: Bool) async throws {
+        let session = store.addSession(title: "AppXPCServicePaneSplitUniqueTests-unavailable")!
+        let target = session.focusedPaneAnyKind.id
+        let beforeCount = session.tree.allPanes.count
+
+        let response = try await performPaneSplit(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .unavailable, unique: unique))
+
+        #expect(response.ok == false)
+        #expect(response.error == #"unknown view kind "unavailable""#)
+        #expect(session.tree.allPanes.count == beforeCount)
+        #expect(!session.tree.allPanes.contains { $0.kind == .unavailable })
+    }
+
     // MARK: - focus (#0744)
 
     @Test func performPaneSplitWithAViewKeepsFocusOnTheTargetPane() async throws {

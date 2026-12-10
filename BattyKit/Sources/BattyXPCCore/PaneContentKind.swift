@@ -39,6 +39,12 @@ public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, Ca
     case lmStudioDashboard = "lm-studio-dashboard"
     /// #0314 — `docs/design/system-metrics-view.md` (not yet approved).
     case systemMetrics = "system-metrics"
+    /// Stands in for a stored Pane kind this build doesn't know, which the
+    /// Project keeps as it was read. No user or CLI can choose or create it:
+    /// it is in neither `paneSplitKinds` nor `projectSlotKinds`, and the XPC
+    /// `paneSplit` refuses it. Topology reports it as `"unavailable"`, and a
+    /// stored `"unavailable"` decodes as an unknown kind.
+    case unavailable
 
     // Deliberately not built here (review round 1, non-blocking):
     // `docs/pane-kinds.md` §5 designs a per-kind `isSingletonPerSession`
@@ -68,12 +74,13 @@ public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, Ca
         case .processStatus: return "Process Status"
         case .lmStudioDashboard: return "LM Studio Dashboard"
         case .systemMetrics: return "System Metrics"
+        case .unavailable: return "Unavailable View"
         }
     }
 
-    /// Kinds `batty pane split --view` accepts: every kind.
-    public static var paneSplitKinds: [PaneContentKind] { allCases }
+    /// Kinds `batty pane split --view` accepts: every kind but `.unavailable`.
+    public static var paneSplitKinds: [PaneContentKind] { allCases.filter { $0 != .unavailable } }
 
-    /// Kinds a Project slot can hold: every kind.
-    public static var projectSlotKinds: [PaneContentKind] { allCases }
+    /// Kinds a Project slot can hold: every kind but `.unavailable`.
+    public static var projectSlotKinds: [PaneContentKind] { allCases.filter { $0 != .unavailable } }
 }

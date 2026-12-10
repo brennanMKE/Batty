@@ -152,6 +152,8 @@ struct ProjectDraft: Equatable {
                     normalized.tabs = []
                     normalized.repositoryPath = nil
                     normalized.clearTerminalOnlyFields()
+                case .unavailable:
+                    break
                 }
                 return normalized
             }

@@ -80,6 +80,9 @@ public struct ProjectPane: Codable, Sendable, Hashable {
     /// Terminal Panes only: the index of the active Tab. `nil` is the first;
     /// an index out of range is ignored at open.
     public var activeTab: Int?
+    /// Set only on an `.unavailable` Pane read from storage: what was stored,
+    /// written back unchanged except for `isHidden`.
+    public var unrecognized: UnrecognizedProjectPane?
 
     public init(
         kind: PaneContentKind,
@@ -99,6 +102,19 @@ public struct ProjectPane: Codable, Sendable, Hashable {
         self.activeTab = activeTab.flatMap { $0 > 0 ? $0 : nil }
     }
 
+    /// The typed fields stay empty, so nothing runs, counts or maps the
+    /// stored content; only `isHidden` is read from it.
+    public init(unrecognized: UnrecognizedProjectPane) {
+        kind = .unavailable
+        tabs = []
+        isHidden = Self.storedHidden(unrecognized.object)
+        self.unrecognized = unrecognized
+    }
+
+    private static func storedHidden(_ object: [String: ProjectJSONValue]) -> Bool {
+        if case .bool(let hidden)? = object[CodingKeys.isHidden.rawValue] { hidden } else { false }
+    }
+
     public static func terminal(tabs: [ProjectTab] = [ProjectTab()]) -> ProjectPane {
         ProjectPane(kind: .terminal, tabs: tabs)
     }
@@ -110,6 +126,17 @@ public struct ProjectPane: Codable, Sendable, Hashable {
     /// Optional keys are written only when set, so a Pane without them encodes
     /// as it did before Panes had them.
     public func encode(to encoder: Encoder) throws {
+        if let unrecognized {
+            // Every kind shares `isHidden`, so a live hide or show is written
+            // into the stored object; nothing else in it changes.
+            var object = unrecognized.object
+            if isHidden != Self.storedHidden(object) {
+                object[CodingKeys.isHidden.rawValue] = isHidden ? .bool(true) : nil
+            }
+            var single = encoder.singleValueContainer()
+            try single.encode(ProjectJSONValue.object(object))
+            return
+        }
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(kind, forKey: .kind)
         try c.encode(tabs, forKey: .tabs)
@@ -120,12 +147,26 @@ public struct ProjectPane: Codable, Sendable, Hashable {
         if let activeTab, activeTab > 0 { try c.encode(activeTab, forKey: .activeTab) }
     }
 
-    /// A missing or unknown `kind` throws; it must never fall back to
+    /// A missing `kind` throws. A kind this build doesn't know (including a
+    /// stored `"unavailable"`) is kept whole as an unavailable view, so a
+    /// newer Mac's Pane survives a save here. Neither ever falls back to
     /// `.terminal` the way `Pane`'s lenient decoder does. A bad value in any
-    /// of the later fields costs only that field.
+    /// of the later fields of a known kind costs only that field.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try c.decode(PaneContentKind.self, forKey: .kind)
+        let rawKind = try c.decode(String.self, forKey: .kind)
+        guard let known = PaneContentKind(rawValue: rawKind), known != .unavailable else {
+            guard case .object(let object) = try decoder.singleValueContainer().decode(ProjectJSONValue.self) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "a project pane must be an object"))
+            }
+            logger.notice("keeping a pane of unknown kind \(rawKind, privacy: .public)")
+            kind = .unavailable
+            tabs = []
+            isHidden = Self.storedHidden(object)
+            unrecognized = UnrecognizedProjectPane(kind: rawKind, object: object)
+            return
+        }
+        kind = known
         let decodedTabs = try c.decodeIfPresent([ProjectTab].self, forKey: .tabs) ?? []
         tabs = kind == .terminal && decodedTabs.isEmpty ? [ProjectTab()] : decodedTabs
         repositoryPath = try c.decodeIfPresent(String.self, forKey: .repositoryPath)

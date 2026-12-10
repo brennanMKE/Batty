@@ -95,6 +95,29 @@ struct ICloudKeyValueProjectSyncBackendTests {
         #expect(f.store.writes == ["project.\(r.id.uuidString)"])
     }
 
+    @Test func aRecordWithAnUnknownPaneKindDecodesAndRepublishesUnchanged() throws {
+        let f = Fixture()
+        let r = record()
+        let data = try UnknownPaneKindFixture.splicingLayout(into: try ICloudKeyValueProjectSyncBackend.encoder.encode(r))
+
+        guard case .record(let decoded)? = ICloudKeyValueProjectSyncBackend.decode(data, id: r.id) else {
+            Issue.record("a record with an unknown Pane kind did not decode")
+            return
+        }
+        #expect(decoded.layout.panes.last?.unrecognized?.kind == "logs")
+        #expect(decoded.name == r.name && decoded.symbol == r.symbol)
+
+        f.store.seed(data, forKey: projectKey(r.id))
+        let snapshot = f.backend.snapshot()
+        #expect(snapshot[r.id] == .record(decoded))
+        #expect(!f.backend.snapshotSkippedEntries)
+
+        try f.backend.publish(decoded)
+        let republished = try #require(f.store.data(forKey: projectKey(r.id)))
+        #expect(UnknownPaneKindFixture.unknownPaneObject(in: republished) == UnknownPaneKindFixture.paneObject)
+        #expect(UnknownPaneKindFixture.object(republished) == UnknownPaneKindFixture.object(data))
+    }
+
     @Test func withdrawRemovesTheKey() throws {
         let f = Fixture()
         let r = record()

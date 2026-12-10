@@ -15,6 +15,7 @@ extension PaneContentKind {
         case .processStatus: "\u{2261}"
         case .systemMetrics: "\u{25A5}"
         case .lmStudioDashboard: "LM"
+        case .unavailable: "?"
         }
     }
 
@@ -25,6 +26,7 @@ extension PaneContentKind {
         case .processStatus: "#5CC8B0"
         case .systemMetrics: "#B48EF0"
         case .lmStudioDashboard: "#F07FA8"
+        case .unavailable: "#9AA0A6"
         }
         return RGBColor(hex: hex)?.swiftUIColor ?? .gray
     }
@@ -36,6 +38,7 @@ extension PaneContentKind {
         case .processStatus: String(localized: "Live process list.", comment: "Project Editor: Process Status view blurb")
         case .systemMetrics: String(localized: "CPU, memory and GPU load for this Mac.", comment: "Project Editor: System Metrics view blurb")
         case .lmStudioDashboard: String(localized: "Loaded models and server status from LM Studio.", comment: "Project Editor: LM Studio view blurb")
+        case .unavailable: String(localized: "This view needs a newer Batty. It is kept as is.", comment: "Project Editor: blurb for a stored view kind this Batty doesn't know")
         }
     }
 
@@ -766,12 +769,17 @@ private struct PaneCard: View {
     let isSelected: Bool
     let onSelect: () -> Void
 
+    private var title: String {
+        guard let stored = pane.unrecognized?.kind, !stored.isEmpty else { return pane.kind.displayName }
+        return String(localized: "\(pane.kind.displayName) (\(stored))", comment: "Project Editor: Pane card title for a stored view kind this Batty doesn't know; the argument is the stored kind")
+    }
+
     var body: some View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     KindBadge(kind: pane.kind)
-                    Text(pane.kind.displayName).fontWeight(.semibold).lineLimit(1)
+                    Text(title).fontWeight(.semibold).lineLimit(1)
                     Spacer(minLength: 4)
                     Text("Pane \(slot + 1)").font(.caption).foregroundStyle(.secondary)
                 }
@@ -800,7 +808,7 @@ private struct PaneCard: View {
                     let relative = pane.repositoryPath.map { $0 == "." ? "" : $0 } ?? ""
                     Text(String(localized: "Repository: root/\(relative)", comment: "Project Editor: Git Status Pane card; the argument is the relative folder"))
                         .foregroundStyle(.secondary)
-                case .processStatus, .systemMetrics, .lmStudioDashboard:
+                case .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable:
                     Text(pane.kind.projectEditorBlurb).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -816,7 +824,7 @@ private struct PaneCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("Pane \(slot + 1): \(pane.kind.displayName)"))
+        .accessibilityLabel(Text("Pane \(slot + 1): \(title)"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("project-editor.pane.\(slot + 1)")
     }
@@ -867,6 +875,9 @@ private struct PaneInspector: View {
                         )
                     case .processStatus, .systemMetrics, .lmStudioDashboard:
                         Text("\(pane.kind.projectEditorBlurb) Nothing to set up for this view.")
+                            .foregroundStyle(.secondary)
+                    case .unavailable:
+                        Text(String(localized: "\(pane.kind.projectEditorBlurb) Choose another view above to replace it.", comment: "Project Editor: inspector for a stored view kind this Batty doesn't know"))
                             .foregroundStyle(.secondary)
                     }
                 }
