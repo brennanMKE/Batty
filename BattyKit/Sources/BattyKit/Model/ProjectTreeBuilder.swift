@@ -42,6 +42,19 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
 enum ProjectTreeBuilder {
     typealias ContentFactory = @MainActor (PaneContentKind) -> (any PaneContentLifecycle)?
 
+    /// The server a remote Project's Git Status, Process Status, System
+    /// Metrics and Logs Panes read. The caller decides it from the remote
+    /// views gate. `waitsForServers` builds each as a placeholder
+    /// (`RemoteViewRestoringPaneContent`) that nothing subscribes from until
+    /// the paired servers load and `AppStateStore.resolveRestoredRemoteViews`
+    /// gives it live content.
+    struct RemoteViews {
+        var server: RemoteServerRef
+        var waitsForServers = false
+        var data: any RemoteDataSubscribing = GatewayRemoteData.shared
+        var capabilities: @MainActor (String) -> [String]? = { RemoteServerDirectory.shared.capabilities[$0] }
+    }
+
     /// Throws before constructing anything when the Project root is unusable.
     /// A Tab or repository directory that is missing, or that escapes the
     /// root, falls back to the root instead of failing the open.
@@ -62,7 +75,8 @@ enum ProjectTreeBuilder {
         fileManager: FileManager = .default,
         checkBackground: (TerminalBackgroundSettings) -> TerminalBackgroundSettings = { $0 },
         target: ProjectOpenTarget? = nil,
-        remoteTab: @escaping (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) }
+        remoteTab: @escaping (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) },
+        remoteViews requestedViews: RemoteViews? = nil
     ) throws -> SplitTree {
         // The server Mac rule can root a remote Project at its remote folder
         // here, so every local path resolves against the target's root.
@@ -77,6 +91,9 @@ enum ProjectTreeBuilder {
         case nil:
             remoteTarget = nil
         }
+        // Only a Project that opens on a server reads it from its views.
+        let remoteViews = remoteTarget == nil ? nil : requestedViews
+        let viewRemote = remoteViews == nil ? nil : project.remote
         guard let rootURL = rooted.resolve(".") else {
             throw ProjectOpenError.invalidRoot(rooted.rootPath)
         }
@@ -126,6 +143,40 @@ enum ProjectTreeBuilder {
             var path: String?
             var stored: ProjectPane?
             var missingFolder = false
+            var server: RemoteServerRef?
+        }
+
+        func logsSettings(_ stored: ProjectPane) -> LogsStreamSettings {
+            LogsStreamSettings(
+                predicate: stored.logPredicate ?? "",
+                level: stored.logLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
+            )
+        }
+
+        // Filled once the first Pane exists. A server view's factory runs
+        // while its Pane is created, so it sees every Pane built before it.
+        final class TreeBox { weak var tree: SplitTree? }
+        let treeBox = TreeBox()
+        let tabLookup: (UUID) -> TabRuntime? = { id in treeBox.tree?.allPanes.flatMap(\.tabs).first { $0.id == id } }
+
+        func remoteSpec(for slot: Slot) -> HostLayoutRestorer.ViewSpec? {
+            switch slot.kind {
+            case .gitStatus: slot.path.map { .gitStatus(path: $0) }
+            case .processStatus: .processStatus(target: nil, pinnedIdentity: nil)
+            case .systemMetrics: .systemMetrics(sort: .default)
+            case .logs: slot.stored.map { .logs(logsSettings($0)) }
+            case .terminal, .lmStudioDashboard, .unavailable: nil
+            }
+        }
+
+        // A server Process Status follows the active Tab of a terminal Pane
+        // built before it whose Tab is a remote Tab on that server
+        // (`mostRecentTerminalTab(on:)`), else selects nothing. Decided at creation: retargeting later would subscribe
+        // before the Pane is set up.
+        func resolvedSpec(_ spec: HostLayoutRestorer.ViewSpec, on server: RemoteServerRef) -> HostLayoutRestorer.ViewSpec {
+            guard case .processStatus = spec else { return spec }
+            let target = treeBox.tree?.mostRecentTerminalTab(on: .server(server)).map { ProcessStatusPaneContent.Target.followingTab($0.id) }
+            return .processStatus(target: target, pinnedIdentity: nil)
         }
 
         func slot(for pane: ProjectPane, index paneIndex: Int) -> Slot {
@@ -144,22 +195,28 @@ enum ProjectTreeBuilder {
                 return Slot(kind: .terminal, tabs: tabs.isEmpty ? nil : tabs, path: nil)
             case .gitStatus:
                 return gitStatusSlot(for: pane)
-            case .processStatus, .systemMetrics, .lmStudioDashboard:
+            case .processStatus, .systemMetrics:
+                return Slot(kind: pane.kind, tabs: nil, path: nil, server: remoteViews?.server)
+            case .lmStudioDashboard:
                 return Slot(kind: pane.kind, tabs: nil, path: nil)
             case .logs:
                 // With the flag off nothing runs, and a save writes the stored Pane back.
                 guard PaneContentKind.logs.isOffered(flags: flags) else {
                     return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
                 }
-                return Slot(kind: .logs, tabs: nil, path: nil, stored: pane)
+                return Slot(kind: .logs, tabs: nil, path: nil, stored: pane, server: remoteViews?.server)
             case .unavailable:
                 return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
             }
         }
 
-        // The one place a Git Status slot's source is chosen. Without the
+        // The one place a Git Status slot's source is chosen. With a view
+        // server it reads the Project folder there; otherwise, without the
         // folder here, a remote Project's Git Status says it needs it.
         func gitStatusSlot(for pane: ProjectPane) -> Slot {
+            if let remoteViews, let viewRemote {
+                return Slot(kind: .gitStatus, tabs: nil, path: viewRemote.directory(pane.repositoryPath ?? "."), server: remoteViews.server)
+            }
             guard hasLocalRoot else {
                 return Slot(kind: .gitStatus, tabs: nil, path: root, missingFolder: true)
             }
@@ -175,15 +232,32 @@ enum ProjectTreeBuilder {
                 return { _ in UnavailableViewPaneContent(storedPane: stored) }
             }
             if let contentFactory { return contentFactory }
+            if let server = slot.server, let remoteViews, let spec = remoteSpec(for: slot) {
+                return { kind in
+                    let spec = resolvedSpec(spec, on: server)
+                    if remoteViews.waitsForServers {
+                        let restored = HostLayoutRestorer.RestoredRemoteView(
+                            record: HostLayoutSnapshot.RemoteView.Record(pin: server.pin, kind: kind), spec: spec, pinned: nil)
+                        return RemoteViewRestoringPaneContent(restored: restored, tabLookup: tabLookup)
+                    }
+                    switch spec {
+                    case .gitStatus(let path):
+                        return GitStatusPaneContent(directoryPath: path, server: server, data: remoteViews.data)
+                    case .processStatus(let target, _):
+                        return ProcessStatusPaneContent(server: server, target: target, tabLookup: tabLookup, data: remoteViews.data)
+                    case .systemMetrics:
+                        return SystemMetricsPaneContent(server: server, data: remoteViews.data)
+                    case .logs(let settings):
+                        return LogsPaneContent(settings: settings, server: server, data: remoteViews.data, capabilities: remoteViews.capabilities)
+                    }
+                }
+            }
             if slot.missingFolder, let path = slot.path {
                 let shown = (path as NSString).abbreviatingWithTildeInPath
                 return { _ in GitStatusPaneContent(directoryPath: path, source: MissingFolderGitStatusSource(path: shown)) }
             }
             if slot.kind == .logs, let stored = slot.stored {
-                let settings = LogsStreamSettings(
-                    predicate: stored.logPredicate ?? "",
-                    level: stored.logLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
-                )
+                let settings = logsSettings(stored)
                 return { _ in logsContent(settings) }
             }
             guard slot.kind == .gitStatus, let gitStatusContent, let path = slot.path else { return nil }
@@ -197,8 +271,10 @@ enum ProjectTreeBuilder {
             path: first.path,
             tabs: first.tabs,
             contentFactory: factory(for: first),
+            source: first.server.map(PaneSource.server) ?? .thisMac,
             isSessionSelected: isSessionSelected
         )
+        treeBox.tree = tree
         let firstPane = tree.focusedPane
 
         var slotPanes: [(ProjectPane, PaneRuntime)] = []
@@ -236,6 +312,7 @@ enum ProjectTreeBuilder {
                     path: spec.path,
                     tabs: spec.tabs,
                     contentFactory: factory(for: spec),
+                    source: spec.server.map(PaneSource.server) ?? .thisMac,
                     isSessionSelected: isSessionSelected
                 ) else {
                     logger.error("project-open: split failed; abandoning remaining slots")

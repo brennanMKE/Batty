@@ -2047,7 +2047,8 @@ public final class AppStateStore {
                 return checked.settings
             },
             target: openTarget,
-            remoteTab: remoteTabSpecFactory
+            remoteTab: remoteTabSpecFactory,
+            remoteViews: projectRemoteViews(for: openTarget)
         )
         let background = opened.background.map(projectBackgrounds.checked)
         let session = target.addProjectSession(opened, tree: tree, background: background?.settings)

@@ -252,6 +252,7 @@ public final class SplitTree {
         path: String? = nil,
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
+        source: PaneSource = .thisMac,
         isSessionSelected: Bool
     ) -> SplitTree {
         final class Box { weak var tree: SplitTree? }
@@ -263,6 +264,7 @@ public final class SplitTree {
             path: path,
             tabs: tabs,
             contentFactory: contentFactory,
+            source: source,
             isSessionSelected: isSessionSelected,
             tabLookup: { tabID in box.tree?.allPanes.flatMap(\.tabs).first(where: { $0.id == tabID }) }
         )

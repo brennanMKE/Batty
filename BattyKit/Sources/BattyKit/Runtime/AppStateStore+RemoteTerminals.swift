@@ -309,7 +309,9 @@ extension AppStateStore {
 
     /// The paired servers load after launch, so a home decided before they
     /// arrive can be wrong (a paired Mac that also has the folder resolves as
-    /// the server Mac). Writes only a changed home.
+    /// the server Mac). Writes only a changed home. A home governs new
+    /// terminals only: view Panes keep the source they opened with, as
+    /// remote Tabs do, until Read from or reopening the Project moves them.
     func refreshRemoteHomes() {
         for session in windows.flatMap(\.sessions) {
             guard let id = session.projectID, let project = projectStore.project(id: id), project.opensRemotely else { continue }

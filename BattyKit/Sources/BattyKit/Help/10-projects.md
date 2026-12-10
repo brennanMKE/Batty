@@ -70,7 +70,7 @@ In Batty Beta with Remote Terminals turned on in Settings and a paired server, t
 
 - The Project's Tabs then open on that server, in the remote folder. Opening it again finds the same terminals if they are still running, and doesn't type their startup commands again. A terminal someone else controls, or another Mac made, is observed.
 - In that Session, ⌘T, the Tab bar's **+**, ⌘D and ⌘⇧D make new terminals on the server. **Tab ▸ New Local Tab** (no shortcut until you set one in Settings ▸ Shortcuts) makes a Tab on this Mac. Full-height and full-width splits, and Duplicate Tab of a local Tab, stay on this Mac.
-- The local root folder doesn't have to exist on this Mac. Git Status Panes read this Mac, so without the folder they say *This needs ~/Developer/Batty on this Mac.*
+- The local root folder doesn't have to exist on this Mac. With remote views available (Batty Beta), the Project's Git Status, Process Status, System Metrics and Logs Panes read the server: Git Status shows the Project's folder there, and each header says *on server*. **Read from** in a view's header switches it to this Mac. Otherwise views read this Mac, and Git Status says *This needs ~/Developer/Batty on this Mac.* when the folder isn't here.
 - A Shared Project carries its server and folder to your other Macs. A Mac paired with the server opens it there; the server itself, where the folder exists, opens it locally; a Mac that isn't paired shows each Tab as not paired. Share remote Projects from Batty 1.6 or later: an older Batty doesn't sync them, and keeps its own copy as a local Project.
 - With Remote Terminals off, the Project opens on this Mac if its folder is here, and otherwise says to turn Remote Terminals on.
 

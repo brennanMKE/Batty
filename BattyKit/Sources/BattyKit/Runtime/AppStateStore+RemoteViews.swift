@@ -110,6 +110,34 @@ extension AppStateStore {
         }
     }
 
+    /// The server a Project's view Panes read when it opens on `target`: its
+    /// server while the remote views gate is open. Right after launch the
+    /// paired servers haven't loaded, and the gate reads that empty list as
+    /// closed; with the flags and the opt-in on, the views wait for the list
+    /// (`resolveRestoredRemoteViews`) instead of reading this Mac. Nil
+    /// otherwise, so the views are built as on this Mac.
+    func projectRemoteViews(for target: ProjectOpenTarget) -> ProjectTreeBuilder.RemoteViews? {
+        guard case .remote(let server, _, _) = target else {
+            logger.info("openProject: views=local reason=target")
+            return nil
+        }
+        let directory = remoteServerDirectory
+        let waits: Bool
+        if remoteViewsGateOpen {
+            waits = false
+        } else if !directory.hasLoaded,
+                  SettingsPreference.remoteViewsEnabled(flags: featureFlags, defaults: preferences, hasPairedServer: true) {
+            waits = true
+        } else {
+            logger.info("openProject: views=local reason=gate")
+            return nil
+        }
+        logger.info("openProject: views server=\(server.logLabel, privacy: .public) waiting=\(waits, privacy: .public)")
+        return ProjectTreeBuilder.RemoteViews(
+            server: server, waitsForServers: waits, data: remoteViewData,
+            capabilities: { [weak directory] pin in directory?.capabilities[pin] })
+    }
+
     private func viewPane(id: UUID) -> (PaneRuntime, SplitTree)? {
         for window in windows {
             for session in window.sessions {
