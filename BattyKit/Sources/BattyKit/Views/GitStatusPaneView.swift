@@ -64,6 +64,8 @@ public struct GitStatusPaneView: View {
                 folderMissingView(path: path)
             case .protectedFolder(let path):
                 protectedFolderView(path: path)
+            case .awaitingFolder:
+                awaitingFolderView
             }
         }
     }
@@ -147,6 +149,26 @@ public struct GitStatusPaneView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("git-status.folder-missing")
+    }
+
+    @ViewBuilder
+    private var awaitingFolderView: some View {
+        VStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Image(systemName: "folder.badge.questionmark")
+                .font(.system(size: 32))
+                .foregroundStyle(.secondary)
+            Text(GitStatusRemoteText.awaitingFolder(server: content.server?.name ?? ""))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            Button("Choose Folder…") { changeDirectory() }
+                .padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("git-status.awaiting-folder")
     }
 
     private var trimmedServerFolder: String {

@@ -258,6 +258,9 @@ public nonisolated enum GitStatusPaneState: Sendable, Equatable {
     /// person to confirm before anything reads it. Only a remote source
     /// delivers it.
     case protectedFolder(path: String)
+    /// A server Pane with no folder yet, waiting for its Tab to report one
+    /// or for the person to choose one. Only a remote source delivers it.
+    case awaitingFolder
 }
 
 /// Pure parser for `git --no-optional-locks status --porcelain=v2 --branch

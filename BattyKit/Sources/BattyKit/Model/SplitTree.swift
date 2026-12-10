@@ -466,7 +466,12 @@ public final class SplitTree {
     /// else the directory ``inheritedSource(from:in:tabLookup:)`` resolves
     /// from `source` (the same cwd a terminal split would inherit), else
     /// `$HOME`. Ignored for `.terminal`, and ignored (not just unused —
-    /// never read) whenever an explicit `contentFactory` is supplied.
+    /// never read) whenever an explicit `contentFactory` is supplied. When
+    /// the inherited folder belongs to a remote Tab (or a server Git Status
+    /// source) and there is no `path`, the Pane never reads this Mac: with
+    /// `remoteViewsGateOpen` it reads `inherited.serverFolder` on that server
+    /// (waiting for the Tab's first report when none is known yet), otherwise
+    /// it shows `RemoteViewUnavailablePaneContent`.
     ///
     /// `tabs`, when non-empty, are the Tabs a new `.terminal` pane is built
     /// with instead of the single cwd-inheriting one; ignored for every
@@ -494,6 +499,7 @@ public final class SplitTree {
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         source paneSource: PaneSource = .thisMac,
+        remoteViewsGateOpen: Bool = false,
         isSessionSelected: Bool,
         tabLookup: @escaping (UUID) -> TabRuntime?
     ) -> PaneRuntime {
@@ -515,6 +521,7 @@ public final class SplitTree {
         let inherited = inheritedSource(from: source, in: tree, tabLookup: tabLookup)
         guard kind == .terminal else {
             let resolvedFactory: @MainActor (PaneContentKind) -> (any PaneContentLifecycle)?
+            var resolvedSource = PaneSource.thisMac
             if let contentFactory {
                 resolvedFactory = contentFactory
             } else if kind == .processStatus {
@@ -538,7 +545,12 @@ public final class SplitTree {
                 // #0304's own directory resolution — see this function's
                 // doc comment above for why this branch comes *after* the
                 // `if let contentFactory` check, never before it.
-                if path == nil, let server = inherited.directoryServer {
+                if case .server(let server) = inheritedGitStatusSource(path: path, inherited: inherited, remoteViewsGateOpen: remoteViewsGateOpen) {
+                    resolvedSource = .server(server)
+                    let remoteTab = inherited.directoryRemoteTabID.flatMap(tabLookup)?.remote
+                    let folder = inherited.serverFolder
+                    resolvedFactory = { _ in Self.remoteGitStatusContent(server: server, folder: folder, remoteTab: remoteTab) }
+                } else if path == nil, let server = inherited.directoryServer {
                     resolvedFactory = { kind in RemoteViewUnavailablePaneContent(kind: kind, server: server) }
                 } else {
                     let resolvedPath = path ?? inherited.workingDirectory ?? NSHomeDirectory()
@@ -547,12 +559,54 @@ public final class SplitTree {
             } else {
                 resolvedFactory = PaneRuntime.makeContent
             }
-            return PaneRuntime(kind: kind, isSessionSelected: isSessionSelected, contentFactory: resolvedFactory)
+            return PaneRuntime(kind: kind, source: resolvedSource, isSessionSelected: isSessionSelected, contentFactory: resolvedFactory)
         }
         guard source != nil else {
             return command == nil && workingDirectory == nil ? PaneRuntime() : PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory, command: command, notifyOnExit: notifyOnExit)])
         }
         return PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory ?? inherited.workingDirectory, command: command, notifyOnExit: notifyOnExit)])
+    }
+
+    /// The source an inheriting Git Status split gets: the inherited server
+    /// with the gate open and no `path`, else this Mac (the placeholder and
+    /// a local scan both count as this Mac).
+    private static func inheritedGitStatusSource(path: String?, inherited: InheritedSource, remoteViewsGateOpen: Bool) -> PaneSource {
+        guard path == nil, remoteViewsGateOpen, let server = inherited.directoryServer else { return .thisMac }
+        return .server(server)
+    }
+
+    /// A server Git Status Pane at `folder`, or, with no folder yet, one that
+    /// waits for `remoteTab` to report its first folder.
+    private static func remoteGitStatusContent(server: RemoteServerRef, folder: String?, remoteTab: RemoteTabModel?) -> GitStatusPaneContent {
+        let content = GitStatusPaneContent(directoryPath: folder ?? "", server: server)
+        let wait = folder == nil ? (remoteTab == nil ? "none" : "waiting") : "known"
+        logger.info("split-tree: remote git status server=\(server.logLabel, privacy: .public) folder=\(wait, privacy: .public)")
+        if folder == nil, let remoteTab {
+            let token = remoteTab.whenWorkingDirectoryKnown { [weak content] folder in
+                content?.adoptReportedFolder(folder)
+            }
+            content.cancelFolderWait = { [weak remoteTab] in remoteTab?.cancelWorkingDirectoryWait(token) }
+        }
+        return content
+    }
+
+    /// The source a split of `targetPaneID` into a `kind` Pane would get, so
+    /// `pane split --unique` compares against what the split would build:
+    /// `source` when it names a server (or for a terminal), else what the
+    /// split inherits. Nil when `targetPaneID` isn't in this tree.
+    func effectiveSplitSource(
+        forPaneID targetPaneID: UUID,
+        kind: PaneContentKind,
+        path: String? = nil,
+        source paneSource: PaneSource = .thisMac,
+        remoteViewsGateOpen: Bool
+    ) -> PaneSource? {
+        guard let targetPane = root.findPane(id: targetPaneID) else { return nil }
+        if kind == .terminal { return paneSource }
+        if case .server = paneSource { return paneSource }
+        guard kind == .gitStatus else { return .thisMac }
+        let inherited = Self.inheritedSource(from: targetPane, in: self, tabLookup: Self.tabLookup(for: self))
+        return Self.inheritedGitStatusSource(path: path, inherited: inherited, remoteViewsGateOpen: remoteViewsGateOpen)
     }
 
     struct InheritedSource: Equatable {
@@ -571,6 +625,10 @@ public final class SplitTree {
         var step: Step
         var directoryServer: RemoteServerRef? = nil
         var followedServer: RemoteServerRef? = nil
+        /// The folder on `directoryServer`, never a path on this Mac.
+        var serverFolder: String? = nil
+        /// The remote Tab `directoryServer` came from, if any.
+        var directoryRemoteTabID: UUID? = nil
     }
 
     /// The single owner of "what does a Pane split from `source` inherit".
@@ -597,6 +655,11 @@ public final class SplitTree {
     /// or the followed Tab belongs to a remote Tab (a terminal source whose
     /// active Tab is remote sets both, wherever its folder came from), so a
     /// Git Status or Process Status split doesn't read this Mac for it.
+    /// `serverFolder` is the folder on that server: a remote Tab's reported
+    /// folder, else its shell's OSC 7 folder, else its create request's
+    /// folder; or a server Git Status source's `directoryPath`.
+    /// `directoryRemoteTabID` is the remote Tab it came from, so a split made
+    /// before the Tab reported a folder can wait for it.
     ///
     /// `tree` is nil only for a Pane built before its tree exists
     /// (`withFirstPane`), which has no `source` either, so the result is
@@ -617,6 +680,11 @@ public final class SplitTree {
             tab.terminal.workingDirectory ?? tab.terminal.configuration.workingDirectory
         }
 
+        func serverFolder(of tab: TabRuntime) -> String? {
+            let candidates = [tab.remote?.metadata?.workingDirectory, tab.terminal.workingDirectory, tab.remote?.requestedWorkingDirectory]
+            return candidates.lazy.compactMap { $0 }.first { !$0.isEmpty }
+        }
+
         let result: InheritedSource
         switch source.kind {
         case .terminal:
@@ -635,13 +703,16 @@ public final class SplitTree {
                 step = directoryPath == nil ? .terminal : .recentTerminal
             }
             let activeServer = source.activeTab?.remote?.server
+            let remoteTab = source.activeTab?.remote != nil ? source.activeTab : (directoryTab?.remote != nil ? directoryTab : nil)
             result = InheritedSource(
                 workingDirectory: directoryPath,
                 followedTabID: source.activeTabID,
                 processTarget: nil,
                 step: step,
                 directoryServer: activeServer ?? directoryTab?.remote?.server,
-                followedServer: activeServer
+                followedServer: activeServer,
+                serverFolder: remoteTab.flatMap(serverFolder(of:)),
+                directoryRemoteTabID: remoteTab?.id
             )
         default:
             var directoryPath: String?
@@ -650,6 +721,8 @@ public final class SplitTree {
             var processTarget: ProcessStatusPaneContent.Target?
             var directoryServer: RemoteServerRef?
             var followedServer: RemoteServerRef?
+            var serverFolderPath: String?
+            var directoryRemoteTabID: UUID?
             if let unavailable = source.content as? RemoteViewUnavailablePaneContent {
                 directoryServer = unavailable.server
                 followedServer = unavailable.server
@@ -660,6 +733,10 @@ public final class SplitTree {
             } else if let git = source.content as? GitStatusPaneContent {
                 directoryPath = git.directoryPath
                 step = .gitStatusDirectory
+                if let server = git.server {
+                    directoryServer = server
+                    serverFolderPath = git.directoryPath.isEmpty ? nil : git.directoryPath
+                }
             } else if let process = source.content as? ProcessStatusPaneContent {
                 switch process.target {
                 case .pinned, .followingName:
@@ -669,6 +746,10 @@ public final class SplitTree {
                         followedTabID = tab.id
                         directoryServer = tab.remote?.server
                         followedServer = tab.remote?.server
+                        if tab.remote != nil {
+                            serverFolderPath = serverFolder(of: tab)
+                            directoryRemoteTabID = tab.id
+                        }
                         if let cwd = directory(of: tab) {
                             directoryPath = cwd
                             step = .followedTab
@@ -682,8 +763,12 @@ public final class SplitTree {
             if directoryPath == nil {
                 directoryPath = fallbackTab.flatMap(directory(of:))
                 step = directoryPath == nil ? .none : .recentTerminal
-                if directoryPath != nil {
-                    directoryServer = directoryServer ?? fallbackTab?.remote?.server
+                // A remote fallback Tab counts even before it has a folder,
+                // so a Git Status split never scans this Mac for it.
+                if directoryServer == nil, let fallbackTab, let server = fallbackTab.remote?.server {
+                    directoryServer = server
+                    serverFolderPath = serverFolder(of: fallbackTab)
+                    directoryRemoteTabID = fallbackTab.id
                 }
             }
             if followedTabID == nil, processTarget == nil {
@@ -695,11 +780,13 @@ public final class SplitTree {
                 processTarget: processTarget,
                 step: step,
                 directoryServer: directoryServer,
-                followedServer: followedServer
+                followedServer: followedServer,
+                serverFolder: serverFolderPath,
+                directoryRemoteTabID: directoryRemoteTabID
             )
         }
         let server = result.directoryServer ?? result.followedServer
-        logger.info("split-tree: inherited cwd step=\(result.step.rawValue, privacy: .public) source-kind=\(source.kind.rawValue, privacy: .public) resolved=\(result.workingDirectory ?? "nil", privacy: .private) remote=\(server?.logLabel ?? "none", privacy: .public)")
+        logger.info("split-tree: inherited cwd step=\(result.step.rawValue, privacy: .public) source-kind=\(source.kind.rawValue, privacy: .public) resolved=\(result.workingDirectory ?? "nil", privacy: .private) remote=\(server?.logLabel ?? "none", privacy: .public) server-folder=\(result.serverFolder ?? "nil", privacy: .private)")
         return result
     }
 
@@ -773,6 +860,7 @@ public final class SplitTree {
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         source paneSource: PaneSource = .thisMac,
+        remoteViewsGateOpen: Bool = false,
         movesFocus: Bool = true,
         isSessionSelected: Bool
     ) -> PaneRuntime? {
@@ -789,6 +877,7 @@ public final class SplitTree {
             tabs: tabs,
             contentFactory: contentFactory,
             source: paneSource,
+            remoteViewsGateOpen: remoteViewsGateOpen,
             isSessionSelected: isSessionSelected,
             tabLookup: Self.tabLookup(for: self)
         )

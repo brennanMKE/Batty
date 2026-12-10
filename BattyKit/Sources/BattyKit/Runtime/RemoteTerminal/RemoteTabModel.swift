@@ -14,6 +14,8 @@ public final class RemoteTabModel {
     static let stripDelay: Duration = .seconds(2)
 
     public let server: RemoteServerRef
+    /// The create request's folder on the server; nil for an attach.
+    public let requestedWorkingDirectory: String?
     public private(set) var terminalID: String?
     public private(set) var connection: RemoteConnectionState = .connecting
     /// The controller's grid, from `geometry`.
@@ -29,12 +31,45 @@ public final class RemoteTabModel {
     @ObservationIgnored private(set) var stripTask: Task<Void, Never>?
     /// Called once the server refuses to let this Mac create the terminal.
     @ObservationIgnored var onCreateRefused: (@MainActor (RemoteServerRef) -> Void)?
+    /// One-shot waiters for the first reported folder. Ignored by
+    /// observation: registering one must not invalidate views.
+    @ObservationIgnored private var workingDirectoryWaiters: [UUID: @MainActor (String?) -> Void] = [:]
     /// One-shot callbacks waiting for `terminalID`, keyed by their token.
     @ObservationIgnored private var terminalIDWaiters: [UUID: @MainActor (String?) -> Void] = [:]
 
-    init(server: RemoteServerRef, clock: any SchedulingClock = SystemClock()) {
+    init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, clock: any SchedulingClock = SystemClock()) {
         self.server = server
+        self.requestedWorkingDirectory = requestedWorkingDirectory
         self.clock = clock
+    }
+
+    /// Calls `body` once with the server-reported folder, or with nil if
+    /// the terminal stops or ends before reporting one.
+    func whenWorkingDirectoryKnown(_ body: @escaping @MainActor (String?) -> Void) -> UUID {
+        let token = UUID()
+        workingDirectoryWaiters[token] = body
+        return token
+    }
+
+    func cancelWorkingDirectoryWait(_ token: UUID) {
+        workingDirectoryWaiters[token] = nil
+    }
+
+    var hasWorkingDirectoryWaitersForTesting: Bool { !workingDirectoryWaiters.isEmpty }
+
+    private func notifyWorkingDirectoryWaiters() {
+        guard !workingDirectoryWaiters.isEmpty else { return }
+        let answer: String?
+        if let folder = metadata?.workingDirectory, !folder.isEmpty {
+            answer = folder
+        } else if hasStoppedOrEnded {
+            answer = nil
+        } else {
+            return
+        }
+        let waiters = workingDirectoryWaiters.values
+        workingDirectoryWaiters.removeAll()
+        for waiter in waiters { waiter(answer) }
     }
 
     public var isConnectedOrConnecting: Bool { connection.isConnectedOrConnecting }
@@ -106,6 +141,7 @@ public final class RemoteTabModel {
     }
 
     func apply(_ snapshot: RemoteTerminalSnapshot) {
+        defer { notifyWorkingDirectoryWaiters() }
         defer { notifyTerminalIDWaiters() }
         if terminalID != snapshot.terminalID { terminalID = snapshot.terminalID }
         if lastGrid != snapshot.grid { lastGrid = snapshot.grid }

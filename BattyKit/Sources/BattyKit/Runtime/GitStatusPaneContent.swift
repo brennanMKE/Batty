@@ -655,7 +655,9 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
 public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusReporting {
     /// Frozen at creation (`docs/design/git-status-view.md` §1) — the only
     /// way this changes is `changeDirectory(to:)`, an explicit user action
-    /// via the "Change Directory…" picker.
+    /// via the "Change Directory…" picker. One exception: a server Pane made
+    /// before its remote Tab reported a folder starts empty and takes the
+    /// first reported one (`adoptReportedFolder(_:)`).
     public private(set) var directoryPath: String
 
     public private(set) var state: GitStatusPaneState = .loading
@@ -692,6 +694,10 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     /// Bumped on every activation, suspension and `changeDirectory` so a
     /// diff requested before one of them is dropped when it resolves.
     @ObservationIgnored private var generation = 0
+
+    /// Ends the wait for a remote Tab's first reported folder; set by
+    /// `SplitTree.makePane` for a server Pane that starts without one.
+    @ObservationIgnored var cancelFolderWait: (@MainActor () -> Void)?
 
     public init(directoryPath: String, source: any GitStatusSource, server: RemoteServerRef? = nil) {
         self.directoryPath = directoryPath
@@ -771,6 +777,8 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         let result = controller.apply(.tearDown)
         guard case .applied = result else { return }
         logger.info("tearDown path=\(self.directoryPath, privacy: .private)")
+        cancelFolderWait?()
+        cancelFolderWait = nil
         generation += 1
         isRefreshing = false
         source.stop()
@@ -881,7 +889,18 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         selectedEntryID = nil
         diffPeek = nil
         isDiffLoading = false
+        cancelFolderWait?()
+        cancelFolderWait = nil
         source.retarget(path: newPath)
+    }
+
+    /// The remote Tab's first reported folder, for a Pane that started
+    /// without one. Ignored once a folder is set, so a folder the person
+    /// chose wins and a later `cd` doesn't retarget.
+    func adoptReportedFolder(_ path: String?) {
+        guard let path, !path.isEmpty, directoryPath.isEmpty, lifecyclePhase != .tornDown else { return }
+        logger.info("adopt reported folder path=\(path, privacy: .private)")
+        changeDirectory(to: path)
     }
 }
 

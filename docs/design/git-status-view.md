@@ -49,6 +49,13 @@ This document is the first thing to actually fill that shape in:
 working directory — and frozen thereafter. Not live-following. A
 "Change Directory…" folder picker lets the user deliberately retarget.**
 
+A Git Status split from a remote Tab, with remote views on (#0878), reads
+that Tab's folder on its server: the folder the server reports, else the
+remote shell's, else the folder the Tab was created in. It is frozen the
+same way, except that a split made before the Tab reported any folder
+waits and takes the first report (or the folder the person chooses). It
+never falls back to a folder on this Mac.
+
 ### Why frozen, not live-following
 
 A `git-status` pane has no sibling terminal it's structurally attached

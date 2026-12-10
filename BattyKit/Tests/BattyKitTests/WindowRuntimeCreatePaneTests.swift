@@ -1,6 +1,7 @@
 // WindowRuntimeCreatePaneTests.swift
 
 import Foundation
+import GatewayProtocol
 import Testing
 @testable import BattyKit
 
@@ -155,5 +156,57 @@ struct WindowRuntimeCreatePaneTests {
 
         // Deterministic cleanup — see the comment above.
         if let newPane { _ = store.closePane(id: newPane.id) }
+    }
+
+    @Test func createPaneGitStatusFromARemoteTabUsesTheWindowGate() throws {
+        let store = AppStateStore(featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: false))
+        let window = store.windows[0]
+        let session = try #require(window.selectedSession)
+        let server = RemoteServerRef(pin: "aa11bb22", name: "gordon")
+        let spec = RemoteTabSpec(server: server, request: .create(workingDirectory: "/srv/repo", command: nil, labels: [:]), channel: FakeRemoteChannel(), clock: TestClock())
+        let remote = try #require(session.tree.focusedPane.addRemoteTab(spec))
+        #expect(session.tree.focusedPane.activeTabID == remote.id)
+        defer { session.tree.allPanes.forEach { $0.content?.tearDown() } }
+
+        // The store's own gate is closed (remote views flag off): the placeholder.
+        let closed = try #require(window.createPane(kind: .gitStatus))
+        #expect(closed.source == .thisMac)
+        #expect((closed.content as? RemoteViewUnavailablePaneContent)?.server == server)
+
+        session.tree.focusedPaneID = try #require(session.tree.allPanes.first { $0.kind == .terminal }).id
+        window.remoteViewsGate = { true }
+        let open = try #require(window.createPane(kind: .gitStatus))
+        #expect(open.source == .server(server))
+        let content = try #require(open.content as? GitStatusPaneContent)
+        #expect(content.server == server)
+        #expect(content.directoryPath == "/srv/repo")
+    }
+
+    @Test func theStoreInstallsItsRemoteViewsGateOnTheWindow() throws {
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        testDefaults.defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
+        let session = SessionRuntime(tree: SplitTree(root: .leaf(pane)))
+        let store = AppStateStore(sessions: [session], preferences: testDefaults.defaults, featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true))
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        directory.replace(with: [GatewayPairedServer(pin: "aa11", name: "Gordon's Mac mini", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")])
+        store.remoteServerDirectory = directory
+        let window = try #require(store.windows.first { $0.sessions.contains { $0 === session } })
+        let server = RemoteServerRef(pin: "aa11", name: "gordon")
+        let spec = RemoteTabSpec(server: server, request: .create(workingDirectory: "/srv/repo", command: nil, labels: [:]), channel: FakeRemoteChannel(), clock: TestClock())
+        _ = try #require(pane.addRemoteTab(spec))
+        session.tree.focusedPaneID = pane.id
+        defer { session.tree.allPanes.forEach { $0.content?.tearDown() } }
+
+        // No hand-set hook: the store's open gate reaches the menu split.
+        #expect(window.remoteViewsGate())
+        let made = try #require(window.createPane(kind: .gitStatus))
+        #expect(made.source == .server(server))
+        #expect((made.content as? GitStatusPaneContent)?.directoryPath == "/srv/repo")
+
+        // The hook reads the store's gate when called, not when installed.
+        testDefaults.defaults.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        #expect(!window.remoteViewsGate())
     }
 }

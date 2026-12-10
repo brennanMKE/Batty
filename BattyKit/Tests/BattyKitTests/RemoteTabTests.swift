@@ -120,12 +120,71 @@ struct RemoteTabTests {
         #expect(added.terminal.configuration.workingDirectory != "/srv/on-the-server")
         #expect(!added.isRemote)
     }
+
+    @Test func requestedWorkingDirectoryComesFromTheCreateRequest() throws {
+        defer { testDefaults.tearDown() }
+        let pane = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
+        let created = try #require(pane.addRemoteTab(spec(.create(workingDirectory: "/srv/created", command: nil, labels: [:]))))
+        #expect(created.remote?.requestedWorkingDirectory == "/srv/created")
+        let attached = try #require(pane.addRemoteTab(spec()))
+        #expect(attached.remote != nil)
+        #expect(attached.remote?.requestedWorkingDirectory == nil)
+    }
 }
 
 @MainActor
 struct RemoteTabModelTests {
     private func snapshot(_ connection: RemoteConnectionState) -> RemoteTerminalSnapshot {
         RemoteTerminalSnapshot(terminalID: "t1", connection: connection)
+    }
+
+    private func model() -> RemoteTabModel {
+        RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+    }
+
+    private func report(_ folder: String?, title: String? = nil, connection: RemoteConnectionState = .live(.controller)) -> RemoteTerminalSnapshot {
+        RemoteTerminalSnapshot(terminalID: "t1", connection: connection, metadata: TerminalMetadata(title: title, workingDirectory: folder))
+    }
+
+    @Test func workingDirectoryWaiterFiresOnceWhenMetadataReportsAFolder() {
+        let model = model()
+        var answers: [String?] = []
+        _ = model.whenWorkingDirectoryKnown { answers.append($0) }
+        model.apply(snapshot(.live(.controller)))
+        #expect(answers.isEmpty)
+        model.apply(report("/srv/repo"))
+        model.apply(report("/srv/other"))
+        #expect(answers == ["/srv/repo"])
+        #expect(!model.hasWorkingDirectoryWaitersForTesting)
+    }
+
+    @Test func workingDirectoryWaiterIgnoresMetadataWithoutAFolder() {
+        let model = model()
+        var answers: [String?] = []
+        _ = model.whenWorkingDirectoryKnown { answers.append($0) }
+        model.apply(report(nil, title: "zsh"))
+        model.apply(report(""))
+        #expect(answers.isEmpty)
+        #expect(model.hasWorkingDirectoryWaitersForTesting)
+    }
+
+    @Test func workingDirectoryWaiterAnswersNilWhenTheTerminalEnds() {
+        let model = model()
+        var answers: [String?] = []
+        _ = model.whenWorkingDirectoryKnown { answers.append($0) }
+        model.apply(snapshot(.ended(exitCode: 0)))
+        #expect(answers == [nil])
+        #expect(!model.hasWorkingDirectoryWaitersForTesting)
+    }
+
+    @Test func cancelledWorkingDirectoryWaiterIsNotCalled() {
+        let model = model()
+        var answers: [String?] = []
+        let token = model.whenWorkingDirectoryKnown { answers.append($0) }
+        model.cancelWorkingDirectoryWait(token)
+        #expect(!model.hasWorkingDirectoryWaitersForTesting)
+        model.apply(report("/srv/repo"))
+        #expect(answers.isEmpty)
     }
 
     @Test func stripWaitsTwoSecondsForReconnecting() async {

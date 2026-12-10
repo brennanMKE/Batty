@@ -11,6 +11,11 @@ public nonisolated enum GitStatusRemoteText {
                comment: "Git Status on a server: the folder doesn't exist there; the path as typed")
     }
 
+    public static func awaitingFolder(server: String) -> String {
+        String(localized: "Waiting for this Tab's folder on \(server). Choose a folder to open one now.",
+               comment: "Git Status on a server: split from a remote Tab that hasn't reported its folder yet")
+    }
+
     public static func protectedWarning(server: String) -> String {
         String(localized: "macOS will ask for permission on \(server)'s screen.",
                comment: "Git Status on a server: warning before reading a folder macOS guards there")

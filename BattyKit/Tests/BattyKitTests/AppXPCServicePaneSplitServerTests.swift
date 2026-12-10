@@ -140,4 +140,75 @@ struct AppXPCServicePaneSplitServerTests {
         #expect(reply.server == nil)
         #expect(session.tree.allPanes.first { $0.id == reply.paneID }?.source == .thisMac)
     }
+
+    // MARK: Inherited from a remote Tab (#0878)
+
+    @discardableResult
+    private func addRemoteTab(folder: String = "/srv/repo") throws -> TabRuntime {
+        let spec = RemoteTabSpec(server: Self.gordonRef, request: .create(workingDirectory: folder, command: nil, labels: [:]),
+                                 channel: FakeRemoteChannel(), clock: TestClock())
+        return try #require(session.tree.allPanes[0].addRemoteTab(spec))
+    }
+
+    @Test func gitStatusSplitFromARemoteTabReadsItsServerWithTheGateOpen() async throws {
+        defer { tearDown() }
+        try addRemoteTab()
+        let response = try await perform(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .gitStatus))
+        #expect(response.ok == true)
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        #expect(reply.server == "gordon")
+        let pane = try #require(session.tree.allPanes.first { $0.id == reply.paneID })
+        #expect(pane.source == .server(Self.gordonRef))
+        let content = try #require(pane.content as? GitStatusPaneContent)
+        #expect(content.server == Self.gordonRef)
+        #expect(content.directoryPath == "/srv/repo")
+    }
+
+    @Test func gitStatusSplitFromARemoteTabWithTheGateClosedKeepsThePlaceholder() async throws {
+        defer { tearDown() }
+        let closed = AppXPCServicePaneSplitServerTests(optIn: false)
+        defer { closed.tearDown() }
+        try closed.addRemoteTab()
+        let response = try await closed.perform(PaneSplitRequest(paneID: closed.target, direction: .horizontal, kind: .gitStatus))
+        #expect(response.ok == true)
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        #expect(reply.server == nil)
+        let pane = try #require(closed.session.tree.allPanes.first { $0.id == reply.paneID })
+        #expect(pane.source == .thisMac)
+        #expect((pane.content as? RemoteViewUnavailablePaneContent)?.server == Self.gordonRef)
+    }
+
+    @Test func uniqueGitStatusFromARemoteTabFindsTheServerPaneItMade() async throws {
+        defer { tearDown() }
+        try addRemoteTab()
+        let first = try await perform(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .gitStatus, unique: true))
+        let created = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(first.payload))
+        #expect(created.created == true)
+        #expect(created.server == "gordon")
+
+        let second = try await perform(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .gitStatus, unique: true))
+        let matched = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(second.payload))
+        #expect(matched.created == false)
+        #expect(matched.paneID == created.paneID)
+        #expect(matched.server == "gordon")
+        #expect(session.tree.allPanes.count == 2)
+    }
+
+    @Test func uniqueGitStatusFromALocalTabStillMatchesThisMac() async throws {
+        defer { tearDown() }
+        let path = NSTemporaryDirectory()
+        let first = try await perform(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .gitStatus, viewOptions: ["path": path], unique: true))
+        let created = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(first.payload))
+        #expect(created.created == true)
+        #expect(created.server == nil)
+
+        // A server Git Status in the same Session doesn't count for a local request.
+        _ = try await perform(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .gitStatus, server: "gordon"))
+        let second = try await perform(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .gitStatus, viewOptions: ["path": path], unique: true))
+        let matched = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(second.payload))
+        #expect(matched.created == false)
+        #expect(matched.paneID == created.paneID)
+        #expect(matched.server == nil)
+        #expect(session.tree.allPanes.count == 3)
+    }
 }

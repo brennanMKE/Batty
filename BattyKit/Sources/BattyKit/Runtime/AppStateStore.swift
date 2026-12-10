@@ -956,7 +956,7 @@ public final class AppStateStore {
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
                 let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
-                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, source: source, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
+                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, source: source, remoteViewsGateOpen: remoteViewsGateOpen, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
                     let event = WatchEventPayload(type: "pane_split", sessionID: session.id, targetPaneID: newPane.id)
                     AppEventWatcher.shared.send(eventType: event.type, payload: event)
                     if openedByAgent, newPane.kind == .terminal {
@@ -970,6 +970,18 @@ public final class AppStateStore {
     }
 
     // MARK: - XPC pane split `--unique` (#0383)
+
+    /// The source a split of `paneID` into a `kind` Pane would get, after
+    /// inheritance: a Git Status split from a remote Tab reads its server
+    /// while the remote views gate is open. `source` when `paneID` is unknown.
+    func effectiveSplitSource(paneID: UUID, kind: PaneContentKind, path: String? = nil, source: PaneSource = .thisMac) -> PaneSource {
+        for window in windows {
+            if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
+                return session.tree.effectiveSplitSource(forPaneID: paneID, kind: kind, path: path, source: source, remoteViewsGateOpen: remoteViewsGateOpen) ?? source
+            }
+        }
+        return source
+    }
 
     /// The "find" half of `pane split --view <kind> --unique`: a visible
     /// Pane of `kind` already in `paneID`'s owning Session, or `nil` when
@@ -1010,7 +1022,9 @@ public final class AppStateStore {
     ///
     /// The Pane's source must match too (#0874), so `--unique --server
     /// cameron` never returns a local Pane and a plain `--unique` never
-    /// returns one that reads a server.
+    /// returns one that reads a server. The caller passes the source the
+    /// split would build (`effectiveSplitSource`), so a plain `--unique` from
+    /// a remote Tab finds the server Git Status it made before.
     public func findUniquePane(paneID: UUID, kind: PaneContentKind, source: PaneSource = .thisMac) -> UUID? {
         guard kind != .terminal else { return nil }
         for window in windows {
@@ -3171,6 +3185,7 @@ public final class AppStateStore {
             guard self?.defaultTargetWindow() === window else { return }
             window.markActiveTabSeen()
         }
+        window.remoteViewsGate = { [weak self] in self?.remoteViewsGateOpen ?? false }
     }
 
     private func cancelAIWork(forClosingTabIDs tabIDs: Set<UUID>) {

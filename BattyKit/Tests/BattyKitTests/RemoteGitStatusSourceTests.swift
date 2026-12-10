@@ -74,6 +74,33 @@ struct RemoteGitStatusSourceTests {
         #expect(Set(fields.keys) == ["path"])
     }
 
+    @Test func emptyPathAwaitsAFolderAndSubscribesNothing() {
+        let (source, data, recorder) = makeSource(path: "")
+        defer { source.stop() }
+        #expect(recorder.states == [.awaitingFolder])
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.statuses.isEmpty)
+    }
+
+    @Test func retargetFromAnEmptyPathSubscribesTheNewPath() throws {
+        let (source, data, _) = makeSource(path: "")
+        defer { source.stop() }
+        source.retarget(path: "/srv/repo")
+        #expect(data.subscribes.count == 1)
+        #expect(try #require(data.subscribes.first).open == RemoteGitStatusSource.statusOpen(path: "/srv/repo"))
+    }
+
+    @Test func retargetWhilePausedFromAnEmptyPathSubscribesOnResume() throws {
+        let (source, data, recorder) = makeSource(path: "", paused: true)
+        defer { source.stop() }
+        source.retarget(path: "/srv/repo")
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.states.isEmpty)
+        source.setPaused(false)
+        #expect(data.subscribes.count == 1)
+        #expect(try openedPath(try #require(data.subscribes.first).open) == "/srv/repo")
+    }
+
     @Test func startPausedHoldsNothingUntilResumed() {
         let (source, data, recorder) = makeSource(paused: true)
         #expect(data.subscribes.isEmpty)

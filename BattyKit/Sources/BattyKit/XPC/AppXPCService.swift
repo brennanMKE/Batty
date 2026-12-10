@@ -194,9 +194,13 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // without a non-terminal `--view` client-side, but the
                 // invariant lives on the function that can violate it, not
                 // duplicated here.
+                // The source the split builds, after inheritance, so a plain
+                // `--unique` Git Status from a remote Tab matches the server
+                // Pane it built before.
+                let effectiveSource = store.effectiveSplitSource(paneID: targetPaneID, kind: kind, path: request.viewOptions?["path"], source: paneSource)
                 if request.unique == true,
-                   let existingPaneID = store.findUniquePane(paneID: targetPaneID, kind: kind, source: paneSource) {
-                    guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: existingPaneID, created: false, server: paneSource.server?.name)) else {
+                   let existingPaneID = store.findUniquePane(paneID: targetPaneID, kind: kind, source: effectiveSource) {
+                    guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: existingPaneID, created: false, server: effectiveSource.server?.name)) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane split reply")))
                         return
                     }
@@ -217,7 +221,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
                     return
                 }
-                guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: newPaneID, created: true, tabID: kind == .terminal ? store.terminalPane(id: newPaneID)?.tabs.first?.id : nil, server: paneSource.server?.name)) else {
+                guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: newPaneID, created: true, tabID: kind == .terminal ? store.terminalPane(id: newPaneID)?.tabs.first?.id : nil, server: effectiveSource.server?.name)) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane split reply")))
                     return
                 }

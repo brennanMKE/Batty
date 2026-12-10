@@ -191,6 +191,9 @@ public final class WindowRuntime {
     /// Set by `AppStateStore` so only the default target window marks;
     /// nil for a bare `WindowRuntime`, which then marks itself.
     @ObservationIgnored var passiveFocusHandler: ((WindowRuntime) -> Void)?
+    /// Whether a view split may read a server (the remote views gate). Set by
+    /// `AppStateStore`; closed for a bare `WindowRuntime` in a unit test.
+    @ObservationIgnored var remoteViewsGate: @MainActor () -> Bool = { false }
 
     // Injected from AppStateStore — global services shared across windows.
     @ObservationIgnored let bellFeed: BellFeedStore
@@ -928,7 +931,7 @@ public final class WindowRuntime {
         // `AppStateStore.splitPane(id:...)`'s XPC path, which can target any
         // Session (#0349). The new Pane is effectively visible only when the
         // window is too.
-        return tree.splitPane(id: tree.focusedPaneID, direction: direction, kind: kind, contentFactory: contentFactory, isSessionSelected: isWindowVisible)
+        return tree.splitPane(id: tree.focusedPaneID, direction: direction, kind: kind, contentFactory: contentFactory, remoteViewsGateOpen: remoteViewsGate(), isSessionSelected: isWindowVisible)
     }
 
     // MARK: - Pane close (#0283)

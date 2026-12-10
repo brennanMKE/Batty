@@ -190,6 +190,10 @@ public final class RemoteGitStatusSource: GitStatusSource {
 
     private func begin() {
         guard !isStopped, !isEnded else { return }
+        guard !path.isEmpty else {
+            onState?(.awaitingFolder)
+            return
+        }
         if ProtectedServerPath.mayPrompt(path), !confirmedPaths.contains(path) {
             logger.info("protected folder on \(self.server.logLabel, privacy: .public): \(self.path, privacy: .private)")
             onState?(.protectedFolder(path: path))
