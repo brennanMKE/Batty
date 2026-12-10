@@ -1054,6 +1054,46 @@ struct ProjectEditorLayoutTests {
         #expect(model.selectedPane?.tabs == [ProjectTab()])
     }
 
+    private func unknownKindProject(_ fixture: EditorFixture) throws -> Project {
+        Project(
+            name: "Newer", rootPath: fixture.root.path, color: .violet, symbol: .chip,
+            layout: try UnknownPaneKindFixture.layout(), modifiedAt: EditorFixture.stamp)
+    }
+
+    @Test func makeProjectKeepsAnUnavailablePaneExactly() throws {
+        let fixture = try EditorFixture()
+        let project = try unknownKindProject(fixture)
+        let store = fixture.store()
+        try store.upsert(project)
+        let model = fixture.model(store: store, selecting: project.id)
+        model.selectSlot(1)
+        #expect(model.selectedPane?.kind == .unavailable)
+        let made = try #require(model.draft?.makeProject())
+        #expect(made.layout.panes[1] == project.layout.panes[1])
+        let data = try ProjectsFile.encoder.encode(made)
+        #expect(UnknownPaneKindFixture.unknownPaneObject(in: data) == UnknownPaneKindFixture.paneObject)
+
+        let saved = try #require(model.save())
+        #expect(saved.layout.panes[1] == project.layout.panes[1])
+        #expect(fixture.reloaded().projects.first?.layout.panes[1] == project.layout.panes[1])
+    }
+
+    @Test func replacingAnUnavailablePaneWithAnotherKindRemovesIt() throws {
+        let fixture = try EditorFixture()
+        let project = try unknownKindProject(fixture)
+        let store = fixture.store()
+        try store.upsert(project)
+        let model = fixture.model(store: store, selecting: project.id)
+        model.selectSlot(1)
+        model.setKind(.terminal)
+
+        let saved = try #require(model.save())
+        #expect(saved.layout.panes.map(\.kind) == [.terminal, .terminal])
+        #expect(saved.layout.panes.allSatisfy { $0.unrecognized == nil })
+        let data = try Data(contentsOf: fixture.projectsFile)
+        #expect(!String(decoding: data, as: UTF8.self).contains("\"logs\""))
+    }
+
     @Test func everyKindIsOfferedAndLMStudioUsesItsDisplayName() {
         #expect(PaneContentKind.projectSlotKinds.count == 5)
         #expect(PaneContentKind.lmStudioDashboard.displayName == "LM Studio Dashboard")

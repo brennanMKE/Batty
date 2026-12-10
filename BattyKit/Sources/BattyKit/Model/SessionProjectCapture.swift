@@ -138,6 +138,8 @@ struct SessionProjectCapture: Equatable {
                 return ProjectPane(kind: .gitStatus, repositoryPath: repository)
             case .processStatus, .systemMetrics, .lmStudioDashboard:
                 return ProjectPane(kind: pane.kind)
+            case .unavailable:
+                return (pane.content as? UnavailableViewPaneContent)?.storedPane ?? ProjectPane(kind: .unavailable)
             }
         }
 

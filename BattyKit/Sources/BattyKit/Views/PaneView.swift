@@ -59,7 +59,7 @@ public struct PaneView: View {
             switch pane.kind {
             case .terminal:
                 terminalBody
-            case .gitStatus, .processStatus, .lmStudioDashboard, .systemMetrics:
+            case .gitStatus, .processStatus, .lmStudioDashboard, .systemMetrics, .unavailable:
                 // #0314 merge: a single shared non-terminal arm for every
                 // kind — `nonTerminalContent` (below) resolves which real
                 // view (if any) to render via `pane.content`'s runtime
@@ -401,6 +401,8 @@ public struct PaneView: View {
             ProcessStatusPaneView(content: processStatusContent, tree: tree)
         } else if let gitStatusContent = pane.content as? GitStatusPaneContent {
             GitStatusPaneView(content: gitStatusContent)
+        } else if pane.kind == .unavailable {
+            UnavailableViewPaneView(kindName: (pane.content as? UnavailableViewPaneContent)?.kindName ?? "")
         } else {
             PaneContentPlaceholderView(kind: pane.kind)
         }
@@ -767,6 +769,34 @@ private struct PaneContentPlaceholderView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("pane-placeholder.\(kind.rawValue)")
+    }
+}
+
+/// Stands in for a stored Pane kind this build doesn't know. Runs nothing.
+private struct UnavailableViewPaneView: View {
+    let kindName: String
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Text(String(localized: "Unavailable View", comment: "Pane placeholder title: a stored view kind this Batty doesn't know"))
+                .font(.title3.weight(.semibold))
+            Text(String(localized: "This view needs a newer Batty.", comment: "Pane placeholder: a stored view kind this Batty doesn't know"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            if !kindName.isEmpty {
+                Text(String(localized: "Saved as “\(kindName)”. It is kept as is.", comment: "Pane placeholder caption: the stored view kind, which is preserved unchanged"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("pane-placeholder.unavailable")
     }
 }
 

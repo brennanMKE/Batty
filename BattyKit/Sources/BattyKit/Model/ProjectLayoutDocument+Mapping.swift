@@ -121,8 +121,8 @@ extension ProjectLayoutDocument {
     }
 
     private static func map(_ pane: Pane, path: String, images: [ProjectBackgroundReference: ResolvedProjectImage]?) throws(ProjectLayoutMappingError) -> ProjectPane {
-        guard let kind = PaneContentKind(rawValue: pane.kind) else {
-            throw ProjectLayoutMappingError(path: "\(path).kind", problem: "unknown kind \"\(pane.kind)\"; use one of \(PaneContentKind.allCases.map(\.rawValue).joined(separator: ", "))")
+        guard let kind = PaneContentKind(rawValue: pane.kind), PaneContentKind.projectSlotKinds.contains(kind) else {
+            throw ProjectLayoutMappingError(path: "\(path).kind", problem: "unknown kind \"\(pane.kind)\"; use one of \(PaneContentKind.projectSlotKinds.map(\.rawValue).joined(separator: ", "))")
         }
         if kind != .terminal {
             if pane.tabs != nil { throw ProjectLayoutMappingError(path: "\(path).tabs", problem: "only a terminal Pane has Tabs") }

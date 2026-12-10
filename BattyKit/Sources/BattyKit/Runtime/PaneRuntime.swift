@@ -141,6 +141,7 @@ public final class PaneRuntime: Identifiable {
         case .processStatus: return nil
         case .lmStudioDashboard: return LMStudioDashboardPaneContent()
         case .systemMetrics: return SystemMetricsPaneContent()
+        case .unavailable: return nil
         }
     }
 

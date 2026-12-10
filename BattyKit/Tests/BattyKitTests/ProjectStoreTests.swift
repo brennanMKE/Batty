@@ -167,7 +167,7 @@ struct ProjectStoreTests {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let good = project("Good")
         let goodJSON = String(decoding: try ProjectsFile.encoder.encode(good), as: UTF8.self)
-        let bad = #"{"id":"22222222-2222-2222-2222-222222222222","name":"Bad","rootPath":"/tmp/bad","layout":{"root":{"type":"pane","pane":{"kind":"hologram"}}}}"#
+        let bad = #"{"id":"22222222-2222-2222-2222-222222222222","name":"Bad","rootPath":"/tmp/bad","layout":{"root":{"type":"pane","pane":{"tabs":[]}}}}"#
         let original = Data(#"{"version":1,"projects":[\#(bad),\#(goodJSON)]}"#.utf8)
         try original.write(to: url)
 
@@ -176,6 +176,37 @@ struct ProjectStoreTests {
         try store.upsert(project("Other"))
         let bak = url.deletingLastPathComponent().appendingPathComponent("projects.json.bak")
         #expect(try Data(contentsOf: bak) == original)
+    }
+
+    @Test func aProjectWithAnUnknownPaneKindLoadsAndSurvivesASave() throws {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let good = project("Good")
+        let goodJSON = String(decoding: try ProjectsFile.encoder.encode(good), as: UTF8.self)
+        let newer = Project(
+            name: "Newer", rootPath: "/tmp/Newer", color: .violet, symbol: .hammer,
+            isShared: true, modifiedAt: Self.stamp.addingTimeInterval(90)
+        )
+        let newerData = try UnknownPaneKindFixture.splicingLayout(into: try ProjectsFile.encoder.encode(newer))
+        let newerJSON = String(decoding: newerData, as: UTF8.self)
+        try Data(#"{"version":1,"projects":[\#(newerJSON),\#(goodJSON)]}"#.utf8).write(to: url)
+
+        let store = ProjectStore(fileURL: url)
+        #expect(store.projects.map(\.id) == [newer.id, good.id])
+        #expect(store.projects.first?.layout.panes.last?.unrecognized?.kind == "logs")
+        try store.upsert(project("Other"))
+
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
+        let projects = try #require(saved?["projects"] as? [NSDictionary])
+        let stored = try #require(projects.first { $0["id"] as? String == newer.id.uuidString })
+        let storedData = try JSONSerialization.data(withJSONObject: stored)
+        #expect(UnknownPaneKindFixture.unknownPaneObject(in: storedData) == UnknownPaneKindFixture.paneObject)
+        #expect(stored["isShared"] as? Bool == true)
+        #expect(stored["symbol"] as? String == ProjectSymbol.hammer.rawValue)
+        #expect(projects.count == 3)
+        let bak = url.deletingLastPathComponent().appendingPathComponent("projects.json.bak")
+        #expect(!FileManager.default.fileExists(atPath: bak.path))
     }
 
     @Test func newerVersionFileIsPreservedAsBakOnFirstSave() throws {

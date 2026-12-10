@@ -461,3 +461,45 @@ struct CapturedProjectStartupTests {
         #expect(captured.layout.panes[0].tabs.map(\.startupCommand) == ["make", nil])
     }
 }
+
+@MainActor
+struct SessionProjectCaptureUnavailableTests {
+    @Test func anUnavailablePaneIsCapturedAsStored() throws {
+        let stored = try #require(try UnknownPaneKindFixture.layout().panes.last)
+        let unavailable = PaneRuntime(isHidden: true, kind: .unavailable, contentFactory: { _ in UnavailableViewPaneContent(storedPane: stored) })
+        let captured = capture(split(.horizontal, .leaf(pane(tabs: [tab(root)])), .leaf(unavailable)))
+
+        let slot = try #require(captured.layout.panes.last)
+        #expect(slot.unrecognized == stored.unrecognized)
+        #expect(slot.kind == .unavailable)
+        #expect(UnknownPaneKindFixture.object(try ProjectsFile.encoder.encode(slot)) == UnknownPaneKindFixture.paneObject)
+    }
+
+    @Test func showingAnUnavailablePaneIsCapturedIntoItsStoredObject() throws {
+        let stored = try #require(try UnknownPaneKindFixture.layout().panes.last)
+        #expect(stored.isHidden)
+        let unavailable = PaneRuntime(isHidden: false, kind: .unavailable, contentFactory: { _ in UnavailableViewPaneContent(storedPane: stored) })
+        let captured = capture(split(.horizontal, .leaf(pane(tabs: [tab(root)])), .leaf(unavailable)))
+
+        let slot = try #require(captured.layout.panes.last)
+        #expect(!slot.isHidden)
+        let data = try ProjectsFile.encoder.encode(slot)
+        let expected = UnknownPaneKindFixture.paneObject.mutableCopy() as! NSMutableDictionary
+        expected.removeObject(forKey: "isHidden")
+        #expect(UnknownPaneKindFixture.object(data) == expected)
+        #expect(!(try ProjectsFile.decoder.decode(ProjectPane.self, from: data)).isHidden)
+    }
+
+    @Test func aContentlessUnavailablePaneCapturesAsUnknownAndStillDecodes() throws {
+        let captured = capture(split(.horizontal, .leaf(pane(tabs: [tab(root)])), .leaf(pane(.unavailable, hidden: true))))
+
+        let slot = try #require(captured.layout.panes.last)
+        #expect(slot.kind == .unavailable)
+        #expect(slot.unrecognized == nil)
+        #expect(slot.isHidden)
+        let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: try ProjectsFile.encoder.encode(slot))
+        #expect(reread.kind == .unavailable)
+        #expect(reread.unrecognized?.kind == "unavailable")
+        #expect(reread.isHidden)
+    }
+}

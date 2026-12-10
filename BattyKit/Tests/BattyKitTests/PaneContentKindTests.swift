@@ -31,6 +31,7 @@ struct PaneContentKindTests {
             "process-status",
             "lm-studio-dashboard",
             "system-metrics",
+            "unavailable",
         ])
     }
 
@@ -44,9 +45,11 @@ struct PaneContentKindTests {
         }
     }
 
-    @Test func paneSplitAndProjectSlotKindsAreAllKinds() {
-        #expect(PaneContentKind.paneSplitKinds == PaneContentKind.allCases)
-        #expect(PaneContentKind.projectSlotKinds == PaneContentKind.allCases)
+    @Test func paneSplitAndProjectSlotKindsAreEveryKindButUnavailable() {
+        let offered = PaneContentKind.allCases.filter { $0 != .unavailable }
+        #expect(offered.count == PaneContentKind.allCases.count - 1)
+        #expect(PaneContentKind.paneSplitKinds == offered)
+        #expect(PaneContentKind.projectSlotKinds == offered)
     }
 
     @Test func retiredWebPreviewRawValueIsUnknown() throws {

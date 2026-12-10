@@ -85,6 +85,7 @@ enum ProjectTreeBuilder {
             var kind: PaneContentKind
             var tabs: [TabRuntime]?
             var path: String?
+            var stored: ProjectPane?
         }
 
         func slot(for pane: ProjectPane) -> Slot {
@@ -107,13 +108,19 @@ enum ProjectTreeBuilder {
                 return Slot(kind: .gitStatus, tabs: nil, path: directory(pane.repositoryPath ?? "."))
             case .processStatus, .systemMetrics, .lmStudioDashboard:
                 return Slot(kind: pane.kind, tabs: nil, path: nil)
+            case .unavailable:
+                return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
             }
         }
 
-        // `gitStatusContent` exists so a unit test can observe the resolved
-        // repository path without constructing a real FSEventStream-backed
-        // conformer; an explicit `contentFactory` still wins outright.
+        // An `.unavailable` slot always gets its `UnavailableViewPaneContent`;
+        // otherwise an explicit `contentFactory` wins. `gitStatusContent`
+        // exists so a unit test can observe the resolved repository path
+        // without constructing a real FSEventStream-backed conformer.
         func factory(for slot: Slot) -> ContentFactory? {
+            if slot.kind == .unavailable, let stored = slot.stored {
+                return { _ in UnavailableViewPaneContent(storedPane: stored) }
+            }
             if let contentFactory { return contentFactory }
             guard slot.kind == .gitStatus, let gitStatusContent, let path = slot.path else { return nil }
             return { _ in gitStatusContent(path) }

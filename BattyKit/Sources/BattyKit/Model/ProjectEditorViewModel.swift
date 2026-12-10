@@ -677,7 +677,7 @@ final class ProjectEditorViewModel {
             }
         case .gitStatus:
             return !["", "."].contains((pane.repositoryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
-        case .processStatus, .systemMetrics, .lmStudioDashboard:
+        case .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable:
             return true
         }
     }

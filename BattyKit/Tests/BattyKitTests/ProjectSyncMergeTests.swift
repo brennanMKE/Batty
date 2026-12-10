@@ -46,6 +46,33 @@ struct ProjectSyncMergeTests {
         #expect(inserted?.modifiedAt == base)
     }
 
+    @MainActor @Test func aSharedProjectWithAnUnknownPaneKindStaysSharedAndKeepsThePane() throws {
+        var mine = local("Site", shared: true)
+        mine.layout = try UnknownPaneKindFixture.layout()
+        var remote = record("Site Renamed", id: mine.id, modified: base.addingTimeInterval(10))
+        remote.layout = try UnknownPaneKindFixture.layout()
+        let result = try #require(merge([mine.id: .record(remote)], [mine]).first)
+        #expect(result.isShared)
+        #expect(result.name == "Site Renamed")
+        #expect(result.layout.panes.count == 2)
+        #expect(result.layout.panes.last?.unrecognized?.kind == "logs")
+        #expect(result.layout == mine.layout)
+        #expect(result.approvedCommandsHash == "approved-Site")
+        #expect(result.lastOpenedAt == opened)
+    }
+
+    @MainActor @Test func aRecordWithAnUnknownPaneKindIsInsertedAsShared() throws {
+        let existing = local("Keep")
+        let id = UUID()
+        var incoming = record("Fresh", id: id, modified: base)
+        incoming.layout = try UnknownPaneKindFixture.layout()
+        let result = merge([id: .record(incoming)], [existing])
+        let inserted = try #require(result.first { $0.id == id })
+        #expect(result.count == 2)
+        #expect(inserted.isShared)
+        #expect(inserted.layout.panes.last?.unrecognized?.kind == "logs")
+    }
+
     @Test func aNewerRemoteReplacesTheDefinitionAndKeepsDeviceState() throws {
         let mine = local("Site", shared: true)
         let remote = record("Site Renamed", id: mine.id, modified: base.addingTimeInterval(10))

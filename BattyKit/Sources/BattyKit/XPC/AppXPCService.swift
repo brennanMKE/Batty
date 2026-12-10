@@ -162,6 +162,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
                 let direction = SplitDirection(rawValue: request.direction.rawValue) ?? .horizontal
                 let kind = request.kind ?? .terminal
+                if let refusal = Self.unavailableKindRefusal(kind) {
+                    logger.error("perform paneSplit: refused: \(refusal, privacy: .public)")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
+                    return
+                }
                 if request.notify == true, let refusal = Self.commandNotifyRefusal(command: request.command, kind: kind) {
                     logger.error("perform paneSplit: refused: \(refusal, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
@@ -687,6 +692,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         }
     }
 
+    /// `.unavailable` stands in only for a stored kind this build doesn't
+    /// know; no request can create one.
+    static func unavailableKindRefusal(_ kind: PaneContentKind) -> String? {
+        kind == .unavailable ? "unknown view kind \"\(kind.rawValue)\"" : nil
+    }
+
     /// Why a `--wait` request is refused before anything is created, or nil.
     @MainActor
     static func commandWaitRefusal(command: String?, kind: PaneContentKind, unique: Bool, shell: String) -> String? {
@@ -731,7 +742,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             guard let timeout = commandWaitTimeout(request.waitTimeoutSeconds) else {
                 return XPCResponse(ok: false, error: invalidWaitTimeoutError(request.waitTimeoutSeconds))
             }
-            if let refusal = commandWaitRefusal(command: request.command, kind: request.kind ?? .terminal, unique: request.unique == true, shell: shell)
+            if let refusal = unavailableKindRefusal(request.kind ?? .terminal)
+                ?? commandWaitRefusal(command: request.command, kind: request.kind ?? .terminal, unique: request.unique == true, shell: shell)
                 ?? (request.notify == true ? commandNotifyRefusal(command: request.command, kind: request.kind ?? .terminal) : nil) {
                 logger.error("perform paneSplit --wait: refused: \(refusal, privacy: .public)")
                 return XPCResponse(ok: false, error: refusal)
