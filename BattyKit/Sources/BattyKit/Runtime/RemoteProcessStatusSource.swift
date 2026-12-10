@@ -43,6 +43,14 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     private var loggedRunStates: Set<String> = []
     /// The terminal a `.followingTab` target resolved to.
     private(set) var followedTerminalID: String?
+    /// The pinned process as saved before Batty quit, until the first
+    /// reading confirms it. Its start time goes with the open, so a server
+    /// sends `exited` for a pid now held by another process; a server that
+    /// ignores it is checked here against the reading's start time. A record
+    /// saved with only a name is checked by name.
+    private var restoredPin: RemotePinnedProcess?
+    /// The start time of the pinned process, from the latest reading of it.
+    private var readStartedAt: Date?
 
     private struct Picker {
         var continuation: CheckedContinuation<[ProcessInspector.RunningProcess]?, Never>
@@ -50,21 +58,28 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     }
 
     /// `remoteTab` finds a Tab's remote model by id (`tabLookup($0)?.remote`).
+    /// `restoredPin`, with a `.pinned` start target, is the process as the
+    /// layout saved it.
     public init(server: RemoteServerRef, remoteTab: @escaping @MainActor (UUID) -> RemoteTabModel?,
+                restoredPin: RemotePinnedProcess? = nil,
                 data: any RemoteDataSubscribing = GatewayRemoteData.shared, now: @escaping () -> Date = Date.init) {
         self.server = server
         self.remoteTab = remoteTab
+        self.restoredPin = restoredPin
         self.data = data
         self.now = now
     }
 
     /// The open every Pane builds for `target`, byte for byte, so the gateway
     /// shares one Belfry subscription between identical Panes.
-    public static func open(target: ProcessTarget, interval: Duration) -> DataOpen {
+    /// `startedAt` is sent only with a pid target: Belfry refuses it with any
+    /// other.
+    public static func open(target: ProcessTarget, interval: Duration, startedAt: Date? = nil) -> DataOpen {
         let seconds = min(max(Double(interval.components.seconds), ProcessesService.intervalRange.lowerBound),
                           ProcessesService.intervalRange.upperBound)
+        let pinnedStart: Date? = if case .pid = target { startedAt } else { nil }
         return DataOpen(service: "processes", version: ProcessesService.version, topic: ProcessesService.processTopic,
-                        params: try? JSONValue(encoding: ProcessParams(target: target, interval: seconds)))
+                        params: try? JSONValue(encoding: ProcessParams(target: target, interval: seconds, startedAt: pinnedStart)))
     }
 
     // MARK: ProcessStatusSource
@@ -74,8 +89,19 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         return latest.snapshot?.pid
     }
 
-    /// Nil: a remote Pane isn't kept across a relaunch yet.
+    /// Nil: this is the local process identity; a server pin is identified
+    /// by `pinnedProcess` instead.
     public var pinnedIdentity: ProcessInspector.ListedIdentity? { nil }
+
+    /// A `.pinned` target's process, saved with the layout so a relaunch
+    /// can tell the pid now names another process. Nil for any other target.
+    var pinnedProcess: RemotePinnedProcess? {
+        guard case .pinned(let pid) = target else { return nil }
+        if let snapshot = latest?.snapshot, snapshot.pid == pid, latest?.runState != .permissionDenied {
+            return RemotePinnedProcess(name: snapshot.name, startedAt: readStartedAt)
+        }
+        return restoredPin
+    }
 
     public func start(target: ProcessStatusPaneContent.Target?, interval: Duration, paused: Bool,
                       onSample: @escaping @MainActor (ProcessStatusSample) -> Void) {
@@ -102,6 +128,8 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         guard !isStopped else { return }
         endSubscription()
         target = newTarget
+        restoredPin = nil
+        readStartedAt = nil
         lastSeq = nil
         latest = nil
         hasPendingDelivery = false
@@ -174,7 +202,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         case nil:
             settle(ProcessStatusSample(runState: .running, snapshot: nil, lastSampleAt: nil, lastSeenAt: nil, hasNoSelection: true))
         case .pinned(let pid):
-            subscribe(.pid(Int32(pid)))
+            subscribe(.pid(Int32(pid)), startedAt: restoredPin?.startedAt)
         case .followingName(let name):
             subscribe(.name(name))
         case .followingTab(let tabID):
@@ -205,8 +233,8 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         subscribe(.terminal(id: terminalID))
     }
 
-    private func subscribe(_ processTarget: ProcessTarget) {
-        let subscription = data.subscribe(server: server, open: Self.open(target: processTarget, interval: interval),
+    private func subscribe(_ processTarget: ProcessTarget, startedAt: Date? = nil) {
+        let subscription = data.subscribe(server: server, open: Self.open(target: processTarget, interval: interval, startedAt: startedAt),
                                           paused: isPaused) { [weak self] event in
             self?.handle(event)
         }
@@ -243,6 +271,16 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
                                    lastSeenAt: last?.lastSeenAt ?? last?.lastSampleAt, hasNoSelection: false))
     }
 
+    /// The restored pin's pid is gone or names another process: the exited
+    /// banner, with nothing of the other process shown, and no more reads.
+    private func pinnedProcessReplaced() {
+        logger.info("process-status: restored pin on \(self.server.logLabel, privacy: .public) is gone or its pid was reused, tombstoning")
+        restoredPin = nil
+        subscription?.cancel()
+        subscription = nil
+        settle(ProcessStatusSample(runState: .exited, snapshot: nil, lastSampleAt: nil, lastSeenAt: nil, hasNoSelection: false))
+    }
+
     private func record(_ sample: ProcessStatusSample) {
         latest = sample
         if isPaused {
@@ -272,6 +310,16 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
             }
             lastSeq = seq
             lastUpdated = now()
+            if case .pinned = target, let restoredPin {
+                guard restoredPin.isSameProcess(as: decoded) else {
+                    pinnedProcessReplaced()
+                    return
+                }
+                if decoded.runState == .running { self.restoredPin = nil }
+            }
+            if case .pinned(let pid) = target, decoded.runState == .running, let process = decoded.process, process.pid == Int32(pid) {
+                readStartedAt = process.startedAt
+            }
             if !ProcessSnapshotMapping.knownRunStates.contains(decoded.runState),
                loggedRunStates.insert(decoded.runState.rawValue).inserted {
                 logger.notice("processes/1 run state \(decoded.runState.rawValue, privacy: .public) is new to this build; shown as unavailable")
@@ -295,6 +343,8 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
             subscription = nil
             if error.kind == .gone, case .followingTab = target {
                 tombstone()
+            } else if error.kind == .gone, case .pinned = target, restoredPin != nil {
+                pinnedProcessReplaced()
             } else {
                 logger.info("processes/1 process on \(self.server.logLabel, privacy: .public) ended: \(error.kind.rawValue, privacy: .public)")
                 onStatus?(.stopped(error))
@@ -335,6 +385,34 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     // Deliberately no `deinit` cleanup: release happens synchronously in
     // `stop()` (`docs/pane-view-lifecycle.md` §5, the #0289 lesson), and a
     // `@MainActor` class's `deinit` runs nonisolated here.
+}
+
+/// A process pinned on a server, as a layout saves it: its start time, which
+/// Belfry checks a pid against, and its name, for a record saved before
+/// start times were kept.
+public nonisolated struct RemotePinnedProcess: Equatable, Sendable {
+    public var name: String?
+    public var startedAt: Date?
+
+    public init(name: String?, startedAt: Date?) {
+        self.name = name
+        self.startedAt = startedAt
+    }
+
+    /// Whether the first reading after a relaunch is still this process.
+    /// `exited` is gone. A running reading must match the start time to the
+    /// whole second (`ProcessesService.startTimesMatch`; a server that
+    /// ignores `startedAt` follows whatever holds the pid), else the name.
+    func isSameProcess(as snapshot: BelfryProtocol.ProcessSnapshot) -> Bool {
+        if snapshot.runState == .exited { return false }
+        guard snapshot.runState == .running else { return true }
+        if let startedAt {
+            guard let read = snapshot.process?.startedAt else { return false }
+            return ProcessesService.startTimesMatch(startedAt, read)
+        }
+        if let name { return snapshot.process?.name == name }
+        return true
+    }
 }
 
 /// Maps Belfry's `processes/1` payloads onto Process Status's types, so

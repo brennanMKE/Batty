@@ -27,6 +27,11 @@ public final class RemoteServerDirectory {
     /// Mac's permissions), for servers whose info the gateway has learned.
     @ObservationIgnored public private(set) var capabilities: [String: [String]] = [:]
 
+    /// Whether `servers` is a loaded list, so an empty one means no server
+    /// is paired rather than not known yet. Set by `replace(with:)`, cleared
+    /// by `clear()`.
+    @ObservationIgnored public private(set) var hasLoaded = false
+
     /// Called after every `replace(with:)`, so restored remote Tabs can take
     /// their server's short name.
     @ObservationIgnored var onServersReplaced: (@MainActor ([RemoteServerRef]) -> Void)?
@@ -80,10 +85,12 @@ public final class RemoteServerDirectory {
         if servers != refs { servers = refs }
         let pins = Set(refs.map(\.pin))
         if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
+        hasLoaded = true
         onServersReplaced?(refs)
     }
 
     func clear() {
+        hasLoaded = false
         hostnames = [:]
         capabilities = [:]
         if !servers.isEmpty { servers = [] }

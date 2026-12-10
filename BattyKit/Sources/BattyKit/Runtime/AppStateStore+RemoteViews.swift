@@ -82,6 +82,34 @@ extension AppStateStore {
         return RemoteViewServerMatch.resolve(typed, servers: remoteServerDirectory.servers, hostnames: remoteServerDirectory.hostnames).mapError { ViewServerRefusal(message: $0.message) }
     }
 
+    /// Gives every restored view Pane still waiting on its server
+    /// (`RemoteViewRestoringPaneContent`) its live content once `servers`
+    /// lists that server and the gate is open, or the not-paired state when
+    /// they don't. Nothing subscribes before this. Event-origin only: the
+    /// directory's `replace(with:)`, or installing the hook after it loaded.
+    func resolveRestoredRemoteViews(_ servers: [RemoteServerRef]) {
+        let byPin = Dictionary(servers.map { ($0.pin, $0) }, uniquingKeysWith: { first, _ in first })
+        let gateOpen = SettingsPreference.remoteViewsEnabled(flags: featureFlags, defaults: preferences, hasPairedServer: !servers.isEmpty)
+        let directory = remoteServerDirectory
+        let data = remoteViewData
+        for pane in windows.flatMap(\.sessions).flatMap(\.tree.allPanes) {
+            guard let restoring = pane.content as? RemoteViewRestoringPaneContent else { continue }
+            guard let server = byPin[restoring.pin] else {
+                if restoring.state != .notPaired {
+                    restoring.state = .notPaired
+                    logger.notice("restored remote \(restoring.kind.rawValue, privacy: .public) pane=\(pane.id, privacy: .public) on \(restoring.pin.prefix(8), privacy: .public): not paired")
+                }
+                continue
+            }
+            // Turned off since launch: keep waiting, touch nothing.
+            guard gateOpen else { continue }
+            pane.resolveRestoredSource(server) { restoring in
+                restoring.makeLiveContent(server: server, data: data, capabilities: { [weak directory] pin in directory?.capabilities[pin] })
+            }
+            logger.notice("restored remote \(restoring.kind.rawValue, privacy: .public) pane=\(pane.id, privacy: .public) reads \(server.logLabel, privacy: .public)")
+        }
+    }
+
     private func viewPane(id: UUID) -> (PaneRuntime, SplitTree)? {
         for window in windows {
             for session in window.sessions {

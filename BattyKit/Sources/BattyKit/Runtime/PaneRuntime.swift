@@ -264,6 +264,28 @@ public final class PaneRuntime: Identifiable {
         return true
     }
 
+    /// Replaces a restored view's placeholder (`RemoteViewRestoringPaneContent`)
+    /// with the content `makeContent` builds for `server`, once the paired
+    /// servers list it, and takes the server's name into `source`. The
+    /// placeholder is torn down first and the new content set up with its
+    /// visibility. False, changing nothing, when the content isn't such a
+    /// placeholder for `server`'s pin. Event-origin only: the directory's
+    /// `replace(with:)`, never `body`.
+    @discardableResult
+    func resolveRestoredSource(
+        _ server: RemoteServerRef,
+        makeContent: (RemoteViewRestoringPaneContent) -> (any PaneContentLifecycle)?
+    ) -> Bool {
+        guard let restoring = content as? RemoteViewRestoringPaneContent, restoring.pin == server.pin else { return false }
+        let visible = restoring.lifecyclePhase == .active
+        restoring.tearDown()
+        let new = makeContent(restoring)
+        new?.setUp(visible: visible)
+        content = new
+        source = .server(server)
+        return true
+    }
+
     /// A `Pane` value-type snapshot suitable for workspace persistence.
     public func snapshot() -> Pane {
         Pane(id: id, isHidden: isHidden, kind: kind)

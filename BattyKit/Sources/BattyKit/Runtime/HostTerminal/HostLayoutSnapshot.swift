@@ -25,6 +25,12 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// never sees a remote record, so it can't rebuild one as a local shell. A
 /// restore reads the fullest copy there is (`restorable`).
 ///
+/// View Panes that read a server go only in that fullest copy too, under the
+/// kind `remoteViewKind`, which no `PaneContentKind` matches, with their real
+/// kind and the server's key pin in `remoteView` (#0880). A build that reads
+/// the remote copy but not `remoteView` drops such a Pane rather than
+/// rebuilding it as a view of this Mac.
+///
 /// Every field added after schema 1 is optional, so a file written before it
 /// still decodes, and an older Batty ignores the keys it doesn't know.
 public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
@@ -163,6 +169,52 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// nil for an empty predicate or the default level.
         var logsPredicate: String?
         var logsLevel: String?
+        /// Present only in `windowsWithRemote`, with `kind ==
+        /// remoteViewKind`. A Pane with this key reads a server, even when
+        /// the record can't be read: it is then dropped, never built local.
+        var remoteView: RemoteView?
+
+        var isRemoteView: Bool { remoteView != nil }
+    }
+
+    /// The `kind` a view Pane that reads a server is written under.
+    static let remoteViewKind = "remote-view"
+
+    /// The server a view Pane reads, by key pin only, and the Pane's real
+    /// kind. Every field decodes on its own, so a malformed record drops
+    /// only its Pane.
+    struct RemoteView: Codable, Sendable, Equatable {
+        /// Hex `KeyPin`, as `RemoteServerRef.pin`.
+        var serverPin: String?
+        /// A `PaneContentKind` raw value.
+        var kind: String?
+
+        init(serverPin: String?, kind: String?) {
+            self.serverPin = serverPin
+            self.kind = kind
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            serverPin = try? container.decodeIfPresent(String.self, forKey: .serverPin)
+            kind = try? container.decodeIfPresent(String.self, forKey: .kind)
+        }
+
+        struct Record: Sendable, Equatable {
+            var pin: String
+            var kind: PaneContentKind
+        }
+
+        /// The kinds a server view Pane can be.
+        static let kinds: Set<PaneContentKind> = [.gitStatus, .processStatus, .systemMetrics, .logs]
+
+        /// Nil when the pin is missing or the kind isn't one of `kinds`.
+        var record: Record? {
+            guard let serverPin, !serverPin.isEmpty,
+                  let kind = kind.flatMap(PaneContentKind.init(rawValue:)), Self.kinds.contains(kind)
+            else { return nil }
+            return Record(pin: serverPin, kind: kind)
+        }
     }
 
     /// A Process Status Pane's target. Every field decodes on its own, so a
@@ -212,6 +264,28 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             if let tabID { return .followingTab(tabID) }
             if let name { return .followingName(name) }
             return nil
+        }
+
+        /// A process pinned on a server: its start time goes in the start
+        /// fields, as Belfry sent it, and its name in `listedName`.
+        init(pid: Int32, remote: RemotePinnedProcess?) {
+            var startSeconds: UInt64?
+            var startMicroseconds: UInt64?
+            if let interval = remote?.startedAt?.timeIntervalSince1970, interval >= 0 {
+                let seconds = interval.rounded(.down)
+                startSeconds = UInt64(seconds)
+                startMicroseconds = UInt64(min(999_999, ((interval - seconds) * 1_000_000).rounded()))
+            }
+            self.init(pid: pid, startSeconds: startSeconds, startMicroseconds: startMicroseconds, listedName: remote?.name)
+        }
+
+        /// A server pin's process; nil for another target or when nothing
+        /// identifies it.
+        var remotePinned: RemotePinnedProcess? {
+            guard pid != nil else { return nil }
+            let startedAt = startSeconds.map { Date(timeIntervalSince1970: Double($0) + Double(startMicroseconds ?? 0) / 1_000_000) }
+            guard startedAt != nil || listedName != nil else { return nil }
+            return RemotePinnedProcess(name: listedName, startedAt: startedAt)
         }
 
         @MainActor
@@ -369,6 +443,29 @@ nonisolated extension HostLayoutSnapshot.Tab {
 }
 
 nonisolated extension HostLayoutSnapshot.Pane {
+    /// A `remoteView` key that can't be read still marks the Pane remote.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        isHidden = try container.decode(Bool.self, forKey: .isHidden)
+        activeTabID = try container.decodeIfPresent(UUID.self, forKey: .activeTabID)
+        tabs = try container.decode([HostLayoutSnapshot.Tab].self, forKey: .tabs)
+        background = try container.decodeIfPresent(TerminalBackgroundSettings.self, forKey: .background)
+        projectSeed = try container.decodeIfPresent(HostLayoutSnapshot.Seed.self, forKey: .projectSeed)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind)
+        gitStatusPath = try container.decodeIfPresent(String.self, forKey: .gitStatusPath)
+        processTarget = try container.decodeIfPresent(HostLayoutSnapshot.ProcessTarget.self, forKey: .processTarget)
+        metricsSort = try container.decodeIfPresent(HostLayoutSnapshot.MetricsSort.self, forKey: .metricsSort)
+        logsPredicate = try container.decodeIfPresent(String.self, forKey: .logsPredicate)
+        logsLevel = try container.decodeIfPresent(String.self, forKey: .logsLevel)
+        if container.contains(.remoteView) {
+            remoteView = (try? container.decode(HostLayoutSnapshot.RemoteView.self, forKey: .remoteView))
+                ?? HostLayoutSnapshot.RemoteView(serverPin: nil, kind: nil)
+        } else {
+            remoteView = nil
+        }
+    }
+
     /// A terminal Pane whose every Tab is remote.
     var isAllRemote: Bool {
         kind == nil && !tabs.isEmpty && tabs.allSatisfy(\.isRemote)
@@ -395,11 +492,11 @@ extension HostLayoutSnapshot {
     /// `windowsWithRemote` also keeps remote Tabs, and is nil when it would
     /// be the same as the views copy.
     ///
-    /// `held` is the launch's remote copy when remote Tabs were held back
-    /// because the remote terminals gate was closed; its remote records are
-    /// put back into the remote copy (`mergingHeld`).
+    /// `held` is the launch's remote copy when remote Tabs or remote view
+    /// Panes were held back because their gate was closed; its records of
+    /// those kinds are put back into the remote copy (`mergingHeld`).
     @MainActor
-    static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, held: [Window]? = nil) -> HostLayoutSnapshot {
+    static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, held: HeldRemote? = nil) -> HostLayoutSnapshot {
         let terminals = capture(windows: windows, frame: frame, include: Include(views: false, remote: false))
         let views = capture(windows: windows, frame: frame, include: Include(views: true, remote: false))
         var remote = capture(windows: windows, frame: frame, include: Include(views: true, remote: true))
@@ -477,11 +574,15 @@ extension HostLayoutSnapshot {
 
     /// A view Pane is kept only when its content is the local one of its
     /// kind, so a placeholder standing in for another kind of content
-    /// isn't restored as a local view. Nor is one that reads a server.
+    /// isn't restored as a local view. One whose source is a server is kept
+    /// only in the remote copy (`remoteViewPane`); one whose content reads a
+    /// server under a source of this Mac is never kept.
     @MainActor
     private static func capture(pane: PaneRuntime, include: Include) -> Pane? {
         let includeViews = include.views
-        if pane.kind != .terminal, pane.source != .thisMac { return nil }
+        if pane.kind != .terminal, case .server(let server) = pane.source {
+            return include.remote ? remoteViewPane(pane, server: server) : nil
+        }
         switch pane.kind {
         case .terminal:
             let tabs = pane.tabs.compactMap { capture(tab: $0, includeRemote: include.remote) }
@@ -545,6 +646,86 @@ extension HostLayoutSnapshot {
         )
     }
 
+    /// A view Pane that reads `server`, captured only while its content
+    /// reads the same server: the live content of its kind, or a restored
+    /// record not yet resolved, which is saved again unchanged.
+    @MainActor
+    private static func remoteViewPane(_ pane: PaneRuntime, server: RemoteServerRef) -> Pane? {
+        guard HostLayoutSnapshot.RemoteView.kinds.contains(pane.kind) else { return nil }
+        let fields: RemoteViewFields
+        switch pane.content {
+        case let restoring as RemoteViewRestoringPaneContent:
+            guard restoring.restored.record.pin == server.pin, restoring.restored.record.kind == pane.kind else { return nil }
+            fields = RemoteViewFields(restoring.restored)
+        case let git as GitStatusPaneContent:
+            guard git.server?.pin == server.pin else { return nil }
+            fields = RemoteViewFields(gitStatusPath: git.directoryPath.isEmpty ? nil : git.directoryPath)
+        case let process as ProcessStatusPaneContent:
+            guard process.server?.pin == server.pin else { return nil }
+            fields = RemoteViewFields(processTarget: process.target.map { target in
+                if case .pinned(let pid) = target { return ProcessTarget(pid: pid, remote: process.remotePinnedProcess) }
+                return ProcessTarget(target, pinnedIdentity: nil)
+            })
+        case let metrics as SystemMetricsPaneContent:
+            guard metrics.server?.pin == server.pin else { return nil }
+            fields = RemoteViewFields(metricsSort: metrics.processSort == .default ? nil : MetricsSort(metrics.processSort))
+        case let logs as LogsPaneContent:
+            guard logs.server?.pin == server.pin else { return nil }
+            fields = RemoteViewFields(logs: logs.settings)
+        default:
+            return nil
+        }
+        return Pane(
+            id: pane.id,
+            isHidden: pane.isHidden,
+            activeTabID: nil,
+            tabs: [],
+            kind: remoteViewKind,
+            gitStatusPath: fields.gitStatusPath,
+            processTarget: fields.processTarget,
+            metricsSort: fields.metricsSort,
+            logsPredicate: fields.logsPredicate,
+            logsLevel: fields.logsLevel,
+            remoteView: RemoteView(serverPin: server.pin, kind: pane.kind.rawValue)
+        )
+    }
+
+    private struct RemoteViewFields {
+        var gitStatusPath: String?
+        var processTarget: ProcessTarget?
+        var metricsSort: MetricsSort?
+        var logsPredicate: String?
+        var logsLevel: String?
+
+        init(gitStatusPath: String? = nil, processTarget: ProcessTarget? = nil, metricsSort: MetricsSort? = nil) {
+            self.gitStatusPath = gitStatusPath
+            self.processTarget = processTarget
+            self.metricsSort = metricsSort
+        }
+
+        init(logs settings: LogsStreamSettings) {
+            logsPredicate = settings.isPredicateBlank ? nil : settings.predicate
+            logsLevel = settings.level == .default ? nil : settings.level.rawValue
+        }
+
+        @MainActor
+        init(_ restored: HostLayoutRestorer.RestoredRemoteView) {
+            switch restored.spec {
+            case .gitStatus(let path):
+                self.init(gitStatusPath: path)
+            case .processStatus(let target, _):
+                self.init(processTarget: target.map { target in
+                    if case .pinned(let pid) = target { return ProcessTarget(pid: pid, remote: restored.pinned) }
+                    return ProcessTarget(target, pinnedIdentity: nil)
+                })
+            case .systemMetrics(let sort):
+                self.init(metricsSort: sort == .default ? nil : MetricsSort(sort))
+            case .logs(let settings):
+                self.init(logs: settings)
+            }
+        }
+    }
+
     @MainActor
     private static func viewPane(
         _ pane: PaneRuntime,
@@ -572,6 +753,17 @@ extension HostLayoutSnapshot {
 // MARK: - Held remote records
 
 nonisolated extension HostLayoutSnapshot {
+    /// A launch's remote copy and which kinds of remote record in it a
+    /// closed gate kept from being built. A kind that was built follows what
+    /// the user did to it, so its records are never put back.
+    struct HeldRemote: Equatable, Sendable {
+        var windows: [Window]
+        /// Remote Tabs, held while the remote terminals gate is closed.
+        var tabs: Bool
+        /// View Panes that read a server, held while the remote views gate is closed.
+        var views: Bool
+    }
+
     /// Puts the remote records of `held` (a launch's remote copy that the
     /// closed gate kept from being built) back into `fresh`. Content that was
     /// all remote was never shown, so the user can't have closed it, and it
@@ -587,12 +779,15 @@ nonisolated extension HostLayoutSnapshot {
     ///   Window, else a Window of its own.
     /// - Anything else held whose Pane or Session is gone is dropped.
     ///
+    /// A held remote view Pane goes back by the same rules as an all-remote
+    /// Pane. Only records of a kind `held` names are put back.
+    ///
     /// A held record is skipped when `fresh` already has its Tab id or a
-    /// remote Tab on the same server and terminal; a record that can't be
-    /// rebuilt is never put back.
-    static func mergingHeld(_ fresh: [Window], held: [Window]) -> [Window] {
-        var merger = HeldMerger(fresh: fresh)
-        for window in held {
+    /// remote Tab on the same server and terminal, or its Pane id; a record
+    /// that can't be rebuilt is never put back.
+    static func mergingHeld(_ fresh: [Window], held: HeldRemote) -> [Window] {
+        var merger = HeldMerger(fresh: fresh, tabs: held.tabs, views: held.views)
+        for window in held.windows {
             for session in window.sessions {
                 merger.merge(session, from: window)
             }
@@ -602,14 +797,29 @@ nonisolated extension HostLayoutSnapshot {
 
     private struct HeldMerger {
         var windows: [Window]
+        private let holdsTabs: Bool
+        private let holdsViews: Bool
         private var tabIDs: Set<UUID>
         private var terminals: Set<String>
+        private var paneIDs: Set<UUID>
 
-        init(fresh: [Window]) {
+        init(fresh: [Window], tabs holdsTabs: Bool, views holdsViews: Bool) {
             windows = fresh
-            let tabs = fresh.flatMap { $0.sessions.flatMap { $0.layout.panes.flatMap(\.tabs) } }
+            self.holdsTabs = holdsTabs
+            self.holdsViews = holdsViews
+            let panes = fresh.flatMap { $0.sessions.flatMap(\.layout.panes) }
+            let tabs = panes.flatMap(\.tabs)
             tabIDs = Set(tabs.map(\.id))
             terminals = Set(tabs.compactMap { $0.remote?.record.map(Self.key) })
+            paneIDs = Set(panes.map(\.id))
+        }
+
+        /// Every Pane of `node` is a held record: a remote view while views
+        /// are held, or a terminal Pane of remote Tabs only while Tabs are.
+        private func isAllHeld(_ node: Node) -> Bool {
+            node.panes.allSatisfy { pane in
+                pane.isRemoteView ? holdsViews : holdsTabs && pane.isAllRemote
+            }
         }
 
         private static func key(_ record: RemoteTab.Record) -> String {
@@ -627,6 +837,10 @@ nonisolated extension HostLayoutSnapshot {
         /// The held all-remote subtree with only the Tabs that go back.
         private mutating func taken(_ node: Node) -> Node? {
             switch node {
+            case .pane(let pane) where pane.isRemoteView:
+                guard holdsViews, pane.remoteView?.record != nil, !paneIDs.contains(pane.id) else { return nil }
+                paneIDs.insert(pane.id)
+                return .pane(pane)
             case .pane(var pane):
                 pane.tabs = pane.tabs.compactMap { take($0) }
                 guard let first = pane.tabs.first else { return nil }
@@ -643,7 +857,7 @@ nonisolated extension HostLayoutSnapshot {
         }
 
         mutating func merge(_ session: Session, from window: Window) {
-            if session.layout.isAllRemote {
+            if isAllHeld(session.layout) {
                 guard !windows.contains(where: { $0.sessions.contains { $0.id == session.id } }) else { return }
                 guard let layout = taken(session.layout) else { return }
                 var restored = session
@@ -670,7 +884,7 @@ nonisolated extension HostLayoutSnapshot {
             case .pane(let pane):
                 mergeTabs(of: pane, into: &layout)
             case .split(let id, let direction, let ratio, let first, let second):
-                switch (first.isAllRemote, second.isAllRemote) {
+                switch (isAllHeld(first), isAllHeld(second)) {
                 case (true, false):
                     insert(first, beside: second, split: (id, direction, ratio), heldFirst: true, into: &layout)
                     mergeNode(second, into: &layout)
@@ -688,6 +902,7 @@ nonisolated extension HostLayoutSnapshot {
         }
 
         private mutating func mergeTabs(of pane: Pane, into layout: inout Node) {
+            guard holdsTabs else { return }
             let remote = pane.tabs.enumerated().filter { $0.element.isRemote }
             guard !remote.isEmpty else { return }
             guard layout.panes.contains(where: { $0.id == pane.id }) else {
@@ -725,7 +940,11 @@ nonisolated extension HostLayoutSnapshot {
         }
 
         private func logDropped(_ node: Node, reason: String) {
-            for tab in node.panes.flatMap(\.tabs) {
+            for pane in node.panes where holdsViews {
+                guard let view = pane.remoteView else { continue }
+                logger.notice("dropping held remote view pane \(pane.id, privacy: .public) on \(view.serverPin?.prefix(8) ?? "-", privacy: .public): \(reason, privacy: .public)")
+            }
+            for tab in node.panes.flatMap(\.tabs) where holdsTabs {
                 guard let remote = tab.remote else { continue }
                 logger.notice("dropping held remote tab \(tab.id, privacy: .public) on \(remote.serverPin?.prefix(8) ?? "-", privacy: .public): \(reason, privacy: .public)")
             }
@@ -798,13 +1017,41 @@ extension HostLayoutSnapshot.Seed {
 /// A remote Tab is made by `remote.makeTab`, only while the remote terminals
 /// gate is open; otherwise it is skipped, and a Pane left with no Tab is
 /// dropped rather than built as a fresh local shell.
+///
+/// A view Pane that read a server gets its content from `remote.makeView`,
+/// only while the remote views gate is open (`viewsOpen`); otherwise it is
+/// skipped. It is never given `makeViewContent`'s local content.
 @MainActor
 enum HostLayoutRestorer {
     typealias MakeTab = (HostLayoutSnapshot.Tab, ThemePair?) -> TabRuntime
+    /// The second argument finds a Tab of the restored Session by id.
+    typealias MakeRemoteView = @MainActor (RestoredRemoteView, @escaping (UUID) -> TabRuntime?) -> (any PaneContentLifecycle)?
+
+    /// What a restored view Pane that reads a server shows: its record, the
+    /// spec of its real kind, and for a pinned process its start time and name.
+    struct RestoredRemoteView: Equatable {
+        var record: HostLayoutSnapshot.RemoteView.Record
+        var spec: ViewSpec
+        var pinned: RemotePinnedProcess?
+    }
 
     struct RemoteRestore {
         var terminalsOpen: Bool
+        var viewsOpen: Bool
+        var makeView: MakeRemoteView
         var makeTab: (HostLayoutSnapshot.Tab, HostLayoutSnapshot.RemoteTab.Record, ThemePair?) -> TabRuntime?
+
+        init(
+            terminalsOpen: Bool,
+            viewsOpen: Bool = false,
+            makeView: @escaping MakeRemoteView = { _, _ in nil },
+            makeTab: @escaping (HostLayoutSnapshot.Tab, HostLayoutSnapshot.RemoteTab.Record, ThemePair?) -> TabRuntime?
+        ) {
+            self.terminalsOpen = terminalsOpen
+            self.viewsOpen = viewsOpen
+            self.makeView = makeView
+            self.makeTab = makeTab
+        }
 
         static let closed = RemoteRestore(terminalsOpen: false) { _, _, _ in nil }
 
@@ -978,22 +1225,32 @@ enum HostLayoutRestorer {
     /// The view kinds a restore rebuilds; a nil kind is a terminal Pane. A
     /// Logs Pane is rebuilt only in a build that offers the kind.
     private static func viewKind(_ pane: HostLayoutSnapshot.Pane, flags: FeatureFlags) -> PaneContentKind? {
-        guard let raw = pane.kind, let kind = PaneContentKind(rawValue: raw) else { return nil }
+        guard let raw = pane.kind, let kind = PaneContentKind(rawValue: raw), isRestorable(kind, flags: flags) else { return nil }
+        return kind
+    }
+
+    private static func isRestorable(_ kind: PaneContentKind, flags: FeatureFlags) -> Bool {
         switch kind {
-        case .gitStatus, .processStatus, .systemMetrics: return kind
-        case .logs: return kind.isOffered(flags: flags) ? kind : nil
-        case .terminal, .lmStudioDashboard, .unavailable: return nil
+        case .gitStatus, .processStatus, .systemMetrics: true
+        case .logs: kind.isOffered(flags: flags)
+        case .terminal, .lmStudioDashboard, .unavailable: false
         }
     }
 
     private static func isBuildable(_ pane: HostLayoutSnapshot.Pane, flags: FeatureFlags, remote: RemoteRestore) -> Bool {
+        if let view = pane.remoteView {
+            guard remote.viewsOpen, let record = view.record else { return false }
+            return isRestorable(record.kind, flags: flags)
+        }
         guard pane.kind == nil else { return viewKind(pane, flags: flags) != nil }
         return pane.tabs.isEmpty || pane.tabs.contains { remote.builds($0) }
     }
 
-    private static func viewSpec(_ pane: HostLayoutSnapshot.Pane, kind: PaneContentKind) -> ViewSpec? {
+    /// `home` is the Git Status folder when none was saved: this Mac's home
+    /// for a local Pane, `~` (the server's) for one that reads a server.
+    private static func viewSpec(_ pane: HostLayoutSnapshot.Pane, kind: PaneContentKind, home: String = NSHomeDirectory()) -> ViewSpec? {
         switch kind {
-        case .gitStatus: .gitStatus(path: pane.gitStatusPath ?? NSHomeDirectory())
+        case .gitStatus: .gitStatus(path: pane.gitStatusPath ?? home)
         case .processStatus: .processStatus(target: pane.processTarget?.target, pinnedIdentity: pane.processTarget?.pinnedIdentity)
         case .systemMetrics: .systemMetrics(sort: pane.metricsSort?.sort ?? .default)
         case .logs: .logs(LogsStreamSettings(
@@ -1007,6 +1264,9 @@ enum HostLayoutRestorer {
     private static func makeNode(_ node: HostLayoutSnapshot.Node, _ context: NodeContext) -> SplitTreeNode? {
         switch node {
         case .pane(let pane):
+            if pane.isRemoteView {
+                return makeRemoteViewPane(pane, context).map(SplitTreeNode.leaf)
+            }
             if pane.kind != nil {
                 return makeViewPane(pane, context).map(SplitTreeNode.leaf)
             }
@@ -1070,6 +1330,38 @@ enum HostLayoutRestorer {
             kind: kind,
             isSessionSelected: false,
             contentFactory: { _ in context.makeViewContent(spec, context.tabLookup) }
+        )
+    }
+
+    /// The Pane reads its server from the start: its source is the server
+    /// with a placeholder name until the paired servers load, and its
+    /// content comes only from `remote.makeView`.
+    private static func makeRemoteViewPane(_ pane: HostLayoutSnapshot.Pane, _ context: NodeContext) -> PaneRuntime? {
+        guard let record = pane.remoteView?.record else {
+            logger.notice("not restoring a remote view Pane \(pane.id, privacy: .public): its record is incomplete")
+            return nil
+        }
+        guard context.remote.viewsOpen else {
+            logger.notice("not restoring a remote \(record.kind.rawValue, privacy: .public) Pane on \(record.pin.prefix(8), privacy: .public): remote views are off")
+            return nil
+        }
+        guard isRestorable(record.kind, flags: context.flags),
+              let spec = viewSpec(pane, kind: record.kind, home: "~") else {
+            logger.notice("not restoring a remote Pane of kind \(record.kind.rawValue, privacy: .public)")
+            return nil
+        }
+        let pinned = record.kind == .processStatus ? pane.processTarget?.remotePinned : nil
+        // The local identity check doesn't apply to a server's pid.
+        let remoteSpec: ViewSpec = if case .processStatus(let target, _) = spec { .processStatus(target: target, pinnedIdentity: nil) } else { spec }
+        let restored = RestoredRemoteView(record: record, spec: remoteSpec, pinned: pinned)
+        logger.notice("restoring a remote \(record.kind.rawValue, privacy: .public) Pane \(pane.id, privacy: .public) on \(record.pin.prefix(8), privacy: .public)")
+        return PaneRuntime(
+            id: pane.id,
+            isHidden: pane.isHidden && !context.unhideAll,
+            kind: record.kind,
+            source: .server(RemoteServerRef(pin: record.pin, name: String(localized: "server"))),
+            isSessionSelected: false,
+            contentFactory: { _ in context.remote.makeView(restored, context.tabLookup) }
         )
     }
 }

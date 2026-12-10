@@ -211,10 +211,13 @@ public final class AppStateStore {
     /// Set when the launch restored a remote Tab (#0847) or a Project
     /// Session that opens on a server, or such a Project opened (#0855).
     @ObservationIgnored var followsRemoteServerNames = false
-    /// The launch snapshot's remote copy, when the closed remote terminals
-    /// gate kept its remote Tabs from being built. Every layout write puts
+    /// The launch snapshot's remote copy, when a closed gate kept its remote
+    /// Tabs or remote view Panes from being built. Every layout write puts
     /// them back, so they return at the next launch with the gate open.
-    @ObservationIgnored private(set) var heldRemoteLayout: [HostLayoutSnapshot.Window]?
+    @ObservationIgnored private(set) var heldRemoteLayout: HostLayoutSnapshot.HeldRemote?
+    /// What restored view Panes that read a server subscribe through; tests
+    /// pass a fake.
+    @ObservationIgnored let remoteViewData: any RemoteDataSubscribing
     /// Builds every one-step remote create's spec; tests swap in a fake channel.
     @ObservationIgnored var remoteTabSpecFactory: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = {
         RemoteTabSpec(server: $0, request: $1)
@@ -1668,10 +1671,12 @@ public final class AppStateStore {
         layoutSnapshot: HostLayoutSnapshot? = nil,
         reminderClock: SchedulingClock? = nil,
         reminderCalendar: @escaping () -> Calendar = { .current },
-        remoteRestoreSpec: @escaping @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) }
+        remoteRestoreSpec: @escaping @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) },
+        remoteViewData: any RemoteDataSubscribing = GatewayRemoteData.shared
     ) {
         UITestDriver.resetBackgroundPreferencesForFixture(defaults: preferences)
         self.featureFlags = featureFlags
+        self.remoteViewData = remoteViewData
         self.backgroundGate = backgroundGate
         self.appWideTerminalOpacity = backgroundGate.storedSettings().terminalOpacity
         self.projectsFileURL = projectsFileURL ?? UITestDriver.projectsFileOverride()
@@ -1704,17 +1709,26 @@ public final class AppStateStore {
         let restore = HostRestoreCoordinator()
         self.hostRestore = restore
         let remoteTerminalsOpen = SettingsPreference.remoteTerminalsEnabled(flags: featureFlags, defaults: preferences)
-        if !remoteTerminalsOpen, let layoutSnapshot,
-           layoutSnapshot.restorable.contains(where: { $0.sessions.contains { $0.layout.panes.contains { $0.tabs.contains { $0.remote?.record != nil } } } }) {
-            self.heldRemoteLayout = layoutSnapshot.restorable
-            logger.notice("holding the saved remote tabs: remote terminals are off")
+        // The static half of the remote views gate: the paired servers load
+        // after launch, and restored views wait for them before reading.
+        let remoteViewsOpen = featureFlags.remoteViews && remoteTerminalsOpen
+        if let layoutSnapshot {
+            let panes = layoutSnapshot.restorable.flatMap { $0.sessions.flatMap(\.layout.panes) }
+            let holdsTabs = !remoteTerminalsOpen && panes.contains { $0.tabs.contains { $0.remote?.record != nil } }
+            let holdsViews = !remoteViewsOpen && panes.contains { $0.remoteView?.record != nil }
+            if holdsTabs || holdsViews {
+                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews)
+                logger.notice("holding the saved remote records: tabs=\(holdsTabs, privacy: .public) views=\(holdsViews, privacy: .public)")
+            }
         }
         let restoredWindows: [WindowRuntime] = layoutSnapshot.map { snapshot in
             restore.noteRestoredPanes(snapshot.terminalPaneIDs)
             let factory = HostBridgeFactory.restoring(.shared)
             let check = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
             // With the remote gate closed nothing remote is built or called.
-            let remote = HostLayoutRestorer.RemoteRestore(terminalsOpen: remoteTerminalsOpen) { stored, record, theme in
+            let remote = HostLayoutRestorer.RemoteRestore(terminalsOpen: remoteTerminalsOpen, viewsOpen: remoteViewsOpen, makeView: { restored, tabLookup in
+                RemoteViewRestoringPaneContent(restored: restored, tabLookup: tabLookup)
+            }) { stored, record, theme in
                 // The short name comes from the paired servers once they load.
                 let server = RemoteServerRef(pin: record.pin, name: String(localized: "server"))
                 let spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
@@ -1794,7 +1808,7 @@ public final class AppStateStore {
         }
         unlinkDeletedProjects(in: restoredWindows)
         restoreRemoteHomes(in: restoredWindows)
-        if restoredWindows.contains(where: { $0.sessions.contains { $0.tree.allPanes.contains { $0.tabs.contains(where: \.isRemote) } } }) {
+        if restoredWindows.contains(where: { $0.sessions.contains { $0.tree.allPanes.contains { $0.tabs.contains(where: \.isRemote) || $0.content is RemoteViewRestoringPaneContent } } }) {
             startFollowingRemoteServers()
         }
     }

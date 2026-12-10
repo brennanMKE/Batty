@@ -46,6 +46,10 @@ struct HostLayoutHeldRemoteTests {
         window(UUID(), sessions)
     }
 
+    private static func tabsHeld(_ windows: [Snapshot.Window]) -> Snapshot.HeldRemote {
+        Snapshot.HeldRemote(windows: windows, tabs: true, views: false)
+    }
+
     private func onlyLayout(_ windows: [Snapshot.Window], session id: UUID) -> Snapshot.Node? {
         windows.flatMap(\.sessions).first { $0.id == id }?.layout
     }
@@ -57,7 +61,7 @@ struct HostLayoutHeldRemoteTests {
         let l1 = Self.local(), l2 = Self.local(), l3 = Self.local(), r1 = Self.remote()
         let held = [Self.window([Self.session(sessionID, .pane(Self.pane(paneID, [l1, r1, l2], active: r1.id)))])]
         let fresh = [Self.window([Self.session(sessionID, .pane(Self.pane(paneID, [l1, l2, l3], active: l2.id)))])]
-        let merged = Snapshot.mergingHeld(fresh, held: held)
+        let merged = Snapshot.mergingHeld(fresh, held: Self.tabsHeld(held))
         guard case .pane(let pane)? = onlyLayout(merged, session: sessionID) else {
             Issue.record("expected one Pane")
             return
@@ -67,7 +71,7 @@ struct HostLayoutHeldRemoteTests {
         // Clamped: a held index past the end goes last.
         let short = [Self.window([Self.session(sessionID, .pane(Self.pane(paneID, [l1])))])]
         let heldLate = [Self.window([Self.session(sessionID, .pane(Self.pane(paneID, [l1, l2, l3, r1])))])]
-        guard case .pane(let clamped)? = onlyLayout(Snapshot.mergingHeld(short, held: heldLate), session: sessionID) else {
+        guard case .pane(let clamped)? = onlyLayout(Snapshot.mergingHeld(short, held: Self.tabsHeld(heldLate)), session: sessionID) else {
             Issue.record("expected one Pane")
             return
         }
@@ -82,7 +86,7 @@ struct HostLayoutHeldRemoteTests {
         var renamed = localPane
         renamed.tabs[0].titleOverride = "renamed"
         let fresh = [Self.window([Self.session(sessionID, .pane(renamed))])]
-        let merged = Snapshot.mergingHeld(fresh, held: held)
+        let merged = Snapshot.mergingHeld(fresh, held: Self.tabsHeld(held))
         #expect(onlyLayout(merged, session: sessionID) == .split(id: splitID, direction: .vertical, ratio: 0.3, first: .pane(remotePane), second: .pane(renamed)))
     }
 
@@ -92,7 +96,7 @@ struct HostLayoutHeldRemoteTests {
         let held = [Self.window([Self.session(sessionID, .split(id: splitID, direction: .horizontal, ratio: 0.3, first: .pane(Self.pane([Self.local()])), second: .pane(remotePane)))])]
         let other = Self.pane([Self.local()])
         let fresh = [Self.window([Self.session(sessionID, .pane(other))])]
-        let merged = Snapshot.mergingHeld(fresh, held: held)
+        let merged = Snapshot.mergingHeld(fresh, held: Self.tabsHeld(held))
         #expect(onlyLayout(merged, session: sessionID) == .split(id: splitID, direction: .horizontal, ratio: 0.5, first: .pane(other), second: .pane(remotePane)))
     }
 
@@ -102,16 +106,16 @@ struct HostLayoutHeldRemoteTests {
         let remoteSession = Self.session(.pane(Self.pane([Self.remote()])))
         let held = [Self.window(windowID, [localSession, remoteSession])]
 
-        let own = Snapshot.mergingHeld([Self.window(windowID, [localSession])], held: held)
+        let own = Snapshot.mergingHeld([Self.window(windowID, [localSession])], held: Self.tabsHeld(held))
         #expect(own.map(\.id) == [windowID])
         #expect(own[0].sessions.map(\.id) == [localSession.id, remoteSession.id])
 
         let otherWindow = UUID()
-        let first = Snapshot.mergingHeld([Self.window(otherWindow, [localSession]), Self.window([])], held: held)
+        let first = Snapshot.mergingHeld([Self.window(otherWindow, [localSession]), Self.window([])], held: Self.tabsHeld(held))
         #expect(first[0].sessions.map(\.id) == [localSession.id, remoteSession.id])
         #expect(first[1].sessions.isEmpty)
 
-        let none = Snapshot.mergingHeld([], held: held)
+        let none = Snapshot.mergingHeld([], held: Self.tabsHeld(held))
         #expect(none.map(\.id) == [windowID])
         #expect(none[0].sessions.map(\.id) == [remoteSession.id])
         #expect(none[0].selectedSessionID == remoteSession.id)
@@ -123,11 +127,11 @@ struct HostLayoutHeldRemoteTests {
         let kept = Self.pane([Self.local()])
         let held = [Self.window([Self.session(sessionID, .split(id: UUID(), direction: .horizontal, ratio: 0.5, first: .pane(mixed), second: .pane(kept)))])]
         let fresh = [Self.window([Self.session(sessionID, .pane(kept))])]
-        #expect(Snapshot.mergingHeld(fresh, held: held) == fresh)
+        #expect(Snapshot.mergingHeld(fresh, held: Self.tabsHeld(held)) == fresh)
 
         // The whole Session was closed.
         let elsewhere = [Self.window([Self.session(.pane(Self.pane([Self.local()])))])]
-        #expect(Snapshot.mergingHeld(elsewhere, held: held) == elsewhere)
+        #expect(Snapshot.mergingHeld(elsewhere, held: Self.tabsHeld(held)) == elsewhere)
     }
 
     @Test func heldRecordIsNotDuplicatedWhenTheSameTerminalIsOpenAgain() {
@@ -136,29 +140,81 @@ struct HostLayoutHeldRemoteTests {
         let held = [Self.window([Self.session(sessionID, .pane(Self.pane(paneID, [local, Self.remote(terminal: "t1")])))])]
         let reopened = Self.remote(terminal: "t1")
         let fresh = [Self.window([Self.session(sessionID, .pane(Self.pane(paneID, [local, reopened])))])]
-        #expect(Snapshot.mergingHeld(fresh, held: held) == fresh)
+        #expect(Snapshot.mergingHeld(fresh, held: Self.tabsHeld(held)) == fresh)
 
         let remoteSession = Self.session(.pane(Self.pane([Self.remote(terminal: "t1")])))
         let heldSession = [Self.window([remoteSession])]
-        #expect(Snapshot.mergingHeld(fresh, held: heldSession) == fresh)
+        #expect(Snapshot.mergingHeld(fresh, held: Self.tabsHeld(heldSession)) == fresh)
     }
 
     @Test func closingEveryLocalSessionKeepsTheFileWhileARemoteOnlySessionIsHeld() {
         let remoteSession = Self.session(.pane(Self.pane([Self.remote()])))
         let held = [Self.window([Self.session(.pane(Self.pane([Self.local()]))), remoteSession])]
-        let snapshot = Snapshot.capture(windows: [], frame: { _ in nil }, held: held)
+        let snapshot = Snapshot.capture(windows: [], frame: { _ in nil }, held: Self.tabsHeld(held))
         #expect(!snapshot.isEmpty)
         #expect(snapshot.windows.isEmpty)
         #expect(snapshot.windowsWithRemote?.flatMap(\.sessions).map(\.id) == [remoteSession.id])
         #expect(Snapshot.capture(windows: [], frame: { _ in nil }).isEmpty)
     }
 
+    // MARK: - Remote view Panes
+
+    private static func remoteView(_ id: UUID = UUID(), kind: String = "system-metrics") -> Snapshot.Pane {
+        Snapshot.Pane(id: id, isHidden: false, activeTabID: nil, tabs: [], kind: Snapshot.remoteViewKind,
+                      remoteView: Snapshot.RemoteView(serverPin: pin, kind: kind))
+    }
+
+    private static func viewsHeld(_ windows: [Snapshot.Window]) -> Snapshot.HeldRemote {
+        Snapshot.HeldRemote(windows: windows, tabs: false, views: true)
+    }
+
+    @Test func heldRemoteViewPaneGoesBackBesideItsSibling() {
+        let sessionID = UUID(), splitID = UUID()
+        let view = Self.remoteView()
+        let localPane = Self.pane([Self.local()])
+        let held = [Self.window([Self.session(sessionID, .split(id: splitID, direction: .vertical, ratio: 0.3, first: .pane(localPane), second: .pane(view)))])]
+        var renamed = localPane
+        renamed.tabs[0].titleOverride = "renamed"
+        let fresh = [Self.window([Self.session(sessionID, .pane(renamed))])]
+        let merged = Snapshot.mergingHeld(fresh, held: Self.viewsHeld(held))
+        #expect(onlyLayout(merged, session: sessionID) == .split(id: splitID, direction: .vertical, ratio: 0.3, first: .pane(renamed), second: .pane(view)))
+        // Not held: a remote view the launch built follows what the user did.
+        #expect(Snapshot.mergingHeld(fresh, held: Self.tabsHeld(held)) == fresh)
+    }
+
+    @Test func heldRemoteViewOnlySessionGoesBackIntoItsWindow() {
+        let windowID = UUID()
+        let localSession = Self.session(.pane(Self.pane([Self.local()])))
+        let viewSession = Self.session(.split(id: UUID(), direction: .horizontal, ratio: 0.5,
+                                              first: .pane(Self.remoteView(kind: "git-status")), second: .pane(Self.remoteView())))
+        let held = [Self.window(windowID, [localSession, viewSession])]
+        let merged = Snapshot.mergingHeld([Self.window(windowID, [localSession])], held: Self.viewsHeld(held))
+        #expect(merged.map(\.id) == [windowID])
+        #expect(merged[0].sessions.map(\.id) == [localSession.id, viewSession.id])
+        #expect(merged[0].sessions[1].layout == viewSession.layout)
+    }
+
+    @Test func heldRemoteViewIsNotDuplicatedWhenItsPaneIsBack() {
+        let sessionID = UUID()
+        let view = Self.remoteView()
+        let localPane = Self.pane([Self.local()])
+        let layout: Snapshot.Node = .split(id: UUID(), direction: .horizontal, ratio: 0.5, first: .pane(localPane), second: .pane(view))
+        let held = [Self.window([Self.session(sessionID, layout)])]
+        // The same Pane under another split, as a merge already wrote it.
+        let moved: Snapshot.Node = .split(id: UUID(), direction: .vertical, ratio: 0.4, first: .pane(view), second: .pane(localPane))
+        let fresh = [Self.window([Self.session(sessionID, moved)])]
+        #expect(Snapshot.mergingHeld(fresh, held: Self.viewsHeld(held)) == fresh)
+        // An all-view Session whose Pane is open elsewhere.
+        let viewSession = Self.session(.pane(view))
+        #expect(Snapshot.mergingHeld(fresh, held: Self.viewsHeld([Self.window([viewSession])])) == fresh)
+    }
+
     // MARK: - Through the store
 
-    private func makeStore(_ snapshot: Snapshot, remoteOn: Bool) -> AppStateStore {
+    private func makeStore(_ snapshot: Snapshot, remoteOn: Bool, remoteViews: Bool = false) -> AppStateStore {
         let defaults = testDefaults.defaults
         defaults.set(remoteOn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
-        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
+        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true, remoteViews: remoteViews)
         let channel = FakeRemoteChannel()
         let store = AppStateStore(preferences: defaults, featureFlags: flags, layoutSnapshot: snapshot, remoteRestoreSpec: { server, request in
             RemoteTabSpec(server: server, request: request, channel: channel, clock: TestClock())
@@ -204,7 +260,7 @@ struct HostLayoutHeldRemoteTests {
         defer { testDefaults.tearDown() }
         let fixture = Fixture()
         let closed = makeStore(fixture.snapshot, remoteOn: false)
-        #expect(closed.heldRemoteLayout == fixture.snapshot.windowsWithRemote)
+        #expect(closed.heldRemoteLayout == Self.tabsHeld(fixture.snapshot.windowsWithRemote ?? []))
         #expect(closed.remoteTabs().isEmpty)
 
         let open = makeStore(fixture.snapshot, remoteOn: true)
@@ -255,5 +311,125 @@ struct HostLayoutHeldRemoteTests {
         let mixed = try #require(open.windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.first { $0.id == fixture.mixedPaneID })
         #expect(mixed.tabs.map(\.id) == [fixture.first.id, fixture.remote.id, fixture.last.id])
         #expect(open.windows.flatMap(\.sessions).map(\.id) == [fixture.sessionID, fixture.remoteSession.id])
+    }
+    /// A Session of a remote Tab's Pane beside a remote System Metrics
+    /// Pane, beside a local Pane.
+    private struct ViewFixture {
+        let sessionID = UUID()
+        let windowID = UUID()
+        let remotePaneID = UUID()
+        let localPaneID = UUID()
+        let remote = HostLayoutHeldRemoteTests.remote(terminal: "t1")
+        let local = HostLayoutHeldRemoteTests.local()
+        let view = HostLayoutHeldRemoteTests.remoteView()
+
+        var snapshot: Snapshot {
+            let remotePane = HostLayoutHeldRemoteTests.pane(remotePaneID, [remote])
+            let localPane = HostLayoutHeldRemoteTests.pane(localPaneID, [local])
+            let full = HostLayoutHeldRemoteTests.session(sessionID, .split(id: UUID(), direction: .horizontal, ratio: 0.5,
+                first: .split(id: UUID(), direction: .vertical, ratio: 0.5, first: .pane(remotePane), second: .pane(view)),
+                second: .pane(localPane)))
+            return Snapshot(
+                windows: [HostLayoutHeldRemoteTests.window(windowID, [HostLayoutHeldRemoteTests.session(sessionID, .pane(localPane))])],
+                windowsWithRemote: [HostLayoutHeldRemoteTests.window(windowID, [full])]
+            )
+        }
+    }
+
+    @Test func viewsGateClosedLaunchHoldsTheRemoteViewRecords() {
+        defer { testDefaults.tearDown() }
+        let fixture = ViewFixture()
+        let snapshot = fixture.snapshot
+        // The views flag off, Remote Terminals on: only the views are held.
+        let flagOff = makeStore(snapshot, remoteOn: true, remoteViews: false)
+        #expect(flagOff.heldRemoteLayout == Snapshot.HeldRemote(windows: snapshot.windowsWithRemote ?? [], tabs: false, views: true))
+        #expect(flagOff.remoteTabs().count == 1)
+        // Remote Terminals off: both.
+        let optOut = makeStore(snapshot, remoteOn: false, remoteViews: true)
+        #expect(optOut.heldRemoteLayout == Snapshot.HeldRemote(windows: snapshot.windowsWithRemote ?? [], tabs: true, views: true))
+        // Both gates open: nothing held.
+        let open = makeStore(snapshot, remoteOn: true, remoteViews: true)
+        #expect(open.heldRemoteLayout == nil)
+        #expect(open.windows.flatMap(\.sessions).flatMap(\.tree.allPanes).contains { $0.id == fixture.view.id })
+    }
+
+    @Test func remoteTabsBuiltWithTheTerminalsGateOpenAreNotPutBack() throws {
+        defer { testDefaults.tearDown() }
+        let fixture = ViewFixture()
+        let store = makeStore(fixture.snapshot, remoteOn: true, remoteViews: false)
+        // Non-default: the user closes the remote Tab the launch built.
+        #expect(store.remoteTabs().map(\.id) == [fixture.remote.id])
+        store.closeTab(id: fixture.remote.id)
+        #expect(store.remoteTabs().isEmpty)
+        let file = tempFile()
+        defer { file.remove() }
+        #expect(HostSessionPersistence(file: file, gate: { true }).persist(store: store))
+        let written = try #require(file.read())
+        let panes = try #require(written.windowsWithRemote).flatMap(\.sessions).flatMap(\.layout.panes)
+        #expect(!panes.flatMap(\.tabs).contains { $0.id == fixture.remote.id })
+        #expect(panes.contains { $0.id == fixture.view.id && $0.isRemoteView })
+    }
+
+    @Test func remoteTabClosedInAMixedPaneWithTheTerminalsGateOpenIsNotPutBack() throws {
+        defer { testDefaults.tearDown() }
+        let sessionID = UUID(), windowID = UUID(), paneID = UUID()
+        let local = Self.local(), remote = Self.remote(terminal: "t1"), view = Self.remoteView()
+        let localOnly = Self.pane(paneID, [local])
+        let mixed = Self.pane(paneID, [local, remote])
+        let full = Self.session(sessionID, .split(id: UUID(), direction: .horizontal, ratio: 0.5, first: .pane(mixed), second: .pane(view)))
+        let snapshot = Snapshot(
+            windows: [Self.window(windowID, [Self.session(sessionID, .pane(localOnly))])],
+            windowsWithRemote: [Self.window(windowID, [full])]
+        )
+        let store = makeStore(snapshot, remoteOn: true, remoteViews: false)
+        // Non-default: the user closes the remote Tab the launch built beside a local one.
+        #expect(store.remoteTabs().map(\.id) == [remote.id])
+        store.closeTab(id: remote.id)
+        #expect(store.remoteTabs().isEmpty)
+        let file = tempFile()
+        defer { file.remove() }
+        #expect(HostSessionPersistence(file: file, gate: { true }).persist(store: store))
+        let written = try #require(file.read())
+        let panes = try #require(written.windowsWithRemote).flatMap(\.sessions).flatMap(\.layout.panes)
+        #expect(!panes.flatMap(\.tabs).contains { $0.id == remote.id })
+        #expect(panes.first { $0.id == paneID }?.tabs.map(\.id) == [local.id])
+        #expect(panes.contains { $0.id == view.id && $0.isRemoteView })
+    }
+
+    @Test func persistWithTheViewsGateClosedKeepsRemoteViewsAndLocalChanges() throws {
+        defer { testDefaults.tearDown() }
+        let fixture = ViewFixture()
+        let store = makeStore(fixture.snapshot, remoteOn: true, remoteViews: false)
+        let tab = try #require(store.windows.flatMap(\.sessions).flatMap { $0.tree.allPanes.flatMap(\.tabs) }.first { $0.id == fixture.local.id })
+        tab.titleOverride = "renamed"
+        let file = tempFile()
+        defer { file.remove() }
+        #expect(HostSessionPersistence(file: file, gate: { true }).persist(store: store))
+        let written = try #require(file.read())
+        let full = try #require(written.windowsWithRemote).flatMap(\.sessions).flatMap(\.layout.panes)
+        #expect(full.map(\.id) == [fixture.remotePaneID, fixture.view.id, fixture.localPaneID])
+        #expect(full.first { $0.id == fixture.view.id } == fixture.view)
+        #expect(full.first { $0.id == fixture.localPaneID }?.tabs.first?.titleOverride == "renamed")
+        // Older readers' copies never see it.
+        #expect(!written.windows.flatMap(\.sessions).flatMap(\.layout.panes).contains { $0.isRemoteView })
+        #expect(!(written.windowsWithViews ?? []).flatMap(\.sessions).flatMap(\.layout.panes).contains { $0.isRemoteView })
+    }
+
+    @Test func viewsGateClosedThenOpenRoundTripRestoresTheRemoteViews() throws {
+        defer { testDefaults.tearDown() }
+        let fixture = ViewFixture()
+        let closed = makeStore(fixture.snapshot, remoteOn: true, remoteViews: false)
+        #expect(!closed.windows.flatMap(\.sessions).flatMap(\.tree.allPanes).contains { $0.id == fixture.view.id })
+        let file = tempFile()
+        defer { file.remove() }
+        #expect(HostSessionPersistence(file: file, gate: { true }).persist(store: closed))
+        let written = try #require(HostSessionPersistence.launchSnapshot(file: file, gateOn: true))
+
+        let open = makeStore(written, remoteOn: true, remoteViews: true)
+        let view = try #require(open.windows.flatMap(\.sessions).flatMap(\.tree.allPanes).first { $0.id == fixture.view.id })
+        #expect(view.kind == .systemMetrics)
+        #expect(view.source.server?.pin == Self.pin)
+        #expect(view.content is RemoteViewRestoringPaneContent)
+        view.content?.tearDown()
     }
 }

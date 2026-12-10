@@ -74,6 +74,18 @@ struct RemoteTabRestoreTests {
         #expect(log.channel.calls.buffered.isEmpty)
     }
 
+    @Test func restoredRemoteTabKnowsItsTerminalIDBeforeItAttaches() throws {
+        defer { testDefaults.tearDown() }
+        let fixture = Fixture()
+        let log = SpecLog()
+        let store = makeStore(fixture.snapshot, log: log)
+        let tabs = store.remoteTabs()
+        #expect(tabs.map { $0.remote?.terminalID } == ["t1", "t2"])
+        // Known from the record, not from a connection.
+        #expect(log.channel.calls.buffered.isEmpty)
+        #expect(log.channel.opens.buffered.isEmpty)
+    }
+
     @Test(arguments: [(false, true), (true, false)])
     func launchWithTheGateClosedTouchesNothingRemote(flag: Bool, optIn: Bool) throws {
         defer { testDefaults.tearDown() }

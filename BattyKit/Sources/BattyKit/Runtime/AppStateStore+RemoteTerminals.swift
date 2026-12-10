@@ -283,16 +283,22 @@ extension AppStateStore {
         }
     }
 
-    /// Restored remote Tabs follow the directory's names, and Project
+    /// Restored remote Tabs follow the directory's names, restored view Panes
+    /// that read a server start reading it once it is listed, and Project
     /// Sessions that open on a server re-decide their home from it. Installed
     /// only once the launch restored either, or such a Project opened.
     func followRemoteServerNames() {
         remoteServerDirectory.onServersReplaced = { [weak self] servers in
             self?.refreshRemoteTabServerNames(servers)
             self?.refreshRemoteHomes()
+            self?.resolveRestoredRemoteViews(servers)
         }
         refreshRemoteTabServerNames(remoteServerDirectory.servers)
         refreshRemoteHomes()
+        // An empty list that hasn't loaded yet isn't "no server is paired".
+        if remoteServerDirectory.hasLoaded {
+            resolveRestoredRemoteViews(remoteServerDirectory.servers)
+        }
     }
 
     func startFollowingRemoteServers() {

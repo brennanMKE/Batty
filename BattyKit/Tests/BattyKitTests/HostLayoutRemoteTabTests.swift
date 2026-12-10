@@ -215,7 +215,8 @@ struct HostLayoutRemoteTabTests {
     @Test func restoredButNeverShownRemoteTabIsCapturedAgain() throws {
         let pane = PaneRuntime(tabs: [localTab()])
         let restored = try #require(pane.addRemoteTab(spec(.restore(terminalID: "t9", savedRole: .observer))))
-        #expect(restored.remote?.terminalID == nil)
+        // Known from the request, though nothing has connected.
+        #expect(restored.remote?.terminalID == "t9")
         let snapshot = HostLayoutSnapshot.capture(windows: [window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])]) { _ in nil }
         #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.last?.remote?.record == .init(pin: Self.pin, terminalID: "t9", role: .observer))
         #expect(channel.calls.buffered.isEmpty)

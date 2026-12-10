@@ -263,6 +263,116 @@ struct RemoteProcessStatusSourceTests {
         #expect(recorder.samples.isEmpty)
     }
 
+    // MARK: A pin restored after a relaunch (#0880)
+
+    private static let pinnedStart = Date(timeIntervalSince1970: 1_849_000_000)
+
+    private func startRestored(_ data: FakeRemoteData, _ pin: RemotePinnedProcess) -> (RemoteProcessStatusSource, Recorder) {
+        let recorder = Recorder()
+        let source = RemoteProcessStatusSource(server: server, remoteTab: { _ in nil }, restoredPin: pin, data: data)
+        source.onStatus = { recorder.statuses.append($0) }
+        source.start(target: .pinned(42), interval: .seconds(1), paused: false) { recorder.samples.append($0) }
+        return (source, recorder)
+    }
+
+    private func running(name: String = "node", startedAt: Date) -> BelfryProtocol.ProcessSnapshot {
+        var detail = RemoteDataFixtures.processDetail(pid: 42, name: name)
+        detail.startedAt = startedAt
+        return RemoteDataFixtures.processSnapshot(.running, pid: 42, process: detail)
+    }
+
+    private func expectGone(_ data: FakeRemoteData, _ recorder: Recorder) throws {
+        let sample = try #require(recorder.last)
+        #expect(sample.runState == .exited)
+        #expect(sample.snapshot == nil)
+        let subscription = try process(data)
+        #expect(subscription.cancelCount == 1)
+    }
+
+    @Test func restoredPinOpensWithItsStartTime() throws {
+        let data = FakeRemoteData()
+        let (source, _) = startRestored(data, RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
+        defer { source.stop() }
+        #expect(try params(data) == ProcessParams(target: .pid(42), interval: 1, startedAt: Self.pinnedStart))
+    }
+
+    @Test func startTimeIsSentOnlyWithAPidTarget() throws {
+        for target in [ProcessTarget.terminal(id: "t1"), .name("node")] {
+            let open = RemoteProcessStatusSource.open(target: target, interval: .seconds(1), startedAt: Self.pinnedStart)
+            let params = try #require(try open.params?.decode(ProcessParams.self))
+            #expect(params.startedAt == nil)
+        }
+    }
+
+    @Test func restoredPinWhoseStartTimeMatchesKeepsFollowing() throws {
+        let data = FakeRemoteData()
+        // A record holding a sub-second part: matching is to the whole second.
+        let (source, recorder) = startRestored(data, RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart.addingTimeInterval(0.4)))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        #expect(recorder.last?.runState == .running)
+        #expect(recorder.last?.snapshot?.name == "node")
+        let subscription = try process(data)
+        #expect(subscription.cancelCount == 0)
+        #expect(source.pinnedProcess == RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
+    }
+
+    @Test func restoredPinWhosePidWasReusedShowsExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = startRestored(data, RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
+        defer { source.stop() }
+        // A server that checks the start time answers exited at once.
+        try send(data, RemoteDataFixtures.processSnapshot(.exited, pid: 42, process: nil))
+        try expectGone(data, recorder)
+    }
+
+    @Test func olderServerRunningAnotherProcessAtThePidShowsExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = startRestored(data, RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
+        defer { source.stop() }
+        // Same name, started later: only the start time tells them apart.
+        try send(data, running(name: "node", startedAt: Self.pinnedStart.addingTimeInterval(60)))
+        try expectGone(data, recorder)
+        #expect(recorder.samples.allSatisfy { $0.snapshot == nil })
+    }
+
+    @Test func legacyRecordWithOnlyANameIsCheckedByName() throws {
+        let matching = FakeRemoteData()
+        let (kept, keptRecorder) = startRestored(matching, RemotePinnedProcess(name: "node", startedAt: nil))
+        defer { kept.stop() }
+        try send(matching, running(name: "node", startedAt: Self.pinnedStart))
+        #expect(keptRecorder.last?.runState == .running)
+        #expect(try params(matching).startedAt == nil)
+
+        let reused = FakeRemoteData()
+        let (replaced, replacedRecorder) = startRestored(reused, RemotePinnedProcess(name: "node", startedAt: nil))
+        defer { replaced.stop() }
+        try send(reused, running(name: "postgres", startedAt: Self.pinnedStart))
+        try expectGone(reused, replacedRecorder)
+    }
+
+    @Test func restoredPinWhoseProcessIsGoneShowsExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = startRestored(data, RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
+        defer { source.stop() }
+        try process(data).send(.ended(RemoteDataFixtures.error(.gone)))
+        let sample = try #require(recorder.last)
+        #expect(sample.runState == .exited)
+        #expect(sample.snapshot == nil)
+        #expect(recorder.statuses.last == .live)
+    }
+
+    @Test func pinnedProcessFollowsTheLatestReadingAndClearsOnRetarget() throws {
+        let data = FakeRemoteData()
+        let (source, _) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        #expect(source.pinnedProcess == nil)
+        try send(data, running(name: "vite", startedAt: Self.pinnedStart))
+        #expect(source.pinnedProcess == RemotePinnedProcess(name: "vite", startedAt: Self.pinnedStart))
+        source.retarget(.followingName("vite"), seedPid: nil)
+        #expect(source.pinnedProcess == nil)
+    }
+
     @Test func observerRefusalIsStoppedNotPermitted() throws {
         let data = FakeRemoteData()
         let (source, recorder) = start(data, target: .followingName("node"))

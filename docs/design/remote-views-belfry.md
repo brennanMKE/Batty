@@ -394,6 +394,9 @@ Builds on #0855 step 1, which adds `Project.remote: ProjectRemote?` (`serverKeyH
   snapshot. Unreachable, unpaired or gate off: the states above, record kept, never an alert.
   A remote Process Status following a restored remote Tab resolves to that Tab's terminal id after
   #0847 reattaches it.
+- As built (#0880): with the gate off a remote view record is held in the layout file and not
+  shown, like #0847's remote Tabs, rather than showing *This view reads cameron. Remote Terminals
+  is off.*
 
 ### Servers and dev-server panes: out of scope
 

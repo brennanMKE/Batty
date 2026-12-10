@@ -209,6 +209,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
     /// A `.pinned` target's identity, as the source recorded it. Read when a
     /// layout is captured.
     @ObservationIgnored public var pinnedIdentity: ProcessInspector.ListedIdentity? { source.pinnedIdentity }
+    /// A server `.pinned` target's process. Read when a layout is captured.
+    @ObservationIgnored var remotePinnedProcess: RemotePinnedProcess? { (source as? RemoteProcessStatusSource)?.pinnedProcess }
 
     public typealias RestoredPin = LocalProcessStatusSource.RestoredPin
 
@@ -269,13 +271,15 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
         server: RemoteServerRef,
         target: Target?,
         tabLookup: @escaping (UUID) -> TabRuntime?,
+        restoredPin: RemotePinnedProcess? = nil,
         samplingInterval: Duration = .seconds(1),
         data: any RemoteDataSubscribing = GatewayRemoteData.shared
     ) {
         self.init(
             target: target,
             samplingInterval: samplingInterval,
-            source: RemoteProcessStatusSource(server: server, remoteTab: { tabLookup($0)?.remote }, data: data),
+            source: RemoteProcessStatusSource(server: server, remoteTab: { tabLookup($0)?.remote },
+                                              restoredPin: restoredPin, data: data),
             server: server
         )
     }

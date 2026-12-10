@@ -280,7 +280,11 @@ public final class TabRuntime: Identifiable {
             case .projectSlot(let slot): slot.workingDirectory
             case .attach, .restore: nil
             }
-            let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, clock: remote.clock)
+            let knownTerminal: String? = switch remote.request {
+            case .attach(let terminalID, _), .restore(let terminalID, _): terminalID
+            case .create, .projectSlot: nil
+            }
+            let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock
             ) { [weak model] snapshot in

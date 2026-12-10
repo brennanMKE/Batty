@@ -465,6 +465,8 @@ public struct PaneView: View {
             LogsPaneView(content: logsContent)
         } else if let unavailable = pane.content as? RemoteViewUnavailablePaneContent {
             RemoteViewUnavailableView(content: unavailable)
+        } else if let restoring = pane.content as? RemoteViewRestoringPaneContent {
+            RemoteViewRestoringView(content: restoring, serverName: pane.source.server?.name ?? String(localized: "server"))
         } else if pane.kind == .unavailable {
             UnavailableViewPaneView(kindName: (pane.content as? UnavailableViewPaneContent)?.kindName ?? "")
         } else {

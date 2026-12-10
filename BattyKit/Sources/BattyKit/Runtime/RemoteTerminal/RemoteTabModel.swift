@@ -41,9 +41,12 @@ public final class RemoteTabModel {
     @ObservationIgnored private var terminalIDWaiters: [UUID: @MainActor (String?) -> Void] = [:]
     @ObservationIgnored private var slotResolutionWaiters: [@MainActor (SlotResolution?) -> Void] = []
 
-    init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, clock: any SchedulingClock = SystemClock()) {
+    /// `terminalID` is the terminal an attach or restore already names, so a
+    /// Process Status following this Tab finds it before the Tab first shows.
+    init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, terminalID: String? = nil, clock: any SchedulingClock = SystemClock()) {
         self.server = server
         self.requestedWorkingDirectory = requestedWorkingDirectory
+        self.terminalID = terminalID
         self.clock = clock
     }
 

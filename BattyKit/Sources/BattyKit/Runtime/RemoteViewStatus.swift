@@ -52,6 +52,13 @@ public nonisolated enum RemoteViewStatusText {
                comment: "Remote view: a folder on the server needs macOS privacy permission there")
     }
 
+    /// A restored view whose server is no longer paired; only its key pin
+    /// was saved, so it has no name to show.
+    public static func restoredNotPaired() -> String {
+        String(localized: "This Mac isn't paired with this view's server.",
+               comment: "Restored remote view body when its server is no longer paired")
+    }
+
     public static func connecting(server: String) -> String {
         RemoteTabStatusText.strip(.connecting, server: server)
     }

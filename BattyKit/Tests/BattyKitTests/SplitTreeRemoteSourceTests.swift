@@ -512,7 +512,8 @@ struct SplitTreeRemoteSourceTests {
     }
 
     @Test func processStatusFromARemoteTabWaitsForItsTerminalID() throws {
-        let (tree, pane, remote) = try remoteTree(remoteFolder: nil)
+        // A create: the terminal's id isn't known until the server names it.
+        let (tree, pane, remote) = try remoteTree(remoteFolder: nil, request: .create(workingDirectory: nil, command: nil, labels: [:]))
         defer { tearDown(tree) }
         let model = try #require(remote.remote)
         #expect(model.terminalID == nil)
