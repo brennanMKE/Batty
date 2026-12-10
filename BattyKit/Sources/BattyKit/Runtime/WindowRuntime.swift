@@ -1639,7 +1639,7 @@ public final class WindowRuntime {
     func tearDownClosingTabs(_ tabIDs: Set<UUID>) {
         guard !tabIDs.isEmpty else { return }
         cleanUpBellState(forTabIDs: tabIDs)
-        if let pending = pendingRemoteEnd, tabIDs.contains(pending.tabID) {
+        if let tabID = pendingRemoteEnd?.tabID, tabIDs.contains(tabID) {
             pendingRemoteEnd = nil
         }
         tabsClosingHandler?(tabIDs)
@@ -1687,12 +1687,10 @@ public enum RemoteSheet: Identifiable, Equatable, Sendable {
     /// `paneID` is the Pane the Tab opens in (nil: the focused one);
     /// `folder` seeds the sheet's Folder field.
     case newTerminal(preselectedPin: String?, paneID: UUID? = nil, folder: String = "")
-    case terminals
 
     public var id: String {
         switch self {
         case .newTerminal: "newTerminal"
-        case .terminals: "terminals"
         }
     }
 }

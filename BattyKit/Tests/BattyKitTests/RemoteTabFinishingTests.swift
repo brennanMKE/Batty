@@ -622,3 +622,232 @@ struct CloseAllAlternateGuardTests {
         #expect(!other.isHidden)
     }
 }
+
+/// End Remote Terminal on a listed terminal with no Tab here (#0851).
+@MainActor
+struct RemoteListedEndTests {
+    private let server = RemoteFinishing.server
+    private static let me = "cc33"
+    private let access = RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: me, permissions: ["controlOwn"]))
+
+    private static func mine(observers: Int = 0, controller: String? = nil, purpose: TerminalPurpose = .interactive,
+                             state: TerminalState = .running) -> TerminalInfo {
+        TerminalInfo(id: "t9", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller,
+                     observerCount: observers, state: state, creator: .device(name: "Batty", keyHash: me), purpose: purpose)
+    }
+
+    /// The store with a fake gateway that lists `listed` on gordon.
+    private func fixture(listing listed: [TerminalInfo]) -> (RemoteCreateFixture, FakeTargetedGatewayCalls) {
+        let f = RemoteCreateFixture()
+        let calls = FakeTargetedGatewayCalls()
+        f.store.remoteCalls = calls
+        f.store.remoteTerminalRegistry = f.store.makeRemoteTerminalRegistry(clock: TestClock(), wakeCenter: nil)
+        list(listed, on: calls)
+        return (f, calls)
+    }
+
+    private func list(_ listed: [TerminalInfo], on calls: FakeTargetedGatewayCalls) {
+        calls.answer("terminals", pin: "aa11", with: .success(.terminals(listed)))
+    }
+
+    /// The End task's value under the hang guard; nil when the guard fired.
+    private func finish(_ task: Task<Result<Void, GatewayCallError>?, Never>?,
+                        sourceLocation: SourceLocation = #_sourceLocation) async -> Result<Void, GatewayCallError>?? {
+        guard let task else { return .some(nil) }
+        return await awaitTaskValueBounded(task, sourceLocation: sourceLocation)
+    }
+
+    private func terminates(_ calls: FakeTargetedGatewayCalls) -> Int {
+        calls.calls.filter { $0 == .terminate(GatewayServerTarget(pin: "aa11"), id: "t9") }.count
+    }
+
+    @Test func endWithoutTabAndNoOthersTerminatesWithoutAsking() async throws {
+        let (f, calls) = fixture(listing: [Self.mine()])
+        defer { f.tearDown() }
+        let task = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: access, in: f.window))
+        let result = try #require(await finish(task))
+        if case .success? = result {} else { Issue.record("expected the terminate to succeed") }
+        #expect(f.window.pendingRemoteEnd == nil)
+        #expect(terminates(calls) == 1)
+        await awaitTaskBounded(f.store.remoteTerminalRegistry.eventTask)
+        #expect(calls.calls.filter { $0.kind == "terminals" }.count == 2, "one lookup, then End refreshes its server")
+    }
+
+    @Test func endWithoutTabAndObserversAsks() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 2)])
+        defer { f.tearDown() }
+        let task = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 2), on: server, access: access, in: f.window))
+        #expect(try #require(await finish(task)) == nil)
+        #expect(f.window.pendingRemoteEnd?.target == .terminal(pin: "aa11", terminalID: "t9"))
+        #expect(f.window.pendingRemoteEnd?.others == 2)
+        #expect(f.window.pendingRemoteEnd?.tabID == nil)
+        #expect(terminates(calls) == 0)
+    }
+
+    @Test func endWithoutTabAgentInControlAsks() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(purpose: .agent)])
+        defer { f.tearDown() }
+        let agent = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(purpose: .agent), on: server, access: access, in: f.window))
+        #expect(try #require(await finish(agent)) == nil)
+        #expect(f.window.pendingRemoteEnd != nil)
+        f.window.cancelPendingRemoteEnd()
+        list([Self.mine(controller: "Joe's Mac")], on: calls)
+        let controlled = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(controller: "Joe's Mac"), on: server, access: access, in: f.window))
+        #expect(try #require(await finish(controlled)) == nil)
+        #expect(f.window.pendingRemoteEnd?.others == 1)
+        #expect(terminates(calls) == 0)
+    }
+
+    @Test func endWithoutTabUsesLiveObserverCount() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        let task = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: access, in: f.window))
+        #expect(try #require(await finish(task)) == nil)
+        #expect(f.window.pendingRemoteEnd?.others == 1, "the row said nobody; the lookup says one observer")
+        #expect(terminates(calls) == 0)
+    }
+
+    @Test func endWithoutTabLookupFailureAsks() async throws {
+        let (f, calls) = fixture(listing: [])
+        defer { f.tearDown() }
+        calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        let task = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: access, in: f.window))
+        #expect(try #require(await finish(task)) == nil)
+        let pending = try #require(f.window.pendingRemoteEnd)
+        #expect(pending.others == nil)
+        #expect(terminates(calls) == 0)
+    }
+
+    @Test func endWithoutTabTerminalGoneDropsTheRequest() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(state: .exited(code: 0))])
+        defer { f.tearDown() }
+        let task = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: access, in: f.window))
+        #expect(try #require(await finish(task)) == nil)
+        #expect(f.window.pendingRemoteEnd == nil)
+        #expect(terminates(calls) == 0)
+    }
+
+    @Test func confirmEndWithoutTabTerminates() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        #expect(f.window.pendingRemoteEnd != nil)
+        f.window.confirmPendingRemoteEnd()
+        let running = try #require(f.store.remoteListEndsInFlight["aa11/t9"])
+        _ = await finish(running.task)
+        #expect(terminates(calls) == 1)
+    }
+
+    @Test func confirmAfterTerminalEndedDoesNothing() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        #expect(f.window.pendingRemoteEnd != nil)
+        list([Self.mine(observers: 1, state: .exited(code: 0))], on: calls)
+        f.window.confirmPendingRemoteEnd()
+        let running = try #require(f.store.remoteListEndsInFlight["aa11/t9"])
+        #expect(try #require(await finish(running.task)) == nil)
+        #expect(terminates(calls) == 0)
+        #expect(f.store.remoteTerminalRegistry.endErrors.isEmpty, "it ended on its own: the user got what they asked for")
+    }
+
+    @Test func confirmLookupFailureReportsVisibly() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        #expect(f.window.pendingRemoteEnd != nil)
+        calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        f.window.confirmPendingRemoteEnd()
+        let running = try #require(f.store.remoteListEndsInFlight["aa11/t9"])
+        let result = try #require(await finish(running.task))
+        if case .failure? = result {} else { Issue.record("expected the confirm to report a failure") }
+        #expect(terminates(calls) == 0)
+        #expect(f.store.remoteTerminalRegistry.endErrors["aa11"]
+            == RemoteTerminalError(.noAddress(pin: "aa11"), operation: .terminate, serverName: "gordon").message)
+    }
+
+    @Test func confirmTerminateFailureReportsVisibly() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        #expect(f.window.pendingRemoteEnd != nil)
+        calls.answer("terminate", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        f.window.confirmPendingRemoteEnd()
+        let running = try #require(f.store.remoteListEndsInFlight["aa11/t9"])
+        let result = try #require(await finish(running.task))
+        if case .failure? = result {} else { Issue.record("expected the terminate to fail") }
+        #expect(terminates(calls) == 1)
+        let message = RemoteTerminalError(.noAddress(pin: "aa11"), operation: .terminate, serverName: "gordon").message
+        #expect(f.store.remoteTerminalRegistry.endErrors["aa11"] == message)
+        await awaitTaskBounded(f.store.remoteTerminalRegistry.eventTask)
+        #expect(f.store.remoteTerminalRegistry.endErrors["aa11"] == message, "End's own follow-up refresh began before the failure")
+        await f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
+        #expect(f.store.remoteTerminalRegistry.endErrors["aa11"] == nil, "a later refresh clears it")
+    }
+
+    @Test func confirmAfterAccessLostDoesNothing() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        calls.answer("device", pin: "aa11", with: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: []))))
+        f.window.confirmPendingRemoteEnd()
+        let running = try #require(f.store.remoteListEndsInFlight["aa11/t9"])
+        #expect(try #require(await finish(running.task)) == nil)
+        #expect(terminates(calls) == 0)
+    }
+
+    @Test func doublePressDuringLookupStartsOneEnd() async throws {
+        let (f, calls) = fixture(listing: [Self.mine()])
+        defer { f.tearDown() }
+        let first = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: access, in: f.window))
+        let second = try #require(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: access, in: f.window))
+        let lookupsBeforeEither = calls.calls.filter { $0.kind == "terminals" }.count
+        #expect(lookupsBeforeEither == 0, "the lookup hasn't run when the second press lands")
+        _ = await finish(first)
+        _ = await finish(second)
+        #expect(terminates(calls) == 1)
+        #expect(f.store.remoteListEndsInFlight["aa11/t9"] == nil)
+        #expect(f.window.pendingRemoteEnd == nil)
+    }
+
+    @Test func pendingListedEndClearsWhenTerminalDisappears() async throws {
+        let (f, calls) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        #expect(f.window.pendingRemoteEnd != nil)
+        await f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
+        #expect(f.window.pendingRemoteEnd != nil, "still listed and running: the sheet stays")
+        list([], on: calls)
+        await f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
+        #expect(f.window.pendingRemoteEnd == nil)
+    }
+
+    @Test func pendingListedEndClearsWhenServerUnpairedOrGateCloses() async throws {
+        let (f, _) = fixture(listing: [Self.mine(observers: 1)])
+        defer { f.tearDown() }
+        f.store.startRemoteTerminalRegistry()
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        #expect(f.window.pendingRemoteEnd != nil)
+        f.store.remoteServerDirectory.replace(with: [RemoteCreateFixture.joe])
+        #expect(f.window.pendingRemoteEnd == nil, "gordon unpaired")
+
+        f.store.remoteServerDirectory.replace(with: [RemoteCreateFixture.gordon])
+        _ = await finish(f.store.requestEndRemoteTerminal(terminal: Self.mine(observers: 1), on: server, access: access, in: f.window))
+        #expect(f.window.pendingRemoteEnd != nil)
+        nonisolated final class Count: @unchecked Sendable { var value = 0 }
+        let heard = Count()
+        let token = NotificationCenter.default.addObserver(forName: .battyRemoteTerminalsGateClosed, object: nil, queue: nil) { _ in heard.value += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+        f.store.remoteServerDirectory.clear()
+        #expect(f.window.pendingRemoteEnd == nil, "the gate closed")
+        #expect(heard.value == 1, "the toolbar's popover hears the gate close")
+    }
+
+    @Test func endWithoutPermissionDoesNothing() {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let observeOnly = RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: []))
+        #expect(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: observeOnly, in: f.window) == nil)
+        #expect(f.store.requestEndRemoteTerminal(terminal: Self.mine(), on: server, access: nil, in: f.window) == nil)
+    }
+}

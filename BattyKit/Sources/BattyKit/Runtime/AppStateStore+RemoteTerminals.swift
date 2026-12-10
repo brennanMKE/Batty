@@ -56,9 +56,18 @@ extension AppStateStore {
         window.focusPane(id: pane.id)
         guard let tab = pane.addRemoteTab(stampingRemoteControl(spec)) else { return nil }
         wireCreateRefusal(tab)
+        wireRegistry(tab, spec: spec)
         wireDemotion(tab)
         logger.notice("opened remote tab \(tab.id, privacy: .public) on \(spec.server.logLabel, privacy: .public)")
         return tab
+    }
+
+    /// Opens a terminal in a new split to the right of `window`'s focused
+    /// terminal Pane. Call from user-event handlers.
+    @discardableResult
+    func openRemoteTerminalInSplit(on server: RemoteServerRef, _ request: RemoteTerminalRequest, in window: WindowRuntime?) -> TabRuntime? {
+        guard remoteTerminalsEnabled, let (_, pane) = remoteTargetPane(paneID: nil, in: window), pane.kind == .terminal else { return nil }
+        return splitRemoteTerminal(remoteTabSpecFactory(server, request), from: pane.id, direction: .horizontal)
     }
 
     /// Creates a remote terminal at once, with no sheet: on `server` (nil:
@@ -205,6 +214,7 @@ extension AppStateStore {
         let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
         guard let newPane = session.tree.splitPane(id: paneID, direction: direction, tabs: [tab], isSessionSelected: isSessionSelected) else { return nil }
         wireCreateRefusal(tab)
+        wireRegistry(tab, spec: spec)
         wireDemotion(tab)
         window.focusPane(id: newPane.id)
         return tab
@@ -216,6 +226,24 @@ extension AppStateStore {
     func wireCreateRefusal(_ tab: TabRuntime) {
         tab.remote?.onCreateRefused = { [weak self] server in
             self?.remoteServerDirectory.noteCreateRefused(pin: server.pin)
+        }
+    }
+
+    /// Tells the Remote Terminals registry once the Tab's terminal id is
+    /// known: a create is remembered as this Mac's own, and any Tab counts
+    /// as having seen how its terminal ended.
+    func wireRegistry(_ tab: TabRuntime, spec: RemoteTabSpec) {
+        guard let remote = tab.remote else { return }
+        let pin = spec.server.pin
+        let isCreate = if case .create = spec.request { true } else { false }
+        _ = remote.whenTerminalIDKnown { [weak self] terminalID in
+            guard let self, let terminalID else { return }
+            if isCreate {
+                self.remoteTerminalRegistry.noteCreated(pin: pin, terminalID: terminalID)
+            } else {
+                self.remoteTerminalRegistry.noteShown(pin: pin, terminalID: terminalID)
+                self.remoteTerminalRegistry.startPollIfNeeded()
+            }
         }
     }
 
@@ -310,12 +338,184 @@ extension AppStateStore {
         guard let bridge = remoteTabs().first(where: { $0.id == tabID })?.remoteBridge else {
             return .failure(.other("Not a remote Tab."))
         }
+        let pin = bridge.server.pin
+        defer { remoteTerminalRegistry.noteChanged(pin: pin) }
         let result = await bridge.endOnServer()
         if case .failure(.belfry(.http(404, _))) = result {
             closeTabUnrecorded(id: tabID)
             return .success(())
         }
         return result
+    }
+
+    /// End Remote Terminal on a listed terminal with no Tab here, by the
+    /// same rule as a Tab's: looks the terminal up now, ends it at once when
+    /// no other client is attached and no agent runs it, and otherwise has
+    /// the End sheet ask first; a failed lookup asks too. Nil when End
+    /// doesn't apply. A press while this terminal's lookup or terminate runs
+    /// joins it; one while its sheet shows does nothing. The task's result
+    /// is nil when the sheet asks or the request was dropped.
+    @discardableResult
+    func requestEndRemoteTerminal(terminal: TerminalInfo, on server: RemoteServerRef, access: RemoteServerAccess?,
+                                  in window: WindowRuntime) -> Task<Result<Void, GatewayCallError>?, Never>? {
+        guard remoteMenuState().isVisible, terminal.state == .running, access?.offers(.end, on: terminal) == true else { return nil }
+        let target = PendingRemoteEnd.Target.terminal(pin: server.pin, terminalID: terminal.id)
+        if let running = remoteListEndsInFlight[Self.listedEndKey(server.pin, terminal.id)] {
+            return Task { await running.task.value }
+        }
+        if window.pendingRemoteEnd?.target == target { return Task { nil } }
+        let terminalID = terminal.id
+        logger.notice("end listed remote terminal requested: \(terminalID, privacy: .public) on \(server.logLabel, privacy: .public)")
+        let task = runListedRemoteEnd(pin: server.pin, terminalID: terminalID) { [weak window] store in
+            let lookup = await store.lookUpListedEnd(server: server, terminalID: terminalID, fallbackAccess: access)
+            guard let window, store.listedEndStillApplies(pin: server.pin) else {
+                logger.notice("end listed remote terminal dropped: the gate closed or the server was unpaired during the lookup")
+                return nil
+            }
+            let others: Int?
+            switch lookup {
+            case .current(let info):
+                let count = info.observerCount + (info.controller != nil ? 1 : 0)
+                if count == 0, !RemoteTerminalGroups.isAgent(info) {
+                    return await store.terminateListed(server: server, terminalID: terminalID)
+                }
+                others = count
+            case .failed:
+                others = nil
+            case .notApplicable:
+                logger.notice("end listed remote terminal dropped: \(terminalID, privacy: .public) ended or can't be ended")
+                return nil
+            }
+            window.pendingRemoteEnd = PendingRemoteEnd(
+                target: target, terminalTitle: RemoteTerminalRegistry.name(of: terminal), server: server.name, others: others,
+                access: access)
+            return nil
+        }
+        return Task { await task.value }
+    }
+
+    nonisolated static func listedEndKey(_ pin: String, _ terminalID: String) -> String { "\(pin)/\(terminalID)" }
+
+    enum ListedEndLookup {
+        /// Listed, running, and this Mac may end it.
+        case current(TerminalInfo)
+        /// Gone, ended, or no longer this Mac's to end.
+        case notApplicable
+        /// The server couldn't be asked.
+        case failed(GatewayCallError)
+    }
+
+    /// One listing and one access check made now. Access falls back to
+    /// `fallbackAccess`, then the registry's, when the device call fails.
+    func lookUpListedEnd(server: RemoteServerRef, terminalID: String, fallbackAccess: RemoteServerAccess?) async -> ListedEndLookup {
+        let calls = remoteCalls
+        async let listing = RemoteTerminalQuery.terminals(calls, server.target)
+        async let device = try? RemoteTerminalQuery.device(calls, server.target).get()
+        let (terminals, deviceInfo) = await (listing, device)
+        let list: [TerminalInfo]
+        switch terminals {
+        case .success(let listed): list = listed
+        case .failure(let error): return .failed(error)
+        }
+        guard let info = list.first(where: { $0.id == terminalID }), info.state == .running else { return .notApplicable }
+        let access = deviceInfo.map { RemoteServerAccess(server: nil, device: $0) }
+            ?? fallbackAccess ?? remoteTerminalRegistry.snapshots[server.pin]?.access
+        return access?.offers(.end, on: info) == true ? .current(info) : .notApplicable
+    }
+
+    /// The gate is open and `pin` is still a paired server.
+    func listedEndStillApplies(pin: String) -> Bool {
+        remoteMenuState().isVisible && remoteServerDirectory.servers.contains { $0.pin == pin }
+    }
+
+    /// Runs one End step for a listed terminal, kept in
+    /// `remoteListEndsInFlight` until it finishes.
+    @discardableResult
+    private func runListedRemoteEnd(pin: String, terminalID: String,
+                                    _ work: @escaping @MainActor (AppStateStore) async -> Result<Void, GatewayCallError>?)
+        -> Task<Result<Void, GatewayCallError>?, Never> {
+        let key = Self.listedEndKey(pin, terminalID)
+        let token = UUID()
+        let task = Task { [weak self] () -> Result<Void, GatewayCallError>? in
+            guard let self else { return nil }
+            let result = await work(self)
+            if self.remoteListEndsInFlight[key]?.token == token { self.remoteListEndsInFlight[key] = nil }
+            return result
+        }
+        remoteListEndsInFlight[key] = (token, task)
+        return task
+    }
+
+    private func terminateListed(server: RemoteServerRef, terminalID: String) async -> Result<Void, GatewayCallError> {
+        let result: Result<Void, GatewayCallError>
+        do throws(GatewayCallError) {
+            _ = try await remoteCalls.call(.terminate(server.target, id: terminalID))
+            result = .success(())
+            remoteTerminalRegistry.clearEndError(pin: server.pin)
+        } catch {
+            logger.error("end listed remote terminal failed: \(String(describing: error), privacy: .public)")
+            result = .failure(error)
+        }
+        remoteTerminalRegistry.noteChanged(pin: server.pin)
+        return result
+    }
+
+    /// The End sheet's confirm for a listed terminal: looks it up again and
+    /// ends it only while it is still listed, running and this Mac's to end,
+    /// its server is still paired, and the gate is open.
+    private func confirmListedRemoteEnd(pin: String, terminalID: String, access: RemoteServerAccess?) {
+        guard remoteListEndsInFlight[Self.listedEndKey(pin, terminalID)] == nil,
+              listedEndStillApplies(pin: pin),
+              let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else {
+            logger.notice("end listed remote terminal confirm dropped: \(terminalID, privacy: .public) changed while the sheet showed")
+            return
+        }
+        runListedRemoteEnd(pin: pin, terminalID: terminalID) { store in
+            let lookup = await store.lookUpListedEnd(server: server, terminalID: terminalID, fallbackAccess: access)
+            guard store.listedEndStillApplies(pin: pin) else {
+                logger.notice("end listed remote terminal confirm dropped: the gate closed or the server was unpaired during the lookup")
+                return nil
+            }
+            switch lookup {
+            case .current:
+                break
+            case .notApplicable:
+                logger.notice("end listed remote terminal confirm dropped: \(terminalID, privacy: .public) ended or can't be ended")
+                return nil
+            case .failed(let error):
+                logger.error("end listed remote terminal confirm couldn't reach the server: \(String(describing: error), privacy: .public)")
+                store.reportConfirmedListedEndFailure(error, server: server)
+                return .failure(error)
+            }
+            let result = await store.terminateListed(server: server, terminalID: terminalID)
+            if case .failure(let error) = result { store.reportConfirmedListedEndFailure(error, server: server) }
+            return result
+        }
+    }
+
+    /// The user confirmed End and the sheet is gone, so a failure shows
+    /// beside the server in the Remote Terminals popover.
+    private func reportConfirmedListedEndFailure(_ error: GatewayCallError, server: RemoteServerRef) {
+        let message = RemoteTerminalError(error, operation: .terminate, serverName: server.name).message
+        remoteTerminalRegistry.noteEndFailed(pin: server.pin, message: message)
+    }
+
+    /// Clears each Window's End sheet for a listed terminal that is no
+    /// longer running, whose server is unpaired, or when the gate closed.
+    /// Called from refresh completions and server-list events.
+    func dropStaleListedEnds() {
+        for window in windows {
+            guard case .terminal(let pin, let terminalID)? = window.pendingRemoteEnd?.target else { continue }
+            let stillRunning: Bool = {
+                guard listedEndStillApplies(pin: pin) else { return false }
+                guard let snapshot = remoteTerminalRegistry.snapshots[pin], snapshot.status == .connected else { return true }
+                return snapshot.terminals.contains { $0.id == terminalID && $0.state == .running }
+            }()
+            if !stillRunning {
+                logger.notice("end listed remote terminal sheet cleared: \(terminalID, privacy: .public) is gone")
+                window.pendingRemoteEnd = nil
+            }
+        }
     }
 
     /// Closes a remote Tab whose terminal is gone, so Reconnect Last Remote
@@ -364,7 +564,14 @@ extension AppStateStore {
     /// remote Tab on the bridge the sheet asked about, or End no longer
     /// applies (its terminal ended while the sheet showed).
     func confirmRemoteEnd(_ request: PendingRemoteEnd) {
-        let tabID = request.tabID
+        let tabID: UUID
+        switch request.target {
+        case .tab(let id):
+            tabID = id
+        case .terminal(let pin, let terminalID):
+            confirmListedRemoteEnd(pin: pin, terminalID: terminalID, access: request.access)
+            return
+        }
         guard let tab = remoteTabs().first(where: { $0.id == tabID }), let bridge = tab.remoteBridge,
               bridge === request.bridge, remoteTabOffers(for: tab).end else {
             logger.notice("end remote terminal confirm dropped: tab \(tabID, privacy: .public) changed while the sheet showed")
@@ -422,6 +629,11 @@ extension AppStateStore {
             record = ClosedRemoteTab(server: remote.server, terminalID: terminalID, role: role)
         }
         if let record, record != lastClosedRemoteTab { lastClosedRemoteTab = record }
+        var pins: [String] = []
+        for tab in remoteTabs() where ids.contains(tab.id) {
+            if let pin = tab.remote?.server.pin, !pins.contains(pin) { pins.append(pin) }
+        }
+        for pin in pins { remoteTerminalRegistry.noteChanged(pin: pin) }
     }
 
     /// Reopens the last remote Tab closed in this launch in `window`'s
@@ -548,6 +760,7 @@ extension AppStateStore {
         logger.notice("forget: tab \(tabID, privacy: .public)")
         let result = await bridge.forgetOnServer()
         if case .success = result { closeTabUnrecorded(id: tabID) }
+        remoteTerminalRegistry.noteChanged(pin: bridge.server.pin)
         return result
     }
 
@@ -664,5 +877,39 @@ extension AppStateStore {
                 session.tree.allPanes.flatMap { pane in pane.tabs.filter(\.isRemote) }
             }
         }
+    }
+}
+
+extension AppStateStore {
+    func makeRemoteTerminalRegistry(clock: any SchedulingClock = SystemClock(), wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter) -> RemoteTerminalRegistry {
+        let registry = RemoteTerminalRegistry(
+            calls: { [weak self] in self?.remoteCalls ?? GatewayClient.shared },
+            clock: clock,
+            defaults: preferences,
+            gateOpen: { [weak self] in self?.remoteMenuState().isVisible ?? false },
+            servers: { [weak self] in self?.remoteServerDirectory.servers ?? [] },
+            openTabs: { [weak self] in self?.remoteCLIOpenTabs() ?? [] },
+            noteAccess: { [weak self] pin, access in self?.remoteServerDirectory.noteAccess(pin: pin, access: access) },
+            wakeCenter: wakeCenter
+        )
+        registry.onRefreshed = { [weak self] _ in self?.dropStaleListedEnds() }
+        return registry
+    }
+
+    /// At launch: the registry starts each time the paired servers load
+    /// and stops when the list is cleared. Nothing runs with the gate closed.
+    public func startRemoteTerminalRegistry() {
+        guard featureFlags.remoteTerminals else { return }
+        let directory = remoteServerDirectory
+        directory.onLoaded = { [weak self] in
+            self?.remoteTerminalRegistry.start()
+            self?.dropStaleListedEnds()
+        }
+        directory.onCleared = { [weak self] in
+            self?.remoteTerminalRegistry.stop()
+            self?.dropStaleListedEnds()
+            NotificationCenter.default.post(name: .battyRemoteTerminalsGateClosed, object: nil)
+        }
+        if directory.hasLoaded { remoteTerminalRegistry.start() }
     }
 }

@@ -66,6 +66,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     case forgetRemoteTerminal
     case endRemoteTerminal
     case reconnectLastRemoteTerminal
+    case toggleRemoteTerminals
 
     public var id: String { rawValue }
 
@@ -117,6 +118,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
         case .forgetRemoteTerminal: return String(localized: "Forget")
         case .endRemoteTerminal: return String(localized: "End Remote Terminal")
         case .reconnectLastRemoteTerminal: return String(localized: "Reconnect Last Remote Terminal")
+        case .toggleRemoteTerminals: return String(localized: "Show Remote Terminals")
         }
     }
 
@@ -218,6 +220,8 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
             return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue)
         case .endRemoteTerminal:
             return ShortcutBinding(key: "w", modifiers: EventModifiers([.command, .option]).rawValue)
+        case .toggleRemoteTerminals:
+            return ShortcutBinding(key: "u", modifiers: EventModifiers([.command]).rawValue)
         case .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .reconnectLastRemoteTerminal:
             return .unbound
         }
@@ -230,7 +234,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     public var gate: ShortcutGate? {
         switch self {
         case .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal,
-             .endRemoteTerminal, .reconnectLastRemoteTerminal:
+             .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals:
             return .remoteTerminals
         default:
             return nil

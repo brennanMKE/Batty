@@ -1,5 +1,6 @@
 // ShortcutSectionTests.swift
 
+import SwiftUI
 import Testing
 @testable import BattyKit
 
@@ -57,9 +58,9 @@ struct ShortcutSectionTests {
             "remindMe", "toggleReminders", "toggleSidebarStyle", "jumpToLatestBell",
             "newRemoteTerminal", "createRemoteTerminal", "newLocalTab",
             "takeControl", "observeOnly", "retryRemoteTab", "forgetRemoteTerminal",
-            "endRemoteTerminal", "reconnectLastRemoteTerminal",
+            "endRemoteTerminal", "reconnectLastRemoteTerminal", "toggleRemoteTerminals",
         ]
-        #expect(expected.count == 46)
+        #expect(expected.count == 47)
         #expect(Set(ShortcutAction.allCases.map(\.rawValue)) == expected)
     }
 
@@ -77,7 +78,7 @@ struct ShortcutSectionTests {
     }
 
     @Test func onlyTheRemoteActionsAreGated() {
-        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal]
+        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals]
         for action in ShortcutAction.allCases {
             #expect(action.gate == (remote.contains(action) ? .remoteTerminals : nil), "\(action.rawValue)")
         }
@@ -88,7 +89,23 @@ struct ShortcutSectionTests {
         #expect(ShortcutAction.newLocalTab.gate == .remoteTerminals)
         #expect(ShortcutAction.newLocalTab.section == .tabs)
         #expect(!ShortcutAction.dispatches(.newLocalTab, isOpen: { _ in false }))
-        #expect(Array(ShortcutAction.allCases.suffix(7)) == [.newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal], "raw values are append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(8)) == [.newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals], "raw values are append-only")
+    }
+
+    @Test func toggleRemoteTerminalsIsGatedAndDefaultsToCmdU() {
+        let action = ShortcutAction.toggleRemoteTerminals
+        #expect(action.defaultBinding == ShortcutBinding(key: "u", modifiers: EventModifiers([.command]).rawValue))
+        #expect(action.gate == .remoteTerminals)
+        #expect(action.section == .bellFeedAndReminders)
+        #expect(action.displayName == "Show Remote Terminals")
+        #expect(!action.dispatchesWhileGateClosed)
+        #expect(!ShortcutAction.dispatches(action, isOpen: { _ in false }))
+        #expect(ShortcutAction.dispatches(action, isOpen: { _ in true }))
+    }
+
+    @Test func gateClosedHidesToggleRemoteTerminalsInSettings() {
+        #expect(!ShortcutAction.visible(ShortcutSection.bellFeedAndReminders.actions, isOpen: { _ in false }).contains(.toggleRemoteTerminals))
+        #expect(ShortcutAction.visible(ShortcutSection.bellFeedAndReminders.actions, isOpen: { _ in true }).contains(.toggleRemoteTerminals))
     }
 
     @Test func remoteControlActionsAreInTabsWithNoDefaultChord() {

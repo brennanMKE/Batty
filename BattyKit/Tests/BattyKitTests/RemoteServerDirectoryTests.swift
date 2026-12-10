@@ -34,6 +34,60 @@ struct RemoteServerDirectoryTests {
         #expect(directory.servers == [RemoteServerRef(pin: "aa11", name: "gordon"), RemoteServerRef(pin: "bb22", name: "joe")])
     }
 
+    /// Hands the directory's gateway-connected handler to the test.
+    private nonisolated final class Connections: @unchecked Sendable {
+        var handlers: [@Sendable () -> Void] = []
+    }
+
+    private nonisolated final class Status: @unchecked Sendable {
+        var value: GatewayClient.Status = .unavailable("down")
+    }
+
+    @Test func connectIfEnabledWithGateOffDoesNothing() async {
+        let connections = Connections()
+        let gate = Gate()
+        gate.on = false
+        let ready = Self.connected
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { ready }, gateOn: { gate.on }, localHostName: "x",
+                                              observeConnected: { connections.handlers.append($0) })
+        directory.connectIfEnabled()
+        #expect(connections.handlers.isEmpty, "no observer installed")
+        #expect(directory.connectionReload == nil)
+        directory.noteGatewayConnected()
+        #expect(directory.connectionReload == nil)
+        #expect(calls.calls.isEmpty)
+    }
+
+    @Test func gatewayConnectingLaterReloads() async throws {
+        let connections = Connections()
+        let status = Status()
+        calls.answer("servers", with: .success(.servers([Self.gordon])))
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { status.value }, gateOn: { true }, localHostName: "x",
+                                              observeConnected: { connections.handlers.append($0) })
+        var loaded = 0
+        directory.onLoaded = { loaded += 1 }
+        directory.connectIfEnabled()
+        await awaitTaskBounded(directory.connectionReload)
+        #expect(directory.servers.isEmpty, "the gateway wasn't up at launch")
+        #expect(connections.handlers.count == 1)
+        status.value = Self.connected
+        directory.noteGatewayConnected()
+        await awaitTaskBounded(directory.connectionReload)
+        #expect(directory.servers == [RemoteServerRef(pin: "aa11", name: "gordon")])
+        #expect(loaded == 1)
+        directory.connectIfEnabled()
+        #expect(connections.handlers.count == 1, "subscribes once")
+        await awaitTaskBounded(directory.connectionReload)
+    }
+
+    @Test func clearStopsTheRegistryHook() {
+        let directory = directory()
+        var cleared = 0
+        directory.onCleared = { cleared += 1 }
+        directory.clear()
+        #expect(cleared == 1)
+    }
+
     @Test func reloadWithTheGateOffClearsServers() async {
         let gate = Gate()
         let directory = directory(gate: gate)

@@ -1,0 +1,92 @@
+// RemoteTerminalGroups.swift
+
+import BelfryProtocol
+import Foundation
+
+extension Notification.Name {
+    /// ⌘U, Window › Show Remote Terminals and the Command Palette.
+    public static let battyToggleRemoteTerminals = Notification.Name("co.sstools.Batty.toggleRemoteTerminals")
+    /// The remote gate closed (the server list was cleared), so an open
+    /// Remote Terminals popover closes and doesn't come back forced open.
+    public static let battyRemoteTerminalsGateClosed = Notification.Name("co.sstools.Batty.remoteTerminalsGateClosed")
+}
+
+/// Which remote terminals the Remote Terminals toolbar item counts: the
+/// design's groups 1–4. Only groups 1–3 make the item appear.
+nonisolated enum RemoteTerminalGroup: Sendable, Equatable {
+    /// A remote Tab shows it in some Window here.
+    case openHere
+    /// This Mac started it and it still runs, with or without a Tab.
+    case startedHere
+    /// This Mac started it, it ended, and nobody here has seen that yet.
+    case endedUnseen
+    /// Everything else this Mac may see; listed only under Show All.
+    case other
+
+    var isActive: Bool { self != .other }
+}
+
+/// The popover's sub-headers inside each server's section, in order.
+nonisolated enum RemoteTerminalPopoverGroup: Int, Sendable, Equatable, Comparable, CaseIterable {
+    case needsYou, agents, running, ended, others
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    var title: String {
+        switch self {
+        case .needsYou: String(localized: "Needs You", comment: "Remote Terminals popover: terminals waiting for a person")
+        case .agents: String(localized: "Agents", comment: "Remote Terminals popover: terminals agents started")
+        case .running: String(localized: "Running", comment: "Remote Terminals popover: running terminals")
+        case .ended: String(localized: "Ended", comment: "Remote Terminals popover: ended terminals")
+        case .others: String(localized: "Others", comment: "Remote Terminals popover: other terminals on the server, under Show All")
+        }
+    }
+}
+
+nonisolated enum RemoteTerminalGroups {
+    /// `promotesAttention` lets a group-4 terminal that needs a person count
+    /// as started here; no setting turns it on yet.
+    static func classify(_ terminal: TerminalInfo, mine: Bool, openHere: Bool, endedUnseen: Bool,
+                         promotesAttention: Bool = false) -> RemoteTerminalGroup {
+        if openHere { return .openHere }
+        let running = terminal.state == .running
+        if mine && running { return .startedHere }
+        if mine && !running && endedUnseen { return .endedUnseen }
+        if promotesAttention && running && needsYou(terminal) { return .startedHere }
+        return .other
+    }
+
+    static func needsYou(_ terminal: TerminalInfo) -> Bool {
+        terminal.attention.level != .none
+    }
+
+    static func isAgent(_ terminal: TerminalInfo) -> Bool {
+        terminal.purpose == .agent
+    }
+
+    /// Nil for a group-4 terminal while Show All is off.
+    static func popoverGroup(_ terminal: TerminalInfo, group: RemoteTerminalGroup, showAll: Bool) -> RemoteTerminalPopoverGroup? {
+        guard group.isActive else { return showAll ? .others : nil }
+        if needsYou(terminal) { return .needsYou }
+        guard terminal.state == .running else { return .ended }
+        return isAgent(terminal) ? .agents : .running
+    }
+
+    static func accessibilityValue(active: Int, needsYou: Int) -> String {
+        needsYou > 0
+            ? String(localized: "\(active) active, \(needsYou) needs you", comment: "Remote Terminals toolbar item: active terminals and how many need a person")
+            : String(localized: "\(active) active", comment: "Remote Terminals toolbar item: the number of active terminals")
+    }
+
+    static func usesAccent(needsYou: Int, agentFailed: Bool) -> Bool {
+        needsYou > 0 || agentFailed
+    }
+}
+
+/// Shown only with the remote gate open, and then only while something is
+/// active, the user chose Always show, or ⌘U opened its popover.
+nonisolated enum RemoteTerminalsToolbarVisibility {
+    static func isVisible(gateOpen: Bool, activeCount: Int, alwaysShow: Bool, forcedOpen: Bool) -> Bool {
+        gateOpen && (activeCount > 0 || alwaysShow || forcedOpen)
+    }
+}

@@ -244,6 +244,8 @@ public enum BattyShortcuts {
             }
         case .toggleReminders:
             NotificationCenter.default.post(name: .battyToggleReminders, object: nil)
+        case .toggleRemoteTerminals:
+            NotificationCenter.default.post(name: .battyToggleRemoteTerminals, object: nil)
         case .toggleSidebarStyle:
             NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
         case .jumpToLatestBell:

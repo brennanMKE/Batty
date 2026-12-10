@@ -1,0 +1,480 @@
+// RemoteTerminalRegistryTests.swift
+
+import AppKit
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Observation
+import Testing
+
+@MainActor
+final class RemoteRegistryFixture {
+    static let me = "cc33"
+    static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
+    static let joe = RemoteServerRef(pin: "bb22", name: "joe")
+
+    let testDefaults: TestDefaults
+    let calls = FakeTargetedGatewayCalls()
+    let clock = TestClock()
+    let wake = NotificationCenter()
+    var gate = true
+    var servers: [RemoteServerRef]
+    var openTabs: [OpenRemoteTab] = []
+    var access: [String] = []
+
+    init(servers: [RemoteServerRef] = [gordon], defaults: TestDefaults = TestDefaults()) {
+        self.servers = servers
+        testDefaults = defaults
+    }
+
+    var defaults: UserDefaults { testDefaults.defaults }
+
+    func registry() -> RemoteTerminalRegistry {
+        RemoteTerminalRegistry(
+            calls: { [calls] in calls },
+            clock: clock,
+            defaults: defaults,
+            gateOpen: { [unowned self] in gate },
+            servers: { [unowned self] in servers },
+            openTabs: { [unowned self] in openTabs },
+            noteAccess: { [unowned self] pin, _ in access.append(pin) },
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            wakeCenter: wake
+        )
+    }
+
+    func device(_ permissions: [String] = ["controlOwn"], pin: String = "aa11") {
+        calls.answer("device", pin: pin, with: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: permissions))))
+    }
+
+    func terminals(_ list: [TerminalInfo], pin: String = "aa11") {
+        calls.answer("terminals", pin: pin, with: .success(.terminals(list)))
+    }
+
+    func terminalCalls(pin: String? = nil) -> Int {
+        calls.calls.filter { $0.kind == "terminals" && (pin == nil || $0.target?.pin == pin) }.count
+    }
+
+    static func terminal(_ id: String, mine: Bool = true, state: TerminalState = .running) -> TerminalInfo {
+        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, state: state,
+                     creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"))
+    }
+
+    func tearDown() { testDefaults.tearDown() }
+}
+
+@MainActor
+struct RemoteTerminalRegistryTests {
+    private typealias F = RemoteRegistryFixture
+
+    @Test func launchRefreshesEveryPairedServerOnce() async {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        #expect(f.terminalCalls(pin: "aa11") == 1)
+        #expect(f.terminalCalls(pin: "bb22") == 1)
+        registry.stop()
+    }
+
+    @Test func savedOwnTerminalsShowCheckingBeforeReply() async {
+        let f = F()
+        defer { f.tearDown() }
+        let first = f.registry()
+        f.device()
+        f.terminals([F.terminal("t1")])
+        await first.refresh(pins: ["aa11"])
+        #expect(first.own["aa11"]?.map(\.id) == ["t1"])
+
+        let next = f.registry()
+        #expect(next.listed().isEmpty, "not loaded before start")
+        f.gate = false
+        next.start()
+        #expect(f.terminalCalls() == 1, "gate closed: start asks nothing")
+        f.gate = true
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        next.start()
+        let listed = next.listed()
+        #expect(listed.map(\.terminal.id) == ["t1"])
+        #expect(listed.first?.isStale == true)
+        #expect(listed.first?.group == .startedHere)
+        #expect(next.summary().active == 1)
+        await awaitTaskBounded(next.launchTask)
+        next.stop()
+    }
+
+    @Test func ownIDsRoundTripThroughDeviceState() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1"), F.terminal("t2"), F.terminal("o", mine: false)])
+        let first = f.registry()
+        await first.refresh(pins: ["aa11"])
+        f.terminals([F.terminal("t1"), F.terminal("t2", state: .exited(code: 2)), F.terminal("o", mine: false)])
+        await first.refresh(pins: ["aa11"])
+        let saved = first.own
+        #expect(saved["aa11"]?.map(\.id) == ["t1", "t2"])
+        #expect(saved["aa11"]?.last?.endedUnseen == true)
+        f.terminals([])
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        let second = f.registry()
+        await second.refresh(pins: ["aa11"])
+        #expect(second.own == saved)
+    }
+
+    @Test func serverDroppingAnIDForgetsIt() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1"), F.terminal("t2")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        f.terminals([F.terminal("t2")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.map(\.id) == ["t2"])
+    }
+
+    @Test func ownTerminalEndingWithoutTabIsEndedUnseen() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        f.terminals([F.terminal("t1", state: .exited(code: 0))])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.first?.endedUnseen == true)
+        #expect(registry.listed().first?.group == .endedUnseen)
+        #expect(registry.summary().active == 1)
+    }
+
+    @Test func firstLoadBaselinesEndedTerminalsAsSeen() async {
+        let f = F()
+        defer { f.tearDown() }
+        #expect(f.defaults.object(forKey: SettingsPreference.remoteOwnTerminalsKey) == nil)
+        f.device()
+        f.terminals([F.terminal("t1", state: .exited(code: 0)), F.terminal("t2")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().active == 1)
+        #expect(registry.listed().first { $0.terminal.id == "t1" }?.group == .other)
+        #expect(registry.own["aa11"]?.first { $0.id == "t1" }?.endedUnseen == false)
+    }
+
+    @Test func afterBaselineAnOwnTerminalEndingIsUnseen() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1", state: .exited(code: 0)), F.terminal("t2")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        f.terminals([F.terminal("t1", state: .exited(code: 0)), F.terminal("t2", state: .exited(code: 1))])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.listed().first { $0.terminal.id == "t2" }?.group == .endedUnseen)
+        #expect(registry.listed().first { $0.terminal.id == "t1" }?.group == .other)
+        #expect(registry.summary().active == 1)
+    }
+
+    @Test func firstLoadWritesTheKeyEvenWithNothingOfOurs() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("o", mine: false)])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own.isEmpty)
+        #expect(f.defaults.data(forKey: SettingsPreference.remoteOwnTerminalsKey) != nil)
+    }
+
+    @Test func endingWhileTabOpenIsNotUnseen() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1")])
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "t1", tabID: UUID(), isController: true)]
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        f.terminals([F.terminal("t1", state: .exited(code: 0))])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.first?.endedUnseen == false)
+    }
+
+    private func endedUnseen(_ f: F) async -> RemoteTerminalRegistry {
+        f.device()
+        f.terminals([F.terminal("t1")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        f.terminals([F.terminal("t1", state: .exited(code: 0))])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.first?.endedUnseen == true)
+        return registry
+    }
+
+    @Test func noteShownClearsEndedUnseen() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await endedUnseen(f)
+        registry.noteShown(pin: "aa11", terminalID: "t1")
+        #expect(registry.own["aa11"]?.first?.endedUnseen == false)
+        #expect(registry.summary().active == 0)
+    }
+
+    @Test func forgetClearsEndedUnseen() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await endedUnseen(f)
+        f.terminals([])
+        await registry.forgetAllEnded()
+        #expect(f.calls.calls.contains(.forget(GatewayServerTarget(pin: "aa11"), id: "t1")))
+        #expect(registry.own["aa11"] == nil)
+        #expect(registry.summary().active == 0)
+    }
+
+    @Test func wakeRefreshesEveryServer() async {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        f.wake.post(name: NSWorkspace.didWakeNotification, object: nil)
+        await awaitTaskBounded(registry.eventTask)
+        #expect(f.terminalCalls(pin: "aa11") == 2)
+        #expect(f.terminalCalls(pin: "bb22") == 2)
+        registry.stop()
+    }
+
+    @Test func pollEverySixtySecondsOnlyServersWithSomethingOfOurs() async {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1")])
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        await f.clock.waitForSleepers(1)
+        let before = (f.terminalCalls(pin: "aa11"), f.terminalCalls(pin: "bb22"))
+        #expect(await f.clock.advance(by: .seconds(60)) == 1)
+        await f.clock.waitForSleepers(1)
+        #expect(f.terminalCalls(pin: "aa11") == before.0 + 1)
+        #expect(f.terminalCalls(pin: "bb22") == before.1)
+        registry.stop()
+        #expect(f.clock.pendingCount == 0)
+    }
+
+    @Test func noPollWithNothingOfOurs() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("o", mine: false)])
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        #expect(registry.pollTask == nil)
+        #expect(f.clock.pendingCount == 0)
+        registry.stop()
+    }
+
+    @Test func pollStartsWhenAnOwnTerminalAppears() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("o", mine: false)])
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        #expect(f.clock.pendingCount == 0)
+        f.terminals([F.terminal("o", mine: false), F.terminal("new")])
+        registry.noteCreated(pin: "aa11", terminalID: "new")
+        await awaitTaskBounded(registry.eventTask)
+        await f.clock.waitForSleepers(1)
+        #expect(f.clock.pendingCount == 1)
+        let before = f.terminalCalls(pin: "aa11")
+        #expect(await f.clock.advance(by: .seconds(60)) == 1)
+        await f.clock.waitForSleepers(1)
+        #expect(f.terminalCalls(pin: "aa11") == before + 1)
+        registry.stop()
+        #expect(f.clock.pendingCount == 0)
+    }
+
+    @Test func pollStartsWhenARefreshFindsARunningTerminalOfOurs() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([])
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        #expect(f.clock.pendingCount == 0)
+        f.terminals([F.terminal("t1")])
+        registry.noteWake()
+        await awaitTaskBounded(registry.eventTask)
+        await f.clock.waitForSleepers(1)
+        #expect(registry.pollTask != nil)
+        registry.stop()
+    }
+
+    @Test func pollStartsWhenARemoteTabOpens() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("o", mine: false)])
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        #expect(f.clock.pendingCount == 0)
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "o", tabID: UUID(), isController: false)]
+        registry.startPollIfNeeded()
+        await f.clock.waitForSleepers(1)
+        #expect(registry.pollTask != nil)
+        registry.stop()
+    }
+
+    @Test func pollStopsWhenOwnTerminalEnds() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1")])
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        await f.clock.waitForSleepers(1)
+        let poll = try #require(registry.pollTask)
+        f.terminals([F.terminal("t1", state: .exited(code: 0))])
+        #expect(await f.clock.advance(by: .seconds(60)) == 1)
+        #expect(await awaitTaskBounded(poll), "the poll ends once nothing is pollable")
+        #expect(registry.pollTask == nil)
+        #expect(f.clock.pendingCount == 0)
+        registry.stop()
+    }
+
+    @Test func whileOpenRefreshesEveryFifteenSeconds() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        let open = Task { await registry.refreshWhileOpen() }
+        await f.clock.waitForSleepers(1)
+        #expect(f.terminalCalls() == 1)
+        await f.clock.advance(by: .seconds(15))
+        await f.clock.waitForSleepers(1)
+        #expect(f.terminalCalls() == 2)
+        open.cancel()
+        await awaitTaskBounded(open)
+    }
+
+    @Test func whileOpenStopsWhenCancelled() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        let open = Task { await registry.refreshWhileOpen() }
+        await f.clock.waitForSleepers(1)
+        open.cancel()
+        await awaitTaskBounded(open)
+        #expect(f.clock.pendingCount == 0)
+        let calls = f.terminalCalls()
+        await f.clock.advance(by: .seconds(15))
+        #expect(f.terminalCalls() == calls)
+    }
+
+    @Test func createCloseForgetEndTriggerRefresh() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.noteCreated(pin: "aa11", terminalID: "new")
+        await awaitTaskBounded(registry.eventTask)
+        #expect(f.terminalCalls() == 1)
+        registry.noteChanged(pin: "aa11")
+        await awaitTaskBounded(registry.eventTask)
+        #expect(f.terminalCalls() == 2)
+    }
+
+    @Test func createdIDIsRememberedBeforeTheServerAnswers() {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.noteCreated(pin: "aa11", terminalID: "new")
+        #expect(registry.own["aa11"]?.map(\.id) == ["new"])
+        #expect(f.defaults.data(forKey: SettingsPreference.remoteOwnTerminalsKey) != nil)
+        registry.eventTask?.cancel()
+    }
+
+    @Test func unreachableKeepsRowsAndLastSeen() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        let seen = registry.snapshots["aa11"]?.lastSeen
+        #expect(seen != nil)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.snapshots["aa11"]?.status == .unreachable(lastSeen: seen))
+        #expect(registry.listed().map(\.terminal.id) == ["t1"])
+        #expect(registry.listed().first?.isStale == true)
+    }
+
+    @Test func signInRequiredHeader() async {
+        let f = F()
+        defer { f.tearDown() }
+        let challenge = GatewayAuthChallenge(error: nil, description: nil, maxAge: nil)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.belfry(.unauthorized(challenge))))
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.snapshots["aa11"]?.status == .signInRequired)
+    }
+
+    @Test func gateClosedDoesNothing() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.gate = false
+        let registry = f.registry()
+        registry.start()
+        registry.noteWake()
+        registry.noteCreated(pin: "aa11", terminalID: "t1")
+        registry.noteChanged(pin: "aa11")
+        await registry.refresh(pins: ["aa11"])
+        await registry.forgetAllEnded()
+        #expect(registry.pollTask == nil)
+        #expect(registry.launchTask == nil)
+        #expect(registry.eventTask == nil)
+        #expect(f.calls.calls.isEmpty)
+        #expect(f.defaults.object(forKey: SettingsPreference.remoteOwnTerminalsKey) == nil)
+        #expect(registry.listed().isEmpty)
+        #expect(registry.summary().active == 0)
+        #expect(f.clock.pendingCount == 0)
+    }
+
+    @Test func equalRefreshWritesNothing() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        nonisolated final class Flag: @unchecked Sendable { var fired = false }
+        let flag = Flag()
+        withObservationTracking {
+            _ = registry.snapshots
+            _ = registry.own
+        } onChange: { flag.fired = true }
+        await registry.refresh(pins: ["aa11"])
+        #expect(!flag.fired)
+    }
+
+    @Test func stopKeepsDeviceState() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1")])
+        let registry = f.registry()
+        registry.start()
+        await awaitTaskBounded(registry.launchTask)
+        registry.stop()
+        #expect(registry.snapshots.isEmpty)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        #expect(f.defaults.data(forKey: SettingsPreference.remoteOwnTerminalsKey) != nil)
+        #expect(f.clock.pendingCount == 0)
+    }
+}

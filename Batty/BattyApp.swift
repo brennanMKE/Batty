@@ -106,6 +106,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
         AppStateStore.shared.notificationSummarizer = FoundationModelsNotificationSummarizer.makeIfAvailable()
         AppStateStore.shared.footprintMonitor.start()
         HostTerminalLifecycle.connectIfEnabled()
+        AppStateStore.shared.startRemoteTerminalRegistry()
         RemoteServerDirectory.shared.connectIfEnabled()
         AppStateStore.shared.reminderScheduler.observeSystemEvents()
         TerminalHostStore.shared.startOccludedSurfaceTicking()

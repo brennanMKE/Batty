@@ -280,6 +280,7 @@ extension AppStateStore {
             return .failure(RemoteErrorPayload(RemoteTerminalError(error, operation: .create, serverName: server.name, workingDirectory: request.workingDirectory)))
         }
         logger.notice("remote open: created \(created.id, privacy: .public) on \(server.logLabel, privacy: .public) for an agent")
+        remoteTerminalRegistry.noteCreated(pin: server.pin, terminalID: created.id, name: RemoteTerminalRegistry.name(of: created))
         return remoteCLIOpenTab(server: server, terminalID: created.id, role: .controller, paneID: pane.id, split: request.split)
             .map { reply in
                 var reply = reply
@@ -319,6 +320,7 @@ extension AppStateStore {
         for tabID in shown { closeTab(id: tabID) }
         logger.notice("remote terminate: ended \(request.terminalID, privacy: .public) on \(server.logLabel, privacy: .public), closed \(shown.count, privacy: .public) tabs")
         let note = await remoteCLIForgetEnded(terminalID: request.terminalID, on: server)
+        remoteTerminalRegistry.noteChanged(pin: server.pin)
         return .success(RemoteTerminateReply(server: server.name, terminalID: request.terminalID, closedTabID: shown.first, note: note))
     }
 

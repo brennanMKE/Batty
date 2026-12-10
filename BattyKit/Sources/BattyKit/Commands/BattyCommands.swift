@@ -285,13 +285,6 @@ public struct BattyCommands: Commands {
                     .disabled(keyWindow?.selectedSession?.focusedTerminalPane == nil
                         || RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied).isEmpty)
 
-                    Button("Show Remote Terminals\u{2026}") {
-                        logger.notice("File → Show Remote Terminals…")
-                        actionWindow?.remoteSheet = .terminals
-                    }
-                    .accessibilityIdentifier("menu.file.showRemoteTerminals")
-                    .disabled(keyWindow == nil)
-
                     Button(store.endRemoteTerminalTitle(for: remoteTab)) {
                         guard let actionWindow else { return }
                         logger.notice("File → End Remote Terminal")
@@ -456,6 +449,16 @@ public struct BattyCommands: Commands {
                 Label("Show Reminders", systemImage: "alarm")
             }
             .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleReminders))
+
+            if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
+                Button {
+                    postToContentWindow(.battyToggleRemoteTerminals)
+                } label: {
+                    Label("Show Remote Terminals", systemImage: "network")
+                }
+                .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleRemoteTerminals))
+                .accessibilityIdentifier("menu.window.showRemoteTerminals")
+            }
 
             Button {
                 store.markAllBellsSeen()

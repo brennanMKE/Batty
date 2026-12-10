@@ -56,6 +56,7 @@ nonisolated enum RemoteTerminalsMenu {
         create: @escaping @MainActor (RemoteServerRef) -> Void,
         showSheet: @escaping @MainActor () -> Void,
         showList: @escaping @MainActor () -> Void,
+        listKeyHint: String? = nil,
         sheetKeyHint: String? = nil,
         createKeyHint: String? = nil,
         keyedPin: String? = nil,
@@ -114,8 +115,8 @@ nonisolated enum RemoteTerminalsMenu {
         }
         commands.append(PaletteCommand(
             id: "remote.list",
-            title: String(localized: "Show Remote Terminals\u{2026}", comment: "Command Palette: list the paired servers' terminals"),
-            keyHint: nil,
+            title: String(localized: "Show Remote Terminals", comment: "Command Palette: open the Remote Terminals popover"),
+            keyHint: listKeyHint?.isEmpty == false ? listKeyHint : nil,
             action: showList
         ))
         return commands

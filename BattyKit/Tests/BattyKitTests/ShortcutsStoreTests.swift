@@ -54,7 +54,7 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.createRemoteTerminal.defaultBinding
             == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue))
         #expect(ShortcutAction.createRemoteTerminal.displayName == "New Remote Terminal")
-        #expect(Array(ShortcutAction.allCases.suffix(8)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal], "the catalog is append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(9)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals], "the catalog is append-only")
     }
 
     @Test func endRemoteTerminalDefaultsToOptionCommandW() {

@@ -268,7 +268,6 @@ struct CommandPaletteView: View {
 
     private func remoteCommands() -> [PaletteCommand] {
         let state = remoteMenuState?() ?? .live(flags: store.featureFlags)
-        let present = presentRemoteSheet
         let focusedPane = store.keyWindowOrFirstRegistered()?.selectedSession?.focusedTerminalPane
         let defaultPin = RemoteCreateMemory.defaultServerPin(store.preferences)
         let keyed = RemoteCreateRule.server(
@@ -296,7 +295,8 @@ struct CommandPaletteView: View {
             hasTerminalPane: focusedPane != nil,
             create: { server in store.createRemoteTerminal(on: server) },
             showSheet: { runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil) } },
-            showList: { runAfterDismiss { present?(.terminals) } },
+            showList: { runAfterDismiss { NotificationCenter.default.post(name: .battyToggleRemoteTerminals, object: nil) } },
+            listKeyHint: shortcuts.binding(for: .toggleRemoteTerminals).displayString,
             sheetKeyHint: shortcuts.binding(for: .newRemoteTerminal).displayString,
             createKeyHint: shortcuts.binding(for: .createRemoteTerminal).displayString,
             keyedPin: keyed?.pin,
@@ -535,6 +535,8 @@ struct CommandPaletteView: View {
             ReminderActions.openBar(in: window)
         case .toggleReminders:
             NotificationCenter.default.post(name: .battyToggleReminders, object: nil)
+        case .toggleRemoteTerminals:
+            runAfterDismiss { NotificationCenter.default.post(name: .battyToggleRemoteTerminals, object: nil) }
         case .toggleSidebarStyle:
             NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
         case .jumpToLatestBell:

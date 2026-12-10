@@ -13,6 +13,10 @@ enum ToolbarHelpText {
         labelled(String(localized: "Bell Feed"), shortcuts.binding(for: .toggleBellFeed))
     }
 
+    static func remoteTerminals(_ shortcuts: ShortcutsStore) -> String {
+        labelled(String(localized: "Remote Terminals"), shortcuts.binding(for: .toggleRemoteTerminals))
+    }
+
     static func reminders(
         _ shortcuts: ShortcutsStore,
         list: RemindersListModel,

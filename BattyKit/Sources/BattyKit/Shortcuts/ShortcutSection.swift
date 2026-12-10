@@ -51,7 +51,7 @@ public enum ShortcutSection: String, CaseIterable, Identifiable, Sendable {
         case .windowAndSidebar:
             return [.newWindow, .toggleSidebar, .toggleSidebarStyle]
         case .bellFeedAndReminders:
-            return [.toggleBellFeed, .jumpToLatestBell, .remindMe, .toggleReminders]
+            return [.toggleBellFeed, .jumpToLatestBell, .remindMe, .toggleReminders, .toggleRemoteTerminals]
         case .palettes:
             return [.commandPalette, .openQuickly, .layoutPicker, .themeSelector]
         }
@@ -78,7 +78,7 @@ extension ShortcutAction {
             return .paneViews
         case .newWindow, .toggleSidebar, .toggleSidebarStyle:
             return .windowAndSidebar
-        case .toggleBellFeed, .jumpToLatestBell, .remindMe, .toggleReminders:
+        case .toggleBellFeed, .jumpToLatestBell, .remindMe, .toggleReminders, .toggleRemoteTerminals:
             return .bellFeedAndReminders
         case .commandPalette, .openQuickly, .layoutPicker, .themeSelector:
             return .palettes

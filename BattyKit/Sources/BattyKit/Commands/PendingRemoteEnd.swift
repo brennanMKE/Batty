@@ -5,8 +5,15 @@ import Foundation
 /// End Remote Terminal on a terminal other clients may be viewing: the
 /// sheet asks first, since ending it ends their view too.
 public struct PendingRemoteEnd: Identifiable, Equatable {
+    /// What the confirm ends: a remote Tab's terminal, or a listed terminal
+    /// with no Tab here.
+    public enum Target: Equatable {
+        case tab(UUID)
+        case terminal(pin: String, terminalID: String)
+    }
+
     public let id = UUID()
-    public let tabID: UUID
+    public let target: Target
     public let terminalTitle: String
     public let server: String
     /// Other attached clients; nil when the lookup failed.
@@ -14,13 +21,27 @@ public struct PendingRemoteEnd: Identifiable, Equatable {
     /// The bridge the lookup ran on; confirm ends nothing if the Tab has
     /// another by then.
     let bridge: RemoteTerminalBridge?
+    /// This Mac's access when a listed terminal's sheet asked, for the
+    /// confirm's recheck when the device call fails then.
+    let access: RemoteServerAccess?
+
+    /// The Tab the sheet asks about; nil for a terminal with no Tab here.
+    public var tabID: UUID? {
+        if case .tab(let id) = target { id } else { nil }
+    }
 
     public init(tabID: UUID, terminalTitle: String, server: String, others: Int?) {
         self.init(tabID: tabID, terminalTitle: terminalTitle, server: server, others: others, bridge: nil)
     }
 
     init(tabID: UUID, terminalTitle: String, server: String, others: Int?, bridge: RemoteTerminalBridge?) {
-        self.tabID = tabID
+        self.init(target: .tab(tabID), terminalTitle: terminalTitle, server: server, others: others, bridge: bridge)
+    }
+
+    init(target: Target, terminalTitle: String, server: String, others: Int?, bridge: RemoteTerminalBridge? = nil,
+         access: RemoteServerAccess? = nil) {
+        self.target = target
+        self.access = access
         self.terminalTitle = terminalTitle
         self.server = server
         self.others = others
@@ -28,7 +49,7 @@ public struct PendingRemoteEnd: Identifiable, Equatable {
     }
 
     public static func == (lhs: PendingRemoteEnd, rhs: PendingRemoteEnd) -> Bool {
-        lhs.id == rhs.id && lhs.tabID == rhs.tabID && lhs.terminalTitle == rhs.terminalTitle
+        lhs.id == rhs.id && lhs.target == rhs.target && lhs.terminalTitle == rhs.terminalTitle
             && lhs.server == rhs.server && lhs.others == rhs.others && lhs.bridge === rhs.bridge
     }
 

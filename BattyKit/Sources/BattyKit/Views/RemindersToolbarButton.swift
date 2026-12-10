@@ -31,7 +31,7 @@ struct RemindersToolbarButton: View {
 }
 
 /// Leaves the toolbar's own tint alone unless `enabled`.
-private struct AccentWhen: ViewModifier {
+struct AccentWhen: ViewModifier {
     let enabled: Bool
 
     func body(content: Content) -> some View {

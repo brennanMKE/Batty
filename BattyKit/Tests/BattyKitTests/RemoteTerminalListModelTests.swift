@@ -34,34 +34,34 @@ struct RemoteTerminalListModelTests {
     static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
     static let joe = RemoteServerRef(pin: "bb22", name: "joe")
 
-    let calls = FakeTargetedGatewayCalls()
-
     private final class Recorder {
         var opened: [(RemoteServerRef, RemoteTerminalRequest)] = []
+        var split: [(RemoteServerRef, RemoteTerminalRequest)] = []
         var shown: [UUID] = []
-        var closed: [UUID] = []
-        var openTabs: [OpenRemoteTab] = []
+        var endedTabs: [UUID] = []
+        var endedListed: [String] = []
+        var endResult: Result<Void, GatewayCallError>? = .success(())
+        var forgotListed: [String] = []
+        var offers = RemoteTabOffers.none
     }
 
-    private func model(servers: [RemoteServerRef] = [gordon], recorder: Recorder = Recorder(), directory: RemoteServerDirectory? = nil) -> RemoteTerminalListModel {
-        RemoteTerminalListModel(
-            servers: servers,
-            calls: calls,
-            openTabs: { recorder.openTabs },
+    private func model(_ f: RemoteRegistryFixture, recorder: Recorder = Recorder()) -> RemoteTerminalListModel {
+        RemoteTerminalListModel(registry: f.registry(), hooks: .init(
             open: { server, request in recorder.opened.append((server, request)); return true },
+            openInSplit: { server, request in recorder.split.append((server, request)); return true },
             showTab: { recorder.shown.append($0) },
-            closeOpenTab: { recorder.closed.append($0); return .success(()) },
-            directory: directory,
-            now: { Self.now }
-        )
-    }
-
-    private func device(_ permissions: [String], pin: String = "aa11") {
-        calls.answer("device", pin: pin, with: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: permissions))))
-    }
-
-    private func terminals(_ list: [TerminalInfo], pin: String = "aa11") {
-        calls.answer("terminals", pin: pin, with: .success(.terminals(list)))
+            tabOffers: { _ in recorder.offers },
+            control: { _, _ in },
+            disconnect: { _ in },
+            endTab: { recorder.endedTabs.append($0) },
+            endListed: { terminal, _, _ in
+                recorder.endedListed.append(terminal.id)
+                let result = recorder.endResult
+                return Task { result }
+            },
+            forgetTab: { _ in .success(()) },
+            forgetListed: { _, id in recorder.forgotListed.append(id); return .success(()) }
+        ), now: { Self.now })
     }
 
     static func terminal(_ id: String, creator: TerminalCreator? = .device(name: "Batty", keyHash: me), state: TerminalState = .running,
@@ -72,32 +72,23 @@ struct RemoteTerminalListModelTests {
                      observerCount: observers, state: state, creator: creator, labels: labels)
     }
 
-    private func rows(_ model: RemoteTerminalListModel, _ index: Int = 0) -> [RemoteTerminalListModel.Row] {
-        if case .loaded(let rows) = model.sections[index].state { return rows }
-        return []
+    private func loaded(_ f: RemoteRegistryFixture, _ model: RemoteTerminalListModel, _ list: [TerminalInfo], showAll: Bool = false) async -> [RemoteTerminalListModel.Row] {
+        f.device()
+        f.terminals(list)
+        await model.registry.refresh(pins: f.servers.map(\.pin))
+        return model.sections(showAll: showAll).flatMap { $0.groups.flatMap(\.rows) }
     }
 
-    @Test func loadsEachServersTerminalsAndDevice() async {
-        terminals([Self.terminal("t1")])
-        device(["controlOwn"])
-        let model = model()
-        await model.load()
-        #expect(rows(model).map(\.terminalID) == ["t1"])
-        let kinds = Set(calls.calls.map(\.kind))
-        #expect(kinds == ["terminals", "device"])
-    }
-
-    @Test func oneServerFailingKeepsTheOthers() async {
-        terminals([Self.terminal("t1")])
-        calls.answer("terminals", pin: "bb22", with: .failure(.noAddress(pin: "x")))
-        let model = model(servers: [Self.gordon, Self.joe])
-        await model.load()
-        #expect(rows(model, 0).count == 1)
-        guard case .failed(let message) = model.sections[1].state else {
-            Issue.record("joe should have failed")
-            return
-        }
-        #expect(message == RemoteTerminalError(.noAddress(pin: "x"), operation: .list, serverName: "joe").message)
+    @Test func rowsComeFromTheRegistryGrouped() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f)
+        let rows = await loaded(f, model, [Self.terminal("t1"), Self.terminal("o", creator: .device(name: "Joe", keyHash: "dd44"))])
+        #expect(rows.map(\.terminalID) == ["t1"])
+        #expect(rows.first?.group == .running)
+        #expect(model.sections(showAll: false).first?.hiddenCount == 1)
+        let all = model.sections(showAll: true).flatMap { $0.groups.flatMap(\.rows) }
+        #expect(all.map(\.terminalID).sorted() == ["o", "t1"])
     }
 
     @Test func rowsSortRunningBeforeExitedNewestFirst() {
@@ -119,128 +110,158 @@ struct RemoteTerminalListModelTests {
     @Test func rowStatusPhrases() {
         let mine = OpenRemoteTab(pin: "aa11", terminalID: "t", tabID: UUID(), isController: true)
         #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t"), openTab: mine, now: Self.now).hasPrefix("You control · "))
-        #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t", controller: "Joe's Mac"), openTab: nil, now: Self.now).hasPrefix("Controlled from Joe's Mac · "))
+        #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t", controller: "Joe's Mac"), openTab: nil, now: Self.now).hasPrefix("Controlled from Joe's Mac · Not open here · "))
         let none = RemoteTerminalListModel.statusPhrase(Self.terminal("t", observers: 2), openTab: nil, now: Self.now)
-        #expect(none.hasPrefix("No one in control · 2 observers · started "))
+        #expect(none.hasPrefix("No one in control · Not open here · 2 observers · started "))
         #expect(none.hasSuffix(" · 120×40"))
         #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t", state: .exited(code: 3)), openTab: nil, now: Self.now) == "Ended (exit 3)")
+    }
+
+    @Test func staleRowSaysChecking() {
+        let row = RemoteTerminalListModel.row(Self.terminal("t"), server: Self.gordon, access: access(["controlOwn"]), open: [], isStale: true, now: Self.now)
+        #expect(row.status == "checking\u{2026}")
+        #expect(row.isStale)
     }
 
     private func access(_ permissions: [String]) -> RemoteServerAccess {
         RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: permissions))
     }
 
-    @Test func openHereRowShowsTab() {
-        let actions = RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), openHere: true)
-        #expect(actions == [.showTab, .endRemoteTerminal])
+    @Test func openHereRowMenuUsesTabOffers() {
+        let offers = RemoteTabOffers(control: .observeOnly, disconnect: true, end: true)
+        let actions = RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), tabOffers: offers)
+        #expect(actions == [.showTab, .observeOnly, .disconnect, .endRemoteTerminal])
+        #expect(RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), tabOffers: RemoteTabOffers.none) == [.showTab])
     }
 
-    @Test func ownRunningRowOffersControlFirst() {
-        let actions = RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), openHere: false)
-        #expect(actions == [.control, .observe, .endRemoteTerminal])
+    @Test func notOpenOwnRowOffersControlObserveSplitEnd() {
+        let actions = RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), tabOffers: nil)
+        #expect(actions == [.control, .observe, .openInSplit, .endRemoteTerminal])
+    }
+
+    @Test func endedRowPrimaryIsShowOutput() {
+        let ended = RemoteTerminalListModel.row(Self.terminal("t", state: .exited(code: 0)), server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
+        #expect(ended.actions == [.observe, .forget])
+        #expect(ended.title(for: .observe) == "Show Output")
     }
 
     @Test func othersTerminalOffersObserveOnly() {
         let other = Self.terminal("t", creator: .device(name: "Joe", keyHash: "dd44"))
-        #expect(RemoteTerminalListModel.actions(other, access: access(["controlOwn", "observeOthers"]), openHere: false) == [.observe])
-        #expect(RemoteTerminalListModel.actions(other, access: access(["controlOwn"]), openHere: false).isEmpty)
+        #expect(RemoteTerminalListModel.actions(other, access: access(["controlOwn", "observeOthers"]), tabOffers: nil) == [.observe, .openInSplit])
+        #expect(RemoteTerminalListModel.actions(other, access: access(["controlOwn"]), tabOffers: nil).isEmpty)
     }
 
     @Test func localCreatorNeedsObserveLocal() {
         let local = Self.terminal("t", creator: .local(client: "kolo"))
-        #expect(RemoteTerminalListModel.actions(local, access: access(["controlOwn"]), openHere: false).isEmpty)
-        #expect(RemoteTerminalListModel.actions(local, access: access(["observeLocal"]), openHere: false) == [.observe])
+        #expect(RemoteTerminalListModel.actions(local, access: access(["controlOwn"]), tabOffers: nil).isEmpty)
+        #expect(RemoteTerminalListModel.actions(local, access: access(["observeLocal"]), tabOffers: nil) == [.observe, .openInSplit])
     }
 
     @Test func noDeviceInfoHidesActionsButListsRows() async {
-        terminals([Self.terminal("t1")])
-        let model = model()
-        await model.load()
-        #expect(rows(model).map(\.terminalID) == ["t1"])
-        #expect(rows(model).first?.actions.isEmpty == true)
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f)
+        f.terminals([Self.terminal("t1")])
+        await model.registry.refresh(pins: ["aa11"])
+        let rows = model.sections(showAll: true).flatMap { $0.groups.flatMap(\.rows) }
+        #expect(rows.map(\.terminalID) == ["t1"])
+        #expect(rows.first?.actions.isEmpty == true)
     }
 
-    @Test func forgetOnlyForEnded() {
-        #expect(!RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), openHere: false).contains(.forget))
-        #expect(RemoteTerminalListModel.actions(Self.terminal("t", state: .exited(code: 0)), access: access(["controlOwn"]), openHere: false) == [.observe, .forget])
+    @Test func endActionTitleAsksOnlyWhenOthersAreAttached() {
+        let alone = RemoteTerminalListModel.row(Self.terminal("t"), server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
+        #expect(alone.title(for: .endRemoteTerminal) == "End Remote Terminal")
+        let watched = RemoteTerminalListModel.row(Self.terminal("t", observers: 1), server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
+        #expect(watched.title(for: .endRemoteTerminal) == "End Remote Terminal\u{2026}")
     }
 
-    private func loadedRow(_ model: RemoteTerminalListModel) async -> RemoteTerminalListModel.Row? {
-        await model.load()
-        return rows(model).first
-    }
-
-    @Test func endActionTitleSaysEndRemoteTerminal() async {
-        terminals([Self.terminal("t1")])
-        guard let row = await loadedRow(model()) else { Issue.record("no row"); return }
-        #expect(row.title(for: .endRemoteTerminal) == "End Remote Terminal\u{2026}")
-    }
-
-    @Test func controlAttachesAsController() async {
-        terminals([Self.terminal("t1")])
-        device(["controlOwn"])
+    @Test func controlAttachesAsControllerAndCloses() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
         let recorder = Recorder()
-        let model = model(recorder: recorder)
-        guard let row = await loadedRow(model) else { Issue.record("no row"); return }
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
         #expect(await model.perform(.control, row: row, server: Self.gordon))
         #expect(recorder.opened.first?.1 == .attach(terminalID: "t1", role: .controller))
     }
 
-    @Test func observeAttachesAsObserver() async {
-        terminals([Self.terminal("t1")])
+    @Test func observeAttachesAsObserver() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
         let recorder = Recorder()
-        let model = model(recorder: recorder)
-        guard let row = await loadedRow(model) else { Issue.record("no row"); return }
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
         #expect(await model.perform(.observe, row: row, server: Self.gordon))
         #expect(recorder.opened.first?.1 == .attach(terminalID: "t1", role: .observer))
     }
 
-    @Test func endRemoteTerminalOfOpenTabUsesTheTab() async {
-        terminals([Self.terminal("t1")])
+    @Test func openInSplitAttachesInASplit() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
         let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
+        #expect(await model.perform(.openInSplit, row: row, server: Self.gordon))
+        #expect(recorder.split.first?.1 == .attach(terminalID: "t1", role: .controller))
+    }
+
+    @Test func endWithTabCallsRequestEndRemoteTerminal() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        recorder.offers = RemoteTabOffers(end: true)
         let tabID = UUID()
-        recorder.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "t1", tabID: tabID, isController: true)]
-        let model = model(recorder: recorder)
-        guard let row = await loadedRow(model) else { Issue.record("no row"); return }
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "t1", tabID: tabID, isController: true)]
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
         #expect(!(await model.perform(.endRemoteTerminal, row: row, server: Self.gordon)))
-        #expect(recorder.closed == [tabID])
-        #expect(!calls.calls.contains { $0.kind == "terminate" })
+        #expect(recorder.endedTabs == [tabID])
+        #expect(recorder.endedListed.isEmpty)
+        #expect(!f.calls.calls.contains { $0.kind == "terminate" })
     }
 
-    @Test func endRemoteTerminalWithoutTabTerminatesAndReloads() async {
-        terminals([Self.terminal("t1")])
-        let model = model()
-        guard let row = await loadedRow(model) else { Issue.record("no row"); return }
-        let before = calls.calls.filter { $0.kind == "terminals" }.count
+    @Test func endWithoutTabGoesThroughTheListedRule() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
         await model.perform(.endRemoteTerminal, row: row, server: Self.gordon)
-        #expect(calls.calls.contains(.terminate(GatewayServerTarget(pin: "aa11"), id: "t1")))
-        #expect(calls.calls.filter { $0.kind == "terminals" }.count == before + 1)
+        #expect(recorder.endedListed == ["t1"])
+        #expect(!f.calls.calls.contains { $0.kind == "terminate" }, "never terminates directly")
     }
 
-    @Test func forgetNotFoundCountsAsDone() async {
-        terminals([Self.terminal("t1", state: .exited(code: 0))])
-        calls.answer("forget", pin: "aa11", with: .failure(.belfry(.http(status: 404, message: "not found"))))
-        let model = model()
-        guard let row = await loadedRow(model) else { Issue.record("no row"); return }
+    @Test func endFailureShowsMappedMessage() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        recorder.endResult = .failure(.noAddress(pin: "x"))
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
+        await model.perform(.endRemoteTerminal, row: row, server: Self.gordon)
+        #expect(model.actionErrors["aa11"] == RemoteTerminalError(.noAddress(pin: "x"), operation: .terminate, serverName: "gordon").message)
+    }
+
+    @Test func forgetWithoutTabForgetsAndClearsUnseen() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        _ = await loaded(f, model, [Self.terminal("t1")])
+        let row = try #require(await loaded(f, model, [Self.terminal("t1", state: .exited(code: 0))]).first)
+        #expect(model.registry.own["aa11"]?.first?.endedUnseen == true)
         await model.perform(.forget, row: row, server: Self.gordon)
-        #expect(model.sections[0].actionError == nil)
+        #expect(recorder.forgotListed == ["t1"])
+        #expect(model.registry.own["aa11"]?.first?.endedUnseen == false)
+        await awaitTaskBounded(model.registry.eventTask)
     }
 
-    @Test func actionErrorShowsMappedMessage() async {
-        terminals([Self.terminal("t1")])
-        calls.answer("terminate", pin: "aa11", with: .failure(.noAddress(pin: "x")))
-        let model = model()
-        guard let row = await loadedRow(model) else { Issue.record("no row"); return }
-        await model.perform(.endRemoteTerminal, row: row, server: Self.gordon)
-        #expect(model.sections[0].actionError == RemoteTerminalError(.noAddress(pin: "x"), operation: .terminate, serverName: "gordon").message)
-    }
-
-    @Test func loadNotesAccessInTheDirectory() async {
-        terminals([])
-        device(["observeOthers"])
-        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
-        let model = model(directory: directory)
-        await model.load()
-        #expect(directory.createDenied == ["aa11"])
+    @Test func refreshNotesAccessInTheDirectory() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        f.device(["observeOthers"])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(f.access == ["aa11"])
     }
 }

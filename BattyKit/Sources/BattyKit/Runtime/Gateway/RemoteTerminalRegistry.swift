@@ -1,0 +1,453 @@
+// RemoteTerminalRegistry.swift
+
+import AppKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Observation
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteTerminalRegistry")
+
+/// The app's view of every paired server's terminals, for the Remote
+/// Terminals toolbar item and its popover. Remembers the terminals this Mac
+/// started as device state, so the item can show at launch before any
+/// server answers. Every write happens in a refresh completion, a gateway or
+/// system event, or a user action; never from a view body.
+@MainActor
+@Observable
+final class RemoteTerminalRegistry {
+    enum ServerStatus: Equatable {
+        case checking
+        case connected
+        case unreachable(lastSeen: Date?)
+        case signInRequired
+    }
+
+    struct ServerSnapshot: Equatable {
+        var status: ServerStatus = .checking
+        /// The last list the server gave; kept while it can't be reached.
+        var terminals: [TerminalInfo] = []
+        var access: RemoteServerAccess?
+        var lastSeen: Date?
+    }
+
+    /// A terminal this Mac started, as remembered across launches.
+    struct OwnRemoteTerminal: Codable, Equatable, Sendable {
+        var id: String
+        var name: String
+        var wasRunning: Bool
+        var exitCode: Int32?
+        var endedUnseen: Bool
+        var lastOutputAt: Date?
+    }
+
+    /// One terminal as the toolbar item and popover see it.
+    struct Listed: Equatable {
+        var server: RemoteServerRef
+        var terminal: TerminalInfo
+        var group: RemoteTerminalGroup
+        var openTab: OpenRemoteTab?
+        var access: RemoteServerAccess?
+        /// Not confirmed by the server since launch, or it isn't reachable.
+        var isStale: Bool
+    }
+
+    private(set) var snapshots: [String: ServerSnapshot] = [:]
+    /// Pin → this Mac's terminals there.
+    private(set) var own: [String: [OwnRemoteTerminal]] = [:]
+    /// Pin → why the last End confirmed in the End sheet failed there. The
+    /// next End that succeeds there, the popover's next action, or a
+    /// refresh of that server begun after the failure clears it.
+    private(set) var endErrors: [String: String] = [:]
+    @ObservationIgnored private var endErrorSequence = 0
+    @ObservationIgnored private var endErrorSetAt: [String: Int] = [:]
+
+    @ObservationIgnored private let calls: @MainActor () -> any GatewayCalling
+    @ObservationIgnored private let clock: any SchedulingClock
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let gateOpen: @MainActor () -> Bool
+    @ObservationIgnored private let servers: @MainActor () -> [RemoteServerRef]
+    @ObservationIgnored private let openTabs: @MainActor () -> [OpenRemoteTab]
+    @ObservationIgnored private let noteAccess: @MainActor (String, RemoteServerAccess) -> Void
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let wakeCenter: NotificationCenter?
+
+    /// The 60-second poll; tests await its ticks through the clock.
+    @ObservationIgnored private(set) var pollTask: Task<Void, Never>?
+    /// The refresh `start()` began, for tests to await.
+    @ObservationIgnored private(set) var launchTask: Task<Void, Never>?
+    /// The refresh the last event hook began, for tests to await.
+    @ObservationIgnored private(set) var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var loadedOwn = false
+    /// Called after each refresh lands, with the pins it asked about.
+    @ObservationIgnored var onRefreshed: (@MainActor ([String]) -> Void)?
+    @ObservationIgnored private var wakeToken: NSObjectProtocol?
+
+    static let pollInterval: Duration = .seconds(60)
+    static let openInterval: Duration = .seconds(15)
+
+    init(
+        calls: @escaping @MainActor () -> any GatewayCalling,
+        clock: any SchedulingClock = SystemClock(),
+        defaults: UserDefaults,
+        gateOpen: @escaping @MainActor () -> Bool,
+        servers: @escaping @MainActor () -> [RemoteServerRef],
+        openTabs: @escaping @MainActor () -> [OpenRemoteTab],
+        noteAccess: @escaping @MainActor (String, RemoteServerAccess) -> Void = { _, _ in },
+        now: @escaping () -> Date = Date.init,
+        wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter
+    ) {
+        self.calls = calls
+        self.clock = clock
+        self.defaults = defaults
+        self.gateOpen = gateOpen
+        self.servers = servers
+        self.openTabs = openTabs
+        self.noteAccess = noteAccess
+        self.now = now
+        self.wakeCenter = wakeCenter
+    }
+
+    // MARK: - Schedule
+
+    /// With the gate open: loads the remembered terminals, refreshes every
+    /// paired server once, and starts the wake observer and the 60-second
+    /// poll. Called when the server list loads; again is a fresh refresh.
+    func start() {
+        guard gateOpen() else { return }
+        loadOwnIfNeeded()
+        if wakeToken == nil, let wakeCenter {
+            wakeToken = wakeCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.noteWake() }
+            }
+        }
+        startPollIfNeeded()
+        let pins = servers().map(\.pin)
+        launchTask = Task { [weak self] in await self?.refresh(pins: pins) }
+    }
+
+    /// Starts the 60-second poll when the gate is open and some server has
+    /// something of ours; the poll ends itself once nothing is left.
+    func startPollIfNeeded() {
+        guard pollTask == nil, gateOpen(), !pollablePins().isEmpty else { return }
+        pollTask = Task { [weak self, clock] in
+            while !Task.isCancelled {
+                await clock.sleep(for: Self.pollInterval)
+                guard !Task.isCancelled, let self else { return }
+                guard self.gateOpen() else {
+                    self.pollTask = nil
+                    return
+                }
+                let pins = self.pollablePins()
+                if !pins.isEmpty { await self.refresh(pins: pins) }
+                guard !Task.isCancelled else { return }
+                if self.pollablePins().isEmpty {
+                    self.pollTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    /// The gate closed: stops every timer and forgets what servers said.
+    /// The remembered terminals stay saved for when it opens again.
+    func stop() {
+        pollTask?.cancel()
+        pollTask = nil
+        launchTask?.cancel()
+        launchTask = nil
+        eventTask?.cancel()
+        eventTask = nil
+        if let wakeToken { wakeCenter?.removeObserver(wakeToken) }
+        wakeToken = nil
+        if !snapshots.isEmpty { snapshots = [:] }
+        endErrorSetAt = [:]
+        if !endErrors.isEmpty { endErrors = [:] }
+    }
+
+    func noteWake() {
+        guard gateOpen() else { return }
+        let pins = servers().map(\.pin)
+        eventTask = Task { [weak self] in await self?.refresh(pins: pins) }
+    }
+
+    /// Servers with an open remote Tab here or a running terminal of ours;
+    /// any other server is never polled.
+    func pollablePins() -> [String] {
+        let tabbed = Set(openTabs().map(\.pin))
+        return servers().map(\.pin).filter { pin in
+            tabbed.contains(pin) || own[pin, default: []].contains(where: \.wasRunning)
+        }
+    }
+
+    /// For the popover's `.task`: every paired server now, then every 15
+    /// seconds until cancelled.
+    func refreshWhileOpen() async {
+        while !Task.isCancelled {
+            guard gateOpen() else { return }
+            await refresh(pins: servers().map(\.pin))
+            guard !Task.isCancelled else { return }
+            await clock.sleep(for: Self.openInterval)
+        }
+    }
+
+    // MARK: - Event hooks
+
+    /// A create on this Mac learned its terminal id.
+    func noteCreated(pin: String, terminalID: String, name: String = "") {
+        guard gateOpen() else { return }
+        loadOwnIfNeeded()
+        var list = own[pin, default: []]
+        if !list.contains(where: { $0.id == terminalID }) {
+            list.append(OwnRemoteTerminal(id: terminalID, name: name, wasRunning: true, exitCode: nil, endedUnseen: false, lastOutputAt: nil))
+            setOwn(pin, list)
+        }
+        startPollIfNeeded()
+        noteChanged(pin: pin)
+    }
+
+    /// After a disconnect, close, End or Forget this Mac performed.
+    func noteChanged(pin: String) {
+        guard gateOpen() else { return }
+        let requestedAt = endErrorSequence
+        eventTask = Task { [weak self] in await self?.refresh(pins: [pin], endErrorsThrough: requestedAt) }
+    }
+
+    /// A confirmed End on `pin` failed; the popover shows `message` beside
+    /// that server.
+    func noteEndFailed(pin: String, message: String) {
+        endErrorSequence += 1
+        endErrorSetAt[pin] = endErrorSequence
+        if endErrors[pin] != message { endErrors[pin] = message }
+    }
+
+    func clearEndError(pin: String) {
+        endErrorSetAt[pin] = nil
+        if endErrors[pin] != nil { endErrors[pin] = nil }
+    }
+
+    /// Show Output, or a Tab opened on the terminal.
+    func noteShown(pin: String, terminalID: String) {
+        guard var list = own[pin], let index = list.firstIndex(where: { $0.id == terminalID }), list[index].endedUnseen else { return }
+        list[index].endedUnseen = false
+        setOwn(pin, list)
+    }
+
+    /// Forget All Ended: forgets each ended terminal of ours this Mac may
+    /// forget and has no Tab for, then refreshes those servers.
+    func forgetAllEnded() async {
+        let targets = listed().filter { entry in
+            entry.group.isActive && entry.terminal.state != .running && entry.openTab == nil
+                && entry.access?.offers(.forget, on: entry.terminal) == true
+        }
+        guard !targets.isEmpty else { return }
+        let calls = calls()
+        for entry in targets {
+            _ = try? await calls.call(.forget(GatewayServerTarget(pin: entry.server.pin), id: entry.terminal.id))
+            noteShown(pin: entry.server.pin, terminalID: entry.terminal.id)
+        }
+        var pins: [String] = []
+        for entry in targets where !pins.contains(entry.server.pin) { pins.append(entry.server.pin) }
+        await refresh(pins: pins)
+    }
+
+    // MARK: - Refresh
+
+    private struct Loaded: Sendable {
+        var pin: String
+        var terminals: Result<[TerminalInfo], GatewayCallError>
+        var device: DeviceInfo?
+    }
+
+    /// Asks each server for its terminals and this Mac's access, then
+    /// applies the answers. Returns once the writes have landed.
+    func refresh(pins: [String]) async {
+        await refresh(pins: pins, endErrorsThrough: endErrorSequence)
+    }
+
+    /// `endErrorsThrough`: the End errors noted by the time this refresh
+    /// was asked for, which its answers clear; a later one stays.
+    private func refresh(pins: [String], endErrorsThrough startedAt: Int) async {
+        guard !pins.isEmpty, gateOpen() else { return }
+        loadOwnIfNeeded()
+        let calls = calls()
+        let results = await withTaskGroup(of: Loaded.self) { group in
+            for pin in pins {
+                let target = GatewayServerTarget(pin: pin)
+                group.addTask {
+                    async let terminals = RemoteTerminalQuery.terminals(calls, target)
+                    async let device = try? RemoteTerminalQuery.device(calls, target).get()
+                    return Loaded(pin: pin, terminals: await terminals, device: await device)
+                }
+            }
+            var all: [Loaded] = []
+            for await result in group { all.append(result) }
+            return all
+        }
+        guard !Task.isCancelled, gateOpen() else { return }
+        let names = Dictionary(servers().map { ($0.pin, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let open = openTabs()
+        for result in results {
+            apply(result, serverName: names[result.pin] ?? "", open: open)
+            if let setAt = endErrorSetAt[result.pin], setAt <= startedAt { clearEndError(pin: result.pin) }
+        }
+        startPollIfNeeded()
+        onRefreshed?(pins)
+    }
+
+    private func apply(_ result: Loaded, serverName: String, open: [OpenRemoteTab]) {
+        var snapshot = snapshots[result.pin] ?? ServerSnapshot()
+        let access = result.device.map { RemoteServerAccess(server: nil, device: $0) }
+        if let access {
+            snapshot.access = access
+            noteAccess(result.pin, access)
+        }
+        switch result.terminals {
+        case .success(let terminals):
+            let seen = now()
+            snapshot.status = .connected
+            snapshot.terminals = terminals
+            snapshot.lastSeen = seen
+            updateOwn(pin: result.pin, terminals: terminals, myKeyHash: snapshot.access?.deviceKeyHash, open: open)
+        case .failure(let error):
+            let mapped = RemoteTerminalError(error, operation: .list, serverName: serverName)
+            logger.notice("terminals failed on \(result.pin.prefix(8), privacy: .public): \(mapped.kind.rawValue, privacy: .public)")
+            snapshot.status = mapped.category == .needsSignIn ? .signInRequired : .unreachable(lastSeen: snapshot.lastSeen)
+        }
+        if snapshots[result.pin] != snapshot { snapshots[result.pin] = snapshot }
+    }
+
+    private func updateOwn(pin: String, terminals: [TerminalInfo], myKeyHash: String?, open: [OpenRemoteTab]) {
+        let previous = own[pin, default: []]
+        let known = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var next: [OwnRemoteTerminal] = []
+        for terminal in terminals {
+            let createdHere: Bool = if case .device(_, let keyHash)? = terminal.creator, keyHash == myKeyHash { true } else { false }
+            guard createdHere || known[terminal.id] != nil else { continue }
+            let shownHere = open.contains { $0.pin == pin && $0.terminalID == terminal.id }
+            var record = known[terminal.id] ?? OwnRemoteTerminal(
+                id: terminal.id, name: "", wasRunning: terminal.state == .running, exitCode: nil, endedUnseen: false, lastOutputAt: nil)
+            record.name = Self.name(of: terminal)
+            record.lastOutputAt = terminal.lastOutputAt
+            switch terminal.state {
+            case .running:
+                record.wasRunning = true
+                record.exitCode = nil
+                record.endedUnseen = false
+            case .exited(let code):
+                // A terminal of ours first seen already ended (one that ended
+                // before an upgrade, or on a server paired later) counts as
+                // seen: only one recorded running and then seen ended is news.
+                let endedAfterRunning = known[terminal.id].map(\.wasRunning) ?? false
+                if shownHere {
+                    record.endedUnseen = false
+                } else if endedAfterRunning {
+                    record.endedUnseen = true
+                }
+                record.wasRunning = false
+                record.exitCode = code
+            }
+            next.append(record)
+        }
+        setOwn(pin, next)
+        // Written on the first answer even when empty, so "never loaded on
+        // this Mac" and "loaded, nothing of ours" stay distinct.
+        if defaults.object(forKey: SettingsPreference.remoteOwnTerminalsKey) == nil { save() }
+    }
+
+    nonisolated static func name(of terminal: TerminalInfo) -> String {
+        terminal.labels["batty.name"].flatMap { $0.isEmpty ? nil : $0 } ?? terminal.title
+    }
+
+    // MARK: - Device state
+
+    private func loadOwnIfNeeded() {
+        guard !loadedOwn else { return }
+        loadedOwn = true
+        guard let data = defaults.data(forKey: SettingsPreference.remoteOwnTerminalsKey),
+              let saved = try? JSONDecoder().decode([String: [OwnRemoteTerminal]].self, from: data) else { return }
+        let kept = saved.filter { !$0.value.isEmpty }
+        if own != kept { own = kept }
+    }
+
+    private func setOwn(_ pin: String, _ list: [OwnRemoteTerminal]) {
+        guard own[pin, default: []] != list else { return }
+        if list.isEmpty {
+            own[pin] = nil
+        } else {
+            own[pin] = list
+        }
+        save()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(own) else { return }
+        defaults.set(data, forKey: SettingsPreference.remoteOwnTerminalsKey)
+    }
+
+    // MARK: - Derived
+
+    /// Every terminal on every paired server, classified. Rows for a server
+    /// that hasn't answered since launch come from the remembered records.
+    func listed() -> [Listed] {
+        guard gateOpen() else { return [] }
+        let open = openTabs()
+        var all: [Listed] = []
+        for server in servers() {
+            let snapshot = snapshots[server.pin]
+            let ownList = own[server.pin, default: []]
+            let ownIDs = Set(ownList.map(\.id))
+            let stale = snapshot?.status != .connected
+            let terminals: [TerminalInfo] = if let snapshot, snapshot.lastSeen != nil {
+                snapshot.terminals
+            } else {
+                ownList.map(Self.placeholder)
+            }
+            let myKey = snapshot?.access?.deviceKeyHash
+            for terminal in RemoteTerminalListModel.sorted(terminals) {
+                let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
+                let mine = ownIDs.contains(terminal.id) || {
+                    if case .device(_, let keyHash)? = terminal.creator, keyHash == myKey, myKey != nil { return true }
+                    return false
+                }()
+                let unseen = ownList.first { $0.id == terminal.id }?.endedUnseen ?? false
+                let group = RemoteTerminalGroups.classify(terminal, mine: mine, openHere: openTab != nil, endedUnseen: unseen)
+                all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access, isStale: stale))
+            }
+        }
+        return all
+    }
+
+    func serverRef(pin: String) -> RemoteServerRef? {
+        servers().first { $0.pin == pin }
+    }
+
+    private static func placeholder(_ record: OwnRemoteTerminal) -> TerminalInfo {
+        TerminalInfo(id: record.id, title: record.name, createdAt: record.lastOutputAt ?? .distantPast, lastOutputAt: record.lastOutputAt,
+                     columns: 0, rows: 0, state: record.wasRunning ? .running : .exited(code: record.exitCode ?? 0))
+    }
+
+    struct Summary: Equatable {
+        var active: Int
+        var needsYou: Int
+        var usesAccent: Bool
+    }
+
+    /// What the toolbar item shows. An open remote Tab counts even before
+    /// its server answers.
+    func summary() -> Summary {
+        guard gateOpen() else { return Summary(active: 0, needsYou: 0, usesAccent: false) }
+        let listed = listed().filter { $0.group.isActive }
+        var keys = Set(listed.map { "\($0.server.pin)/\($0.terminal.id)" })
+        let paired = Set(servers().map(\.pin))
+        for tab in openTabs() where paired.contains(tab.pin) { keys.insert("\(tab.pin)/\(tab.terminalID)") }
+        let needsYou = listed.filter { RemoteTerminalGroups.needsYou($0.terminal) }.count
+        let agentFailed = listed.contains { entry in
+            if case .exited(let code) = entry.terminal.state, code != 0, RemoteTerminalGroups.isAgent(entry.terminal) { return true }
+            return false
+        }
+        return Summary(active: keys.count, needsYou: needsYou,
+                       usesAccent: RemoteTerminalGroups.usesAccent(needsYou: needsYou, agentFailed: agentFailed))
+    }
+}

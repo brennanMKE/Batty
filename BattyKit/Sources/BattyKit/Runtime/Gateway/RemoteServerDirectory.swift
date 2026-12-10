@@ -36,6 +36,10 @@ public final class RemoteServerDirectory {
     /// Called after every `replace(with:)`, so restored remote Tabs can take
     /// their server's short name.
     @ObservationIgnored var onServersReplaced: (@MainActor ([RemoteServerRef]) -> Void)?
+    /// Called after every `replace(with:)`, for the Remote Terminals registry.
+    @ObservationIgnored var onLoaded: (@MainActor () -> Void)?
+    /// Called by `clear()`, so the registry stops with the gate.
+    @ObservationIgnored var onCleared: (@MainActor () -> Void)?
 
     /// This Mac's own Belfry server key hashes (prod and beta), from their
     /// local status. Empty means this Mac can't tell: no Belfry here, an
@@ -50,6 +54,11 @@ public final class RemoteServerDirectory {
     @ObservationIgnored private let gateOn: @MainActor () -> Bool
     @ObservationIgnored private let localHostName: String
     @ObservationIgnored private let localKeyHashes: @Sendable () async -> Set<String>
+    @ObservationIgnored private let observeConnected: (@escaping @Sendable () -> Void) -> Void
+    @ObservationIgnored private var observesConnections = false
+    @ObservationIgnored private var isConnectionReloading = false
+    /// The reload the last gateway connection started, for tests to await.
+    @ObservationIgnored private(set) var connectionReload: Task<Void, Never>?
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
@@ -58,8 +67,14 @@ public final class RemoteServerDirectory {
             SettingsPreference.remoteTerminalsEnabled(flags: .resolved(), defaults: .standard)
         },
         localHostName: String? = nil,
-        localKeyHashes: @escaping @Sendable () async -> Set<String> = { [] }
+        localKeyHashes: @escaping @Sendable () async -> Set<String> = { [] },
+        observeConnected: @escaping (@escaping @Sendable () -> Void) -> Void = { handler in
+            GatewayClient.shared.observeStatus { status in
+                if case .connected = status { handler() }
+            }
+        }
     ) {
+        self.observeConnected = observeConnected
         self.localKeyHashes = localKeyHashes
         self.calls = calls
         self.awaitConnected = awaitConnected
@@ -100,6 +115,7 @@ public final class RemoteServerDirectory {
         if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
         hasLoaded = true
         onServersReplaced?(refs)
+        onLoaded?()
     }
 
     /// Asks this Mac's Belfry servers for their key hashes; only with the
@@ -128,6 +144,7 @@ public final class RemoteServerDirectory {
         capabilities = [:]
         if !servers.isEmpty { servers = [] }
         setDenied([])
+        onCleared?()
     }
 
     func noteAccess(pin: String, access: RemoteServerAccess) {
@@ -145,9 +162,30 @@ public final class RemoteServerDirectory {
     }
 
     /// At launch: only for a user who already opted in. Never registers.
+    /// Also reloads each time the gateway connects later, so a gateway that
+    /// wasn't up at launch still brings the menus.
     public func connectIfEnabled() {
         guard gateOn() else { return }
-        Task { await reload() }
+        startConnectionReload()
+        guard !observesConnections else { return }
+        observesConnections = true
+        observeConnected { [weak self] in
+            Task { @MainActor in self?.noteGatewayConnected() }
+        }
+    }
+
+    /// A reload already waiting for the connection covers this one.
+    func noteGatewayConnected() {
+        guard gateOn(), !isConnectionReloading else { return }
+        startConnectionReload()
+    }
+
+    private func startConnectionReload() {
+        isConnectionReloading = true
+        connectionReload = Task { [weak self] in
+            await self?.reload()
+            self?.isConnectionReloading = false
+        }
     }
 
     private static func hosts(of server: GatewayPairedServer) -> [String] {

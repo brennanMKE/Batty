@@ -16,13 +16,13 @@ struct OpenRemoteTab: Equatable {
     var isController: Bool
 }
 
-/// Show Remote Terminals…: each paired server's terminals and what this Mac
-/// may do with them. Loads when shown and on Refresh; never polls.
+/// The Remote Terminals popover's rows, built from the app's registry, and
+/// what each row's buttons do. Loads nothing itself: the registry refreshes.
 @MainActor
 @Observable
 final class RemoteTerminalListModel {
     enum Action: Equatable, Hashable {
-        case showTab, control, observe, endRemoteTerminal, forget
+        case showTab, control, observe, openInSplit, takeControl, observeOnly, disconnect, endRemoteTerminal, forget
     }
 
     struct Row: Identifiable, Equatable {
@@ -33,9 +33,19 @@ final class RemoteTerminalListModel {
         var creator: String?
         var isRunning: Bool
         var openTabID: UUID?
+        var group: RemoteTerminalPopoverGroup
+        /// Not confirmed by its server since launch, or the server can't be reached.
+        var isStale: Bool
         /// Primary first; only what this Mac may do.
         var actions: [Action]
+        var terminal: TerminalInfo
+        var access: RemoteServerAccess?
         var id: String { terminalID }
+
+        /// Ending asks first when another client is attached or an agent runs it.
+        var endAsks: Bool {
+            terminal.observerCount > 0 || terminal.controller != nil || RemoteTerminalGroups.isAgent(terminal)
+        }
 
         func title(for action: Action) -> String {
             switch action {
@@ -45,99 +55,92 @@ final class RemoteTerminalListModel {
                 isRunning
                     ? String(localized: "Observe", comment: "Remote Terminals list: open the terminal read-only")
                     : String(localized: "Show Output", comment: "Remote Terminals list: open an ended terminal's output")
-            case .endRemoteTerminal: String(localized: "End Remote Terminal\u{2026}", comment: "Remote Terminals list: end the terminal on its server")
+            case .openInSplit: String(localized: "Open in Split", comment: "Remote Terminals list: open the terminal in a new split of the focused Pane")
+            case .takeControl: RemoteTabControl.Action.takeControl.title
+            case .observeOnly: RemoteTabControl.Action.observeOnly.title
+            case .disconnect: String(localized: "Disconnect", comment: "Remote Terminals list: close the Tab, leaving the terminal running")
+            case .endRemoteTerminal:
+                endAsks
+                    ? String(localized: "End Remote Terminal\u{2026}", comment: "Remote Terminals list: end the terminal on its server, asking first")
+                    : String(localized: "End Remote Terminal", comment: "Remote Terminals list: end the terminal on its server")
             case .forget: String(localized: "Forget", comment: "Remote Terminals list: remove an ended terminal's record")
             }
         }
     }
 
-    enum SectionState: Equatable {
-        case loading
-        case loaded([Row])
-        case failed(String)
+    struct Group: Identifiable, Equatable {
+        var group: RemoteTerminalPopoverGroup
+        var rows: [Row]
+        var id: RemoteTerminalPopoverGroup { group }
     }
 
     struct Section: Identifiable, Equatable {
         var server: RemoteServerRef
-        var state: SectionState
-        var actionError: String?
+        var status: RemoteTerminalRegistry.ServerStatus
+        var groups: [Group]
+        /// Group-4 terminals Show All would add.
+        var hiddenCount: Int
         var id: String { server.pin }
     }
 
-    private(set) var sections: [Section]
+    /// What the rows' buttons call; the app passes the store's actions.
+    struct Hooks {
+        var open: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> Bool
+        var openInSplit: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> Bool
+        var showTab: @MainActor (UUID) -> Void
+        var tabOffers: @MainActor (UUID) -> RemoteTabOffers
+        var control: @MainActor (RemoteTabControl.Action, UUID) -> Void
+        var disconnect: @MainActor (UUID) -> Void
+        var endTab: @MainActor (UUID) -> Void
+        var endListed: @MainActor (TerminalInfo, RemoteServerRef, RemoteServerAccess?) -> Task<Result<Void, GatewayCallError>?, Never>?
+        var forgetTab: @MainActor (UUID) async -> Result<Void, GatewayCallError>
+        var forgetListed: @MainActor (RemoteServerRef, String) async -> Result<Void, GatewayCallError>
+    }
 
-    @ObservationIgnored private let calls: any GatewayCalling
-    @ObservationIgnored private let openTabs: @MainActor () -> [OpenRemoteTab]
-    @ObservationIgnored private let open: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> Bool
-    @ObservationIgnored private let showTab: @MainActor (UUID) -> Void
-    @ObservationIgnored private let closeOpenTab: @MainActor (UUID) async -> Result<Void, GatewayCallError>
-    @ObservationIgnored private let directory: RemoteServerDirectory?
+    /// Pin → the last failed action's message on that server.
+    private(set) var actionErrors: [String: String] = [:]
+
+    @ObservationIgnored let registry: RemoteTerminalRegistry
+    @ObservationIgnored private let hooks: Hooks
     @ObservationIgnored private let now: () -> Date
 
-    init(
-        servers: [RemoteServerRef],
-        calls: any GatewayCalling,
-        openTabs: @escaping @MainActor () -> [OpenRemoteTab],
-        open: @escaping @MainActor (RemoteServerRef, RemoteTerminalRequest) -> Bool,
-        showTab: @escaping @MainActor (UUID) -> Void,
-        closeOpenTab: @escaping @MainActor (UUID) async -> Result<Void, GatewayCallError>,
-        directory: RemoteServerDirectory?,
-        now: @escaping () -> Date = Date.init
-    ) {
-        sections = servers.map { Section(server: $0, state: .loading) }
-        self.calls = calls
-        self.openTabs = openTabs
-        self.open = open
-        self.showTab = showTab
-        self.closeOpenTab = closeOpenTab
-        self.directory = directory
+    init(registry: RemoteTerminalRegistry, hooks: Hooks, now: @escaping () -> Date = Date.init) {
+        self.registry = registry
+        self.hooks = hooks
         self.now = now
     }
 
-    private struct Loaded: Sendable {
-        var pin: String
-        var terminals: Result<[TerminalInfo], GatewayCallError>
-        var device: DeviceInfo?
-    }
-
-    func load() async {
-        await load(servers: sections.map(\.server))
-    }
-
-    func refresh() async { await load() }
-
-    private func load(servers: [RemoteServerRef]) async {
-        let calls = calls
-        let results = await withTaskGroup(of: Loaded.self) { group in
-            for server in servers {
-                let target = GatewayServerTarget(pin: server.pin)
-                group.addTask {
-                    async let terminals = RemoteTerminalQuery.terminals(calls, target)
-                    async let device = try? RemoteTerminalQuery.device(calls, target).get()
-                    return Loaded(pin: server.pin, terminals: await terminals, device: await device)
+    /// Read from the popover's body: derived from the registry, writes nothing.
+    func sections(showAll: Bool) -> [Section] {
+        let listed = registry.listed()
+        var order: [RemoteServerRef] = []
+        for entry in listed where !order.contains(entry.server) { order.append(entry.server) }
+        var sections: [Section] = []
+        for server in order {
+            let entries = listed.filter { $0.server == server }
+            var byGroup: [RemoteTerminalPopoverGroup: [Row]] = [:]
+            var hidden = 0
+            for entry in entries {
+                guard let group = RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: showAll) else {
+                    hidden += 1
+                    continue
                 }
+                let offers = entry.openTab.map { hooks.tabOffers($0.tabID) }
+                byGroup[group, default: []].append(
+                    Self.row(entry.terminal, server: server, access: entry.access ?? RemoteServerAccess(server: nil, device: nil),
+                             open: entry.openTab.map { [$0] } ?? [], tabOffers: offers, group: group, isStale: entry.isStale, now: now()))
             }
-            var all: [Loaded] = []
-            for await result in group { all.append(result) }
-            return all
+            let groups = RemoteTerminalPopoverGroup.allCases.compactMap { group in byGroup[group].map { Group(group: group, rows: $0) } }
+            let status = registry.snapshots[server.pin]?.status ?? .checking
+            guard !groups.isEmpty || hidden > 0 || status != .connected else { continue }
+            sections.append(Section(server: server, status: status, groups: groups, hiddenCount: hidden))
         }
-        let open = openTabs()
-        for result in results {
-            guard let index = sections.firstIndex(where: { $0.server.pin == result.pin }) else { continue }
-            let server = sections[index].server
-            let access = RemoteServerAccess(server: nil, device: result.device)
-            if result.device != nil { directory?.noteAccess(pin: server.pin, access: access) }
-            let state: SectionState
-            switch result.terminals {
-            case .success(let terminals):
-                let rows = Self.sorted(terminals).map { Self.row($0, server: server, access: access, open: open, now: now()) }
-                state = .loaded(rows)
-            case .failure(let error):
-                logger.error("terminals failed on \(server.pin.prefix(8), privacy: .public): \(String(describing: error), privacy: .public)")
-                state = .failed(RemoteTerminalError(error, operation: .list, serverName: server.name).message)
-            }
-            if sections[index].state != state { sections[index].state = state }
+        let listedPins = Set(order.map(\.pin))
+        for (pin, snapshot) in registry.snapshots where !listedPins.contains(pin) && snapshot.status != .connected && snapshot.status != .checking {
+            guard let server = registry.serverRef(pin: pin) else { continue }
+            sections.append(Section(server: server, status: snapshot.status, groups: [], hiddenCount: 0))
         }
+        return sections
     }
 
     /// Running before ended; newest activity first within each.
@@ -149,19 +152,27 @@ final class RemoteTerminalListModel {
         }
     }
 
-    static func row(_ terminal: TerminalInfo, server: RemoteServerRef, access: RemoteServerAccess, open: [OpenRemoteTab], now: Date) -> Row {
+    static func row(_ terminal: TerminalInfo, server: RemoteServerRef, access: RemoteServerAccess, open: [OpenRemoteTab],
+                    tabOffers: RemoteTabOffers? = nil, group: RemoteTerminalPopoverGroup = .running, isStale: Bool = false, now: Date) -> Row {
         let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
         let isRunning = terminal.state == .running
         let detail = [terminal.workingDirectory, terminal.command].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+        let status = isStale
+            ? String(localized: "checking\u{2026}", comment: "Remote Terminals list: the server hasn't confirmed this terminal yet")
+            : statusPhrase(terminal, openTab: openTab, now: now)
         return Row(
             terminalID: terminal.id,
-            name: terminal.labels["batty.name"].flatMap { $0.isEmpty ? nil : $0 } ?? terminal.title,
+            name: RemoteTerminalRegistry.name(of: terminal),
             detail: detail.isEmpty ? nil : detail,
-            status: statusPhrase(terminal, openTab: openTab, now: now),
+            status: status,
             creator: creatorLine(terminal.creator, server: server, myKeyHash: access.deviceKeyHash),
             isRunning: isRunning,
             openTabID: openTab?.tabID,
-            actions: actions(terminal, access: access, openHere: openTab != nil)
+            group: group,
+            isStale: isStale,
+            actions: actions(terminal, access: access, tabOffers: openTab == nil ? nil : (tabOffers ?? RemoteTabOffers.none)),
+            terminal: terminal,
+            access: access
         )
     }
 
@@ -176,6 +187,9 @@ final class RemoteTerminalListModel {
             parts.append(String(localized: "Controlled from \(controller)", comment: "Remote Terminals list: another client controls the terminal"))
         } else {
             parts.append(String(localized: "No one in control", comment: "Remote Terminals list: no client controls the terminal"))
+        }
+        if openTab == nil {
+            parts.append(String(localized: "Not open here", comment: "Remote Terminals list: no Tab here shows the terminal"))
         }
         if terminal.observerCount > 0 {
             parts.append(String(localized: "\(terminal.observerCount) observers", comment: "Remote Terminals list: how many clients observe the terminal"))
@@ -197,85 +211,103 @@ final class RemoteTerminalListModel {
         }
     }
 
-    static func actions(_ terminal: TerminalInfo, access: RemoteServerAccess, openHere: Bool) -> [Action] {
+    /// `tabOffers` nil: no Tab here shows the terminal. With a Tab, its
+    /// items are the Tab's own (the chip menu's), so the two agree.
+    static func actions(_ terminal: TerminalInfo, access: RemoteServerAccess, tabOffers: RemoteTabOffers?) -> [Action] {
         var actions: [Action] = []
-        let canEnd = access.offers(.end, on: terminal)
+        if let tabOffers {
+            actions.append(.showTab)
+            switch tabOffers.control {
+            case .takeControl?: actions.append(.takeControl)
+            case .observeOnly?: actions.append(.observeOnly)
+            case nil: break
+            }
+            if tabOffers.disconnect { actions.append(.disconnect) }
+            if tabOffers.end { actions.append(.endRemoteTerminal) }
+            if tabOffers.forget { actions.append(.forget) }
+            return actions
+        }
         guard terminal.state == .running else {
             if access.offers(.observe, on: terminal) { actions.append(.observe) }
             if access.offers(.forget, on: terminal) { actions.append(.forget) }
             return actions
         }
-        if openHere {
-            actions.append(.showTab)
-        } else {
-            if access.offers(.control, on: terminal) { actions.append(.control) }
-            if access.offers(.observe, on: terminal) { actions.append(.observe) }
-        }
-        if canEnd { actions.append(.endRemoteTerminal) }
+        let canControl = access.offers(.control, on: terminal)
+        let canObserve = access.offers(.observe, on: terminal)
+        if canControl { actions.append(.control) }
+        if canObserve { actions.append(.observe) }
+        if canControl || canObserve { actions.append(.openInSplit) }
+        if access.offers(.end, on: terminal) { actions.append(.endRemoteTerminal) }
         return actions
     }
 
-    /// True when the sheet should close (a Tab opened or was shown).
+    /// True when the popover should close (a Tab opened or was shown).
     @discardableResult
     func perform(_ action: Action, row: Row, server: RemoteServerRef) async -> Bool {
         setActionError(nil, pin: server.pin)
+        registry.clearEndError(pin: server.pin)
         switch action {
         case .control, .observe:
             let role: TerminalRole = action == .control ? .controller : .observer
-            return open(server, .attach(terminalID: row.terminalID, role: role))
+            guard hooks.open(server, .attach(terminalID: row.terminalID, role: role)) else { return false }
+            registry.noteShown(pin: server.pin, terminalID: row.terminalID)
+            return true
+        case .openInSplit:
+            let role: TerminalRole = row.actions.contains(.control) ? .controller : .observer
+            guard hooks.openInSplit(server, .attach(terminalID: row.terminalID, role: role)) else { return false }
+            registry.noteShown(pin: server.pin, terminalID: row.terminalID)
+            return true
         case .showTab:
             guard let tabID = row.openTabID else { return false }
-            showTab(tabID)
+            hooks.showTab(tabID)
+            registry.noteShown(pin: server.pin, terminalID: row.terminalID)
             return true
+        case .takeControl, .observeOnly:
+            guard let tabID = row.openTabID else { return false }
+            hooks.control(action == .takeControl ? .takeControl : .observeOnly, tabID)
+        case .disconnect:
+            guard let tabID = row.openTabID else { return false }
+            hooks.disconnect(tabID)
         case .endRemoteTerminal:
-            let result: Result<Void, GatewayCallError>
             if let tabID = row.openTabID {
-                result = await closeOpenTab(tabID)
-            } else {
-                result = await Self.run(calls, .terminate(GatewayServerTarget(pin: server.pin), id: row.terminalID))
-            }
-            if case .failure(let error) = result {
+                hooks.endTab(tabID)
+            } else if let task = hooks.endListed(row.terminal, server, row.access), case .failure(let error)? = await task.value {
                 setActionError(RemoteTerminalError(error, operation: .terminate, serverName: server.name).message, pin: server.pin)
             }
         case .forget:
-            if case .failure(let error) = await Self.run(calls, .forget(GatewayServerTarget(pin: server.pin), id: row.terminalID)) {
+            let result = if let tabID = row.openTabID {
+                await hooks.forgetTab(tabID)
+            } else {
+                await hooks.forgetListed(server, row.terminalID)
+            }
+            if case .failure(let error) = result {
                 let mapped = RemoteTerminalError(error, operation: .forget, serverName: server.name)
                 if !mapped.meansSuccess { setActionError(mapped.message, pin: server.pin) }
             }
+            registry.noteShown(pin: server.pin, terminalID: row.terminalID)
+            registry.noteChanged(pin: server.pin)
         }
-        await load(servers: [server])
         return false
     }
 
-    private nonisolated static func run(_ calls: any GatewayCalling, _ call: GatewayCall) async -> Result<Void, GatewayCallError> {
-        do {
-            _ = try await calls.call(call)
-            return .success(())
-        } catch {
-            return .failure(error)
-        }
+    /// The message shown beside `pin`'s section: this list's last failed
+    /// action there, else a failed End confirmed in the End sheet.
+    func error(for pin: String) -> String? {
+        actionErrors[pin] ?? registry.endErrors[pin]
     }
 
     private func setActionError(_ message: String?, pin: String) {
-        guard let index = sections.firstIndex(where: { $0.server.pin == pin }), sections[index].actionError != message else { return }
-        sections[index].actionError = message
+        guard actionErrors[pin] != message else { return }
+        actionErrors[pin] = message
     }
 }
 
 extension RemoteTerminalListModel {
-    /// The list wired to the app's store and gateway.
-    static func live(store: AppStateStore, servers: [RemoteServerRef]) -> RemoteTerminalListModel {
-        RemoteTerminalListModel(
-            servers: servers,
-            calls: GatewayClient.shared,
-            openTabs: {
-                store.remoteTabs().compactMap { tab in
-                    guard let remote = tab.remote, let terminalID = remote.terminalID else { return nil }
-                    let isController = remote.connection == .live(.controller)
-                    return OpenRemoteTab(pin: remote.server.pin, terminalID: terminalID, tabID: tab.id, isController: isController)
-                }
-            },
+    /// The list wired to the app's store, acting in `window`.
+    static func live(store: AppStateStore, window: WindowRuntime) -> RemoteTerminalListModel {
+        RemoteTerminalListModel(registry: store.remoteTerminalRegistry, hooks: Hooks(
             open: { server, request in store.openRemoteTerminal(on: server, request) != nil },
+            openInSplit: { server, request in store.openRemoteTerminalInSplit(on: server, request, in: window) != nil },
             showTab: { tabID in
                 for window in store.windows {
                     for session in window.sessions where session.tree.allPanes.contains(where: { $0.tabs.contains { $0.id == tabID } }) {
@@ -284,8 +316,26 @@ extension RemoteTerminalListModel {
                     }
                 }
             },
-            closeOpenTab: { tabID in await store.endRemoteTerminal(tabID: tabID) },
-            directory: .shared
-        )
+            tabOffers: { tabID in
+                store.remoteTabs().first { $0.id == tabID }.map { store.remoteTabOffers(for: $0) } ?? .none
+            },
+            control: { action, tabID in store.performRemoteControl(action, tabID: tabID) },
+            disconnect: { tabID in store.requestCloseTab(id: tabID) },
+            endTab: { tabID in
+                if store.requestEndRemoteTerminal(tabID: tabID) == nil { logger.notice("end from the list did not apply") }
+            },
+            endListed: { terminal, server, access in
+                store.requestEndRemoteTerminal(terminal: terminal, on: server, access: access, in: window)
+            },
+            forgetTab: { tabID in await store.forgetRemoteTab(tabID: tabID) },
+            forgetListed: { server, terminalID in
+                do throws(GatewayCallError) {
+                    _ = try await store.remoteCalls.call(.forget(server.target, id: terminalID))
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }
+        ))
     }
 }

@@ -169,6 +169,7 @@ patching a row, so they stay checkable against source at a glance.
 | `jumpToLatestBell` | Jump to Latest Unread Bell | `Cmd-Option-J` | `BellJumpAction.run` → `AppStateStore.jumpToLatestUnreadBell()`; beeps when nothing is unread; posts `.battyCloseBellFeed` (#0699) |
 | `remindMe` | Remind Me… | `Cmd-Shift-R` | `ReminderActions.openBar(in:)` — opens the Quick Reminder bar for the selected Session (#0631) |
 | `toggleReminders` | Show Reminders | `Cmd-Option-R` | posts `.battyToggleReminders`; the key Window, or the Window whose popover is open, toggles its Reminders popover (#0640) |
+| `toggleRemoteTerminals` | Show Remote Terminals | `Cmd-U` | posts `.battyToggleRemoteTerminals`; the key Window, or the Window whose popover is open, toggles its Remote Terminals popover, which shows the toolbar item while open (#0851); gated like the remote actions, so with the gate closed ⌘U reaches the terminal |
 
 ### Palettes and Pickers
 

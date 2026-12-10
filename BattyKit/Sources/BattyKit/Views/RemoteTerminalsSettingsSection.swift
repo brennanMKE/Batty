@@ -32,6 +32,7 @@ struct RemoteTerminalsSettingsSection: View {
     let pairing: RemoteServerPairingModel
     let discovery: RemoteDiscoveryModel
     @AppStorage(SettingsPreference.remoteAgentControlKey) private var agentControl = false
+    @AppStorage(SettingsPreference.alwaysShowRemoteTerminalsKey) private var alwaysShowToolbar = SettingsPreference.defaultAlwaysShowRemoteTerminals
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -82,6 +83,11 @@ struct RemoteTerminalsSettingsSection: View {
                             .accessibilityIdentifier("settings.remoteTerminals.key")
                     }
                     RemoteServersList(servers: servers, pairing: pairing, discovery: discovery, canLook: model.isGatewayConnected)
+                    Toggle("Always show Remote Terminals in the toolbar", isOn: $alwaysShowToolbar)
+                        .accessibilityIdentifier("settings.remoteTerminals.alwaysShowToolbar")
+                    Text("Remote Terminals appears in the toolbar while a remote terminal you started is running or a remote Tab is open. Turn this on to keep it there.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Toggle("Let agents open remote terminals as controller", isOn: $agentControl)
                         .accessibilityIdentifier("settings.remoteTerminals.agentControl")
                     Text("Lets batty remote open, and remote attach without --observe, type into a server's terminals. Off, agents can still list, read and observe them.")

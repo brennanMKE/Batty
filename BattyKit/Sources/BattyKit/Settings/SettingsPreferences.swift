@@ -67,6 +67,12 @@ public enum SettingsPreference {
     /// Keeps the Servers toolbar button visible with no server running.
     public static let alwaysShowServersKey = "co.sstools.Batty.alwaysShowServers"
     public static let defaultAlwaysShowServers = false
+    /// Keeps the Remote Terminals toolbar item shown while nothing is active.
+    public static let alwaysShowRemoteTerminalsKey = "co.sstools.Batty.alwaysShowRemoteTerminals"
+    public static let defaultAlwaysShowRemoteTerminals = false
+    /// Device state, never synced: the terminals this Mac started on each
+    /// paired server, so the toolbar item can show them at launch.
+    public static let remoteOwnTerminalsKey = "co.sstools.Batty.remoteTerminals.ownTerminals"
     public static let autoNameFromFilesKey = "co.sstools.Batty.autoNameFromFiles"
     public static let autoNameWithAIKey = "co.sstools.Batty.autoNameWithAI"
     public static let autoSymbolWithAIKey = "co.sstools.Batty.autoSymbolWithAI"

@@ -13,6 +13,7 @@ public struct SessionDetailView: View {
     @Environment(\.windowIsSeeThrough) private var windowIsSeeThrough
     @State private var bellFeedShown: Bool = false
     @State private var remindersShown: Bool = false
+    @State private var remoteTerminalsShown: Bool = false
     @State private var commandPaletteShown: Bool = false
     @State private var openQuicklyShown: Bool = false
     @State private var layoutPickerShown: Bool = false
@@ -51,6 +52,14 @@ public struct SessionDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleReminders)) { _ in
             guard RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remindersShown) else { return }
             remindersShown.toggle()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleRemoteTerminals)) { _ in
+            guard RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remoteTerminalsShown),
+                  remoteTerminalsShown || store.remoteMenuState().isVisible else { return }
+            remoteTerminalsShown.toggle()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .battyRemoteTerminalsGateClosed)) { _ in
+            if remoteTerminalsShown { remoteTerminalsShown = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleCommandPalette)) { _ in
             guard isKeyWindow else { return }
@@ -224,6 +233,7 @@ public struct SessionDetailView: View {
             SplitToolbarButton(windowRuntime: windowRuntime, direction: .horizontal)
             SplitToolbarButton(windowRuntime: windowRuntime, direction: .vertical)
             ServersToolbarItem(store: store)
+            RemoteTerminalsToolbarItem(store: store, windowRuntime: windowRuntime, isShown: $remoteTerminalsShown)
             RemindersToolbarButton(store: store, windowRuntime: windowRuntime, isShown: $remindersShown)
             BellFeedToolbarButton(store: store, isShown: $bellFeedShown)
         }
@@ -345,8 +355,6 @@ public struct SessionDetailView: View {
                 opener: { server, request, paneID in store.openRemoteTerminal(on: server, request, inPaneID: paneID) },
                 dismiss: close
             )
-        case .terminals:
-            RemoteTerminalListSheet(model: .live(store: store, servers: directory.servers), dismiss: close)
         }
     }
 

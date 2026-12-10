@@ -26,6 +26,17 @@ struct RemoteTerminalsMenuTests {
         #expect(try #require(empty.first { $0.id == "remote.new.sheet" }).keyHint == nil)
     }
 
+    @Test func paletteListEntryOpensThePopoverWithTheToggleHint() throws {
+        var shown = 0
+        let commands = RemoteTerminalsMenu.paletteCommands(state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {},
+                                                           showList: { shown += 1 }, listKeyHint: "\u{2318}U")
+        let entry = try #require(commands.first { $0.id == "remote.list" })
+        #expect(entry.title == "Show Remote Terminals")
+        #expect(entry.keyHint == "\u{2318}U")
+        entry.action()
+        #expect(shown == 1)
+    }
+
     @Test func paletteOffersTakeControlForAFocusedObserver() throws {
         var performed: [RemotePaletteTabCommand] = []
         let list = RemoteTerminalsMenu.paletteCommands(
@@ -182,7 +193,7 @@ struct RemoteTerminalsMenuTests {
 
     @Test func paletteOneServerHasUnnamedNewRemoteTerminal() {
         let titles = commands(state()).map(\.title)
-        #expect(titles == ["New Remote Terminal", "New Remote Terminal\u{2026}", "Show Remote Terminals\u{2026}"])
+        #expect(titles == ["New Remote Terminal", "New Remote Terminal\u{2026}", "Show Remote Terminals"])
     }
 
     @Test func paletteTwoServersHaveOneEntryEachByShortName() {
