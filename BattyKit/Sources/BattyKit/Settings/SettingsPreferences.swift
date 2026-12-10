@@ -70,6 +70,7 @@ public enum SettingsPreference {
     public static let autoNameFromFilesKey = "co.sstools.Batty.autoNameFromFiles"
     public static let autoNameWithAIKey = "co.sstools.Batty.autoNameWithAI"
     public static let autoSymbolWithAIKey = "co.sstools.Batty.autoSymbolWithAI"
+    public static let autoAppearanceWithAIKey = "co.sstools.Batty.autoAppearanceWithAI"
     public static let summarizeNotificationsWithAIKey = "co.sstools.Batty.summarizeNotificationsWithAI"
     public static let footprintSoftLimitGBKey = "co.sstools.Batty.footprintSoftLimitGB"
     public static let captureBellFeedDataKey = "co.sstools.Batty.captureBellFeedData"
@@ -94,6 +95,7 @@ public enum SettingsPreference {
     public static let defaultAutoNameFromFiles: Bool = true
     public static let defaultAutoNameWithAI: Bool = true
     public static let defaultAutoSymbolWithAI: Bool = false
+    public static let defaultAutoAppearanceWithAI: Bool = false
     public static let defaultSummarizeNotificationsWithAI: Bool = true
     public static let defaultCaptureBellFeedData: Bool = false
     public static let defaultBackgroundImageFit: String = BackgroundImageFit.cover.rawValue
@@ -270,6 +272,13 @@ public enum SettingsPreference {
             return defaultAutoSymbolWithAI
         }
         return defaults.bool(forKey: autoSymbolWithAIKey)
+    }
+
+    static func resolvedAutoAppearanceWithAI(defaults: UserDefaults) -> Bool {
+        if defaults.object(forKey: autoAppearanceWithAIKey) == nil {
+            return defaultAutoAppearanceWithAI
+        }
+        return defaults.bool(forKey: autoAppearanceWithAIKey)
     }
 
     static func resolvedSummarizeNotificationsWithAI(defaults: UserDefaults) -> Bool {

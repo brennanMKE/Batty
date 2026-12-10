@@ -74,6 +74,12 @@ public final class AppStateStore {
     /// The app delegate wires `FoundationModelsNameSuggester.makeIfAvailable()`.
     @ObservationIgnored public var nameSuggester: SessionNameSuggesting?
     @ObservationIgnored public var symbolSuggester: SessionSymbolSuggesting?
+    /// Color and symbol pick on settle (#0924). Nil disables it.
+    @ObservationIgnored public var appearanceSuggester: SessionAppearanceSuggesting?
+    @ObservationIgnored var appearanceClock: SchedulingClock = SystemClock()
+    /// One settle timer, then model request, per Session, tagged with the
+    /// cwd it waits on.
+    @ObservationIgnored var appearanceSettleTasks: [UUID: (path: String, task: Task<Void, Never>)] = [:]
     /// AI notification summarizer (#0246). Nil disables summarization. The
     /// app delegate wires `FoundationModelsNotificationSummarizer.makeIfAvailable()`.
     @ObservationIgnored public var notificationSummarizer: NotificationSummarizing?
@@ -3148,6 +3154,7 @@ public final class AppStateStore {
                 guard let cwd, !cwd.isEmpty else { return }
                 applyRememberedColor(to: session, cwd: cwd)
                 applySessionSymbol(to: session, cwd: cwd)
+                scheduleAppearanceSettle(for: session, cwd: cwd)
                 guard !session.titleOverride else { return }
                 guard session.tree.allPanes.count == 1 else { return }
                 var resolved = Self.resolveAutoTitle(
@@ -3212,6 +3219,9 @@ public final class AppStateStore {
         if let remembered {
             cancelSymbolSuggestion(forSessionID: session.id)
             target = remembered
+        } else if let picked = session.pickedSymbolName {
+            cancelSymbolSuggestion(forSessionID: session.id)
+            target = picked
         } else {
             target = aiSymbolName(for: session, cwd: cwd)
         }
@@ -3225,6 +3235,7 @@ public final class AppStateStore {
     /// dot) first; `applySuggestedSymbol` fills it in later.
     private func aiSymbolName(for session: SessionRuntime, cwd: String) -> String? {
         guard SettingsPreference.resolvedAutoSymbolWithAI(defaults: preferences),
+              !SettingsPreference.resolvedAutoAppearanceWithAI(defaults: preferences),
               symbolSuggester != nil,
               nameCache.isProjectDirectory(cwd),
               session.declinedAISymbolCWD != cwd else {
@@ -3318,6 +3329,7 @@ public final class AppStateStore {
         window.sessionClosingHandler = { [weak self] id in
             self?.cancelNameSuggestion(forSessionID: id)
             self?.cancelSymbolSuggestion(forSessionID: id)
+            self?.cancelAppearanceSettle(forSessionID: id)
         }
         window.selectionThemeHandler = { [weak self] window in
             self?.applySelectionTheme(for: window)

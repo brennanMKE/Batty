@@ -102,6 +102,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
         appearanceObserver = AppearanceObserver(store: AppStateStore.shared)
         AppStateStore.shared.nameSuggester = FoundationModelsNameSuggester.makeIfAvailable()
         AppStateStore.shared.symbolSuggester = FoundationModelsSymbolSuggester.makeIfAvailable()
+        AppStateStore.shared.appearanceSuggester = FoundationModelsAppearanceSuggester.makeIfAvailable()
         AppStateStore.shared.notificationSummarizer = FoundationModelsNotificationSummarizer.makeIfAvailable()
         AppStateStore.shared.footprintMonitor.start()
         HostTerminalLifecycle.connectIfEnabled()

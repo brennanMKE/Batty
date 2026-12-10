@@ -189,4 +189,38 @@ struct HostLayoutSnapshotTests {
         file.remove()
         #expect(file.read() == nil)
     }
+
+    // MARK: - Settle pick (#0924)
+
+    @Test func pickedAppearanceRoundTrips() throws {
+        let windows = reminderWindow(nil)
+        let session = windows[0].sessions[0]
+        session.appearancePicked = true
+        session.pickedSymbolName = ProjectSymbol.package.systemName
+        session.sessionSymbolName = ProjectSymbol.package.systemName
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+        let restored = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(restored.appearancePicked)
+        #expect(restored.pickedSymbolName == ProjectSymbol.package.systemName)
+        #expect(restored.sessionSymbolName == ProjectSymbol.package.systemName)
+        #expect(restored.colorIndex == 4)
+        #expect(!restored.colorOverride && !restored.symbolOverride)
+    }
+
+    @Test func unpickedSessionOmitsAppearanceFields() throws {
+        let data = try HostLayoutSnapshot.capture(windows: reminderWindow(nil)) { _ in nil }.encoded()
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(!text.contains("appearancePicked"))
+        #expect(!text.contains("pickedSymbolName"))
+    }
+
+    @Test func snapshotWithoutAppearanceFieldsDecodes() throws {
+        let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
+        let session = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(!session.appearancePicked)
+        #expect(session.pickedSymbolName == nil)
+        #expect(session.sessionSymbolName == nil)
+    }
 }

@@ -9,6 +9,7 @@ Intelligence) for three small jobs:
 | Tab auto-naming | a 2–4 word Tab name | Tab chip, and the Sidebar Pane row for a Pane's first Tab | #0260 |
 | Bell summaries | a short phrase describing a bell notification | Bell Feed row | #0246 |
 | Session symbols | a curated SF Symbol for a Session in a project folder | Sidebar Session row | #0725 |
+| Session color and symbol on settle | a Session color no other open Session uses, and a curated SF Symbol, once per Session | Sidebar Session row | #0924 |
 
 Settings toggles for these were added in #0233 (naming) and #0246
 (summaries).
@@ -45,6 +46,10 @@ so availability is checked in layers:
 
    - Settings → General → Session Naming → "Use Apple Intelligence to
      choose session symbols" (`autoSymbolWithAIKey`). Defaults to **off**.
+   - Settings → General → Session Naming → "Use Apple Intelligence to pick
+     a color and symbol for each session" (`autoAppearanceWithAIKey`).
+     Defaults to **off**. While it is on, the symbols toggle above is shown
+     disabled with "Included in the color and symbol choice below."
 
    The first two default to **on**. Their `resolved…()` accessors return the default
    when the key has never been written. Before macOS 26 the toggles are
@@ -57,6 +62,10 @@ so availability is checked in layers:
 |---|---|
 | `BattyKit/Sources/BattyKit/ProjectName/SessionNameSuggester.swift` | `SessionNameSuggesting` protocol, `FoundationModelsNameSuggester`, the `readFile`/`setSessionName` tools, `SessionNameSuggestion.sanitize` |
 | `BattyKit/Sources/BattyKit/ProjectName/SessionSymbolSuggester.swift` | `SessionSymbolSuggesting` protocol, `FoundationModelsSymbolSuggester`, the `SymbolChoice` enum, and the `SessionSymbolConfidence` agreement gate |
+| `BattyKit/Sources/BattyKit/ProjectName/SessionAppearanceSuggester.swift` | `FoundationModelsAppearanceSuggester`, the `ColorChoice` enum (mirrors `SessionColor`) and the `AppearanceAnswer` schema |
+| `BattyKit/Sources/BattyKit/ProjectName/SessionAppearancePicker.swift` | `SessionAppearanceSuggesting` protocol, the request and answer types, and the pure color-uniqueness and used-symbol logic |
+| `BattyKit/Sources/BattyKit/ProjectName/GitRepositoryName.swift` | Parses only the repository name out of `.git/config`; never the URL, host, user or credentials |
+| `BattyKit/Sources/BattyKit/Runtime/AppStateStore+SessionAppearance.swift` | The settle timer, eligibility, the request, and applying the pick |
 | `BattyKit/Sources/BattyKit/ProjectName/NotificationSummarizer.swift` | `NotificationSummarizing` protocol, `FoundationModelsNotificationSummarizer`, `NotificationSummary.sanitize` |
 | `BattyKit/Sources/BattyKit/Runtime/AppStateStore.swift` | Scheduling, cancellation, the in-memory cache, and applying results (Session, Tab, and bell) |
 | `BattyKit/Sources/BattyKit/Util/TabTitleFormatter.swift` | Decides where the AI Tab name ranks among a Tab chip's title sources |
@@ -172,6 +181,50 @@ detects it (`ProjectNameResolver.Resolver.matchedRuleID`), or it holds
 - `applySuggestedSymbol` discards a result when the Session closed, split,
   changed cwd, got a user or remembered symbol, or the toggle went off.
 
+## Session colors and symbols on settle
+
+With "Use Apple Intelligence to pick a color and symbol for each session"
+on (#0924), a plain Session that **settles** gets one pick of a color and a
+symbol.
+
+- **Settle.** Every anchor-cwd report calls
+  `AppStateStore.scheduleAppearanceSettle`. When the folder has a project
+  signal (the same rule as Session symbols), a timer of
+  `appearanceSettleInterval` (10 s) starts on the injected
+  `appearanceClock`. A report for the same folder keeps the timer; a
+  different folder restarts it; closing the Session or making it
+  ineligible cancels it.
+- **Hands off.** The whole Session is skipped when it has a pinned color
+  or symbol, came from a Project, its folder has a remembered color or
+  symbol, it declined the AI symbol (Reset Symbol), or it has more than
+  one Pane. This is checked when the timer starts, when it fires, and
+  again when the answer arrives.
+- **Inputs.** The folder path, the top-level listing, `readFile`
+  excerpts, the git remote's repository name only
+  (`GitRepositoryName`), the colors no other open Session in any Window
+  uses (`SessionAppearancePicker.availableColors`; every least-used one
+  once all ten are taken), and the curated symbols other Sessions show.
+- **Color uniqueness is Batty's job.** The used colors are recomputed when
+  the answer arrives; a color outside that set is replaced by the first
+  available one.
+- **Symbol.** #0725's agreement gate decides. The model is asked to prefer
+  an unused symbol, but relevance wins: a duplicate is accepted.
+- **Once per Session, never remembered.** The pick sets
+  `appearancePicked` and `pickedSymbolName` on the `SessionRuntime` only.
+  It never sets `colorOverride`/`symbolOverride` and never writes
+  `SessionNameCache`, so a new Session in the same folder gets its own
+  pick. A `cd` keeps it (`applySessionSymbol` ranks the picked symbol
+  below a remembered one and above the AI symbol). Reset Symbol returns the
+  dot for good. A `nil` answer (model unavailable or failed) leaves the
+  Session unpicked, so a later settle can try again. Turning the toggle
+  off stops new picks but keeps the ones shown. The BattyHost layout
+  snapshot keeps both fields, so a restored Session is not re-picked.
+  Save as Project starts from the picked color and symbol, like any
+  displayed ones. Nothing here creates or edits a Project.
+- **Two toggles.** With only the symbols toggle on, #0725 runs as before.
+  With the new one on, `aiSymbolName` returns `nil` without a request, so
+  a folder gets one model call, not two.
+
 ## Bell summaries
 
 `FoundationModelsNotificationSummarizer.summarize(message:tabTitle:sessionTitle:)`
@@ -233,6 +286,10 @@ on it is kept separate so it can be tested on any machine:
 - `AISessionSymbolTests.swift`, `SessionSymbolConfidenceTests.swift`:
   Session symbols against a fake `SessionSymbolSuggesting`, and the pure
   agreement gate, project signal and `SymbolChoice` mirror.
+- `SessionAppearanceSettleTests.swift`, `SessionAppearancePickerTests.swift`,
+  `GitRepositoryNameTests.swift`: the settle pick against a fake
+  `SessionAppearanceSuggesting` and a `TestClock`, the pure color and
+  symbol logic, the `ColorChoice` mirror, and the repository-name parser.
 - `BellNotificationSummaryTests.swift`: `NotificationSummary.sanitize`,
   the prompt, the settings default, `BellFeedEntry` Codable, and the
   `AppStateStore` → `BellFeedStore.updateSummary` path, using fake

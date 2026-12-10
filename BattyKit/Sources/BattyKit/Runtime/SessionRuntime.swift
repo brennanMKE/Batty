@@ -105,6 +105,13 @@ public final class SessionRuntime: Identifiable {
     /// The folder where the user pressed Reset Symbol; the AI symbol
     /// (#0725) stays declined there for the life of the Session.
     @ObservationIgnored var declinedAISymbolCWD: String?
+    /// `true` once the settle pick (#0924) chose this Session's color and
+    /// symbol, so it never picks again. Set only by that pick and by restore.
+    @ObservationIgnored var appearancePicked = false
+    /// The symbol the settle pick chose, kept so a later `cd` doesn't return
+    /// the Session to the dot. Set only by that pick, by restore, and
+    /// cleared by Reset Symbol.
+    @ObservationIgnored var pickedSymbolName: String?
     @ObservationIgnored public let paneFrames: PaneFrameTracker
 
     /// Clipboard-read confirmation awaiting the user's answer, shown via

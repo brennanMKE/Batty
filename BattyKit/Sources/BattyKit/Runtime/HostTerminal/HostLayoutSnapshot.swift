@@ -86,6 +86,10 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var themeOverride: ThemePair?
         var background: TerminalBackgroundSettings?
         var reminder: Reminder?
+        /// Written only when the settle pick (#0924) ran, so older files
+        /// decode and unpicked Sessions encode as before.
+        var appearancePicked: Bool?
+        var pickedSymbolName: String?
     }
 
     /// A Session's pending Reminder. Every field decodes on its own, so a
@@ -542,7 +546,9 @@ extension HostLayoutSnapshot {
             projectImagePending: session.pendingProjectImage ? true : nil,
             themeOverride: session.themeOverride,
             background: session.backgroundOverride,
-            reminder: session.reminder.map(Reminder.init)
+            reminder: session.reminder.map(Reminder.init),
+            appearancePicked: session.appearancePicked ? true : nil,
+            pickedSymbolName: session.pickedSymbolName
         )
     }
 
@@ -1178,6 +1184,13 @@ enum HostLayoutRestorer {
             } else {
                 logger.notice("dropping a stored reminder with no known target on session \(session.id, privacy: .public)")
             }
+        }
+        if session.appearancePicked == true {
+            runtime.appearancePicked = true
+        }
+        if session.projectID == nil, let picked = session.pickedSymbolName {
+            runtime.pickedSymbolName = picked
+            runtime.sessionSymbolName = picked
         }
         if let projectID = session.projectID {
             runtime.linkProject(id: projectID, symbol: session.projectSymbol.flatMap(ProjectSymbol.init(rawValue:)), symbolName: session.projectSymbolName)

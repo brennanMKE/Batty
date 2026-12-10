@@ -43,6 +43,7 @@ private struct GeneralSettingsView: View {
     @AppStorage(SettingsPreference.autoNameFromFilesKey) private var autoNameFromFiles: Bool = SettingsPreference.defaultAutoNameFromFiles
     @AppStorage(SettingsPreference.autoNameWithAIKey) private var autoNameWithAI: Bool = SettingsPreference.defaultAutoNameWithAI
     @AppStorage(SettingsPreference.autoSymbolWithAIKey) private var autoSymbolWithAI: Bool = SettingsPreference.defaultAutoSymbolWithAI
+    @AppStorage(SettingsPreference.autoAppearanceWithAIKey) private var autoAppearanceWithAI: Bool = SettingsPreference.defaultAutoAppearanceWithAI
     @AppStorage(SettingsPreference.alwaysShowServersKey) private var alwaysShowServers: Bool = SettingsPreference.defaultAlwaysShowServers
     let store: AppStateStore?
     @State private var photonModel: PhotonSettingsModel?
@@ -112,9 +113,18 @@ private struct GeneralSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Toggle("Use Apple Intelligence to choose session symbols", isOn: $autoSymbolWithAI)
+                    .disabled(!aiNamingSupported || autoAppearanceWithAI)
+                if aiNamingSupported {
+                    Text(autoAppearanceWithAI
+                        ? "Included in the color and symbol choice below."
+                        : "Applies when the shell changes directory. Manual renames and chosen symbols always win.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Use Apple Intelligence to pick a color and symbol for each session", isOn: $autoAppearanceWithAI)
                     .disabled(!aiNamingSupported)
                 if aiNamingSupported {
-                    Text("Applies when the shell changes directory. Manual renames and chosen symbols always win.")
+                    Text("Once a session stays in a project folder for 10 seconds, picks a color no other open session uses and a symbol that fits the project. Happens once per session. Colors and symbols you choose always win.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
