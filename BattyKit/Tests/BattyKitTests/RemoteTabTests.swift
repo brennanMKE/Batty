@@ -224,6 +224,37 @@ struct RemoteTabModelTests {
         #expect(model.statusLine == "Observing on gordon")
     }
 
+    @Test func statusLineNamesTheDeviceThatStartedAnObservedSlot() {
+        let model = model()
+        var observing = snapshot(.live(.observer))
+        observing.observedSlot = ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: "p", slot: "0.0")
+        model.apply(observing)
+        #expect(model.observedSlot?.origin == .device(name: "MacBook Pro"))
+        #expect(model.statusLine == "Observing · started from MacBook Pro")
+    }
+
+    @Test func statusLineNamesTheServerWhenTheCreatorIsUnknown() {
+        let model = model()
+        var observing = snapshot(.live(.observer))
+        observing.observedSlot = ObservedSlot(origin: .server, projectID: "p", slot: "0.0")
+        model.apply(observing)
+        #expect(model.statusLine == "Observing · started on gordon")
+    }
+
+    @Test func statusLineShowsAFailedStartMyOwnWhileObservingAgain() {
+        let model = model()
+        var refused: [String] = []
+        model.onCreateRefused = { refused.append($0.pin) }
+        let error = GatewayCallError.belfry(.http(status: 409, message: "not permitted: this device may not create terminals"))
+        var observing = snapshot(.live(.observer))
+        observing.observedSlot = ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: "p", slot: "0.0")
+        observing.startOwnError = error
+        model.apply(observing)
+        #expect(model.statusLine == RemoteTerminalError(error, operation: .create, serverName: "gordon").message)
+        #expect(model.statusLine == "gordon doesn't let this Mac create terminals.")
+        #expect(refused == ["aa"])
+    }
+
     @Test func terminalIDWaiterFiresOnApply() {
         let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
         var answers: [String?] = []

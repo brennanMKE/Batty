@@ -16,8 +16,9 @@ struct ProjectOpenTargetTests {
             opensOn: opensOn)
     }
 
-    private func resolve(_ project: Project, flag: Bool = true, gate: Bool = true, paired: [RemoteServerRef] = [gordon], existing: Set<String> = []) throws -> ProjectOpenTarget {
-        try ProjectOpenTarget.resolve(project: project, remoteFlag: flag, gateOpen: gate, pairedServers: paired, directoryExists: { existing.contains($0) }, home: home)
+    private func resolve(_ project: Project, flag: Bool = true, gate: Bool = true, paired: [RemoteServerRef] = [gordon], existing: Set<String> = [], localKeys: Set<String> = []) throws -> ProjectOpenTarget {
+        try ProjectOpenTarget.resolve(project: project, remoteFlag: flag, gateOpen: gate, pairedServers: paired, directoryExists: { existing.contains($0) }, home: home,
+                                      localServerKeyHashes: localKeys)
     }
 
     @Test func thisMacProjectIgnoresServers() throws {
@@ -54,6 +55,33 @@ struct ProjectOpenTargetTests {
         let target = try resolve(project(), existing: ["/Users/test/Developer/Batty"])
         #expect(target == .remote(server: Self.gordon, root: "~/Developer/Batty", localRoot: "/Users/test/Developer/Batty"),
                 "a paired Mac opens remotely even with the folder here")
+    }
+
+    // MARK: This Mac's own server key (#0910)
+
+    @Test func thisMacsServerKeyOpensLocallyWhenUnpaired() throws {
+        let target = try resolve(project(remoteRoot: "~/Code/Batty"), paired: [], localKeys: ["aa11"])
+        #expect(target == .thisMac(root: "/Users/test/Code/Batty"))
+    }
+
+    @Test func thisMacsServerKeyOpensLocallyEvenWhenPaired() throws {
+        let target = try resolve(project(remoteRoot: "~/Code/Batty"), localKeys: ["ffee", "aa11"])
+        #expect(target == .thisMac(root: "/Users/test/Code/Batty"))
+    }
+
+    @Test func anotherServersKeyWithTheFolderHereOpensRemotely() throws {
+        let target = try resolve(project(remoteRoot: "~/Code/Batty"), paired: [], existing: ["/Users/test/Code/Batty"], localKeys: ["ffee"])
+        #expect(target == .remote(server: RemoteServerRef(pin: "aa11", name: "gordon.local"), root: "~/Code/Batty", localRoot: nil))
+    }
+
+    @Test func noLocalKeyFallsBackToTheFolderRule() throws {
+        let target = try resolve(project(remoteRoot: "~/Code/Batty"), paired: [], existing: ["/Users/test/Code/Batty"], localKeys: [])
+        #expect(target == .thisMac(root: "/Users/test/Code/Batty"))
+    }
+
+    @Test func gateClosedIgnoresTheLocalKey() throws {
+        #expect(throws: ProjectOpenError.remoteOff("gordon.local")) { try resolve(project(), gate: false, localKeys: ["aa11"]) }
+        #expect(try resolve(project(), flag: false, localKeys: ["aa11"]) == .thisMac(root: "/Users/test/Developer/Batty"))
     }
 
     @Test func localRootIsReportedOnlyWhenItExists() throws {

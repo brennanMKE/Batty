@@ -47,6 +47,11 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var status: TerminalStatusReport?
     /// Set once for a Project slot, before its first attach.
     var slotResolution: SlotResolution? = nil
+    /// Set while observing a Project slot's terminal that another device or
+    /// the server started.
+    var observedSlot: ObservedSlot? = nil
+    /// The create error of a Start My Own that went back to observing.
+    var startOwnError: GatewayCallError? = nil
 }
 
 /// Joins one remote Tab's `.inMemory` surface to a Belfry stream relayed by
@@ -97,6 +102,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// only the restore's probe or a 4002 lowered it; a later launch asks again.
     private var keepsSavedController = false
     private var slotResolution: SlotResolution?
+    private var observedSlot: ObservedSlot?
+    private var startOwnError: GatewayCallError?
     /// Bumped on every attach; events from an older stream are ignored.
     private var generation = 0
     private var streamHandle: (any RemoteStreamHandle)?
@@ -154,7 +161,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     private func snapshotLocked() -> RemoteTerminalSnapshot {
-        RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution)
+        RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError)
     }
 
     private var logLabel: String {
@@ -189,6 +196,25 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     private func create(workingDirectory: String?, command: String?, labels: [String: String]) async -> Bool {
+        switch await requestCreate(workingDirectory: workingDirectory, command: command, labels: labels) {
+        case .success(let terminal):
+            let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+                guard !closed else { return nil }
+                terminalID = terminal.id
+                return snapshotLocked()
+            }
+            guard let snapshot else { return false }
+            logger.notice("\(self.logLabel, privacy: .public) created")
+            onStateChange(snapshot)
+            return true
+        case .failure(let error):
+            // Never retried: a retry could create a second terminal.
+            stop(.createFailed(error))
+            return false
+        }
+    }
+
+    private func requestCreate(workingDirectory: String?, command: String?, labels: [String: String]) async -> Result<TerminalInfo, GatewayCallError> {
         let size = lock.withLock { viewport } ?? TerminalGrid(columns: 80, rows: 24)
         let body = CreateTerminalRequest(
             workingDirectory: workingDirectory, command: command, columns: Int(size.columns), rows: Int(size.rows),
@@ -205,23 +231,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             result = .failure(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected."))
         }
         switch result {
-        case .success(.created(let terminal, _)):
-            let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
-                guard !closed else { return nil }
-                terminalID = terminal.id
-                return snapshotLocked()
-            }
-            guard let snapshot else { return false }
-            logger.notice("\(self.logLabel, privacy: .public) created")
-            onStateChange(snapshot)
-            return true
-        case .success:
-            stop(.createFailed(.other("The server answered a create with something else.")))
-            return false
-        case .failure(let error):
-            // Never retried: a retry could create a second terminal.
-            stop(.createFailed(error))
-            return false
+        case .success(.created(let terminal, _)): return .success(terminal)
+        case .success: return .failure(.other("The server answered a create with something else."))
+        case .failure(let error): return .failure(error)
         }
     }
 
@@ -275,6 +287,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         } else {
             outcome = nil
         }
+        let observed = outcome != nil && mine == nil ? running.first.flatMap { ObservedSlot.of($0, myKeyHash: myKeyHash) } : nil
         if let (id, role, resolution) = outcome {
             let commit = { (heldHere: Bool) -> (RemoteTerminalSnapshot, Bool)? in
                 self.lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
@@ -282,6 +295,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     self.terminalID = id
                     self.role = heldHere ? .observer : role
                     self.slotResolution = heldHere ? .observing : resolution
+                    self.observedSlot = observed
                     return (self.snapshotLocked(), heldHere)
                 }
             }
@@ -397,6 +411,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .running:
             guard RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
                 logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) state=running")
+                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash)
+                lock.withLock { observedSlot = observed }
                 return .attach(.observer)
             }
             if controls?.deciding(pin: server.pin, terminalID: terminalID, for: self, { $0 }) == true {
@@ -479,6 +495,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard !closed, let terminalID else { return nil }
             generation += 1
             self.role = role
+            if role == .controller {
+                // Controlling the terminal: nothing is observed any more.
+                observedSlot = nil
+                startOwnError = nil
+            }
             replayDone = false
             pendingReplay = Data()
             bytesSinceWait = 0
@@ -714,6 +735,92 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return snapshotLocked()
         }
         if let snapshot { onStateChange(snapshot) }
+    }
+
+    /// Start My Own: leaves the observed Project slot terminal running and
+    /// creates this Mac's own in its place, with the slot's labels, attached
+    /// as controller. `onCreated` gets the new terminal's id, or nil when
+    /// nothing was started. A failed create goes back to observing the
+    /// other terminal and reports the error in the snapshot; the Tab never
+    /// stops for it. The observed terminal is never ended or forgotten.
+    func startOwn(_ slot: ProjectSlotRequest, onCreated: @escaping @Sendable (String?) -> Void) {
+        let started = lock.withLock { () -> (snapshot: RemoteTerminalSnapshot, handle: (any RemoteStreamHandle)?, observedID: String, observed: ObservedSlot, generation: Int)? in
+            guard !closed, let observed = observedSlot, let observedID = terminalID else { return nil }
+            retryTask?.cancel()
+            retryTask = nil
+            let handle = streamHandle
+            streamHandle = nil
+            generation += 1
+            terminalID = nil
+            grid = nil
+            metadata = nil
+            status = nil
+            observedSlot = nil
+            startOwnError = nil
+            restoring = false
+            keepsSavedController = false
+            exitedAsController = false
+            failures = 0
+            replayDone = false
+            pendingReplay = Data()
+            bytesSinceWait = 0
+            role = .controller
+            slotResolution = .created
+            connection = .connecting
+            return (snapshotLocked(), handle, observedID, observed, generation)
+        }
+        guard let started else {
+            onCreated(nil)
+            return
+        }
+        started.handle?.close()
+        logger.notice("\(self.logLabel, privacy: .public) start my own (was observing \(started.observedID, privacy: .public))")
+        onStateChange(started.snapshot)
+        let scheduled = lock.withLock { () -> Bool in
+            guard !closed, generation == started.generation else { return false }
+            retryTask = Task { [self] in
+                switch await requestCreate(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels) {
+                case .success(let terminal):
+                    let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+                        guard !closed, generation == started.generation else { return nil }
+                        terminalID = terminal.id
+                        return snapshotLocked()
+                    }
+                    guard let snapshot else {
+                        onCreated(nil)
+                        return
+                    }
+                    logger.notice("\(self.logLabel, privacy: .public) created")
+                    onStateChange(snapshot)
+                    onCreated(terminal.id)
+                    guard !Task.isCancelled else { return }
+                    await connect(role: .controller)
+                case .failure(let error):
+                    onCreated(nil)
+                    await returnToObserving(started.observedID, observed: started.observed, error: error, generation: started.generation)
+                }
+            }
+            return true
+        }
+        if !scheduled { onCreated(nil) }
+    }
+
+    /// A failed Start My Own: observes the other terminal again, the error
+    /// showing in the status line.
+    private func returnToObserving(_ observedID: String, observed: ObservedSlot, error: GatewayCallError, generation expected: Int) async {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed, generation == expected else { return nil }
+            terminalID = observedID
+            role = .observer
+            slotResolution = .observing
+            observedSlot = observed
+            startOwnError = error
+            return snapshotLocked()
+        }
+        guard let snapshot else { return }
+        logger.notice("\(self.logLabel, privacy: .public) start my own failed: \(String(describing: error), privacy: .public); observing again")
+        onStateChange(snapshot)
+        await attach(role: .observer)
     }
 
     /// Reopens the stream in `role`; for Take Control and Observe Only.

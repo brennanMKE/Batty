@@ -40,6 +40,9 @@ public final class SessionRuntime: Identifiable {
     /// clears it.
     @ObservationIgnored var pendingProjectImage = false
     @ObservationIgnored var arrivedProjectImagePath: String?
+    /// The startup command set this Session's open approved and ran; nil
+    /// for a restored Session or an open that ran none. Not persisted.
+    @ObservationIgnored var startupCommandsHashRun: String?
     /// Why the Project's image was left out at open, for the Sidebar row. Ends
     /// when the background changes.
     public internal(set) var projectBackgroundImageProblem: BackgroundImageState?

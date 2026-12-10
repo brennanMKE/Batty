@@ -211,6 +211,8 @@ public final class AppStateStore {
     /// Set when the launch restored a remote Tab (#0847) or a Project
     /// Session that opens on a server, or such a Project opened (#0855).
     @ObservationIgnored var followsRemoteServerNames = false
+    /// The first ask for this Mac's own Belfry key hashes; tests await it.
+    @ObservationIgnored var localKeyProbe: Task<Void, Never>?
     /// The launch snapshot's remote copy, when a closed gate kept its remote
     /// Tabs or remote view Panes from being built. Every layout write puts
     /// them back, so they return at the next launch with the gate open.
@@ -2094,7 +2096,8 @@ public final class AppStateStore {
             gateOpen: remoteTerminalsEnabled,
             pairedServers: remoteServerDirectory.servers,
             directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
-            home: NSHomeDirectory())
+            home: NSHomeDirectory(),
+            localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
     }
 
     /// A restored Session of a Project that opens on a server makes new

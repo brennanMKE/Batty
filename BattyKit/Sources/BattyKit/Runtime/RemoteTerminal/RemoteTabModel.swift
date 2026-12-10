@@ -2,6 +2,7 @@
 
 import BelfryProtocol
 import Foundation
+import GatewayProtocol
 import Observation
 
 /// A remote Tab's connection as the UI reads it. Written only from the
@@ -26,6 +27,11 @@ public final class RemoteTabModel {
     /// How a Project slot found its terminal; nil for other Tabs and until
     /// the bridge resolves it.
     public private(set) var slotResolution: SlotResolution?
+    /// The Project slot terminal another device or the server started, while
+    /// this Tab observes it; nil otherwise. Offers Start My Own.
+    public private(set) var observedSlot: ObservedSlot?
+    /// Why the last Start My Own went back to observing.
+    public private(set) var startOwnError: GatewayCallError?
     /// The Pane's one-line strip; nil while live.
     public private(set) var stripText: String?
 
@@ -93,7 +99,7 @@ public final class RemoteTabModel {
     public var isConnectedOrConnecting: Bool { connection.isConnectedOrConnecting }
 
     public var statusLine: String {
-        RemoteTabStatusText.statusLine(connection, server: server.name)
+        RemoteTabStatusText.statusLine(connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError)
     }
 
     /// True while a live stream can end the terminal.
@@ -186,6 +192,14 @@ public final class RemoteTabModel {
         if metadata != snapshot.metadata { metadata = snapshot.metadata }
         if status != snapshot.status { status = snapshot.status }
         if slotResolution != snapshot.slotResolution { slotResolution = snapshot.slotResolution }
+        if observedSlot != snapshot.observedSlot { observedSlot = snapshot.observedSlot }
+        if startOwnError != snapshot.startOwnError {
+            startOwnError = snapshot.startOwnError
+            if let error = startOwnError,
+               RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
+                onCreateRefused?(server)
+            }
+        }
         guard connection != snapshot.connection else { return }
         connection = snapshot.connection
         updateStrip()

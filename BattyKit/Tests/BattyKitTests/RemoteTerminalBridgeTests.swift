@@ -1121,3 +1121,253 @@ nonisolated final class LockedSlotSnapshots: @unchecked Sendable {
         lock.withLock { recorded }
     }
 }
+
+// MARK: - Start My Own (#0910)
+
+nonisolated final class LockedTerminalIDs: @unchecked Sendable {
+    let mailbox = AsyncMailbox<String?>()
+    func callback() -> @Sendable (String?) -> Void {
+        let mailbox = mailbox
+        return { mailbox.put($0) }
+    }
+}
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static func deviceSlotInfo(_ id: String, name: String, key: String, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
+        TerminalInfo(
+            id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: created), columns: 80, rows: 24,
+            creator: .device(name: name, keyHash: key), labels: labels)
+    }
+
+    static let theirs = deviceSlotInfo("theirs", name: "MacBook Pro", key: "ffee")
+    static let observedTheirs = ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: "11111111-2222-3333-4444-555555555555", slot: "1.0")
+
+    /// Observes `theirs` live, so a later replay is not the first.
+    static func observingTheirs(created: TerminalInfo? = slotInfo("own1"), createError: GatewayCallError? = nil, controls: RemoteControlRegistry? = nil) async throws -> (Harness, FakeRemoteChannel.Open) {
+        let harness = slotHarness([theirs], created: created, controls: controls)
+        if let createError {
+            harness.channel.reply { call in
+                switch call {
+                case .device: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: myKey, permissions: ["controlOwn", "observeOthers"])))
+                case .terminals: .success(.terminals([theirs]))
+                case .create: .failure(createError)
+                default: .success(.done)
+                }
+            }
+        }
+        let open = try await harness.start()
+        open.events(.frame(.replay(Data("theirs".utf8))))
+        open.events(.frame(.replayEnd))
+        return (harness, open)
+    }
+
+    @Test func projectSlotPrefersThisMacsTerminalOverANewerOneFromAnotherDevice() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine", created: 1), Self.slotInfo("theirs", creatorKey: "ffee", created: 9)])
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+        #expect(harness.bridge.snapshot.observedSlot == nil)
+    }
+
+    @Test func projectSlotObservingAnotherDevicesTerminalReportsWhereItStarted() async throws {
+        let harness = Self.slotHarness([Self.theirs])
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.observedSlot == Self.observedTheirs)
+    }
+
+    @Test func projectSlotObservingItsOwnControlledTerminalHasNoObservedSlot() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine", controller: "MacBook Pro")])
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+        #expect(harness.bridge.snapshot.observedSlot == nil)
+    }
+
+    @Test func restoredObserverOfAnotherDevicesSlotReportsWhereItStarted() async throws {
+        let harness = Harness(request: .restore(terminalID: "theirs", savedRole: .observer))
+        harness.channel.reply(Self.listing([Self.theirs]))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.observedSlot == Self.observedTheirs)
+    }
+
+    @Test func restoredObserverOfAnUnlabeledTerminalHasNoObservedSlot() async throws {
+        let harness = Harness(request: .restore(terminalID: "theirs", savedRole: .observer))
+        harness.channel.reply(Self.listing([Self.deviceSlotInfo("theirs", name: "MacBook Pro", key: "ffee", labels: [:])]))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.observedSlot == nil)
+    }
+
+    @Test func startOwnCreatesWithTheSlotLabelsAndAttachesAsController() async throws {
+        let (harness, _) = try await Self.observingTheirs()
+        let ids = LockedTerminalIDs()
+        harness.bridge.startOwn(Self.slot, onCreated: ids.callback())
+        let open = try await harness.nextOpen()
+        #expect(open.terminalID == "own1")
+        #expect(open.role == .controller)
+        #expect(!open.ifUncontrolled)
+        guard case .create(_, let body)? = await harness.channel.calls.next(where: { if case .create = $0 { true } else { false } }) else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(body.labels == Self.slot.labels)
+        #expect(body.workingDirectory == "~/Developer/Batty/src")
+        let snapshot = harness.bridge.snapshot
+        #expect(snapshot.slotResolution == .created)
+        #expect(snapshot.observedSlot == nil)
+        #expect(snapshot.terminalID == "own1")
+    }
+
+    @Test func startOwnCallsBackWithTheNewTerminalID() async throws {
+        let (harness, _) = try await Self.observingTheirs()
+        let ids = LockedTerminalIDs()
+        harness.bridge.startOwn(Self.slot, onCreated: ids.callback())
+        #expect(await ids.mailbox.next() == .some("own1"))
+    }
+
+    @Test func startOwnClosesTheObserverStreamAndIgnoresItsLateEvents() async throws {
+        let (harness, old) = try await Self.observingTheirs()
+        old.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/theirs"))))
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/theirs")
+        harness.sink.reset()
+        harness.bridge.startOwn(Self.slot, onCreated: { _ in })
+        #expect(await old.handle.closed.next() == true)
+        #expect(await harness.states.next { $0.connection == .connecting && $0.terminalID == nil }?.metadata == nil)
+        let open = try await harness.nextOpen()
+        old.events(.frame(.replay(Data("late".utf8))))
+        old.events(.frame(.replayEnd))
+        old.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/late"))))
+        #expect(harness.sink.calls.isEmpty)
+        #expect(harness.bridge.snapshot.metadata == nil)
+        #expect(open.terminalID == "own1")
+    }
+
+    @Test func startOwnReplayStartsWithAReset() async throws {
+        let (harness, _) = try await Self.observingTheirs()
+        harness.bridge.startOwn(Self.slot, onCreated: { _ in })
+        let open = try await harness.nextOpen()
+        harness.sink.reset()
+        open.events(.frame(.replay(Data("own".utf8))))
+        open.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Data("own".utf8))])
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+    }
+
+    @Test func startOwnNeverEndsOrForgetsTheObservedTerminal() async throws {
+        let (harness, _) = try await Self.observingTheirs()
+        harness.bridge.startOwn(Self.slot, onCreated: { _ in })
+        let open = try await harness.nextOpen()
+        open.events(.frame(.replayEnd))
+        harness.bridge.close()
+        let calls = harness.channel.calls.buffered
+        #expect(!calls.contains { if case .terminate(_, let id) = $0 { id == "theirs" } else { false } })
+        #expect(!calls.contains { if case .forget(_, let id) = $0 { id == "theirs" } else { false } })
+    }
+
+    @Test func startOwnCreateFailureReturnsToObservingWithTheError() async throws {
+        let error = GatewayCallError.belfry(.http(status: 403, message: "creating terminals isn't permitted"))
+        let (harness, _) = try await Self.observingTheirs(createError: error)
+        let ids = LockedTerminalIDs()
+        harness.bridge.startOwn(Self.slot, onCreated: ids.callback())
+        #expect(await ids.mailbox.next() == .some(nil))
+        let open = try await harness.nextOpen()
+        #expect(open.terminalID == "theirs")
+        #expect(open.role == .observer)
+        harness.sink.reset()
+        open.events(.frame(.replay(Data("theirs".utf8))))
+        open.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Data("theirs".utf8))])
+        let snapshot = harness.bridge.snapshot
+        #expect(snapshot.connection == .live(.observer))
+        #expect(snapshot.terminalID == "theirs")
+        #expect(snapshot.slotResolution == .observing)
+        #expect(snapshot.observedSlot == Self.observedTheirs)
+        #expect(snapshot.startOwnError == error)
+        #expect(!harness.states.buffered.contains { if case .stopped = $0.connection { true } else { false } })
+        #expect(harness.bridge.persistedRecord?.terminalID == "theirs")
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+        #expect(RemoteTabStatusText.statusLine(snapshot.connection, server: "gordon", observedSlot: snapshot.observedSlot, startOwnError: snapshot.startOwnError)
+            == RemoteTerminalError(error, operation: .create, serverName: "gordon").message)
+    }
+
+    @Test func startOwnAfterAFailureClearsTheError() async throws {
+        let error = GatewayCallError.belfry(.http(status: 400, message: "bad dir"))
+        let (harness, _) = try await Self.observingTheirs(createError: error)
+        harness.bridge.startOwn(Self.slot, onCreated: { _ in })
+        let back = try await harness.nextOpen()
+        back.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.startOwnError == error)
+        harness.channel.reply { call in
+            switch call {
+            case .create: .success(.created(Self.slotInfo("own1"), usage: nil))
+            default: .success(.done)
+            }
+        }
+        harness.bridge.startOwn(Self.slot, onCreated: { _ in })
+        let open = try await harness.nextOpen()
+        #expect(open.terminalID == "own1")
+        #expect(harness.bridge.snapshot.startOwnError == nil)
+    }
+
+    @Test func startOwnIsIgnoredWithoutAnObservedSlot() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine")], created: Self.slotInfo("own1"))
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        let ids = LockedTerminalIDs()
+        harness.bridge.startOwn(Self.slot, onCreated: ids.callback())
+        #expect(await ids.mailbox.next() == .some(nil))
+        #expect(!harness.channel.calls.buffered.contains { if case .create = $0 { true } else { false } })
+        #expect(harness.bridge.snapshot.terminalID == "mine")
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func startOwnTerminalBecomesAControlClaim() async throws {
+        let controls = RemoteControlRegistry()
+        let (harness, _) = try await Self.observingTheirs(controls: controls)
+        #expect(harness.bridge.controlClaim == nil)
+        harness.bridge.startOwn(Self.slot, onCreated: { _ in })
+        _ = try await harness.nextOpen()
+        #expect(harness.bridge.controlClaim == Self.claim("own1"))
+        let other = FakeControlHolder()
+        controls.register(other)
+        #expect(controls.deciding(pin: Self.server.pin, terminalID: "own1", for: other, { $0 }) == true)
+    }
+}
+
+nonisolated struct ObservedSlotTests {
+    static let labels = ["batty.project": "p1", "batty.slot": "0.1"]
+
+    private func info(creator: TerminalCreator?, labels: [String: String] = Self.labels) -> TerminalInfo {
+        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: creator, labels: labels)
+    }
+
+    @Test func observedSlotNeedsBothSlotLabels() {
+        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.project": "p1"]), myKeyHash: "k") == nil)
+        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.slot": "0.1"]), myKeyHash: "k") == nil)
+        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff")), myKeyHash: "k") == ObservedSlot(origin: .device(name: "MBP"), projectID: "p1", slot: "0.1"))
+    }
+
+    @Test func observedSlotIsNilForThisMacsKey() {
+        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "k")), myKeyHash: "k") == nil)
+        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "ff")), myKeyHash: nil) == nil)
+    }
+
+    @Test func observedSlotMatchesByKeyHashNeverByName() {
+        #expect(ObservedSlot.of(info(creator: .device(name: "This Mac", keyHash: "ff")), myKeyHash: "k")?.origin == .device(name: "This Mac"))
+    }
+
+    @Test func observedSlotFromALocalOrUnknownCreatorNamesTheServer() {
+        #expect(ObservedSlot.of(info(creator: .local(client: "kolo")), myKeyHash: "k")?.origin == .server)
+        #expect(ObservedSlot.of(info(creator: nil), myKeyHash: "k")?.origin == .server)
+    }
+
+    @Test func slotLabelsParseIntoPaneAndTab() {
+        #expect(ProjectSlotRequest.parseSlot("1.0").map { [$0.pane, $0.tab] } == [1, 0])
+        #expect(ProjectSlotRequest.parseSlot("1") == nil)
+        #expect(ProjectSlotRequest.parseSlot("a.b") == nil)
+        #expect(ProjectSlotRequest.parseSlot("1.-1") == nil)
+    }
+}

@@ -14,7 +14,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 @MainActor
 @Observable
 public final class RemoteServerDirectory {
-    public static let shared = RemoteServerDirectory()
+    /// The app's directory, the only one that asks this Mac's Belfry.
+    public static let shared = RemoteServerDirectory(localKeyHashes: { await BelfryLocalStatus.thisMacsKeyHashes() })
 
     /// Sorted by short name; `name` is the short name.
     public private(set) var servers: [RemoteServerRef] = []
@@ -36,10 +37,19 @@ public final class RemoteServerDirectory {
     /// their server's short name.
     @ObservationIgnored var onServersReplaced: (@MainActor ([RemoteServerRef]) -> Void)?
 
+    /// This Mac's own Belfry server key hashes (prod and beta), from their
+    /// local status. Empty means this Mac can't tell: no Belfry here, an
+    /// older one, or not asked yet.
+    @ObservationIgnored public private(set) var localServerKeyHashes: Set<String> = []
+    /// Called when `localServerKeyHashes` changes, so homes decided before
+    /// the answer are decided again.
+    @ObservationIgnored var onLocalServerKeysChanged: (@MainActor () -> Void)?
+
     @ObservationIgnored private let calls: any GatewayCalling
     @ObservationIgnored private let awaitConnected: @Sendable () async -> GatewayClient.Status
     @ObservationIgnored private let gateOn: @MainActor () -> Bool
     @ObservationIgnored private let localHostName: String
+    @ObservationIgnored private let localKeyHashes: @Sendable () async -> Set<String>
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
@@ -47,8 +57,10 @@ public final class RemoteServerDirectory {
         gateOn: @escaping @MainActor () -> Bool = {
             SettingsPreference.remoteTerminalsEnabled(flags: .resolved(), defaults: .standard)
         },
-        localHostName: String? = nil
+        localHostName: String? = nil,
+        localKeyHashes: @escaping @Sendable () async -> Set<String> = { [] }
     ) {
+        self.localKeyHashes = localKeyHashes
         self.calls = calls
         self.awaitConnected = awaitConnected
         self.gateOn = gateOn
@@ -60,6 +72,7 @@ public final class RemoteServerDirectory {
             clear()
             return
         }
+        await refreshLocalServerKeys()
         guard RemoteTerminalsSettingsModel.isGatewayConnected(await awaitConnected()) else {
             logger.notice("gateway not connected; keeping \(self.servers.count, privacy: .public) servers")
             return
@@ -89,8 +102,28 @@ public final class RemoteServerDirectory {
         onServersReplaced?(refs)
     }
 
+    /// Asks this Mac's Belfry servers for their key hashes; only with the
+    /// gate open.
+    func refreshLocalServerKeys() async {
+        guard gateOn() else {
+            setLocalServerKeyHashes([])
+            return
+        }
+        let hashes = await localKeyHashes()
+        guard gateOn() else { return }
+        setLocalServerKeyHashes(hashes)
+    }
+
+    private func setLocalServerKeyHashes(_ hashes: Set<String>) {
+        guard localServerKeyHashes != hashes else { return }
+        localServerKeyHashes = hashes
+        logger.notice("this Mac's Belfry key hashes: \(hashes.count, privacy: .public)")
+        onLocalServerKeysChanged?()
+    }
+
     func clear() {
         hasLoaded = false
+        setLocalServerKeyHashes([])
         hostnames = [:]
         capabilities = [:]
         if !servers.isEmpty { servers = [] }

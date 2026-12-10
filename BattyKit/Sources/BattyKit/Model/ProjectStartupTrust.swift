@@ -48,6 +48,18 @@ public enum ProjectStartupTrust {
         }
     }
 
+    /// Whether Start My Own types a Project slot's startup command: only
+    /// when an open would type it now without asking, either because its
+    /// approval is remembered or because this Session's open ran this same
+    /// command set. Never asks.
+    public static func runsOnStartMyOwn(_ project: Project, hashRunThisOpen: String?) -> Bool {
+        switch decide(project) {
+        case .skip: false
+        case .runWithoutPrompt: true
+        case .prompt: hashRunThisOpen == project.startupCommandsHash
+        }
+    }
+
     public static func rows(for project: Project) -> [ProjectStartupCommandRow] {
         project.startupCommands.map { entry in
             let pane = project.layout.panes[entry.paneIndex]

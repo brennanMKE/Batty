@@ -160,6 +160,7 @@ extension AppStateStore {
     /// working directory; a shell that does not report one in time puts its
     /// Tab in the waiting state instead (``StartupCommandWaiting``).
     func armStartupCommands(of project: Project, in session: SessionRuntime) {
+        session.startupCommandsHashRun = project.startupCommandsHash
         let panes = session.tree.allPanes
         for entry in project.startupCommands {
             guard panes.indices.contains(entry.paneIndex),
@@ -184,17 +185,22 @@ extension AppStateStore {
     /// surface's own report, or Run Now on the waiting state, also delivers,
     /// and the delivery happens at most once.
     private func armRemoteStartupCommand(_ command: String, on tab: TabRuntime, remote: RemoteTabModel, sink: any TerminalInputSink) {
-        let clock = startupReadinessClock
-        remote.whenSlotResolved { [weak tab, weak remote] resolution in
-            guard resolution == .created, let tab, let remote else {
+        remote.whenSlotResolved { [weak self, weak tab, weak remote] resolution in
+            guard resolution == .created, let self, let tab, let remote else {
                 logger.notice("armStartupCommands: remote slot not created (\(String(describing: resolution), privacy: .public)); not typing its command")
                 return
             }
-            tab.armStartupCommand(command, sink: sink, clock: clock)
-            _ = remote.whenWorkingDirectoryKnown { [weak tab] folder in
-                guard folder != nil else { return }
-                tab?.runWaitingStartupCommand()
-            }
+            armCreatedRemoteStartupCommand(command, on: tab, remote: remote, sink: sink)
+        }
+    }
+
+    /// Types `command` into a remote Tab's newly created terminal once the
+    /// server reports its first folder.
+    func armCreatedRemoteStartupCommand(_ command: String, on tab: TabRuntime, remote: RemoteTabModel, sink: any TerminalInputSink) {
+        tab.armStartupCommand(command, sink: sink, clock: startupReadinessClock)
+        _ = remote.whenWorkingDirectoryKnown { [weak tab] folder in
+            guard folder != nil else { return }
+            tab?.runWaitingStartupCommand()
         }
     }
 }

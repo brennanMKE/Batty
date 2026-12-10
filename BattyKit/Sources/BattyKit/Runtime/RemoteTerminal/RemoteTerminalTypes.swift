@@ -53,6 +53,55 @@ public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
             labels: [Self.projectLabel: projectID.uuidString.lowercased(), Self.slotLabel: "\(paneIndex).\(tabIndex)"],
             workingDirectory: workingDirectory)
     }
+
+    /// The Pane and Tab indices of a `batty.slot` value (`"<pane>.<tab>"`).
+    public static func parseSlot(_ label: String) -> (pane: Int, tab: Int)? {
+        let parts = label.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, let pane = Int(parts[0]), let tab = Int(parts[1]), pane >= 0, tab >= 0 else { return nil }
+        return (pane, tab)
+    }
+}
+
+/// Who started a Project slot's terminal that this Mac observes.
+public nonisolated enum RemoteSlotOrigin: Sendable, Equatable {
+    /// Another paired device, by the name it paired with.
+    case device(name: String)
+    /// A client on the server's own Mac, or a creator the server didn't report.
+    case server
+}
+
+/// A Project slot's terminal that another device (or the server) started,
+/// which this Mac observes and may replace with its own (Start My Own).
+public nonisolated struct ObservedSlot: Sendable, Equatable {
+    public var origin: RemoteSlotOrigin
+    /// The `batty.project` and `batty.slot` label values.
+    public var projectID: String
+    public var slot: String
+
+    public init(origin: RemoteSlotOrigin, projectID: String, slot: String) {
+        self.origin = origin
+        self.projectID = projectID
+        self.slot = slot
+    }
+
+    /// Nil unless `info` carries both slot labels and this Mac didn't create
+    /// it. Only the creator's key hash says a terminal is this Mac's, never a
+    /// name; with no key hash to compare, nothing is offered.
+    static func of(_ info: TerminalInfo, myKeyHash: String?) -> ObservedSlot? {
+        guard let myKeyHash,
+              let projectID = info.labels[ProjectSlotRequest.projectLabel],
+              let slot = info.labels[ProjectSlotRequest.slotLabel] else { return nil }
+        let origin: RemoteSlotOrigin
+        switch info.creator {
+        case .device(_, let keyHash) where keyHash == myKeyHash:
+            return nil
+        case .device(let name, _):
+            origin = .device(name: name)
+        case .local, nil:
+            origin = .server
+        }
+        return ObservedSlot(origin: origin, projectID: projectID, slot: slot)
+    }
 }
 
 /// How a Project slot found its terminal.
@@ -156,11 +205,21 @@ extension RemoteStopReason {
 /// The strip and status-line sentences. Failures that carry a
 /// `GatewayCallError` use #0829's `RemoteTerminalError` wording.
 public nonisolated enum RemoteTabStatusText {
-    public static func statusLine(_ state: RemoteConnectionState, server: String) -> String {
+    /// `startOwnError` is a failed Start My Own's create, shown while the
+    /// Tab is back to observing.
+    public static func statusLine(_ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil) -> String {
+        if case .live(.observer) = state, let startOwnError {
+            return RemoteTerminalError(startOwnError, operation: .create, serverName: server).message
+        }
         switch state {
-        case .live(.controller): String(localized: "Connected to \(server)")
-        case .live(.observer): String(localized: "Observing on \(server)")
-        default: strip(state, server: server)
+        case .live(.controller): return String(localized: "Connected to \(server)")
+        case .live(.observer):
+            switch observedSlot?.origin {
+            case .device(let name)?: return String(localized: "Observing · started from \(name)")
+            case .server?: return String(localized: "Observing · started on \(server)")
+            case nil: return String(localized: "Observing on \(server)")
+            }
+        default: return strip(state, server: server)
         }
     }
 

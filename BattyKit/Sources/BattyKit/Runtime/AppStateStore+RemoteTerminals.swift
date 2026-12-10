@@ -277,6 +277,67 @@ extension AppStateStore {
         return result
     }
 
+    /// What Start My Own needs for a remote Tab: the Tab, its Session, the
+    /// Session's Project and the slot's create request, built from the
+    /// Project's layout so it works on a restored Tab too. Nil unless the
+    /// Tab observes a slot of its own Session's Project that another device
+    /// or the server started. Read-only: the menu calls it to decide
+    /// whether to show the item.
+    func startMyOwnTarget(tabID: UUID) -> (tab: TabRuntime, session: SessionRuntime, project: Project, request: ProjectSlotRequest)? {
+        for session in windows.flatMap(\.sessions) {
+            for pane in session.tree.allPanes {
+                guard let tab = pane.tabs.first(where: { $0.id == tabID }) else { continue }
+                guard let observed = tab.remote?.observedSlot,
+                      let projectID = session.projectID,
+                      projectID.uuidString.lowercased() == observed.projectID.lowercased(),
+                      let project = projectStore.project(id: projectID),
+                      project.opensRemotely, let remote = project.remote,
+                      let (paneIndex, tabIndex) = ProjectSlotRequest.parseSlot(observed.slot),
+                      project.layout.panes.indices.contains(paneIndex),
+                      project.layout.panes[paneIndex].kind == .terminal,
+                      project.layout.panes[paneIndex].tabs.indices.contains(tabIndex) else { return nil }
+                let folder = remote.directory(project.layout.panes[paneIndex].tabs[tabIndex].workingDirectory)
+                let request = ProjectSlotRequest(projectID: projectID, paneIndex: paneIndex, tabIndex: tabIndex, workingDirectory: folder)
+                return (tab, session, project, request)
+            }
+        }
+        return nil
+    }
+
+    /// The remote Tab chip's Start My Own: this Mac's own terminal in the
+    /// observed slot, typing the slot's startup command only when the trust
+    /// rules would type it now without asking. Call from user-event handlers.
+    /// `completion` runs on the main actor once the create answered, with
+    /// whether the startup command was armed.
+    func startMyOwnTerminal(tabID: UUID, completion: (@MainActor (_ created: Bool, _ armed: Bool) -> Void)? = nil) {
+        guard let target = startMyOwnTarget(tabID: tabID), let bridge = target.tab.remoteBridge else {
+            completion?(false, false)
+            return
+        }
+        let (tab, session, project, request) = target
+        let slot = request.labels[ProjectSlotRequest.slotLabel] ?? "-"
+        logger.notice("start my own: tab \(tabID, privacy: .public) slot \(slot, privacy: .public)")
+        let command = ProjectSlotRequest.parseSlot(slot).flatMap { indices in
+            project.startupCommands.first { $0.paneIndex == indices.pane && $0.tabIndex == indices.tab }?.command
+        }
+        let runs = command != nil && ProjectStartupTrust.runsOnStartMyOwn(project, hashRunThisOpen: session.startupCommandsHashRun)
+        bridge.startOwn(request) { [weak self, weak tab] terminalID in
+            // After the bridge's own state hop for the create, so the model
+            // already holds the new terminal and none of the old one's folder.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard terminalID != nil, runs, let command, let self, let tab, let remote = tab.remote else {
+                        completion?(terminalID != nil, false)
+                        return
+                    }
+                    let sink = self.startupInputSinkFactory?(tab) ?? TerminalViewStateInputSink(tab: tab)
+                    self.armCreatedRemoteStartupCommand(command, on: tab, remote: remote, sink: sink)
+                    completion?(true, true)
+                }
+            }
+        }
+    }
+
     public func retryRemoteTab(tabID: UUID) {
         remoteTabs().first { $0.id == tabID }?.remoteBridge?.retryNow()
     }
@@ -301,6 +362,9 @@ extension AppStateStore {
             self?.refreshRemoteHomes()
             self?.resolveRestoredRemoteViews(servers)
         }
+        remoteServerDirectory.onLocalServerKeysChanged = { [weak self] in
+            self?.refreshRemoteHomes()
+        }
         refreshRemoteTabServerNames(remoteServerDirectory.servers)
         refreshRemoteHomes()
         // An empty list that hasn't loaded yet isn't "no server is paired".
@@ -313,6 +377,10 @@ extension AppStateStore {
         guard !followsRemoteServerNames else { return }
         followsRemoteServerNames = true
         followRemoteServerNames()
+        if remoteTerminalsEnabled {
+            let directory = remoteServerDirectory
+            localKeyProbe = Task { await directory.refreshLocalServerKeys() }
+        }
     }
 
     /// The paired servers load after launch, so a home decided before they

@@ -638,6 +638,11 @@ public struct PaneView: View {
         if let remote = tab.remote {
             Text(remote.statusLine)
                 .accessibilityIdentifier("tab-context.status")
+            if remote.observedSlot != nil, let appStore, appStore.startMyOwnTarget(tabID: tab.id) != nil {
+                Button("Start My Own") { appStore.startMyOwnTerminal(tabID: tab.id) }
+                    .accessibilityIdentifier("tab-context.start-my-own")
+                    .disabled(!RemoteTerminalsMenu.canCreate(on: remote.server.pin, state: appStore.remoteMenuState()))
+            }
             if remote.canRetry {
                 Button("Try Again") { appStore?.retryRemoteTab(tabID: tab.id) }
                     .accessibilityIdentifier("tab-context.try-again")

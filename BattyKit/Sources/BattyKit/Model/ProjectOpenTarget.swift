@@ -14,10 +14,13 @@ enum ProjectOpenTarget: Equatable, Sendable {
     ///    off: this Mac, and the root checks throw as always.
     /// 2. The gate closed (flag on, opt-in off): this Mac when its folder is
     ///    here, else `remoteOff`.
-    /// 3. A server this Mac isn't paired with whose folder (with `~`
-    ///    expanded against `home`) is here: this Mac, in that folder. This
-    ///    is how the server Mac itself opens a Shared Project.
-    /// 4. Otherwise remote, on the paired server or, unpaired, on the
+    /// 3. The Project's server is this Mac (its key hash is one of
+    ///    `localServerKeyHashes`, paired or not): this Mac, in the remote
+    ///    folder read here (with `~` expanded against `home`).
+    /// 4. Only when this Mac can't tell (`localServerKeyHashes` empty): a
+    ///    server this Mac isn't paired with whose folder is here: this Mac,
+    ///    in that folder.
+    /// 5. Otherwise remote, on the paired server or, unpaired, on the
     ///    Project's stored server, whose Tabs then stop as not paired.
     static func resolve(
         project: Project,
@@ -25,7 +28,8 @@ enum ProjectOpenTarget: Equatable, Sendable {
         gateOpen: Bool,
         pairedServers: [RemoteServerRef],
         directoryExists: (String) -> Bool,
-        home: String
+        home: String,
+        localServerKeyHashes: Set<String> = []
     ) throws(ProjectOpenError) -> ProjectOpenTarget {
         let localRoot = project.resolve(".")?.path
         guard remoteFlag, project.opensRemotely, let remote = project.remote else {
@@ -36,8 +40,11 @@ enum ProjectOpenTarget: Equatable, Sendable {
             if let localRoot, localExists { return .thisMac(root: localRoot) }
             throw .remoteOff(remote.serverName)
         }
+        if localServerKeyHashes.contains(remote.serverKeyHash) {
+            return .thisMac(root: expandedHere(remote.rootPath, home: home) ?? localRoot ?? project.rootPath)
+        }
         let paired = pairedServers.first { $0.pin == remote.serverKeyHash }
-        if paired == nil, let expanded = expandedHere(remote.rootPath, home: home), directoryExists(expanded) {
+        if paired == nil, localServerKeyHashes.isEmpty, let expanded = expandedHere(remote.rootPath, home: home), directoryExists(expanded) {
             return .thisMac(root: expanded)
         }
         return .remote(server: paired ?? remote.label, root: remote.rootPath, localRoot: localExists ? localRoot : nil)

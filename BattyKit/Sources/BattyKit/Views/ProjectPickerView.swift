@@ -32,6 +32,7 @@ struct ProjectPickerView: View {
         flags: FeatureFlags,
         rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
         remoteServers: [RemoteServerRef]? = nil,
+        localServerKeyHashes: Set<String> = [],
         onAction: @escaping (ProjectPickerAction) -> Void,
         onSetShared: @escaping (UUID, Bool) -> Void,
         syncError: @escaping () -> String? = { nil },
@@ -40,7 +41,7 @@ struct ProjectPickerView: View {
     ) {
         _base = State(initialValue: ProjectPickerModel(
             projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags, rootExists: rootExists,
-            remoteServers: remoteServers))
+            remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes))
         self.projects = projects
         self.openProjectIDs = openProjectIDs
         self.onAction = onAction

@@ -305,6 +305,30 @@ struct ProjectStartupTrustLogicTests {
         #expect(ProjectStartupTrust.decide(project(run: true, approved: "stale")) == .prompt)
     }
 
+    @Test func startMyOwnRunsWithARememberedApproval() {
+        var p = project(run: true, approved: nil)
+        p.approvedCommandsHash = p.startupCommandsHash
+        #expect(ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: nil))
+    }
+
+    @Test func startMyOwnRunsWhenThisOpenRanTheSameCommands() {
+        let p = project(run: true, approved: nil)
+        #expect(ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: p.startupCommandsHash))
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: nil))
+    }
+
+    @Test func startMyOwnDoesNotRunChangedCommands() {
+        let ran = project(run: true, approved: nil, command: "make")
+        let changed = project(run: true, approved: nil, command: "make test")
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(changed, hashRunThisOpen: ran.startupCommandsHash))
+    }
+
+    @Test func startMyOwnDoesNotRunWithTheToggleOff() {
+        var p = project(run: false, approved: nil)
+        p.approvedCommandsHash = p.startupCommandsHash
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: p.startupCommandsHash))
+    }
+
     @Test func choicesMapToOutcomes() {
         let p = project(run: true, approved: nil)
         #expect(ProjectStartupTrust.outcome(for: .openWithoutRunning, project: p)

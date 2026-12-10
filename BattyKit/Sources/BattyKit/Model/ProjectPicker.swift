@@ -92,6 +92,9 @@ struct ProjectPickerModel: Equatable {
     /// The Remote Terminals gate and the paired servers, read once when the
     /// picker opens. Nil with the gate closed.
     private let remoteServers: [RemoteServerRef]?
+    /// This Mac's own Belfry key hashes: a Project whose server is this Mac
+    /// opens here, so its card names no server.
+    private let localServerKeyHashes: Set<String>
 
     /// Answers whether a root folder exists, once per root, and shares the
     /// answers across every copy of the model (`refreshed` returns copies),
@@ -121,9 +124,11 @@ struct ProjectPickerModel: Equatable {
         homeDirectory: String,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
-        remoteServers: [RemoteServerRef]? = nil
+        remoteServers: [RemoteServerRef]? = nil,
+        localServerKeyHashes: Set<String> = []
     ) {
         self.remoteServers = remoteServers
+        self.localServerKeyHashes = localServerKeyHashes
         let ranked = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
         self.projects = ranked
         self.openProjectIDs = openProjectIDs
@@ -385,7 +390,8 @@ struct ProjectPickerModel: Equatable {
     }
 
     private func opensOnServer(_ project: Project) -> (name: String, paired: Bool)? {
-        guard let remoteServers, project.opensRemotely, let remote = project.remote else { return nil }
+        guard let remoteServers, project.opensRemotely, let remote = project.remote,
+              !localServerKeyHashes.contains(remote.serverKeyHash) else { return nil }
         if let paired = remoteServers.first(where: { $0.pin == remote.serverKeyHash }) { return (paired.name, true) }
         return (remote.serverName, false)
     }

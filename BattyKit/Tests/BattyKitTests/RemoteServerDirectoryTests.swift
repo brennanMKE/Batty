@@ -122,3 +122,89 @@ struct RemoteServerDirectoryTests {
         #expect(directory.createDenied.isEmpty)
     }
 }
+
+// MARK: - This Mac's own Belfry key (#0910)
+
+nonisolated final class LocalKeyAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answer: Set<String>
+    private var asked = 0
+
+    init(_ answer: Set<String>) { self.answer = answer }
+
+    func set(_ answer: Set<String>) { lock.withLock { self.answer = answer } }
+    var count: Int { lock.withLock { asked } }
+
+    func ask() -> Set<String> {
+        lock.withLock {
+            asked += 1
+            return answer
+        }
+    }
+}
+
+@MainActor
+struct RemoteServerDirectoryLocalKeyTests {
+    let calls = FakeGatewayCalls()
+
+    private final class Gate {
+        var on = true
+    }
+
+    private func directory(_ answers: LocalKeyAnswers, gate: Gate = Gate(), status: GatewayClient.Status? = nil) -> RemoteServerDirectory {
+        let connected = RemoteServerDirectoryTests.connected
+        let status = status ?? connected
+        calls.answer("servers", with: .success(.servers([RemoteServerDirectoryTests.gordon])))
+        return RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { gate.on }, localHostName: "Cameron",
+                                     localKeyHashes: { answers.ask() })
+    }
+
+    @Test func refreshRecordsThisMacsKeyHashes() async {
+        let directory = directory(LocalKeyAnswers(["aa11", "ffee"]))
+        await directory.refreshLocalServerKeys()
+        #expect(directory.localServerKeyHashes == ["aa11", "ffee"])
+    }
+
+    @Test func refreshCallsTheHookOnlyWhenTheKeysChange() async {
+        let answers = LocalKeyAnswers(["aa11"])
+        let directory = directory(answers)
+        var changes = 0
+        directory.onLocalServerKeysChanged = { changes += 1 }
+        await directory.refreshLocalServerKeys()
+        await directory.refreshLocalServerKeys()
+        #expect(changes == 1)
+        answers.set([])
+        await directory.refreshLocalServerKeys()
+        #expect(changes == 2)
+        #expect(directory.localServerKeyHashes.isEmpty)
+        #expect(answers.count == 3)
+    }
+
+    @Test func gateOffClearsTheLocalKeys() async {
+        let gate = Gate()
+        let answers = LocalKeyAnswers(["aa11"])
+        let directory = directory(answers, gate: gate)
+        await directory.refreshLocalServerKeys()
+        gate.on = false
+        await directory.refreshLocalServerKeys()
+        #expect(directory.localServerKeyHashes.isEmpty)
+        #expect(answers.count == 1, "with the gate off this Mac's Belfry is not asked")
+        await directory.reload()
+        #expect(answers.count == 1)
+    }
+
+    @Test func reloadProbesTheLocalKeyWithoutTheGateway() async {
+        let answers = LocalKeyAnswers(["aa11"])
+        let directory = directory(answers, status: .unavailable("no helper"))
+        await directory.reload()
+        #expect(directory.localServerKeyHashes == ["aa11"])
+        #expect(calls.calls.isEmpty)
+    }
+
+    @Test func aDirectoryMadeWithoutAProbeNeverAsks() async {
+        let connected = RemoteServerDirectoryTests.connected
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { connected }, gateOn: { true }, localHostName: "Cameron")
+        await directory.refreshLocalServerKeys()
+        #expect(directory.localServerKeyHashes.isEmpty)
+    }
+}
