@@ -393,6 +393,15 @@ struct RemoteGitStatusSourceTests {
         #expect(recorder.statuses.isEmpty)
     }
 
+    @Test(arguments: ["~/documents/r", "/users/b/DESKTOP/r", "~/library/mobile documents/x"])
+    func caseVariantsWarnBeforeAnySubscription(path: String) {
+        let (source, data, recorder) = makeSource(path: path)
+        defer { source.stop() }
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.states == [.protectedFolder(path: path)])
+        #expect(recorder.statuses.isEmpty)
+    }
+
     @Test(arguments: ["~/Developer/r", "/home/b/Documents/r", "~/DocumentsArchive/r", "/Users/b/Developer/r", "~", "/Users/Documents", "~/Developer/../proj"])
     func unprotectedPathsDoNotWarn(path: String) {
         let (source, data, recorder) = makeSource(path: path)
@@ -674,6 +683,38 @@ nonisolated struct ProtectedServerPathTests {
 
     @Test func dotDotPastTheHomeIsLeftToTheServer() {
         #expect(!ProtectedServerPath.mayPrompt("~/../cam/Desktop"))
+    }
+
+    @Test(arguments: ["~/documents/", "~/DOCUMENTS/x", "/users/cam/Documents/", "~/desktop/", "~/Library/mobile documents/",
+                      "~/library/cloudstorage/Box", "/USERS/cam/Downloads", "/volumes/Backup/x", "/system/volumes/data/users/cam/documents/a",
+                      "~/De\u{17F}ktop", "~/dOwNlOaDs/../x", "/Users/cam/x/../../CAM/library/CLOUDSTORAGE"])
+    func guardsCaseVariantsOfProtectedFolders(path: String) {
+        #expect(ProtectedServerPath.mayPrompt(path))
+    }
+
+    @Test func foldsSharpSLikeAPFS() {
+        #expect(ProtectedServerPath.folded("Stra\u{DF}e") == "strasse")
+        #expect(ProtectedServerPath.folded("STRA\u{1E9E}E") == "strasse")
+        #expect(ProtectedServerPath.folded("STRASSE") == "strasse")
+    }
+
+    @Test(arguments: [("/Users/Zo\u{EB}/Documents", true), ("/Users/Zo\u{EB}/documents", true), ("/USERS/ZO\u{CB}/Library/Mobile Documents/x", true),
+                      ("/System/Volumes/Data/Users/Zo\u{EB}/DESKTOP", true), ("~/Caf\u{E9}/../Desktop", true),
+                      ("/Users/Zo\u{EB}/Developer", false), ("~/Caf\u{E9}", false)])
+    func normalizationFormsGetTheSameAnswer(path: String, guarded: Bool) {
+        let nfc = path.precomposedStringWithCanonicalMapping
+        let nfd = path.decomposedStringWithCanonicalMapping
+        #expect(nfc.unicodeScalars.count != nfd.unicodeScalars.count)
+        #expect(ProtectedServerPath.mayPrompt(nfc) == guarded)
+        #expect(ProtectedServerPath.mayPrompt(nfd) == guarded)
+    }
+
+    @Test(arguments: ["/users/cam/library", "/USERS/cam", "/users/cam/developer/../desktopish", "/volumes",
+                      "/system/volumes/data/volumes/Ext/r", "/SYSTEM/VOLUMES/PREBOOT/users/x/documents", "/system/volumes/data",
+                      "/USERS/Documents", "~/Documentsx", "~/documentsx/a", "~/Documents x", "/USERS/cam/Desktopish",
+                      "~/Documents\u{301}", "~/\u{FF24}ocuments", "~/library"])
+    func leavesCaseVariantLookAlikesAlone(path: String) {
+        #expect(!ProtectedServerPath.mayPrompt(path))
     }
 }
 

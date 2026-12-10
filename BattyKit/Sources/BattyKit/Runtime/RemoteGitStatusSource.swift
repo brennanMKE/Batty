@@ -391,12 +391,25 @@ public final class RemoteGitStatusSource: GitStatusSource {
 /// home spelled through the data volume, `/System/Volumes/Data/Users/<name>/…`,
 /// counts as Belfry's does; `/System/Volumes/Data/Volumes/…` doesn't.
 ///
+/// Guarded names compare as APFS resolves them: a full Unicode case fold, with
+/// NFC and NFD spellings the same name. So `~/documents` counts as protected,
+/// even on a case-sensitive volume. Belfry's `ProtectedLocations` enforces the
+/// same rule on the server from e773bba on.
+///
 /// Belfry also walks symlinks before any lookup (Belfry 0075), which a text
 /// check can't. A typed link into a guarded folder is caught by the server's
 /// untouched answer (`needsPermissionOnServer` with `accessUnknown`) and shows
 /// the same warning.
 public nonisolated enum ProtectedServerPath {
     static let homeFolders = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
+
+    private static let foldedHomeFolders = homeFolders.map { $0.split(separator: "/").map { folded(String($0)) } }
+
+    /// `name` case-folded the way APFS compares names. No diacritic or width
+    /// folding: APFS keeps those distinct.
+    static func folded(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive], locale: nil)
+    }
 
     public static func mayPrompt(_ path: String) -> Bool {
         walk(path, stopWhen: isProtected)?.stopped ?? false
@@ -438,8 +451,8 @@ public nonisolated enum ProtectedServerPath {
     }
 
     private static func isProtected(_ components: [String]) -> Bool {
-        if components.count >= 2, components[0] == "Volumes" { return true }
-        if components.starts(with: ["System", "Volumes", "Data"]), inHomeFolder(Array(components.dropFirst(3))) { return true }
+        if components.count >= 2, folded(components[0]) == "volumes" { return true }
+        if startsFolded(components, with: ["system", "volumes", "data"]), inHomeFolder(Array(components.dropFirst(3))) { return true }
         return inHomeFolder(components)
     }
 
@@ -447,14 +460,18 @@ public nonisolated enum ProtectedServerPath {
         let underHome: ArraySlice<String>
         if components.first == "~" {
             underHome = components.dropFirst()
-        } else if components.count >= 2, components[0] == "Users" {
+        } else if components.count >= 2, folded(components[0]) == "users" {
             underHome = components.dropFirst(2)
         } else {
             return false
         }
-        return homeFolders.contains { folder in
-            underHome.starts(with: folder.split(separator: "/").map(String.init))
-        }
+        return foldedHomeFolders.contains { startsFolded(underHome, with: $0) }
+    }
+
+    /// Whole components, so `Documentsx` doesn't match `Documents`. `names`
+    /// are already folded.
+    private static func startsFolded(_ components: some Collection<String>, with names: [String]) -> Bool {
+        components.count >= names.count && zip(components, names).allSatisfy { folded($0) == $1 }
     }
 }
 

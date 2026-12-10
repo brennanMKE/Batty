@@ -136,6 +136,21 @@ nonisolated struct ServerFolderCompletionTests {
         #expect(ServerFolderCompletion.query(for: text, symlinks: ["~/docs"]) == nil)
     }
 
+    @Test(arguments: ["~/documents/", "~/DESKTOP/x", "/users/x/Downloads/", "/VOLUMES/Disk/", "~/Library/mobile documents/", "~/documents"])
+    func caseVariantsOfProtectedFoldersMakeNoQuery(path: String) {
+        #expect(ServerFolderCompletion.query(for: path) == nil)
+    }
+
+    @Test(arguments: ["~/Docs/x", "~/DOCS/", "~/./Docs//x", "~/Docs/a/b/"])
+    func noQueryThroughACaseVariantOfAKnownSymlink(path: String) {
+        #expect(ServerFolderCompletion.query(for: path, symlinks: ["~/docs"]) == nil)
+    }
+
+    @Test func aLookAlikeOfAKnownSymlinkStillLists() throws {
+        let query = try #require(ServerFolderCompletion.query(for: "~/docsx/", symlinks: ["~/docs"]))
+        #expect(query.listPath == "~/docsx")
+    }
+
     @Test func aSiblingOfAKnownSymlinkStillLists() throws {
         let query = try #require(ServerFolderCompletion.query(for: "~/docsx/a/b", symlinks: ["~/docs"]))
         #expect(query.listPath == "~/docsx/a")
@@ -266,6 +281,17 @@ struct ServerFolderSuggestionsTests {
 
     @Test(arguments: protectedPaths)
     func noListIsSentForProtectedFolders(path: String) async throws {
+        let (model, data, clock) = makeModel()
+        defer { model.close() }
+        await focus(model, clock)
+        await type(path, model, clock)
+        #expect(data.subscribes.isEmpty)
+        #expect(model.sentListRequestCount == 0)
+        #expect(model.suggestions(for: "").items.map(\.text) == ["/home/me/t", "~/r"])
+    }
+
+    @Test(arguments: ["~/documents/", "~/DESKTOP/x"])
+    func noListIsSentForCaseVariantsOfProtectedFolders(path: String) async throws {
         let (model, data, clock) = makeModel()
         defer { model.close() }
         await focus(model, clock)
@@ -462,6 +488,20 @@ struct ServerFolderSuggestionsTests {
         await type("~/src/", model, clock)
         await model.requestTaskForTesting?.value
         #expect(files.requests.count == 2)
+    }
+
+    @Test func neverListsThroughACaseVariantOfASymlinkItSaw() async throws {
+        let (model, data, clock) = makeModel()
+        defer { model.close() }
+        await focus(model, clock)
+        await type("~/", model, clock)
+        let files = try openFiles(data, respond: try answering(listing([entry("docs", .symlink, target: .directory), entry("src")])))
+        await model.requestTaskForTesting?.value
+        #expect(files.requests.count == 1)
+
+        await type("~/Docs/", model, clock)
+        #expect(files.requests.count == 1)
+        #expect(model.sentListRequestCount == 1)
     }
 
     @Test(arguments: ["~//docs/x", "~/./docs/x", "~/src/../docs/x"])

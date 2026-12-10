@@ -73,7 +73,7 @@ nonisolated enum ServerFolderCompletion {
     /// Nil when nothing should be listed: relative text, any `..` component,
     /// a path that can't be resolved here, a path that may raise a privacy
     /// prompt on the server, or one that passes through a symlink seen in an
-    /// earlier listing. Suggestions are a convenience, so refusing too much is
+    /// earlier listing, in any case. Suggestions are a convenience, so refusing too much is
     /// fine: a `..` after a symlink makes the server list the target's parent.
     static func query(for text: String, symlinks: Set<String> = []) -> Query? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,7 +86,8 @@ nonisolated enum ServerFolderCompletion {
         if hasParentComponent(trimmed) || hasParentComponent(listPath) { return nil }
         guard let listKey = ProtectedServerPath.normalized(listPath) else { return nil }
         if ProtectedServerPath.mayPrompt(listPath) || ProtectedServerPath.mayPrompt(trimmed) { return nil }
-        if prefixes(of: listKey).contains(where: symlinks.contains) { return nil }
+        let foldedLinks = Set(symlinks.map(ProtectedServerPath.folded))
+        if prefixes(of: listKey).contains(where: { foldedLinks.contains(ProtectedServerPath.folded($0)) }) { return nil }
         return Query(listPath: listPath, stem: stem, includeHidden: stem.hasPrefix("."), base: base)
     }
 
