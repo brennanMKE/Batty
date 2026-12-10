@@ -58,8 +58,8 @@ public nonisolated struct GatewayRelay: Sendable {
             }
         case .pairStart, .pairConfirm, .pairCancel:
             return .failure(.other("pairing calls are handled by GatewayPairings"))
-        case .dataRequest:
-            return .failure(.other("data requests are handled by the data hub"))
+        case .dataRequest, .networkChanged:
+            return .failure(.other("data requests and network changes are handled by the data hub"))
         default:
             break
         }
@@ -119,7 +119,7 @@ public nonisolated struct GatewayRelay: Sendable {
 
     private func run(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
         switch call {
-        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest:
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged:
             return .servers(store.servers())
         case .info:
             return .info(try await client.info())

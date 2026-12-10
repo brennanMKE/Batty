@@ -13,17 +13,23 @@ public nonisolated struct GatewayStreamOpen: Codable, Sendable, Equatable {
     /// Attach as controller only if no other client controls the terminal
     /// (Belfry's `ifUncontrolled`); else the stream ends `.controlled`.
     public var ifUncontrolled: Bool
+    /// The app's last-seen output offset (Belfry's `since`, 0 on a first
+    /// attach). The gateway passes it on only to a server that lists
+    /// `stream.replayTruncation`; the stream then opens with a
+    /// `replayPosition` frame.
+    public var since: UInt64?
 
-    public init(streamID: UInt64, target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool = false) {
+    public init(streamID: UInt64, target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool = false, since: UInt64? = nil) {
         self.streamID = streamID
         self.target = target
         self.terminalID = terminalID
         self.role = role
         self.ifUncontrolled = ifUncontrolled
+        self.since = since
     }
 
     private enum CodingKeys: String, CodingKey {
-        case streamID, target, terminalID, role, ifUncontrolled
+        case streamID, target, terminalID, role, ifUncontrolled, since
     }
 
     public init(from decoder: any Decoder) throws {
@@ -34,6 +40,7 @@ public nonisolated struct GatewayStreamOpen: Codable, Sendable, Equatable {
         role = try container.decode(TerminalRole.self, forKey: .role)
         // Absent from an open sent by an app built before the flag existed.
         ifUncontrolled = try container.decodeIfPresent(Bool.self, forKey: .ifUncontrolled) ?? false
+        since = try container.decodeIfPresent(UInt64.self, forKey: .since)
     }
 }
 

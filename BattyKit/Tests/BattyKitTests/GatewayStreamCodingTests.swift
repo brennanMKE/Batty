@@ -38,6 +38,15 @@ nonisolated struct GatewayStreamCodingTests {
         #expect(try roundTrip(.streamOpen(open)) == .streamOpen(open))
     }
 
+    @Test func streamOpenRoundTripsSince() throws {
+        let open = GatewayStreamOpen(streamID: 3, target: GatewayServerTarget(pin: "aa11"), terminalID: "t1", role: .controller, since: 1234)
+        #expect(try roundTrip(.streamOpen(open)) == .streamOpen(open))
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(open)) as? [String: Any])
+        #expect(object.removeValue(forKey: "since") != nil)
+        let older = try JSONDecoder().decode(GatewayStreamOpen.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(older.since == nil)
+    }
+
     @Test func streamOpenWithoutIfUncontrolledDecodesAsFalse() throws {
         let open = GatewayStreamOpen(streamID: 3, target: GatewayServerTarget(pin: "aa11"), terminalID: "t1", role: .controller, ifUncontrolled: true)
         var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(open)) as? [String: Any])

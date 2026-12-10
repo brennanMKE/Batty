@@ -53,7 +53,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         case .success(let resolved):
             // Belfry refuses the flag with an observer attach.
             let ifUncontrolled = open.ifUncontrolled && open.role == .controller
-            let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled)
+            let replay = open.since.flatMap { since in offersReplayTruncation(resolved) ? StreamReplayRequest(since: since) : nil }
+            let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled, replay: replay)
             let started = lock.withLock { () -> Bool in
                 guard !closed else { return false }
                 self.stream = stream
@@ -63,10 +64,18 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 stream.close()
                 return
             }
-            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public)\(ifUncontrolled ? " ifUncontrolled" : "", privacy: .public) at \(resolved.address.host, privacy: .public)")
+            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public)\(ifUncontrolled ? " ifUncontrolled" : "", privacy: .public)\(replay != nil ? " since" : "", privacy: .public) at \(resolved.address.host, privacy: .public)")
             let task = Task { [self] in await run(stream, resolved: resolved) }
             lock.withLock { pump = task }
         }
+    }
+
+    /// Whether the server's last known `ServerInfo` lists
+    /// `stream.replayTruncation`. A server that refuses `since` (one whose
+    /// provider doesn't count output) leaves it out, so `since` goes only
+    /// where it is known to be taken; unknown details count as absent.
+    private func offersReplayTruncation(_ resolved: GatewayRelay.Resolved) -> Bool {
+        relay.store.server(pinHex: resolved.pin.hex)?.details?.capabilities?.contains(ServerCapability.streamReplayTruncation) ?? false
     }
 
     /// One `StreamFrame` from the app, sent in arrival order.
@@ -171,6 +180,12 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         // Belfry sends an `error` frame before a 4002 close, so this comes before the refusal.
         if case .controlled? = failure as? BelfryStreamEnd {
             end(.controlled, terminal: nil)
+            return
+        }
+        // A server restarting in place: the list lookup below would fail
+        // during the switch and hide the close code the app reconnects on.
+        if case .tryAgainLater? = failure as? BelfryStreamEnd, refusal == nil {
+            end(.failed(GatewayCallError(failure!)), terminal: nil)
             return
         }
         if let refusal {

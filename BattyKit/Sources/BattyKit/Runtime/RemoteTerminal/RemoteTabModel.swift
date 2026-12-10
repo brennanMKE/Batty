@@ -17,6 +17,8 @@ public final class RemoteTabModel {
     /// Refused input closes its burst after this long without more.
     static let burstQuiet: Duration = .seconds(3)
     static let readOnlyHintDuration: Duration = .seconds(4)
+    /// How long the missed-output sentence stays after a reconnect.
+    static let missedOutputDuration: Duration = .seconds(10)
     /// A demotion this soon after a key interrupted typing.
     static let typingWindow: TimeInterval = 10
 
@@ -62,6 +64,7 @@ public final class RemoteTabModel {
     @ObservationIgnored private var terminalIDWaiters: [UUID: @MainActor (String?) -> Void] = [:]
     @ObservationIgnored private var lastAppliedSequence: UInt64 = 0
     @ObservationIgnored private var lastDemotion: RemoteDemotion?
+    @ObservationIgnored private var lastMissedOutput: RemoteMissedOutput?
     /// When the user last aimed a key, paste or drop at this Tab.
     @ObservationIgnored private(set) var lastInputAt: Date?
     /// Open while a burst of refused input lasts; tests await it.
@@ -91,9 +94,10 @@ public final class RemoteTabModel {
     func updateServerName(_ name: String) {
         guard server.name != name else { return }
         server.name = name
-        if stripText != nil {
-            stripText = RemoteTabStatusText.strip(connection, server: name)
-        }
+        guard stripText != nil else { return }
+        // A live Tab's strip, the missed-output sentence, names no server.
+        if case .live = connection { return }
+        stripText = RemoteTabStatusText.strip(connection, server: name)
     }
 
     /// Calls `body` once with the server-reported folder, or with nil if
@@ -151,7 +155,7 @@ public final class RemoteTabModel {
     /// Try Again applies.
     public var canRetry: Bool {
         switch connection {
-        case .reconnecting, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused): true
+        case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused): true
         default: false
         }
     }
@@ -162,7 +166,7 @@ public final class RemoteTabModel {
         case .live(.controller): ("network", false)
         case .live(.observer): ("eye", false)
         case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true)
-        case .stopped: ("network.slash", false)
+        case .stopped, .unreachable: ("network.slash", false)
         case .ended: ("stop.circle", true)
         }
         return BattyTabChip.RemoteIndicator(systemImage: symbol, dimmed: dimmed, server: server.name)
@@ -252,12 +256,29 @@ public final class RemoteTabModel {
                 onCreateRefused?(server)
             }
         }
-        guard connection != snapshot.connection else { return }
-        connection = snapshot.connection
-        updateStrip()
-        if case .stopped(.createFailed(let error)) = connection,
-           RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
-            onCreateRefused?(server)
+        let missedOutput = snapshot.missedOutput.flatMap { $0 != lastMissedOutput ? $0 : nil }
+        if let missedOutput { lastMissedOutput = missedOutput }
+        if connection != snapshot.connection {
+            connection = snapshot.connection
+            updateStrip()
+            if case .stopped(.createFailed(let error)) = connection,
+               RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
+                onCreateRefused?(server)
+            }
+        }
+        if missedOutput != nil, case .live = connection { showMissedOutput() }
+    }
+
+    /// Says in the strip, for a while, that a reconnect's replay couldn't
+    /// cover everything since the Tab last saw output.
+    private func showMissedOutput() {
+        stripTask?.cancel()
+        stripText = RemoteTabStatusText.missedOutput
+        let clock = clock
+        stripTask = Task { [weak self] in
+            await clock.sleep(for: Self.missedOutputDuration)
+            guard !Task.isCancelled, let self, case .live = connection else { return }
+            stripText = nil
         }
     }
 
@@ -301,7 +322,7 @@ public final class RemoteTabModel {
         switch state {
         case .live:
             stripText = nil
-        case .stopped, .ended:
+        case .stopped, .ended, .unreachable:
             stripText = RemoteTabStatusText.strip(state, server: server.name)
         case .connecting, .reconnecting:
             // Already showing: a later attempt keeps the strip up.

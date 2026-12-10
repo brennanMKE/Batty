@@ -75,23 +75,25 @@ public protocol RemoteDataSubscription: AnyObject {
 /// site for data subscriptions (`docs/feature-flags.md`).
 @MainActor
 public final class GatewayRemoteData: RemoteDataSubscribing {
-    public static let shared = GatewayRemoteData(client: .shared) {
+    public static let shared = GatewayRemoteData(client: .shared, network: .shared) {
         SettingsPreference.remoteViewsEnabled(flags: .resolved(), defaults: .standard,
                                               hasPairedServer: !RemoteServerDirectory.shared.servers.isEmpty)
     }
 
     private let client: GatewayClient
+    private let network: RemoteNetworkCoordinator?
     private let isEnabled: @MainActor () -> Bool
 
-    init(client: GatewayClient, isEnabled: @escaping @MainActor () -> Bool) {
+    init(client: GatewayClient, network: RemoteNetworkCoordinator? = nil, isEnabled: @escaping @MainActor () -> Bool) {
         self.client = client
+        self.network = network
         self.isEnabled = isEnabled
     }
 
     public func subscribe(server: RemoteServerRef, open: DataOpen, paused: Bool,
                           onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) -> (any RemoteDataSubscription)? {
         guard isEnabled() else { return nil }
-        return GatewayRemoteDataSubscription(client: client, server: server, open: open, paused: paused, onEvent: onEvent)
+        return GatewayRemoteDataSubscription(client: client, server: server, open: open, paused: paused, network: network, onEvent: onEvent)
     }
 }
 
@@ -112,8 +114,12 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
     private(set) var isPaused: Bool
     private(set) var isCancelled = false
     private var isEnded = false
+    /// Keeps the network watched while the subscription lives; the gateway
+    /// reconnects it when the network comes back.
+    private let network: RemoteNetworkCoordinator?
+    private let presence = RemoteNetworkPresence()
 
-    init(client: GatewayClient, server: RemoteServerRef, open: DataOpen, paused: Bool,
+    init(client: GatewayClient, server: RemoteServerRef, open: DataOpen, paused: Bool, network: RemoteNetworkCoordinator? = nil,
          onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) {
         let target = Target()
         // The client calls this on its queue, in order; main-queue hops keep
@@ -126,12 +132,15 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
         label = "\(open.service)/\(open.version) #\(handle.subscriptionID) on \(server.logLabel)"
         self.onEvent = onEvent
         isPaused = paused
+        self.network = network
         target.subscription = self
+        network?.register(presence)
         logger.info("subscribe \(self.label, privacy: .public)\(paused ? " paused" : "", privacy: .public)")
     }
 
     deinit {
         handle.close()
+        network?.unregister(presence)
     }
 
     func setPaused(_ paused: Bool) {
@@ -145,6 +154,7 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
         isCancelled = true
         onEvent = nil
         handle.close()
+        network?.unregister(presence)
         logger.info("cancel \(self.label, privacy: .public)")
     }
 
@@ -185,6 +195,7 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
         case .ended(let reason):
             isEnded = true
             self.onEvent = nil
+            network?.unregister(presence)
             let error = RemoteTerminalError(dataEnded: reason, serverName: serverName)
             logger.notice("ended \(self.label, privacy: .public): \(error.kind.rawValue, privacy: .public)")
             onEvent(.ended(error))

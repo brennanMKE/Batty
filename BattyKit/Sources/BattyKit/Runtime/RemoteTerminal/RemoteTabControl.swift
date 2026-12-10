@@ -80,7 +80,7 @@ public nonisolated enum RemoteTabControl {
             guard observedSlot == nil, canControlOnServer else { return nil }
             if control?.creatorIsMine == false || control?.creatorOnlyByOther == true { return nil }
             return .takeControl
-        case .connecting, .reconnecting, .stopped, .ended:
+        case .connecting, .reconnecting, .unreachable, .stopped, .ended:
             return nil
         }
     }

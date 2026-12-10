@@ -112,6 +112,16 @@ struct RemoteTabTests {
         #expect(store.windows[0].closeFocusedItemTitle == "Close Tab")
     }
 
+    @Test func unreachableTabClosesAsDisconnect() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = try #require(store.openRemoteTerminal(spec(), inPaneID: pane.id))
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .unreachable))
+        #expect(tab.remote?.connection == .unreachable)
+        #expect(store.windows[0].closeFocusedItemTitle == "Disconnect")
+    }
+
     @Test func newTabDoesNotInheritARemoteWorkingDirectory() throws {
         defer { testDefaults.tearDown() }
         let pane = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
@@ -633,5 +643,45 @@ struct RemoteTabModelTests {
         model.cancelTerminalIDWait(token)
         model.apply(RemoteTerminalSnapshot(terminalID: "t9", connection: .connecting))
         #expect(answers.isEmpty)
+    }
+
+    @Test func unreachableStripShowsAtOnceAndNamesTheServer() {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        model.apply(snapshot(.unreachable))
+        #expect(model.stripText == "gordon isn't reachable on this network. Batty will reconnect when the network changes.")
+        #expect(model.statusLine == model.stripText)
+        #expect(clock.pendingCount == 0)
+    }
+
+    @Test func unreachableOffersTryAgain() {
+        let model = model()
+        model.apply(snapshot(.unreachable))
+        #expect(model.canRetry)
+    }
+
+    @Test func unreachableGlyphIsNetworkSlash() {
+        let model = model()
+        model.apply(snapshot(.unreachable))
+        #expect(model.chipIndicator.systemImage == "network.slash")
+        #expect(!model.chipIndicator.dimmed)
+    }
+
+    @Test func missedOutputShowsInTheStripThenClears() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        var live = snapshot(.live(.controller))
+        live.missedOutput = RemoteMissedOutput(sequence: 1, droppedBytes: 4096)
+        model.apply(live)
+        #expect(model.stripText == "Some output was missed while disconnected.")
+        // The same report again doesn't show it again.
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: RemoteTabModel.missedOutputDuration) == 1)
+        await model.stripTask?.value
+        #expect(model.stripText == nil)
+        model.apply(live)
+        #expect(model.stripText == nil)
     }
 }

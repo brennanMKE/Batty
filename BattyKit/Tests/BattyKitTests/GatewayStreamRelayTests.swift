@@ -18,9 +18,9 @@ nonisolated struct GatewayStreamRelayTests {
         var opened: OpenedStream
     }
 
-    private func attach(_ harness: RelayHarness, target: GatewayServerTarget = RelayHarness.target, role: TerminalRole = .controller, ifUncontrolled: Bool = false) async throws -> Attached {
+    private func attach(_ harness: RelayHarness, target: GatewayServerTarget = RelayHarness.target, role: TerminalRole = .controller, ifUncontrolled: Bool = false, since: UInt64? = nil) async throws -> Attached {
         let events = AsyncMailbox<GatewayStreamEvent>()
-        let handle = harness.client.openStream(target: target, terminalID: "t1", role: role, ifUncontrolled: ifUncontrolled) { events.put($0) }
+        let handle = harness.client.openStream(target: target, terminalID: "t1", role: role, ifUncontrolled: ifUncontrolled, since: since) { events.put($0) }
         let opened = try #require(await harness.fake.openedStreams.next())
         return Attached(handle: handle, events: events, opened: opened)
     }
@@ -256,5 +256,69 @@ nonisolated struct GatewayStreamRelayTests {
         #expect(await peer.messages.next(where: { if case .streamData = $0 { true } else { false } }) != nil)
         opened.stream.close()
         peer.close()
+    }
+
+    // MARK: - #0846
+
+    @Test func tryAgainLaterBeforeReplayEndsWithoutTheListLookup() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.tryAgainLater(reason: "server restarting"))
+        guard case (.failed(let error), nil)? = await ended(attached.events) else {
+            Issue.record("expected a failure")
+            harness.client.stop()
+            return
+        }
+        #expect(error.isServerRestarting)
+        #expect(!harness.fake.calls.contains(.terminals([:])))
+        harness.client.stop()
+    }
+
+    @Test func tryAgainLaterAfterReplayEndsAsServerRestarting() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.tryAgainLater(reason: "server restarting"))
+        guard case (.failed(let error), nil)? = await ended(attached.events) else {
+            Issue.record("expected a failure")
+            harness.client.stop()
+            return
+        }
+        #expect(RemoteStopReason.classify(.failed(error)) == .reconnectNow)
+        harness.client.stop()
+    }
+
+    @Test func sinceReachesAServerThatOffersReplayTruncation() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.streamIfUncontrolled, ServerCapability.streamReplayTruncation]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, since: 42)
+        #expect(attached.opened.replay == StreamReplayRequest(since: 42))
+        let position = ReplayPosition(start: 40, end: 42, truncated: false, droppedBytes: 0)
+        attached.opened.stream.yield(.replayPosition(position), .replay(Data("ab".utf8)), .replayEnd)
+        #expect(await attached.events.next() == .frame(.replayPosition(position)))
+        #expect(await attached.events.next() == .frame(.replay(Data("ab".utf8))))
+        harness.client.stop()
+    }
+
+    @Test func sinceIsDroppedForAServerWithoutTheCapability() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.streamIfUncontrolled]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, since: 42)
+        #expect(attached.opened.replay == nil)
+        harness.client.stop()
+    }
+
+    @Test func sinceIsDroppedWhileTheServersCapabilitiesAreUnknown() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness, since: 0)
+        #expect(attached.opened.replay == nil)
+        harness.client.stop()
     }
 }

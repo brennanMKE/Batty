@@ -306,7 +306,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
 
     /// Opens a terminal stream. `events` runs on `queue`, in order; while not
     /// connected it gets `.ended(.failed(.gatewayUnavailable))` at once.
-    func openStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool = false, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> GatewayStreamHandle {
+    func openStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool = false, since: UInt64? = nil, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> GatewayStreamHandle {
         let id = streamIDs.next()
         queue.async { [self] in
             guard case .connected = status, fd >= 0 else {
@@ -314,7 +314,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
                 return
             }
             streams[id] = events
-            write(.streamOpen(GatewayStreamOpen(streamID: id, target: target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled)))
+            write(.streamOpen(GatewayStreamOpen(streamID: id, target: target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since)))
         }
         return GatewayStreamHandle(streamID: id, client: self)
     }

@@ -187,7 +187,12 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             logger.info("hello from \(hello.clientKind, privacy: .public); key ready=\(key.isReady, privacy: .public)")
             send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key)), to: client)
         case .request(let request) where client.greeted:
-            start(request, for: client)
+            if case .networkChanged(let online) = request.call {
+                dataHub().networkChanged(online: online)
+                respond(request.id, .success(.done), to: client)
+            } else {
+                start(request, for: client)
+            }
         case .streamOpen(let open) where client.greeted:
             openStream(open, for: client)
         case .streamData(let streamID, let frame) where client.greeted:

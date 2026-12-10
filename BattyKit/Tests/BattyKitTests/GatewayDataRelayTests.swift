@@ -1067,6 +1067,89 @@ nonisolated struct GatewayDataRelayTests {
         #expect(harness.fake.dataLinkOpenCount == 1)
         harness.client.stop()
     }
+
+    // MARK: - Network changes (#0846)
+
+    private func network(_ harness: RelayHarness, online: Bool) async throws {
+        #expect(try await harness.call(.networkChanged(online: online)).get() == .done)
+    }
+
+    @Test func networkOfflineCancelsTheWaitingRetryAndReportsNotRetrying() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.end(.failed(code: nil, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        try await network(harness, online: false)
+        let parked = try #require(await interrupted(subscribed.events))
+        #expect(!parked.retrying)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(await harness.dataClock.advance(by: .seconds(60)) == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func failureWhileOfflineDoesNotStartABackoff() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        try await network(harness, online: false)
+        link.end(.failed(code: nil, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).retrying == false)
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func networkOnlineReconnectsAWaitingLinkAtOnceWithTheAttemptReset() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.end(.failed(code: nil, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).attempt == 1)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        try await network(harness, online: true)
+        let (next, _) = try await nextLive(harness, subscribed)
+        #expect(harness.dataClock.pendingCount == 0)
+        next.end(.failed(code: nil, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).attempt == 1)
+        harness.client.stop()
+    }
+
+    @Test func networkOnlineReconnectsALinkParkedWhileOffline() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        try await network(harness, online: false)
+        link.end(.failed(code: nil, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).retrying == false)
+        try await network(harness, online: true)
+        _ = try await nextLive(harness, subscribed)
+        harness.client.stop()
+    }
+
+    @Test func networkOnlineLeavesLiveLinksAlone() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        _ = try await openLive(harness)
+        try await network(harness, online: true)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func networkOnlineWithEverySubscriberPausedWaitsForAResume() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, belfry) = try await openLive(harness)
+        subscribed.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        link.end(.failed(code: 1006, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).retrying == false)
+        try await network(harness, online: true)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
 }
 
 /// `GatewayClient`'s data side against a raw peer playing the gateway.

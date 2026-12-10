@@ -18,8 +18,9 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput
     /// Opens a terminal stream; the WebSocket connects in the background.
     /// With `ifUncontrolled`, a controller attach is refused (4002) while
-    /// another client controls the terminal.
-    func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool) -> any BelfryStreaming
+    /// another client controls the terminal. With `replay`, the stream opens
+    /// with a `replayPosition` frame.
+    func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?) -> any BelfryStreaming
     /// Opens a new `/v1/connect` data connection and waits for the server's
     /// `hello`. Not Belfry's `openDataConnection()`: same job, another type.
     func openDataLink() async throws -> any BelfryDataLinking
@@ -80,8 +81,8 @@ nonisolated extension BelfryClient: BelfryServerCalling {
         return output
     }
 
-    public func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool) -> any BelfryStreaming {
-        stream(id, role: role, ifUncontrolled: ifUncontrolled)
+    public func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?) -> any BelfryStreaming {
+        stream(id, role: role, ifUncontrolled: ifUncontrolled, replay: replay)
     }
 
     public func openDataLink() async throws -> any BelfryDataLinking {

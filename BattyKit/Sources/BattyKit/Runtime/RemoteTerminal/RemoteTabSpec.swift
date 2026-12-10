@@ -2,7 +2,7 @@
 
 import Foundation
 
-/// What a remote Tab is built from. `channel` and `clock` are seams for
+/// What a remote Tab is built from. `channel`, `clock` and `network` are seams for
 /// tests; `controls` is the app's registry of live remote Tabs.
 public struct RemoteTabSpec {
     public var server: RemoteServerRef
@@ -10,10 +10,14 @@ public struct RemoteTabSpec {
     var channel: any RemoteGatewayChannel = GatewayClient.shared
     var clock: any SchedulingClock = SystemClock()
     var controls: RemoteControlRegistry? = nil
+    /// Reconnects the Tab when the network changes; nil in tests that don't
+    /// script the network.
+    var network: RemoteNetworkCoordinator?
 
     public init(server: RemoteServerRef, request: RemoteTerminalRequest) {
         self.server = server
         self.request = request
+        network = .shared
     }
 
     init(server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock) {

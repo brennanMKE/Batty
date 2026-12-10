@@ -60,15 +60,15 @@ extension GatewayCallError {
         } else if let end = error as? BelfryStreamEnd {
             switch end {
             case .permissionsChanged(let reason):
-                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.permissionsChanged, message: reason)
+                self = .transport(domain: Self.belfryStreamDomain, code: BelfryCloseCode.permissionsChanged, message: reason)
             case .policy(let reason):
-                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.policy, message: reason)
+                self = .transport(domain: Self.belfryStreamDomain, code: BelfryCloseCode.policy, message: reason)
             case .tryAgainLater(let reason):
-                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.tryAgainLater, message: reason)
+                self = .transport(domain: Self.belfryStreamDomain, code: BelfryCloseCode.tryAgainLater, message: reason)
             case .controlled(let reason):
-                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.controlled, message: reason)
+                self = .transport(domain: Self.belfryStreamDomain, code: BelfryCloseCode.controlled, message: reason)
             case .closed(let code, let reason):
-                self = .transport(domain: "BelfryStream", code: code, message: reason)
+                self = .transport(domain: Self.belfryStreamDomain, code: code, message: reason)
             }
         } else if error is CancellationError {
             self = .other("cancelled")

@@ -21,6 +21,7 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
         var terminalID: String
         var role: TerminalRole
         var ifUncontrolled: Bool
+        var since: UInt64? = nil
         var events: @Sendable (GatewayStreamEvent) -> Void
         var handle: FakeRemoteHandle
     }
@@ -36,9 +37,9 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
 
     func awaitConnected() async -> GatewayClient.Status { lock.withLock { currentStatus } }
 
-    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
         let handle = FakeRemoteHandle()
-        opens.put(Open(terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, events: events, handle: handle))
+        opens.put(Open(terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, events: events, handle: handle))
         return handle
     }
 
@@ -83,9 +84,9 @@ nonisolated struct RemoteTerminalBridgeTests {
         let states = AsyncMailbox<RemoteTerminalSnapshot>()
         let bridge: RemoteTerminalBridge
 
-        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil) {
+        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil) {
             let states = states
-            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls) { states.put($0) }
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network) { states.put($0) }
             bridge.setSink(sink)
         }
 
@@ -279,6 +280,7 @@ nonisolated struct RemoteTerminalBridgeTests {
 
     @Test func dropSchedulesReconnectOnTheClock() async throws {
         let harness = Harness()
+        harness.channel.reply(Self.listing([Self.info()]))
         let first = try await harness.start()
         first.events(.frame(.replay(Data("a".utf8))))
         first.events(.frame(.replayEnd))
@@ -339,9 +341,10 @@ nonisolated struct RemoteTerminalBridgeTests {
 
     @Test func formerControllerReattachesAsObserverWhenSomeoneElseControls() async throws {
         let harness = Harness()
+        harness.channel.reply(Self.listing([Self.info(controller: "MacBook Pro")]))
         let first = try await harness.start()
-        let other = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: "MacBook Pro")
-        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: other))
+        first.events(.frame(.replayEnd))
+        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
         #expect(await harness.clock.waitForSleepers(1))
         #expect(await harness.clock.advance(by: .seconds(1)) == 1)
         let second = try await harness.nextOpen()
@@ -799,7 +802,8 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(open.role == .observer)
     }
 
-    @Test func restoredTabReconnectsWithoutProbingAfterItsFirstReplay() async throws {
+    /// Every automatic controller reconnect after live asks the server again (#0846).
+    @Test func restoredTabProbesAgainOnAControllerReconnect() async throws {
         let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
         harness.channel.reply(Self.listing([Self.info()]))
         let first = try await harness.start()
@@ -811,7 +815,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(await harness.clock.advance(by: .seconds(1)) == 1)
         let second = try await harness.nextOpen()
         #expect(second.role == .controller)
-        #expect(harness.channel.calls.buffered.isEmpty)
+        #expect(Self.isList(await harness.channel.calls.next()))
     }
 
     @Test func persistedRecordIsNilWithoutATerminalIDOrAfterGone() async throws {
@@ -1160,7 +1164,8 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(!harness.channel.calls.buffered.contains { if case .info = $0 { true } else { false } })
     }
 
-    @Test func reconnectedSlotReconnectsPlainlyAfterItsFirstReplay() async throws {
+    /// The reconnect's probe, not the slot rule, decides the flag (#0846).
+    @Test func reconnectedSlotReconnectsIfUncontrolledAfterItsFirstReplay() async throws {
         let harness = Self.slotHarness([Self.slotInfo("mine")], capabilities: Self.offered)
         let first = try await harness.start()
         #expect(first.ifUncontrolled)
@@ -1170,7 +1175,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(await harness.clock.advance(by: .seconds(1)) == 1)
         let second = try await harness.nextOpen()
         #expect(second.role == .controller)
-        #expect(!second.ifUncontrolled)
+        #expect(second.ifUncontrolled)
     }
 }
 

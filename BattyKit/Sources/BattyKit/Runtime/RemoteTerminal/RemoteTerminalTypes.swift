@@ -152,13 +152,17 @@ public nonisolated enum RemoteConnectionState: Sendable, Equatable {
     case connecting
     case live(TerminalRole)
     case reconnecting(attempt: Int)
+    /// The server can't be reached on the network this Mac is on, or the Mac
+    /// has no network: no retries until the network changes. The terminal
+    /// keeps running on the server.
+    case unreachable
     case stopped(RemoteStopReason)
     case ended(exitCode: Int32)
 
     /// Disconnect, not Close, is what closing such a Tab does.
     public var isConnectedOrConnecting: Bool {
         switch self {
-        case .connecting, .live, .reconnecting: true
+        case .connecting, .live, .reconnecting, .unreachable: true
         case .stopped, .ended: false
         }
     }
@@ -169,6 +173,21 @@ nonisolated enum RemoteRetryDecision: Sendable, Equatable {
     case stop(RemoteStopReason)
     /// Another client controls the terminal: attach as observer at once.
     case observe
+    /// The server is restarting in place (1013): reconnect without waiting.
+    case reconnectNow
+}
+
+/// A reconnect whose replay started after the output this Tab last saw:
+/// `droppedBytes` fell out of the server's replay buffer meanwhile.
+public nonisolated struct RemoteMissedOutput: Sendable, Equatable {
+    /// Bumped on each such reconnect, so each one is reported once.
+    public var sequence: Int
+    public var droppedBytes: UInt64
+
+    public init(sequence: Int, droppedBytes: UInt64) {
+        self.sequence = sequence
+        self.droppedBytes = droppedBytes
+    }
 }
 
 extension RemoteStopReason {
@@ -185,6 +204,7 @@ extension RemoteStopReason {
         case .controlled:
             return .observe
         case .failed(let error):
+            if error.isServerRestarting { return .reconnectNow }
             switch error {
             case .notPaired:
                 return .stop(.notPaired)
@@ -232,6 +252,8 @@ public nonisolated enum RemoteTabStatusText {
         }
     }
 
+    public static var missedOutput: String { String(localized: "Some output was missed while disconnected.") }
+
     static func takeControlText(_ reason: RemoteStopReason, server: String) -> String {
         switch reason {
         case .refused(let text): String(localized: "\(server) refused control: \(text)")
@@ -245,6 +267,7 @@ public nonisolated enum RemoteTabStatusText {
         case .connecting: String(localized: "Connecting to \(server)…")
         case .live: ""
         case .reconnecting: String(localized: "Reconnecting to \(server)…")
+        case .unreachable: String(localized: "\(server) isn't reachable on this network. Batty will reconnect when the network changes.")
         case .stopped(.gone): String(localized: "This terminal no longer exists on \(server).")
         case .stopped(.refused(let text)): String(localized: "\(server) refused the connection: \(text)")
         case .stopped(.notPaired): String(localized: "This Mac isn't paired with \(server).")

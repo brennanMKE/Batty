@@ -158,6 +158,9 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     private let onDataPulled: (@Sendable (UInt64) -> Void)?
     private var links: [String: Link] = [:]
     private var subscribers: [SubscriberKey: Subscriber] = [:]
+    /// The app said the Mac has no network (or is asleep): a failed link
+    /// waits for `networkChanged(online: true)` instead of backing off.
+    private var offline = false
 
     public init(queue: DispatchQueue, clock: any GatewayClock, linger: Duration = .seconds(30), onDataPulled: (@Sendable (UInt64) -> Void)? = nil) {
         self.queue = queue
@@ -295,6 +298,55 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let link = links[pin.lowercased()] else { return }
         finish(link, .failed(.notPaired(pin: pin)))
+    }
+
+    /// The app's network signal. Offline: every waiting retry stops and its
+    /// subscribers hear the link isn't retrying. Online: every link that
+    /// failed and has an unpaused subscriber reconnects now, its backoff
+    /// started over. Live and lingering links are left alone.
+    public func networkChanged(online: Bool) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        offline = !online
+        if !online {
+            var parked = 0
+            for link in links.values {
+                guard case .waiting(let task) = link.state else { continue }
+                task.cancel()
+                link.generation += 1
+                link.state = .idle
+                parked += 1
+                notifyInterrupted(link, retrying: false)
+            }
+            logger.notice("network changed: online=false; \(parked, privacy: .public) links stop retrying")
+            return
+        }
+        var reconnecting = 0
+        for link in links.values where hasUnpaused(link) {
+            switch link.state {
+            case .waiting(let task):
+                task.cancel()
+                link.generation += 1
+            case .idle where link.lastError != nil:
+                break
+            default:
+                continue
+            }
+            link.state = .idle
+            link.attempt = 0
+            reconnecting += 1
+            connect(link)
+        }
+        logger.notice("network changed: online=true; reconnecting \(reconnecting, privacy: .public) links")
+    }
+
+    private func notifyInterrupted(_ link: Link, retrying: Bool) {
+        guard let error = link.lastError else { return }
+        for share in link.shares.values {
+            for subscriber in all(share) {
+                subscriber.outbox.send(.dataInterrupted(GatewayDataInterrupted(subscriptionID: subscriber.key.subscriptionID, error: error,
+                                                                                attempt: link.attempt, retrying: retrying)))
+            }
+        }
     }
 
     /// Runs a request on the subscription's Belfry subscription. Call from any task.
@@ -703,8 +755,11 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         case .retry(let error), .reconnectNow(let error):
             link.attempt += 1
             link.lastError = error
-            let retrying = hasUnpaused(link)
-            if retrying {
+            let retrying = hasUnpaused(link) && !offline
+            if offline {
+                link.state = .idle
+                logger.notice("data connection to \(link.prefix, privacy: .public): attempt \(link.attempt, privacy: .public) failed while offline; it waits for the network")
+            } else if retrying {
                 link.generation += 1
                 let generation = link.generation
                 let delay = GatewayDataBackoff.delay(attempt: link.attempt)
@@ -720,12 +775,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
                 link.state = .idle
                 logger.notice("data connection to \(link.prefix, privacy: .public): attempt \(link.attempt, privacy: .public) failed; every subscriber is paused, so it waits for a resume")
             }
-            for share in link.shares.values {
-                for subscriber in all(share) {
-                    subscriber.outbox.send(.dataInterrupted(GatewayDataInterrupted(subscriptionID: subscriber.key.subscriptionID, error: error,
-                                                                                    attempt: link.attempt, retrying: retrying)))
-                }
-            }
+            notifyInterrupted(link, retrying: retrying)
         }
     }
 

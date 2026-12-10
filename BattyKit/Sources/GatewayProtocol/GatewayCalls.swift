@@ -167,6 +167,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// A request on one of this channel's data subscriptions; answered with
     /// `.dataResponse`.
     case dataRequest(subscriptionID: UInt64, DataRequest)
+    /// The Mac lost or regained the network (or slept or woke): data
+    /// subscriptions stop retrying while offline and reconnect at once when
+    /// it is back. Answered with `.done`.
+    case networkChanged(online: Bool)
 
     /// For logs: never the arguments.
     public var kind: String {
@@ -185,12 +189,13 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .pairConfirm: "pairConfirm"
         case .pairCancel: "pairCancel"
         case .dataRequest: "dataRequest"
+        case .networkChanged: "networkChanged"
         }
     }
 
     public var target: GatewayServerTarget? {
         switch self {
-        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest: nil
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .output(let target, _, _): target
         }
@@ -276,6 +281,15 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     /// A `dataRequest` named a subscription that isn't open, or is reconnecting.
     case dataSubscriptionNotLive
     case other(String)
+
+    /// The `transport` domain of a Belfry stream's close code.
+    public static let belfryStreamDomain = "BelfryStream"
+    /// Belfry's 1013 close: the server is restarting in place, keeping every
+    /// terminal, or the client fell too far behind.
+    public var isServerRestarting: Bool {
+        if case .transport(Self.belfryStreamDomain, BelfryCloseCode.tryAgainLater, _) = self { return true }
+        return false
+    }
 }
 
 public nonisolated enum GatewayResult: Codable, Sendable, Equatable {

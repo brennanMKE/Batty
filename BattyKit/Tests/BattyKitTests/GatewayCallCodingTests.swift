@@ -52,6 +52,15 @@ nonisolated struct GatewayCallCodingTests {
         for reply in replies { #expect(try roundTrip(reply) == reply) }
     }
 
+    @Test func networkChangedRoundTrips() throws {
+        for online in [true, false] {
+            let call = GatewayCall.networkChanged(online: online)
+            #expect(try roundTrip(call) == call)
+            #expect(call.target == nil)
+            #expect(call.kind == "networkChanged")
+        }
+    }
+
     @Test func infoFromAnOlderServerDecodesWithoutPlatformOrCapabilities() throws {
         let json = #"{"name":"mini","serverVersion":"1","protocolMin":1,"protocolMax":1,"keyHash":"aa11"}"#
         let decoded = try BelfryJSON.decoder().decode(ServerInfo.self, from: Data(json.utf8))
