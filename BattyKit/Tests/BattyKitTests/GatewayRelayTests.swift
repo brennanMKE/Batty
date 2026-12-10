@@ -374,7 +374,6 @@ nonisolated struct GatewayRelayTests {
             Issue.record("expected gatewayUnavailable")
             return
         }
-        Darwin.close(opener.peerFD)
     }
 
     @Test func callWhileDisconnectedFailsAtOnce() async {
@@ -416,6 +415,5 @@ nonisolated struct GatewayRelayTests {
         }
         #expect(error.code == .helloRequired)
         #expect(await peer.closed.next() == true)
-        Darwin.close(peerFD)
     }
 }

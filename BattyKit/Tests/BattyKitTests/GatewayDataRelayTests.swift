@@ -682,7 +682,6 @@ nonisolated struct GatewayDataRelayTests {
         #expect(seqs.last == 50)
         belfry.finish()
         peer.close()
-        Darwin.close(peerFD)
     }
 
     /// Two Panes on one server becoming visible together: the second resume
@@ -835,7 +834,6 @@ nonisolated struct GatewayDataRelayTests {
         #expect(after == [100])
         fresh.finish()
         peer.close()
-        Darwin.close(peerFD)
     }
 
     @Test func terminalStreamKeepsFlowingWhileASubscriptionIsBackedUp() async throws {
@@ -884,7 +882,6 @@ nonisolated struct GatewayDataRelayTests {
         opened.stream.close()
         belfry.finish()
         peer.close()
-        Darwin.close(peerFD)
     }
 
     // MARK: - Parked (#0903)

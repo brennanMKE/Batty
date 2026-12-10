@@ -42,17 +42,27 @@ nonisolated struct FailingGatewayOpener: GatewayChannelOpening {
 }
 
 /// Plays one end of the channel with blocking reads on a background thread.
+///
+/// The peer owns `fd`: its reader thread closes it once its loop ends, so the
+/// number stays allocated while the reader may still call `read`. Callers
+/// never `Darwin.close` it; they call `close()` and may await `closed`. A
+/// number closed by hand under a running reader can be reused by another
+/// test's socket, and the stale reader then takes that socket's bytes.
 nonisolated final class RawGatewayPeer: @unchecked Sendable {
     let fd: Int32
     let messages = AsyncMailbox<GatewayMessage>()
     let closed = AsyncMailbox<Bool>()
+    private let lock = NSLock()
+    private var released = false
 
-    init(fd: Int32) {
+    /// `beforeRead` runs on the reader thread before each `read`.
+    init(fd: Int32, beforeRead: (@Sendable () -> Void)? = nil) {
         self.fd = fd
         Thread.detachNewThread { [self] in
             var decoder = GatewayFrameDecoder()
             var buffer = [UInt8](repeating: 0, count: 4096)
             while true {
+                beforeRead?()
                 let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
                 if count < 0, errno == EINTR { continue }
                 guard count > 0, let frames = try? decoder.append(Data(buffer[0..<count])) else { break }
@@ -60,17 +70,65 @@ nonisolated final class RawGatewayPeer: @unchecked Sendable {
                     if let message = try? GatewayMessage(frame: frame) { messages.put(message) }
                 }
             }
+            lock.withLock {
+                released = true
+                Darwin.close(fd)
+            }
             closed.put(true)
         }
     }
 
+    /// Holds the lock across a blocking `write`, which is fine for the small
+    /// control frames tests send; a large send would hold off `close()`.
     func send(_ message: GatewayMessage) {
         let data = message.encoded()
-        _ = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        lock.withLock {
+            guard !released else { return }
+            _ = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        }
     }
 
+    /// Ends the reader: a blocked `read` wakes and the next one returns 0.
     func close() {
-        shutdown(fd, SHUT_RDWR)
+        lock.withLock {
+            guard !released else { return }
+            shutdown(fd, SHUT_RDWR)
+        }
+    }
+}
+
+/// `RawGatewayPeer` keeps its descriptor number until its reader has stopped.
+nonisolated struct RawGatewayPeerTests {
+    @Test func closeKeepsTheDescriptorUntilItsReaderStops() async {
+        let (a, b) = GatewaySocketPair.make()
+        let gate = DispatchSemaphore(value: 0)
+        // Parks the reader before its first `read`: between reads.
+        let peer = RawGatewayPeer(fd: a, beforeRead: { gate.wait() })
+        defer { gate.signal() }
+        peer.close()
+        #expect(fcntl(a, F_GETFD) != -1)
+        gate.signal()
+        #expect(await peer.closed.next() == true)
+        #expect(peer.messages.buffered.isEmpty)
+        Darwin.close(b)
+    }
+
+    @Test func sendAfterTheReaderStoppedWritesNothing() async {
+        let (a, b) = GatewaySocketPair.make()
+        let peer = RawGatewayPeer(fd: a)
+        Darwin.close(b)
+        #expect(await peer.closed.next() == true)
+        // May reuse `a`'s number.
+        let (c, d) = GatewaySocketPair.make()
+        peer.send(.hello(GatewayHello(protocolVersion: GatewayProtocolVersion.current, clientKind: "test")))
+        for end in [c, d] {
+            var byte: UInt8 = 0
+            let count = recv(end, &byte, 1, MSG_DONTWAIT)
+            let error = errno
+            #expect(count == -1 && error == EAGAIN, "fd \(end) got \(count) bytes")
+        }
+        Darwin.close(c)
+        Darwin.close(d)
     }
 }
 
@@ -181,7 +239,6 @@ nonisolated struct GatewayChannelTests {
         }
         #expect(error.code == .helloRequired)
         #expect(await peer.closed.next() == true)
-        Darwin.close(peerFD)
     }
 
     @Test func gatewayClosingMarksUnavailable() async {
@@ -199,7 +256,6 @@ nonisolated struct GatewayChannelTests {
         peer.close()
         let status = await box.next { if case .unavailable = $0 { true } else { false } }
         #expect(status != nil)
-        Darwin.close(opener.peerFD)
     }
 
     @Test func openerFailureMarksUnavailable() async {
@@ -226,7 +282,6 @@ nonisolated struct GatewayChannelTests {
         let status = await box.next { if case .unavailable = $0 { true } else { false } }
         #expect(status == .unavailable("The Remote Terminals helper didn't answer."))
         #expect(await peer.closed.next() == true)
-        Darwin.close(opener.peerFD)
     }
 
     @Test func stopDisablesAndClosesTheSocket() async {
@@ -241,7 +296,6 @@ nonisolated struct GatewayChannelTests {
         let status = await box.next { $0 == .disabled }
         #expect(status == .disabled)
         #expect(await peer.closed.next() == true)
-        Darwin.close(opener.peerFD)
     }
 
     @Test func lastClientClosingCallsOnIdle() async {
@@ -273,7 +327,7 @@ nonisolated struct GatewayChannelStreamTests {
         client.start()
         guard case .hello? = await peer.messages.next() else { throw CancellationError() }
         peer.send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey)))
-        #expect(await client.awaitConnected() != .connecting)
+        guard case .connected = await client.awaitConnected() else { throw CancellationError() }
         return Connected(client: client, peer: peer, opener: opener)
     }
 
@@ -291,7 +345,7 @@ nonisolated struct GatewayChannelStreamTests {
         #expect(await waiting.value == .failure(.gatewayUnavailable(reason: "cancelled")))
         #expect(await client.pendingCallCount() == 0)
         client.stop()
-        Darwin.close(connected.opener.peerFD)
+        connected.peer.close()
     }
 
     @Test func finishedCallLeavesNoCancellationState() async throws {
@@ -310,7 +364,7 @@ nonisolated struct GatewayChannelStreamTests {
         waiting.cancel()
         #expect(await client.pendingCallCount() == 0)
         client.stop()
-        Darwin.close(connected.opener.peerFD)
+        connected.peer.close()
     }
 
     @Test func gatewayClosingEndsOpenStreams() async throws {
@@ -318,7 +372,7 @@ nonisolated struct GatewayChannelStreamTests {
         let events = AsyncMailbox<GatewayStreamEvent>()
         _ = connected.client.openStream(target: GatewayServerTarget(pin: "aa"), terminalID: "t1", role: .observer) { events.put($0) }
         guard case .streamOpen(let open)? = await connected.peer.messages.next() else {
-            Issue.record("no streamOpen")
+            Issue.record("no streamOpen; events: \(events.buffered)")
             return
         }
         #expect(open.role == .observer)
@@ -327,7 +381,6 @@ nonisolated struct GatewayChannelStreamTests {
             Issue.record("expected the stream to end")
             return
         }
-        Darwin.close(connected.opener.peerFD)
     }
 
     @Test func unknownStreamFrameKindIsSkipped() async throws {
@@ -344,7 +397,7 @@ nonisolated struct GatewayChannelStreamTests {
         #expect(await events.next() == .frame(.output(Data("a".utf8))))
         #expect(await events.next() == .frame(.output(Data("b".utf8))))
         connected.client.stop()
-        Darwin.close(connected.opener.peerFD)
+        connected.peer.close()
     }
 
     @Test func streamCloseSendsCloseAndNoEnded() async throws {
@@ -361,7 +414,7 @@ nonisolated struct GatewayChannelStreamTests {
         #expect(await connected.client.pendingCallCount() == 0)
         #expect(events.buffered.isEmpty)
         connected.client.stop()
-        Darwin.close(connected.opener.peerFD)
+        connected.peer.close()
     }
 
     /// The peer never reads: the client's queue must stay free.

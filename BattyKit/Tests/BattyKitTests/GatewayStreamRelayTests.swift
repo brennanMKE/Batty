@@ -227,6 +227,5 @@ nonisolated struct GatewayStreamRelayTests {
         #expect(await peer.messages.next(where: { if case .streamData = $0 { true } else { false } }) != nil)
         opened.stream.close()
         peer.close()
-        Darwin.close(peerFD)
     }
 }
