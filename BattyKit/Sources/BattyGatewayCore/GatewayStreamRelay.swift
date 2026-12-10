@@ -192,8 +192,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             return
         }
         // Belfry sends a `refusal` frame only when it refuses a `since` or
-        // `resume`, on a terminal it knows; the app retries on the refusal's
-        // text, so this skips the lookup.
+        // `resume`, on a terminal it knows; the frame is relayed, and the app
+        // decides how to reattach by its typed reason, so this skips the lookup.
         if let refusal, refusedReplay {
             endRefused(refusal)
             return

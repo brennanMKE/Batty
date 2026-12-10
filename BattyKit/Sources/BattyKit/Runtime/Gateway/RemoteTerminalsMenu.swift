@@ -126,7 +126,7 @@ nonisolated enum RemoteTerminalsMenu {
     static func tabEntries(_ tab: RemoteTabOffers) -> [(RemotePaletteTabCommand, String, String)] {
         var entries: [(RemotePaletteTabCommand, String, String)] = []
         if let control = tab.control {
-            entries.append((.control(control), control == .takeControl ? "remote.takeControl" : "remote.observeOnly", control.title))
+            entries.append((.control(control), control == .takeControl ? "remote.takeControl" : "remote.observeOnly", tab.controlTitle ?? control.title))
         }
         if tab.tryAgain {
             entries.append((.tryAgain, "remote.tryAgain", String(localized: "Try Again", comment: "Command Palette: reconnect the focused remote Tab")))

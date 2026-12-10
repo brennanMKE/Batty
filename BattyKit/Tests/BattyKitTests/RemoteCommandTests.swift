@@ -39,6 +39,16 @@ nonisolated struct RemoteCommandParsingTests {
         #expect(throws: (any Error).self) { try RemoteOpenCommand.parse(["--split", "left"]) }
     }
 
+    @Test func openParsesAgentOptions() throws {
+        let request = try RemoteOpenCommand.parse([
+            "--name", "ios-build", "--reason", "Run the build", "--agent", "claude", "--creator-only", "--", "make",
+        ]).request()
+        #expect(request.agentTerminal == ["name": "ios-build", "reason": "Run the build", "agent": "claude", "creatorOnly": "true"])
+        #expect(request.command == "make")
+        #expect(try RemoteOpenCommand.parse(["--reason", "why"]).request().agentTerminal?["reason"] == "why")
+        #expect(try RemoteOpenCommand.parse([]).request().agentTerminal == nil)
+    }
+
     @Test func attachObserveParses() throws {
         let command = try RemoteAttachCommand.parse(["t1", "--observe"])
         #expect(command.id == "t1")

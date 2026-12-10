@@ -16,6 +16,8 @@ struct QuickOpenResult: Identifiable, Equatable {
     let tabID: UUID
     let tabTitle: String
     var projectID: UUID?
+    /// An agent terminal's reason, under the title.
+    var subtitle: String?
 
     var id: UUID { tabID }
     var displayTitle: String { "\(sessionTitle) \u{203A} \(tabTitle)" }
@@ -161,7 +163,8 @@ enum OpenQuicklyFilter {
                         sessionTitle: session.title,
                         tabID: tab.id,
                         tabTitle: TabTitleFormatter.chipTitle(for: tab),
-                        projectID: session.projectID
+                        projectID: session.projectID,
+                        subtitle: tab.remote?.agent?.reason
                     )
                 }
             }
@@ -372,6 +375,12 @@ private struct QuickOpenRow: View {
                         .foregroundStyle(.secondary)
                     Text(result.tabTitle)
                         .font(.body)
+                }
+                if let subtitle = result.subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
             Spacer()

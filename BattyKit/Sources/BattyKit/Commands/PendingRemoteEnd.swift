@@ -18,6 +18,8 @@ public struct PendingRemoteEnd: Identifiable, Equatable {
     public let server: String
     /// Other attached clients; nil when the lookup failed.
     public let others: Int?
+    /// The agent working in it, when one is.
+    public let agent: String?
     /// The bridge the lookup ran on; confirm ends nothing if the Tab has
     /// another by then.
     let bridge: RemoteTerminalBridge?
@@ -30,17 +32,18 @@ public struct PendingRemoteEnd: Identifiable, Equatable {
         if case .tab(let id) = target { id } else { nil }
     }
 
-    public init(tabID: UUID, terminalTitle: String, server: String, others: Int?) {
-        self.init(tabID: tabID, terminalTitle: terminalTitle, server: server, others: others, bridge: nil)
+    public init(tabID: UUID, terminalTitle: String, server: String, others: Int?, agent: String? = nil) {
+        self.init(tabID: tabID, terminalTitle: terminalTitle, server: server, others: others, bridge: nil, agent: agent)
     }
 
-    init(tabID: UUID, terminalTitle: String, server: String, others: Int?, bridge: RemoteTerminalBridge?) {
-        self.init(target: .tab(tabID), terminalTitle: terminalTitle, server: server, others: others, bridge: bridge)
+    init(tabID: UUID, terminalTitle: String, server: String, others: Int?, bridge: RemoteTerminalBridge?, agent: String? = nil) {
+        self.init(target: .tab(tabID), terminalTitle: terminalTitle, server: server, others: others, bridge: bridge, agent: agent)
     }
 
     init(target: Target, terminalTitle: String, server: String, others: Int?, bridge: RemoteTerminalBridge? = nil,
-         access: RemoteServerAccess? = nil) {
+         access: RemoteServerAccess? = nil, agent: String? = nil) {
         self.target = target
+        self.agent = agent
         self.access = access
         self.terminalTitle = terminalTitle
         self.server = server
@@ -50,11 +53,15 @@ public struct PendingRemoteEnd: Identifiable, Equatable {
 
     public static func == (lhs: PendingRemoteEnd, rhs: PendingRemoteEnd) -> Bool {
         lhs.id == rhs.id && lhs.target == rhs.target && lhs.terminalTitle == rhs.terminalTitle
-            && lhs.server == rhs.server && lhs.others == rhs.others && lhs.bridge === rhs.bridge
+            && lhs.server == rhs.server && lhs.others == rhs.others && lhs.agent == rhs.agent && lhs.bridge === rhs.bridge
     }
 
     public var title: String { Self.title(terminalTitle: terminalTitle, server: server) }
-    public var message: String { Self.message(others: others) }
+    public var message: String {
+        guard let agent else { return Self.message(others: others) }
+        let rest = others == 0 ? String(localized: "Anything running in it will stop.") : Self.message(others: others)
+        return String(localized: "\(agent) is working in it. \(rest)")
+    }
 
     static func title(terminalTitle: String, server: String) -> String {
         String(localized: "End \u{201C}\(terminalTitle)\u{201D} on \(server)?")

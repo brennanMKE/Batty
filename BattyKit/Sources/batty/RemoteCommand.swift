@@ -273,7 +273,9 @@ struct RemoteOpenCommand: ParsableCommand {
         Needs "Let agents open remote terminals as controller" in Settings. \
         Without --server, the server New Remote Terminal would pick. --cwd is \
         a folder on the server. A create a limit refuses exits 11; see remote \
-        usage. Close the Tab (tab close) to detach; the terminal keeps running.
+        usage. Close the Tab (tab close) to detach; the terminal keeps running. \
+        With --name it is an agent terminal: the Tab observes, and the person \
+        can Take Over.
         """
     )
 
@@ -289,15 +291,38 @@ struct RemoteOpenCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteCLI.splitHelp))
     var split: RemoteSplit?
 
+    @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteOpenCommand.nameHelp))
+    var name: String?
+
+    @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteOpenCommand.reasonHelp))
+    var reason: String?
+
+    @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteOpenCommand.agentHelp))
+    var agent: String?
+
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteOpenCommand.creatorOnlyHelp))
+    var creatorOnly = false
+
     @Flag(name: .long, help: "Emit JSON (server, terminalID, sessionID, paneID, tabID, role, usage).")
     var json = false
 
     @Argument(parsing: .postTerminator, help: "A command to run instead of the shell, after --.")
     var command: [String] = []
 
+    nonisolated static let nameHelp = "Name an agent terminal; the person sees it on the Tab."
+    nonisolated static let reasonHelp = "Why the agent needs it, shown with the name."
+    nonisolated static let agentHelp = "Your agent's name, e.g. claude (default agent)."
+    nonisolated static let creatorOnlyHelp = "Ask the person before they Take Over."
+
+    nonisolated var agentTerminal: [String: String]? {
+        guard name != nil || reason != nil || agent != nil || creatorOnly else { return nil }
+        return ["name": name ?? "", "reason": reason ?? "", "agent": agent ?? "", "creatorOnly": creatorOnly ? "true" : ""]
+    }
+
     nonisolated func request() throws -> RemoteOpenRequest {
         RemoteOpenRequest(server: server, workingDirectory: cwd, command: command.isEmpty ? nil : ShellCommandJoiner.join(command),
-                          paneID: try RemoteCLI.paneID(pane), split: split)
+                          paneID: try RemoteCLI.paneID(pane), split: split,
+                          agentTerminal: agentTerminal)
     }
 
     nonisolated func run() throws {
@@ -315,6 +340,10 @@ extension RemoteOpenCommand: CapabilitiesDescribable {
             "cwd": CapabilitiesPropertyPayload(cliKind: .option, names: ["--cwd"], type: "string", description: "Folder on the server the terminal starts in. Defaults to the server's home.", required: false),
             "pane": paneProperty,
             "split": splitProperty,
+            "name": CapabilitiesPropertyPayload(cliKind: .option, names: ["--name"], type: "string", description: nameHelp, required: false),
+            "reason": CapabilitiesPropertyPayload(cliKind: .option, names: ["--reason"], type: "string", description: reasonHelp, required: false),
+            "agent": CapabilitiesPropertyPayload(cliKind: .option, names: ["--agent"], type: "string", description: agentHelp, required: false),
+            "creatorOnly": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--creator-only"], type: "boolean", description: creatorOnlyHelp, required: false),
             "json": jsonFlagProperty("server, terminalID, sessionID, paneID, tabID, role, usage"),
             "command": CapabilitiesPropertyPayload(cliKind: .positional, type: "array", description: "A command to run instead of the shell, after --.", required: false),
         ])

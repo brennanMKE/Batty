@@ -526,8 +526,9 @@ extension AppStateStore {
         closeTab(id: tabID)
     }
 
-    /// End Remote Terminal, asking first when other clients are attached
-    /// or when that can't be looked up. Nil when End doesn't apply (the
+    /// End Remote Terminal, asking first when other clients are attached,
+    /// when that can't be looked up, or when the agent that created the
+    /// terminal is in control. Nil when End doesn't apply (the
     /// caller beeps); otherwise the lookup, for tests to await. A press
     /// while this Tab's lookup or terminate runs, or its sheet shows, does
     /// nothing. A Tab closed or replaced during the lookup is dropped.
@@ -542,6 +543,7 @@ extension AppStateStore {
         if window.pendingRemoteEnd?.tabID == tabID { return Task {} }
         let title = TabTitleFormatter.chipTitle(for: tab)
         let server = remote.server.name
+        let agent = remote.agent?.agent
         logger.notice("end remote terminal requested: tab \(tabID, privacy: .public)")
         return runRemoteEnd(tabID: tabID) { [weak window] store in
             let others = await bridge.attachedClients()
@@ -551,12 +553,14 @@ extension AppStateStore {
                 logger.notice("end remote terminal dropped: tab \(tabID, privacy: .public) closed during the lookup")
                 return
             }
-            if others == 0 {
+            let agentInControl = store.remoteAgentInControl(of: current)
+            if others == 0, !agentInControl {
                 await store.endRemoteTerminal(tabID: tabID)
                 return
             }
             window.pendingRemoteEnd = PendingRemoteEnd(
-                tabID: tabID, terminalTitle: title, server: server, others: others, bridge: bridge)
+                tabID: tabID, terminalTitle: title, server: server, others: others, bridge: bridge,
+                agent: agentInControl ? agent : nil)
         }
     }
 
@@ -602,9 +606,12 @@ extension AppStateStore {
     }
 
     /// *End Remote Terminal…* when the Tab already knows another client
-    /// controls the terminal, so ending asks first; otherwise without the
-    /// ellipsis. Whether it asks is decided by a lookup when chosen.
+    /// controls the terminal or the agent that created it is in control, so
+    /// ending asks first; otherwise without the ellipsis. Whether it asks is decided by a lookup when chosen.
     func endRemoteTerminalTitle(for tab: TabRuntime?) -> String {
+        if let tab, remoteAgentInControl(of: tab) {
+            return String(localized: "End Remote Terminal\u{2026}")
+        }
         if let control = tab?.remote?.control, control.controllerName != nil, !control.heldByThisMac,
            case .live(.observer)? = tab?.remote?.connection {
             return String(localized: "End Remote Terminal\u{2026}")
@@ -797,12 +804,50 @@ extension AppStateStore {
     func performRemoteControl(_ action: RemoteTabControl.Action, tabID: UUID) -> Bool {
         guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteControlAction(for: tab) == action,
               let bridge = tab.remoteBridge else { return false }
+        if action == .takeControl, let agent = tab.remote?.agent, agent.creatorOnly,
+           let window = windows.first(where: { $0.locate(tabID: tabID) != nil }) {
+            logger.notice("take over: tab \(tabID, privacy: .public) asks first")
+            window.pendingTakeOver = PendingTakeOver(
+                tabID: tabID, terminalTitle: TabTitleFormatter.chipTitle(for: tab), agent: agent.agent, bridge: bridge)
+            return true
+        }
         logger.notice("\(String(describing: action), privacy: .public): tab \(tabID, privacy: .public)")
         switch action {
         case .takeControl: bridge.takeControl()
         case .observeOnly: bridge.observeOnly()
         }
         return true
+    }
+
+    /// The Take Over dialog's confirm. Does nothing when the Tab is no longer
+    /// on the bridge the dialog asked about, or Take Over no longer applies.
+    func confirmTakeOver(_ request: PendingTakeOver) {
+        guard let tab = remoteTabs().first(where: { $0.id == request.tabID }), let bridge = tab.remoteBridge,
+              bridge === request.bridge, remoteControlAction(for: tab) == .takeControl else {
+            logger.notice("take over confirm dropped: tab \(request.tabID, privacy: .public) changed while the dialog showed")
+            return
+        }
+        logger.notice("take over confirmed: tab \(request.tabID, privacy: .public)")
+        bridge.takeControl()
+    }
+
+    /// Who may type into the terminal on this Mac: the person while any
+    /// remote Tab here holds or is taking control of it, else the agent.
+    /// Sound because an agent's controller attach on an agent terminal is
+    /// refused, so every control claim on one is the person's.
+    func remoteInputOwner(pin: String, terminalID: String) -> RemoteInputOwner {
+        let claimed = remoteTabs().contains { tab in
+            guard let claim = tab.remoteBridge?.controlClaim else { return false }
+            return claim.pin == pin && claim.terminalID == terminalID
+        }
+        return claimed ? .person : .agent
+    }
+
+    /// The agent works in the Tab's terminal right now: an agent terminal no
+    /// one here has taken over.
+    func remoteAgentInControl(of tab: TabRuntime) -> Bool {
+        guard let remote = tab.remote, remote.agent != nil, let terminalID = remote.terminalID else { return false }
+        return remoteInputOwner(pin: remote.server.pin, terminalID: terminalID) == .agent
     }
 
     @discardableResult

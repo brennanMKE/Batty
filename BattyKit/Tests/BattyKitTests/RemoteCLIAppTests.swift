@@ -367,6 +367,109 @@ struct RemoteCLIAppTests {
         let servers = try await f.store.remoteCLIServers(named: typed).get()
         #expect(servers.map(\.name) == [expected])
     }
+
+    // MARK: - Agent terminals (#0854)
+
+    static func agentTerminal(_ id: String) -> TerminalInfo {
+        var info = RemoteCLIFixture.terminal(id)
+        info.labels = ["batty.name": "ios-build", "batty.agent": "claude"]
+        return info
+    }
+
+    @Test func openWithNameWritesAgentLabelsAndOpensObserver() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .success(.created(Self.agentTerminal("t5"), usage: nil)))
+        let reply = try await f.store.remoteOpenForCLI(RemoteOpenRequest(
+            server: "gordon", paneID: f.pane.id,
+            agentTerminal: ["name": "  ios-build ", "reason": "Run the iOS build\nwhile I edit", "agent": "Claude Code!", "creatorOnly": ""])).get()
+        guard case .create(_, let body)? = f.calls.calls.last else {
+            Issue.record("no create call")
+            return
+        }
+        #expect(body.labels == ["batty.name": "ios-build", "batty.reason": "Run the iOS build", "batty.agent": "claudecode"])
+        #expect(body.purpose == .agent)
+        #expect(body.controllerPolicy == .any)
+        #expect(f.specs.last?.1 == .attach(terminalID: "t5", role: .observer))
+        #expect(reply.role == "observer")
+    }
+
+    @Test func openWithCreatorOnlySetsThePolicy() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .success(.created(Self.agentTerminal("t5"), usage: nil)))
+        _ = try await f.store.remoteOpenForCLI(RemoteOpenRequest(server: "gordon", paneID: f.pane.id, agentTerminal: ["name": "db-migrate", "creatorOnly": "true"])).get()
+        guard case .create(_, let body)? = f.calls.calls.last else {
+            Issue.record("no create call")
+            return
+        }
+        #expect(body.controllerPolicy == .creatorOnly)
+        #expect(body.labels == ["batty.name": "db-migrate", "batty.agent": "agent"])
+    }
+
+    @Test(arguments: [
+        RemoteOpenRequest(server: "gordon", agentTerminal: ["reason": "why"]),
+        RemoteOpenRequest(server: "gordon", agentTerminal: ["agent": "claude"]),
+        RemoteOpenRequest(server: "gordon", agentTerminal: ["creatorOnly": "true"]),
+        RemoteOpenRequest(server: "gordon", agentTerminal: ["name": "   ", "reason": "why"]),
+    ])
+    func openWithReasonButNoNameIsRefused(request: RemoteOpenRequest) async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        let refusal = await f.store.remoteOpenForCLI(request).failure
+        #expect(refusal?.kind == "invalid-request")
+        #expect(refusal?.message == "--reason, --agent and --creator-only need --name")
+        #expect(refusal?.exitCode == 4)
+        #expect(f.calls.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        String(repeating: "x", count: 65),
+        "two\nlines",
+        String(repeating: "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}", count: 64),
+        "\u{1B}\u{202E}",
+    ])
+    func openWithABadNameIsRefused(name: String) async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        let refusal = await f.store.remoteOpenForCLI(RemoteOpenRequest(server: "gordon", agentTerminal: ["name": name])).failure
+        #expect(refusal?.kind == "invalid-request")
+        #expect(f.calls.calls.isEmpty)
+    }
+
+    @Test func openWithoutNameIsUnchanged() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .success(.created(RemoteCLIFixture.terminal("t5"), usage: nil)))
+        let reply = try await f.store.remoteOpenForCLI(RemoteOpenRequest(server: "gordon", paneID: f.pane.id)).get()
+        guard case .create(_, let body)? = f.calls.calls.last else {
+            Issue.record("no create call")
+            return
+        }
+        #expect(body.labels.isEmpty)
+        #expect(body.controllerPolicy == .any)
+        #expect(reply.role == "controller")
+    }
+
+    @Test func controllerAttachOnAnAgentTerminalIsRefused() async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.list([Self.agentTerminal("t1")])
+        let refusal = await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).failure
+        #expect(refusal?.kind == "agent-terminal")
+        #expect(refusal?.exitCode == 4)
+        #expect(refusal?.message == "ios-build is an agent terminal: attach with --observe; the person takes over from its Tab")
+        #expect(f.specs.isEmpty)
+    }
+
+    @Test func observerAttachOnAnAgentTerminalWorks() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.list([Self.agentTerminal("t1")])
+        let reply = try await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: true, paneID: f.pane.id)).get()
+        #expect(reply.role == "observer")
+        #expect(f.specs.last?.1 == .attach(terminalID: "t1", role: .observer))
+    }
 }
 
 private extension Result {

@@ -76,6 +76,10 @@ One client controls a terminal at a time: it types into it and sets its size. Ot
 
 To type into a terminal you observe, right-click its Tab and choose **Take Control**, or choose **Tab › Take Control** or use the Command Palette. The other client becomes an observer, and the terminal takes this Pane's size. **Observe Only** gives up control and keeps watching. Neither has a shortcut until you set one in **Settings › Shortcuts**. Take Control isn't offered for a terminal another Mac started, or one started on the server itself.
 
+### Agent terminals
+
+An AI agent can start a remote terminal with a name and a reason (`batty remote open --name … --reason …`). Its Tab is titled with the name, opens as an observer, and the Tab's tooltip and context menu say which agent is in control and why. Choose **Take Over** to type into it yourself: the Tab's symbol becomes a person, and **Hand Back** returns it to the agent. Closing the Tab, its Pane, Session or Window, or quitting Batty also hands it back; a relaunch brings the Tab back observing. If the agent asked not to be interrupted, Take Over asks first. End Remote Terminal asks first while the agent is in control. Renaming the Tab still wins over the name.
+
 Typing into a terminal you observe does nothing to it: the Tab's eye symbol pulses instead. If someone takes control while you are typing in that Tab, the Bell Feed says who. Batty never takes control back from another client on its own.
 
 ## After a relaunch
@@ -105,7 +109,7 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty remote servers` lists the Paired Servers.
 - `batty remote list` lists the terminals on each server, and `batty remote usage` shows how many are running against the server's limits.
 - `batty remote output <id>` prints the end of a terminal's output.
-- `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it.
+- `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). With `--name` (and optionally `--reason`, `--agent` and `--creator-only`) it is an agent terminal: the Tab observes, and you can Take Over. `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it.
 - `batty remote terminate <id>` ends a terminal and removes it from the server's list.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty tab close` and `batty pane close` on a remote Tab disconnect; the terminal keeps running.

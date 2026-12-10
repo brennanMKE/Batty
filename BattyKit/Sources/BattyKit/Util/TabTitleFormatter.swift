@@ -8,6 +8,9 @@ public enum TabTitleFormatter {
         if let override = tab.titleOverride, !override.isEmpty {
             return override
         }
+        if let name = tab.remote?.agent?.name {
+            return name
+        }
         // `tab.workingDirectory` and `tab.terminalTitle`, not `tab.terminal.*`
         // — the `terminal` values are Combine-backed and invisible to
         // Observation, which left this chip stale after `cd` (#0260) and

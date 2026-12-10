@@ -3331,6 +3331,9 @@ public final class AppStateStore {
         window.remoteEndHandler = { [weak self] request in
             self?.confirmRemoteEnd(request)
         }
+        window.takeOverHandler = { [weak self] request in
+            self?.confirmTakeOver(request)
+        }
         window.sessionClosingHandler = { [weak self] id in
             self?.cancelNameSuggestion(forSessionID: id)
             self?.cancelSymbolSuggestion(forSessionID: id)

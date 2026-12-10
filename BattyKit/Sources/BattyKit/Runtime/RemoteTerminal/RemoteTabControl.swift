@@ -13,12 +13,15 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
     public var creatorIsMine: Bool?
     /// Only its creator may control it, and that isn't this Mac.
     public var creatorOnlyByOther: Bool
+    /// The agent's name and reason for an agent terminal.
+    public var agent: RemoteAgentLabels?
 
-    public init(controllerName: String?, heldByThisMac: Bool, creatorIsMine: Bool?, creatorOnlyByOther: Bool) {
+    public init(controllerName: String?, heldByThisMac: Bool, creatorIsMine: Bool?, creatorOnlyByOther: Bool, agent: RemoteAgentLabels? = nil) {
         self.controllerName = controllerName
         self.heldByThisMac = heldByThisMac
         self.creatorIsMine = creatorIsMine
         self.creatorOnlyByOther = creatorOnlyByOther
+        self.agent = agent
     }
 
     /// Only key hashes make a terminal or its control this Mac's, never names.
@@ -32,7 +35,8 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
             controllerName: info.controller,
             heldByThisMac: RemoteAttachRole.control(of: info, myKeyHash: myKeyHash) == .mine,
             creatorIsMine: creatorIsMine,
-            creatorOnlyByOther: info.controllerPolicy == .creatorOnly && creatorIsMine != true
+            creatorOnlyByOther: info.controllerPolicy == .creatorOnly && creatorIsMine != true,
+            agent: RemoteAgentLabels.of(info)
         )
     }
 }
@@ -61,6 +65,9 @@ public nonisolated enum RemoteTabRemedy: Sendable, Equatable {
 /// Which per-Tab remote actions apply to a remote Tab right now.
 public nonisolated struct RemoteTabOffers: Sendable, Equatable {
     public var control: RemoteTabControl.Action?
+    /// `control`'s title for this terminal: Take Over and Hand Back on an
+    /// agent terminal.
+    public var controlTitle: String?
     public var tryAgain: Bool
     /// Never set without `tryAgain`.
     public var remedy: RemoteTabRemedy?
@@ -71,6 +78,7 @@ public nonisolated struct RemoteTabOffers: Sendable, Equatable {
     public init(control: RemoteTabControl.Action? = nil, tryAgain: Bool = false, remedy: RemoteTabRemedy? = nil,
                 forget: Bool = false, disconnect: Bool = false, end: Bool = false) {
         self.control = control
+        self.controlTitle = control?.title
         self.tryAgain = tryAgain
         self.remedy = remedy
         self.forget = forget
@@ -94,6 +102,16 @@ public nonisolated enum RemoteTabControl {
             switch self {
             case .takeControl: String(localized: "Take Control")
             case .observeOnly: String(localized: "Observe Only")
+            }
+        }
+
+        /// Take Over and Hand Back on an agent terminal, with an ellipsis on
+        /// Take Over when the agent asked not to be interrupted (it asks).
+        public func title(agent: RemoteAgentLabels?) -> String {
+            guard let agent else { return title }
+            switch self {
+            case .takeControl: return agent.creatorOnly ? String(localized: "Take Over\u{2026}") : String(localized: "Take Over")
+            case .observeOnly: return String(localized: "Hand Back")
             }
         }
     }
@@ -161,15 +179,18 @@ public nonisolated enum RemoteTabControl {
             }
         }
         let ended: Bool = if case .ended = connection { true } else { false }
-        return RemoteTabOffers(
-            control: available(connection: connection, observedSlot: observedSlot, control: control,
-                               gateOpen: gateOpen, canControlOnServer: canControlOnServer),
+        let action = available(connection: connection, observedSlot: observedSlot, control: control,
+                               gateOpen: gateOpen, canControlOnServer: canControlOnServer)
+        var offers = RemoteTabOffers(
+            control: action,
             tryAgain: tryAgain,
             remedy: remedy,
             forget: ended && terminalID != nil && control?.creatorIsMine != false,
             disconnect: connection.isConnectedOrConnecting,
             end: canEnd(connection, terminalID: terminalID)
         )
+        offers.controlTitle = action?.title(agent: control?.agent)
+        return offers
     }
 }
 

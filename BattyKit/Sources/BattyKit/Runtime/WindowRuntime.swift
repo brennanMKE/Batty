@@ -103,6 +103,7 @@ public final class WindowRuntime {
     /// End Remote Terminal waiting for the user, since other clients may
     /// be viewing the terminal.
     public var pendingRemoteEnd: PendingRemoteEnd?
+    public var pendingTakeOver: PendingTakeOver?
     /// Whether the window can be seen: false while it is fully occluded,
     /// minimized, or the app is hidden (AppKit folds ⌘H into occlusion, so
     /// no separate `NSApplication` hide observer feeds it). Written only by
@@ -188,6 +189,9 @@ public final class WindowRuntime {
     /// Ends a remote Tab's terminal once the user confirms
     /// `pendingRemoteEnd`. Set by `AppStateStore`.
     @ObservationIgnored var remoteEndHandler: ((PendingRemoteEnd) -> Void)?
+    /// Takes over an agent terminal once the user confirms
+    /// `pendingTakeOver`. Set by `AppStateStore`.
+    @ObservationIgnored var takeOverHandler: ((PendingTakeOver) -> Void)?
     /// Called by `removeSession` and `tearDownForWindowClose()` with the id
     /// of a Session about to close, so its in-flight AI Session-name
     /// suggestion is cancelled. Set by `AppStateStore`; nil for a bare
@@ -944,6 +948,17 @@ public final class WindowRuntime {
         pendingRemoteEnd = nil
     }
 
+    public func confirmPendingTakeOver() {
+        guard let request = pendingTakeOver else { return }
+        pendingTakeOver = nil
+        takeOverHandler?(request)
+    }
+
+    public func cancelPendingTakeOver() {
+        guard pendingTakeOver != nil else { return }
+        pendingTakeOver = nil
+    }
+
     // MARK: - Pane create (#0331)
 
     /// Creates a new Pane of `kind`, split off the currently focused Pane in
@@ -1641,6 +1656,9 @@ public final class WindowRuntime {
         cleanUpBellState(forTabIDs: tabIDs)
         if let tabID = pendingRemoteEnd?.tabID, tabIDs.contains(tabID) {
             pendingRemoteEnd = nil
+        }
+        if let tabID = pendingTakeOver?.tabID, tabIDs.contains(tabID) {
+            pendingTakeOver = nil
         }
         tabsClosingHandler?(tabIDs)
     }

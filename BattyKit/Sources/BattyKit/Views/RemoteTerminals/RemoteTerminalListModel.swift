@@ -40,6 +40,8 @@ final class RemoteTerminalListModel {
         var actions: [Action]
         var terminal: TerminalInfo
         var access: RemoteServerAccess?
+        /// An agent terminal's name and reason.
+        var agent: RemoteAgentLabels?
         var id: String { terminalID }
 
         /// Ending asks first when another client is attached or an agent runs it.
@@ -50,14 +52,17 @@ final class RemoteTerminalListModel {
         func title(for action: Action) -> String {
             switch action {
             case .showTab: String(localized: "Show Tab", comment: "Remote Terminals list: go to the Tab already showing this terminal")
-            case .control: String(localized: "Control", comment: "Remote Terminals list: open the terminal as its controller")
+            case .control:
+                agent != nil
+                    ? RemoteTabControl.Action.takeControl.title(agent: agent)
+                    : String(localized: "Control", comment: "Remote Terminals list: open the terminal as its controller")
             case .observe:
                 isRunning
                     ? String(localized: "Observe", comment: "Remote Terminals list: open the terminal read-only")
                     : String(localized: "Show Output", comment: "Remote Terminals list: open an ended terminal's output")
             case .openInSplit: String(localized: "Open in Split", comment: "Remote Terminals list: open the terminal in a new split of the focused Pane")
-            case .takeControl: RemoteTabControl.Action.takeControl.title
-            case .observeOnly: RemoteTabControl.Action.observeOnly.title
+            case .takeControl: RemoteTabControl.Action.takeControl.title(agent: agent)
+            case .observeOnly: RemoteTabControl.Action.observeOnly.title(agent: agent)
             case .disconnect: String(localized: "Disconnect", comment: "Remote Terminals list: close the Tab, leaving the terminal running")
             case .endRemoteTerminal:
                 endAsks
@@ -156,7 +161,9 @@ final class RemoteTerminalListModel {
                     tabOffers: RemoteTabOffers? = nil, group: RemoteTerminalPopoverGroup = .running, isStale: Bool = false, now: Date) -> Row {
         let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
         let isRunning = terminal.state == .running
-        let detail = [terminal.workingDirectory, terminal.command].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+        let agent = RemoteAgentLabels.of(terminal)
+        let detail = agent.map { $0.reason ?? "" }
+            ?? [terminal.workingDirectory, terminal.command].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         let status = isStale
             ? String(localized: "checking\u{2026}", comment: "Remote Terminals list: the server hasn't confirmed this terminal yet")
             : statusPhrase(terminal, openTab: openTab, now: now)
@@ -172,13 +179,25 @@ final class RemoteTerminalListModel {
             isStale: isStale,
             actions: actions(terminal, access: access, tabOffers: openTab == nil ? nil : (tabOffers ?? RemoteTabOffers.none)),
             terminal: terminal,
-            access: access
+            access: access,
+            agent: agent
         )
     }
 
     static func statusPhrase(_ terminal: TerminalInfo, openTab: OpenRemoteTab?, now: Date) -> String {
         if case .exited(let code) = terminal.state {
             return String(localized: "Ended (exit \(code))", comment: "Remote Terminals list: an ended terminal and its exit code")
+        }
+        let age = RelativeDateTimeFormatter().localizedString(for: terminal.createdAt, relativeTo: now)
+        if let agent = RemoteAgentLabels.of(terminal), terminal.controller?.isEmpty != false || openTab?.isController == true {
+            if openTab?.isController == true {
+                return String(localized: "You took over from \(agent.agent)", comment: "Remote Terminals list: the person controls an agent's terminal")
+            }
+            let lead = agent.creatorOnly
+                ? String(localized: "\(agent.agent) asked not to be interrupted", comment: "Remote Terminals list: an agent's terminal that only it may control")
+                : String(localized: "\(agent.agent) in control", comment: "Remote Terminals list: an agent works in the terminal")
+            return [lead, String(localized: "started \(age)", comment: "Remote Terminals list: when the terminal started, e.g. 'started 8 min ago'")]
+                .joined(separator: " · ")
         }
         var parts: [String] = []
         if openTab?.isController == true {
@@ -194,7 +213,6 @@ final class RemoteTerminalListModel {
         if terminal.observerCount > 0 {
             parts.append(String(localized: "\(terminal.observerCount) observers", comment: "Remote Terminals list: how many clients observe the terminal"))
         }
-        let age = RelativeDateTimeFormatter().localizedString(for: terminal.createdAt, relativeTo: now)
         parts.append(String(localized: "started \(age)", comment: "Remote Terminals list: when the terminal started, e.g. 'started 8 min ago'"))
         parts.append("\(terminal.columns)×\(terminal.rows)")
         return parts.joined(separator: " · ")
@@ -232,8 +250,17 @@ final class RemoteTerminalListModel {
             if access.offers(.forget, on: terminal) { actions.append(.forget) }
             return actions
         }
-        let canControl = access.offers(.control, on: terminal)
         let canObserve = access.offers(.observe, on: terminal)
+        if let agent = RemoteAgentLabels.of(terminal) {
+            // Observe first; Take Over from the list only when it needn't ask.
+            let canTakeOver = !agent.creatorOnly && access.offers(.control, on: terminal)
+            if canObserve { actions.append(.observe) }
+            if canTakeOver { actions.append(.control) }
+            if canObserve { actions.append(.openInSplit) }
+            if access.offers(.end, on: terminal) { actions.append(.endRemoteTerminal) }
+            return actions
+        }
+        let canControl = access.offers(.control, on: terminal)
         if canControl { actions.append(.control) }
         if canObserve { actions.append(.observe) }
         if canControl || canObserve { actions.append(.openInSplit) }
@@ -253,7 +280,7 @@ final class RemoteTerminalListModel {
             registry.noteShown(pin: server.pin, terminalID: row.terminalID)
             return true
         case .openInSplit:
-            let role: TerminalRole = row.actions.contains(.control) ? .controller : .observer
+            let role: TerminalRole = row.actions.contains(.control) && row.agent == nil ? .controller : .observer
             guard hooks.openInSplit(server, .attach(terminalID: row.terminalID, role: role)) else { return false }
             registry.noteShown(pin: server.pin, terminalID: row.terminalID)
             return true

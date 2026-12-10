@@ -239,6 +239,11 @@ extension AppStateStore {
         guard SettingsPreference.remoteAgentControlEnabled(defaults: preferences) else {
             return .failure(.local(RemoteErrorPayload.agentControlOffKind, Self.remoteAgentControlOffMessage))
         }
+        let agentLabels: RemoteAgentLabels?
+        switch Self.remoteOpenAgentLabels(request) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let labels): agentLabels = labels
+        }
         let server: RemoteServerRef
         if let typed = request.server {
             switch await remoteCLIServers(named: typed) {
@@ -266,7 +271,10 @@ extension AppStateStore {
         guard let (_, pane) = remoteTargetPane(paneID: request.paneID), pane.kind == .terminal else {
             return .failure(.local(RemoteErrorPayload.noTerminalPaneKind, request.paneID.map { "no terminal pane \($0)" } ?? "no terminal pane to open the Tab in"))
         }
-        let body = CreateTerminalRequest(workingDirectory: request.workingDirectory, command: request.command, columns: 80, rows: 24, purpose: .agent)
+        let body = CreateTerminalRequest(
+            workingDirectory: request.workingDirectory, command: request.command, columns: 80, rows: 24,
+            labels: agentLabels.map { RemoteAgentLabels.createLabels(name: $0.name, reason: $0.reason, agent: $0.agent) } ?? [:],
+            controllerPolicy: agentLabels?.creatorOnly == true ? .creatorOnly : .any, purpose: .agent)
         let created: TerminalInfo
         let usage: TerminalUsage?
         do {
@@ -279,9 +287,9 @@ extension AppStateStore {
             if case .belfry(.http(409, _)) = error { remoteServerDirectory.noteCreateRefused(pin: server.pin) }
             return .failure(RemoteErrorPayload(RemoteTerminalError(error, operation: .create, serverName: server.name, workingDirectory: request.workingDirectory)))
         }
-        logger.notice("remote open: created \(created.id, privacy: .public) on \(server.logLabel, privacy: .public) for an agent")
+        logger.notice("remote open: created \(created.id, privacy: .public) on \(server.logLabel, privacy: .public) for an agent, agent terminal \(agentLabels != nil, privacy: .public)")
         remoteTerminalRegistry.noteCreated(pin: server.pin, terminalID: created.id, name: RemoteTerminalRegistry.name(of: created))
-        return remoteCLIOpenTab(server: server, terminalID: created.id, role: .controller, paneID: pane.id, split: request.split)
+        return remoteCLIOpenTab(server: server, terminalID: created.id, role: agentLabels == nil ? .controller : .observer, paneID: pane.id, split: request.split)
             .map { reply in
                 var reply = reply
                 reply.usage = usage.map(RemoteUsagePayload.init)
@@ -297,7 +305,13 @@ extension AppStateStore {
         let server: RemoteServerRef
         switch await remoteCLILocate(terminalID: request.terminalID, server: request.server) {
         case .failure(let refusal): return .failure(refusal)
-        case .success(let (found, _)): server = found
+        case .success(let (found, info)):
+            // Every control claim on an agent terminal must be the person's:
+            // the input owner is derived from them.
+            if !request.observe, let agent = RemoteAgentLabels.of(info) {
+                return .failure(.local(Self.remoteAgentTerminalKind, "\(agent.name) is an agent terminal: attach with --observe; the person takes over from its Tab"))
+            }
+            server = found
         }
         guard let (_, pane) = remoteTargetPane(paneID: request.paneID), pane.kind == .terminal else {
             return .failure(.local(RemoteErrorPayload.noTerminalPaneKind, request.paneID.map { "no terminal pane \($0)" } ?? "no terminal pane to open the Tab in"))
@@ -353,6 +367,40 @@ extension AppStateStore {
     }
 
     // MARK: - Helpers
+
+    static let remoteAgentTerminalKind = "agent-terminal"
+
+    /// The agent labels `remote open` asks for, validated before any server
+    /// call; nil without `--name`.
+    static func remoteOpenAgentLabels(_ request: RemoteOpenRequest) -> Result<RemoteAgentLabels?, RemoteErrorPayload> {
+        let options = request.agentTerminal ?? [:]
+        let reason = RemoteAgentLabels.trimmed(options["reason"])
+        let agent = RemoteAgentLabels.trimmed(options["agent"])
+        let creatorOnly = options["creatorOnly"] == "true"
+        guard let given = RemoteAgentLabels.trimmed(options["name"]) else {
+            if reason != nil || agent != nil || creatorOnly {
+                return .failure(.local("invalid-request", "--reason, --agent and --creator-only need --name"))
+            }
+            return .success(nil)
+        }
+        if given.contains(where: \.isNewline) {
+            return .failure(.local("invalid-request", "--name must be one line"))
+        }
+        guard let name = RemoteAgentLabels.trimmed(RemoteAgentLabels.strippingControls(given)) else {
+            return .failure(.local("invalid-request", "--name must have visible characters"))
+        }
+        if name.count > RemoteAgentLabels.maximumNameLength {
+            return .failure(.local("invalid-request", "--name must be at most \(RemoteAgentLabels.maximumNameLength) characters"))
+        }
+        if name.utf8.count > RemoteAgentLabels.maximumNameBytes {
+            return .failure(.local("invalid-request", "--name must be at most \(RemoteAgentLabels.maximumNameBytes) bytes in UTF-8"))
+        }
+        return .success(RemoteAgentLabels(
+            name: name,
+            reason: reason.flatMap(RemoteAgentLabels.normalizedReason),
+            agent: RemoteAgentLabels.normalizedAgent(agent),
+            creatorOnly: creatorOnly))
+    }
 
     private func remoteCLIOpenTab(server: RemoteServerRef, terminalID: String, role: TerminalRole, paneID: UUID, split: RemoteSplit?) -> Result<RemoteTabReply, RemoteErrorPayload> {
         let spec = remoteTabSpecFactory(server, .attach(terminalID: terminalID, role: role))

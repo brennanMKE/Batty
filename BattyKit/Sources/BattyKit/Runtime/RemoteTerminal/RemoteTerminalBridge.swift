@@ -190,8 +190,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var wasLive = false
     /// The terminal's output offset just past the last byte drawn for this
     /// Tab; the next attach's `since`. It takes a stream's replay offset only
-    /// at `replayEnd`, so a stream that fails mid-replay asks from the same
-    /// offset again, and it advances as live output is delivered.
+    /// at `replayEnd`, or for a held observer replay when the hold is
+    /// released (from `heldOffset`), so a stream that fails mid-replay asks
+    /// from the same offset again, and it advances as live output is delivered.
     private var outputOffset: UInt64?
     /// The current stream's `since`, and whether it came from `outputOffset`.
     private var streamSince: UInt64?
@@ -505,6 +506,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         /// Another Tab here holds or is taking control: attach as observer,
         /// and save as observer, so the next launch has one controller.
         case observeHeldHere
+        /// A restored agent terminal: attach as observer, and save as
+        /// observer, so quitting or closing hands it back to the agent.
+        case observeAgent
         case gone
         case exited(Int32)
         case stop(RemoteStopReason)
@@ -570,6 +574,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=exited")
             return .exited(code)
         case .running:
+            if restoring, controlInfo.agent != nil {
+                logger.notice("\(self.logLabel, privacy: .public) restore probe: agent terminal, observing")
+                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash)
+                lock.withLock { observedSlot = observed }
+                return .observeAgent
+            }
             guard RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
                 logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=running")
                 let observed = ObservedSlot.of(info, myKeyHash: myKeyHash)
@@ -628,6 +638,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .attachIfUncontrolled:
             await attach(role: .controller, ifUncontrolled: true)
         case .observeHeldHere:
+            await attach(role: .observer)
+        case .observeAgent:
+            lock.withLock { keepsSavedController = false }
             await attach(role: .observer)
         case .gone:
             stop(.gone)

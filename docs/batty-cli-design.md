@@ -268,7 +268,7 @@ every paired server (an id on two servers is an error naming them).
 | `remote list [--server S] [--json]` | `remote_list` (core) | `server  id  state  controller  title  cwd`; state `running` or `exited(<code>)`, controller `here`, `other` or `-` |
 | `remote output <id> [--server S] [--lines N] [--json]` | `remote_output` (core) | the text; `--lines` 1 to 1000, default 40 (Belfry's limits) |
 | `remote usage [--server S] [--json]` | `remote_usage` (core) | `server  active/limit  agent active/limit  createsRemaining` |
-| `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
+| `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--name N [--reason R] [--agent A] [--creator-only]] [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
 | `remote attach <id> [--server S] [--observe] [--pane P] [--split right\|down] [--json]` | `remote_attach` (`remote` group) | the terminal id |
 | `remote terminate <id> [--server S] [--json]` | `remote_terminate` (`remote` group) | nothing |
 
@@ -313,6 +313,20 @@ every paired server (an id on two servers is an error naming them).
   (`pane output --tab` reads it). `open` and `attach` without `--observe` need
   "Let agents open remote terminals as controller" in Settings (off by
   default; kind `agent-control-off`). `--cwd` is a folder on the server.
+- **Agent terminals (#0854).** `remote open --name N` makes an agent terminal:
+  Belfry labels `batty.name` (N, trimmed, one line, at most 64 characters),
+  `batty.reason` (`--reason`, its first line cut to 256 UTF-8 bytes) and
+  `batty.agent` (`--agent`, lowercased to `[a-z0-9._-]`, at most 32
+  characters, default `agent`), and with `--creator-only` the controller
+  policy `creatorOnly`. Labels are set only at create, so the reason never
+  changes. The Tab opens as an observer (reply `role: observer`); the person
+  takes over from the Tab. `--reason`, `--agent` or `--creator-only` without
+  `--name` is refused before any server call (exit `4`, kind
+  `invalid-request`). The XPC request carries the four as one
+  `agentTerminal` dictionary (keys `name`, `reason`, `agent`, `creatorOnly`),
+  to keep the CLI small; the app validates, for the CLI and MCP alike.
+  `remote attach` without `--observe` on an agent terminal is refused (exit
+  `4`, kind `agent-terminal`), so every control claim on one is the person's.
 - **No detach verb.** `tab close` and `pane close` on a remote Tab detach; the
   terminal keeps running (#0832). `remote terminate` ends it, closes any Tab
   here showing it, and forgets it on the server so `remote list` no longer

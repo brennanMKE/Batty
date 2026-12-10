@@ -845,8 +845,8 @@ public struct BattyCommands: Commands {
                 let focusedTab = focusedTerminalPane?.activeTab
                 let offers = focusedTab.map { store.remoteTabOffers(for: $0) } ?? .none
                 Divider()
-                remoteControlItem(.takeControl, offered: offers.control, identifier: "menu.tab.takeControl")
-                remoteControlItem(.observeOnly, offered: offers.control, identifier: "menu.tab.observeOnly")
+                remoteControlItem(.takeControl, offers: offers, identifier: "menu.tab.takeControl")
+                remoteControlItem(.observeOnly, offers: offers, identifier: "menu.tab.observeOnly")
                 Button("Try Again") {
                     guard let actionWindow else { return }
                     logger.notice("Tab → Try Again")
@@ -926,13 +926,13 @@ public struct BattyCommands: Commands {
 
     /// Listed whenever the remote gate is open; enabled only when it applies
     /// to the focused Tab.
-    private func remoteControlItem(_ action: RemoteTabControl.Action, offered: RemoteTabControl.Action?, identifier: String) -> some View {
-        Button(action.title) {
+    private func remoteControlItem(_ action: RemoteTabControl.Action, offers: RemoteTabOffers, identifier: String) -> some View {
+        Button(offers.control == action ? offers.controlTitle ?? action.title : action.title) {
             guard let actionWindow else { return }
             store.performRemoteControl(action, in: actionWindow)
         }
         .keyboardShortcut(optionalShortcut(for: action == .takeControl ? .takeControl : .observeOnly))
-        .disabled(offered != action)
+        .disabled(offers.control != action)
         .accessibilityIdentifier(identifier)
     }
 

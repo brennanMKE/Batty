@@ -158,6 +158,12 @@ public final class RemoteTabModel {
             takeControlError: takeControlError, control: control, forgetError: forgetError)
     }
 
+    /// The agent terminal's name and reason; nil for any other terminal.
+    public var agent: RemoteAgentLabels? { control?.agent }
+
+    /// The agent terminal's reason, under the status line.
+    public var statusSubtitle: String? { RemoteTabStatusText.statusSubtitle(control: control) }
+
     /// Take Control or Observe Only, when one applies.
     func controlAction(gateOpen: Bool, canControlOnServer: Bool) -> RemoteTabControl.Action? {
         RemoteTabControl.available(
@@ -182,7 +188,7 @@ public final class RemoteTabModel {
     /// tooltips, for a chip titled `title`.
     public func chipIndicator(title: String) -> BattyTabChip.RemoteIndicator {
         let (symbol, dimmed, rotates, titleDimmed, tint): (String, Bool, Bool, Bool, BattyTabChip.RemoteIndicator.Tint) = switch connection {
-        case .live(.controller): ("network", false, false, false, .secondary)
+        case .live(.controller): (agent == nil ? "network" : "person.fill", false, false, false, .secondary)
         case .live(.observer): ("eye", false, false, false, .secondary)
         case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true, true, true, .secondary)
         case .stopped, .unreachable: ("network.slash", false, false, true, .warning)

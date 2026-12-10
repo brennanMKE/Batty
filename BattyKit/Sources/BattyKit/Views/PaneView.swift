@@ -650,14 +650,25 @@ public struct PaneView: View {
     @ViewBuilder
     private func tabContextMenu(for tab: TabRuntime) -> some View {
         if let remote = tab.remote {
-            Text(remote.statusLine)
+            if let subtitle = remote.statusSubtitle {
+                // A disabled Button's second Text renders as the menu item's subtitle.
+                Button {} label: {
+                    Text(remote.statusLine)
+                    Text(subtitle)
+                }
+                .disabled(true)
                 .accessibilityIdentifier("tab-context.status")
+            } else {
+                Text(remote.statusLine)
+                    .accessibilityIdentifier("tab-context.status")
+            }
+            let controlTitle = appStore?.remoteTabOffers(for: tab).controlTitle
             switch appStore?.remoteControlAction(for: tab) {
             case .takeControl?:
-                Button("Take Control") { appStore?.performRemoteControl(.takeControl, tabID: tab.id) }
+                Button(controlTitle ?? RemoteTabControl.Action.takeControl.title) { appStore?.performRemoteControl(.takeControl, tabID: tab.id) }
                     .accessibilityIdentifier("tab-context.take-control")
             case .observeOnly?:
-                Button("Observe Only") { appStore?.performRemoteControl(.observeOnly, tabID: tab.id) }
+                Button(controlTitle ?? RemoteTabControl.Action.observeOnly.title) { appStore?.performRemoteControl(.observeOnly, tabID: tab.id) }
                     .accessibilityIdentifier("tab-context.observe-only")
             case nil:
                 EmptyView()

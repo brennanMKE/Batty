@@ -249,7 +249,9 @@ public nonisolated enum RemoteTabStatusText {
             if let startOwnError { return RemoteTerminalError(startOwnError, operation: .create, serverName: server).message }
         }
         switch state {
-        case .live(.controller): return String(localized: "On \(server) · you control")
+        case .live(.controller):
+            if let agent = control?.agent { return String(localized: "You took over from \(agent.agent)") }
+            return String(localized: "On \(server) · you control")
         case .live(.observer):
             switch observedSlot?.origin {
             case .device(let name)?: return String(localized: "Observing · started from \(name)")
@@ -259,21 +261,34 @@ public nonisolated enum RemoteTabStatusText {
             guard let control else { return String(localized: "Observing on \(server)") }
             if control.heldByThisMac { return String(localized: "Observing · another Tab here in control") }
             if let name = control.controllerName { return String(localized: "Observing · \(name) in control") }
+            if let agent = control.agent {
+                if agent.creatorOnly { return String(localized: "Observing · \(agent.agent) asked not to be interrupted") }
+                return String(localized: "Observing · \(agent.agent) in control")
+            }
             return String(localized: "Observing · no one in control")
         default: return strip(state, server: server)
         }
     }
 
+    /// The agent terminal's reason, shown under the status line.
+    public static func statusSubtitle(control: RemoteControlInfo?) -> String? {
+        control?.agent?.reason
+    }
+
     /// The remote chip's tooltip and accessibility label: the title, the
     /// server, and the Tab's role or connection, at every chip width.
     public static func chipHelp(title: String, connection: RemoteConnectionState, server: String, control: RemoteControlInfo?) -> String {
+        let agent = control?.agent
         let state: String = switch connection {
-        case .live(.controller): String(localized: "controller, connected")
+        case .live(.controller):
+            if let agent { String(localized: "you took over from \(agent.agent)") } else { String(localized: "controller, connected") }
         case .live(.observer):
             if let control, control.heldByThisMac {
                 String(localized: "observing, another Tab here in control")
             } else if let name = control?.controllerName {
                 String(localized: "observing, \(name) in control")
+            } else if let agent {
+                String(localized: "observing, \(agent.agent) in control")
             } else {
                 String(localized: "observing")
             }
@@ -282,7 +297,9 @@ public nonisolated enum RemoteTabStatusText {
         case .unreachable, .stopped: String(localized: "can\u{2019}t connect")
         case .ended: String(localized: "ended")
         }
-        return String(localized: "\(title), on \(server), \(state)")
+        let help = String(localized: "\(title), on \(server), \(state)")
+        guard let reason = agent?.reason else { return help }
+        return String(localized: "\(help). Reason: \(reason)")
     }
 
     /// The remote chip's close button tooltip while the terminal runs.

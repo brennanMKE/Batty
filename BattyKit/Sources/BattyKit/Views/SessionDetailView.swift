@@ -187,6 +187,7 @@ public struct SessionDetailView: View {
         } message: { request in
             Text(request.message)
         }
+        .modifier(TakeOverConfirmation(windowRuntime: windowRuntime))
         // #0390: a terminal program's clipboard-read request (OSC 52 /
         // Kitty clipboard protocol). Bound to the *selected* Session's
         // pending confirmation — a request from a non-selected Session's
@@ -442,6 +443,35 @@ public struct SessionDetailView: View {
 
     private var navigationTitle: String {
         windowRuntime.selectedSession?.title ?? "Batty"
+    }
+}
+
+/// Take Over on an agent terminal whose agent asked not to be interrupted.
+private struct TakeOverConfirmation: ViewModifier {
+    let windowRuntime: WindowRuntime
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            windowRuntime.pendingTakeOver?.title ?? "",
+            isPresented: Binding(
+                get: { windowRuntime.pendingTakeOver != nil },
+                set: { newValue in
+                    if !newValue { windowRuntime.cancelPendingTakeOver() }
+                }
+            ),
+            titleVisibility: .visible,
+            presenting: windowRuntime.pendingTakeOver
+        ) { _ in
+            Button("Take Over") {
+                windowRuntime.confirmPendingTakeOver()
+            }
+            .accessibilityIdentifier("take-over.confirm")
+            Button("Cancel", role: .cancel) {
+                windowRuntime.cancelPendingTakeOver()
+            }
+        } message: { request in
+            Text(request.message)
+        }
     }
 }
 

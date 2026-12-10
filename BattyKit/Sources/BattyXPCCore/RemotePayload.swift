@@ -56,13 +56,19 @@ public nonisolated struct RemoteOpenRequest: Codable, Sendable, Equatable {
     public var paneID: UUID?
     /// Nil opens a Tab in the Pane.
     public var split: RemoteSplit?
+    /// `--name`, `--reason`, `--agent` and `--creator-only` (`"true"`),
+    /// keyed by `name`, `reason`, `agent` and `creatorOnly`; nil when none
+    /// is given. One field rather than four keeps the CLI small.
+    public var agentTerminal: [String: String]?
 
-    public init(server: String? = nil, workingDirectory: String? = nil, command: String? = nil, paneID: UUID? = nil, split: RemoteSplit? = nil) {
+    public init(server: String? = nil, workingDirectory: String? = nil, command: String? = nil, paneID: UUID? = nil, split: RemoteSplit? = nil,
+                agentTerminal: [String: String]? = nil) {
         self.server = server
         self.workingDirectory = workingDirectory
         self.command = command
         self.paneID = paneID
         self.split = split
+        self.agentTerminal = agentTerminal
     }
 }
 
