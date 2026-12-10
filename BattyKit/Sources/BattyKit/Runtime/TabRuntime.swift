@@ -286,7 +286,7 @@ public final class TabRuntime: Identifiable {
             }
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
-                tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock
+                tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
             }

@@ -122,4 +122,14 @@ struct RemoteTabRestoreTests {
         #expect(model.stripText == "This Mac isn't paired with gordon.")
         #expect(store.remoteTabs().allSatisfy { $0.remote?.server.name == "gordon" })
     }
+
+    @Test func restoredRemoteTabsJoinTheRegistryInLayoutOrder() throws {
+        defer { testDefaults.tearDown() }
+        let fixture = Fixture()
+        let store = makeStore(fixture.snapshot, log: SpecLog())
+        let pane = try #require(store.windows.first?.sessions.first?.tree.allPanes.first)
+        let bridges = pane.tabs.compactMap(\.remoteBridge)
+        #expect(bridges.count == 2)
+        #expect(store.remoteControl.holdersForTesting == bridges.map { ObjectIdentifier($0) })
+    }
 }

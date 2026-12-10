@@ -212,6 +212,15 @@ struct RemoteCreateTests {
         f.store.remoteServerDirectory.noteCreateRefused(pin: "aa11")
         #expect(!RemoteTerminalsMenu.canCreate(on: "aa11", state: f.store.remoteMenuState()))
     }
+
+    @Test func createdRemoteTabJoinsTheRegistry() throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        let split = try #require(f.tab(f.store.createRemoteTerminal(placement: .split(.horizontal), in: f.window)))
+        let bridges = try [tab, split].map { try #require($0.remoteBridge) }
+        #expect(f.store.remoteControl.holdersForTesting == bridges.map { ObjectIdentifier($0) })
+    }
 }
 
 @MainActor

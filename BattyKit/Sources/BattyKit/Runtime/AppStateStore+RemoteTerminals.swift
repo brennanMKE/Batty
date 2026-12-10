@@ -46,7 +46,7 @@ extension AppStateStore {
         guard remoteTerminalsEnabled else { return nil }
         guard let (window, pane) = remoteTargetPane(paneID: paneID), pane.kind == .terminal else { return nil }
         window.focusPane(id: pane.id)
-        guard let tab = pane.addRemoteTab(spec) else { return nil }
+        guard let tab = pane.addRemoteTab(stampingRemoteControl(spec)) else { return nil }
         wireCreateRefusal(tab)
         logger.notice("opened remote tab \(tab.id, privacy: .public) on \(spec.server.logLabel, privacy: .public)")
         return tab
@@ -182,9 +182,17 @@ extension AppStateStore {
         }
     }
 
+    /// Joins the Tab to the app's registry of live remote Tabs; a test's own
+    /// registry wins.
+    func stampingRemoteControl(_ spec: RemoteTabSpec) -> RemoteTabSpec {
+        var spec = spec
+        if spec.controls == nil { spec.controls = remoteControl }
+        return spec
+    }
+
     private func splitRemoteTerminal(_ spec: RemoteTabSpec, from paneID: UUID, direction: SplitDirection) -> TabRuntime? {
         guard let (window, session) = locate(paneID: paneID) else { return nil }
-        let tab = TabRuntime(remote: spec)
+        let tab = TabRuntime(remote: stampingRemoteControl(spec))
         let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
         guard let newPane = session.tree.splitPane(id: paneID, direction: direction, tabs: [tab], isSessionSelected: isSessionSelected) else { return nil }
         wireCreateRefusal(tab)

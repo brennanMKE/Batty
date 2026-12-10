@@ -83,9 +83,9 @@ nonisolated struct RemoteTerminalBridgeTests {
         let states = AsyncMailbox<RemoteTerminalSnapshot>()
         let bridge: RemoteTerminalBridge
 
-        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller)) {
+        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil) {
             let states = states
-            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock) { states.put($0) }
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls) { states.put($0) }
             bridge.setSink(sink)
         }
 
@@ -739,13 +739,14 @@ nonisolated extension RemoteTerminalBridgeTests {
             creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, labels: labels)
     }
 
-    static func slotHarness(_ list: [TerminalInfo], created: TerminalInfo? = nil) -> Harness {
-        let harness = Harness(request: .projectSlot(slot))
+    static func slotHarness(_ list: [TerminalInfo], created: TerminalInfo? = nil, capabilities: [String]? = nil, controls: RemoteControlRegistry? = nil) -> Harness {
+        let harness = Harness(request: .projectSlot(slot), controls: controls)
         harness.channel.reply { call in
             switch call {
             case .device: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: myKey, permissions: ["controlOwn", "observeOthers"])))
             case .terminals: .success(.terminals(list))
             case .create: created.map { .success(.created($0, usage: nil)) } ?? .success(.done)
+            case .info: capabilities.map { .success(.info(ServerInfo(name: "gordon", serverVersion: "1", keyHash: server.pin, capabilities: $0))) } ?? .success(.done)
             default: .success(.done)
             }
         }
@@ -841,6 +842,238 @@ nonisolated extension RemoteTerminalBridgeTests {
     }
 }
 
+// MARK: - Tabs here holding control (#0913)
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static func ownControlled(_ id: String = "mine") -> TerminalInfo {
+        TerminalInfo(
+            id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
+            controller: "Mac", controlledBy: .device(name: "Mac", keyHash: myKey),
+            creator: .device(name: "Mac", keyHash: myKey), labels: slot.labels)
+    }
+
+    static func claim(_ terminalID: String, pin: String = server.pin, restoring: Bool = false) -> RemoteControlClaim {
+        RemoteControlClaim(pin: pin, terminalID: terminalID, restoring: restoring)
+    }
+
+    @Test func projectSlotObservesWhenATabHereControlsItsTerminal() async throws {
+        let controls = RemoteControlRegistry()
+        let tabHere = FakeControlHolder(Self.claim("mine"))
+        controls.register(tabHere)
+        let harness = Self.slotHarness([Self.ownControlled()], controls: controls)
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(open.role == .observer)
+        #expect(!open.ifUncontrolled)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+        #expect(harness.channel.opens.buffered.isEmpty)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    @Test func projectSlotObservesWhenATabHereIsTakingControlOfAFreeTerminal() async throws {
+        let controls = RemoteControlRegistry()
+        let tabHere = FakeControlHolder(Self.claim("mine", restoring: true))
+        controls.register(tabHere)
+        let harness = Self.slotHarness([Self.slotInfo("mine")], controls: controls)
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    @Test func projectSlotTakesItsOwnStaleControlWhenNoTabHereHoldsIt() async throws {
+        let controls = RemoteControlRegistry()
+        let harness = Self.slotHarness([Self.ownControlled()], controls: controls)
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+        #expect(harness.bridge.controlClaim == Self.claim("mine"))
+    }
+
+    @Test func projectSlotIgnoresATabHereOnAnotherServer() async throws {
+        let controls = RemoteControlRegistry()
+        let tabHere = FakeControlHolder(Self.claim("mine", pin: "ffee"))
+        controls.register(tabHere)
+        let harness = Self.slotHarness([Self.ownControlled()], controls: controls)
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    @Test func twoSlotsResolvingTogetherGiveOneController() async throws {
+        let controls = RemoteControlRegistry()
+        let first = Self.slotHarness([Self.ownControlled()], controls: controls)
+        let second = Self.slotHarness([Self.ownControlled()], controls: controls)
+        first.bridge.start()
+        second.bridge.start()
+        first.bridge.handleResize(Self.grid)
+        second.bridge.handleResize(Self.grid)
+        let roles = [try await first.nextOpen().role, try await second.nextOpen().role]
+        #expect(roles.filter { $0 == .controller }.count == 1)
+        #expect(roles.filter { $0 == .observer }.count == 1)
+        let resolutions = [first.bridge.snapshot.slotResolution, second.bridge.snapshot.slotResolution]
+        #expect(resolutions.contains(.reconnected) && resolutions.contains(.observing))
+    }
+
+    /// Before the registry lets anyone else decide, the slot has already
+    /// committed its claim; a commit made after the lock is released would
+    /// leave a window in which a second slot sees no claim.
+    @Test func projectSlotCommitsItsClaimBeforeTheRegistryLockIsReleased() async throws {
+        let controls = RemoteControlRegistry()
+        let harness = Self.slotHarness([Self.ownControlled()], controls: controls)
+        let seen = LockedSlotSnapshots()
+        let bridge = harness.bridge
+        controls.afterDecideForTesting = { [weak bridge] in
+            guard let snapshot = bridge?.snapshot else { return }
+            seen.append(snapshot.slotResolution, snapshot.terminalID)
+        }
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        let decisions = seen.values
+        #expect(decisions.count == 1)
+        #expect(decisions.first?.resolution == .reconnected)
+        #expect(decisions.first?.terminalID == "mine")
+    }
+
+    @Test func restoreWithTheRegistryStillTakesBackItsOwnStaleControl() async throws {
+        let controls = RemoteControlRegistry()
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller), controls: controls)
+        #expect(controls.holdersForTesting == [ObjectIdentifier(harness.bridge)])
+        let mine = Self.info(controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: Self.ackKeyHash))
+        harness.channel.reply(Self.serving([mine], capabilities: Self.offered))
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(open.ifUncontrolled)
+    }
+
+    @Test func twoRestoredControllerTabsForOneTerminalGiveTheFirstControl() async throws {
+        let controls = RemoteControlRegistry()
+        let first = Harness(request: .restore(terminalID: "t1", savedRole: .controller), controls: controls)
+        let second = Harness(request: .restore(terminalID: "t1", savedRole: .controller), controls: controls)
+        // Both begin, and wait out a gateway that isn't connected yet, so
+        // both are restoring when they probe; the later one probes first.
+        for harness in [second, first] {
+            harness.channel.setStatus(.unavailable("no helper"))
+            harness.channel.reply(Self.listing([Self.info()]))
+            harness.bridge.start()
+            harness.bridge.handleResize(Self.grid)
+            #expect(await harness.state { $0 == .reconnecting(attempt: 1) } != nil)
+            #expect(await harness.clock.waitForSleepers(1))
+            harness.channel.setStatus(.connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey)))
+        }
+        #expect(first.bridge.controlClaim == Self.claim("t1", restoring: true))
+        #expect(second.bridge.controlClaim == Self.claim("t1", restoring: true))
+        #expect(await second.clock.advance(by: .seconds(1)) == 1)
+        let secondOpen = try await second.nextOpen()
+        #expect(await first.clock.advance(by: .seconds(1)) == 1)
+        let firstOpen = try await first.nextOpen()
+        #expect(firstOpen.role == .controller)
+        #expect(secondOpen.role == .observer)
+        #expect(second.bridge.persistedRecord?.role == .observer)
+        #expect(first.bridge.persistedRecord?.role == .controller)
+    }
+
+    @Test func restoreObservesWhenALiveTabHereControlsTheTerminal() async throws {
+        let controls = RemoteControlRegistry()
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller), controls: controls)
+        let liveTab = FakeControlHolder(Self.claim("t1"))
+        controls.register(liveTab)
+        harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(!open.ifUncontrolled)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+        #expect(!harness.channel.calls.buffered.contains { if case .info = $0 { true } else { false } })
+        withExtendedLifetime(liveTab) {}
+    }
+
+    @Test func unbegunRestoredTabDoesNotHoldControl() async throws {
+        let controls = RemoteControlRegistry()
+        let hidden = Harness(request: .restore(terminalID: "mine", savedRole: .controller), controls: controls)
+        hidden.bridge.start()
+        #expect(hidden.bridge.controlClaim == nil)
+        let harness = Self.slotHarness([Self.ownControlled()], controls: controls)
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+    }
+
+    // MARK: Conditional slot attach
+
+    @Test func reconnectedSlotAttachesIfUncontrolledWhenOffered() async throws {
+        let harness = Self.slotHarness([Self.ownControlled()], capabilities: Self.offered)
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(open.ifUncontrolled)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+    }
+
+    @Test func reconnectedSlotRefusedWith4002ObservesRightAway() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine")], capabilities: Self.offered)
+        let first = try await harness.start()
+        #expect(first.ifUncontrolled)
+        first.events(.ended(.controlled, terminal: nil))
+        let second = try await harness.nextOpen()
+        #expect(second.role == .observer)
+        #expect(!second.ifUncontrolled)
+        #expect(harness.clock.pendingCount == 0)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+        let connections = harness.states.buffered.map(\.connection)
+        #expect(!connections.contains { if case .reconnecting = $0 { true } else { false } })
+        #expect(!connections.contains { if case .stopped = $0 { true } else { false } })
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func reconnectedSlotWithoutTheCapabilityAttachesPlainly() async throws {
+        let without = Self.slotHarness([Self.slotInfo("mine")], capabilities: ["logs/1+macos"])
+        let open = try await without.start()
+        #expect(open.role == .controller)
+        #expect(!open.ifUncontrolled)
+        #expect(await without.channel.calls.next(where: { if case .info = $0 { true } else { false } }) == .info(Self.server.target))
+
+        let failing = Harness(request: .projectSlot(Self.slot))
+        failing.channel.reply { call in
+            switch call {
+            case .device: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: Self.myKey, permissions: ["controlOwn"])))
+            case .terminals: .success(.terminals([Self.slotInfo("mine")]))
+            case .info: .failure(.transport(domain: NSURLErrorDomain, code: -1004, message: "down"))
+            default: .success(.done)
+            }
+        }
+        let plain = try await failing.start()
+        #expect(plain.role == .controller)
+        #expect(!plain.ifUncontrolled)
+    }
+
+    @Test func createdSlotAttachesPlainly() async throws {
+        let harness = Self.slotHarness([], created: Self.slotInfo("new1"), capabilities: Self.offered)
+        let open = try await harness.start()
+        #expect(open.terminalID == "new1")
+        #expect(open.role == .controller)
+        #expect(!open.ifUncontrolled)
+        #expect(!harness.channel.calls.buffered.contains { if case .info = $0 { true } else { false } })
+    }
+
+    @Test func reconnectedSlotReconnectsPlainlyAfterItsFirstReplay() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine")], capabilities: Self.offered)
+        let first = try await harness.start()
+        #expect(first.ifUncontrolled)
+        first.events(.frame(.replayEnd))
+        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller)
+        #expect(!second.ifUncontrolled)
+    }
+}
+
 nonisolated struct RemoteAttachRoleTests {
     private func info(controller: String?, controlledBy: TerminalCreator? = nil) -> TerminalInfo {
         TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy)
@@ -873,5 +1106,18 @@ nonisolated struct RemoteAttachRoleTests {
         let controlled = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "k"))
         #expect(RemoteAttachRole.control(of: controlled, myKeyHash: nil) == .held)
         #expect(RemoteAttachRole.control(of: info(controller: nil), myKeyHash: nil) == .free)
+    }
+}
+
+nonisolated final class LockedSlotSnapshots: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [(resolution: SlotResolution?, terminalID: String?)] = []
+
+    func append(_ resolution: SlotResolution?, _ terminalID: String?) {
+        lock.withLock { recorded.append((resolution, terminalID)) }
+    }
+
+    var values: [(resolution: SlotResolution?, terminalID: String?)] {
+        lock.withLock { recorded }
     }
 }

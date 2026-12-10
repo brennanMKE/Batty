@@ -222,6 +222,9 @@ public final class AppStateStore {
     @ObservationIgnored var remoteTabSpecFactory: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = {
         RemoteTabSpec(server: $0, request: $1)
     }
+    /// Every live remote Tab's bridge, so a Tab doesn't take this Mac's own
+    /// control from another Tab here.
+    @ObservationIgnored let remoteControl: RemoteControlRegistry
 
     /// Every tracked server, app-wide (#0691).
     public let servers = ServerRegistry()
@@ -1677,6 +1680,8 @@ public final class AppStateStore {
         UITestDriver.resetBackgroundPreferencesForFixture(defaults: preferences)
         self.featureFlags = featureFlags
         self.remoteViewData = remoteViewData
+        let remoteControl = RemoteControlRegistry()
+        self.remoteControl = remoteControl
         self.backgroundGate = backgroundGate
         self.appWideTerminalOpacity = backgroundGate.storedSettings().terminalOpacity
         self.projectsFileURL = projectsFileURL ?? UITestDriver.projectsFileOverride()
@@ -1731,7 +1736,8 @@ public final class AppStateStore {
             }) { stored, record, theme in
                 // The short name comes from the paired servers once they load.
                 let server = RemoteServerRef(pin: record.pin, name: String(localized: "server"))
-                let spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
+                var spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
+                if spec.controls == nil { spec.controls = remoteControl }
                 return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
             }
             return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
@@ -2047,7 +2053,11 @@ public final class AppStateStore {
                 return checked.settings
             },
             target: openTarget,
-            remoteTab: remoteTabSpecFactory,
+            remoteTab: { [remoteTabSpecFactory, remoteControl] server, request in
+                var spec = remoteTabSpecFactory(server, request)
+                if spec.controls == nil { spec.controls = remoteControl }
+                return spec
+            },
             remoteViews: projectRemoteViews(for: openTarget)
         )
         let background = opened.background.map(projectBackgrounds.checked)
