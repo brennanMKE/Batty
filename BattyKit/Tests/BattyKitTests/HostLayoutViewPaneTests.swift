@@ -299,6 +299,27 @@ struct HostLayoutViewPaneTests {
         #expect(snapshot.windowsWithViews?.first?.sessions.count == 1)
     }
 
+    @Test func remoteProcessStatusPaneIsNotCaptured() throws {
+        let local = processStatusPane(.pinned(42))
+        let server = RemoteServerRef(pin: "aa11bb22", name: "gordon")
+        let data = FakeRemoteData()
+        let remote = PaneRuntime(kind: .processStatus, source: .server(server), isSessionSelected: false) { _ in
+            ProcessStatusPaneContent(server: server, target: .pinned(42), tabLookup: { _ in nil }, data: data)
+        }
+        // Without the Pane's source too: the content alone also keeps it out.
+        let remoteContentOnly = PaneRuntime(kind: .processStatus, isSessionSelected: false) { _ in
+            ProcessStatusPaneContent(server: server, target: .followingName("node"), tabLookup: { _ in nil }, data: data)
+        }
+        defer { [local, remote, remoteContentOnly].forEach { $0.content?.tearDown() } }
+        let snapshot = try roundTrip([
+            SessionRuntime(title: "Process", tree: split(local, remote)),
+            SessionRuntime(title: "Remote", tree: SplitTree(root: .leaf(remoteContentOnly))),
+        ])
+        let panes = try #require(snapshot.windowsWithViews?.first?.sessions.first?.layout.panes)
+        #expect(panes.map(\.id) == [local.id])
+        #expect(snapshot.windowsWithViews?.first?.sessions.count == 1)
+    }
+
     @Test func remoteGitStatusPaneIsNotCaptured() throws {
         let local = gitStatusPane()
         let server = RemoteServerRef(pin: "aa11bb22", name: "gordon")

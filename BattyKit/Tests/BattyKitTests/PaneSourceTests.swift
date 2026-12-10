@@ -52,10 +52,13 @@ struct PaneSourceTests {
         #expect(content.source is RemoteGitStatusSource)
     }
 
-    @Test func serverSourceProcessStatusIsUnavailable() throws {
-        let content = try #require(PaneRuntime.makeContent(for: .processStatus, source: .server(server)) as? RemoteViewUnavailablePaneContent)
-        #expect(content.kind == .processStatus)
+    @Test func serverSourceProcessStatusIsRemoteWithNoTarget() throws {
+        let content = try #require(PaneRuntime.makeContent(for: .processStatus, source: .server(server)) as? ProcessStatusPaneContent)
+        defer { content.tearDown() }
         #expect(content.server == server)
+        #expect(content.target == nil)
+        #expect(content.hasNoSelection)
+        #expect(content.snapshot == nil)
     }
 
     // MARK: - Read from (#0874)

@@ -80,12 +80,16 @@ struct AppXPCServicePaneSplitServerTests {
         #expect(session.tree.allPanes.count == 1)
     }
 
-    @Test func serverWithPidIsRefused() async throws {
+    @Test func serverWithPidPinsAProcessOnTheServer() async throws {
         defer { tearDown() }
         let response = try await perform(PaneSplitRequest(paneID: target, direction: .horizontal, kind: .processStatus, viewOptions: ["pid": "42"], server: "gordon"))
-        #expect(response.ok == false)
-        #expect(response.error == "--pid can't be combined with --server yet")
-        #expect(session.tree.allPanes.count == 1)
+        #expect(response.ok == true)
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        let pane = try #require(session.tree.allPanes.first { $0.id == reply.paneID })
+        let content = try #require(pane.content as? ProcessStatusPaneContent)
+        #expect(content.server == Self.gordonRef)
+        #expect(content.target == .pinned(42))
+        #expect(pane.source == .server(Self.gordonRef))
     }
 
     @Test func knownServerCreatesAServerPaneAndEchoesTheName() async throws {
@@ -97,7 +101,9 @@ struct AppXPCServicePaneSplitServerTests {
         #expect(reply.server == "gordon")
         let pane = try #require(session.tree.allPanes.first { $0.id == reply.paneID })
         #expect(pane.source == .server(Self.gordonRef))
-        #expect((pane.content as? RemoteViewUnavailablePaneContent)?.server == Self.gordonRef)
+        let content = try #require(pane.content as? ProcessStatusPaneContent)
+        #expect(content.server == Self.gordonRef)
+        #expect(content.target == nil)
     }
 
     @Test func uniqueWithServerEchoesTheName() async throws {

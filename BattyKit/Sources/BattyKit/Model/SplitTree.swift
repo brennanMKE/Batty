@@ -505,7 +505,10 @@ public final class SplitTree {
         if kind != .terminal, case .server(let server) = paneSource {
             let serverFactory: @MainActor (PaneContentKind) -> (any PaneContentLifecycle)? = { kind in
                 if kind == .gitStatus, let path { return GitStatusPaneContent(directoryPath: path, server: server) }
-                return PaneRuntime.makeContent(for: kind, source: paneSource)
+                if kind == .processStatus, let processStatusPid {
+                    return ProcessStatusPaneContent(server: server, target: .pinned(processStatusPid), tabLookup: tabLookup)
+                }
+                return PaneRuntime.makeContent(for: kind, source: paneSource, tabLookup: tabLookup)
             }
             return PaneRuntime(kind: kind, source: paneSource, isSessionSelected: isSessionSelected, contentFactory: contentFactory ?? serverFactory)
         }
@@ -650,6 +653,10 @@ public final class SplitTree {
             if let unavailable = source.content as? RemoteViewUnavailablePaneContent {
                 directoryServer = unavailable.server
                 followedServer = unavailable.server
+            } else if let process = source.content as? ProcessStatusPaneContent, let server = process.server {
+                // Its pid, name or terminal is the server's; never apply it to this Mac.
+                directoryServer = server
+                followedServer = server
             } else if let git = source.content as? GitStatusPaneContent {
                 directoryPath = git.directoryPath
                 step = .gitStatusDirectory

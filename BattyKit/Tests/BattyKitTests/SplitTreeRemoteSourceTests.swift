@@ -132,6 +132,23 @@ struct SplitTreeRemoteSourceTests {
         #expect(process.target == .pinned(42))
     }
 
+    @Test func processStatusFromARemoteProcessStatusDoesNotCarryItsServerTarget() throws {
+        let (tree, pane, _) = localTree()
+        let made = tree.splitPane(
+            id: pane.id,
+            direction: .horizontal,
+            kind: .processStatus,
+            contentFactory: { _ in ProcessStatusPaneContent(server: Self.server, target: .pinned(42), tabLookup: { _ in nil }, data: FakeRemoteData()) },
+            isSessionSelected: false
+        )
+        let remote = try #require(made)
+        defer { remote.content?.tearDown() }
+        let inherited = SplitTree.inheritedSource(from: remote, in: tree, tabLookup: lookup(tree))
+        #expect(inherited.processTarget == nil)
+        #expect(inherited.followedServer == Self.server)
+        expectUnavailable(try split(tree, from: remote, kind: .processStatus), kind: .processStatus)
+    }
+
     @Test func terminalSplitFromARemoteTabIsUnchanged() throws {
         let (tree, pane, _) = try remoteTree()
         let newPane = tree.splitFocusedPane(direction: .vertical, inheritingFrom: pane)

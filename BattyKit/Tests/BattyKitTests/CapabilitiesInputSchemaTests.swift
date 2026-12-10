@@ -205,7 +205,7 @@ struct CapabilitiesInputSchemaTests {
         let server = try #require(on.properties["server"])
         #expect(server.names == ["--server"])
         #expect(server.type == "string")
-        #expect(on.conflicts.count == off.conflicts.count + 2)
+        #expect(on.conflicts.count == off.conflicts.count + 1)
 
         let verb = try #require(CapabilitiesCommand.verbs(flags: flags).first { $0.name == "pane split" })
         #expect(verb.inputSchema.properties["server"] == nil)
@@ -426,14 +426,14 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func paneSplitServerConflictsWithBothFlags() throws {
         let conflicts = PaneSplitCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn).conflicts
-        #expect(conflicts.count == 10)
+        #expect(conflicts.count == 9)
         let server = try #require(conflicts.first { $0.parameter == "server" })
         #expect(server.kind == .requires)
         #expect(server.requiresParameter == "view")
         #expect(Set(server.allowedValues ?? []) == ["git-status", "process-status", "system-metrics"])
         #expect(server.allowsOmission == false)
-        let exclusive = try #require(conflicts.first { $0.kind == .mutuallyExclusive && ($0.parameters ?? []).contains("server") })
-        #expect(Set(exclusive.parameters ?? []) == ["server", "pid"])
+        // `--pid` pins a process on the server (#0873).
+        #expect(!conflicts.contains { $0.kind == .mutuallyExclusive && ($0.parameters ?? []).contains("server") })
     }
 
     @Test func paneSplitConflictsCoverEveryImperativeRule() throws {

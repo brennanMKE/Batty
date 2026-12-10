@@ -161,11 +161,19 @@ public final class PaneRuntime: Identifiable {
     /// restore) builds `GitStatusPaneContent(directoryPath:server:)` in its
     /// own `contentFactory` instead.
     public static func makeContent(for kind: PaneContentKind, source: PaneSource) -> (any PaneContentLifecycle)? {
+        makeContent(for: kind, source: source, tabLookup: { _ in nil })
+    }
+
+    /// `makeContent(for:source:)` with the tree's Tab lookup, which a
+    /// server's Process Status Pane needs to follow a remote Tab picked later
+    /// from its menu. It starts with no process selected.
+    public static func makeContent(for kind: PaneContentKind, source: PaneSource,
+                                   tabLookup: @escaping (UUID) -> TabRuntime?) -> (any PaneContentLifecycle)? {
         guard case .server(let server) = source else { return makeContent(for: kind) }
         switch kind {
         case .systemMetrics: return SystemMetricsPaneContent(server: server)
         case .gitStatus: return GitStatusPaneContent(directoryPath: "~", server: server)
-        case .processStatus: return RemoteViewUnavailablePaneContent(kind: kind, server: server)
+        case .processStatus: return ProcessStatusPaneContent(server: server, target: nil, tabLookup: tabLookup)
         case .terminal, .lmStudioDashboard, .unavailable: return makeContent(for: kind)
         }
     }

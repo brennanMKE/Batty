@@ -11,7 +11,7 @@ nonisolated struct PaneSplitCommandServerTests {
         let command = try PaneSplitCommand.parse(["--view", "system-metrics", "--server", "cameron"])
         #expect(command.server == "cameron")
         #expect(command.view == .systemMetrics)
-        #expect(PaneSplitCommand.serverValidationError(server: command.server, view: command.view, pid: command.pid, flags: Self.on) == nil)
+        #expect(PaneSplitCommand.serverValidationError(server: command.server, view: command.view, flags: Self.on) == nil)
     }
 
     @Test(arguments: [
@@ -20,31 +20,33 @@ nonisolated struct PaneSplitCommandServerTests {
         FeatureFlags(sharedProjectImages: true, remoteViews: true),
     ])
     func serverWithFlagsOffIsRefused(flags: FeatureFlags) {
-        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: .systemMetrics, pid: nil, flags: flags) == "--server isn't available in this build")
-        #expect(PaneSplitCommand.serverValidationError(server: nil, view: .systemMetrics, pid: nil, flags: flags) == nil)
+        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: .systemMetrics, flags: flags) == "--server isn't available in this build")
+        #expect(PaneSplitCommand.serverValidationError(server: nil, view: .systemMetrics, flags: flags) == nil)
     }
 
     @Test(arguments: [nil, PaneContentKind.terminal])
     func serverWithoutViewOrWithTerminalIsRefused(view: PaneContentKind?) {
-        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: view, pid: nil, flags: Self.on) == "--server needs --view system-metrics, git-status or process-status")
+        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: view, flags: Self.on) == "--server needs --view system-metrics, git-status or process-status")
     }
 
     @Test func serverWithLMStudioIsRefused() {
-        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: .lmStudioDashboard, pid: nil, flags: Self.on) == "--server needs --view system-metrics, git-status or process-status")
+        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: .lmStudioDashboard, flags: Self.on) == "--server needs --view system-metrics, git-status or process-status")
     }
 
     @Test(arguments: [PaneContentKind.systemMetrics, .gitStatus, .processStatus])
     func serverIsAcceptedWithEachServerKind(view: PaneContentKind) {
-        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: view, pid: nil, flags: Self.on) == nil)
+        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: view, flags: Self.on) == nil)
     }
 
-    @Test func serverWithPidIsRefused() {
-        #expect(PaneSplitCommand.serverValidationError(server: "cameron", view: .processStatus, pid: 42, flags: Self.on) == "--pid can't be combined with --server yet")
+    @Test func serverWithPidIsAccepted() throws {
+        let command = try PaneSplitCommand.parse(["--view", "process-status", "--server", "cameron", "--pid", "42"])
+        #expect(PaneSplitCommand.serverValidationError(server: command.server, view: command.view, flags: Self.on) == nil)
+        #expect(command.pid == 42)
     }
 
     @Test(arguments: ["", "   "])
     func emptyServerIsRefused(name: String) {
-        #expect(PaneSplitCommand.serverValidationError(server: name, view: .systemMetrics, pid: nil, flags: Self.on) == "--server needs a server's short name")
+        #expect(PaneSplitCommand.serverValidationError(server: name, view: .systemMetrics, flags: Self.on) == "--server needs a server's short name")
     }
 
     @Test func pathIsSentAsTypedWithServer() {

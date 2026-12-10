@@ -13,9 +13,11 @@ import Observation
 /// Publishes what an injected `ProcessStatusSource` delivers
 /// (`LocalProcessStatusSource`, this Mac's process table, by default). The
 /// source resolves the target and samples it; this type owns the target the
-/// user chose, the on-demand disclosures and the lifecycle.
+/// user chose, the on-demand disclosures and the lifecycle. With a `server`,
+/// a `RemoteProcessStatusSource` feeds it and `remoteStatus` reports the
+/// connection.
 @Observable
-public final class ProcessStatusPaneContent: PaneContentLifecycle {
+public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewStatusReporting {
     /// Which process this pane tracks (`docs/design/process-status-view.md`
     /// §2). Chosen at creation and changed only via ``retarget(to:)`` —
     /// never an implicit rebind.
@@ -88,6 +90,19 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         public var residentBytes: UInt64?
         public var threadCount: Int?
         public var openFileCount: Int?
+        /// A server cut `commandLine` at its limit.
+        public var commandLineTruncated = false
+        /// What `physFootprintBytes` measures; a server may send another figure.
+        public var memoryMetric: MemoryMetric = .physFootprint
+    }
+
+    public enum MemoryMetric: Equatable, Sendable {
+        case physFootprint
+        /// Linux proportional set size.
+        case pss
+        case rss
+        /// A figure this build doesn't know, by the server's name for it.
+        case other(String)
     }
 
 
@@ -155,6 +170,16 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// The Child Processes disclosure's content (`#0357`) — same reset
     /// rules as ``openFilesState``.
     public private(set) var childProcessesState: DisclosureContent<[ProcessInspector.ChildProcess]> = .notLoaded
+    /// How many open files a server left out of ``openFilesState``'s list.
+    /// Always 0 for this Mac. Reset with the state.
+    public private(set) var openFilesMoreCount = 0
+    /// Same as ``openFilesMoreCount``, for ``childProcessesState``.
+    public private(set) var childProcessesMoreCount = 0
+    /// The server this Pane reads; nil for this Mac.
+    public let server: RemoteServerRef?
+    /// Nil for this Mac. Written from the source's start and retarget and
+    /// from gateway events, never from view code. Recorded while hidden too.
+    public private(set) var remoteStatus: RemoteViewStatus?
     /// Whether the Open Files `DisclosureGroup` is expanded. Owned here,
     /// not by the view's `@State` (review round 1, B1): the view binds to
     /// this directly, so `receive` can see it. When a delivered sample
@@ -220,17 +245,39 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         localSource?.cpuPercent(for: sample)
     }
 
-    public init(target: Target?, samplingInterval: Duration = .seconds(1), source: any ProcessStatusSource) {
+    public init(target: Target?, samplingInterval: Duration = .seconds(1), source: any ProcessStatusSource,
+                server: RemoteServerRef? = nil) {
         self.target = target
         self.hasNoSelection = target == nil
         self.samplingInterval = samplingInterval
         self.source = source
+        self.server = server
+        if let remote = source as? RemoteProcessStatusSource {
+            remote.onStatus = { [weak self] status in self?.receive(status: status) }
+        }
         // Started here, paused, rather than in `setUp`: a source can deliver
         // before `setUp` (`sampleNowForTesting()`), and starting paused does
         // no work.
         source.start(target: target, interval: samplingInterval, paused: true, onSample: { [weak self] sample in
             self?.receive(sample)
         })
+    }
+
+    /// A Pane that follows `target` on `server`: a pid or name there, or the
+    /// remote terminal of a Tab `tabLookup` finds.
+    public convenience init(
+        server: RemoteServerRef,
+        target: Target?,
+        tabLookup: @escaping (UUID) -> TabRuntime?,
+        samplingInterval: Duration = .seconds(1),
+        data: any RemoteDataSubscribing = GatewayRemoteData.shared
+    ) {
+        self.init(
+            target: target,
+            samplingInterval: samplingInterval,
+            source: RemoteProcessStatusSource(server: server, remoteTab: { tabLookup($0)?.remote }, data: data),
+            server: server
+        )
     }
 
     /// `tabLookup` has no default: resolving a `.followingTab` target —
@@ -294,7 +341,24 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         source.stop()
     }
 
+    /// *Reveal Executable in Finder* applies: the path is on this Mac.
+    public var canRevealExecutable: Bool { server == nil && snapshot?.executablePath != nil }
+
+    /// The terminal Panes a Process Status Pane reading `server` can follow:
+    /// every terminal Pane for this Mac, and only those whose active Tab is a
+    /// terminal on that server otherwise.
+    public static func followableTerminalPanes(_ panes: [PaneRuntime], server: RemoteServerRef?) -> [PaneRuntime] {
+        let terminals = panes.filter { $0.kind == .terminal }
+        guard let server else { return terminals }
+        return terminals.filter { $0.activeTab?.remote?.server.pin == server.pin }
+    }
+
     // MARK: - Delivery
+
+    private func receive(status: RemoteViewStatus) {
+        guard controller.phase != .tornDown, status != remoteStatus else { return }
+        remoteStatus = status
+    }
 
     /// Publishes one delivered sample. Equal values don't notify, so an idle
     /// tick stays silent. A pid change in the delivered snapshot resets (and,
@@ -342,6 +406,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         // because `snapshot?.pid` no longer matches.
         openFilesState = .notLoaded
         childProcessesState = .notLoaded
+        openFilesMoreCount = 0
+        childProcessesMoreCount = 0
         source.retarget(newTarget, seedPid: seedPid)
     }
 
@@ -408,9 +474,10 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
             openFilesState = .unavailable
             return
         }
-        let descriptors = await source.openFiles(pid: pid)
+        let listing = await source.openFileListing(pid: pid)
         guard controller.phase != .tornDown, snapshot?.pid == pid else { return }
-        openFilesState = descriptors.map { .loaded($0) } ?? .unavailable
+        openFilesState = listing.map { .loaded($0.items) } ?? .unavailable
+        openFilesMoreCount = listing?.moreCount ?? 0
     }
 
     /// Same shape as ``loadOpenFiles()``. The local source's
@@ -423,9 +490,10 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
             childProcessesState = .unavailable
             return
         }
-        let children = await source.children(pid: pid)
+        let listing = await source.childListing(pid: pid)
         guard controller.phase != .tornDown, snapshot?.pid == pid else { return }
-        childProcessesState = children.map { .loaded($0) } ?? .unavailable
+        childProcessesState = listing.map { .loaded($0.items) } ?? .unavailable
+        childProcessesMoreCount = listing?.moreCount ?? 0
     }
 
     /// The "Pick a Running Process…" list, read through the source once per
@@ -449,6 +517,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     private func refreshDisclosuresForNewPid() {
         openFilesState = .notLoaded
         childProcessesState = .notLoaded
+        openFilesMoreCount = 0
+        childProcessesMoreCount = 0
         if isOpenFilesExpanded {
             startOpenFilesLoad()
         }

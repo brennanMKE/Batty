@@ -29,6 +29,8 @@ public final class RemoteTabModel {
     @ObservationIgnored private(set) var stripTask: Task<Void, Never>?
     /// Called once the server refuses to let this Mac create the terminal.
     @ObservationIgnored var onCreateRefused: (@MainActor (RemoteServerRef) -> Void)?
+    /// One-shot callbacks waiting for `terminalID`, keyed by their token.
+    @ObservationIgnored private var terminalIDWaiters: [UUID: @MainActor (String?) -> Void] = [:]
 
     init(server: RemoteServerRef, clock: any SchedulingClock = SystemClock()) {
         self.server = server
@@ -68,7 +70,43 @@ public final class RemoteTabModel {
         return BattyTabChip.RemoteIndicator(systemImage: symbol, dimmed: dimmed, server: server.name)
     }
 
+    /// Calls `body` once, from a later `apply`, with the terminal id as soon
+    /// as it is known, or with nil if the terminal stops or ends first. A
+    /// caller that already sees an id or a stopped connection doesn't wait.
+    func whenTerminalIDKnown(_ body: @escaping @MainActor (String?) -> Void) -> UUID {
+        let token = UUID()
+        terminalIDWaiters[token] = body
+        return token
+    }
+
+    func cancelTerminalIDWait(_ token: UUID) {
+        terminalIDWaiters[token] = nil
+    }
+
+    var hasStoppedOrEnded: Bool {
+        switch connection {
+        case .stopped, .ended: true
+        default: false
+        }
+    }
+
+    private func notifyTerminalIDWaiters() {
+        guard !terminalIDWaiters.isEmpty else { return }
+        let answer: String?
+        if let terminalID {
+            answer = terminalID
+        } else if hasStoppedOrEnded {
+            answer = nil
+        } else {
+            return
+        }
+        let waiters = terminalIDWaiters.values
+        terminalIDWaiters.removeAll()
+        for waiter in waiters { waiter(answer) }
+    }
+
     func apply(_ snapshot: RemoteTerminalSnapshot) {
+        defer { notifyTerminalIDWaiters() }
         if terminalID != snapshot.terminalID { terminalID = snapshot.terminalID }
         if lastGrid != snapshot.grid { lastGrid = snapshot.grid }
         if metadata != snapshot.metadata { metadata = snapshot.metadata }

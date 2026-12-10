@@ -405,7 +405,7 @@ extension HostLayoutSnapshot {
         case .processStatus:
             guard includeViews else { return nil }
             guard let content = pane.content else { return viewPane(pane) }
-            guard let process = content as? ProcessStatusPaneContent else { return nil }
+            guard let process = content as? ProcessStatusPaneContent, process.server == nil else { return nil }
             return viewPane(pane, processTarget: process.target.map { ProcessTarget($0, pinnedIdentity: process.pinnedIdentity) })
         case .systemMetrics:
             guard includeViews else { return nil }

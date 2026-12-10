@@ -86,6 +86,38 @@ public protocol ProcessStatusSource: AnyObject {
     func openFiles(pid: pid_t) async -> [ProcessInspector.OpenFileDescriptor]?
     func children(pid: pid_t) async -> [ProcessInspector.ChildProcess]?
     func runningProcesses() async -> [ProcessInspector.RunningProcess]?
+    /// `openFiles(pid:)` with how many there were in all; a server caps its
+    /// answer. Requirements, not extension-only, so a source's own version
+    /// dispatches dynamically.
+    func openFileListing(pid: pid_t) async -> ProcessStatusListing<ProcessInspector.OpenFileDescriptor>?
+    func childListing(pid: pid_t) async -> ProcessStatusListing<ProcessInspector.ChildProcess>?
+}
+
+/// An on-demand answer and its total, which is larger than `items.count`
+/// when the source capped the answer.
+public struct ProcessStatusListing<Element> {
+    public var items: [Element]
+    public var totalCount: Int
+
+    public init(items: [Element], totalCount: Int) {
+        self.items = items
+        self.totalCount = totalCount
+    }
+
+    /// How many the answer left out.
+    public var moreCount: Int { max(0, totalCount - items.count) }
+}
+
+extension ProcessStatusListing: Equatable where Element: Equatable {}
+
+extension ProcessStatusSource {
+    public func openFileListing(pid: pid_t) async -> ProcessStatusListing<ProcessInspector.OpenFileDescriptor>? {
+        await openFiles(pid: pid).map { ProcessStatusListing(items: $0, totalCount: $0.count) }
+    }
+
+    public func childListing(pid: pid_t) async -> ProcessStatusListing<ProcessInspector.ChildProcess>? {
+        await children(pid: pid).map { ProcessStatusListing(items: $0, totalCount: $0.count) }
+    }
 }
 
 /// Samples this Mac's process table through `ProcessInspector`.

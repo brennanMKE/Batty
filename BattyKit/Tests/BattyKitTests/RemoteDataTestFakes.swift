@@ -17,6 +17,8 @@ final class FakeRemoteData: RemoteDataSubscribing {
     var gateOpen = true
     private(set) var subscribes: [Subscribe] = []
     private(set) var subscriptions: [FakeRemoteSubscription] = []
+    /// Called with each new subscription before `subscribe` returns.
+    var onSubscribe: ((FakeRemoteSubscription) -> Void)?
 
     init(gateOpen: Bool = true) {
         self.gateOpen = gateOpen
@@ -28,6 +30,7 @@ final class FakeRemoteData: RemoteDataSubscribing {
         subscribes.append(Subscribe(server: server, open: open, paused: paused))
         let subscription = FakeRemoteSubscription(open: open, onEvent: onEvent)
         subscriptions.append(subscription)
+        onSubscribe?(subscription)
         return subscription
     }
 
@@ -134,6 +137,29 @@ nonisolated enum RemoteDataFixtures {
 
     static func json(_ list: ProcessListSnapshot) throws -> Data {
         try BelfryJSON.encoder().encode(list)
+    }
+
+    static func json<T: Encodable>(encoding value: T) throws -> Data {
+        try BelfryJSON.encoder().encode(value)
+    }
+
+    static let processSampledAt = Date(timeIntervalSince1970: 1_850_000_100)
+
+    static func processDetail(pid: Int32 = 42, name: String = "node", memoryMetric: ProcessMemoryMetric = .physFootprint,
+                              commandLine: String? = "node server.js", commandLineTruncated: Bool? = nil) -> ProcessDetail {
+        ProcessDetail(pid: pid, name: name, path: "/usr/local/bin/\(name)", cpuPercent: 12.5, memoryBytes: 4_000,
+                      startedAt: startedAt, commandLine: commandLine, commandLineTruncated: commandLineTruncated,
+                      memoryMetric: memoryMetric, residentBytes: 8_000, threadCount: 7, openFileCount: 21)
+    }
+
+    /// A Linux server's reading: PSS, no path, threads or open-file count.
+    static let linuxProcessDetail = ProcessDetail(pid: 300, name: "python3", cpuPercent: nil, memoryBytes: 2_048,
+                                                  startedAt: startedAt, commandLine: "python3 -m http.server",
+                                                  memoryMetric: .pss, residentBytes: 4_096)
+
+    static func processSnapshot(_ runState: ProcessRunState, pid: Int32? = 42, process: ProcessDetail? = nil,
+                                lastSeenAt: Date? = nil, sampledAt: Date = processSampledAt) -> BelfryProtocol.ProcessSnapshot {
+        BelfryProtocol.ProcessSnapshot(runState: runState, pid: pid, process: process, lastSeenAt: lastSeenAt, sampledAt: sampledAt)
     }
 
     static func json(_ update: GitStatusUpdate) throws -> Data {

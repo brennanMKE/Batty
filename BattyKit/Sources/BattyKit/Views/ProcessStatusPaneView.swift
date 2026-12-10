@@ -49,28 +49,16 @@ struct ProcessStatusPaneView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header
                 Divider()
-                if content.hasNoSelection {
+                if let server = content.server, content.remoteStatus == .gateOff {
+                    RemoteViewStateView(message: RemoteViewStatusText.gateOff(server: server.name), offersSettings: true,
+                                        identifier: "process-status-remote-gate-off")
+                } else if content.hasNoSelection {
                     noSelectionState
+                } else if let server = content.server, content.snapshot == nil, content.runState == .running {
+                    remoteWaiting(server)
                 } else {
-                    switch content.runState {
-                    case .running:
-                        metricsRow
-                        commandLineRow
-                        disclosures
-                    case .exited:
-                        exitedBanner
-                        lastKnownMetricsRow
-                    case .permissionDenied:
-                        permissionDeniedBanner
-                    case .unavailable:
-                        unavailableBanner
-                        lastKnownMetricsRow
-                    case .waiting:
-                        waitingBanner
-                        if content.snapshot != nil {
-                            lastKnownMetricsRow
-                        }
-                    }
+                    stateSection
+                        .opacity(isDimmed ? 0.45 : 1)
                 }
             }
             .padding(16)
@@ -78,6 +66,66 @@ struct ProcessStatusPaneView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityIdentifier("process-status-view")
+    }
+
+    @ViewBuilder
+    private var stateSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch content.runState {
+            case .running:
+                metricsRow
+                commandLineRow
+                disclosures
+            case .exited:
+                exitedBanner
+                lastKnownMetricsRow
+            case .permissionDenied:
+                permissionDeniedBanner
+            case .unavailable:
+                unavailableBanner
+                lastKnownMetricsRow
+            case .waiting:
+                waitingBanner
+                if content.snapshot != nil {
+                    lastKnownMetricsRow
+                }
+            }
+        }
+    }
+
+    // MARK: - Remote states
+
+    /// The last reading of a server that can't be reached, or that stopped.
+    private var isDimmed: Bool {
+        guard content.server != nil else { return false }
+        switch content.remoteStatus {
+        case .interrupted?, .stopped?: return true
+        default: return false
+        }
+    }
+
+    /// Before the server's first answer for the target.
+    @ViewBuilder
+    private func remoteWaiting(_ server: RemoteServerRef) -> some View {
+        switch content.remoteStatus {
+        case .stopped(let error)?:
+            RemoteViewStateView(message: error.message, offersSettings: error.remedy == .openSettings,
+                                identifier: "process-status-remote-stopped")
+        case .interrupted?:
+            Image(systemName: "network.slash")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 120)
+                .accessibilityIdentifier("process-status-remote-waiting")
+        default:
+            VStack(spacing: 8) {
+                ProgressView()
+                Text(RemoteViewStatusText.connecting(server: server.name))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 120)
+            .accessibilityIdentifier("process-status-remote-waiting")
+        }
     }
 
     // MARK: - Header (§3.1)
@@ -135,7 +183,7 @@ struct ProcessStatusPaneView: View {
                     copyToPasteboard(commandLine)
                 }
             }
-            if let path = snapshot.executablePath {
+            if content.canRevealExecutable, let path = snapshot.executablePath {
                 Button("Reveal Executable in Finder") {
                     NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
                 }
@@ -182,6 +230,8 @@ struct ProcessStatusPaneView: View {
 
     private func followedTabTitle(_ tabID: UUID) -> String {
         guard let tab = tree.allPanes.flatMap(\.tabs).first(where: { $0.id == tabID }) else {
+            // A disconnected remote Tab's terminal is still followed.
+            if let server = content.server { return "a terminal on \(server.name)" }
             return "a closed Tab"
         }
         return TabTitleFormatter.chipTitle(for: tab)
@@ -249,9 +299,13 @@ struct ProcessStatusPaneView: View {
     /// cannot diverge.
     @ViewBuilder
     private var terminalPaneChoices: some View {
-        let terminalPanes = tree.allPanes.filter { $0.kind == .terminal }
+        let terminalPanes = ProcessStatusPaneContent.followableTerminalPanes(tree.allPanes, server: content.server)
         if terminalPanes.isEmpty {
-            Text("No terminal panes in this session")
+            if let server = content.server {
+                Text("No terminal panes on \(server.name) in this session")
+            } else {
+                Text("No terminal panes in this session")
+            }
         } else {
             ForEach(terminalPanes) { pane in
                 Button(terminalPaneLabel(pane)) {
@@ -382,13 +436,23 @@ struct ProcessStatusPaneView: View {
     private var metricsRow: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.metricTileMinWidth), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 8) {
             metricTile("CPU", value: content.snapshot?.cpuPercent.map { String(format: "%.0f%%", $0) } ?? "—")
-            metricTile("Memory", value: content.snapshot?.physFootprintBytes.map(formattedBytes) ?? "—", detail: content.snapshot?.residentBytes.map { "Resident: \(formattedBytes($0))" })
+            metricTile(memoryTileLabel, value: content.snapshot?.physFootprintBytes.map(formattedBytes) ?? "—", detail: content.snapshot?.residentBytes.map { "Resident: \(formattedBytes($0))" })
             metricTile("Threads", value: content.snapshot?.threadCount.map(String.init) ?? "—")
             metricTile("Open Files", value: content.snapshot?.openFileCount.map(String.init) ?? "—")
         }
     }
 
     private static let metricTileMinWidth: CGFloat = 88
+
+    /// Names the figure when a server measures memory another way.
+    private var memoryTileLabel: String {
+        switch content.snapshot?.memoryMetric {
+        case .pss?: "Memory (PSS)"
+        case .rss?: "Memory (RSS)"
+        case .other(let name)?: "Memory (\(name))"
+        case .physFootprint?, nil: "Memory"
+        }
+    }
 
     private var lastKnownMetricsRow: some View {
         metricsRow
@@ -418,10 +482,12 @@ struct ProcessStatusPaneView: View {
     @ViewBuilder
     private var commandLineRow: some View {
         if let commandLine = content.snapshot?.commandLine, !commandLine.isEmpty {
-            Text(commandLine)
+            let truncated = content.snapshot?.commandLineTruncated == true
+            Text(truncated ? commandLine + "\u{2026}" : commandLine)
                 .font(.system(.callout, design: .monospaced))
                 .lineLimit(2)
                 .textSelection(.enabled)
+                .help(truncated ? "The server sends at most 4 KB of the command line." : "")
                 .contextMenu {
                     Button("Copy Command Line") { copyToPasteboard(commandLine) }
                 }
@@ -591,7 +657,7 @@ struct ProcessStatusPaneView: View {
     private var openFilesCountLabel: String {
         switch content.openFilesState {
         case .loaded(let descriptors):
-            return "\(descriptors.count)"
+            return "\(descriptors.count + content.openFilesMoreCount)"
         case .unavailable:
             return "—"
         case .notLoaded:
@@ -607,7 +673,7 @@ struct ProcessStatusPaneView: View {
     private var childProcessesCountLabel: String {
         switch content.childProcessesState {
         case .loaded(let children):
-            return "\(children.count)"
+            return "\(children.count + content.childProcessesMoreCount)"
         case .unavailable:
             return "—"
         case .notLoaded:
@@ -676,6 +742,7 @@ struct ProcessStatusPaneView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("process-status.fd.\(fd.id)")
             }
+            moreRow(content.openFilesMoreCount, identifier: "process-status.open-files.more")
         }
     }
 
@@ -713,6 +780,19 @@ struct ProcessStatusPaneView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            moreRow(content.childProcessesMoreCount, identifier: "process-status.children.more")
+        }
+    }
+
+    /// What a server left out of a capped answer.
+    @ViewBuilder
+    private func moreRow(_ count: Int, identifier: String) -> some View {
+        if count > 0 {
+            Text("and \(count) more")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(identifier)
         }
     }
 }

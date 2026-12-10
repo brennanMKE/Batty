@@ -164,4 +164,34 @@ struct RemoteTabModelTests {
         #expect(model.chipIndicator.systemImage == "eye")
         #expect(model.statusLine == "Observing on gordon")
     }
+
+    @Test func terminalIDWaiterFiresOnApply() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        var answers: [String?] = []
+        _ = model.whenTerminalIDKnown { answers.append($0) }
+        model.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .connecting))
+        #expect(answers.isEmpty)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t9", connection: .connecting))
+        #expect(answers == ["t9"])
+        model.apply(RemoteTerminalSnapshot(terminalID: "t9", connection: .live(.controller)))
+        #expect(answers == ["t9"])
+    }
+
+    @Test func terminalIDWaiterFiresNilWhenStopped() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        var answers: [String?] = []
+        _ = model.whenTerminalIDKnown { answers.append($0) }
+        model.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .stopped(.gone)))
+        #expect(answers == [nil])
+        #expect(model.hasStoppedOrEnded)
+    }
+
+    @Test func cancelledTerminalIDWaiterDoesNotFire() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        var answers: [String?] = []
+        let token = model.whenTerminalIDKnown { answers.append($0) }
+        model.cancelTerminalIDWait(token)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t9", connection: .connecting))
+        #expect(answers.isEmpty)
+    }
 }

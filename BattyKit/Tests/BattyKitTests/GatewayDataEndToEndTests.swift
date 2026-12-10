@@ -103,6 +103,59 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    /// A Process Status Pane following a remote Tab subscribes to its
+    /// terminal, shows its process and answers the on-demand reads.
+    @MainActor
+    @Test func remoteProcessStatusFollowsATerminalAndAnswersRequests() async throws {
+        let processes = FakeProcessesDataService()
+        let hub = DataHub(services: [processes], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
+        let harness = try await EndToEndHarness(dataHub: hub)
+        let data = GatewayRemoteData(client: harness.client, isEnabled: { true })
+        let server = RemoteServerRef(pin: harness.target.pin, name: "loopback")
+        let model = RemoteTabModel(server: server, clock: TestClock())
+        model.apply(RemoteTerminalSnapshot(terminalID: "term-1", connection: .live(.controller)))
+        let source = RemoteProcessStatusSource(server: server, remoteTab: { _ in model }, data: data)
+        let samples = AsyncMailbox<ProcessStatusSample>()
+        source.start(target: .followingTab(UUID()), interval: .seconds(1), paused: false) { samples.put($0) }
+        let first = await samples.next()
+        #expect(first?.runState == .running)
+        #expect(first?.snapshot?.pid == 42)
+        #expect(processes.targets == [.terminal(id: "term-1")])
+        let files = await source.openFileListing(pid: 42)
+        #expect(files?.items.map(\.path) == ["/tmp/log"])
+        #expect(files?.totalCount == 2)
+        let children = await source.childListing(pid: 42)
+        #expect(children?.items.map(\.id) == [50])
+        source.stop()
+        await harness.shutdown()
+    }
+
+    /// The terminal ends on the server: the view tombstones as a closed Tab.
+    @MainActor
+    @Test func remoteProcessStatusTombstonesWhenTheTerminalEnds() async throws {
+        let processes = FakeProcessesDataService()
+        let hub = DataHub(services: [processes], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
+        let harness = try await EndToEndHarness(dataHub: hub)
+        let data = GatewayRemoteData(client: harness.client, isEnabled: { true })
+        let server = RemoteServerRef(pin: harness.target.pin, name: "loopback")
+        let model = RemoteTabModel(server: server, clock: TestClock())
+        model.apply(RemoteTerminalSnapshot(terminalID: "term-1", connection: .live(.controller)))
+        let source = RemoteProcessStatusSource(server: server, remoteTab: { _ in model }, data: data)
+        let samples = AsyncMailbox<ProcessStatusSample>()
+        source.start(target: .followingTab(UUID()), interval: .seconds(1), paused: false) { samples.put($0) }
+        #expect(await samples.next()?.runState == .running)
+        processes.endTerminal()
+        // A resume samples again; the terminal is gone by then.
+        source.setPaused(true)
+        source.setPaused(false)
+        let tombstone = await samples.next()
+        #expect(tombstone?.runState == .exited)
+        #expect(tombstone?.hasNoSelection == false)
+        #expect(tombstone?.snapshot?.pid == 42)
+        source.stop()
+        await harness.shutdown()
+    }
+
     @Test func handOffReconnectsAndResubscribes() async throws {
         let hub = makeHub()
         let harness = try await EndToEndHarness(dataHub: hub)
@@ -165,6 +218,54 @@ private nonisolated final class FakeHostDataService: DataService, @unchecked Sen
         return DataSubscriptionPlan(opened: DataOpened(service: name, version: version), source: "host",
                                     interval: .seconds(params.interval ?? HostService.defaultIntervalSeconds)) {
             try BelfryJSON.encoder().encode(snapshot)
+        }
+    }
+}
+
+/// `processes/1 process` following one running process, until
+/// `endTerminal()`, after which a sample ends the subscription `targetEnded`.
+private nonisolated final class FakeProcessesDataService: DataService, @unchecked Sendable {
+    let name = "processes"
+    let version = ProcessesService.version
+    private let lock = NSLock()
+    private var openedTargets: [ProcessTarget] = []
+    private var ended = false
+
+    var targets: [ProcessTarget] { lock.withLock { openedTargets } }
+
+    func endTerminal() {
+        lock.withLock { ended = true }
+    }
+
+    func subscribe(_ open: DataOpen, for caller: Caller) async throws(DataError) -> DataSubscriptionPlan {
+        guard open.topic == ProcessesService.processTopic else { throw DataError(code: .unknownRequest) }
+        guard let params = try? (open.params ?? .null).decode(ProcessParams.self) else { throw DataError(code: .badParams) }
+        lock.withLock { openedTargets.append(params.target) }
+        let detail = ProcessDetail(pid: 42, name: "node", startedAt: Date(timeIntervalSince1970: 1_849_000_000),
+                                   memoryMetric: .physFootprint)
+        let snapshot = BelfryProtocol.ProcessSnapshot(runState: .running, pid: 42, process: detail,
+                                       sampledAt: Date(timeIntervalSince1970: 1_850_000_000))
+        return DataSubscriptionPlan(opened: DataOpened(service: name, version: version), source: "process",
+                                    interval: .seconds(params.interval ?? ProcessesService.defaultIntervalSeconds)) { [self] in
+            if lock.withLock({ ended }) { throw DataEnded(reason: .targetEnded, message: "the terminal has ended") }
+            return try BelfryJSON.encoder().encode(snapshot)
+        }
+    }
+
+    func request(_ request: DataRequest, on open: DataOpen, for caller: Caller) async throws(DataError) -> JSONValue {
+        do {
+            switch request.name {
+            case ProcessesService.Request.openFiles:
+                return try JSONValue(encoding: ProcessOpenFiles(files: [ProcessOpenFile(fd: 3, kind: .file, path: "/tmp/log")], totalCount: 2))
+            case ProcessesService.Request.children:
+                return try JSONValue(encoding: ProcessChildren(children: [ProcessChild(pid: 50, name: "npm", startedAt: Date(timeIntervalSince1970: 1_849_000_000))], totalCount: 1))
+            default:
+                throw DataError(code: .unknownRequest)
+            }
+        } catch let error as DataError {
+            throw error
+        } catch {
+            throw DataError(code: .badParams)
         }
     }
 }

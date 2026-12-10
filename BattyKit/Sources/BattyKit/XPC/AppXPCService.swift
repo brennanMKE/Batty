@@ -717,7 +717,6 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     /// Why a `--server` request is refused before its name is resolved, or nil.
     static func serverRefusal(kind: PaneContentKind, viewOptions: [String: String]?) -> String? {
         guard ReadFromMenu.serverKinds.contains(kind) else { return "--server is not valid with --view \(kind.rawValue)" }
-        if viewOptions?["pid"] != nil { return "--pid can't be combined with --server yet" }
         return nil
     }
 

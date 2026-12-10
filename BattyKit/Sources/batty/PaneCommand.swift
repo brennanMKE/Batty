@@ -129,7 +129,7 @@ struct PaneSplitCommand: ParsableCommand {
         }
     }
 
-    nonisolated static let serverDescription = "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status or process-status. --path is then a path on that server, sent as typed."
+    nonisolated static let serverDescription = "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status or process-status. --path is then a path on that server, sent as typed, and --pid a process on that server."
 
     nonisolated static func listsServer(flags: FeatureFlags) -> Bool {
         flags.remoteViews && flags.remoteTerminals
@@ -142,14 +142,13 @@ struct PaneSplitCommand: ParsableCommand {
     /// Why `--server` is refused before any XPC call, or nil. An unknown or
     /// ambiguous name is the app's to report, since only it knows the
     /// paired servers.
-    nonisolated static func serverValidationError(server: String?, view: PaneContentKind?, pid: Int32?, flags: FeatureFlags) -> String? {
+    nonisolated static func serverValidationError(server: String?, view: PaneContentKind?, flags: FeatureFlags) -> String? {
         guard let server else { return nil }
         guard listsServer(flags: flags) else { return "--server isn't available in this build" }
         guard !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "--server needs a server's short name" }
         guard let view, view == .systemMetrics || view == .gitStatus || view == .processStatus else {
             return "--server needs --view system-metrics, git-status or process-status"
         }
-        if pid != nil { return "--pid can't be combined with --server yet" }
         return nil
     }
 
@@ -199,7 +198,7 @@ struct PaneSplitCommand: ParsableCommand {
             fputs("batty: --command is not valid with --view \(resolvedKind.rawValue) (non-terminal panes have no shell)\n", stderr)
             throw ExitCode.failure
         }
-        if let message = Self.serverValidationError(server: server, view: resolvedKind, pid: pid, flags: .current) {
+        if let message = Self.serverValidationError(server: server, view: resolvedKind, flags: .current) {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
@@ -683,7 +682,6 @@ extension PaneSplitCommand: CapabilitiesDescribable {
             required: base.required,
             conflicts: base.conflicts + [
                 .requires(parameter: "server", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus, .processStatus, .systemMetrics].map(\.rawValue), allowsOmission: false, description: "--server needs --view system-metrics, git-status or process-status"),
-                .mutuallyExclusive(["server", "pid"], description: "--pid can't be combined with --server yet"),
             ]
         )
     }

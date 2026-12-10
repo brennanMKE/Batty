@@ -1,5 +1,6 @@
 // ProcessStatusPaneContentTests.swift
 
+import BelfryProtocol
 import Foundation
 import Testing
 @testable import BattyKit
@@ -1580,4 +1581,139 @@ private final class LocalSourceWorld {
 
 private final class SampleCounter {
     var count = 0
+}
+
+@MainActor
+struct RemoteProcessStatusPaneContentTests {
+    private let server = RemoteDataFixtures.server
+
+    private func content(_ data: FakeRemoteData, target: ProcessStatusPaneContent.Target? = .pinned(42)) -> ProcessStatusPaneContent {
+        ProcessStatusPaneContent(server: server, target: target, tabLookup: { _ in nil }, data: data)
+    }
+
+    private func process(_ data: FakeRemoteData) throws -> FakeRemoteSubscription {
+        try #require(data.subscriptions.last { $0.open.topic == ProcessesService.processTopic })
+    }
+
+    private func sendRunning(_ data: FakeRemoteData, seq: UInt64 = 1, pid: Int32 = 42) throws {
+        let snapshot = RemoteDataFixtures.processSnapshot(.running, pid: pid, process: RemoteDataFixtures.processDetail(pid: pid))
+        try process(data).send(.snapshot(seq: seq, json: try RemoteDataFixtures.json(encoding: snapshot)))
+    }
+
+    @Test func remoteContentStartsConnectingAndPublishesStatus() throws {
+        let data = FakeRemoteData()
+        let content = content(data)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        #expect(content.server == server)
+        #expect(content.remoteStatus == .connecting)
+        #expect(content.snapshot == nil)
+        try sendRunning(data)
+        #expect(content.remoteStatus == .live)
+        #expect(content.runState == .running)
+        #expect(content.snapshot?.pid == 42)
+        #expect(content.snapshot?.name == "node")
+    }
+
+    @Test func remoteStatusWhileHiddenIsStillRecorded() throws {
+        let data = FakeRemoteData()
+        let content = content(data)
+        defer { content.tearDown() }
+        content.setUp(visible: false)
+        let error = RemoteDataFixtures.error(.unreachable)
+        try process(data).send(.interrupted(error, attempt: 1, retrying: true))
+        #expect(content.remoteStatus == .interrupted(error, lastUpdated: nil))
+    }
+
+    @Test func remoteTearDownCancelsTheSubscription() throws {
+        let data = FakeRemoteData()
+        let content = content(data)
+        content.setUp(visible: true)
+        content.tearDown()
+        #expect(try process(data).cancelCount == 1)
+    }
+
+    @Test func remoteGateOffNeverShowsThisMacsData() {
+        let data = FakeRemoteData(gateOpen: false)
+        let content = content(data, target: .pinned(getpid()))
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        #expect(content.remoteStatus == .gateOff)
+        #expect(content.snapshot == nil)
+        #expect(data.subscribes.isEmpty)
+    }
+
+    @Test func openFilesMoreCountComesFromTheListing() async throws {
+        let data = FakeRemoteData()
+        let content = content(data)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        try sendRunning(data)
+        let files = (0..<3).map { ProcessOpenFile(fd: Int32($0), kind: .file, path: "/f\($0)") }
+        try process(data).respond = { request in
+            if request.name == ProcessesService.Request.openFiles {
+                return try! JSONValue(encoding: ProcessOpenFiles(files: files, totalCount: 10))
+            }
+            return try! JSONValue(encoding: ProcessChildren(children: [], totalCount: 4))
+        }
+        await content.loadOpenFiles()
+        await content.loadChildProcesses()
+        #expect(content.openFilesMoreCount == 7)
+        #expect(content.childProcessesMoreCount == 4)
+        if case .loaded(let loaded) = content.openFilesState { #expect(loaded.count == 3) } else { Issue.record("not loaded") }
+    }
+
+    @Test func moreCountsResetOnRetarget() async throws {
+        let data = FakeRemoteData()
+        let content = content(data)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        try sendRunning(data)
+        try process(data).respond = { _ in try! JSONValue(encoding: ProcessOpenFiles(files: [], totalCount: 5)) }
+        await content.loadOpenFiles()
+        #expect(content.openFilesMoreCount == 5)
+        content.retarget(to: .pinned(7))
+        #expect(content.openFilesMoreCount == 0)
+        #expect(content.openFilesState == .notLoaded)
+    }
+
+    @Test func revealExecutableOnlyForThisMac() throws {
+        let data = FakeRemoteData()
+        let remote = content(data)
+        defer { remote.tearDown() }
+        remote.setUp(visible: true)
+        try sendRunning(data)
+        #expect(remote.snapshot?.executablePath != nil)
+        #expect(remote.canRevealExecutable == false)
+
+        let local = ProcessStatusPaneContent(target: .pinned(getpid()), tabLookup: { _ in nil })
+        defer { local.tearDown() }
+        local.sampleNowForTesting()
+        #expect(local.server == nil)
+        #expect(local.canRevealExecutable == (local.snapshot?.executablePath != nil))
+        #expect(local.remoteStatus == nil)
+    }
+
+    private func remoteTerminalPane(server: RemoteServerRef) throws -> PaneRuntime {
+        let pane = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())
+        _ = try #require(pane.addRemoteTab(spec))
+        return pane
+    }
+
+    @Test func followableTerminalPanesForAServerAreItsRemoteTabs() throws {
+        let local = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
+        let mine = try remoteTerminalPane(server: server)
+        let other = try remoteTerminalPane(server: RemoteServerRef(pin: "ff00ff00", name: "gordon"))
+        let metrics = PaneRuntime(kind: .systemMetrics, isSessionSelected: false) { _ in nil }
+        let panes = [local, mine, other, metrics]
+        #expect(ProcessStatusPaneContent.followableTerminalPanes(panes, server: server).map(\.id) == [mine.id])
+    }
+
+    @Test func followableTerminalPanesForThisMacAreUnchanged() throws {
+        let local = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
+        let remote = try remoteTerminalPane(server: server)
+        let metrics = PaneRuntime(kind: .systemMetrics, isSessionSelected: false) { _ in nil }
+        #expect(ProcessStatusPaneContent.followableTerminalPanes([local, remote, metrics], server: nil).map(\.id) == [local.id, remote.id])
+    }
 }
