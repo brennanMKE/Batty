@@ -192,6 +192,18 @@ Plain scripts already work. A runner adds discovery and a consistent experience.
 - **Docs, 1.6.x:** a "Scripting Batty" page in Help and on the website, built from the rules and recipes above, with the examples as downloadable files.
 - **Runner, 1.7.0 or later:** an issue for `batty recipe` and the Command Palette entry, filed when this doc is approved.
 
+## Compared with Rex's Lua scripting (2026-12-09)
+
+Rex (superlogical.com/rex) builds a Lua runtime into its CLI. A script runs with `rex do file.lua`. It calls session methods such as `rex.session.new_window` and `new_split`, builds layouts in code, and can register handlers with `rex.on(event, fn)`. Events include `terminal.pwd_changed`, `terminal.bell`, `terminal.child_exited` and session or window changes. A script with handlers or timers (`rex.after`, `rex.every`) keeps running until it stops itself, a time limit runs out, or Ctrl-C. Scripts get the full Lua standard library except `io.popen` and `os.execute`. There is no approval step: the docs leave security to the user.
+
+**Decision (user, 2026-12-09): Batty does not embed a scripting language.** Scripting stays the `batty` CLI called from any language, plus recipes for common routines. This keeps one API to hold stable (the CLI, which the MCP tools mirror), means no sandbox to design, and works the same for people and agents.
+
+What Rex has that the CLI lacks is reacting to events the script didn't start. A possible later CLI verb covers that without a runtime:
+
+- `batty events [--all] [--kind bell,pwd,title,exited,session] --json`: one JSON object per line until stopped, with an MCP equivalent. `batty events --kind exited | while read …` then does what a `rex.on` handler does. Titles and paths in it are untrusted data, like `pane output`.
+
+Our trust model stays stricter than Rex's: checked-in recipes need approval on first run and after a change.
+
 ## Decisions
 
 1. Ship the rules and example recipes as documentation in 1.6.x, and the runner later? *(Recommended: yes.)*
