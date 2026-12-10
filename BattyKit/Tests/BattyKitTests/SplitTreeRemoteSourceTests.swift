@@ -578,6 +578,103 @@ struct SplitTreeRemoteSourceTests {
         defer { tearDown(tree) }
         expectServerView(try split(tree, from: pane, kind: kind, source: .server(Self.other), gate: true), kind: kind, server: Self.other)
     }
+
+    // MARK: - Read from a Process Status (#0899)
+
+    /// A terminal Pane whose active Tab is a remote Tab on `server`; with
+    /// `remoteActive: false` its local Tab stays active instead.
+    private func remotePane(on server: RemoteServerRef = Self.server, remoteActive: Bool = true) throws -> (PaneRuntime, TabRuntime) {
+        let pane = PaneRuntime(tabs: [localTab()])
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())
+        let remote = try #require(pane.addRemoteTab(spec, select: remoteActive))
+        return (pane, remote)
+    }
+
+    /// The Panes left to right; the first is focused, with no focus history.
+    private func tree(_ panes: [PaneRuntime]) -> SplitTree {
+        func node(_ rest: ArraySlice<PaneRuntime>) -> SplitTreeNode {
+            let first = rest[rest.startIndex]
+            guard rest.count > 1 else { return .leaf(first) }
+            return .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(first), right: node(rest.dropFirst()))
+        }
+        return SplitTree(root: node(panes[...]))
+    }
+
+    @Test func mostRecentTerminalTabOnAServerIsTheMostRecentlyFocusedRemotePaneOnIt() throws {
+        let local = PaneRuntime(tabs: [localTab()])
+        let (first, _) = try remotePane()
+        let (second, secondTab) = try remotePane()
+        let tree = tree([local, first, second])
+        tree.focusedPaneID = second.id
+        tree.focusedPaneID = local.id
+
+        #expect(tree.mostRecentTerminalTab(on: .server(Self.server))?.id == secondTab.id)
+    }
+
+    @Test func mostRecentTerminalTabIgnoresAnotherServerAndInactiveRemoteTabs() throws {
+        let (onOther, _) = try remotePane(on: Self.other)
+        let (inactive, _) = try remotePane(remoteActive: false)
+        let tree = tree([onOther, inactive])
+        tree.focusedPaneID = inactive.id
+
+        #expect(tree.mostRecentTerminalTab(on: .server(Self.server)) == nil)
+        #expect(tree.mostRecentTerminalTab(on: .server(Self.other))?.id == onOther.activeTabID)
+    }
+
+    @Test func mostRecentTerminalTabOnThisMacSkipsRemoteTabs() throws {
+        let (remote, _) = try remotePane()
+        let local = PaneRuntime(tabs: [localTab()])
+        let other = PaneRuntime(tabs: [localTab()])
+        let tree = tree([other, local, remote])
+        tree.focusedPaneID = local.id
+        tree.focusedPaneID = remote.id
+
+        #expect(tree.mostRecentTerminalTab(on: .thisMac)?.id == local.activeTabID)
+    }
+
+    @Test func mostRecentTerminalTabFallsBackToTreeOrderWithoutFocusHistory() throws {
+        let local = PaneRuntime(tabs: [localTab()])
+        let (first, firstTab) = try remotePane()
+        let (second, _) = try remotePane()
+        let tree = tree([local, first, second])
+        #expect(tree.focusHistory.isEmpty)
+
+        #expect(tree.mostRecentTerminalTab(on: .server(Self.server))?.id == firstTab.id)
+        #expect(tree.mostRecentTerminalTab(on: .thisMac)?.id == local.activeTabID)
+    }
+
+    @Test func switchedProcessStatusContentToAServerFollowsItsMostRecentTerminal() throws {
+        let local = PaneRuntime(tabs: [localTab()])
+        let (remote, remoteTab) = try remotePane()
+        let tree = tree([local, remote])
+        let content = tree.switchedProcessStatusContent(to: .server(Self.server))
+        defer { content.tearDown() }
+
+        #expect(content.server == Self.server)
+        #expect(content.target == .followingTab(remoteTab.id))
+    }
+
+    @Test func switchedProcessStatusContentToAServerWithNoTerminalShowsThePicker() throws {
+        let (onOther, _) = try remotePane(on: Self.other)
+        let tree = tree([PaneRuntime(tabs: [localTab()]), onOther])
+        let content = tree.switchedProcessStatusContent(to: .server(Self.server))
+        defer { content.tearDown() }
+
+        #expect(content.server == Self.server)
+        #expect(content.target == nil)
+        #expect(content.hasNoSelection)
+    }
+
+    @Test func switchedProcessStatusContentToThisMacFollowsTheLocalTerminal() throws {
+        let (remote, _) = try remotePane()
+        let local = PaneRuntime(tabs: [localTab()])
+        let tree = tree([remote, local])
+        let content = tree.switchedProcessStatusContent(to: .thisMac)
+        defer { content.tearDown() }
+
+        #expect(content.server == nil)
+        #expect(content.target == .followingTab(local.activeTabID))
+    }
 }
 
 @MainActor

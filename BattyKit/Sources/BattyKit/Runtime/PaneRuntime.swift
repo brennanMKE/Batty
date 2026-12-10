@@ -239,7 +239,9 @@ public final class PaneRuntime: Identifiable {
     /// same place in the tree. The old content is torn down before the new
     /// one is set up, so a switch never leaves two samplers or subscriptions
     /// alive. Returns false, changing nothing, for the current source, a kind
-    /// not in `ReadFromMenu.switchableKinds`, or a Pane without content. The
+    /// not in `ReadFromMenu.switchableKinds`, a Process Status whose target
+    /// can't switch (`ReadFromMenu.processTargetCanSwitch`), or a Pane
+    /// without content. The
     /// gate is the caller's (`AppStateStore.readFrom(paneID:source:)`).
     /// Event-origin only: a menu action or a command, never `body`.
     @discardableResult
@@ -248,6 +250,9 @@ public final class PaneRuntime: Identifiable {
         contentFactory: @MainActor (PaneContentKind, PaneSource) -> (any PaneContentLifecycle)? = PaneRuntime.makeContent(for:source:)
     ) -> Bool {
         guard newSource != source, ReadFromMenu.switchableKinds.contains(kind), let old = content else { return false }
+        if kind == .processStatus {
+            guard let process = old as? ProcessStatusPaneContent, ReadFromMenu.processTargetCanSwitch(process.target) else { return false }
+        }
         let visible = old.lifecyclePhase == .active
         old.tearDown()
         let new = contentFactory(kind, newSource)

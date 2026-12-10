@@ -850,14 +850,37 @@ public final class SplitTree {
     /// The most recently focused terminal Pane (`focusHistory` order), else
     /// the first terminal Pane in depth-first order. Never a non-terminal
     /// Pane, whose `activeTabID` is a placeholder Tab no view renders (#0332).
-    func mostRecentTerminalPane(includingHidden: Bool, excluding excludedID: UUID? = nil) -> PaneRuntime? {
-        let panes = (includingHidden ? allPanes : visiblePanes).filter { $0.id != excludedID }
+    func mostRecentTerminalPane(includingHidden: Bool, excluding excludedID: UUID? = nil,
+                                where matches: (PaneRuntime) -> Bool = { _ in true }) -> PaneRuntime? {
+        let panes = (includingHidden ? allPanes : visiblePanes).filter { $0.id != excludedID && $0.kind == .terminal && matches($0) }
         for id in focusHistory {
-            if let pane = panes.first(where: { $0.id == id }), pane.kind == .terminal {
+            if let pane = panes.first(where: { $0.id == id }) {
                 return pane
             }
         }
-        return panes.first { $0.kind == .terminal }
+        return panes.first
+    }
+
+    /// The active Tab of the most recent terminal Pane, hidden ones included,
+    /// whose active Tab reads `source`: a remote Tab on that server, or a
+    /// local Tab for This Mac. Only this tree, since its Tab lookup can't
+    /// resolve a Tab in another Session.
+    func mostRecentTerminalTab(on source: PaneSource) -> TabRuntime? {
+        let pin = source.server?.pin
+        return mostRecentTerminalPane(includingHidden: true) { $0.activeTab?.remote?.server.pin == pin }?.activeTab
+    }
+
+    /// The content Read from switches a Process Status Pane to. The old
+    /// target never carries over: a Tab, pid or name from one machine means
+    /// nothing on the other, so it follows `source`'s most recent terminal,
+    /// else shows the picker with no process selected.
+    func switchedProcessStatusContent(to source: PaneSource) -> ProcessStatusPaneContent {
+        let target = mostRecentTerminalTab(on: source).map { ProcessStatusPaneContent.Target.followingTab($0.id) }
+        logger.info("split-tree: read from process status server=\(source.server?.logLabel ?? "this Mac", privacy: .public) target=\(target == nil ? "none" : "tab", privacy: .public)")
+        if let server = source.server {
+            return ProcessStatusPaneContent(server: server, target: target, tabLookup: Self.tabLookup(for: self))
+        }
+        return ProcessStatusPaneContent(target: target, tabLookup: Self.tabLookup(for: self))
     }
 
     /// Splits the pane with `targetPaneID`, wherever it lives in the tree —

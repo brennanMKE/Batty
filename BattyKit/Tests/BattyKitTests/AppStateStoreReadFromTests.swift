@@ -48,8 +48,12 @@ struct AppStateStoreReadFromTests {
         let recorder = ContentFactoryRecorder()
         let terminal: PaneRuntime
         let metrics: PaneRuntime
+        /// A local Process Status following `terminal`'s Tab, only with
+        /// `withProcessStatus`.
+        let process: PaneRuntime?
 
-        init(remoteFlags: Bool = true, optIn: Bool = true, servers: [GatewayPairedServer] = [AppStateStoreReadFromTests.gordon], connected: Bool = false) {
+        init(remoteFlags: Bool = true, optIn: Bool = true, servers: [GatewayPairedServer] = [AppStateStoreReadFromTests.gordon], connected: Bool = false,
+             withProcessStatus: Bool = false) {
             let defaults = testDefaults.defaults
             defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
             defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
@@ -57,7 +61,19 @@ struct AppStateStoreReadFromTests {
             terminal = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
             let recorder = self.recorder
             metrics = PaneRuntime(kind: .systemMetrics, isSessionSelected: true) { recorder.make($0, .thisMac) }
-            let tree = SplitTree(root: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(terminal), right: .leaf(metrics)))
+            let right: SplitTreeNode
+            if withProcessStatus {
+                let terminal = terminal
+                let process = PaneRuntime(kind: .processStatus, isSessionSelected: false) { _ in
+                    ProcessStatusPaneContent(target: .followingTab(terminal.activeTabID), tabLookup: { [weak terminal] id in terminal?.tabs.first { $0.id == id } })
+                }
+                self.process = process
+                right = .split(id: UUID(), direction: .vertical, ratio: SplitRatio(0.5), left: .leaf(metrics), right: .leaf(process))
+            } else {
+                process = nil
+                right = .leaf(metrics)
+            }
+            let tree = SplitTree(root: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(terminal), right: right))
             store = AppStateStore(sessions: [SessionRuntime(tree: tree)], preferences: defaults, featureFlags: flags)
             store.isBattyActiveProvider = { false }
             let status: GatewayClient.Status = connected ? RemoteServerDirectoryTests.connected : .disabled
@@ -114,6 +130,103 @@ struct AppStateStoreReadFromTests {
         defer { f.tearDown() }
         #expect(!f.store.readFrom(paneID: f.terminal.id, source: .server(Self.gordonRef), contentFactory: f.recorder.make))
         #expect(f.terminal.source == .thisMac)
+    }
+
+    // MARK: - Read from a Process Status (#0899)
+
+    private func remoteSpec() -> RemoteTabSpec {
+        RemoteTabSpec(server: Self.gordonRef, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())
+    }
+
+    @Test func readFromSwitchesAProcessStatusToTheServersMostRecentTerminal() throws {
+        let f = Fixture(withProcessStatus: true)
+        defer { f.tearDown() }
+        let process = try #require(f.process)
+        let old = try #require(process.content as? ProcessStatusPaneContent)
+        let remoteTab = try #require(f.terminal.addRemoteTab(remoteSpec()))
+        f.session.tree.focusedPaneID = f.terminal.id
+
+        #expect(f.store.readFrom(paneID: process.id, source: .server(Self.gordonRef)))
+
+        #expect(old.lifecyclePhase == .tornDown)
+        #expect(process.source == .server(Self.gordonRef))
+        let new = try #require(process.content as? ProcessStatusPaneContent)
+        #expect(new.server == Self.gordonRef)
+        #expect(new.target == .followingTab(remoteTab.id))
+    }
+
+    @Test func readFromAProcessStatusToAServerWithNoTerminalShowsThePicker() throws {
+        let f = Fixture(withProcessStatus: true)
+        defer { f.tearDown() }
+        let process = try #require(f.process)
+
+        #expect(f.store.readFrom(paneID: process.id, source: .server(Self.gordonRef)))
+
+        let new = try #require(process.content as? ProcessStatusPaneContent)
+        #expect(new.server == Self.gordonRef)
+        #expect(new.target == nil)
+        #expect(new.hasNoSelection)
+    }
+
+    @Test func readFromAProcessStatusBackToThisMacFollowsTheLocalTerminal() throws {
+        let f = Fixture(withProcessStatus: true)
+        defer { f.tearDown() }
+        let process = try #require(f.process)
+        #expect(f.store.readFrom(paneID: process.id, source: .server(Self.gordonRef)))
+        let remote = try #require(process.content as? ProcessStatusPaneContent)
+        #expect(remote.target == nil)
+
+        #expect(f.store.readFrom(paneID: process.id, source: .thisMac))
+
+        #expect(remote.lifecyclePhase == .tornDown)
+        #expect(process.source == .thisMac)
+        let local = try #require(process.content as? ProcessStatusPaneContent)
+        #expect(local.server == nil)
+        #expect(local.target == .followingTab(f.terminal.activeTabID))
+    }
+
+    @Test func readFromADevServerProcessStatusIsRefused() throws {
+        let f = Fixture(withProcessStatus: true)
+        defer { f.tearDown() }
+        let process = try #require(f.process)
+        let old = try #require(process.content as? ProcessStatusPaneContent)
+        #expect(old.target == .followingTab(f.terminal.activeTabID))
+        let entry = ServerEntry(port: 52_201, backend: ExternalProcessServerBackend(), clock: TestClock(), scanner: FakePortScanner(),
+                                probe: FakeHTTPProbe(), opener: { _ in }, startsBackendOnSetUp: false)
+        f.store.servers.register(entry)
+        defer { entry.tearDown() }
+        entry.processStatusPaneID = process.id
+        #expect(f.store.isDevServerProcessStatusPane(process.id))
+
+        #expect(!f.store.readFrom(paneID: process.id, source: .server(Self.gordonRef)))
+
+        #expect(process.source == .thisMac)
+        #expect(process.content === old)
+        #expect(old.lifecyclePhase != .tornDown)
+    }
+
+    @Test func readFromAProcessStatusToAServerIsRefusedWithTheGateClosed() throws {
+        let f = Fixture(optIn: false, withProcessStatus: true)
+        defer { f.tearDown() }
+        let process = try #require(f.process)
+        let old = process.content
+
+        #expect(!f.store.readFrom(paneID: process.id, source: .server(Self.gordonRef)))
+
+        #expect(process.source == .thisMac)
+        #expect(process.content === old)
+    }
+
+    @Test func paneSplitWithAServerStillBuildsAServerProcessStatus() throws {
+        let f = Fixture()
+        defer { f.tearDown() }
+        let source = PaneSource.server(Self.gordonRef)
+        let id = try #require(f.store.splitPane(id: f.terminal.id, direction: .horizontal, kind: .processStatus, source: source))
+        let pane = try #require(f.session.tree.allPanes.first { $0.id == id })
+        #expect(pane.source == source)
+        let content = try #require(pane.content as? ProcessStatusPaneContent)
+        #expect(content.server == Self.gordonRef)
+        #expect(content.target == nil)
     }
 
     // MARK: - Split with a source

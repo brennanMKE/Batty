@@ -111,7 +111,7 @@ struct PaneSourceTests {
         #expect(recorder.built.count == 1)
     }
 
-    @Test(arguments: [PaneContentKind.gitStatus, .processStatus, .lmStudioDashboard])
+    @Test(arguments: [PaneContentKind.gitStatus, .lmStudioDashboard])
     func readFromIsRefusedForKindsThatCannotSwitch(kind: PaneContentKind) {
         let recorder = ContentFactoryRecorder()
         let pane = PaneRuntime(kind: kind, isSessionSelected: true) { recorder.make($0, .thisMac) }
@@ -123,6 +123,51 @@ struct PaneSourceTests {
         #expect(pane.source == .thisMac)
         #expect(pane.content === before)
         #expect(before?.lifecyclePhase == .active)
+    }
+
+    // MARK: - Read from a Process Status (#0899)
+
+    private func localProcessStatus(_ target: ProcessStatusPaneContent.Target?) -> PaneRuntime {
+        PaneRuntime(kind: .processStatus, isSessionSelected: false) { _ in
+            ProcessStatusPaneContent(target: target, tabLookup: { _ in nil })
+        }
+    }
+
+    private func expectProcessStatusSwitches(_ target: ProcessStatusPaneContent.Target) throws {
+        let recorder = ContentFactoryRecorder()
+        let pane = localProcessStatus(target)
+        defer { pane.content?.tearDown() }
+        let old = try #require(pane.content as? ProcessStatusPaneContent)
+
+        #expect(pane.readFrom(.server(server), contentFactory: recorder.make))
+
+        #expect(old.lifecyclePhase == .tornDown)
+        #expect(pane.source == .server(server))
+        #expect((pane.content as? SourceRecordingContent)?.source == .server(server))
+    }
+
+    @Test func readFromAProcessStatusFollowingATabSwitches() throws {
+        try expectProcessStatusSwitches(.followingTab(UUID()))
+    }
+
+    @Test func readFromAProcessStatusFollowingANameSwitches() throws {
+        try expectProcessStatusSwitches(.followingName("node"))
+    }
+
+    @Test func readFromAPinnedProcessStatusIsRefused() throws {
+        let recorder = ContentFactoryRecorder()
+        let pane = localProcessStatus(.pinned(42))
+        defer { pane.content?.tearDown() }
+        let old = try #require(pane.content as? ProcessStatusPaneContent)
+        let phase = old.lifecyclePhase
+
+        #expect(!pane.readFrom(.server(server), contentFactory: recorder.make))
+
+        #expect(pane.source == .thisMac)
+        #expect(pane.content === old)
+        #expect(old.lifecyclePhase == phase)
+        #expect(old.lifecyclePhase != .tornDown)
+        #expect(recorder.built.isEmpty)
     }
 
     @Test func readFromBackToThisMacBuildsLocalContent() throws {

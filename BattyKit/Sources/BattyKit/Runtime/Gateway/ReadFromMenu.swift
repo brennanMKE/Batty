@@ -16,7 +16,9 @@ nonisolated enum ReadFromMenu {
     static let thisMacIdentifier = "pane-read-from.this-mac"
 
     /// Kinds whose Pane can switch between this Mac and a server in place.
-    static let switchableKinds: Set<PaneContentKind> = [.systemMetrics]
+    /// Process Status only while it follows a Tab, a name or nothing, and
+    /// never a dev server's Pane (``canSwitch(kind:processTarget:isDevServerPane:)``).
+    static let switchableKinds: Set<PaneContentKind> = [.systemMetrics, .processStatus]
 
     /// Kinds `PaneRuntime.makeContent(for:source:)` builds server content
     /// for, a real view or a placeholder; `pane split --server` accepts these.
@@ -26,10 +28,23 @@ nonisolated enum ReadFromMenu {
         "pane-read-from.server.\(name)"
     }
 
+    /// A pinned pid means nothing on the other machine, so it never switches.
+    static func processTargetCanSwitch(_ target: ProcessStatusPaneContent.Target?) -> Bool {
+        if case .pinned = target { return false }
+        return true
+    }
+
+    static func canSwitch(kind: PaneContentKind, processTarget: ProcessStatusPaneContent.Target?, isDevServerPane: Bool) -> Bool {
+        guard switchableKinds.contains(kind) else { return false }
+        guard kind == .processStatus else { return true }
+        return processTargetCanSwitch(processTarget) && !isDevServerPane
+    }
+
     /// Empty means no Read from item at all. `gateOpen` already requires a
     /// paired server (`SettingsPreference.remoteViewsEnabled`).
-    static func items(kind: PaneContentKind, current: PaneSource, gateOpen: Bool, servers: [RemoteServerRef], defaultPin: String?) -> [Item] {
-        guard gateOpen, switchableKinds.contains(kind) else { return [] }
+    static func items(kind: PaneContentKind, current: PaneSource, gateOpen: Bool, servers: [RemoteServerRef], defaultPin: String?,
+                      processTarget: ProcessStatusPaneContent.Target? = nil, isDevServerPane: Bool = false) -> [Item] {
+        guard gateOpen, canSwitch(kind: kind, processTarget: processTarget, isDevServerPane: isDevServerPane) else { return [] }
         var ordered = RemoteCreateRule.menuOrder(servers, defaultPin: defaultPin, lastUsedPin: nil)
         if let currentServer = current.server, !ordered.contains(where: { $0.pin == currentServer.pin }) {
             ordered.append(currentServer)

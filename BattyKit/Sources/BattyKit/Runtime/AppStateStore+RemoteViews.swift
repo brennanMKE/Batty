@@ -17,22 +17,44 @@ extension AppStateStore {
     }
 
     /// Read from: switches a view Pane to `source` in place. A server source
-    /// is refused while the gate is closed; *This Mac* is always allowed.
+    /// is refused while the gate is closed; *This Mac* is always allowed. A
+    /// dev server's Process Status Pane is always refused. With no
+    /// `contentFactory`, a Process Status follows `source`'s most recent
+    /// terminal in its Session (`SplitTree.switchedProcessStatusContent(to:)`).
     /// Event-origin only (the header menu's action).
     @discardableResult
     func readFrom(
         paneID: UUID,
         source: PaneSource,
-        contentFactory: @MainActor (PaneContentKind, PaneSource) -> (any PaneContentLifecycle)? = PaneRuntime.makeContent(for:source:)
+        contentFactory: (@MainActor (PaneContentKind, PaneSource) -> (any PaneContentLifecycle)?)? = nil
     ) -> Bool {
-        guard let pane = viewPane(id: paneID) else { return false }
+        guard let (pane, tree) = viewPane(id: paneID) else { return false }
         if case .server = source, !remoteViewsGateOpen {
             logger.notice("read from refused: gate closed pane=\(paneID, privacy: .public)")
             return false
         }
-        guard pane.readFrom(source, contentFactory: contentFactory) else { return false }
-        logger.info("read from pane=\(paneID, privacy: .public) kind=\(pane.kind.rawValue, privacy: .public) server=\(source.server?.logLabel ?? "this Mac", privacy: .public)")
+        if pane.kind == .processStatus, isDevServerProcessStatusPane(paneID) {
+            logger.notice("read from refused: dev server process status pane=\(paneID, privacy: .public)")
+            return false
+        }
+        let factory: @MainActor (PaneContentKind, PaneSource) -> (any PaneContentLifecycle)? = contentFactory ?? { kind, newSource in
+            kind == .processStatus ? tree.switchedProcessStatusContent(to: newSource) : PaneRuntime.makeContent(for: kind, source: newSource)
+        }
+        guard pane.readFrom(source, contentFactory: factory) else { return false }
+        let target: String
+        if pane.kind == .processStatus {
+            target = (pane.content as? ProcessStatusPaneContent)?.target == nil ? " target=none" : " target=tab"
+        } else {
+            target = ""
+        }
+        logger.info("read from pane=\(paneID, privacy: .public) kind=\(pane.kind.rawValue, privacy: .public) server=\(source.server?.logLabel ?? "this Mac", privacy: .public)\(target, privacy: .public)")
         return true
+    }
+
+    /// A dev server's Process Status Pane watches a local pid, so Read from
+    /// never offers it a switch.
+    func isDevServerProcessStatusPane(_ paneID: UUID) -> Bool {
+        servers.entries.contains { $0.processStatusPaneID == paneID }
     }
 
     /// The paired server `pane split --server` names, or the message the CLI
@@ -51,10 +73,10 @@ extension AppStateStore {
         return RemoteViewServerMatch.resolve(typed, servers: remoteServerDirectory.servers, hostnames: remoteServerDirectory.hostnames).mapError { ViewServerRefusal(message: $0.message) }
     }
 
-    private func viewPane(id: UUID) -> PaneRuntime? {
+    private func viewPane(id: UUID) -> (PaneRuntime, SplitTree)? {
         for window in windows {
             for session in window.sessions {
-                if let pane = session.tree.allPanes.first(where: { $0.id == id && $0.kind != .terminal }) { return pane }
+                if let pane = session.tree.allPanes.first(where: { $0.id == id && $0.kind != .terminal }) { return (pane, session.tree) }
             }
         }
         return nil

@@ -426,7 +426,9 @@ public struct PaneView: View {
         guard let appStore else { return [] }
         let servers = appStore.remoteServerDirectory.servers
         let gateOpen = remoteOptIn && SettingsPreference.remoteViewsEnabled(flags: appStore.featureFlags, defaults: appStore.preferences, hasPairedServer: !servers.isEmpty)
-        return ReadFromMenu.items(kind: pane.kind, current: pane.source, gateOpen: gateOpen, servers: servers, defaultPin: defaultServerPin.isEmpty ? nil : defaultServerPin)
+        return ReadFromMenu.items(kind: pane.kind, current: pane.source, gateOpen: gateOpen, servers: servers, defaultPin: defaultServerPin.isEmpty ? nil : defaultServerPin,
+                                  processTarget: (pane.content as? ProcessStatusPaneContent)?.target,
+                                  isDevServerPane: pane.kind == .processStatus && appStore.isDevServerProcessStatusPane(pane.id))
     }
 
     /// The strip line for a view Pane that reads a server and isn't live.

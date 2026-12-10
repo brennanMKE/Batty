@@ -13,9 +13,36 @@ nonisolated struct ReadFromMenuTests {
         #expect(ReadFromMenu.items(kind: .systemMetrics, current: .thisMac, gateOpen: false, servers: Self.servers, defaultPin: nil).isEmpty)
     }
 
-    @Test(arguments: [PaneContentKind.gitStatus, .processStatus, .lmStudioDashboard, .terminal])
+    @Test(arguments: [PaneContentKind.gitStatus, .lmStudioDashboard, .terminal])
     func noItemsForKindsThatCannotSwitch(kind: PaneContentKind) {
         #expect(ReadFromMenu.items(kind: kind, current: .thisMac, gateOpen: true, servers: Self.servers, defaultPin: nil).isEmpty)
+    }
+
+    // MARK: - Process Status (#0899)
+
+    @Test(arguments: [ProcessStatusPaneContent.Target.followingTab(UUID()), .followingName("node")])
+    func processStatusFollowingATabOrANameOffersReadFrom(target: ProcessStatusPaneContent.Target) {
+        let items = ReadFromMenu.items(kind: .processStatus, current: .thisMac, gateOpen: true, servers: Self.servers, defaultPin: nil, processTarget: target)
+        #expect(items.map(\.title) == ["This Mac", "cameron", "gordon"])
+    }
+
+    @Test func processStatusWithNoProcessSelectedOffersReadFrom() {
+        let items = ReadFromMenu.items(kind: .processStatus, current: .server(Self.gordon), gateOpen: true, servers: Self.servers, defaultPin: nil, processTarget: nil)
+        #expect(items.map(\.title) == ["This Mac", "cameron", "gordon"])
+        #expect(items.map(\.isChecked) == [false, false, true])
+    }
+
+    @Test func pinnedProcessStatusOffersNoReadFrom() {
+        #expect(ReadFromMenu.items(kind: .processStatus, current: .thisMac, gateOpen: true, servers: Self.servers, defaultPin: nil, processTarget: .pinned(42)).isEmpty)
+    }
+
+    @Test func devServerProcessStatusOffersNoReadFrom() {
+        #expect(ReadFromMenu.items(kind: .processStatus, current: .thisMac, gateOpen: true, servers: Self.servers, defaultPin: nil,
+                                   processTarget: .followingTab(UUID()), isDevServerPane: true).isEmpty)
+    }
+
+    @Test func processStatusWithTheGateClosedOffersNoReadFrom() {
+        #expect(ReadFromMenu.items(kind: .processStatus, current: .thisMac, gateOpen: false, servers: Self.servers, defaultPin: nil, processTarget: .followingName("node")).isEmpty)
     }
 
     @Test func thisMacThenServersWithTheCurrentChecked() {
