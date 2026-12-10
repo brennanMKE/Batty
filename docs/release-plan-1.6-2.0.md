@@ -122,7 +122,7 @@ must first remove the hand-installed `co.sstools.belfry-host` agent on the minis
 | Milestone | Issues, in order | Notes |
 |---|---|---|
 | M1 Keep terminals running | #0803, #0837, #0726, #0839 | #0837 needs a `scripts/` change (release signing of BattyHost), user-confirmed |
-| M2 Remote client | #0836, #0829, #0830, #0831, #0832, #0833, #0834 | #0831/#0832 two-Mac testing needs Belfry 0023 pinned; #0834's follow-ups, 1.7.0: #0914 (`list --with-output`), #0915 (`output --raw`/`--screen`), #0916 (`send`/`wait`), #0917 (`servers rename`), #0918 (local agent limits) |
+| M2 Remote client | #0836, #0829, #0830, #0831, #0832, #0833, #0834 | #0831/#0832 two-Mac testing needs Belfry 0023 pinned; #0834's follow-ups, 1.7.0: #0914 (`list --with-output`), #0915 (`output --raw`/`--screen`), #0916 (`send`/`wait`), #0917 (`servers rename`), #0918 (local agent limits); #0832's follow-up #0846 (reconnect after network and tailnet changes, merged) and its follow-ups: #0919 (coordinator start/stop race and gateway offline re-sync, 1.6.0), #0920 (Tailscale IPN-bus and Bonjour reconnect triggers, after #0843, 1.6.x), #0921 (half-open live Tabs after wake, 1.6.x), #0922 (missed-output notice on a mid-replay failure, probe log label, 1.6.x) |
 | M3 Prod preview and docs | #0838, #0840 | #0838 also needs the `scripts/` change for BattyGateway |
 | Later | #0835 (OIDC, once a server requires it), #0841 (Scripting docs, 1.6.x) | |
 | Belfry (its repo) | 0021, 0022, 0023, 0024, 0025, 0026, then 0027 tag with the user | |
