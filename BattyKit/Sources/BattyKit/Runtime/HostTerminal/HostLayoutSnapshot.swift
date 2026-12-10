@@ -1,5 +1,6 @@
 // HostLayoutSnapshot.swift
 
+import BelfryProtocol
 import CoreGraphics
 import Foundation
 import OSLog
@@ -12,12 +13,17 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// and each Session's pending Reminder (#0808). Pure Codable values, read and written only while the flag and the opt-in
 /// are both on.
 ///
-/// `windows` holds terminal Panes only, the shape every earlier build reads.
-/// Git Status, Process Status and System Metrics Panes go in a second, full
+/// `windows` holds local terminal Panes only, the shape every earlier build
+/// reads. Git Status, Process Status and System Metrics Panes go in a second
 /// copy, `windowsWithViews`, written only when it differs: an older build
 /// ignores that key and restores the terminals as before, rather than
 /// rebuilding each view Pane as a new shell. A view Pane that reads a server
 /// isn't captured, so it never comes back reading this Mac.
+///
+/// Remote Tabs go only in a third, fullest copy, `windowsWithRemote` (#0847),
+/// also written only when it differs: a build that reads only the first two
+/// never sees a remote record, so it can't rebuild one as a local shell. A
+/// restore reads the fullest copy there is (`restorable`).
 ///
 /// Every field added after schema 1 is optional, so a file written before it
 /// still decodes, and an older Batty ignores the keys it doesn't know.
@@ -241,23 +247,69 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var workingDirectory: String?
         var background: TerminalBackgroundSettings?
         var projectSeed: Seed?
+        /// Present only in `windowsWithRemote`. A Tab with this key is
+        /// remote, even when the record can't be read: it is then dropped,
+        /// never built as a local shell.
+        var remote: RemoteTab?
+
+        var isRemote: Bool { remote != nil }
+    }
+
+    /// A remote Tab's terminal on a paired Belfry server. The server is named
+    /// only by its key pin, never by an address or short name. Every field
+    /// decodes on its own, so a malformed record drops only its Tab.
+    struct RemoteTab: Codable, Sendable, Equatable {
+        /// Hex `KeyPin`, as `RemoteServerRef.pin`.
+        var serverPin: String?
+        var terminalID: String?
+        /// A `TerminalRole` raw value: the role the Tab held when saved.
+        var role: String?
+
+        init(serverPin: String?, terminalID: String?, role: String?) {
+            self.serverPin = serverPin
+            self.terminalID = terminalID
+            self.role = role
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            serverPin = try? container.decodeIfPresent(String.self, forKey: .serverPin)
+            terminalID = try? container.decodeIfPresent(String.self, forKey: .terminalID)
+            role = try? container.decodeIfPresent(String.self, forKey: .role)
+        }
+
+        struct Record: Sendable, Equatable {
+            var pin: String
+            var terminalID: String
+            var role: TerminalRole
+        }
+
+        /// Nil when any field is missing or unknown.
+        var record: Record? {
+            guard let serverPin, !serverPin.isEmpty, let terminalID, !terminalID.isEmpty,
+                  let role = role.flatMap(TerminalRole.init(rawValue:))
+            else { return nil }
+            return Record(pin: serverPin, terminalID: terminalID, role: role)
+        }
     }
 
     var schema: Int = Self.currentSchema
     var windows: [Window]
     var windowsWithViews: [Window]?
+    var windowsWithRemote: [Window]?
 
-    /// What a restore builds: the full copy when there is one.
+    /// What a restore builds: the fullest copy there is.
     var restorable: [Window] {
-        windowsWithViews ?? windows
+        windowsWithRemote ?? windowsWithViews ?? windows
     }
 
     var isEmpty: Bool {
         restorable.allSatisfy { $0.sessions.isEmpty }
     }
 
+    /// Local Tabs only.
     var allTabIDs: [UUID] {
-        restorable.flatMap { $0.sessions.flatMap { $0.layout.panes.flatMap { $0.tabs.map(\.id) } } }
+        restorable.flatMap { $0.sessions.flatMap { $0.layout.panes.flatMap { $0.tabs.filter { !$0.isRemote }.map(\.id) } } }
     }
 
     var terminalPaneIDs: [UUID] {
@@ -282,13 +334,44 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
 }
 
 nonisolated extension HostLayoutSnapshot {
-    /// A full copy that can't be read falls back to `windows`, so it never
-    /// costs the terminals.
+    /// A fuller copy that can't be read falls back to the next one, so it
+    /// never costs the terminals.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         schema = try container.decode(Int.self, forKey: .schema)
         windows = try container.decode([Window].self, forKey: .windows)
         windowsWithViews = try? container.decodeIfPresent([Window].self, forKey: .windowsWithViews)
+        if container.contains(.windowsWithRemote) {
+            windowsWithRemote = try? container.decodeIfPresent([Window].self, forKey: .windowsWithRemote)
+            if windowsWithRemote == nil {
+                logger.error("layout snapshot's remote copy is unreadable; restoring without remote Tabs")
+            }
+        }
+    }
+}
+
+nonisolated extension HostLayoutSnapshot.Tab {
+    /// A `remote` key that can't be read still marks the Tab remote.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        titleOverride = try container.decodeIfPresent(String.self, forKey: .titleOverride)
+        workingDirectory = try container.decodeIfPresent(String.self, forKey: .workingDirectory)
+        background = try container.decodeIfPresent(TerminalBackgroundSettings.self, forKey: .background)
+        projectSeed = try container.decodeIfPresent(HostLayoutSnapshot.Seed.self, forKey: .projectSeed)
+        if container.contains(.remote) {
+            remote = (try? container.decode(HostLayoutSnapshot.RemoteTab.self, forKey: .remote))
+                ?? HostLayoutSnapshot.RemoteTab(serverPin: nil, terminalID: nil, role: nil)
+        } else {
+            remote = nil
+        }
+    }
+}
+
+nonisolated extension HostLayoutSnapshot.Pane {
+    /// A terminal Pane whose every Tab is remote.
+    var isAllRemote: Bool {
+        kind == nil && !tabs.isEmpty && tabs.allSatisfy(\.isRemote)
     }
 }
 
@@ -309,17 +392,34 @@ extension HostLayoutSnapshot {
     /// terminal side, and a Session with no terminal Pane is left out.
     /// `windowsWithViews` also keeps Git Status, Process Status and System
     /// Metrics Panes, and is nil when it would be the same.
+    /// `windowsWithRemote` also keeps remote Tabs, and is nil when it would
+    /// be the same as the views copy.
+    ///
+    /// `held` is the launch's remote copy when remote Tabs were held back
+    /// because the remote terminals gate was closed; its remote records are
+    /// put back into the remote copy (`mergingHeld`).
     @MainActor
-    static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?) -> HostLayoutSnapshot {
-        let terminals = capture(windows: windows, frame: frame, includeViews: false)
-        let full = capture(windows: windows, frame: frame, includeViews: true)
-        return HostLayoutSnapshot(windows: terminals, windowsWithViews: full == terminals ? nil : full)
+    static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, held: [Window]? = nil) -> HostLayoutSnapshot {
+        let terminals = capture(windows: windows, frame: frame, include: Include(views: false, remote: false))
+        let views = capture(windows: windows, frame: frame, include: Include(views: true, remote: false))
+        var remote = capture(windows: windows, frame: frame, include: Include(views: true, remote: true))
+        if let held { remote = mergingHeld(remote, held: held) }
+        return HostLayoutSnapshot(
+            windows: terminals,
+            windowsWithViews: views == terminals ? nil : views,
+            windowsWithRemote: remote == views ? nil : remote
+        )
+    }
+
+    private struct Include {
+        var views: Bool
+        var remote: Bool
     }
 
     @MainActor
-    private static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, includeViews: Bool) -> [Window] {
+    private static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, include: Include) -> [Window] {
         windows.compactMap { window in
-            let sessions = window.sessions.compactMap { capture(session: $0, includeViews: includeViews) }
+            let sessions = window.sessions.compactMap { capture(session: $0, include: include) }
             guard !sessions.isEmpty else { return nil }
             let selected = window.selectedSessionID.flatMap { id in sessions.contains { $0.id == id } ? id : nil }
             return Window(id: window.id.value, frame: frame(window.id).map(Rect.init), sessions: sessions, selectedSessionID: selected)
@@ -327,8 +427,8 @@ extension HostLayoutSnapshot {
     }
 
     @MainActor
-    private static func capture(session: SessionRuntime, includeViews: Bool) -> Session? {
-        guard let layout = capture(node: session.tree.root, includeViews: includeViews) else { return nil }
+    private static func capture(session: SessionRuntime, include: Include) -> Session? {
+        guard let layout = capture(node: session.tree.root, include: include) else { return nil }
         return Session(
             id: session.id,
             title: session.title,
@@ -349,20 +449,20 @@ extension HostLayoutSnapshot {
         )
     }
 
-    /// Whether `capture` keeps `session`: it has a terminal Pane or a view
-    /// Pane that is restored.
+    /// Whether `capture` keeps `session`: it has a terminal Pane, a remote
+    /// Tab or a view Pane that is restored.
     @MainActor
     static func keepsSession(_ session: SessionRuntime) -> Bool {
-        capture(node: session.tree.root, includeViews: true) != nil
+        capture(node: session.tree.root, include: Include(views: true, remote: true)) != nil
     }
 
     @MainActor
-    private static func capture(node: SplitTreeNode, includeViews: Bool) -> Node? {
+    private static func capture(node: SplitTreeNode, include: Include) -> Node? {
         switch node {
         case .leaf(let pane):
-            return capture(pane: pane, includeViews: includeViews).map(Node.pane)
+            return capture(pane: pane, include: include).map(Node.pane)
         case .split(let id, let direction, let ratio, let left, let right):
-            switch (capture(node: left, includeViews: includeViews), capture(node: right, includeViews: includeViews)) {
+            switch (capture(node: left, include: include), capture(node: right, include: include)) {
             case let (first?, second?):
                 return .split(id: id, direction: direction, ratio: ratio.value, first: first, second: second)
             case let (first?, nil):
@@ -379,27 +479,19 @@ extension HostLayoutSnapshot {
     /// kind, so a placeholder standing in for another kind of content
     /// isn't restored as a local view. Nor is one that reads a server.
     @MainActor
-    private static func capture(pane: PaneRuntime, includeViews: Bool) -> Pane? {
+    private static func capture(pane: PaneRuntime, include: Include) -> Pane? {
+        let includeViews = include.views
         if pane.kind != .terminal, pane.source != .thisMac { return nil }
         switch pane.kind {
         case .terminal:
-            // Remote Tabs would come back as local shells; they aren't restored.
-            let tabs = pane.tabs.filter { !$0.isRemote }
+            let tabs = pane.tabs.compactMap { capture(tab: $0, includeRemote: include.remote) }
             guard let first = tabs.first else { return nil }
             let activeTabID = tabs.contains { $0.id == pane.activeTabID } ? pane.activeTabID : first.id
             return Pane(
                 id: pane.id,
                 isHidden: pane.isHidden,
                 activeTabID: activeTabID,
-                tabs: tabs.map { tab in
-                    Tab(
-                        id: tab.id,
-                        titleOverride: tab.titleOverride,
-                        workingDirectory: tab.workingDirectory ?? tab.terminal.configuration.workingDirectory,
-                        background: tab.backgroundOverride,
-                        projectSeed: tab.projectBackgroundSeed.map(Seed.init)
-                    )
-                },
+                tabs: tabs,
                 background: pane.backgroundOverride,
                 projectSeed: pane.projectBackgroundSeed.map(Seed.init)
             )
@@ -429,6 +521,30 @@ extension HostLayoutSnapshot {
         }
     }
 
+    /// A remote Tab is kept only in the remote copy, and only while its
+    /// bridge knows a terminal that still exists (`persistedRecord`).
+    @MainActor
+    private static func capture(tab: TabRuntime, includeRemote: Bool) -> Tab? {
+        guard tab.isRemote else {
+            return Tab(
+                id: tab.id,
+                titleOverride: tab.titleOverride,
+                workingDirectory: tab.workingDirectory ?? tab.terminal.configuration.workingDirectory,
+                background: tab.backgroundOverride,
+                projectSeed: tab.projectBackgroundSeed.map(Seed.init)
+            )
+        }
+        guard includeRemote, let bridge = tab.remoteBridge, let record = bridge.persistedRecord else { return nil }
+        return Tab(
+            id: tab.id,
+            titleOverride: tab.titleOverride,
+            workingDirectory: nil,
+            background: tab.backgroundOverride,
+            projectSeed: tab.projectBackgroundSeed.map(Seed.init),
+            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue)
+        )
+    }
+
     @MainActor
     private static func viewPane(
         _ pane: PaneRuntime,
@@ -453,6 +569,214 @@ extension HostLayoutSnapshot {
     }
 }
 
+// MARK: - Held remote records
+
+nonisolated extension HostLayoutSnapshot {
+    /// Puts the remote records of `held` (a launch's remote copy that the
+    /// closed gate kept from being built) back into `fresh`. Content that was
+    /// all remote was never shown, so the user can't have closed it, and it
+    /// goes back; remote Tabs inside a Pane or Session that had local content
+    /// follow what the user did to it.
+    ///
+    /// - A held remote Tab whose Pane is in `fresh` goes back at its stored
+    ///   index, clamped; the Pane's active Tab stays.
+    /// - A held all-remote Pane, or split of them, goes back beside its held
+    ///   sibling when `fresh` has it, with the held direction, ratio and
+    ///   order; otherwise the Session's root splits with it at 0.5.
+    /// - A held all-remote Session goes back into its Window, else the first
+    ///   Window, else a Window of its own.
+    /// - Anything else held whose Pane or Session is gone is dropped.
+    ///
+    /// A held record is skipped when `fresh` already has its Tab id or a
+    /// remote Tab on the same server and terminal; a record that can't be
+    /// rebuilt is never put back.
+    static func mergingHeld(_ fresh: [Window], held: [Window]) -> [Window] {
+        var merger = HeldMerger(fresh: fresh)
+        for window in held {
+            for session in window.sessions {
+                merger.merge(session, from: window)
+            }
+        }
+        return merger.windows
+    }
+
+    private struct HeldMerger {
+        var windows: [Window]
+        private var tabIDs: Set<UUID>
+        private var terminals: Set<String>
+
+        init(fresh: [Window]) {
+            windows = fresh
+            let tabs = fresh.flatMap { $0.sessions.flatMap { $0.layout.panes.flatMap(\.tabs) } }
+            tabIDs = Set(tabs.map(\.id))
+            terminals = Set(tabs.compactMap { $0.remote?.record.map(Self.key) })
+        }
+
+        private static func key(_ record: RemoteTab.Record) -> String {
+            "\(record.pin)/\(record.terminalID)"
+        }
+
+        /// Takes a held remote Tab when it is new and can be rebuilt.
+        private mutating func take(_ tab: Tab) -> Tab? {
+            guard let record = tab.remote?.record, !tabIDs.contains(tab.id), !terminals.contains(Self.key(record)) else { return nil }
+            tabIDs.insert(tab.id)
+            terminals.insert(Self.key(record))
+            return tab
+        }
+
+        /// The held all-remote subtree with only the Tabs that go back.
+        private mutating func taken(_ node: Node) -> Node? {
+            switch node {
+            case .pane(var pane):
+                pane.tabs = pane.tabs.compactMap { take($0) }
+                guard let first = pane.tabs.first else { return nil }
+                if !pane.tabs.contains(where: { $0.id == pane.activeTabID }) { pane.activeTabID = first.id }
+                return .pane(pane)
+            case .split(let id, let direction, let ratio, let first, let second):
+                switch (taken(first), taken(second)) {
+                case let (a?, b?): return .split(id: id, direction: direction, ratio: ratio, first: a, second: b)
+                case let (a?, nil): return a
+                case let (nil, b?): return b
+                case (nil, nil): return nil
+                }
+            }
+        }
+
+        mutating func merge(_ session: Session, from window: Window) {
+            if session.layout.isAllRemote {
+                guard !windows.contains(where: { $0.sessions.contains { $0.id == session.id } }) else { return }
+                guard let layout = taken(session.layout) else { return }
+                var restored = session
+                restored.layout = layout
+                if !layout.panes.contains(where: { $0.id == session.focusedPaneID }) { restored.focusedPaneID = nil }
+                if let index = windows.firstIndex(where: { $0.id == window.id }) ?? windows.indices.first {
+                    windows[index].sessions.append(restored)
+                } else {
+                    windows.append(Window(id: window.id, frame: window.frame, sessions: [restored], selectedSessionID: restored.id))
+                }
+                return
+            }
+            guard let (w, s) = locate(session: session.id) else {
+                logDropped(session.layout, reason: "its session is gone")
+                return
+            }
+            var layout = windows[w].sessions[s].layout
+            mergeNode(session.layout, into: &layout)
+            windows[w].sessions[s].layout = layout
+        }
+
+        private mutating func mergeNode(_ held: Node, into layout: inout Node) {
+            switch held {
+            case .pane(let pane):
+                mergeTabs(of: pane, into: &layout)
+            case .split(let id, let direction, let ratio, let first, let second):
+                switch (first.isAllRemote, second.isAllRemote) {
+                case (true, false):
+                    insert(first, beside: second, split: (id, direction, ratio), heldFirst: true, into: &layout)
+                    mergeNode(second, into: &layout)
+                case (false, true):
+                    mergeNode(first, into: &layout)
+                    insert(second, beside: first, split: (id, direction, ratio), heldFirst: false, into: &layout)
+                case (false, false):
+                    mergeNode(first, into: &layout)
+                    mergeNode(second, into: &layout)
+                case (true, true):
+                    // Only a whole Session is all remote at its root.
+                    break
+                }
+            }
+        }
+
+        private mutating func mergeTabs(of pane: Pane, into layout: inout Node) {
+            let remote = pane.tabs.enumerated().filter { $0.element.isRemote }
+            guard !remote.isEmpty else { return }
+            guard layout.panes.contains(where: { $0.id == pane.id }) else {
+                logDropped(.pane(pane), reason: "its pane is gone")
+                return
+            }
+            var taken: [(Int, Tab)] = []
+            for (index, tab) in remote {
+                if let tab = take(tab) { taken.append((index, tab)) }
+            }
+            guard !taken.isEmpty else { return }
+            layout.updatePane(id: pane.id) { target in
+                for (index, tab) in taken {
+                    target.tabs.insert(tab, at: min(index, target.tabs.count))
+                }
+            }
+        }
+
+        private mutating func insert(_ held: Node, beside sibling: Node, split: (id: UUID, direction: SplitDirection, ratio: Double), heldFirst: Bool, into layout: inout Node) {
+            guard !layout.containsNode(id: held.nodeID), let subtree = taken(held) else { return }
+            func joined(_ other: Node, ratio: Double) -> Node {
+                heldFirst
+                    ? .split(id: split.id, direction: split.direction, ratio: ratio, first: subtree, second: other)
+                    : .split(id: split.id, direction: split.direction, ratio: ratio, first: other, second: subtree)
+            }
+            if layout.replaceNode(id: sibling.nodeID, with: { joined($0, ratio: split.ratio) }) { return }
+            layout = joined(layout, ratio: 0.5)
+        }
+
+        private func locate(session id: UUID) -> (Int, Int)? {
+            for (w, window) in windows.enumerated() {
+                if let s = window.sessions.firstIndex(where: { $0.id == id }) { return (w, s) }
+            }
+            return nil
+        }
+
+        private func logDropped(_ node: Node, reason: String) {
+            for tab in node.panes.flatMap(\.tabs) {
+                guard let remote = tab.remote else { continue }
+                logger.notice("dropping held remote tab \(tab.id, privacy: .public) on \(remote.serverPin?.prefix(8) ?? "-", privacy: .public): \(reason, privacy: .public)")
+            }
+        }
+    }
+}
+
+nonisolated extension HostLayoutSnapshot.Node {
+    var nodeID: UUID {
+        switch self {
+        case .pane(let pane): pane.id
+        case .split(let id, _, _, _, _): id
+        }
+    }
+
+    /// Every Pane is a terminal Pane whose every Tab is remote.
+    var isAllRemote: Bool {
+        panes.allSatisfy(\.isAllRemote)
+    }
+
+    func containsNode(id: UUID) -> Bool {
+        if nodeID == id { return true }
+        if case .split(_, _, _, let first, let second) = self {
+            return first.containsNode(id: id) || second.containsNode(id: id)
+        }
+        return false
+    }
+
+    /// Replaces the node with `id`; false when there is none.
+    mutating func replaceNode(id: UUID, with make: (Self) -> Self) -> Bool {
+        if nodeID == id {
+            self = make(self)
+            return true
+        }
+        guard case .split(let splitID, let direction, let ratio, var first, var second) = self else { return false }
+        if first.replaceNode(id: id, with: make) || second.replaceNode(id: id, with: make) {
+            self = .split(id: splitID, direction: direction, ratio: ratio, first: first, second: second)
+            return true
+        }
+        return false
+    }
+
+    mutating func updatePane(id: UUID, _ change: (inout HostLayoutSnapshot.Pane) -> Void) {
+        _ = replaceNode(id: id) { node in
+            guard case .pane(var pane) = node else { return node }
+            change(&pane)
+            return .pane(pane)
+        }
+    }
+}
+
 extension HostLayoutSnapshot.Seed {
     init(_ seed: ProjectBackgroundSeed) {
         self.init(slot: seed.slot, tab: seed.tab, value: seed.value)
@@ -470,9 +794,25 @@ extension HostLayoutSnapshot.Seed {
 /// `openProject` does, and returns it without an image that can't be shown.
 /// A Session keeps its stored Project link here; the caller drops the links
 /// whose Project is gone (`SessionRuntime.unlinkProject`).
+///
+/// A remote Tab is made by `remote.makeTab`, only while the remote terminals
+/// gate is open; otherwise it is skipped, and a Pane left with no Tab is
+/// dropped rather than built as a fresh local shell.
 @MainActor
 enum HostLayoutRestorer {
     typealias MakeTab = (HostLayoutSnapshot.Tab, ThemePair?) -> TabRuntime
+
+    struct RemoteRestore {
+        var terminalsOpen: Bool
+        var makeTab: (HostLayoutSnapshot.Tab, HostLayoutSnapshot.RemoteTab.Record, ThemePair?) -> TabRuntime?
+
+        static let closed = RemoteRestore(terminalsOpen: false) { _, _, _ in nil }
+
+        func builds(_ tab: HostLayoutSnapshot.Tab) -> Bool {
+            guard let remote = tab.remote else { return true }
+            return terminalsOpen && remote.record != nil
+        }
+    }
     typealias CheckBackground = (TerminalBackgroundSettings) -> (settings: TerminalBackgroundSettings, problem: BackgroundImageState?)
     /// The second argument finds a Tab of the restored Session by id.
     typealias MakeViewContent = @MainActor (ViewSpec, @escaping (UUID) -> TabRuntime?) -> (any PaneContentLifecycle)?
@@ -508,15 +848,16 @@ enum HostLayoutRestorer {
         checkBackground: @escaping CheckBackground = { ($0, nil) },
         makeViewContent: @escaping MakeViewContent = liveViewContent,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
+        remote: RemoteRestore = .closed,
         makeTab: @escaping MakeTab
     ) -> [WindowRuntime] {
         snapshot.restorable.compactMap { window in
             // The Session that ends up selected, worked out first so only its
             // view Panes are resumed and every other Session's stay suspended.
-            let buildable = window.sessions.filter { $0.layout.panes.contains { isBuildable($0, flags: flags) } }
+            let buildable = window.sessions.filter { $0.layout.panes.contains { isBuildable($0, flags: flags, remote: remote) } }
             let selected = window.selectedSessionID.flatMap { id in buildable.contains { $0.id == id } ? id : nil } ?? buildable.first?.id
             let sessions = window.sessions.compactMap {
-                makeSession($0, isSelected: $0.id == selected, checkBackground: checkBackground, makeViewContent: makeViewContent, flags: flags, makeTab: makeTab)
+                makeSession($0, isSelected: $0.id == selected, checkBackground: checkBackground, makeViewContent: makeViewContent, flags: flags, remote: remote, makeTab: makeTab)
             }
             guard !sessions.isEmpty else { return nil }
             let runtime = WindowRuntime(id: WindowID(window.id), sessions: sessions, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache)
@@ -537,9 +878,10 @@ enum HostLayoutRestorer {
         checkBackground: @escaping CheckBackground = { ($0, nil) },
         makeViewContent: @escaping MakeViewContent = liveViewContent,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
+        remote: RemoteRestore = .closed,
         makeTab: @escaping MakeTab
     ) -> SessionRuntime? {
-        let built = session.layout.panes.filter { isBuildable($0, flags: flags) }
+        let built = session.layout.panes.filter { isBuildable($0, flags: flags, remote: remote) }
         guard !built.isEmpty else {
             logger.notice("not restoring session \(session.id, privacy: .public): no Pane of a kind this build restores")
             return nil
@@ -556,7 +898,8 @@ enum HostLayoutRestorer {
             makeViewContent: makeViewContent,
             flags: flags,
             tabLookup: { tabID in box.tree?.allPanes.flatMap(\.tabs).first(where: { $0.id == tabID }) },
-            makeTab: makeTab
+            makeTab: makeTab,
+            remote: remote
         )
         guard let root = makeNode(session.layout, context) else { return nil }
         let colorIndex = SessionColor.allCases.indices.contains(session.colorIndex) ? session.colorIndex : 0
@@ -624,6 +967,7 @@ enum HostLayoutRestorer {
         let flags: FeatureFlags
         let tabLookup: (UUID) -> TabRuntime?
         let makeTab: MakeTab
+        let remote: RemoteRestore
 
         func seed(_ stored: HostLayoutSnapshot.Seed?) -> ProjectBackgroundSeed? {
             guard keepsSeeds, let stored else { return nil }
@@ -642,8 +986,9 @@ enum HostLayoutRestorer {
         }
     }
 
-    private static func isBuildable(_ pane: HostLayoutSnapshot.Pane, flags: FeatureFlags) -> Bool {
-        pane.kind == nil || viewKind(pane, flags: flags) != nil
+    private static func isBuildable(_ pane: HostLayoutSnapshot.Pane, flags: FeatureFlags, remote: RemoteRestore) -> Bool {
+        guard pane.kind == nil else { return viewKind(pane, flags: flags) != nil }
+        return pane.tabs.isEmpty || pane.tabs.contains { remote.builds($0) }
     }
 
     private static func viewSpec(_ pane: HostLayoutSnapshot.Pane, kind: PaneContentKind) -> ViewSpec? {
@@ -665,14 +1010,17 @@ enum HostLayoutRestorer {
             if pane.kind != nil {
                 return makeViewPane(pane, context).map(SplitTreeNode.leaf)
             }
-            let tabs = pane.tabs.map { stored in
-                let tab = context.makeTab(stored, context.theme)
+            let tabs = pane.tabs.compactMap { stored -> TabRuntime? in
+                guard let tab = makeTab(stored, context) else { return nil }
                 if let background = stored.background {
                     tab.restoreBackgroundOverride(context.checkBackground(background).settings, pendingImage: nil)
                 }
                 tab.projectBackgroundSeed = context.seed(stored.projectSeed)
                 return tab
             }
+            // Every Tab was a remote one that can't be built: a Pane with no
+            // Tabs would start a local shell.
+            if tabs.isEmpty, !pane.tabs.isEmpty { return nil }
             let runtime = PaneRuntime(id: pane.id, tabs: tabs.isEmpty ? nil : tabs, isHidden: pane.isHidden && !context.unhideAll)
             if let active = pane.activeTabID, tabs.contains(where: { $0.id == active }) {
                 runtime.activeTabID = active
@@ -694,6 +1042,21 @@ enum HostLayoutRestorer {
                 return nil
             }
         }
+    }
+
+    private static func makeTab(_ stored: HostLayoutSnapshot.Tab, _ context: NodeContext) -> TabRuntime? {
+        guard let remote = stored.remote else { return context.makeTab(stored, context.theme) }
+        guard let record = remote.record else {
+            logger.notice("not restoring remote tab \(stored.id, privacy: .public): its record is incomplete")
+            return nil
+        }
+        guard context.remote.terminalsOpen else {
+            logger.notice("not restoring remote tab \(stored.id, privacy: .public) on \(record.pin.prefix(8), privacy: .public): remote terminals are off")
+            return nil
+        }
+        guard let tab = context.remote.makeTab(stored, record, context.theme) else { return nil }
+        logger.notice("restoring remote tab \(stored.id, privacy: .public) on \(record.pin.prefix(8), privacy: .public) terminal \(record.terminalID, privacy: .public) as \(record.role.rawValue, privacy: .public)")
+        return tab
     }
 
     private static func makeViewPane(_ pane: HostLayoutSnapshot.Pane, _ context: NodeContext) -> PaneRuntime? {

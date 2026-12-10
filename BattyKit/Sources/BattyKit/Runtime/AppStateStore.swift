@@ -205,7 +205,15 @@ public final class AppStateStore {
     @ObservationIgnored public let featureFlags: FeatureFlags
 
     /// The paired servers the remote gate reads. Tests replace it.
-    @ObservationIgnored var remoteServerDirectory: RemoteServerDirectory = .shared
+    @ObservationIgnored var remoteServerDirectory: RemoteServerDirectory = .shared {
+        didSet { if followsRemoteServerNames { followRemoteServerNames() } }
+    }
+    /// Set when the launch restored a remote Tab (#0847).
+    @ObservationIgnored var followsRemoteServerNames = false
+    /// The launch snapshot's remote copy, when the closed remote terminals
+    /// gate kept its remote Tabs from being built. Every layout write puts
+    /// them back, so they return at the next launch with the gate open.
+    @ObservationIgnored private(set) var heldRemoteLayout: [HostLayoutSnapshot.Window]?
     /// Builds every one-step remote create's spec; tests swap in a fake channel.
     @ObservationIgnored var remoteTabSpecFactory: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = {
         RemoteTabSpec(server: $0, request: $1)
@@ -1658,7 +1666,8 @@ public final class AppStateStore {
         featureFlags: FeatureFlags = .resolved(),
         layoutSnapshot: HostLayoutSnapshot? = nil,
         reminderClock: SchedulingClock? = nil,
-        reminderCalendar: @escaping () -> Calendar = { .current }
+        reminderCalendar: @escaping () -> Calendar = { .current },
+        remoteRestoreSpec: @escaping @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) }
     ) {
         UITestDriver.resetBackgroundPreferencesForFixture(defaults: preferences)
         self.featureFlags = featureFlags
@@ -1693,11 +1702,24 @@ public final class AppStateStore {
         // seeded window, before any view or surface exists.
         let restore = HostRestoreCoordinator()
         self.hostRestore = restore
+        let remoteTerminalsOpen = SettingsPreference.remoteTerminalsEnabled(flags: featureFlags, defaults: preferences)
+        if !remoteTerminalsOpen, let layoutSnapshot,
+           layoutSnapshot.restorable.contains(where: { $0.sessions.contains { $0.layout.panes.contains { $0.tabs.contains { $0.remote?.record != nil } } } }) {
+            self.heldRemoteLayout = layoutSnapshot.restorable
+            logger.notice("holding the saved remote tabs: remote terminals are off")
+        }
         let restoredWindows: [WindowRuntime] = layoutSnapshot.map { snapshot in
             restore.noteRestoredPanes(snapshot.terminalPaneIDs)
             let factory = HostBridgeFactory.restoring(.shared)
             let check = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
-            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction, flags: featureFlags) {
+            // With the remote gate closed nothing remote is built or called.
+            let remote = HostLayoutRestorer.RemoteRestore(terminalsOpen: remoteTerminalsOpen) { stored, record, theme in
+                // The short name comes from the paired servers once they load.
+                let server = RemoteServerRef(pin: record.pin, name: String(localized: "server"))
+                let spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
+                return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
+            }
+            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
                 restore.makeTab($0, sessionTheme: $1, factory: factory)
             }
         } ?? []
@@ -1770,6 +1792,10 @@ public final class AppStateStore {
             self?.serverRemoved(entry)
         }
         unlinkDeletedProjects(in: restoredWindows)
+        if restoredWindows.contains(where: { $0.sessions.contains { $0.tree.allPanes.contains { $0.tabs.contains(where: \.isRemote) } } }) {
+            followsRemoteServerNames = true
+            followRemoteServerNames()
+        }
     }
 
     /// A restored Session keeps its Project link only while that Project

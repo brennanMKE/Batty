@@ -13,7 +13,7 @@ public final class RemoteTabModel {
     /// so a quick reconnect doesn't flash.
     static let stripDelay: Duration = .seconds(2)
 
-    public let server: RemoteServerRef
+    public private(set) var server: RemoteServerRef
     /// The create request's folder on the server; nil for an attach.
     public let requestedWorkingDirectory: String?
     public private(set) var terminalID: String?
@@ -41,6 +41,16 @@ public final class RemoteTabModel {
         self.server = server
         self.requestedWorkingDirectory = requestedWorkingDirectory
         self.clock = clock
+    }
+
+    /// A restored Tab knows only its server's pin until the paired servers
+    /// load; this gives it the short name. Event-origin only.
+    func updateServerName(_ name: String) {
+        guard server.name != name else { return }
+        server.name = name
+        if stripText != nil {
+            stripText = RemoteTabStatusText.strip(connection, server: name)
+        }
     }
 
     /// Calls `body` once with the server-reported folder, or with nil if

@@ -87,6 +87,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var pendingReplay = Data()
     private var bytesSinceWait = 0
     private var failures = 0
+    /// A restored Tab asks the server before every attach until its first
+    /// replay completes.
+    private var restoring = false
     /// Bumped on every attach; events from an older stream are ignored.
     private var generation = 0
     private var streamHandle: (any RemoteStreamHandle)?
@@ -109,6 +112,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .attach(let id, let role):
             terminalID = id
             self.role = role
+        case .restore(let id, let savedRole):
+            terminalID = id
+            role = savedRole
+            restoring = true
         }
     }
 
@@ -162,7 +169,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if case .create(let workingDirectory, let command, let labels) = request, lock.withLock({ terminalID }) == nil {
                     guard await create(workingDirectory: workingDirectory, command: command, labels: labels) else { return }
                 }
-                await attach(role: lock.withLock { role })
+                await connect(role: lock.withLock { role })
             }
         }
     }
@@ -202,6 +209,107 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             stop(.createFailed(error))
             return false
         }
+    }
+
+    /// What the terminal list says a restored Tab should do.
+    enum ProbeOutcome: Sendable, Equatable {
+        case attach(TerminalRole)
+        case gone
+        case exited(Int32)
+        case stop(RemoteStopReason)
+        case retry
+    }
+
+    /// The layout snapshot's record of this Tab, or nil when there is
+    /// nothing to reattach to: no terminal id yet, or the terminal ended or
+    /// is gone. The role is the current one, so a Tab demoted while open is
+    /// saved as an observer.
+    var persistedRecord: (terminalID: String, role: TerminalRole)? {
+        lock.withLock {
+            guard let terminalID else { return nil }
+            switch connection {
+            case .stopped(.gone), .stopped(.createFailed), .ended:
+                return nil
+            case .connecting, .live, .reconnecting, .stopped:
+                return (terminalID, role)
+            }
+        }
+    }
+
+    /// Asks the server for the terminal's state and who controls it, so an
+    /// attach never takes control from another client: `wanted` controller
+    /// becomes observer while someone else holds control. A server that
+    /// won't list terminals (403) gets an observer attach.
+    func probeRole(wanted: TerminalRole) async -> ProbeOutcome {
+        guard case .connected = await channel.awaitConnected() else { return .retry }
+        guard let terminalID = lock.withLock({ terminalID }) else { return .gone }
+        let reply: GatewayReply
+        do throws(GatewayCallError) {
+            reply = try await channel.call(.terminals(server.target, labels: [:]))
+        } catch {
+            if case .belfry(.http(403, _)) = error {
+                logger.notice("\(self.logLabel, privacy: .public) restore probe: listing not permitted; attaching as observer")
+                return .attach(.observer)
+            }
+            switch RemoteStopReason.classify(.failed(error)) {
+            case .stop(let reason): return .stop(reason)
+            case .retry: return .retry
+            }
+        }
+        guard case .terminals(let list) = reply else {
+            return .stop(.unavailable(.other("The server answered a terminal list with something else.")))
+        }
+        guard let info = list.first(where: { $0.id == terminalID }) else {
+            logger.notice("\(self.logLabel, privacy: .public) restore probe: state=gone")
+            return .gone
+        }
+        let held = info.controller != nil
+        switch info.state {
+        case .exited(let code):
+            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(held ? "held" : "free", privacy: .public) state=exited")
+            return .exited(code)
+        case .running:
+            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(held ? "held" : "free", privacy: .public) state=running")
+            return .attach(wanted == .controller && !held ? .controller : .observer)
+        }
+    }
+
+    /// Attaches, asking the server first while the Tab is being restored.
+    private func connect(role: TerminalRole) async {
+        guard lock.withLock({ restoring }) else {
+            await attach(role: role)
+            return
+        }
+        let outcome = await probeRole(wanted: role)
+        guard !Task.isCancelled else { return }
+        switch outcome {
+        case .attach(let decided):
+            await attach(role: decided)
+        case .gone:
+            stop(.gone)
+        case .exited(let code):
+            endRestored(exitCode: code, savedRole: role)
+        case .stop(let reason):
+            stop(reason)
+        case .retry:
+            scheduleRetry(terminal: nil)
+        }
+    }
+
+    /// The terminal ended while Batty was closed. The Tab stays on the ended
+    /// sentence; closing it forgets the record only if it was the controller.
+    private func endRestored(exitCode: Int32, savedRole: TerminalRole) {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed else { return nil }
+            retryTask = nil
+            restoring = false
+            exitedAsController = savedRole == .controller
+            connection = .ended(exitCode: exitCode)
+            return snapshotLocked()
+        }
+        guard let snapshot else { return }
+        logger.notice("\(self.logLabel, privacy: .public) ended while away code=\(exitCode, privacy: .public)")
+        onStateChange(snapshot)
     }
 
     private func attach(role: TerminalRole) async {
@@ -282,6 +390,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 pendingReplay = Data()
                 hasAttached = true
                 replayDone = true
+                restoring = false
                 failures = 0
                 connection = .live(role)
                 let resize = role == .controller ? viewport.flatMap { grid in streamHandle.map { (grid, $0) } } : nil
@@ -390,7 +499,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             retryTask = Task { [weak self] in
                 await clock.sleep(for: delay)
                 guard !Task.isCancelled, let self else { return }
-                await attach(role: nextRole)
+                await connect(role: nextRole)
             }
             return (delay, failures, nextRole, snapshotLocked())
         }
@@ -412,7 +521,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             retryTask?.cancel()
             if case .stopped = connection { connection = .reconnecting(attempt: failures) }
             let role = self.role
-            retryTask = Task { [self] in await attach(role: role) }
+            retryTask = Task { [self] in await connect(role: role) }
             return snapshotLocked()
         }
         if let snapshot { onStateChange(snapshot) }

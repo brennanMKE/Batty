@@ -1,0 +1,113 @@
+// RemoteTabRestoreTests.swift
+
+@testable import BattyKit
+import BattyXPCCore
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// A launch with saved remote Tabs, through `AppStateStore.init`.
+@MainActor
+struct RemoteTabRestoreTests {
+    private let testDefaults = TestDefaults()
+    static let pin = "aa11bb22cc33dd44"
+
+    private final class SpecLog {
+        let channel = FakeRemoteChannel()
+        var requests: [(RemoteServerRef, RemoteTerminalRequest)] = []
+    }
+
+    private func makeStore(_ snapshot: HostLayoutSnapshot, flag: Bool = true, optIn: Bool = true, log: SpecLog) -> AppStateStore {
+        let defaults = testDefaults.defaults
+        defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: flag)
+        let store = AppStateStore(preferences: defaults, featureFlags: flags, layoutSnapshot: snapshot, remoteRestoreSpec: { server, request in
+            log.requests.append((server, request))
+            return RemoteTabSpec(server: server, request: request, channel: log.channel, clock: TestClock())
+        })
+        store.isBattyActiveProvider = { false }
+        return store
+    }
+
+    private static func session(_ layout: HostLayoutSnapshot.Node, id: UUID = UUID()) -> HostLayoutSnapshot.Session {
+        HostLayoutSnapshot.Session(id: id, title: "S", titleOverride: false, colorIndex: 0, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil, layout: layout)
+    }
+
+    private static func remoteTab(_ id: UUID, terminal: String, role: String = "controller", title: String? = nil) -> HostLayoutSnapshot.Tab {
+        HostLayoutSnapshot.Tab(id: id, titleOverride: title, remote: HostLayoutSnapshot.RemoteTab(serverPin: pin, terminalID: terminal, role: role))
+    }
+
+    /// A Session with one remote-only Pane, active Tab the second.
+    private struct Fixture {
+        let paneID = UUID()
+        let first = UUID()
+        let second = UUID()
+        let sessionID = UUID()
+
+        var snapshot: HostLayoutSnapshot {
+            let pane = HostLayoutSnapshot.Pane(id: paneID, isHidden: false, activeTabID: second, tabs: [
+                remoteTab(first, terminal: "t1", role: "observer"),
+                remoteTab(second, terminal: "t2", title: "deploy"),
+            ])
+            return HostLayoutSnapshot(windows: [], windowsWithRemote: [HostLayoutSnapshot.Window(id: UUID(), sessions: [session(.pane(pane), id: sessionID)])])
+        }
+    }
+
+    @Test func launchWithTheGateOpenRestoresRemoteTabsInPlace() throws {
+        defer { testDefaults.tearDown() }
+        let fixture = Fixture()
+        let log = SpecLog()
+        let store = makeStore(fixture.snapshot, log: log)
+        let session = try #require(store.windows.first?.sessions.first)
+        #expect(session.id == fixture.sessionID)
+        let pane = try #require(session.tree.allPanes.first)
+        #expect(pane.id == fixture.paneID)
+        #expect(pane.tabs.map(\.id) == [fixture.first, fixture.second])
+        #expect(pane.activeTabID == fixture.second)
+        #expect(pane.tabs[1].titleOverride == "deploy")
+        #expect(pane.tabs.allSatisfy { $0.isRemote })
+        #expect(pane.tabs.map { $0.remote?.server.pin } == [Self.pin, Self.pin])
+        #expect(log.requests.map { $0.1 } == [.restore(terminalID: "t1", savedRole: .observer), .restore(terminalID: "t2", savedRole: .controller)])
+        #expect(store.remoteTabs().count == 2)
+        // Nothing connects until a Tab is shown.
+        #expect(log.channel.calls.buffered.isEmpty)
+    }
+
+    @Test(arguments: [(false, true), (true, false)])
+    func launchWithTheGateClosedTouchesNothingRemote(flag: Bool, optIn: Bool) throws {
+        defer { testDefaults.tearDown() }
+        let fixture = Fixture()
+        let localID = UUID()
+        var snapshot = fixture.snapshot
+        let local = HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [HostLayoutSnapshot.Tab(id: localID)])
+        snapshot.windowsWithRemote?[0].sessions.append(Self.session(.pane(local)))
+        snapshot.windows = [HostLayoutSnapshot.Window(id: snapshot.windowsWithRemote![0].id, sessions: [Self.session(.pane(local))])]
+        let log = SpecLog()
+        let store = makeStore(snapshot, flag: flag, optIn: optIn, log: log)
+        #expect(store.remoteTabs().isEmpty)
+        #expect(store.windows.flatMap(\.sessions).flatMap { $0.tree.allPanes.flatMap(\.tabs) }.map(\.id) == [localID])
+        #expect(log.requests.isEmpty)
+        #expect(log.channel.calls.buffered.isEmpty)
+        #expect(log.channel.opens.buffered.isEmpty)
+        #expect(!store.followsRemoteServerNames)
+    }
+
+    @Test func restoredTabTakesTheServerNameWhenTheDirectoryLoads() async throws {
+        defer { testDefaults.tearDown() }
+        let log = SpecLog()
+        let store = makeStore(Fixture().snapshot, log: log)
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("test") }, gateOn: { true }, localHostName: "Cameron")
+        store.remoteServerDirectory = directory
+        let tab = try #require(store.remoteTabs().first)
+        let model = try #require(tab.remote)
+        #expect(model.server.name == "server")
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .stopped(.notPaired)))
+        #expect(model.stripText == "This Mac isn't paired with server.")
+
+        directory.replace(with: [GatewayPairedServer(pin: Self.pin, name: "Gordon's Mac mini", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")])
+        #expect(model.server == RemoteServerRef(pin: Self.pin, name: "gordon"))
+        #expect(model.stripText == "This Mac isn't paired with gordon.")
+        #expect(store.remoteTabs().allSatisfy { $0.remote?.server.name == "gordon" })
+    }
+}

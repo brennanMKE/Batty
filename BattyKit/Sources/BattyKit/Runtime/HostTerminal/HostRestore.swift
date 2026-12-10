@@ -182,7 +182,7 @@ final class HostSessionPersistence {
     @discardableResult
     func persist(store: AppStateStore) -> Bool {
         guard !isFrozen, gate(), let file else { return false }
-        let snapshot = HostLayoutSnapshot.capture(windows: store.windows) { store.nsWindow(for: $0)?.frame }
+        let snapshot = HostLayoutSnapshot.capture(windows: store.windows, frame: { store.nsWindow(for: $0)?.frame }, held: store.heldRemoteLayout)
         if snapshot.isEmpty {
             guard lastWritten != Data() else { return false }
             file.remove()

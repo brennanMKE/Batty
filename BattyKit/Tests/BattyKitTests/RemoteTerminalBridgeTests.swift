@@ -414,4 +414,164 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(await harness.clock.advance(by: .seconds(1)) == 1)
         #expect(try await harness.nextOpen().terminalID == "t1")
     }
+
+    // MARK: - Restore (#0847)
+
+    static func info(_ id: String = "t1", controller: String? = nil, state: TerminalState = .running) -> TerminalInfo {
+        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, state: state)
+    }
+
+    static func listing(_ terminals: [TerminalInfo]) -> (GatewayCall) -> Result<GatewayReply, GatewayCallError> {
+        { call in
+            if case .terminals = call { return .success(.terminals(terminals)) }
+            return .success(.done)
+        }
+    }
+
+    static func isList(_ call: GatewayCall?) -> Bool {
+        if case .terminals(let target, let labels)? = call { return target == server.target && labels.isEmpty }
+        return false
+    }
+
+    @Test func restoreWaitsForTheFirstResize() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info()]))
+        harness.bridge.start()
+        #expect(harness.bridge.pendingAttach == nil)
+        #expect(harness.channel.calls.buffered.isEmpty)
+        harness.bridge.handleResize(Self.grid)
+        #expect(Self.isList(await harness.channel.calls.next()))
+        _ = try await harness.nextOpen()
+    }
+
+    @Test func restoreAsControllerWhenNoOneControls() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info("other"), Self.info()]))
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(open.terminalID == "t1")
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+    }
+
+    @Test func restoreAsObserverWhenAnotherClientControls() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info(controller: "MacBook Pro")]))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func restoreSavedAsObserverNeverAttachesAsController() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .observer))
+        harness.channel.reply(Self.listing([Self.info()]))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+    }
+
+    @Test func restoreOfAMissingTerminalStopsAsGoneWithoutOpeningAStream() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info("other")]))
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        #expect(await harness.state { $0 == .stopped(.gone) } != nil)
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(harness.clock.pendingCount == 0)
+        #expect(harness.bridge.persistedRecord == nil)
+    }
+
+    private func restoreExited(savedRole: TerminalRole) async -> Harness {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: savedRole))
+        harness.channel.reply(Self.listing([Self.info(state: .exited(code: 3))]))
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        _ = await harness.state { $0 == .ended(exitCode: 3) }
+        return harness
+    }
+
+    @Test func restoreOfAnExitedTerminalEndsWithoutAttachingOrFinishing() async throws {
+        let harness = await restoreExited(savedRole: .controller)
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 3))
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(!harness.sink.calls.contains(.finish(3)))
+        #expect(harness.bridge.persistedRecord == nil)
+    }
+
+    @Test func closingARestoredExitedControllerTabForgets() async throws {
+        let harness = await restoreExited(savedRole: .controller)
+        #expect(Self.isList(await harness.channel.calls.next()))
+        harness.bridge.close()
+        #expect(await harness.channel.calls.next() == .forget(Self.server.target, id: "t1"))
+    }
+
+    @Test func closingARestoredExitedObserverTabDoesNotForget() async throws {
+        let harness = await restoreExited(savedRole: .observer)
+        #expect(Self.isList(await harness.channel.calls.next()))
+        harness.bridge.close()
+        #expect(harness.channel.calls.buffered.isEmpty)
+    }
+
+    @Test func restoreOnAnUnpairedServerStopsNotPairedWithoutRetry() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply { _ in .failure(.notPaired(pin: "aa11bb22cc33")) }
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        #expect(await harness.state { $0 == .stopped(.notPaired) } != nil)
+        #expect(Self.isList(await harness.channel.calls.next()))
+        #expect(harness.clock.pendingCount == 0)
+        #expect(await harness.clock.advance(by: .seconds(60)) == 0)
+        #expect(harness.channel.calls.buffered.isEmpty)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func restoreProbeFailureRetriesAndProbesAgain() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply { _ in .failure(.transport(domain: NSURLErrorDomain, code: -1004, message: "down")) }
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        #expect(await harness.state { $0 == .reconnecting(attempt: 1) } != nil)
+        #expect(Self.isList(await harness.channel.calls.next()))
+        #expect(harness.channel.opens.buffered.isEmpty)
+        harness.channel.reply(Self.listing([Self.info(controller: "Mac Studio")]))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        #expect(Self.isList(await harness.channel.calls.next()))
+        let open = try await harness.nextOpen()
+        #expect(open.role == .observer)
+    }
+
+    @Test func restoreProbeNotPermittedAttachesAsObserver() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply { _ in .failure(.belfry(.http(status: 403, message: "not permitted"))) }
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+    }
+
+    @Test func restoredTabReconnectsWithoutProbingAfterItsFirstReplay() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info()]))
+        let first = try await harness.start()
+        #expect(Self.isList(await harness.channel.calls.next()))
+        first.events(.frame(.replayEnd))
+        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller)
+        #expect(harness.channel.calls.buffered.isEmpty)
+    }
+
+    @Test func persistedRecordIsNilWithoutATerminalIDOrAfterGone() async throws {
+        let creating = Harness(request: .create(workingDirectory: nil, command: nil, labels: [:]))
+        #expect(creating.bridge.persistedRecord == nil)
+        let harness = Harness(request: .attach(terminalID: "t1", role: .controller))
+        #expect(harness.bridge.persistedRecord?.terminalID == "t1")
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+        let open = try await harness.start()
+        open.events(.ended(.gone, terminal: nil))
+        #expect(harness.bridge.persistedRecord == nil)
+    }
 }

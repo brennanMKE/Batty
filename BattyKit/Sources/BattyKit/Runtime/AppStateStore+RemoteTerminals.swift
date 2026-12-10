@@ -205,6 +205,25 @@ extension AppStateStore {
         remoteTabs().first { $0.id == tabID }?.remoteBridge?.retryNow()
     }
 
+    /// Gives every remote Tab on one of `servers` that server's current
+    /// short name; restored Tabs start with a placeholder.
+    func refreshRemoteTabServerNames(_ servers: [RemoteServerRef]) {
+        let names = Dictionary(servers.map { ($0.pin, $0.name) }, uniquingKeysWith: { first, _ in first })
+        for tab in remoteTabs() {
+            guard let model = tab.remote, let name = names[model.server.pin] else { continue }
+            model.updateServerName(name)
+        }
+    }
+
+    /// Restored remote Tabs follow the directory's names. Installed only
+    /// when the launch restored one.
+    func followRemoteServerNames() {
+        remoteServerDirectory.onServersReplaced = { [weak self] servers in
+            self?.refreshRemoteTabServerNames(servers)
+        }
+        refreshRemoteTabServerNames(remoteServerDirectory.servers)
+    }
+
     /// Every open remote Tab, in every Window.
     public func remoteTabs() -> [TabRuntime] {
         windows.flatMap { window in

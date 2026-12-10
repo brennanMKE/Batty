@@ -25,6 +25,11 @@ public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
     /// Creates a terminal, then attaches as controller.
     case create(workingDirectory: String?, command: String?, labels: [String: String])
     case attach(terminalID: String, role: TerminalRole)
+    /// Reattaches a Tab saved in the layout snapshot. The server is asked
+    /// first: a terminal that ended or is gone shows that state, and the Tab
+    /// attaches as controller only when `savedRole` is controller and no
+    /// other client holds control.
+    case restore(terminalID: String, savedRole: TerminalRole)
 }
 
 public nonisolated enum RemoteStopReason: Sendable, Equatable {

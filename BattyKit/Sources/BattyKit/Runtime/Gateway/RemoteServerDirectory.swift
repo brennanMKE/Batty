@@ -27,6 +27,10 @@ public final class RemoteServerDirectory {
     /// Mac's permissions), for servers whose info the gateway has learned.
     @ObservationIgnored public private(set) var capabilities: [String: [String]] = [:]
 
+    /// Called after every `replace(with:)`, so restored remote Tabs can take
+    /// their server's short name.
+    @ObservationIgnored var onServersReplaced: (@MainActor ([RemoteServerRef]) -> Void)?
+
     @ObservationIgnored private let calls: any GatewayCalling
     @ObservationIgnored private let awaitConnected: @Sendable () async -> GatewayClient.Status
     @ObservationIgnored private let gateOn: @MainActor () -> Bool
@@ -76,6 +80,7 @@ public final class RemoteServerDirectory {
         if servers != refs { servers = refs }
         let pins = Set(refs.map(\.pin))
         if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
+        onServersReplaced?(refs)
     }
 
     func clear() {
