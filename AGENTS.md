@@ -108,6 +108,11 @@ On failure a digest of the error lines is printed, summarized by Haiku by defaul
 also streams the full log, for humans. Agents act on the exit code, the `CHECK` line and the
 digest, and never read the full log. The VM runner ends with the same `CHECK UI:` line.
 
+Each unit test has a 10-minute execution allowance (`BATTY_UNIT_TEST_ALLOWANCE`, in seconds, overrides
+it). A test that exceeds it is sampled and its process killed, the rest of the run continues, the run
+ends `CHECK UNIT: FAILED` with a `==> test timeout:` line, and the spindump is kept under
+`build/checks/kept/timeout-<run>/`.
+
 Any other action passes through to `xcodebuild` under the Beta scheme, so
 `./build.sh archive`, `./build.sh analyze`, and friends still work.
 

@@ -154,6 +154,24 @@ UI_CASES = [
 ]
 
 
+TIMEOUT_IDENT = "ProjectStartupReadinessTests/armingAfterTheSurfaceAttachedStartsTheDeadline()"
+
+
+def timeout_summary(text):
+    return {"totalTestCount": 3, "failedTests": 1, "skippedTests": 0,
+            "testFailures": [{"testName": "armingAfterTheSurfaceAttachedStartsTheDeadline()",
+                              "testIdentifierString": TIMEOUT_IDENT, "targetName": "BattyKitTests",
+                              "failureText": text}]}
+
+
+# (name, summary, expect a timeout line and one export)
+TIMEOUT_CASES = [
+    ("unit rc 65, a test exceeded its execution time allowance",
+     timeout_summary("Test exceeded execution time allowance of 10 minutes"), True),
+    ("unit rc 65, an ordinary failure", timeout_summary("Expectation failed: 1 == 2"), False),
+]
+
+
 def run(stage, rc, lines, summary, workdir, extra_argv=()):
     log = Path(workdir) / ("xcodebuild.log" if lines is None else f"{stage}-case.log")
     if lines is not None:
@@ -200,7 +218,29 @@ def main():
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}" +
               ("" if ok else f": got exit {code}, {last!r}; want exit {want_code}, {want_last!r}\n{text}"))
-    total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES)
+    real_export = cr.export_attachments
+    for name, summary, want_timeout in TIMEOUT_CASES:
+        calls = []
+        cr.export_attachments = lambda xcresult, dest: calls.append(Path(dest))
+        try:
+            with tempfile.TemporaryDirectory() as workdir:
+                code, out = run("unit", 65, ["** TEST FAILED **"], summary, workdir)
+        finally:
+            cr.export_attachments = real_export
+        last = out[-1] if out else ""
+        text = "\n".join(out)
+        has_line = f"==> test timeout: {TIMEOUT_IDENT}" in text
+        exported_ok = (len(calls) == 1 and calls[0].parent.name == "kept"
+                       and calls[0].name == "timeout-unit-case") if want_timeout else not calls
+        ok = (code == 1 and last == "CHECK UNIT: FAILED (1 test, 0 compile errors)"
+              and has_line == want_timeout and exported_ok)
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": exports {calls}\n{text}"))
+    got = cr.timed_out_tests({"totalTestCount": 1})
+    ok = got == []
+    failures += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} timed_out_tests with no testFailures key" + ("" if ok else f": got {got}"))
+    total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES) + len(TIMEOUT_CASES) + 1
     print(f"{total - failures}/{total} passed")
     return 1 if failures else 0
 

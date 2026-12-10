@@ -255,6 +255,15 @@ case "$ACTION" in
             FILTERS+=("-only-testing:BattyKitTests/${f#BattyKitTests/}")
         done
         (( ${#FILTERS} == 0 )) && FILTERS=(-only-testing:BattyKitTests)
+        # Per-test bound, in seconds. Swift Testing's .timeLimit can't stop a
+        # thread blocked in a C call; testmanagerd samples and kills the test
+        # process instead, and the run continues. The allowance also counts
+        # time a test waits for the main actor, so it must be generous.
+        UNIT_TEST_ALLOWANCE="${BATTY_UNIT_TEST_ALLOWANCE:-600}"
+        if [[ "$UNIT_TEST_ALLOWANCE" != <-> ]] || (( UNIT_TEST_ALLOWANCE <= 0 )); then
+            print "CHECK UNIT: ERROR (BATTY_UNIT_TEST_ALLOWANCE must be a whole number of seconds)"
+            exit 2
+        fi
         select_variant Beta
         mkdir -p "$REPO/build/checks"
         XCRESULT="$REPO/build/checks/unit-$(date +%Y%m%d-%H%M%S)-$$.xcresult"
@@ -268,6 +277,9 @@ case "$ACTION" in
             -destination "$DESTINATION" \
             -resultBundlePath "$XCRESULT" \
             -collect-test-diagnostics never \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
+            -maximum-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
             "${FILTERS[@]}" || exit $?
         exit 0
         ;;

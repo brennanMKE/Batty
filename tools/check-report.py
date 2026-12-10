@@ -136,6 +136,45 @@ def read_xcresult(path):
         return None
 
 
+TIMEOUT_TEXT = "exceeded execution time allowance"
+
+
+def timed_out_tests(summary):
+    """Identifiers of tests xcodebuild stopped for exceeding their execution time allowance."""
+    out = []
+    for f in (summary or {}).get("testFailures", []) or []:
+        if TIMEOUT_TEXT in (f.get("failureText") or ""):
+            ident = f.get("testIdentifierString") or f.get("testName", "?")
+            if ident not in out:
+                out.append(ident)
+    return out
+
+
+def export_attachments(xcresult, dest):
+    """Export the bundle's attachments (testmanagerd's spindump of a timed-out test) to dest."""
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["xcrun", "xcresulttool", "export", "attachments", "--path", str(xcresult),
+             "--output-path", str(dest)],
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def keep_timeout_evidence(xcresult, log_path, failures_path):
+    dest = Path(log_path).parent / "kept" / f"timeout-{Path(log_path).stem}"
+    export_attachments(xcresult, dest)
+    for p in (Path(log_path), failures_path):
+        try:
+            if p.exists():
+                shutil.copy2(p, dest / p.name)
+        except OSError:
+            pass
+    return dest
+
+
 def parse(log_lines, stage, xcresult, root, rc):
     compile_errors, seen_keys, located_lines = [], set(), set()
     error_lines = log_lines if rc != 0 else []
@@ -172,7 +211,8 @@ def parse(log_lines, stage, xcresult, root, rc):
                 failed_commands.append(follow.strip())
             break
 
-    tests = {"total": None, "failed": 0, "skipped": 0, "failures": [], "from_xcresult": False}
+    tests = {"total": None, "failed": 0, "skipped": 0, "failures": [], "from_xcresult": False,
+             "timed_out": []}
     st_issues = []
     for line in log_lines:
         m = ST_ISSUE.match(line)
@@ -186,6 +226,7 @@ def parse(log_lines, stage, xcresult, root, rc):
             tests["total"] = summary.get("totalTestCount", 0)
             tests["failed"] = summary.get("failedTests", 0)
             tests["skipped"] = summary.get("skippedTests", 0)
+            tests["timed_out"] = timed_out_tests(summary)
             for f in summary.get("testFailures", []) or []:
                 ident = f.get("testIdentifierString") or f.get("testName", "?")
                 tests["failures"].append(
@@ -456,6 +497,10 @@ def main():
             if more > 0:
                 out.append(f"… {more} more lines in {rel(failures_path)}")
 
+    if args.stage == "unit" and tests["timed_out"] and xcresult:
+        kept = keep_timeout_evidence(xcresult, log_path, failures_path)
+        for ident in tests["timed_out"]:
+            out.append(f"==> test timeout: {ident} (spindump kept in {rel(kept)}/)")
     if missing:
         out.append(f"==> not retrieved from the guest: {', '.join(missing)}")
     warn = f"{plural(len(warnings), 'warning')} in changed files"
