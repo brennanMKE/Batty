@@ -283,6 +283,20 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect(kinds.count == RemoteErrorKind.allCases.count)
     }
 
+    @Test func needsPermissionOnServerAsksForPermissionOnTheServer() {
+        let request = RemoteTerminalError(.dataRequestFailed(DataError(code: .needsPermissionOnServer, message: "m")),
+                                          operation: .data, serverName: "cameron")
+        let ended = RemoteTerminalError(dataEnded: .refused(DataError(code: .needsPermissionOnServer)), serverName: "cameron")
+        for error in [request, ended] {
+            #expect(error.kind == .notPermitted)
+            #expect(error.category == .notPermitted)
+            #expect(error.message == RemoteViewStatusText.needsPermission(server: "cameron"))
+            #expect(error.detail?.contains("needsPermissionOnServer") == true)
+        }
+        let other = RemoteTerminalError(.dataRequestFailed(DataError(code: .other("somethingElse"))), operation: .data, serverName: "cameron")
+        #expect(other.kind == .serverError)
+    }
+
     @Test func dataTimedOutHasItsOwnKind() {
         let error = RemoteTerminalError(.dataRequestFailed(DataError(code: .timedOut, message: "m")), operation: .data, serverName: "cameron")
         #expect(error.kind == .timedOut)

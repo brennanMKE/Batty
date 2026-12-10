@@ -240,7 +240,7 @@ nonisolated struct RemoteDataErrorMappingTests {
             (.unknownService, .unsupportedService), (.unsupportedVersion, .unsupportedService), (.unsupportedDialect, .unsupportedService),
             (.notPermitted, .notPermitted), (.notFound, .gone),
             (.badParams, .invalidRequest), (.unknownRequest, .invalidRequest), (.badChannel, .invalidRequest),
-            (.limit, .rateLimited), (.failed, .serverError), (.timedOut, .timedOut), (.other("tooBig"), .serverError),
+            (.limit, .rateLimited), (.failed, .serverError), (.timedOut, .timedOut), (.other("tooBig"), .serverError), (.needsPermissionOnServer, .notPermitted),
         ]
         for (code, kind) in rows {
             let error = refused(code)

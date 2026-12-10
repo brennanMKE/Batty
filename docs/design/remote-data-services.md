@@ -124,7 +124,7 @@ Not scheduled for 1.7.0 (open question 4). The design is kept so the names and t
 "Open a Project from my MacBook but every view is supported by a remote view on cameron" needs, beyond the services:
 
 1. **#0855 step 1 and #0847** (both open). R4 can't start without them. They are the critical path, not the services.
-2. **A pushed Belfry commit for every Batty re-pin.** `BattyKit/Package.swift` pins a Belfry revision (`f544294` since #0876). Pushing Belfry needs the user's go-ahead each time unless they give a standing one (decision 9).
+2. **A pushed Belfry commit for every Batty re-pin.** `BattyKit/Package.swift` pins a Belfry revision (`9589f0c` since #0897). Pushing Belfry needs the user's go-ahead each time unless they give a standing one (decision 9).
 3. **Belfry on cameron updated** to the build with each service before the matching two-Mac check.
 4. **Temperature and fans** stay local-only (an IOKit port in Belfry is not planned here).
 5. **Dev servers and ports on the server** stay out of scope, pending the Tailscale tunneling decision.

@@ -15,7 +15,10 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// symlink resolution on this Mac. A folder macOS guards on the server is
 /// judged from its text alone and waits for `confirmProtectedFolder()` before
 /// anything is sent, because any lookup there raises the prompt on the
-/// server's screen.
+/// server's screen. That check is only an early exit: Belfry judges the path
+/// too, and its `needsPermissionOnServer` refusal shows the same warning.
+/// After *Continue* the git open and the stat carry `touch: true`, so Belfry
+/// reads the path and the prompt appears on purpose.
 @MainActor
 public final class RemoteGitStatusSource: GitStatusSource {
     public let server: RemoteServerRef
@@ -57,10 +60,11 @@ public final class RemoteGitStatusSource: GitStatusSource {
     }
 
     /// The open every Pane builds for `path`, byte for byte, so the gateway
-    /// shares one Belfry subscription between them.
-    public static func statusOpen(path: String) -> DataOpen {
+    /// shares one Belfry subscription between them. An untouched open carries
+    /// no `touch` key.
+    public static func statusOpen(path: String, touch: Bool = false) -> DataOpen {
         DataOpen(service: "git", version: GitService.version, topic: GitService.statusTopic,
-                 params: try? JSONValue(encoding: GitStatusParams(path: path)))
+                 params: try? JSONValue(encoding: GitStatusParams(path: path, touch: touch ? true : nil)))
     }
 
     public static let filesOpen = DataOpen(service: "files", version: FilesService.version, topic: FilesService.topic, params: nil)
@@ -168,6 +172,14 @@ public final class RemoteGitStatusSource: GitStatusSource {
     public func confirmProtectedFolder() {
         guard !isStopped else { return }
         confirmedPaths.insert(path)
+        // The touched open differs from the untouched one, so it is a new
+        // subscription; a server refusal leaves the old one open.
+        generation += 1
+        cancelStat()
+        git?.cancel()
+        git = nil
+        lastSeq = nil
+        needsStat = false
         onState?(.loading)
         if !isPaused {
             subscribeGit()
@@ -188,7 +200,7 @@ public final class RemoteGitStatusSource: GitStatusSource {
 
     private func subscribeGit() {
         guard git == nil, !isEnded else { return }
-        let subscription = data.subscribe(server: server, open: Self.statusOpen(path: path), paused: false) { [weak self] event in
+        let subscription = data.subscribe(server: server, open: Self.statusOpen(path: path, touch: isConfirmed), paused: false) { [weak self] event in
             self?.handleGit(event)
         }
         guard let subscription else {
@@ -199,6 +211,8 @@ public final class RemoteGitStatusSource: GitStatusSource {
         git = subscription
         onStatus?(.connecting)
     }
+
+    private var isConfirmed: Bool { confirmedPaths.contains(path) }
 
     func handleGit(_ event: RemoteDataEvent) {
         guard !isStopped else { return }
@@ -238,6 +252,13 @@ public final class RemoteGitStatusSource: GitStatusSource {
         case .notARepository:
             state = .notARepository(path: path)
         case .scanFailed:
+            if update.failure?.code == .needsPermissionOnServer, update.failure?.accessUnknown == true, !isConfirmed {
+                logger.info("server judged protected on \(self.server.logLabel, privacy: .public): \(self.path, privacy: .private)")
+                gitUpdateCount += 1
+                needsStat = false
+                onState?(.protectedFolder(path: path))
+                return
+            }
             state = .scanFailed(GitStatusRemoteText.scanFailure(update.failure, server: server.name))
         case .snapshot:
             guard let status = update.status else {
@@ -296,7 +317,7 @@ public final class RemoteGitStatusSource: GitStatusSource {
         statTask?.cancel()
         let requestGeneration = generation
         let requestUpdate = gitUpdateCount
-        let params = try? JSONValue(encoding: FileStatParams(path: statPath))
+        let params = try? JSONValue(encoding: FileStatParams(path: statPath, touch: confirmedPaths.contains(statPath) ? true : nil))
         statTask = Task { [weak self] in
             let outcome: Result<JSONValue, RemoteTerminalError>
             do throws(RemoteTerminalError) {
@@ -317,7 +338,9 @@ public final class RemoteGitStatusSource: GitStatusSource {
                 return
             }
             needsStat = false
-            if stat.denied == true {
+            if stat.accessUnknown == true, !confirmedPaths.contains(statPath) {
+                onState?(.protectedFolder(path: statPath))
+            } else if stat.denied == true {
                 onState?(.scanFailed(RemoteViewStatusText.needsPermission(server: server.name)))
             } else if !stat.exists {
                 onState?(.folderMissing(path: statPath))
@@ -354,19 +377,41 @@ public final class RemoteGitStatusSource: GitStatusSource {
 }
 
 /// Whether reading a server path could raise a macOS privacy prompt, judged
-/// from its text alone, before anything is sent. A copy of Belfry's
-/// `ProtectedLocations.homeFolders`: a stat would resolve the path first and
-/// raise the prompt itself.
+/// from its text alone, before anything is sent. Mirrors Belfry's
+/// `ProtectedLocations.mayPromptBeforeLookup`: `.` and `..` resolve
+/// lexically, and any protected folder the path passes through counts, so
+/// `~/Desktop/../proj` is protected. Two differences, because the server's
+/// home isn't known here: `~` and `/Users/<any name>` count as a home, and a
+/// `..` that leaves `~` stops the check (Belfry's refusal covers both).
 public nonisolated enum ProtectedServerPath {
     static let homeFolders = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
 
     public static func mayPrompt(_ path: String) -> Bool {
-        if path.hasPrefix("/Volumes/") { return true }
-        let components = path.split(separator: "/").map(String.init)
+        let tilde = path == "~" || path.hasPrefix("~/")
+        var parts = path.split(separator: "/").map(String.init)
+        if tilde { parts.removeFirst() }
+        var stack: [String] = tilde ? ["~"] : []
+        for part in parts {
+            switch part {
+            case ".":
+                continue
+            case "..":
+                if tilde, stack.count == 1 { return false }
+                if !stack.isEmpty { stack.removeLast() }
+            default:
+                stack.append(part)
+                if isProtected(stack) { return true }
+            }
+        }
+        return false
+    }
+
+    private static func isProtected(_ components: [String]) -> Bool {
+        if components.count >= 2, components[0] == "Volumes" { return true }
         let underHome: ArraySlice<String>
-        if path == "~" || path.hasPrefix("~/") {
+        if components.first == "~" {
             underHome = components.dropFirst()
-        } else if path.hasPrefix("/Users/"), components.count >= 2 {
+        } else if components.count >= 2, components[0] == "Users" {
             underHome = components.dropFirst(2)
         } else {
             return false

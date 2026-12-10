@@ -46,8 +46,8 @@ let package = Package(
             revision: "5b06b811c0f5313b6b84bbef98c635a630638c38"
         ),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
-        // Belfry pin: files and git data services (#0876). The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", revision: "f544294498fbaf95993c47d3987d9b2c8f4d26ab"),
+        // Belfry pin: protected paths without a privacy prompt (#0897). The app and BattyKit link BelfryProtocol only.
+        .package(url: "https://github.com/brennanMKE/Belfry", revision: "9589f0ca6ab0c74e2ffb099969d82080f08b4fd1"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)

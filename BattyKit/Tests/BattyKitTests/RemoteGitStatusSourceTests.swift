@@ -36,6 +36,13 @@ private func openedPath(_ open: DataOpen) throws -> String {
     try #require(open.params).decode(GitStatusParams.self).path
 }
 
+private func openedTouch(_ open: DataOpen) throws -> Bool? {
+    try #require(open.params).decode(GitStatusParams.self).touch
+}
+
+private let serverRefusal = GitStatusUpdate(
+    state: .scanFailed, failure: GitScanFailure(code: .needsPermissionOnServer, message: "m", accessUnknown: true))
+
 private let snapshotUpdate = GitStatusUpdate(state: .snapshot, status: RemoteDataFixtures.statusFixture())
 
 @MainActor
@@ -52,8 +59,19 @@ struct RemoteGitStatusSourceTests {
         #expect(open.version == GitService.version)
         #expect(open.topic == GitService.statusTopic)
         #expect(try openedPath(open) == path)
+        #expect(try openedTouch(open) == nil)
         #expect(data.subscribes.first?.paused == false)
         #expect(recorder.statuses == [.connecting])
+    }
+
+    @Test func anUntouchedOpenHasNoTouchKey() throws {
+        let (source, data, _) = makeSource(path: "~/Developer/r")
+        defer { source.stop() }
+        guard case .object(let fields) = try #require(data.subscribes.first?.open.params) else {
+            Issue.record("the open's params aren't an object")
+            return
+        }
+        #expect(Set(fields.keys) == ["path"])
     }
 
     @Test func startPausedHoldsNothingUntilResumed() {
@@ -332,7 +350,7 @@ struct RemoteGitStatusSourceTests {
     // MARK: Protected folders
 
     @Test(arguments: ["~/Documents/r", "/Users/b/Desktop/r", "~/Library/Mobile Documents/x", "/Volumes/Ext/r", "~/Downloads",
-                      "/Users/b/Library/CloudStorage/Dropbox"])
+                      "/Users/b/Library/CloudStorage/Dropbox", "~/Developer/../Documents/x", "~/Desktop/../proj"])
     func protectedPathsWarnBeforeAnySubscription(path: String) {
         let (source, data, recorder) = makeSource(path: path)
         defer { source.stop() }
@@ -341,7 +359,7 @@ struct RemoteGitStatusSourceTests {
         #expect(recorder.statuses.isEmpty)
     }
 
-    @Test(arguments: ["~/Developer/r", "/home/b/Documents/r", "~/DocumentsArchive/r", "/Users/b/Developer/r", "~", "/Users/Documents"])
+    @Test(arguments: ["~/Developer/r", "/home/b/Documents/r", "~/DocumentsArchive/r", "/Users/b/Developer/r", "~", "/Users/Documents", "~/Developer/../proj"])
     func unprotectedPathsDoNotWarn(path: String) {
         let (source, data, recorder) = makeSource(path: path)
         defer { source.stop() }
@@ -355,6 +373,7 @@ struct RemoteGitStatusSourceTests {
         #expect(recorder.states == [.protectedFolder(path: "~/Documents/r"), .loading])
         #expect(data.subscribes.count == 1)
         #expect(try openedPath(data.subscribes[0].open) == "~/Documents/r")
+        #expect(try openedTouch(data.subscribes[0].open) == true)
 
         source.setPaused(true)
         source.setPaused(false)
@@ -365,7 +384,77 @@ struct RemoteGitStatusSourceTests {
         #expect(data.subscribes.count == 1)
         source.retarget(path: "~/Documents/r")
         #expect(data.subscribes.count == 2)
+        #expect(try openedTouch(data.subscribes[1].open) == true)
         #expect(recorder.states.last == .protectedFolder(path: "~/Desktop/x"))
+    }
+
+    @Test func confirmingWhilePausedSubscribesWithTouchOnResume() throws {
+        let (source, data, _) = makeSource(path: "~/Documents/r")
+        defer { source.stop() }
+        source.setPaused(true)
+        source.confirmProtectedFolder()
+        #expect(data.subscribes.isEmpty)
+        source.setPaused(false)
+        #expect(data.subscribes.count == 1)
+        #expect(try openedTouch(data.subscribes[0].open) == true)
+    }
+
+    @Test(arguments: ["~/../b/Desktop/r", "/home/b/Documents/r"])
+    func aServerRefusalShowsTheProtectedFolderWarning(path: String) throws {
+        let (source, data, recorder) = makeSource(path: path)
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(serverRefusal, seq: 1))
+        #expect(recorder.states.last == .protectedFolder(path: path))
+        #expect(git.cancelCount == 0)
+    }
+
+    @Test func continueAfterAServerRefusalResubscribesWithTouch() throws {
+        let path = "~/../b/Desktop/r"
+        let (source, data, recorder) = makeSource(path: path)
+        defer { source.stop() }
+        let first = try #require(data.subscriptions.first)
+        first.send(opened)
+        first.send(try update(serverRefusal, seq: 1))
+        source.confirmProtectedFolder()
+        #expect(first.cancelCount == 1)
+        #expect(data.subscribes.count == 2)
+        #expect(try openedPath(data.subscribes[1].open) == path)
+        #expect(try openedTouch(data.subscribes[1].open) == true)
+        #expect(recorder.states.last == .loading)
+    }
+
+    @Test func aRefusalWithTouchShowsNeedsPermissionNotTheWarning() throws {
+        let (source, data, recorder) = makeSource(path: "~/Documents/r")
+        defer { source.stop() }
+        source.confirmProtectedFolder()
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(serverRefusal, seq: 1))
+        #expect(recorder.states.last == .scanFailed(RemoteViewStatusText.needsPermission(server: "cameron")))
+    }
+
+    @Test func statCarriesTouchOnlyForAConfirmedFolder() async throws {
+        for (path, confirm, touch) in [("~/Developer/Gone", false, nil as Bool?), ("~/Documents/Gone", true, true)] {
+            let (source, data, _) = makeSource(path: path)
+            if confirm { source.confirmProtectedFolder() }
+            let git = try #require(data.subscriptions.first)
+            git.send(try update(.notARepository, seq: 1))
+            let files = try #require(data.subscriptions.last)
+            files.send(filesOpened)
+            await source.statTaskForTesting?.value
+            let request = try #require(files.requests.first)
+            #expect(try #require(request.params).decode(FileStatParams.self).touch == touch, "\(path)")
+            source.stop()
+        }
+    }
+
+    @Test func anAccessUnknownStatShowsTheWarningNotFolderMissing() async throws {
+        let answer = try JSONValue(encoding: FileStat(resolved: "/Users/b/Developer/Gone", exists: false, readable: false,
+                                                      home: "/Users/b", protected: true, accessUnknown: true))
+        let (_, _, recorder) = try await runStat { _ in answer }
+        #expect(recorder.states.last == .protectedFolder(path: "~/Developer/Gone"))
     }
 
     // MARK: Connection
@@ -475,6 +564,30 @@ struct RemoteGitStatusSourceTests {
         #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == .unavailable(nil))
     }
 
+    @Test func diffAfterContinueGoesOverTheTouchedSubscription() async throws {
+        let (source, data, _) = makeSource(path: "~/../b/Desktop/r")
+        defer { source.stop() }
+        let first = try #require(data.subscriptions.first)
+        first.send(opened)
+        first.send(try update(serverRefusal, seq: 1))
+        source.confirmProtectedFolder()
+        let second = try #require(data.subscriptions.last)
+        second.send(opened)
+        _ = await source.diff(atPath: "~/../b/Desktop/r", entry: GitStatusFileEntry(path: "a.txt", statusKind: .modified), staged: false)
+        #expect(second.requests.count == 1)
+        #expect(first.requests.isEmpty)
+        #expect(try openedTouch(data.subscribes[1].open) == true)
+    }
+
+    @Test func diffNeedsPermissionShowsThePermissionText() async throws {
+        let (source, git) = try liveSource()
+        git.respond = { _ throws(RemoteTerminalError) in
+            throw RemoteTerminalError(.dataRequestFailed(DataError(code: .needsPermissionOnServer)), operation: .data, serverName: "cameron")
+        }
+        let peek = await source.diff(atPath: "/r", entry: GitStatusFileEntry(path: "a.txt", statusKind: .modified), staged: false)
+        #expect(peek == .unavailable(RemoteViewStatusText.needsPermission(server: "cameron")))
+    }
+
     @Test func diffOfANameWithAReplacementCharacterSendsNoRequest() async throws {
         let (source, git) = try liveSource()
         let entry = GitStatusFileEntry(path: "caf\u{FFFD}.txt", statusKind: .modified)
@@ -489,6 +602,30 @@ struct RemoteGitStatusSourceTests {
         let entry = GitStatusFileEntry(path: "build/", statusKind: .untracked)
         #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == .unavailable(nil))
         #expect(git.requests.isEmpty)
+    }
+}
+
+nonisolated struct ProtectedServerPathTests {
+    @Test(arguments: ["/Users/cam/Desktop", "/Users/cam/Desktop/x", "/Users/cam/Documents/../Documents/x", "/Users/cam/./Downloads//a",
+                      "/Users/cam/x/../../cam/Library/CloudStorage/Box", "/Users/cam/Library/Mobile Documents",
+                      "/Users/cam/Desktop/../proj", "/Volumes/Backup/x"])
+    func guardsBelfrysProtectedExamples(path: String) {
+        #expect(ProtectedServerPath.mayPrompt(path))
+    }
+
+    @Test(arguments: ["/Users/cam", "/Users/cam/Developer/../Desktopish", "/Users/cam/Library", "/Volumes", "/"])
+    func leavesBelfrysUnprotectedExamplesAlone(path: String) {
+        #expect(!ProtectedServerPath.mayPrompt(path))
+    }
+
+    @Test(arguments: [("~/Desktop", true), ("~/Documents/../Documents/x", true), ("~/Desktop/../proj", true), ("~/./Downloads//a", true),
+                      ("~/Library/CloudStorage/Box/a", true), ("~/Developer/../Documents/x", true), ("~/Developer/../proj", false), ("~", false)])
+    func tildePathsResolveDotDotTheSameWay(path: String, guarded: Bool) {
+        #expect(ProtectedServerPath.mayPrompt(path) == guarded)
+    }
+
+    @Test func dotDotPastTheHomeIsLeftToTheServer() {
+        #expect(!ProtectedServerPath.mayPrompt("~/../cam/Desktop"))
     }
 }
 

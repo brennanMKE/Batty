@@ -242,6 +242,10 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     private static func mapRefusal(_ error: DataError, server: String) -> RemoteTerminalError {
         let detail = dataDetail(error.code.rawValue, error.message)
         switch error.code {
+        // A static on `.other`, so it must come before the `.other` arm.
+        case .needsPermissionOnServer:
+            return RemoteTerminalError(kind: .notPermitted, category: .notPermitted,
+                                       message: RemoteViewStatusText.needsPermission(server: server), detail: detail)
         case .unknownService, .unsupportedVersion, .unsupportedDialect:
             return unsupportedService(server: server, detail: detail)
         case .notPermitted:
