@@ -15,7 +15,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// every app subscription asking for the same thing. Belfry pauses a shared
 /// subscription only when every app subscriber is paused. A dropped
 /// connection is reconnected on the #0832 backoff while any subscriber is
-/// unpaused, and every live subscription is opened again.
+/// unpaused, and every live subscription is opened again. One that never got
+/// going keeps backing off; only one that delivered data and stayed up
+/// `GatewayDataBackoff.healthyAfter` starts again at 1 s.
 ///
 /// Confined to `queue`: async Belfry work runs in tasks that hop back, and a
 /// generation on each link and share drops stale completions. Belfry calls on
@@ -102,6 +104,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         var shares: [ShareKey: Share] = [:]
         var epoch: String?
         var attempt = 0
+        var connectedAt: Date?
+        var deliveredPayload = false
         var lastError: GatewayCallError?
         var generation = 0
         /// Bumped by each linger, so a timer from an earlier one never closes the link.
@@ -449,6 +453,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             logger.debug("\(share.open.service, privacy: .public): a payload from an older epoch was dropped")
             return
         }
+        link.deliveredPayload = true
         let kind: GatewayDataPayload.Kind = update.kind == .snapshot ? .snapshot : .events
         // Sent before Belfry took the pause: never kept, as it is stale by the resume.
         if kind == .snapshot, !share.belfryPaused { share.latestSnapshot = (update.seq, update.value) }
@@ -588,7 +593,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             logger.notice("data connection to \(link.prefix, privacy: .public): the server restarted")
         }
         link.epoch = connection.epoch
-        link.attempt = 0
+        link.connectedAt = clock.now
+        link.deliveredPayload = false
         link.lastError = nil
         let watch = Task { [weak self] in
             let end = await connection.ended()
@@ -627,7 +633,21 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             remove(link)
             return
         }
+        resetBackoffIfHealthy(link)
         handle(Self.classify(end), on: link)
+    }
+
+    /// Only a connection that delivered data and stayed up `healthyAfter`
+    /// starts the schedule over; one that drops at once keeps backing off.
+    private func resetBackoffIfHealthy(_ link: Link) {
+        defer {
+            link.connectedAt = nil
+            link.deliveredPayload = false
+        }
+        guard link.deliveredPayload, let connectedAt = link.connectedAt else { return }
+        if Duration.seconds(clock.now.timeIntervalSince(connectedAt)) >= GatewayDataBackoff.healthyAfter {
+            link.attempt = 0
+        }
     }
 
     private func handle(_ outcome: Outcome, on link: Link) {

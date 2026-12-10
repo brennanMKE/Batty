@@ -8,6 +8,8 @@ public nonisolated protocol GatewayClock: Sendable {
     /// Returns early when the calling task is cancelled; callers check
     /// `Task.isCancelled`.
     func sleep(for duration: Duration) async
+    /// When a data connection opened and ended, for the backoff's health check.
+    var now: Date { get }
 }
 
 public nonisolated struct ContinuousGatewayClock: GatewayClock {
@@ -16,9 +18,15 @@ public nonisolated struct ContinuousGatewayClock: GatewayClock {
     public func sleep(for duration: Duration) async {
         try? await Task.sleep(for: duration)
     }
+
+    public var now: Date { Date() }
 }
 
 public nonisolated enum GatewayDataBackoff {
+    /// A connection resets the schedule only if it delivered a payload and
+    /// stayed up this long.
+    public static let healthyAfter: Duration = .seconds(10)
+
     /// 1, 2, 4, 8, 16, then 30 seconds for attempt 1, 2 and so on. The same
     /// schedule as BattyKit's `RemoteRetryPolicy.backoffDelay` and
     /// `RemoteTerminalBridge.backoff`, which this target can't import.

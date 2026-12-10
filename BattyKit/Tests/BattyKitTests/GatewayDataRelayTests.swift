@@ -296,6 +296,82 @@ nonisolated struct GatewayDataRelayTests {
         harness.client.stop()
     }
 
+    /// Takes the next connection and its Belfry subscription, after `opened`.
+    private func nextLive(_ harness: RelayHarness, _ subscribed: Subscribed) async throws -> (FakeBelfryDataLink, FakeBelfryDataSubscription) {
+        let link = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await link.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: link.epoch))
+        return (link, belfry)
+    }
+
+    /// Sends one snapshot and waits until the subscriber has it, so the hub has seen it.
+    private func deliver(_ belfry: FakeBelfryDataSubscription, to subscribed: Subscribed) async {
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await subscribed.events.next() == snapshot(subscribed, seq: 1, "{\"n\":1}"))
+    }
+
+    /// Drops `link` and checks the interruption's attempt and the retry delay, then lets the retry run.
+    private func drop(_ link: FakeBelfryDataLink, _ harness: RelayHarness, _ subscribed: Subscribed, attempt: Int, delay: Duration) async throws {
+        link.end(.failed(code: nil, reason: "lost"))
+        let interruption = try #require(await interrupted(subscribed.events))
+        #expect(interruption.attempt == attempt)
+        #expect(interruption.retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(harness.dataClock.pendingCount == 1)
+        #expect(await harness.dataClock.advance(by: delay - .milliseconds(1)) == 0)
+        #expect(await harness.dataClock.advance(by: .milliseconds(1)) == 1)
+    }
+
+    @Test func connectionsDroppedAtOnceBackOffOnTheSchedule() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        var (subscribed, link, belfry) = try await openLive(harness)
+        let delays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
+        for (index, delay) in delays.enumerated() {
+            if index > 0 { (link, belfry) = try await nextLive(harness, subscribed) }
+            await deliver(belfry, to: subscribed)
+            try await drop(link, harness, subscribed, attempt: index + 1, delay: delay)
+        }
+        harness.client.stop()
+    }
+
+    @Test func healthyConnectionResetsTheBackoff() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        var (subscribed, link, belfry) = try await openLive(harness)
+        try await drop(link, harness, subscribed, attempt: 1, delay: .seconds(1))
+        (link, belfry) = try await nextLive(harness, subscribed)
+        try await drop(link, harness, subscribed, attempt: 2, delay: .seconds(2))
+        (link, belfry) = try await nextLive(harness, subscribed)
+        #expect(await harness.dataClock.advance(by: GatewayDataBackoff.healthyAfter) == 0)
+        await deliver(belfry, to: subscribed)
+        try await drop(link, harness, subscribed, attempt: 1, delay: .seconds(1))
+        harness.client.stop()
+    }
+
+    @Test func connectionDroppedJustBeforeTheHealthyWindowKeepsBackingOff() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        var (subscribed, link, belfry) = try await openLive(harness)
+        try await drop(link, harness, subscribed, attempt: 1, delay: .seconds(1))
+        (link, belfry) = try await nextLive(harness, subscribed)
+        await deliver(belfry, to: subscribed)
+        #expect(await harness.dataClock.advance(by: GatewayDataBackoff.healthyAfter - .milliseconds(1)) == 0)
+        try await drop(link, harness, subscribed, attempt: 2, delay: .seconds(2))
+        harness.client.stop()
+    }
+
+    @Test func connectionUpLongWithoutAPayloadKeepsBackingOff() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        var (subscribed, link, _) = try await openLive(harness)
+        try await drop(link, harness, subscribed, attempt: 1, delay: .seconds(1))
+        (link, _) = try await nextLive(harness, subscribed)
+        #expect(await harness.dataClock.advance(by: GatewayDataBackoff.healthyAfter + .seconds(1)) == 0)
+        try await drop(link, harness, subscribed, attempt: 2, delay: .seconds(2))
+        harness.client.stop()
+    }
+
     @Test func policyEndStopsWithoutRetry() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
