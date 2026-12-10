@@ -357,7 +357,7 @@ final class RemoteTerminalRegistry {
     }
 
     nonisolated static func name(of terminal: TerminalInfo) -> String {
-        terminal.labels["batty.name"].flatMap { $0.isEmpty ? nil : $0 } ?? terminal.title
+        RemoteAgentLabels.trimmed(terminal.labels[RemoteAgentLabels.nameKey].map(RemoteAgentLabels.strippingControls)) ?? terminal.title
     }
 
     // MARK: - Device state

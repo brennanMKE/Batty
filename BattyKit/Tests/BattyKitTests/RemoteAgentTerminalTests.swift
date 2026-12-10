@@ -78,6 +78,37 @@ nonisolated struct RemoteAgentLabelsTests {
         #expect(read.reason == nil)
     }
 
+    @MainActor @Test func whitespaceOnlyNameReasonOrAgentIsRefused() {
+        let cases: [([String: String], String)] = [
+            (["name": "   "], "--name must have visible characters"),
+            (["name": " \t "], "--name must have visible characters"),
+            (["name": "ios-build", "reason": "  "], "--reason must have visible characters"),
+            (["name": "ios-build", "agent": " "], "--agent must have visible characters"),
+            (["reason": "  "], "--reason must have visible characters"),
+            (["agent": "  "], "--agent must have visible characters"),
+        ]
+        for (options, message) in cases {
+            let result = AppStateStore.remoteOpenAgentLabels(RemoteOpenRequest(server: "gordon", agentTerminal: options))
+            guard case .failure(let error) = result else {
+                Issue.record("expected \(options) to be refused")
+                continue
+            }
+            #expect(error.kind == "invalid-request")
+            #expect(error.message == message)
+        }
+    }
+
+    @MainActor @Test func emptyNameIsTreatedAsAbsent() throws {
+        let empty = RemoteOpenRequest(server: "gordon", agentTerminal: ["name": "", "reason": "", "agent": "", "creatorOnly": ""])
+        #expect(try AppStateStore.remoteOpenAgentLabels(empty).get() == nil)
+        let reasonOnly = RemoteOpenRequest(server: "gordon", agentTerminal: ["name": "", "reason": "why"])
+        guard case .failure(let error) = AppStateStore.remoteOpenAgentLabels(reasonOnly) else {
+            Issue.record("expected --reason without --name to be refused")
+            return
+        }
+        #expect(error.message == "--reason, --agent and --creator-only need --name")
+    }
+
     @MainActor @Test func nameWithinCharactersButOverBytesIsRefused() {
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
         let name = String(repeating: family, count: 64)

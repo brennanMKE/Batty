@@ -374,6 +374,9 @@ extension AppStateStore {
     /// call; nil without `--name`.
     static func remoteOpenAgentLabels(_ request: RemoteOpenRequest) -> Result<RemoteAgentLabels?, RemoteErrorPayload> {
         let options = request.agentTerminal ?? [:]
+        for key in ["name", "reason", "agent"] where isBlankOption(options[key]) {
+            return .failure(.local("invalid-request", "--\(key) must have visible characters"))
+        }
         let reason = RemoteAgentLabels.trimmed(options["reason"])
         let agent = RemoteAgentLabels.trimmed(options["agent"])
         let creatorOnly = options["creatorOnly"] == "true"
@@ -400,6 +403,11 @@ extension AppStateStore {
             reason: reason.flatMap(RemoteAgentLabels.normalizedReason),
             agent: RemoteAgentLabels.normalizedAgent(agent),
             creatorOnly: creatorOnly))
+    }
+
+    private static func isBlankOption(_ value: String?) -> Bool {
+        guard let value, !value.isEmpty else { return false }
+        return RemoteAgentLabels.trimmed(value) == nil
     }
 
     private func remoteCLIOpenTab(server: RemoteServerRef, terminalID: String, role: TerminalRole, paneID: UUID, split: RemoteSplit?) -> Result<RemoteTabReply, RemoteErrorPayload> {

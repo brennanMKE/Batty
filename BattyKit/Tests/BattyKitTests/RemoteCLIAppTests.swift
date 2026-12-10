@@ -411,7 +411,6 @@ struct RemoteCLIAppTests {
         RemoteOpenRequest(server: "gordon", agentTerminal: ["reason": "why"]),
         RemoteOpenRequest(server: "gordon", agentTerminal: ["agent": "claude"]),
         RemoteOpenRequest(server: "gordon", agentTerminal: ["creatorOnly": "true"]),
-        RemoteOpenRequest(server: "gordon", agentTerminal: ["name": "   ", "reason": "why"]),
     ])
     func openWithReasonButNoNameIsRefused(request: RemoteOpenRequest) async {
         let f = RemoteCLIFixture(agentControl: true)
@@ -419,6 +418,25 @@ struct RemoteCLIAppTests {
         let refusal = await f.store.remoteOpenForCLI(request).failure
         #expect(refusal?.kind == "invalid-request")
         #expect(refusal?.message == "--reason, --agent and --creator-only need --name")
+        #expect(refusal?.exitCode == 4)
+        #expect(f.calls.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        (["name": "   "], "--name must have visible characters"),
+        (["name": " \t "], "--name must have visible characters"),
+        (["name": "   ", "reason": "why"], "--name must have visible characters"),
+        (["name": "ios-build", "reason": "  "], "--reason must have visible characters"),
+        (["name": "ios-build", "agent": " "], "--agent must have visible characters"),
+        (["reason": "  "], "--reason must have visible characters"),
+        (["agent": "  "], "--agent must have visible characters"),
+    ])
+    func openWithABlankOptionIsRefused(options: [String: String], message: String) async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        let refusal = await f.store.remoteOpenForCLI(RemoteOpenRequest(server: "gordon", agentTerminal: options)).failure
+        #expect(refusal?.kind == "invalid-request")
+        #expect(refusal?.message == message)
         #expect(refusal?.exitCode == 4)
         #expect(f.calls.calls.isEmpty)
     }

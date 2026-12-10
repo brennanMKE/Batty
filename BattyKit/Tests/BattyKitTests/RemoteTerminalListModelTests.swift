@@ -107,6 +107,16 @@ struct RemoteTerminalListModelTests {
         #expect(row.detail == "/src · make")
     }
 
+    @Test func rowNameStripsControlsFromTheNameLabel() {
+        let access = RemoteServerAccess(server: nil, device: nil)
+        let row = RemoteTerminalListModel.row(Self.terminal("t", labels: ["batty.name": "a\u{202E}bc"]), server: Self.gordon,
+                                              access: access, open: [], now: Self.now)
+        #expect(row.name == "abc")
+        let blank = RemoteTerminalListModel.row(Self.terminal("t", labels: ["batty.name": "   "]), server: Self.gordon,
+                                                access: access, open: [], now: Self.now)
+        #expect(blank.name == "zsh")
+    }
+
     @Test func rowStatusPhrases() {
         let mine = OpenRemoteTab(pin: "aa11", terminalID: "t", tabID: UUID(), isController: true)
         #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t"), openTab: mine, now: Self.now).hasPrefix("You control · "))

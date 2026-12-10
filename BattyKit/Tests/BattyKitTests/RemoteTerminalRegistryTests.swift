@@ -56,9 +56,9 @@ final class RemoteRegistryFixture {
         calls.calls.filter { $0.kind == "terminals" && (pin == nil || $0.target?.pin == pin) }.count
     }
 
-    static func terminal(_ id: String, mine: Bool = true, state: TerminalState = .running) -> TerminalInfo {
+    static func terminal(_ id: String, mine: Bool = true, state: TerminalState = .running, labels: [String: String] = [:]) -> TerminalInfo {
         TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, state: state,
-                     creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"))
+                     creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), labels: labels)
     }
 
     func tearDown() { testDefaults.tearDown() }
@@ -122,6 +122,28 @@ struct RemoteTerminalRegistryTests {
         let second = f.registry()
         await second.refresh(pins: ["aa11"])
         #expect(second.own == saved)
+    }
+
+    @Test func savedOwnTerminalNameStripsControls() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1", labels: [RemoteAgentLabels.nameKey: "a\u{202E}bc"])])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.first?.name == "abc")
+    }
+
+    @Test func nameStripsControlsTrimsAndFallsBackToTitle() {
+        func name(_ label: String?) -> String {
+            RemoteTerminalRegistry.name(of: F.terminal("t", labels: label.map { [RemoteAgentLabels.nameKey: $0] } ?? [:]))
+        }
+        #expect(name("a\u{202E}bc") == "abc")
+        #expect(name("  build\u{1B} ") == "build")
+        #expect(name("   ") == "zsh")
+        #expect(name("\u{202E}") == "zsh")
+        #expect(name(nil) == "zsh")
+        #expect(name("a\u{200B}b") == "a\u{200B}b")
     }
 
     @Test func serverDroppingAnIDForgetsIt() async {

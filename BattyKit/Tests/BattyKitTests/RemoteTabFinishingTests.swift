@@ -631,9 +631,9 @@ struct RemoteListedEndTests {
     private let access = RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: me, permissions: ["controlOwn"]))
 
     private static func mine(observers: Int = 0, controller: String? = nil, purpose: TerminalPurpose = .interactive,
-                             state: TerminalState = .running) -> TerminalInfo {
+                             state: TerminalState = .running, labels: [String: String] = [:]) -> TerminalInfo {
         TerminalInfo(id: "t9", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller,
-                     observerCount: observers, state: state, creator: .device(name: "Batty", keyHash: me), purpose: purpose)
+                     observerCount: observers, state: state, creator: .device(name: "Batty", keyHash: me), labels: labels, purpose: purpose)
     }
 
     /// The store with a fake gateway that lists `listed` on gordon.
@@ -682,6 +682,15 @@ struct RemoteListedEndTests {
         #expect(f.window.pendingRemoteEnd?.others == 2)
         #expect(f.window.pendingRemoteEnd?.tabID == nil)
         #expect(terminates(calls) == 0)
+    }
+
+    @Test func endConfirmationNamesTheTerminalWithoutControls() async throws {
+        let listed = Self.mine(observers: 2, labels: [RemoteAgentLabels.nameKey: "a\u{202E}bc"])
+        let (f, _) = fixture(listing: [listed])
+        defer { f.tearDown() }
+        let task = try #require(f.store.requestEndRemoteTerminal(terminal: listed, on: server, access: access, in: f.window))
+        #expect(try #require(await finish(task)) == nil)
+        #expect(f.window.pendingRemoteEnd?.terminalTitle == "abc")
     }
 
     @Test func endWithoutTabAgentInControlAsks() async throws {
