@@ -21,10 +21,21 @@ extension AppStateStore {
         let open = openProjectIDs
         let look = projectLooksBuilder()
         return ProjectListReply(projects: ProjectRecency.ranked(projectStore.projects, openProjectIDs: open).map {
-            ProjectListEntry(
+            let remote = projectRemotePayload($0)
+            return ProjectListEntry(
                 id: $0.id, name: $0.name, rootPath: $0.rootPath,
-                paneCount: $0.layout.paneCount, isOpen: open.contains($0.id), look: look($0))
+                paneCount: $0.layout.paneCount, isOpen: open.contains($0.id), look: look($0),
+                remote: remote.remote, opensOn: remote.opensOn)
         })
+    }
+
+    /// A Project's remote for the CLI's replies: nil in a build without
+    /// Remote Terminals, so those replies keep their bytes.
+    func projectRemotePayload(_ project: Project) -> (remote: ProjectRemotePayload?, opensOn: String?) {
+        guard featureFlags.remoteTerminals, let remote = project.remote else { return (nil, nil) }
+        let name = remoteServerDirectory.servers.first { $0.pin == remote.serverKeyHash }?.name ?? remote.serverName
+        return (ProjectRemotePayload(server: name, pin: remote.serverKeyHash, rootPath: remote.rootPath),
+                (project.opensRemotely ? ProjectOpensOnOption.remote : .thisMac).rawValue)
     }
 
     /// The `projectOpen` verb: opens or focuses the Project called `name`

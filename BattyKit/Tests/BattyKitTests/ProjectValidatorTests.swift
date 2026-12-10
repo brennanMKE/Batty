@@ -143,11 +143,27 @@ struct ProjectValidatorTests {
     @Test func cliPathNamesEveryField() {
         let fields: [ProjectEditorField] = [
             .name, .root, .repository(slot: 1), .tabDirectory(slot: 0, tab: 2), .tabCommand(slot: 0, tab: 1),
-            .background, .tabBackground(slot: 2, tab: 0), .paneBackground(slot: 3), .theme,
+            .background, .tabBackground(slot: 2, tab: 0), .paneBackground(slot: 3), .theme, .remoteFolder,
         ]
         #expect(fields.map(\.cliPath) == [
             "name", "path", "layout.panes[1].repository", "layout.panes[0].tabs[2].cwd", "layout.panes[0].tabs[1].command",
-            "background", "layout.panes[2].tabs[0].background", "layout.panes[3].background", "theme",
+            "background", "layout.panes[2].tabs[0].background", "layout.panes[3].background", "theme", "remote-root",
         ])
+    }
+
+    private func remoteProject(folder: String) -> Project {
+        var made = project()
+        made.remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: folder)
+        return made
+    }
+
+    @Test(arguments: ["Developer/app", "~user/app", "./app"])
+    func remoteFolderMustStartWithSlashOrTilde(folder: String) {
+        #expect(validate(remoteProject(folder: folder)).errors[.remoteFolder] == "The folder on gordon must start with / or ~.")
+    }
+
+    @Test(arguments: ["~", "~/Developer/app", "/srv/app", " ~/app "])
+    func remoteFolderTildeAndAbsoluteAreValid(folder: String) {
+        #expect(validate(remoteProject(folder: folder)).errors[.remoteFolder] == nil)
     }
 }

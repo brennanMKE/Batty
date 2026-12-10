@@ -94,10 +94,12 @@ nonisolated enum MCPToolText {
             "layout": layoutFile,
             "path": "The Project's new root folder, an existing directory.",
             "color": "", "theme-dark": "", "theme-light": "",
+            "no-remote": "Clear the remote; opens on this Mac.",
         ]
         for key in ["background-digest", "background-file", "background-id", "background-image", "background-set",
                     "color-hex", "from-session", "opacity", "startup-command", "symbol-name", "terminal-opacity",
-                    "no-theme", "theme", "no-background", "session", "symbol"] {
+                    "no-theme", "theme", "no-background", "session", "symbol",
+                    "remote", "remote-root", "opens-on"] {
             text[key] = asInCreate
         }
         return text

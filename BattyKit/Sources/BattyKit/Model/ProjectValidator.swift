@@ -48,9 +48,13 @@ enum ProjectValidator {
             rootIsUsable = true
         }
 
-        if let remote = project.remote,
-           remote.rootPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            result.errors[.remoteFolder] = String(localized: "Enter the folder on \(remote.serverName).", comment: "Project Editor validation: the remote folder is empty; the argument is the server's name")
+        if let remote = project.remote {
+            let folder = remote.rootPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if folder.isEmpty {
+                result.errors[.remoteFolder] = String(localized: "Enter the folder on \(remote.serverName).", comment: "Project Editor validation: the remote folder is empty; the argument is the server's name")
+            } else if !Self.isRemoteFolderShape(folder) {
+                result.errors[.remoteFolder] = String(localized: "The folder on \(remote.serverName) must start with / or ~.", comment: "Project Editor validation: the remote folder is relative; the argument is the server's name")
+            }
         }
 
         for (slot, pane) in project.layout.panes.enumerated() {
@@ -105,6 +109,12 @@ enum ProjectValidator {
             result.warnings[field] = note
         }
         return result
+    }
+
+    /// `~`, `~/…` or `/…`: a relative folder has no meaning on a server.
+    /// The CLI's `ProjectWriteOptions.isRemoteRootShape` applies the same rule.
+    static func isRemoteFolderShape(_ folder: String) -> Bool {
+        folder == "~" || folder.hasPrefix("~/") || folder.hasPrefix("/")
     }
 
     /// The Theme names in `theme` that this Mac's catalog doesn't have.
@@ -176,7 +186,7 @@ extension ProjectEditorField {
         case .tabBackground(let slot, let tab): "layout.panes[\(slot)].tabs[\(tab)].background"
         case .paneBackground(let slot): "layout.panes[\(slot)].background"
         case .theme: "theme"
-        case .remoteFolder: "remote.path"
+        case .remoteFolder: "remote-root"
         }
     }
 }

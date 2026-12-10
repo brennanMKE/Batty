@@ -10,6 +10,20 @@ nonisolated struct AppServiceClientDecodeTests {
         let name: String
     }
 
+    @Test func projectListEntryDecodesWithoutRemoteKeys() throws {
+        let id = UUID()
+        let older = Data(#"{"projects":[{"id":"\#(id.uuidString)","name":"A","rootPath":"/tmp","paneCount":1,"isOpen":false}]}"#.utf8)
+        let outcome: AppServiceClient.Outcome<ProjectListReply> = AppServiceClient.decode(XPCResponse(ok: true, payload: older), logLabel: "test")
+        guard case .success(let reply) = outcome else {
+            Issue.record("expected success, got \(outcome)")
+            return
+        }
+        #expect(reply.projects.first?.remote == nil && reply.projects.first?.opensOn == nil)
+        let write = Data(#"{"id":"\#(id.uuidString)","name":"A","rootPath":"/tmp","paneCount":1,"tabCount":1,"created":true,"warnings":[],"appliesOnNextOpen":[]}"#.utf8)
+        let decoded = try JSONDecoder().decode(ProjectWriteReply.self, from: write)
+        #expect(decoded.remote == nil && decoded.opensOn == nil)
+    }
+
     @Test func okWithADecodablePayloadSucceeds() throws {
         let data = try JSONEncoder().encode(Sample(name: "gordon"))
         let outcome: AppServiceClient.Outcome<Sample> = AppServiceClient.decode(XPCResponse(ok: true, payload: data), logLabel: "test")

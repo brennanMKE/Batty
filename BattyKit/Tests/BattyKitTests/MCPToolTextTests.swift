@@ -53,6 +53,14 @@ struct MCPToolTextTests {
         }
     }
 
+    @Test func projectEditRemoteDescriptionsAreShort() throws {
+        let edit = try #require(MCPToolText.parameterDescriptions["project_edit"])
+        for key in ["remote", "remote-root", "opens-on", "no-remote"] {
+            let text = try #require(edit[key], "\(key)")
+            #expect(text.count <= 40, "\(key)")
+        }
+    }
+
     @Test func paneSplitToolHasNoServerArgumentWithFlagsOff() throws {
         let off = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: FeatureFlags(sharedProjectImages: true)))
         #expect(listedProperties(try #require(off.tool(named: "pane_split")))["server"] == nil)

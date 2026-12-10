@@ -92,8 +92,78 @@ struct ProjectWriteOptions: ParsableArguments {
     @Option(name: .long, help: "A startup command for the next terminal Tab in slot order. Repeatable. Commands still need the user's approval at the first open.")
     var startupCommand: [String] = []
 
+    /// #0911. Listed only where `batty remote` is (Beta); the app still
+    /// refuses them while the Remote Terminals opt-in is off.
+    @Option(name: .long, help: ArgumentHelp(Self.remoteDescription, visibility: Self.remoteOptionVisibility))
+    var remote: String?
+
+    @Option(name: .long, help: ArgumentHelp(Self.remoteRootDescription, visibility: Self.remoteOptionVisibility))
+    var remoteRoot: String?
+
+    @Option(name: .long, help: ArgumentHelp(Self.opensOnDescription, visibility: Self.remoteOptionVisibility))
+    var opensOn: String?
+
     @Flag(name: .long, help: "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.")
     var json = false
+
+    nonisolated static let remoteDescription = "A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin."
+    nonisolated static let remoteRootDescription = "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative."
+    nonisolated static let opensOnDescription = "Where the Project's terminals open: this-mac (default) or remote (needs a remote)."
+    nonisolated static let noRemoteDescription = "Remove the Project's remote; it opens on this Mac."
+
+    nonisolated static var remoteOptionVisibility: ArgumentVisibility {
+        FeatureFlags.current.listsRemoteCLI ? .default : .hidden
+    }
+
+    /// The remote options given, in a fixed order. `noRemote` is `edit`'s.
+    nonisolated func remoteOptionsUsed(noRemote: Bool = false) -> [String] {
+        var used: [String] = []
+        if remote != nil { used.append("--remote") }
+        if remoteRoot != nil { used.append("--remote-root") }
+        if opensOn != nil { used.append("--opens-on") }
+        if noRemote { used.append("--no-remote") }
+        return used
+    }
+
+    /// Why the remote options are refused before any XPC call (exit 1), or nil.
+    nonisolated static func remoteOptionsError(used: [String], flags: FeatureFlags) -> String? {
+        guard let first = used.first, !flags.listsRemoteCLI else { return nil }
+        return "\(first) isn't available in this build"
+    }
+
+    /// `~`, `~/…` or `/…`, after trimming. `ProjectValidator` applies the same rule.
+    nonisolated static func isRemoteRootShape(_ path: String) -> Bool {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed == "~" || trimmed.hasPrefix("~/") || trimmed.hasPrefix("/")
+    }
+
+    /// Whether `create` may leave out `--path`: the Project opens on its server.
+    nonisolated var opensOnlyRemotely: Bool {
+        remote != nil && remoteRoot != nil && opensOn == ProjectOpensOnOption.remote.rawValue
+    }
+
+    /// The usage rules for the remote options. With the flag off they are
+    /// skipped, so the run's "isn't available" refusal wins.
+    nonisolated func validateRemote(flags: FeatureFlags, creating: Bool, noRemote: Bool = false) throws {
+        guard flags.listsRemoteCLI else { return }
+        if noRemote {
+            if remote != nil || remoteRoot != nil || opensOn != nil {
+                throw ValidationError("--no-remote can't be used with --remote, --remote-root or --opens-on")
+            }
+        }
+        if creating, remote == nil, remoteRoot != nil || opensOn != nil {
+            throw ValidationError("--remote-root and --opens-on need --remote")
+        }
+        if let remote, remote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ValidationError("--remote needs a server's short name")
+        }
+        if let remoteRoot, !Self.isRemoteRootShape(remoteRoot) {
+            throw ValidationError("--remote-root must be ~, start with ~/ or start with /")
+        }
+        if let opensOn, ProjectOpensOnOption(rawValue: opensOn) == nil {
+            throw ValidationError("--opens-on must be this-mac or remote")
+        }
+    }
 
     var imageSourceCount: Int {
         [backgroundSet != nil || backgroundImage != nil, backgroundId != nil, backgroundDigest != nil, backgroundFile != nil, noBackground].filter { $0 }.count
@@ -108,6 +178,7 @@ struct ProjectWriteOptions: ParsableArguments {
         name != nil || path != nil || color != nil || colorHex != nil || symbol != nil || symbolName != nil
             || theme != nil || themeDark != nil || themeLight != nil || noTheme || layoutSourceCount > 0
             || imageSourceCount > 0 || opacity != nil || terminalOpacity != nil || !startupCommand.isEmpty
+            || !remoteOptionsUsed().isEmpty
     }
 
     nonisolated func validateCommon() throws {
@@ -157,7 +228,7 @@ struct ProjectWriteOptions: ParsableArguments {
         return data
     }
 
-    nonisolated func request(target: String?, cwd: String, environment: [String: String], standardInput: FileHandle) throws(ProjectWriteCLIError) -> ProjectWriteRequest {
+    nonisolated func request(target: String?, cwd: String, environment: [String: String], standardInput: FileHandle, noRemote: Bool = false) throws(ProjectWriteCLIError) -> ProjectWriteRequest {
         var layoutSource: ProjectWriteRequest.LayoutSource?
         if let preset { layoutSource = .preset(preset) }
         let documentData: Data? = if let layout {
@@ -189,15 +260,20 @@ struct ProjectWriteOptions: ParsableArguments {
             layout: layoutSource, background: background,
             imageOpacityPercent: opacity, terminalOpacityPercent: terminalOpacity,
             startupCommands: startupCommand.isEmpty ? nil : startupCommand,
-            callerSessionID: sessionID)
+            callerSessionID: sessionID,
+            remoteServer: remote?.trimmingCharacters(in: .whitespacesAndNewlines), clearRemote: noRemote ? true : nil, remoteRoot: remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines), opensOn: opensOn)
     }
 
-    nonisolated func run(verb: String, target: String?) throws {
+    nonisolated func run(verb: String, target: String?, noRemote: Bool = false) throws {
+        if let message = Self.remoteOptionsError(used: remoteOptionsUsed(noRemote: noRemote), flags: .current) {
+            fputs("batty: \(message)\n", stderr)
+            throw ExitCode.failure
+        }
         let request: ProjectWriteRequest
         do {
             request = try self.request(
                 target: target, cwd: FileManager.default.currentDirectoryPath,
-                environment: ProcessInfo.processInfo.environment, standardInput: .standardInput)
+                environment: ProcessInfo.processInfo.environment, standardInput: .standardInput, noRemote: noRemote)
         } catch {
             fputs("batty: \(error.message)\n", stderr)
             throw ExitCode(XPCExitCode.requestFailed)
@@ -206,6 +282,10 @@ struct ProjectWriteOptions: ParsableArguments {
         switch AppServiceClient.projectWrite(verb: verb, request: request, endpoint: endpoint, timeout: TimeInterval(ProjectWriteRequest.timeoutSeconds + 10)) {
         case .success(let reply):
             for warning in reply.warnings { fputs("batty: warning: \(warning)\n", stderr) }
+            if let message = Self.ignoredRemoteError(request: request, reply: reply) {
+                fputs("batty: \(message)\n", stderr)
+                throw ExitCode.failure
+            }
             if json {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -227,6 +307,16 @@ struct ProjectWriteOptions: ParsableArguments {
             fputs("batty: app terminated\n", stderr)
             throw ExitCode(XPCExitCode.sessionTerminated)
         }
+    }
+
+    /// An app older than the remote fields saves without them; a newer app
+    /// always answers a request that has them with `opensOn`.
+    nonisolated static func ignoredRemoteError(request: ProjectWriteRequest, reply: ProjectWriteReply) -> String? {
+        guard request.hasRemoteFields, reply.opensOn == nil else { return nil }
+        let option = request.remoteServer != nil ? "--remote"
+            : request.remoteRoot != nil ? "--remote-root"
+            : request.opensOn != nil ? "--opens-on" : "--no-remote"
+        return "this Batty ignored \(option); update Batty"
     }
 
     nonisolated static func sentence(for reply: ProjectWriteReply) -> String {
@@ -271,6 +361,40 @@ struct ProjectWriteOptions: ParsableArguments {
             "startup-command": CapabilitiesPropertyPayload(cliKind: .option, names: ["--startup-command"], type: "array", description: "Startup commands, one per terminal Tab in slot order. They still need the user's approval at the first open.", required: false),
             "json": flag("json", "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it."),
         ]
+    }
+
+    /// The remote options' schema entries, listed only with `listsRemoteCLI`.
+    nonisolated static func remoteProperties(edit: Bool) -> [String: CapabilitiesPropertyPayload] {
+        var properties: [String: CapabilitiesPropertyPayload] = [
+            "remote": CapabilitiesPropertyPayload(cliKind: .option, names: ["--remote"], type: "string", description: remoteDescription, required: false),
+            "remote-root": CapabilitiesPropertyPayload(cliKind: .option, names: ["--remote-root"], type: "string", description: remoteRootDescription, required: false),
+            "opens-on": CapabilitiesPropertyPayload(cliKind: .option, names: ["--opens-on"], type: "string", description: opensOnDescription, required: false,
+                                                    enumValues: ProjectOpensOnOption.allCases.map(\.rawValue)),
+        ]
+        if edit {
+            properties["no-remote"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-remote"], type: "boolean", description: noRemoteDescription, required: false, defaultValue: "false")
+        }
+        return properties
+    }
+
+    nonisolated static func remoteConflicts(edit: Bool) -> [CapabilitiesConstraintPayload] {
+        guard edit else {
+            return ["remote-root", "opens-on"].map {
+                .requires(parameter: $0, requiresParameter: "remote", allowedValues: nil, allowsOmission: false, description: "--remote-root and --opens-on need --remote")
+            }
+        }
+        return ["remote", "remote-root", "opens-on"].map {
+            .mutuallyExclusive(["no-remote", $0], description: "--no-remote can't be used with --remote, --remote-root or --opens-on")
+        }
+    }
+
+    /// The schema with the remote options merged in when `flags` lists them.
+    nonisolated static func inputSchema(_ base: CapabilitiesInputSchemaPayload, edit: Bool, flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        guard flags.listsRemoteCLI else { return base }
+        return CapabilitiesInputSchemaPayload(
+            properties: base.properties.merging(remoteProperties(edit: edit)) { current, _ in current },
+            required: base.required,
+            conflicts: base.conflicts + remoteConflicts(edit: edit))
     }
 
     nonisolated static let conflicts: [CapabilitiesConstraintPayload] = [
@@ -318,7 +442,8 @@ struct ProjectCreateCommand: ParsableCommand {
 
     nonisolated func validate() throws {
         try options.validateCommon()
-        if !options.fromSession, options.name == nil || options.path == nil {
+        try options.validateRemote(flags: .current, creating: true)
+        if !options.fromSession, options.name == nil || (options.path == nil && !options.opensOnlyRemotely) {
             throw ValidationError("--name and --path are required unless --from-session")
         }
     }
@@ -351,16 +476,20 @@ struct ProjectEditCommand: ParsableCommand {
 
     @OptionGroup var options: ProjectWriteOptions
 
+    @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noRemoteDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var noRemote = false
+
     nonisolated func validate() throws {
         if target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ValidationError("the Project name must not be empty")
         }
         try options.validateCommon()
-        if !options.changesSomething { throw ValidationError("give at least one field to change") }
+        try options.validateRemote(flags: .current, creating: false, noRemote: noRemote)
+        if !options.changesSomething, !noRemote { throw ValidationError("give at least one field to change") }
     }
 
     nonisolated func run() throws {
-        try options.run(verb: XPCVerb.projectEdit, target: target)
+        try options.run(verb: XPCVerb.projectEdit, target: target, noRemote: noRemote)
     }
 }
 
@@ -369,6 +498,11 @@ extension ProjectCreateCommand: CapabilitiesDescribable {
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: ProjectWriteOptions.properties(edit: false), conflicts: ProjectWriteOptions.conflicts)
+    }
+
+    /// Adds the remote options only where `batty remote` is listed (#0911).
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        ProjectWriteOptions.inputSchema(capabilitiesInputSchema, edit: false, flags: flags)
     }
 }
 
@@ -380,4 +514,10 @@ extension ProjectEditCommand: CapabilitiesDescribable {
         properties["target"] = CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "The saved Project's name (case-insensitive) or id.", required: true)
         return CapabilitiesInputSchemaPayload(properties: properties, required: ["target"], conflicts: ProjectWriteOptions.conflicts)
     }
+
+    /// Adds the remote options only where `batty remote` is listed (#0911).
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        ProjectWriteOptions.inputSchema(capabilitiesInputSchema, edit: true, flags: flags)
+    }
 }
+

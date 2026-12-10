@@ -550,6 +550,21 @@ public struct ProjectRemote: Codable, Sendable, Hashable {
 
     public var label: RemoteServerRef { RemoteServerRef(pin: serverKeyHash, name: serverName) }
 
+    /// The folder read as a path on this Mac, `~` expanded against `home`,
+    /// or nil when it can't be.
+    func rootPathOnThisMac(home: String) -> String? {
+        let expanded: String
+        if rootPath == "~" {
+            expanded = home
+        } else if rootPath.hasPrefix("~/") {
+            expanded = (home as NSString).appendingPathComponent(String(rootPath.dropFirst(2)))
+        } else {
+            expanded = rootPath
+        }
+        guard expanded.hasPrefix("/") else { return nil }
+        return Project.standardizedRoot(expanded)
+    }
+
     /// Lexical join of the root and a Tab's relative folder. `.` is the root
     /// itself, and `..` never climbs above it.
     public func directory(_ relative: String) -> String {

@@ -451,6 +451,48 @@ struct MCPToolCatalogTests {
         #expect(parsed.options.startupCommand == ["npm run dev", "ls -la"])
     }
 
+    // MARK: - #0911
+
+    @Test func projectToolsHaveNoRemoteArgumentsWithFlagOff() throws {
+        for flags in [Self.flagOn, Self.flagOff] {
+            for name in ["project_create", "project_edit", "project_open", "project_list"] {
+                let keys = Set(properties(try #require(catalog(flags).tool(named: name))).keys)
+                #expect(keys.isDisjoint(with: ["remote", "remote-root", "opens-on", "no-remote"]), "\(name)")
+            }
+        }
+        #expect(properties(try #require(catalog(MCPToolGroupsTests.remoteOn).tool(named: "project_edit")))["no-remote"] != nil)
+        #expect(properties(try #require(catalog(MCPToolGroupsTests.remoteOn).tool(named: "project_open")))["opens-on"] == nil)
+    }
+
+    @Test func projectRemoteArgumentsMapToTheCLIFlags() throws {
+        let edit = try catalog(MCPToolGroupsTests.remoteOn).arguments(forToolName: "project_edit", callArguments: [
+            "target": .string("X"), "remote": .string("gordon"), "remote-root": .string("~/b"), "opens-on": .string("remote"),
+        ])
+        let parsed = try ProjectEditCommand.parse(Array(edit.dropFirst(2)))
+        #expect(parsed.target == "X")
+        #expect(parsed.options.remote == "gordon" && parsed.options.remoteRoot == "~/b" && parsed.options.opensOn == "remote")
+        let clear = try catalog(MCPToolGroupsTests.remoteOn).arguments(forToolName: "project_edit", callArguments: [
+            "target": .string("X"), "no-remote": .bool(true),
+        ])
+        #expect(try ProjectEditCommand.parse(Array(clear.dropFirst(2))).noRemote)
+        let create = try catalog(MCPToolGroupsTests.remoteOn).arguments(forToolName: "project_create", callArguments: [
+            "name": .string("R"), "remote": .string("gordon"), "remote-root": .string("~/b"), "opens-on": .string("remote"),
+        ])
+        #expect(try ProjectCreateCommand.parse(Array(create.dropFirst(2))).options.opensOnlyRemotely)
+    }
+
+    @Test func projectRemoteArgumentsStayWithinBudget() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        func bytes(_ flags: FeatureFlags) throws -> Int {
+            let tools = try ["project_create", "project_edit"].map { try #require(catalog(flags).tool(named: $0)).listEntry }
+            return try encoder.encode(MCPJSONValue.array(tools)).count
+        }
+        let delta = try bytes(MCPToolGroupsTests.remoteOn) - bytes(Self.flagOn)
+        print("MCP project_create + project_edit remote arguments: \(delta) bytes")
+        #expect(delta <= 1_000, "\(delta) bytes")
+    }
+
     @Test func catalogIncludesProjectCreateEditAndBackgroundList() {
         let names = Set(catalog(Self.flagOff).tools.map(\.name))
         #expect(names.isSuperset(of: ["project_create", "project_edit", "background_list"]))

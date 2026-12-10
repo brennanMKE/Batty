@@ -41,26 +41,12 @@ enum ProjectOpenTarget: Equatable, Sendable {
             throw .remoteOff(remote.serverName)
         }
         if localServerKeyHashes.contains(remote.serverKeyHash) {
-            return .thisMac(root: expandedHere(remote.rootPath, home: home) ?? localRoot ?? project.rootPath)
+            return .thisMac(root: remote.rootPathOnThisMac(home: home) ?? localRoot ?? project.rootPath)
         }
         let paired = pairedServers.first { $0.pin == remote.serverKeyHash }
-        if paired == nil, localServerKeyHashes.isEmpty, let expanded = expandedHere(remote.rootPath, home: home), directoryExists(expanded) {
+        if paired == nil, localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home), directoryExists(expanded) {
             return .thisMac(root: expanded)
         }
         return .remote(server: paired ?? remote.label, root: remote.rootPath, localRoot: localExists ? localRoot : nil)
-    }
-
-    /// The remote folder read as a path on this Mac, or nil when it can't be.
-    private static func expandedHere(_ path: String, home: String) -> String? {
-        let expanded: String
-        if path == "~" {
-            expanded = home
-        } else if path.hasPrefix("~/") {
-            expanded = (home as NSString).appendingPathComponent(String(path.dropFirst(2)))
-        } else {
-            expanded = path
-        }
-        guard expanded.hasPrefix("/") else { return nil }
-        return Project.standardizedRoot(expanded)
     }
 }

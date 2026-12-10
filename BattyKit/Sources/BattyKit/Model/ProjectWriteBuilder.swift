@@ -66,6 +66,47 @@ enum ProjectWriteBuilder {
         return project
     }
 
+    /// The remote fields, as the Project Editor applies them. `server` is
+    /// the paired server `request.remoteServer` matched. A request without remote
+    /// fields returns `project` unchanged.
+    static func applyRemote(_ request: ProjectWriteRequest, server: RemoteServerRef?, to project: Project, creating: Bool, home: String) throws(ProjectWriteError) -> Project {
+        guard request.hasRemoteFields else { return project }
+        var project = project
+        if request.clearRemote == true {
+            project.remote = nil
+            project.opensOn = .thisMac
+        } else if request.remoteServer != nil {
+            guard let server else { throw ProjectWriteError("remote: no paired server matched") }
+            if var remote = project.remote {
+                remote.serverKeyHash = server.pin
+                remote.serverName = server.name
+                project.remote = remote
+            } else {
+                let folder = RemoteFolderPrefill.folder(forLocalPath: project.rootPath.isEmpty ? nil : project.rootPath, home: home)
+                project.remote = ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: folder)
+            }
+        }
+        if let folder = request.remoteRoot {
+            guard project.remote != nil else { throw ProjectWriteError("remote-root: needs --remote; the Project has no remote") }
+            project.remote?.rootPath = folder
+        }
+        if let raw = request.opensOn {
+            switch ProjectOpensOnOption(rawValue: raw) {
+            case nil:
+                throw ProjectWriteError("opens-on: must be this-mac or remote")
+            case .thisMac?:
+                project.opensOn = .thisMac
+            case .remote?:
+                guard project.remote != nil else { throw ProjectWriteError("opens-on: remote needs --remote; the Project has no remote") }
+                project.opensOn = .remote
+            }
+        }
+        if creating, project.rootPath.isEmpty, project.opensRemotely, let here = project.remote?.rootPathOnThisMac(home: home) {
+            project.rootPath = here
+        }
+        return project
+    }
+
     private static func background(_ request: ProjectWriteRequest, current: TerminalBackgroundSettings?, imagePath: String??) throws(ProjectWriteError) -> TerminalBackgroundSettings? {
         try background(current: current, imagePath: imagePath, imageOpacityPercent: request.imageOpacityPercent, terminalOpacityPercent: request.terminalOpacityPercent)
     }

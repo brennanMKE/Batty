@@ -87,6 +87,7 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty remote output <id>` prints the end of a terminal's output.
 - `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it.
 - `batty remote terminate <id>` ends a terminal and removes it from the server's list.
+- `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty tab close` and `batty pane close` on a remote Tab disconnect; the terminal keeps running.
 
 Every command takes `--server` with a short name, a full host name, or at least 8 characters of the server's key pin. Without it, `list` and `usage` cover every server, `open` picks the server New Remote Terminal would, and the others find the terminal on any server.

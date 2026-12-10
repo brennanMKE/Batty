@@ -97,6 +97,7 @@
             <li><code>batty remote output &lt;id&gt;</code> prints the end of a terminal&#x27;s output.</li>
             <li><code>batty remote open</code> opens a new terminal on a server in a Tab (<code>--cwd</code> is a folder on the server). <code>batty remote attach &lt;id&gt;</code> opens an existing one in a Tab; add <code>--observe</code> to observe it.</li>
             <li><code>batty remote terminate &lt;id&gt;</code> ends a terminal and removes it from the server&#x27;s list.</li>
+            <li><code>batty project create</code> and <code>batty project edit</code> take <code>--remote</code> (a Paired Server), <code>--remote-root</code> (the Project&#x27;s folder on that server; quote a <code>~</code>) and <code>--opens-on this-mac|remote</code>; <code>edit</code> also takes <code>--no-remote</code>, which removes the remote so the Project opens on this Mac.</li>
             <li><code>batty tab close</code> and <code>batty pane close</code> on a remote Tab disconnect; the terminal keeps running.</li>
         </ul>
         <p>Every command takes <code>--server</code> with a short name, a full host name, or at least 8 characters of the server&#x27;s key pin. Without it, <code>list</code> and <code>usage</code> cover every server, <code>open</code> picks the server New Remote Terminal would, and the others find the terminal on any server.</p>

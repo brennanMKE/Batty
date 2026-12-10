@@ -17,14 +17,46 @@ public nonisolated struct ProjectListEntry: Codable, Sendable, Equatable {
     /// A Session opened from this Project exists in some Window.
     public let isOpen: Bool
     public let look: ProjectLookPayload?
+    /// Set only in a build with Remote Terminals, for a Project with a remote.
+    public let remote: ProjectRemotePayload?
+    /// A `ProjectOpensOnOption` raw value.
+    public let opensOn: String?
 
-    public init(id: UUID, name: String, rootPath: String, paneCount: Int, isOpen: Bool, look: ProjectLookPayload? = nil) {
+    public init(
+        id: UUID, name: String, rootPath: String, paneCount: Int, isOpen: Bool, look: ProjectLookPayload? = nil,
+        remote: ProjectRemotePayload? = nil, opensOn: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.rootPath = rootPath
         self.paneCount = paneCount
         self.isOpen = isOpen
         self.look = look
+        self.remote = remote
+        self.opensOn = opensOn
+    }
+}
+
+/// Where a Project's terminals open, as `--opens-on` takes it. Sent as its
+/// raw value: a Codable enum would grow the `batty` binary for no gain.
+public nonisolated enum ProjectOpensOnOption: String, Sendable, CaseIterable {
+    case thisMac = "this-mac"
+    case remote
+}
+
+/// A Project's server and the folder on it.
+public nonisolated struct ProjectRemotePayload: Codable, Sendable, Equatable {
+    /// The paired server's name, else the stored one.
+    public let server: String
+    /// The server's full key pin, hex.
+    public let pin: String
+    /// The folder on the server, as stored.
+    public let rootPath: String
+
+    public init(server: String, pin: String, rootPath: String) {
+        self.server = server
+        self.pin = pin
+        self.rootPath = rootPath
     }
 }
 
@@ -185,6 +217,17 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
     public var terminalOpacityPercent: Int?
     public var startupCommands: [String]?
     public var callerSessionID: UUID?
+    /// A paired server as typed: short name, hostname or pin prefix.
+    public var remoteServer: String?
+    /// `--no-remote`. Optional so a request without it keeps its bytes.
+    public var clearRemote: Bool?
+    /// The folder on the server, as typed.
+    public var remoteRoot: String?
+    /// A `ProjectOpensOnOption` raw value.
+    public var opensOn: String?
+
+    /// Whether the request sets or clears any remote field.
+    public var hasRemoteFields: Bool { remoteServer != nil || clearRemote == true || remoteRoot != nil || opensOn != nil }
 
     /// A hosted image may need downloading before the reply.
     public static let timeoutSeconds = 90
@@ -195,7 +238,8 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
         themeDark: String? = nil, themeLight: String? = nil, clearTheme: Bool = false,
         layout: LayoutSource? = nil, background: BackgroundChoice? = nil,
         imageOpacityPercent: Int? = nil, terminalOpacityPercent: Int? = nil,
-        startupCommands: [String]? = nil, callerSessionID: UUID? = nil
+        startupCommands: [String]? = nil, callerSessionID: UUID? = nil,
+        remoteServer: String? = nil, clearRemote: Bool? = nil, remoteRoot: String? = nil, opensOn: String? = nil
     ) {
         self.target = target
         self.name = name
@@ -213,6 +257,10 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
         self.terminalOpacityPercent = terminalOpacityPercent
         self.startupCommands = startupCommands
         self.callerSessionID = callerSessionID
+        self.remoteServer = remoteServer
+        self.clearRemote = clearRemote
+        self.remoteRoot = remoteRoot
+        self.opensOn = opensOn
     }
 }
 
@@ -225,14 +273,18 @@ public nonisolated struct ProjectWriteReply: Codable, Sendable, Equatable {
     public let created: Bool
     public let warnings: [String]
     /// Changed fields an open Session picks up only the next time the
-    /// Project opens (today only `layout`).
+    /// Project opens (`layout`, `remote`).
     public let appliesOnNextOpen: [String]
     /// What is now stored; nil from an app older than the field.
     public let look: ProjectLookPayload?
+    /// As in `ProjectListEntry`.
+    public let remote: ProjectRemotePayload?
+    public let opensOn: String?
 
     public init(
         id: UUID, name: String, rootPath: String, paneCount: Int, tabCount: Int, created: Bool,
-        warnings: [String], appliesOnNextOpen: [String], look: ProjectLookPayload? = nil
+        warnings: [String], appliesOnNextOpen: [String], look: ProjectLookPayload? = nil,
+        remote: ProjectRemotePayload? = nil, opensOn: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -243,5 +295,7 @@ public nonisolated struct ProjectWriteReply: Codable, Sendable, Equatable {
         self.warnings = warnings
         self.appliesOnNextOpen = appliesOnNextOpen
         self.look = look
+        self.remote = remote
+        self.opensOn = opensOn
     }
 }

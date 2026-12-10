@@ -289,16 +289,61 @@ struct CapabilitiesInputSchemaTests {
     @Test func projectCreateCommandSchemaMatchesStoredProperties() throws {
         let instance = try ProjectCreateCommand.parse(["--name", "A", "--path", "/tmp"])
         let expected = wrappedPropertyNames(of: instance).union(wrappedPropertyNames(of: instance.options))
-        #expect(Set(ProjectCreateCommand.capabilitiesInputSchema.properties.keys) == Set(expected.map(kebabCase)))
+        let schema = ProjectCreateCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        #expect(Set(schema.properties.keys) == Set(expected.map(kebabCase)))
+        assertNamesAreInvocable(schema, helpMessage: ProjectCreateCommand.helpMessage(includeHidden: true))
         assertNamesAreInvocable(ProjectCreateCommand.capabilitiesInputSchema, helpMessage: ProjectCreateCommand.helpMessage())
     }
 
     @Test func projectEditCommandSchemaMatchesStoredProperties() throws {
         let instance = try ProjectEditCommand.parse(["Demo", "--color", "red"])
         let expected = wrappedPropertyNames(of: instance).union(wrappedPropertyNames(of: instance.options))
-        #expect(Set(ProjectEditCommand.capabilitiesInputSchema.properties.keys) == Set(expected.map(kebabCase)))
+        let schema = ProjectEditCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        #expect(Set(schema.properties.keys) == Set(expected.map(kebabCase)))
+        assertNamesAreInvocable(schema, helpMessage: ProjectEditCommand.helpMessage(includeHidden: true))
         assertNamesAreInvocable(ProjectEditCommand.capabilitiesInputSchema, helpMessage: ProjectEditCommand.helpMessage())
         #expect(ProjectEditCommand.capabilitiesInputSchema.required == ["target"])
+    }
+
+    private static let projectRemoteKeys: Set<String> = ["remote", "remote-root", "opens-on", "no-remote"]
+
+    @Test func projectCreateAndEditListRemoteOptionsOnlyWithTheFlag() throws {
+        let off = FeatureFlags(sharedProjectImages: true, remoteViews: true)
+        for schema in [ProjectCreateCommand.capabilitiesInputSchema(flags: off), ProjectEditCommand.capabilitiesInputSchema(flags: off)] {
+            #expect(Set(schema.properties.keys).isDisjoint(with: Self.projectRemoteKeys))
+            #expect(!schema.conflicts.contains { Self.projectRemoteKeys.contains($0.parameter ?? "") || !Set($0.parameters ?? []).isDisjoint(with: Self.projectRemoteKeys) })
+        }
+        #expect(ProjectCreateCommand.capabilitiesInputSchema(flags: off) == ProjectCreateCommand.capabilitiesInputSchema)
+        #expect(ProjectEditCommand.capabilitiesInputSchema(flags: off) == ProjectEditCommand.capabilitiesInputSchema)
+        let create = ProjectCreateCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        #expect(Set(create.properties.keys).intersection(Self.projectRemoteKeys) == ["remote", "remote-root", "opens-on"])
+        let edit = ProjectEditCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        #expect(Set(edit.properties.keys).intersection(Self.projectRemoteKeys) == Self.projectRemoteKeys)
+        #expect(edit.properties["opens-on"]?.enumValues == ["this-mac", "remote"])
+        #expect(edit.properties["no-remote"]?.cliKind == .flag)
+        for flags in [off, Self.remoteFlagsOn] {
+            for name in ["project create", "project edit"] {
+                let verb = try #require(CapabilitiesCommand.verbs(flags: flags).first { $0.name == name })
+                #expect((verb.inputSchema.properties["remote"] != nil) == flags.listsRemoteCLI, "\(name)")
+            }
+        }
+    }
+
+    @Test func projectRemoteConflictsAreDeclared() {
+        let create = ProjectCreateCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn).conflicts
+        for key in ["remote-root", "opens-on"] {
+            #expect(create.contains { $0.kind == .requires && $0.parameter == key && $0.requiresParameter == "remote" })
+        }
+        let edit = ProjectEditCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn).conflicts
+        for key in ["remote", "remote-root", "opens-on"] {
+            #expect(edit.contains { $0.kind == .mutuallyExclusive && $0.parameters == ["no-remote", key] })
+            #expect(!edit.contains { $0.kind == .requires && $0.parameter == key })
+        }
+    }
+
+    @Test func projectOpenSchemaIsUnchangedWithTheRemoteFlag() {
+        #expect(ProjectOpenCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn) == ProjectOpenCommand.capabilitiesInputSchema)
+        #expect(ProjectListCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn) == ProjectListCommand.capabilitiesInputSchema)
     }
 
     @Test func backgroundListCommandSchemaMatchesStoredProperties() throws {

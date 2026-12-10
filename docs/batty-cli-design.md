@@ -281,6 +281,33 @@ every paired server (an id on two servers is an error naming them).
   `feature-off` or `no-servers`, naming Settings › Advanced › Remote Terminals
   (Preview). A hidden option on an existing verb prints `--<option> isn't
   available in this build`, as `pane split --server` does.
+- **Projects on a server (#0911).** `project create` and `project edit` take
+  `--remote <server>` (matched as `--server` is; the Project stores the full pin
+  and the paired name, never the typed text), `--remote-root <folder>` (the
+  folder on the server, stored as typed after trimming; it must be `~`, `~/…`
+  or `/…`, and a `~` needs quoting so the local shell doesn't expand it) and
+  `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which clears
+  the remote and sets `this-mac`, as choosing None in the Project Editor does.
+  A first remote without `--remote-root` takes `--path` written `~`-relative;
+  changing the server keeps the folder; `--opens-on` defaults to `this-mac`.
+  `create` may leave out `--path` when all three of `--remote`, `--remote-root`
+  and `--opens-on remote` are given: the local root is then the remote folder
+  read on this Mac, a warning if it's missing. `project list --json` and the
+  create/edit `--json` reply carry `remote {server, pin, rootPath}` and
+  `opensOn` only in a build with the flag and only for a Project with a remote;
+  the text output doesn't change. The one exception: a create/edit reply to a
+  request that used any of the four options always carries `opensOn`
+  (`this-mac` when the Project has no remote), and when it is missing the CLI
+  exits `1` with `this Batty ignored --<option>; update Batty`, naming the first
+  option given, because an app older than these options saves without them. A remote change is listed in
+  `appliesOnNextOpen` as `remote`. Gate: the options are hidden and refused
+  (`--remote isn't available in this build`, exit `1`) without
+  `listsRemoteCLI`; any remote field, `--no-remote` included, goes through
+  `remoteCLIRefusal()` (exit `4`), and `--remote` also needs a paired server.
+  A request without remote fields never touches the gate, so a plain edit of
+  a remote Project works with the opt-in off. `project open` has no
+  `--opens-on` override: `project edit --opens-on` plus New Local Tab covers
+  it. MCP: the same parameters on `project_create` and `project_edit`.
 - **Creates.** `remote open` creates with `purpose: agent`, so Belfry's agent
   sub-limit applies, then opens a controller Tab marked as opened by an agent
   (`pane output --tab` reads it). `open` and `attach` without `--observe` need

@@ -32,6 +32,19 @@ extension AppStateStore {
     private func writeProjectForXPC(_ request: ProjectWriteRequest, editing stored: Project?) async -> CLIOutcome<ProjectWriteReply> {
         if let problem = projectFileProblemForXPC() { return .failure(problem) }
 
+        // Only a request that touches the remote passes the gate, so a plain
+        // edit of a remote Project works with the opt-in off.
+        var remoteServer: RemoteServerRef?
+        if request.hasRemoteFields {
+            if let refusal = remoteCLIRefusal() { return .failure("remote: \(refusal.message)") }
+            if let typed = request.remoteServer {
+                switch await remoteCLIServers(named: typed) {
+                case .failure(let error): return .failure("remote: \(error.message)")
+                case .success(let servers): remoteServer = servers.first
+                }
+            }
+        }
+
         var base: Project
         var rootNeedsChoosing = false
         var captureNotes: [ProjectEditorField: String] = [:]
@@ -88,6 +101,7 @@ extension AppStateStore {
         var project: Project
         do {
             project = try ProjectWriteBuilder.apply(request, to: base, imagePath: imagePath)
+            project = try ProjectWriteBuilder.applyRemote(request, server: remoteServer, to: project, creating: stored == nil, home: NSHomeDirectory())
             if let document {
                 project.layout = try document.makeLayout(images: resolved, flags: featureFlags)
             }
@@ -113,7 +127,8 @@ extension AppStateStore {
             directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
             imageState: { projectBackgrounds.imageState(ofPath: $0) },
             captureNotes: captureNotes,
-            flags: featureFlags)
+            flags: featureFlags,
+            remoteGateOpen: remoteTerminalsEnabled)
         if !validation.isValid {
             return .failure(Self.lines(validation.errors).joined(separator: "; "))
         }
@@ -128,18 +143,26 @@ extension AppStateStore {
         var appliesOnNextOpen: [String] = []
         if let stored {
             applyProjectSave(previous: stored, saved: saved)
-            if stored.layout != saved.layout { appliesOnNextOpen = ["layout"] }
+            if stored.layout != saved.layout { appliesOnNextOpen.append("layout") }
+            if stored.remote != saved.remote || stored.opensOn != saved.opensOn { appliesOnNextOpen.append("remote") }
         }
         if let sessionSource { linkSession(sessionSource, to: saved) }
         var warnings = Self.lines(validation.warnings)
         if request.symbolName != nil, let name = saved.customSymbolName, !ProjectSymbol.exists(name) {
             warnings.append("symbol-name: \"\(name)\" is not an SF Symbol on this Mac, so the Project shows a folder; use the exact name from Apple's SF Symbols app")
         }
+        let remote = projectRemotePayload(saved)
+        // A request with remote fields always gets `opensOn`, so the CLI can tell
+        // this app from one that predates them and dropped the fields.
+        var opensOn = remote.opensOn
+        if request.hasRemoteFields, featureFlags.remoteTerminals, opensOn == nil {
+            opensOn = ProjectOpensOnOption.thisMac.rawValue
+        }
         return .success(ProjectWriteReply(
             id: saved.id, name: saved.name, rootPath: saved.rootPath,
             paneCount: saved.layout.paneCount, tabCount: saved.layout.tabCount,
             created: stored == nil, warnings: warnings, appliesOnNextOpen: appliesOnNextOpen,
-            look: projectLooksBuilder()(saved)))
+            look: projectLooksBuilder()(saved), remote: remote.remote, opensOn: opensOn))
     }
 
     private static func lines(_ messages: [ProjectEditorField: String]) -> [String] {
