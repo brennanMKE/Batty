@@ -1,5 +1,6 @@
 // SystemMetricsPaneContentTests.swift
 
+import BelfryProtocol
 import Foundation
 import Observation
 import Testing
@@ -773,5 +774,109 @@ struct SystemMetricsPaneContentTests {
         #expect(clock.pendingCount == 0)
         #expect(await clock.advance(by: .seconds(1)) == 0)
         #expect(deliveries.count == 1)
+    }
+
+    // MARK: - Remote source
+
+    private func remoteContent(_ data: FakeRemoteData, visible: Bool = true) -> SystemMetricsPaneContent {
+        let content = SystemMetricsPaneContent(server: RemoteDataFixtures.server, data: data)
+        content.setUp(visible: visible)
+        return content
+    }
+
+    private func sendSnapshot(_ data: FakeRemoteData, seq: UInt64, sampledAt: Date? = nil) throws {
+        var snapshot = RemoteDataFixtures.macSnapshot
+        if let sampledAt { snapshot.sampledAt = sampledAt }
+        let json = try RemoteDataFixtures.json(snapshot)
+        try #require(data.subscriptions.last).send(.snapshot(seq: seq, json: json))
+    }
+
+    @Test func remoteContentStartsConnectingAndPublishesStatus() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        #expect(content.server == RemoteDataFixtures.server)
+        #expect(content.remoteStatus == .connecting)
+        try sendSnapshot(data, seq: 1)
+        #expect(content.remoteStatus == .live)
+        #expect(content.snapshot == HostSnapshotMapping.snapshot(from: RemoteDataFixtures.macSnapshot))
+    }
+
+    @Test func remoteHidingPausesAndShowingResumesWithOneSnapshot() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        let subscription = try #require(data.subscriptions.last)
+        try sendSnapshot(data, seq: 1)
+        content.setVisible(false)
+        #expect(subscription.pausedValues == [true])
+        content.setVisible(true)
+        #expect(subscription.pausedValues == [true, false])
+
+        let changes = ProcessSortChangeFlag()
+        withObservationTracking {
+            _ = content.snapshot
+        } onChange: {
+            changes.fired = true
+        }
+        let fresh = Date(timeIntervalSince1970: 1_850_000_060)
+        try sendSnapshot(data, seq: 2, sampledAt: fresh)
+        #expect(changes.fired)
+        #expect(content.snapshot.sampledAt == fresh)
+        #expect(data.subscribes.count == 1)
+    }
+
+    @Test func remoteSnapshotArrivingWhileHiddenIsNotPublished() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data, visible: false)
+        defer { content.tearDown() }
+        #expect(data.subscribes.map(\.paused) == [true])
+        try sendSnapshot(data, seq: 1)
+        #expect(content.snapshot == .empty)
+    }
+
+    @Test func remoteStatusWhileHiddenIsStillRecorded() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        content.setVisible(false)
+        let error = RemoteDataFixtures.error(.unreachable)
+        try #require(data.subscriptions.last).send(.interrupted(error, attempt: 1, retrying: false))
+        #expect(content.remoteStatus == .interrupted(error, lastUpdated: nil))
+    }
+
+    @Test func remoteTearDownCancelsTheSubscription() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        let subscription = try #require(data.subscriptions.last)
+        content.tearDown()
+        #expect(subscription.cancelCount == 1)
+        #expect(content.remoteStatus == .connecting)
+    }
+
+    @Test func remoteGateOffNeverShowsThisMacsData() {
+        let data = FakeRemoteData(gateOpen: false)
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        #expect(content.remoteStatus == .gateOff)
+        #expect(content.snapshot == .empty)
+        #expect(data.subscribes.isEmpty)
+    }
+
+    @Test func equalStatusWriteDoesNotNotify() throws {
+        let data = FakeRemoteData()
+        let content = remoteContent(data)
+        defer { content.tearDown() }
+        let subscription = try #require(data.subscriptions.last)
+        subscription.send(.opened(DataOpened(service: "host", version: 1)))
+        #expect(content.remoteStatus == .live)
+        let changed = ProcessSortChangeFlag()
+        withObservationTracking {
+            _ = content.remoteStatus
+        } onChange: {
+            changed.fired = true
+        }
+        subscription.send(.opened(DataOpened(service: "host", version: 1)))
+        #expect(!changed.fired)
     }
 }

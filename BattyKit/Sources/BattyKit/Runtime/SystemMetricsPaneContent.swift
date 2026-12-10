@@ -15,10 +15,11 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 ///
 /// Publishes what an injected `SystemMetricsSource` delivers,
 /// `LocalSystemMetricsSource` by default (see it for the resource budget and
-/// the off-main sweep).
+/// the off-main sweep). With a `server`, a `RemoteSystemMetricsSource` feeds
+/// it and `remoteStatus` reports the connection.
 @MainActor
 @Observable
-public final class SystemMetricsPaneContent: PaneContentLifecycle {
+public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewStatusReporting {
     public static let sampleInterval: Duration = .seconds(1)
 
     public private(set) var snapshot: SystemMetricsSnapshot = .empty
@@ -31,13 +32,30 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle {
     /// and on each sort change.
     public private(set) var sortedProcesses: [ProcessRow] = []
 
+    /// The server this Pane reads; nil for this Mac.
+    public let server: RemoteServerRef?
+
+    /// Nil for this Mac. Written from `setUp` (model construction) and from
+    /// gateway events, never from view code. Recorded while hidden too: it is
+    /// still true when the Pane is shown again.
+    public private(set) var remoteStatus: RemoteViewStatus?
+
     private let controller = PaneLifecycleController()
     @ObservationIgnored private let source: any SystemMetricsSource
 
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
 
-    public init(source: any SystemMetricsSource) {
+    public init(source: any SystemMetricsSource, server: RemoteServerRef? = nil) {
         self.source = source
+        self.server = server
+        if let remote = source as? RemoteSystemMetricsSource {
+            remote.onStatus = { [weak self] status in self?.receive(status: status) }
+        }
+    }
+
+    public convenience init(server: RemoteServerRef, data: any RemoteDataSubscribing = GatewayRemoteData.shared,
+                            now: @escaping () -> Date = Date.init) {
+        self.init(source: RemoteSystemMetricsSource(server: server, data: data, now: now), server: server)
     }
 
     public convenience init(clock: SchedulingClock = SystemClock()) {
@@ -101,6 +119,11 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle {
         guard controller.phase == .active else { return }
         snapshot = result
         sortedProcesses = processSort.sorted(result.processes)
+    }
+
+    private func receive(status: RemoteViewStatus) {
+        guard controller.phase != .tornDown, status != remoteStatus else { return }
+        remoteStatus = status
     }
 
     // Deliberately no `deinit`-based cleanup: the #0289 lesson this

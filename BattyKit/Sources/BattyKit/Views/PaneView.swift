@@ -360,6 +360,9 @@ public struct PaneView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 paneCloseButton
+                if let server = pane.source.server {
+                    remoteHeader(server)
+                }
                 Spacer(minLength: 0)
                 if hasSiblingPanes {
                     paneDragHandle
@@ -369,6 +372,10 @@ public struct PaneView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: Self.nonTerminalHeaderHeight)
+
+            if let text = remoteViewStripText {
+                RemoteStatusStrip(text: text, paneID: pane.id)
+            }
 
             // minWidth 0 keeps the content's intrinsic width out of the
             // shell's own width, so over-wide content is clipped here
@@ -387,6 +394,31 @@ public struct PaneView: View {
         } message: {
             Text(paneCloseFailureMessage ?? "")
         }
+    }
+
+    /// *on cameron*: which server a view Pane reads. Only in the Pane's own
+    /// header; nothing goes in the Sidebar row, toolbar or menu bar.
+    private func remoteHeader(_ server: RemoteServerRef) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "network")
+            Text("on \(server.name)")
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(themeChrome?.chromeMutedForeground ?? Color.secondary)
+        .padding(.leading, 4)
+        .layoutPriority(-1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("on \(server.name)"))
+        .accessibilityIdentifier("pane-remote-header.\(pane.id)")
+    }
+
+    /// The strip line for a view Pane that reads a server and isn't live.
+    private var remoteViewStripText: String? {
+        guard let reporting = pane.content as? any RemoteViewStatusReporting,
+              let server = reporting.server, let status = reporting.remoteStatus else { return nil }
+        return RemoteViewStatusText.strip(status, server: server.name)
     }
 
     /// The non-terminal kind's real content, where one has landed

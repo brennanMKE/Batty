@@ -278,6 +278,27 @@ struct HostLayoutViewPaneTests {
         #expect(snapshot.restorable.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
     }
 
+    @Test func remoteSystemMetricsPaneIsNotCaptured() throws {
+        let local = metricsPane()
+        let source = PaneSource.server(RemoteServerRef(pin: "aa11bb22", name: "gordon"))
+        let data = FakeRemoteData()
+        let remote = PaneRuntime(kind: .systemMetrics, source: source, isSessionSelected: false) { _ in
+            SystemMetricsPaneContent(server: RemoteServerRef(pin: "aa11bb22", name: "gordon"), data: data)
+        }
+        // Without the Pane's source too: the content alone also keeps it out.
+        let remoteContentOnly = PaneRuntime(kind: .systemMetrics, isSessionSelected: false) { _ in
+            SystemMetricsPaneContent(server: RemoteServerRef(pin: "aa11bb22", name: "gordon"), data: data)
+        }
+        defer { [local, remote, remoteContentOnly].forEach { $0.content?.tearDown() } }
+        let snapshot = try roundTrip([
+            SessionRuntime(title: "Metrics", tree: split(local, remote)),
+            SessionRuntime(title: "Remote", tree: SplitTree(root: .leaf(remoteContentOnly))),
+        ])
+        let panes = try #require(snapshot.windowsWithViews?.first?.sessions.first?.layout.panes)
+        #expect(panes.map(\.id) == [local.id])
+        #expect(snapshot.windowsWithViews?.first?.sessions.count == 1)
+    }
+
     @Test func unknownViewKindDropsOnlyThatPane() throws {
         let terminalPaneID = UUID(), tabID = UUID()
         let terminal = HostLayoutSnapshot.Pane(id: terminalPaneID, isHidden: false, activeTabID: tabID, tabs: [HostLayoutSnapshot.Tab(id: tabID)])

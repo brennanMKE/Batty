@@ -16,7 +16,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// Git Status, Process Status and System Metrics Panes go in a second, full
 /// copy, `windowsWithViews`, written only when it differs: an older build
 /// ignores that key and restores the terminals as before, rather than
-/// rebuilding each view Pane as a new shell.
+/// rebuilding each view Pane as a new shell. A view Pane that reads a server
+/// isn't captured, so it never comes back reading this Mac.
 ///
 /// Every field added after schema 1 is optional, so a file written before it
 /// still decodes, and an older Batty ignores the keys it doesn't know.
@@ -372,9 +373,10 @@ extension HostLayoutSnapshot {
 
     /// A view Pane is kept only when its content is the local one of its
     /// kind, so a placeholder standing in for another kind of content
-    /// isn't restored as a local view.
+    /// isn't restored as a local view. Nor is one that reads a server.
     @MainActor
     private static func capture(pane: PaneRuntime, includeViews: Bool) -> Pane? {
+        if pane.kind != .terminal, pane.source != .thisMac { return nil }
         switch pane.kind {
         case .terminal:
             // Remote Tabs would come back as local shells; they aren't restored.
@@ -408,7 +410,7 @@ extension HostLayoutSnapshot {
         case .systemMetrics:
             guard includeViews else { return nil }
             guard let content = pane.content else { return viewPane(pane) }
-            guard let metrics = content as? SystemMetricsPaneContent else { return nil }
+            guard let metrics = content as? SystemMetricsPaneContent, metrics.server == nil else { return nil }
             return viewPane(pane, metricsSort: metrics.processSort == .default ? nil : MetricsSort(metrics.processSort))
         case .lmStudioDashboard, .unavailable:
             return nil

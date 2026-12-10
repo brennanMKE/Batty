@@ -37,6 +37,9 @@ public nonisolated struct MemoryReading: Equatable, Sendable {
     public let wiredBytes: UInt64
     public let compressedBytes: UInt64
     public let pressureLevel: PressureLevel
+    /// False when the source doesn't report active, wired and compressed
+    /// (a Linux server); those three are then 0 and not shown.
+    public let hasBreakdown: Bool
 
     public init(
         totalBytes: UInt64,
@@ -45,7 +48,8 @@ public nonisolated struct MemoryReading: Equatable, Sendable {
         activeBytes: UInt64,
         wiredBytes: UInt64,
         compressedBytes: UInt64,
-        pressureLevel: PressureLevel
+        pressureLevel: PressureLevel,
+        hasBreakdown: Bool = true
     ) {
         self.totalBytes = totalBytes
         self.usedBytes = usedBytes
@@ -54,6 +58,7 @@ public nonisolated struct MemoryReading: Equatable, Sendable {
         self.wiredBytes = wiredBytes
         self.compressedBytes = compressedBytes
         self.pressureLevel = pressureLevel
+        self.hasBreakdown = hasBreakdown
     }
 
     public static let unavailable = MemoryReading(

@@ -79,6 +79,30 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    /// Two System Metrics Panes on one server: the gateway opens `host/1`
+    /// on Belfry once, and both get its snapshot.
+    @MainActor
+    @Test func twoRemoteSystemMetricsSourcesShareOneBelfrySubscription() async throws {
+        let host = FakeHostDataService()
+        let hub = DataHub(services: [host], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
+        let harness = try await EndToEndHarness(dataHub: hub)
+        let data = GatewayRemoteData(client: harness.client, isEnabled: { true })
+        let server = RemoteServerRef(pin: harness.target.pin, name: "loopback")
+        let first = RemoteSystemMetricsSource(server: server, data: data)
+        let second = RemoteSystemMetricsSource(server: server, data: data)
+        let firstSnapshots = AsyncMailbox<SystemMetricsSnapshot>()
+        let secondSnapshots = AsyncMailbox<SystemMetricsSnapshot>()
+        first.start(interval: .seconds(1), paused: false) { firstSnapshots.put($0) }
+        #expect(await firstSnapshots.next()?.cpu.coreCount == 6)
+        second.start(interval: .seconds(1), paused: false) { secondSnapshots.put($0) }
+        #expect(await secondSnapshots.next()?.cpu.coreCount == 6)
+        #expect(host.subscribeCount == 1)
+        #expect(await hub.producerCount == 1)
+        first.stop()
+        second.stop()
+        await harness.shutdown()
+    }
+
     @Test func handOffReconnectsAndResubscribes() async throws {
         let hub = makeHub()
         let harness = try await EndToEndHarness(dataHub: hub)
@@ -119,5 +143,28 @@ nonisolated struct GatewayDataEndToEndTests {
         let value: JSONValue = .object(["text": .string("hi")])
         #expect(try await subscribed.handle.request(DataRequest(name: "echo", params: value)) == value)
         await harness.shutdown()
+    }
+}
+
+/// `host/1` with one fixed snapshot, counting the opens Belfry is asked for.
+private nonisolated final class FakeHostDataService: DataService, @unchecked Sendable {
+    let name = "host"
+    let version = HostService.version
+    private let lock = NSLock()
+    private var subscribes = 0
+
+    var subscribeCount: Int { lock.withLock { subscribes } }
+
+    func subscribe(_ open: DataOpen, for caller: Caller) async throws(DataError) -> DataSubscriptionPlan {
+        guard open.topic == HostService.topic else { throw DataError(code: .unknownRequest) }
+        guard let params = try? (open.params ?? .null).decode(HostParams.self) else { throw DataError(code: .badParams) }
+        lock.withLock { subscribes += 1 }
+        let snapshot = HostSnapshot(cpu: .init(coreCount: 6), memory: .init(totalBytes: 100, usedBytes: 40),
+                                    load: .init(one: 1, five: 1, fifteen: 1), uptimeSeconds: 1,
+                                    sampledAt: Date(timeIntervalSince1970: 1_850_000_000))
+        return DataSubscriptionPlan(opened: DataOpened(service: name, version: version), source: "host",
+                                    interval: .seconds(params.interval ?? HostService.defaultIntervalSeconds)) {
+            try BelfryJSON.encoder().encode(snapshot)
+        }
     }
 }

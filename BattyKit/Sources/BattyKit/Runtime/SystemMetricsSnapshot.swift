@@ -126,6 +126,9 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
     public let loadAverage: LoadAverage
     public let processes: [ProcessRow]
     public let sampledAt: Date?
+    /// False when the source doesn't report a thermal state; `thermalState`
+    /// is then `.nominal` and not shown.
+    public let hasThermalState: Bool
 
     public init(
         thermalState: ProcessInfo.ThermalState,
@@ -134,7 +137,8 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         memory: MemoryReading,
         loadAverage: LoadAverage,
         processes: [ProcessRow],
-        sampledAt: Date?
+        sampledAt: Date?,
+        hasThermalState: Bool = true
     ) {
         self.thermalState = thermalState
         self.smc = smc
@@ -143,6 +147,7 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         self.loadAverage = loadAverage
         self.processes = processes
         self.sampledAt = sampledAt
+        self.hasThermalState = hasThermalState
     }
 
     /// The pre-first-sample state — `SystemMetricsPaneContent` starts here

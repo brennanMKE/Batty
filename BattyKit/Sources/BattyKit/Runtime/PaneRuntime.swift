@@ -83,6 +83,12 @@ public final class PaneRuntime: Identifiable {
     /// `init`, alongside `kind`, and never mutated.
     public let content: (any PaneContentLifecycle)?
 
+    /// Where a view Pane reads its data. Set once at `init`, alongside
+    /// `kind`; changing it means rebuilding the content, which this type
+    /// doesn't do. A Pane with a server source is built with a matching
+    /// `contentFactory` (`makeContent(for:source:)`).
+    public let source: PaneSource
+
     /// This Pane's terminal background. `nil` follows the Session's override,
     /// then the app-wide default; a non-nil value is complete and ignores later
     /// changes to either. `snapshot()` doesn't carry it; a Project restores it
@@ -145,12 +151,26 @@ public final class PaneRuntime: Identifiable {
         }
     }
 
+    /// `makeContent(for:)` for a Pane that reads `source`. The only place a
+    /// server source builds remote content; pass it as `contentFactory`
+    /// together with the same `source` to `init`. Exhaustive, like
+    /// `makeContent(for:)`.
+    public static func makeContent(for kind: PaneContentKind, source: PaneSource) -> (any PaneContentLifecycle)? {
+        guard case .server(let server) = source else { return makeContent(for: kind) }
+        switch kind {
+        case .systemMetrics: return SystemMetricsPaneContent(server: server)
+        case .gitStatus, .processStatus: return RemoteViewUnavailablePaneContent(kind: kind, server: server)
+        case .terminal, .lmStudioDashboard, .unavailable: return makeContent(for: kind)
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         tabs: [TabRuntime]? = nil,
         unseenBellCount: Int = 0,
         isHidden: Bool = false,
         kind: PaneContentKind = .terminal,
+        source: PaneSource = .thisMac,
         isSessionSelected: Bool = true,
         tabBackgroundGate: AppWideBackgroundGate = .live,
         contentFactory: @MainActor (PaneContentKind) -> (any PaneContentLifecycle)? = PaneRuntime.makeContent
@@ -198,6 +218,7 @@ public final class PaneRuntime: Identifiable {
         // selected" to supply.
         content?.setUp(visible: !isHidden && isSessionSelected)
         self.kind = kind
+        self.source = source
     }
 
     /// A `Pane` value-type snapshot suitable for workspace persistence.

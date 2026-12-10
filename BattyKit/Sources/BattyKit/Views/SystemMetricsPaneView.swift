@@ -16,6 +16,7 @@ import SwiftUI
 /// model-owned" split between model and view.
 public struct SystemMetricsPaneView: View {
     @Environment(\.themeChrome) private var themeChrome
+    @Environment(\.openSettings) private var openSettings
 
     let content: SystemMetricsPaneContent
 
@@ -37,8 +38,15 @@ public struct SystemMetricsPaneView: View {
             // read by this view. A first-sample gate is the fix: nothing
             // that looks like a measurement renders until one actually
             // exists.
-            if content.snapshot.sampledAt == nil {
-                waitingForFirstSample
+            if let server = content.server, content.remoteStatus == .gateOff {
+                remoteState(message: RemoteViewStatusText.gateOff(server: server.name), offersSettings: true,
+                            identifier: "system-metrics-remote-gate-off")
+            } else if content.snapshot.sampledAt == nil {
+                if let server = content.server {
+                    remoteWaiting(server)
+                } else {
+                    waitingForFirstSample
+                }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     statusRow
@@ -51,6 +59,7 @@ public struct SystemMetricsPaneView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .opacity(isDimmed ? 0.45 : 1)
             }
         }
         .accessibilityIdentifier("system-metrics-pane")
@@ -66,6 +75,64 @@ public struct SystemMetricsPaneView: View {
         .frame(maxWidth: .infinity, minHeight: 220)
         .padding()
         .accessibilityIdentifier("system-metrics-waiting")
+    }
+
+    // MARK: - Remote states
+
+    private var isRemote: Bool { content.server != nil }
+
+    /// The last snapshot of a server that can't be reached, or that stopped.
+    private var isDimmed: Bool {
+        switch content.remoteStatus {
+        case .interrupted?, .stopped?: true
+        default: false
+        }
+    }
+
+    @ViewBuilder
+    private func remoteWaiting(_ server: RemoteServerRef) -> some View {
+        switch content.remoteStatus {
+        case .stopped(let error)?:
+            remoteState(message: error.message, offersSettings: error.remedy == .openSettings,
+                        identifier: "system-metrics-remote-stopped")
+        case .interrupted?:
+            VStack(spacing: 8) {
+                Image(systemName: "network.slash")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 220)
+            .padding()
+            .accessibilityIdentifier("system-metrics-waiting")
+        default:
+            VStack(spacing: 8) {
+                ProgressView()
+                Text(RemoteViewStatusText.connecting(server: server.name))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 220)
+            .padding()
+            .accessibilityIdentifier("system-metrics-waiting")
+        }
+    }
+
+    private func remoteState(message: String, offersSettings: Bool, identifier: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "network.slash")
+                .font(.system(size: 32))
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            if offersSettings {
+                Button("Open Settings\u{2026}") { openSettings() }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 220)
+        .padding()
+        .accessibilityIdentifier(identifier)
     }
 
     // MARK: - Status row
@@ -90,13 +157,13 @@ public struct SystemMetricsPaneView: View {
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .fixedSize()
-                refresh
+                if !isRemote { refresh }
             }
             HStack(spacing: 8) {
                 thermalChip
                 pressureChip
                 Spacer(minLength: 8)
-                refresh
+                if !isRemote { refresh }
             }
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -104,13 +171,16 @@ public struct SystemMetricsPaneView: View {
                     pressureChip
                 }
                 Spacer(minLength: 8)
-                refresh
+                if !isRemote { refresh }
             }
         }
     }
 
+    @ViewBuilder
     private var thermalChip: some View {
-        StatusBadge(text: thermalStateLabel, systemImage: "thermometer.medium", color: thermalStateColor)
+        if content.snapshot.hasThermalState {
+            StatusBadge(text: thermalStateLabel, systemImage: "thermometer.medium", color: thermalStateColor)
+        }
     }
 
     private var thermalStateLabel: String {
@@ -133,8 +203,11 @@ public struct SystemMetricsPaneView: View {
         }
     }
 
+    @ViewBuilder
     private var pressureChip: some View {
-        StatusBadge(text: "Memory pressure: \(pressureLabel)", color: pressureColor)
+        if !(isRemote && content.snapshot.memory.pressureLevel == .unknown) {
+            StatusBadge(text: "Memory pressure: \(pressureLabel)", color: pressureColor)
+        }
     }
 
     private var pressureLabel: String {
@@ -168,18 +241,28 @@ public struct SystemMetricsPaneView: View {
                 sub: "\(content.snapshot.cpu.coreCount) cores"
             )
             metricTile(label: "Memory used", value: SystemMetricsFormatting.bytes(content.snapshot.memory.usedBytes), sub: "of \(SystemMetricsFormatting.bytes(content.snapshot.memory.totalBytes))")
-            metricTile(label: "Compressed", value: SystemMetricsFormatting.bytes(content.snapshot.memory.compressedBytes), sub: "never counted as \u{201C}free\u{201D}")
-            metricTile(
-                label: "CPU Temperature",
-                value: content.snapshot.smc.cpuTemperatureCelsius.map(SystemMetricsFormatting.celsius) ?? "\u{2014}",
-                sub: content.snapshot.smc.cpuTemperatureDetail ?? (content.snapshot.smc.unavailableReason?.copy ?? "Not available on this Mac")
-            )
-            metricTile(
-                label: "Fan",
-                value: content.snapshot.smc.fanRPM.map(SystemMetricsFormatting.rpm) ?? "\u{2014}",
-                sub: content.snapshot.smc.fanCount.map { "\($0) fan\($0 == 1 ? "" : "s")" } ?? (content.snapshot.smc.fanUnavailableReason?.fanCopy ?? "Not available on this Mac")
-            )
+            if content.snapshot.memory.hasBreakdown {
+                metricTile(label: "Compressed", value: SystemMetricsFormatting.bytes(content.snapshot.memory.compressedBytes), sub: "never counted as \u{201C}free\u{201D}")
+            }
+            // A server reports no temperatures or fans.
+            if !isRemote {
+                smcTiles
+            }
         }
+    }
+
+    @ViewBuilder
+    private var smcTiles: some View {
+        metricTile(
+            label: "CPU Temperature",
+            value: content.snapshot.smc.cpuTemperatureCelsius.map(SystemMetricsFormatting.celsius) ?? "\u{2014}",
+            sub: content.snapshot.smc.cpuTemperatureDetail ?? (content.snapshot.smc.unavailableReason?.copy ?? "Not available on this Mac")
+        )
+        metricTile(
+            label: "Fan",
+            value: content.snapshot.smc.fanRPM.map(SystemMetricsFormatting.rpm) ?? "\u{2014}",
+            sub: content.snapshot.smc.fanCount.map { "\($0) fan\($0 == 1 ? "" : "s")" } ?? (content.snapshot.smc.fanUnavailableReason?.fanCopy ?? "Not available on this Mac")
+        )
     }
 
     private static let tileMinWidth: CGFloat = 128
@@ -251,12 +334,17 @@ public struct SystemMetricsPaneView: View {
         return VStack(alignment: .leading, spacing: 6) {
             GeometryReader { proxy in
                 HStack(spacing: 0) {
-                    Rectangle().fill(colors.accent)
-                        .frame(width: proxy.size.width * CGFloat(memory.activeBytes) / CGFloat(total))
-                    Rectangle().fill(Color.purple)
-                        .frame(width: proxy.size.width * CGFloat(memory.wiredBytes) / CGFloat(total))
-                    Rectangle().fill(Color.orange)
-                        .frame(width: proxy.size.width * CGFloat(memory.compressedBytes) / CGFloat(total))
+                    if memory.hasBreakdown {
+                        Rectangle().fill(colors.accent)
+                            .frame(width: proxy.size.width * CGFloat(memory.activeBytes) / CGFloat(total))
+                        Rectangle().fill(Color.purple)
+                            .frame(width: proxy.size.width * CGFloat(memory.wiredBytes) / CGFloat(total))
+                        Rectangle().fill(Color.orange)
+                            .frame(width: proxy.size.width * CGFloat(memory.compressedBytes) / CGFloat(total))
+                    } else {
+                        Rectangle().fill(colors.accent)
+                            .frame(width: proxy.size.width * CGFloat(min(memory.usedBytes, total)) / CGFloat(total))
+                    }
                 }
             }
             .frame(height: 10)
@@ -264,9 +352,13 @@ public struct SystemMetricsPaneView: View {
             .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: 14, alignment: .leading)], alignment: .leading, spacing: 4) {
-                memoryLegendItem(color: colors.accent, label: "Active", bytes: memory.activeBytes)
-                memoryLegendItem(color: .purple, label: "Wired", bytes: memory.wiredBytes)
-                memoryLegendItem(color: .orange, label: "Compressed", bytes: memory.compressedBytes)
+                if memory.hasBreakdown {
+                    memoryLegendItem(color: colors.accent, label: "Active", bytes: memory.activeBytes)
+                    memoryLegendItem(color: .purple, label: "Wired", bytes: memory.wiredBytes)
+                    memoryLegendItem(color: .orange, label: "Compressed", bytes: memory.compressedBytes)
+                } else {
+                    memoryLegendItem(color: colors.accent, label: "Used", bytes: memory.usedBytes)
+                }
                 memoryLegendItem(color: .secondary.opacity(0.3), label: "Free", bytes: memory.freeBytes)
             }
             .font(.caption2)
@@ -306,7 +398,24 @@ public struct SystemMetricsPaneView: View {
 
     // MARK: - Process list
 
+    @ViewBuilder
     private var processSection: some View {
+        if let server = content.server {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("PROCESSES")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text("\(server.name)\u{2019}s processes aren\u{2019}t listed here.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("system-metrics-remote-processes-note")
+            }
+        } else {
+            localProcessSection
+        }
+    }
+
+    private var localProcessSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("PROCESSES")
