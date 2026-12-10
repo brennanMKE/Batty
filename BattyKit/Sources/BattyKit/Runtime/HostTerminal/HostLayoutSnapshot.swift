@@ -400,7 +400,7 @@ extension HostLayoutSnapshot {
                 projectSeed: pane.projectBackgroundSeed.map(Seed.init)
             )
         case .gitStatus:
-            guard includeViews, let content = pane.content as? GitStatusPaneContent else { return nil }
+            guard includeViews, let content = pane.content as? GitStatusPaneContent, content.server == nil else { return nil }
             return viewPane(pane, gitStatusPath: content.directoryPath)
         case .processStatus:
             guard includeViews else { return nil }

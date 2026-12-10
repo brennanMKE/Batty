@@ -22,7 +22,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 ///   it only records the path.
 /// - `stop()` is final, synchronous and idempotent. Nothing is delivered after
 ///   it returns.
-/// - `diff` is a request, `nil` on any failure.
+/// - `diff` is a request; failures come back as `.unavailable`.
 /// - Every delivery is a main-actor call, never made from `body`, `onAppear`,
 ///   geometry or focus callbacks (`docs/swiftui-observation-rules.md`).
 /// - The delivered type is Batty's own `GitStatusPaneState`; a remote source
@@ -41,7 +41,7 @@ public protocol GitStatusSource: AnyObject {
     func refresh() async
     func retarget(path: String)
     func stop()
-    func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String?
+    func diff(atPath path: String, entry: GitStatusFileEntry, staged: Bool) async -> GitDiffPeek
 }
 
 /// Watches and scans a folder on this Mac with a `GitStatusWatching` and a
@@ -170,8 +170,11 @@ public final class LocalGitStatusSource: GitStatusSource {
         onRefreshing = nil
     }
 
-    public func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String? {
-        await scanner.diff(atPath: path, relativeFilePath: relativeFilePath, staged: staged)
+    public func diff(atPath path: String, entry: GitStatusFileEntry, staged: Bool) async -> GitDiffPeek {
+        guard let text = await scanner.diff(atPath: path, relativeFilePath: entry.path, staged: staged) else {
+            return .unavailable(nil)
+        }
+        return .text(text, truncated: false)
     }
 
     // MARK: Activation / suspension

@@ -127,6 +127,9 @@ public nonisolated struct GitStatusSnapshot: Sendable, Equatable {
     public var untracked: [GitStatusFileEntry]
     public var worktrees: [GitWorktreeEntry]
     public var updatedAt: Date
+    /// Entries a server counted but didn't send, per list. Always `.none`
+    /// for this Mac.
+    public var omitted: GitStatusOmittedCounts
 
     public init(
         repoName: String,
@@ -145,7 +148,8 @@ public nonisolated struct GitStatusSnapshot: Sendable, Equatable {
         unstaged: [GitStatusFileEntry] = [],
         untracked: [GitStatusFileEntry] = [],
         worktrees: [GitWorktreeEntry] = [],
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        omitted: GitStatusOmittedCounts = .none
     ) {
         self.repoName = repoName
         self.repositoryToplevel = repositoryToplevel
@@ -164,7 +168,35 @@ public nonisolated struct GitStatusSnapshot: Sendable, Equatable {
         self.untracked = untracked
         self.worktrees = worktrees
         self.updatedAt = updatedAt
+        self.omitted = omitted
     }
+}
+
+/// How many entries of each list a server left out of a snapshot.
+public nonisolated struct GitStatusOmittedCounts: Sendable, Equatable {
+    public var conflicted: Int
+    public var staged: Int
+    public var unstaged: Int
+    public var untracked: Int
+
+    public init(conflicted: Int = 0, staged: Int = 0, unstaged: Int = 0, untracked: Int = 0) {
+        self.conflicted = conflicted
+        self.staged = staged
+        self.unstaged = unstaged
+        self.untracked = untracked
+    }
+
+    public static let none = GitStatusOmittedCounts()
+}
+
+/// The inline diff peek's content.
+public nonisolated enum GitDiffPeek: Sendable, Equatable {
+    /// `""` means the file has no change in that view. `truncated` means the
+    /// server cut the text short.
+    case text(String, truncated: Bool)
+    case binary
+    /// Nil shows the generic "No diff available."
+    case unavailable(String?)
 }
 
 /// One worktree from `git worktree list --porcelain -z`. `isCurrent` is set
@@ -219,6 +251,13 @@ public nonisolated enum GitStatusPaneState: Sendable, Equatable {
     case notARepository(path: String)
     case snapshot(GitStatusSnapshot)
     case scanFailed(String)
+    /// A server folder that doesn't exist, as typed. Only a remote source
+    /// delivers it.
+    case folderMissing(path: String)
+    /// A server folder macOS guards with a privacy prompt, waiting for the
+    /// person to confirm before anything reads it. Only a remote source
+    /// delivers it.
+    case protectedFolder(path: String)
 }
 
 /// Pure parser for `git --no-optional-locks status --porcelain=v2 --branch
@@ -478,16 +517,22 @@ public nonisolated enum GitWorktreeListParser {
     /// after symlink resolution, so `/tmp` and `/private/tmp` agree) is marked
     /// current. A bare entry is never current.
     public static func ordered(_ entries: [GitWorktreeEntry], currentPath: String) -> [GitWorktreeEntry] {
-        guard let first = entries.first else { return [] }
         let normalizedCurrent = normalized(currentPath)
-        let linked = entries.dropFirst().sorted {
-            $0.path.localizedStandardCompare($1.path) == .orderedAscending
-        }
-        return ([first] + linked).map { entry in
+        return sortedLinkedFirst(entries).map { entry in
             var marked = entry
             marked.isCurrent = !entry.isBare && normalized(entry.path) == normalizedCurrent
             return marked
         }
+    }
+
+    /// The first entry (the main worktree), then the rest sorted by path.
+    /// Pure: it never touches the filesystem, so it suits a server's paths.
+    public static func sortedLinkedFirst(_ entries: [GitWorktreeEntry]) -> [GitWorktreeEntry] {
+        guard let first = entries.first else { return [] }
+        let linked = entries.dropFirst().sorted {
+            $0.path.localizedStandardCompare($1.path) == .orderedAscending
+        }
+        return [first] + linked
     }
 
     private static func normalized(_ path: String) -> String {

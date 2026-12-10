@@ -209,8 +209,11 @@ private nonisolated final class RecordingScanner: GitStatusScanning, @unchecked 
         return nextResult
     }
 
+    /// When true, `diff` fails (nil), as the real scanner does on any error.
+    var diffFails = false
+
     func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String? {
-        "diff for \(relativeFilePath)"
+        diffFails ? nil : "diff for \(relativeFilePath)"
     }
 
     func terminateIfRunning() { terminateIfRunningCount += 1 }
@@ -890,10 +893,10 @@ private final class FakeGitStatusSource: GitStatusSource {
 
     func stop() { stopCount += 1 }
 
-    func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String? {
-        diffRequests.append((path, relativeFilePath, staged))
+    func diff(atPath path: String, entry: GitStatusFileEntry, staged: Bool) async -> GitDiffPeek {
+        diffRequests.append((path, entry.path, staged))
         onDiffCalled?()
-        return nextDiff
+        return nextDiff.map { .text($0, truncated: false) } ?? .unavailable(nil)
     }
 
     func deliver(_ state: GitStatusPaneState) { onState?(state) }
@@ -1073,6 +1076,15 @@ struct GitStatusSourceContentTests {
         content.setVisible(true)
 
         #expect(!changed.fired)
+    }
+
+    @Test func localNilDiffIsUnavailable() async {
+        let scanner = RecordingScanner()
+        let source = LocalGitStatusSource(scanner: scanner)
+        let entry = GitStatusFileEntry(path: "a.txt", statusKind: .modified)
+        #expect(await source.diff(atPath: "/repo", entry: entry, staged: false) == .text("diff for a.txt", truncated: false))
+        scanner.diffFails = true
+        #expect(await source.diff(atPath: "/repo", entry: entry, staged: false) == .unavailable(nil))
     }
 
     @Test func deferredTeardownWithANonWaitingSourceIsANoOp() {

@@ -16,7 +16,6 @@ import SwiftUI
 /// model-owned" split between model and view.
 public struct SystemMetricsPaneView: View {
     @Environment(\.themeChrome) private var themeChrome
-    @Environment(\.openSettings) private var openSettings
 
     let content: SystemMetricsPaneContent
 
@@ -117,22 +116,7 @@ public struct SystemMetricsPaneView: View {
     }
 
     private func remoteState(message: String, offersSettings: Bool, identifier: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "network.slash")
-                .font(.system(size: 32))
-                .foregroundStyle(.secondary)
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-            if offersSettings {
-                Button("Open Settings\u{2026}") { openSettings() }
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding()
-        .accessibilityIdentifier(identifier)
+        RemoteViewStateView(message: message, offersSettings: offersSettings, identifier: identifier)
     }
 
     // MARK: - Status row

@@ -1,0 +1,435 @@
+// RemoteGitStatusSource.swift
+
+import BelfryProtocol
+import Foundation
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteGitStatusSource")
+
+/// Reads a repository on a paired server through Belfry's `git/1 status`
+/// subscription. The server watches and scans and pushes state, so there is
+/// no watcher, timer or rescan here. It never falls back to this Mac: with the
+/// remote views gate closed it reports `.gateOff` and holds nothing.
+///
+/// The path is the server's, sent as typed: no `~` expansion, standardizing or
+/// symlink resolution on this Mac. A folder macOS guards on the server is
+/// judged from its text alone and waits for `confirmProtectedFolder()` before
+/// anything is sent, because any lookup there raises the prompt on the
+/// server's screen.
+@MainActor
+public final class RemoteGitStatusSource: GitStatusSource {
+    public let server: RemoteServerRef
+    /// Set by the content before `start`. Main-actor calls, from `start`,
+    /// `setPaused`, `retarget` and gateway events.
+    public var onStatus: (@MainActor (RemoteViewStatus) -> Void)?
+
+    private let data: any RemoteDataSubscribing
+    private let now: () -> Date
+
+    private var path = ""
+    private var onState: (@MainActor (GitStatusPaneState) -> Void)?
+    private var isPaused = true
+    private var isStopped = false
+    /// The git subscription ended; nothing resubscribes until a retarget.
+    private var isEnded = false
+    /// Protected folders the person said to read, for this source's lifetime.
+    private var confirmedPaths: Set<String> = []
+    private var git: (any RemoteDataSubscription)?
+    private var files: (any RemoteDataSubscription)?
+    private var filesOpened = false
+    private var pendingStatPath: String?
+    /// The last git state was `notARepository` and no stat has answered for it.
+    private var needsStat = false
+    private var statTask: Task<Void, Never>?
+    /// The last delivered snapshot's `seq` since the latest `opened`.
+    private var lastSeq: UInt64?
+    private var lastUpdated: Date?
+    /// Counts delivered git updates, so a stat answer older than the latest one is dropped.
+    private var gitUpdateCount = 0
+    /// Bumped on every pause, retarget and stop, so a late stat answer is dropped.
+    private var generation = 0
+
+    public init(server: RemoteServerRef, data: any RemoteDataSubscribing = GatewayRemoteData.shared,
+                now: @escaping () -> Date = Date.init) {
+        self.server = server
+        self.data = data
+        self.now = now
+    }
+
+    /// The open every Pane builds for `path`, byte for byte, so the gateway
+    /// shares one Belfry subscription between them.
+    public static func statusOpen(path: String) -> DataOpen {
+        DataOpen(service: "git", version: GitService.version, topic: GitService.statusTopic,
+                 params: try? JSONValue(encoding: GitStatusParams(path: path)))
+    }
+
+    public static let filesOpen = DataOpen(service: "files", version: FilesService.version, topic: FilesService.topic, params: nil)
+
+    // MARK: GitStatusSource
+
+    public func start(
+        path: String,
+        paused: Bool,
+        onState: @escaping @MainActor (GitStatusPaneState) -> Void,
+        onRefreshing: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard !isStopped else { return }
+        self.path = path
+        self.onState = onState
+        isPaused = paused
+        if !paused {
+            begin()
+        }
+    }
+
+    public func setPaused(_ paused: Bool) {
+        guard !isStopped, paused != isPaused else { return }
+        isPaused = paused
+        if paused {
+            generation += 1
+            cancelStat()
+            git?.setPaused(true)
+        } else if let git {
+            git.setPaused(false)
+            if needsStat {
+                statForMissingFolder()
+            }
+        } else {
+            begin()
+        }
+    }
+
+    /// The server rescans on its own; there is nothing to ask for.
+    public func refresh() async {}
+
+    public func retarget(path: String) {
+        guard !isStopped else { return }
+        generation += 1
+        cancelStat()
+        git?.cancel()
+        git = nil
+        isEnded = false
+        needsStat = false
+        lastSeq = nil
+        lastUpdated = nil
+        self.path = path
+        if !isPaused {
+            begin()
+        }
+    }
+
+    public func stop() {
+        guard !isStopped else { return }
+        isStopped = true
+        generation += 1
+        cancelStat()
+        git?.cancel()
+        git = nil
+        files?.cancel()
+        files = nil
+        onState = nil
+        onStatus = nil
+    }
+
+    public func diff(atPath path: String, entry: GitStatusFileEntry, staged: Bool) async -> GitDiffPeek {
+        if entry.path.contains("\u{FFFD}") || entry.origPath?.contains("\u{FFFD}") == true {
+            return .unavailable(GitStatusRemoteText.diffUnreadableName)
+        }
+        guard GitDiffParams.isRelativePath(entry.path), entry.origPath.map(GitDiffParams.isRelativePath) ?? true else {
+            return .unavailable(nil)
+        }
+        guard let git else { return .unavailable(nil) }
+        let params = try? JSONValue(encoding: GitDiffParams(file: entry.path, staged: staged, origPath: entry.origPath))
+        let answer: JSONValue
+        do {
+            answer = try await git.request(DataRequest(name: GitService.Request.diff, params: params))
+        } catch {
+            switch error.kind {
+            case .timedOut: return .unavailable(GitStatusRemoteText.diffTimedOut(server: server.name))
+            case .gone: return .unavailable(GitStatusRemoteText.diffGone(server: server.name))
+            case .cancelled: return .unavailable(nil)
+            default:
+                logger.notice("diff on \(self.server.logLabel, privacy: .public) failed: \(error.kind.rawValue, privacy: .public)")
+                return .unavailable(error.message)
+            }
+        }
+        guard let diff = try? answer.decode(GitDiff.self) else {
+            logger.error("diff answer from \(self.server.logLabel, privacy: .public) didn't decode")
+            return .unavailable(nil)
+        }
+        if diff.binary { return .binary }
+        return .text(diff.text ?? "", truncated: diff.truncated)
+    }
+
+    // MARK: Protected folders
+
+    /// The person chose to read a protected folder. Remembered for this
+    /// source's lifetime, so a pause, resume or retarget back doesn't ask again.
+    public func confirmProtectedFolder() {
+        guard !isStopped else { return }
+        confirmedPaths.insert(path)
+        onState?(.loading)
+        if !isPaused {
+            subscribeGit()
+        }
+    }
+
+    // MARK: Git subscription
+
+    private func begin() {
+        guard !isStopped, !isEnded else { return }
+        if ProtectedServerPath.mayPrompt(path), !confirmedPaths.contains(path) {
+            logger.info("protected folder on \(self.server.logLabel, privacy: .public): \(self.path, privacy: .private)")
+            onState?(.protectedFolder(path: path))
+            return
+        }
+        subscribeGit()
+    }
+
+    private func subscribeGit() {
+        guard git == nil, !isEnded else { return }
+        let subscription = data.subscribe(server: server, open: Self.statusOpen(path: path), paused: false) { [weak self] event in
+            self?.handleGit(event)
+        }
+        guard let subscription else {
+            logger.info("gate off for \(self.server.logLabel, privacy: .public)")
+            onStatus?(.gateOff)
+            return
+        }
+        git = subscription
+        onStatus?(.connecting)
+    }
+
+    func handleGit(_ event: RemoteDataEvent) {
+        guard !isStopped else { return }
+        switch event {
+        case .opened:
+            lastSeq = nil
+            onStatus?(.live)
+        case .snapshot(let seq, let json):
+            if let lastSeq, seq <= lastSeq { return }
+            let update: GitStatusUpdate
+            do {
+                update = try BelfryJSON.decoder().decode(GitStatusUpdate.self, from: json)
+            } catch {
+                logger.error("git/1 status from \(self.server.logLabel, privacy: .public) didn't decode (\(json.count, privacy: .public) bytes)")
+                return
+            }
+            lastSeq = seq
+            lastUpdated = now()
+            onStatus?(.live)
+            deliver(update)
+        case .events:
+            break
+        case .interrupted(let error, _, _):
+            onStatus?(.interrupted(error, lastUpdated: lastUpdated))
+        case .ended(let error):
+            git = nil
+            isEnded = true
+            onStatus?(.stopped(error))
+        }
+    }
+
+    private func deliver(_ update: GitStatusUpdate) {
+        let state: GitStatusPaneState
+        switch update.state {
+        case .loading:
+            state = .loading
+        case .notARepository:
+            state = .notARepository(path: path)
+        case .scanFailed:
+            state = .scanFailed(GitStatusRemoteText.scanFailure(update.failure, server: server.name))
+        case .snapshot:
+            guard let status = update.status else {
+                logger.error("git/1 snapshot from \(self.server.logLabel, privacy: .public) without a status")
+                return
+            }
+            state = .snapshot(GitRepositoryStatusMapping.snapshot(from: status, updatedAt: now()))
+        default:
+            logger.notice("git/1 state \(update.state.rawValue, privacy: .public) from \(self.server.logLabel, privacy: .public) isn't known")
+            return
+        }
+        gitUpdateCount += 1
+        needsStat = update.state == .notARepository
+        onState?(state)
+        if needsStat {
+            statForMissingFolder()
+        }
+    }
+
+    // MARK: Missing folder (files/1 stat)
+
+    private func statForMissingFolder() {
+        if files == nil {
+            let subscription = data.subscribe(server: server, open: Self.filesOpen, paused: false) { [weak self] event in
+                self?.handleFiles(event)
+            }
+            guard let subscription else { return }
+            files = subscription
+            filesOpened = false
+        }
+        pendingStatPath = path
+        if filesOpened {
+            sendStat()
+        }
+    }
+
+    private func handleFiles(_ event: RemoteDataEvent) {
+        guard !isStopped else { return }
+        switch event {
+        case .opened:
+            filesOpened = true
+            sendStat()
+        case .ended(let error):
+            logger.notice("files/1 on \(self.server.logLabel, privacy: .public) ended: \(error.kind.rawValue, privacy: .public)")
+            files = nil
+            filesOpened = false
+            pendingStatPath = nil
+        case .snapshot, .events, .interrupted:
+            break
+        }
+    }
+
+    private func sendStat() {
+        guard let statPath = pendingStatPath, let files, !isPaused else { return }
+        pendingStatPath = nil
+        statTask?.cancel()
+        let requestGeneration = generation
+        let requestUpdate = gitUpdateCount
+        let params = try? JSONValue(encoding: FileStatParams(path: statPath))
+        statTask = Task { [weak self] in
+            let outcome: Result<JSONValue, RemoteTerminalError>
+            do throws(RemoteTerminalError) {
+                outcome = .success(try await files.request(DataRequest(name: FilesService.Request.stat, params: params)))
+            } catch {
+                outcome = .failure(error)
+            }
+            self?.handleStat(outcome, path: statPath, generation: requestGeneration, update: requestUpdate)
+        }
+    }
+
+    private func handleStat(_ outcome: Result<JSONValue, RemoteTerminalError>, path statPath: String, generation requestGeneration: Int, update: Int) {
+        guard !isStopped, requestGeneration == generation, update == gitUpdateCount, statPath == path else { return }
+        switch outcome {
+        case .success(let json):
+            guard let stat = try? json.decode(FileStat.self) else {
+                logger.error("stat answer from \(self.server.logLabel, privacy: .public) didn't decode")
+                return
+            }
+            needsStat = false
+            if stat.denied == true {
+                onState?(.scanFailed(RemoteViewStatusText.needsPermission(server: server.name)))
+            } else if !stat.exists {
+                onState?(.folderMissing(path: statPath))
+            }
+        case .failure(let error):
+            switch error.kind {
+            case .timedOut:
+                needsStat = false
+                onState?(.scanFailed(RemoteViewStatusText.needsPermission(server: server.name)))
+            case .cancelled:
+                break
+            default:
+                needsStat = false
+                logger.notice("stat on \(self.server.logLabel, privacy: .public) failed: \(error.kind.rawValue, privacy: .public)")
+            }
+        }
+    }
+
+    private func cancelStat() {
+        statTask?.cancel()
+        statTask = nil
+        pendingStatPath = nil
+    }
+
+    // MARK: Test support
+
+    /// The stat request in flight, so a test awaits its answer.
+    var statTaskForTesting: Task<Void, Never>? { statTask }
+
+    // Deliberately no `deinit` cleanup: release happens synchronously in
+    // `stop()` (`docs/pane-view-lifecycle.md` §5, the #0289 lesson), and a
+    // `@MainActor` class's `deinit` runs nonisolated here, so it couldn't touch
+    // the subscriptions anyway.
+}
+
+/// Whether reading a server path could raise a macOS privacy prompt, judged
+/// from its text alone, before anything is sent. A copy of Belfry's
+/// `ProtectedLocations.homeFolders`: a stat would resolve the path first and
+/// raise the prompt itself.
+public nonisolated enum ProtectedServerPath {
+    static let homeFolders = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
+
+    public static func mayPrompt(_ path: String) -> Bool {
+        if path.hasPrefix("/Volumes/") { return true }
+        let components = path.split(separator: "/").map(String.init)
+        let underHome: ArraySlice<String>
+        if path == "~" || path.hasPrefix("~/") {
+            underHome = components.dropFirst()
+        } else if path.hasPrefix("/Users/"), components.count >= 2 {
+            underHome = components.dropFirst(2)
+        } else {
+            return false
+        }
+        return homeFolders.contains { folder in
+            underHome.starts(with: folder.split(separator: "/").map(String.init))
+        }
+    }
+}
+
+/// Maps Belfry's `GitRepositoryStatus` onto Batty's `GitStatusSnapshot`
+/// without touching this Mac's filesystem.
+public nonisolated enum GitRepositoryStatusMapping {
+    public static func snapshot(from s: GitRepositoryStatus, updatedAt: Date) -> GitStatusSnapshot {
+        let operation: GitRepositoryOperationState = switch s.operation {
+        case .rebase: .rebase
+        case .cherryPick: .cherryPick
+        case .merge: .merge(conflictCount: s.conflicted.totalCount)
+        default: .none
+        }
+        return GitStatusSnapshot(
+            repoName: s.repoName,
+            repositoryToplevel: s.toplevel,
+            branch: s.branch,
+            detachedSHA: s.detachedSHA.map { String($0.prefix(7)) },
+            ahead: s.ahead,
+            behind: s.behind,
+            hasUpstream: s.hasUpstream,
+            stashCount: s.stashCount,
+            submoduleParentName: s.submoduleParentName,
+            isWorktree: s.isWorktree,
+            operationState: operation,
+            conflicted: entries(s.conflicted),
+            staged: entries(s.staged),
+            unstaged: entries(s.unstaged),
+            untracked: entries(s.untracked),
+            // The server marks the current worktree; `ordered` would resolve
+            // the paths on this Mac.
+            worktrees: GitWorktreeListParser.sortedLinkedFirst(s.worktrees.map(worktree)),
+            updatedAt: updatedAt,
+            omitted: GitStatusOmittedCounts(
+                conflicted: omitted(s.conflicted),
+                staged: omitted(s.staged),
+                unstaged: omitted(s.unstaged),
+                untracked: omitted(s.untracked)
+            )
+        )
+    }
+
+    static func entries(_ list: GitStatusList) -> [GitStatusFileEntry] {
+        list.entries.map { entry in
+            GitStatusFileEntry(path: entry.path, origPath: entry.origPath,
+                               statusKind: GitFileStatusKind(rawValue: entry.kind.rawValue) ?? .modified)
+        }
+    }
+
+    static func omitted(_ list: GitStatusList) -> Int {
+        max(0, list.totalCount - list.entries.count)
+    }
+
+    static func worktree(_ w: GitWorktree) -> GitWorktreeEntry {
+        GitWorktreeEntry(path: w.path, headSHA: w.headSHA, branch: w.branch, isDetached: w.isDetached, isBare: w.isBare,
+                         isLocked: w.isLocked, lockReason: w.lockReason, isPrunable: w.isPrunable,
+                         pruneReason: w.pruneReason, isCurrent: w.isCurrent)
+    }
+}

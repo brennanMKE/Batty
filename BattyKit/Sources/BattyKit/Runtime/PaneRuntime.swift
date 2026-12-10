@@ -155,11 +155,17 @@ public final class PaneRuntime: Identifiable {
     /// server source builds remote content; pass it as `contentFactory`
     /// together with the same `source` to `init`. Exhaustive, like
     /// `makeContent(for:)`.
+    ///
+    /// A server's Git Status Pane built here reads `~`, the server's home. A
+    /// caller that knows the folder (a `--path`, a remote Tab's folder, a
+    /// restore) builds `GitStatusPaneContent(directoryPath:server:)` in its
+    /// own `contentFactory` instead.
     public static func makeContent(for kind: PaneContentKind, source: PaneSource) -> (any PaneContentLifecycle)? {
         guard case .server(let server) = source else { return makeContent(for: kind) }
         switch kind {
         case .systemMetrics: return SystemMetricsPaneContent(server: server)
-        case .gitStatus, .processStatus: return RemoteViewUnavailablePaneContent(kind: kind, server: server)
+        case .gitStatus: return GitStatusPaneContent(directoryPath: "~", server: server)
+        case .processStatus: return RemoteViewUnavailablePaneContent(kind: kind, server: server)
         case .terminal, .lmStudioDashboard, .unavailable: return makeContent(for: kind)
         }
     }

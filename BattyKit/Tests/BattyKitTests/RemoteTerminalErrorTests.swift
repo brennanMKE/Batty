@@ -271,6 +271,7 @@ nonisolated struct RemoteTerminalErrorTests {
             (.responseTooLarge(bytes: 1), .list),
             (.gatewayUnavailable(reason: ""), .list),
             (.dataRequestFailed(DataError(code: .unknownService)), .data),
+            (.dataRequestFailed(DataError(code: .timedOut)), .data),
             (.other("cancelled"), .list),
             (.other("x"), .list),
         ]
@@ -282,6 +283,15 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect(kinds.count == RemoteErrorKind.allCases.count)
     }
 
+    @Test func dataTimedOutHasItsOwnKind() {
+        let error = RemoteTerminalError(.dataRequestFailed(DataError(code: .timedOut, message: "m")), operation: .data, serverName: "cameron")
+        #expect(error.kind == .timedOut)
+        #expect(error.category == .serverProblem)
+        #expect(error.remedy == .tryAgain)
+        #expect(error.message == "cameron didn't answer in time.")
+        #expect(error.detail == "timedOut: m")
+    }
+
     @Test func kindRawValuesAreStable() {
         #expect(RemoteErrorKind.allCases.map(\.rawValue) == [
             "unreachable", "server-identity", "connection-failed", "cant-identify-this-mac", "owner-not-signed-in",
@@ -291,7 +301,7 @@ nonisolated struct RemoteTerminalErrorTests {
             "recent-sign-in-required", "terminal-limit", "agent-terminal-limit", "server-terminal-limit", "rate-limited",
             "at-capacity", "pairing-key-mismatch", "pairing-no-server-key", "pairing-signing-failed", "key-unavailable",
             "store-unreadable", "store-unwritable", "not-paired", "no-address", "name-taken", "invalid-name", "response-too-large", "gateway-unavailable",
-            "unsupported-service", "cancelled", "internal",
+            "unsupported-service", "timed-out", "cancelled", "internal",
         ])
     }
 

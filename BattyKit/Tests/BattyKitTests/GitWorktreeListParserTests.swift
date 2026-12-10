@@ -124,4 +124,17 @@ struct GitWorktreeListParserTests {
     @Test func orderedOfNothingIsNothing() {
         #expect(GitWorktreeListParser.ordered([], currentPath: "/x").isEmpty)
     }
+
+    @Test func sortedLinkedFirstKeepsTheFirstEntryAndSortsTheRest() {
+        let entries = [
+            GitWorktreeEntry(path: "/srv/main", isCurrent: false),
+            GitWorktreeEntry(path: "/srv/wt10", isCurrent: true),
+            GitWorktreeEntry(path: "/srv/wt2"),
+            GitWorktreeEntry(path: "/srv/a"),
+        ]
+        let sorted = GitWorktreeListParser.sortedLinkedFirst(entries)
+        #expect(sorted.map(\.path) == ["/srv/main", "/srv/a", "/srv/wt2", "/srv/wt10"])
+        #expect(sorted.map(\.isCurrent) == [false, false, false, true])
+        #expect(GitWorktreeListParser.sortedLinkedFirst([]).isEmpty)
+    }
 }

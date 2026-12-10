@@ -649,9 +649,10 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
 /// (`LocalGitStatusSource` by default). Conforms to `PaneContentLifecycle`
 /// via a `PaneLifecycleController` (`docs/pane-view-lifecycle.md` §6):
 /// `setUp` starts the source paused or unpaused, `setVisible` pauses and
-/// resumes it, and `tearDown()` stops it.
+/// resumes it, and `tearDown()` stops it. With a `server`, a
+/// `RemoteGitStatusSource` feeds it and `remoteStatus` reports the connection.
 @Observable
-public final class GitStatusPaneContent: PaneContentLifecycle {
+public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusReporting {
     /// Frozen at creation (`docs/design/git-status-view.md` §1) — the only
     /// way this changes is `changeDirectory(to:)`, an explicit user action
     /// via the "Change Directory…" picker.
@@ -665,8 +666,22 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
     /// §2.4: selecting a different file replaces the peek rather than
     /// stacking multiple.
     public private(set) var selectedEntryID: String?
-    public private(set) var diffText: String?
+    public private(set) var diffPeek: GitDiffPeek?
     public private(set) var isDiffLoading = false
+
+    /// The diff text, when the peek holds text.
+    public var diffText: String? {
+        if case .text(let text, _) = diffPeek { return text }
+        return nil
+    }
+
+    /// The server this Pane reads; nil for this Mac.
+    public let server: RemoteServerRef?
+
+    /// Nil for this Mac. Written from `setUp` (model construction), from the
+    /// source's calls and from gateway events, never from view code. Recorded
+    /// while hidden too: it is still true when the Pane is shown again.
+    public private(set) var remoteStatus: RemoteViewStatus?
 
     private let controller = PaneLifecycleController()
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
@@ -678,9 +693,23 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
     /// diff requested before one of them is dropped when it resolves.
     @ObservationIgnored private var generation = 0
 
-    public init(directoryPath: String, source: any GitStatusSource) {
+    public init(directoryPath: String, source: any GitStatusSource, server: RemoteServerRef? = nil) {
         self.directoryPath = directoryPath
         self.source = source
+        self.server = server
+        if let remote = source as? RemoteGitStatusSource {
+            remote.onStatus = { [weak self] status in self?.receive(status: status) }
+        }
+    }
+
+    /// A Pane that reads the repository at `directoryPath` on `server`. The
+    /// path is the server's, as typed; `~` is the server's home.
+    public convenience init(directoryPath: String, server: RemoteServerRef,
+                            data: any RemoteDataSubscribing = GatewayRemoteData.shared,
+                            now: @escaping () -> Date = Date.init) {
+        self.init(directoryPath: directoryPath,
+                  source: RemoteGitStatusSource(server: server, data: data, now: now),
+                  server: server)
     }
 
     public convenience init(
@@ -753,6 +782,11 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         state = newState
     }
 
+    private func receive(status: RemoteViewStatus) {
+        guard controller.phase != .tornDown, status != remoteStatus else { return }
+        remoteStatus = status
+    }
+
     private func receiveRefreshing(_ value: Bool) {
         guard controller.phase == .active else { return }
         isRefreshing = value
@@ -771,12 +805,12 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         diffTask?.cancel()
         if selectedEntryID == entry.id {
             selectedEntryID = nil
-            diffText = nil
+            diffPeek = nil
             isDiffLoading = false
             return
         }
         selectedEntryID = entry.id
-        diffText = nil
+        diffPeek = nil
         isDiffLoading = true
         // Review round 3, R1: `git diff`'s own path resolution follows
         // the same repo-root-relative contract `git status` does, so the
@@ -786,12 +820,27 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         // practice) case a diff is requested before any scan has ever
         // succeeded.
         let path = repositoryToplevelOrDirectoryPath
-        let relativePath = entry.path
         let requestGeneration = generation
         diffTask = Task { [weak self] in
-            let text = await self?.source.diff(atPath: path, relativeFilePath: relativePath, staged: staged)
-            self?.handleDiffResult(text, forEntryID: entry.id, generation: requestGeneration)
+            guard let peek = await self?.source.diff(atPath: path, entry: entry, staged: staged) else { return }
+            self?.handleDiffResult(peek, forEntryID: entry.id, generation: requestGeneration)
         }
+    }
+
+    /// The diff request in flight, so a test awaits its answer.
+    var diffTaskForTesting: Task<Void, Never>? { diffTask }
+
+    /// `entry`'s absolute path, joined as text. Never touches this Mac's
+    /// filesystem, so it suits a server path too.
+    public func copyablePath(for entry: GitStatusFileEntry) -> String {
+        let base = repositoryToplevelOrDirectoryPath
+        return base.hasSuffix("/") ? base + entry.path : base + "/" + entry.path
+    }
+
+    /// The protected-folder warning's Continue button.
+    public func confirmProtectedFolder() {
+        guard lifecyclePhase == .active, case .protectedFolder = state else { return }
+        (source as? RemoteGitStatusSource)?.confirmProtectedFolder()
     }
 
     /// The most recently observed repository toplevel, or `directoryPath`
@@ -809,13 +858,13 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
     public func clearSelection() {
         diffTask?.cancel()
         selectedEntryID = nil
-        diffText = nil
+        diffPeek = nil
         isDiffLoading = false
     }
 
-    private func handleDiffResult(_ text: String?, forEntryID entryID: String, generation resultGeneration: Int) {
+    private func handleDiffResult(_ peek: GitDiffPeek, forEntryID entryID: String, generation resultGeneration: Int) {
         guard resultGeneration == generation, selectedEntryID == entryID else { return }
-        diffText = text
+        diffPeek = peek
         isDiffLoading = false
     }
 
@@ -830,7 +879,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         directoryPath = newPath
         state = .loading
         selectedEntryID = nil
-        diffText = nil
+        diffPeek = nil
         isDiffLoading = false
         source.retarget(path: newPath)
     }

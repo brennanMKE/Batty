@@ -19,6 +19,9 @@ public struct GitStatusPaneView: View {
     // independent of whether the property wrapper is `@Bindable`.
     public let content: GitStatusPaneContent
     @State private var expandedFileGroups: Set<String>
+    /// The server folder sheet. Written only by its buttons and typing.
+    @State private var isEditingServerFolder = false
+    @State private var serverFolderText = ""
 
     public init(content: GitStatusPaneContent) {
         self.init(content: content, initiallyExpandsFileGroups: false)
@@ -32,17 +35,151 @@ public struct GitStatusPaneView: View {
     }
 
     public var body: some View {
-        switch content.state {
-        case .loading:
+        stateContent
+            .sheet(isPresented: $isEditingServerFolder) {
+                serverFolderSheet
+            }
+    }
+
+    @ViewBuilder
+    private var stateContent: some View {
+        if let server = content.server, content.remoteStatus == .gateOff {
+            RemoteViewStateView(message: RemoteViewStatusText.gateOff(server: server.name), offersSettings: true,
+                                identifier: "git-status.remote-gate-off")
+        } else if content.server != nil, case .stopped(let error)? = content.remoteStatus, content.state == .loading {
+            RemoteViewStateView(message: error.message, offersSettings: error.remedy == .openSettings,
+                                identifier: "git-status.remote-stopped")
+        } else {
+            switch content.state {
+            case .loading:
+                loadingView
+            case .notARepository(let path):
+                notARepositoryView(path: path)
+            case .scanFailed(let message):
+                scanFailedView(message: message)
+            case .snapshot(let snapshot):
+                snapshotView(snapshot)
+                    .opacity(isDimmed ? 0.45 : 1)
+            case .folderMissing(let path):
+                folderMissingView(path: path)
+            case .protectedFolder(let path):
+                protectedFolderView(path: path)
+            }
+        }
+    }
+
+    // MARK: - Remote states
+
+    /// The last snapshot of a server that can't be reached, or that stopped.
+    private var isDimmed: Bool {
+        switch content.remoteStatus {
+        case .interrupted?, .stopped?: true
+        default: false
+        }
+    }
+
+    @ViewBuilder
+    private var loadingView: some View {
+        if let server = content.server {
+            VStack(spacing: 8) {
+                ProgressView()
+                Text(RemoteViewStatusText.connecting(server: server.name))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("git-status.remote-connecting")
+        } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .notARepository(let path):
-            notARepositoryView(path: path)
-        case .scanFailed(let message):
-            scanFailedView(message: message)
-        case .snapshot(let snapshot):
-            snapshotView(snapshot)
         }
+    }
+
+    @ViewBuilder
+    private func protectedFolderView(path: String) -> some View {
+        VStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Image(systemName: "lock.shield")
+                .font(.system(size: 32))
+                .foregroundStyle(.secondary)
+            Text("Folder Needs Permission")
+                .font(.title3.weight(.semibold))
+            Text(GitStatusRemoteText.protectedWarning(server: content.server?.name ?? ""))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            Text(path)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 24)
+            HStack(spacing: 8) {
+                Button("Change Folder…") { changeDirectory() }
+                Button("Continue") { content.confirmProtectedFolder() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("git-status.protected-folder")
+    }
+
+    @ViewBuilder
+    private func folderMissingView(path: String) -> some View {
+        VStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Image(systemName: "questionmark.folder")
+                .font(.system(size: 32))
+                .foregroundStyle(.secondary)
+            Text(GitStatusRemoteText.folderMissing(path: path, server: content.server?.name ?? ""))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .padding(.horizontal, 24)
+            Button("Change Folder…") { changeDirectory() }
+                .padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("git-status.folder-missing")
+    }
+
+    private var trimmedServerFolder: String {
+        serverFolderText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var serverFolderSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Change Folder")
+                .font(.headline)
+            TextField("Folder on \(content.server?.name ?? "")", text: $serverFolderText)
+                .textFieldStyle(.roundedBorder)
+                .frame(minWidth: 320)
+                .onSubmit { commitServerFolder() }
+                .accessibilityIdentifier("git-status.server-folder-field")
+            HStack {
+                Spacer()
+                Button("Cancel") { isEditingServerFolder = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("Change") { commitServerFolder() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmedServerFolder.isEmpty)
+            }
+        }
+        .padding(16)
+    }
+
+    private func commitServerFolder() {
+        let folder = trimmedServerFolder
+        guard !folder.isEmpty else { return }
+        isEditingServerFolder = false
+        logger.info("change-directory on server: \(folder, privacy: .private)")
+        content.changeDirectory(to: folder)
     }
 
     // MARK: - Scan failed
@@ -65,8 +202,11 @@ public struct GitStatusPaneView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
-            Button("Try Again") { content.refreshNow() }
-                .padding(.top, 4)
+            // A server rescans on its own when the folder changes.
+            if content.server == nil {
+                Button("Try Again") { content.refreshNow() }
+                    .padding(.top, 4)
+            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,7 +230,7 @@ public struct GitStatusPaneView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .padding(.horizontal, 24)
-            Button("Change Directory…") { presentChangeDirectoryPanel() }
+            Button("Change Directory…") { changeDirectory() }
                 .padding(.top, 4)
             Spacer(minLength: 0)
         }
@@ -110,12 +250,14 @@ public struct GitStatusPaneView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if !snapshot.conflicted.isEmpty {
-                        fileGroup(title: "Conflicted", entries: snapshot.conflicted, staged: false)
-                    }
-                    fileGroup(title: "Staged Changes", entries: snapshot.staged, staged: true)
-                    fileGroup(title: "Changes", entries: snapshot.unstaged, staged: false)
-                    fileGroup(title: "Untracked Files", entries: snapshot.untracked, staged: false)
+                    fileGroup(title: "Conflicted", key: "conflicted", entries: snapshot.conflicted,
+                              omitted: snapshot.omitted.conflicted, staged: false)
+                    fileGroup(title: "Staged Changes", key: "staged", entries: snapshot.staged,
+                              omitted: snapshot.omitted.staged, staged: true)
+                    fileGroup(title: "Changes", key: "unstaged", entries: snapshot.unstaged,
+                              omitted: snapshot.omitted.unstaged, staged: false)
+                    fileGroup(title: "Untracked Files", key: "untracked", entries: snapshot.untracked,
+                              omitted: snapshot.omitted.untracked, staged: false)
                     if snapshot.conflicted.isEmpty && snapshot.staged.isEmpty
                         && snapshot.unstaged.isEmpty && snapshot.untracked.isEmpty {
                         Text("Nothing to show — working tree clean.")
@@ -230,25 +372,28 @@ public struct GitStatusPaneView: View {
 
     private func headerActions(showsChangeDirectoryTitle: Bool) -> some View {
         HStack(spacing: 8) {
-            if content.isRefreshing {
-                ProgressView()
-                    .controlSize(.small)
+            // A server pushes every change; there is nothing to refresh.
+            if content.server == nil {
+                if content.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Button {
+                    content.refreshNow()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .help("Refresh now")
             }
-            Button {
-                content.refreshNow()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.borderless)
-            .help("Refresh now")
             if showsChangeDirectoryTitle {
-                Button("Change Directory…") { presentChangeDirectoryPanel() }
+                Button("Change Directory…") { changeDirectory() }
                     .buttonStyle(.borderless)
                     .lineLimit(1)
                     .fixedSize()
             } else {
                 Button {
-                    presentChangeDirectoryPanel()
+                    changeDirectory()
                 } label: {
                     Image(systemName: "folder")
                 }
@@ -324,12 +469,19 @@ public struct GitStatusPaneView: View {
     // MARK: - File groups
 
     @ViewBuilder
-    private func fileGroup(title: String, entries: [GitStatusFileEntry], staged: Bool) -> some View {
-        if !entries.isEmpty {
-            DisclosureGroup("\(title) (\(entries.count))", isExpanded: fileGroupExpansion(title)) {
+    private func fileGroup(title: String, key: String, entries: [GitStatusFileEntry], omitted: Int, staged: Bool) -> some View {
+        if !entries.isEmpty || omitted > 0 {
+            DisclosureGroup("\(title) (\(entries.count + omitted))", isExpanded: fileGroupExpansion(title)) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(entries) { entry in
                         fileRow(entry, staged: staged)
+                    }
+                    if omitted > 0 {
+                        Text("and \(omitted) more")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 3)
+                            .accessibilityIdentifier("git-status.more.\(key)")
                     }
                 }
             }
@@ -378,7 +530,8 @@ public struct GitStatusPaneView: View {
 
     @ViewBuilder
     private func worktreeRow(_ worktree: GitWorktreeEntry) -> some View {
-        let abbreviated = (worktree.path as NSString).abbreviatingWithTildeInPath
+        // This Mac's home means nothing on a server.
+        let abbreviated = content.server == nil ? (worktree.path as NSString).abbreviatingWithTildeInPath : worktree.path
         let name = (abbreviated as NSString).lastPathComponent
         let directory = (abbreviated as NSString).deletingLastPathComponent
         let summary = worktreeSummary(worktree)
@@ -429,10 +582,12 @@ public struct GitStatusPaneView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(worktree.path, forType: .string)
             }
-            Button("Reveal in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree.path)])
+            if content.server == nil {
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree.path)])
+                }
+                .disabled(worktree.isPrunable && !FileManager.default.fileExists(atPath: worktree.path))
             }
-            .disabled(worktree.isPrunable && !FileManager.default.fileExists(atPath: worktree.path))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((["\(abbreviated), \(summary)"] + states).joined(separator: ", "))
@@ -512,7 +667,11 @@ public struct GitStatusPaneView: View {
             if content.isDiffLoading {
                 ProgressView()
                     .padding(8)
-            } else if let diffText = content.diffText, !diffText.isEmpty {
+            } else if case .binary? = content.diffPeek {
+                diffNote(GitStatusRemoteText.binaryDiff)
+            } else if case .unavailable(let message?)? = content.diffPeek {
+                diffNote(message)
+            } else if case .text(let diffText, let serverTruncated)? = content.diffPeek, !diffText.isEmpty {
                 let allLines = diffText.split(separator: "\n", omittingEmptySubsequences: false)
                 let shownLines = allLines.prefix(Self.diffPeekMaxLines)
                 let wasTruncated = allLines.count > Self.diffPeekMaxLines
@@ -529,19 +688,29 @@ public struct GitStatusPaneView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 4)
                         }
+                        if serverTruncated {
+                            Text(GitStatusRemoteText.serverTruncated(server: content.server?.name ?? ""))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
+                        }
                     }
                     .padding(8)
                 }
             } else {
-                Text("No diff available.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
+                diffNote("No diff available.")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .textBackgroundColor).opacity(0.5))
         .accessibilityIdentifier("git-status.diff-peek")
+    }
+
+    private func diffNote(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(8)
     }
 
     private func diffLine(_ line: String) -> Text {
@@ -563,21 +732,38 @@ public struct GitStatusPaneView: View {
         URL(fileURLWithPath: content.repositoryToplevelOrDirectoryPath).appendingPathComponent(entry.path)
     }
 
+    /// A server's files are reachable only by path, so its rows offer Copy
+    /// Path alone.
     @ViewBuilder
     private func fileContextMenu(_ entry: GitStatusFileEntry) -> some View {
-        Button("Reveal in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([absoluteFileURL(for: entry)])
+        if content.server == nil {
+            Button("Reveal in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([absoluteFileURL(for: entry)])
+            }
         }
         Button("Copy Path") {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(absoluteFileURL(for: entry).path, forType: .string)
+            NSPasteboard.general.setString(content.copyablePath(for: entry), forType: .string)
         }
-        Button("Open in Default Editor") {
-            NSWorkspace.shared.open(absoluteFileURL(for: entry))
+        if content.server == nil {
+            Button("Open in Default Editor") {
+                NSWorkspace.shared.open(absoluteFileURL(for: entry))
+            }
         }
     }
 
     // MARK: - Change Directory…
+
+    /// A Finder panel for this Mac; a folder field for a server, whose path
+    /// is sent as typed.
+    private func changeDirectory() {
+        if content.server != nil {
+            serverFolderText = content.directoryPath
+            isEditingServerFolder = true
+        } else {
+            presentChangeDirectoryPanel()
+        }
+    }
 
     private func presentChangeDirectoryPanel() {
         let panel = NSOpenPanel()

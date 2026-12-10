@@ -299,6 +299,27 @@ struct HostLayoutViewPaneTests {
         #expect(snapshot.windowsWithViews?.first?.sessions.count == 1)
     }
 
+    @Test func remoteGitStatusPaneIsNotCaptured() throws {
+        let local = gitStatusPane()
+        let server = RemoteServerRef(pin: "aa11bb22", name: "gordon")
+        let data = FakeRemoteData()
+        let remote = PaneRuntime(kind: .gitStatus, source: .server(server), isSessionSelected: false) { _ in
+            GitStatusPaneContent(directoryPath: "~/r", server: server, data: data)
+        }
+        // Without the Pane's source too: the content alone also keeps it out.
+        let remoteContentOnly = PaneRuntime(kind: .gitStatus, isSessionSelected: false) { _ in
+            GitStatusPaneContent(directoryPath: "~/r", server: server, data: data)
+        }
+        defer { [local, remote, remoteContentOnly].forEach { $0.content?.tearDown() } }
+        let snapshot = try roundTrip([
+            SessionRuntime(title: "Git", tree: split(local, remote)),
+            SessionRuntime(title: "Remote", tree: SplitTree(root: .leaf(remoteContentOnly))),
+        ])
+        let panes = try #require(snapshot.windowsWithViews?.first?.sessions.first?.layout.panes)
+        #expect(panes.map(\.id) == [local.id])
+        #expect(snapshot.windowsWithViews?.first?.sessions.count == 1)
+    }
+
     @Test func unknownViewKindDropsOnlyThatPane() throws {
         let terminalPaneID = UUID(), tabID = UUID()
         let terminal = HostLayoutSnapshot.Pane(id: terminalPaneID, isHidden: false, activeTabID: tabID, tabs: [HostLayoutSnapshot.Tab(id: tabID)])

@@ -40,10 +40,16 @@ struct PaneSourceTests {
         #expect(built.server == server)
     }
 
-    @Test(arguments: [PaneContentKind.gitStatus, .processStatus])
-    func serverSourceGitAndProcessStatusAreUnavailable(kind: PaneContentKind) throws {
-        let content = try #require(PaneRuntime.makeContent(for: kind, source: .server(server)) as? RemoteViewUnavailablePaneContent)
-        #expect(content.kind == kind)
+    @Test func serverSourceBuildsRemoteGitStatus() throws {
+        let content = try #require(PaneRuntime.makeContent(for: .gitStatus, source: .server(server)) as? GitStatusPaneContent)
+        #expect(content.server == server)
+        #expect(content.directoryPath == "~")
+        #expect(content.source is RemoteGitStatusSource)
+    }
+
+    @Test func serverSourceProcessStatusIsUnavailable() throws {
+        let content = try #require(PaneRuntime.makeContent(for: .processStatus, source: .server(server)) as? RemoteViewUnavailablePaneContent)
+        #expect(content.kind == .processStatus)
         #expect(content.server == server)
     }
 }
@@ -77,6 +83,13 @@ nonisolated struct RemoteViewStatusTextTests {
     @Test func gateOffText() {
         #expect(RemoteViewStatusText.gateOff(server: "cameron") == "This view reads cameron. Remote Terminals is off.")
         #expect(RemoteViewStatusText.connecting(server: "cameron") == "Connecting to cameron…")
+    }
+
+    @Test func needsPermissionNamesTheServer() {
+        let text = RemoteViewStatusText.needsPermission(server: "cameron")
+        #expect(text.hasPrefix("macOS on cameron needs to allow Belfry to read this folder."))
+        #expect(text.contains("on cameron's screen"))
+        #expect(text.hasSuffix("Privacy & Security on cameron."))
     }
 
     @Test func liveConnectingAndGateOffHaveNoStrip() {

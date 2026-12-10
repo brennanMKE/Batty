@@ -1,0 +1,739 @@
+// RemoteGitStatusSourceTests.swift
+
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import Testing
+
+@MainActor
+private final class GitSourceRecorder {
+    var states: [GitStatusPaneState] = []
+    var statuses: [RemoteViewStatus] = []
+}
+
+@MainActor
+private func makeSource(gateOpen: Bool = true, path: String = "~/Developer/Batty", paused: Bool = false,
+                        now: @escaping () -> Date = { RemoteDataFixtures.scannedAt })
+    -> (RemoteGitStatusSource, FakeRemoteData, GitSourceRecorder) {
+    let data = FakeRemoteData(gateOpen: gateOpen)
+    let recorder = GitSourceRecorder()
+    let source = RemoteGitStatusSource(server: RemoteDataFixtures.server, data: data, now: now)
+    source.onStatus = { recorder.statuses.append($0) }
+    source.start(path: path, paused: paused, onState: { recorder.states.append($0) }, onRefreshing: { _ in
+        Issue.record("a remote source never reports refreshing")
+    })
+    return (source, data, recorder)
+}
+
+private let opened = RemoteDataEvent.opened(DataOpened(service: "git", version: 1))
+private let filesOpened = RemoteDataEvent.opened(DataOpened(service: "files", version: 1))
+
+private func update(_ update: GitStatusUpdate, seq: UInt64) throws -> RemoteDataEvent {
+    .snapshot(seq: seq, json: try RemoteDataFixtures.json(update))
+}
+
+private func openedPath(_ open: DataOpen) throws -> String {
+    try #require(open.params).decode(GitStatusParams.self).path
+}
+
+private let snapshotUpdate = GitStatusUpdate(state: .snapshot, status: RemoteDataFixtures.statusFixture())
+
+@MainActor
+struct RemoteGitStatusSourceTests {
+    // MARK: Subscribing
+
+    @Test(arguments: ["~/Developer/Batty", "/private/tmp/x", "~/My Projects/a b"])
+    func startSubscribesToGitStatusWithThePathAsTyped(path: String) throws {
+        let (source, data, recorder) = makeSource(path: path)
+        defer { source.stop() }
+        #expect(data.subscribes.count == 1)
+        let open = try #require(data.subscribes.first).open
+        #expect(open.service == "git")
+        #expect(open.version == GitService.version)
+        #expect(open.topic == GitService.statusTopic)
+        #expect(try openedPath(open) == path)
+        #expect(data.subscribes.first?.paused == false)
+        #expect(recorder.statuses == [.connecting])
+    }
+
+    @Test func startPausedHoldsNothingUntilResumed() {
+        let (source, data, recorder) = makeSource(paused: true)
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.statuses.isEmpty)
+        source.setPaused(false)
+        #expect(data.subscribes.count == 1)
+        #expect(recorder.statuses == [.connecting])
+    }
+
+    @Test func twoSourcesForOneFolderOpenIdenticalSubscriptions() {
+        let (firstSource, first, _) = makeSource()
+        let (secondSource, second, _) = makeSource()
+        defer { firstSource.stop(); secondSource.stop() }
+        #expect(first.subscribes.first?.open == second.subscribes.first?.open)
+        #expect(RemoteGitStatusSource.statusOpen(path: "~/r") == RemoteGitStatusSource.statusOpen(path: "~/r"))
+    }
+
+    @Test func closedGateReportsGateOffAndSubscribesNothing() throws {
+        let (source, data, recorder) = makeSource(gateOpen: false)
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.statuses == [.gateOff])
+        #expect(recorder.states.isEmpty)
+        source.retarget(path: "~/other")
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.states.isEmpty)
+    }
+
+    // MARK: Updates
+
+    @Test func loadingUpdateDeliversLoading() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(.loading, seq: 1))
+        #expect(recorder.states == [.loading])
+        #expect(recorder.statuses == [.connecting, .live, .live])
+    }
+
+    @Test func snapshotIsDecodedMappedAndDelivered() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(snapshotUpdate, seq: 1))
+        let expected = GitRepositoryStatusMapping.snapshot(from: RemoteDataFixtures.statusFixture(), updatedAt: RemoteDataFixtures.scannedAt)
+        #expect(recorder.states == [.snapshot(expected)])
+        guard case .snapshot(let snapshot)? = recorder.states.last else { return }
+        #expect(snapshot.repoName == "Batty")
+        #expect(snapshot.staged.map(\.path) == ["a.txt"])
+    }
+
+    @Test func undecodablePayloadIsDroppedAndKeepsTheLastState() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(.loading, seq: 1))
+        git.send(.snapshot(seq: 2, json: Data("{\"nope\":1}".utf8)))
+        #expect(recorder.states == [.loading])
+        // The bad payload didn't advance the seq.
+        git.send(try update(snapshotUpdate, seq: 2))
+        #expect(recorder.states.count == 2)
+    }
+
+    @Test func aRepeatedSeqIsDeliveredOnce() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(.loading, seq: 3))
+        git.send(try update(.loading, seq: 3))
+        git.send(try update(.loading, seq: 2))
+        #expect(recorder.states == [.loading])
+    }
+
+    @Test func seqCountResetsOnOpened() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(.loading, seq: 5))
+        git.send(opened)
+        git.send(try update(snapshotUpdate, seq: 1))
+        #expect(recorder.states.count == 2)
+    }
+
+    @Test(arguments: [
+        (GitScanFailure(code: .gitUnavailable), "git isn't installed on cameron. On a Mac, install the Command Line Tools."),
+        (GitScanFailure(code: .needsPermissionOnServer), RemoteViewStatusText.needsPermission(server: "cameron")),
+        (GitScanFailure(code: .timedOut), "git took longer than 10 seconds on cameron. Git Status updates when a scan finishes."),
+        (GitScanFailure(code: .outputTooLarge), "The repository on cameron has too many changes to list."),
+        (GitScanFailure(code: .failed, message: "fatal: bad object"), "git failed on cameron: fatal: bad object"),
+        (GitScanFailure(code: .failed), "git failed on cameron."),
+        (GitScanFailure(code: GitScanFailureCode(rawValue: "quantum")), "git failed on cameron (quantum)."),
+    ])
+    func eachScanFailureCodeHasItsOwnText(failure: GitScanFailure, text: String) throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(GitStatusUpdate(state: .scanFailed, failure: failure), seq: 1))
+        #expect(recorder.states == [.scanFailed(text)])
+    }
+
+    // MARK: Missing folder
+
+    @Test func notARepositoryStatsTheFolderOverFilesAfterItOpens() async throws {
+        let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(.notARepository, seq: 1))
+        #expect(recorder.states == [.notARepository(path: "~/Developer/Gone")])
+        #expect(data.subscribes.count == 2)
+        #expect(data.subscribes.last?.open == RemoteGitStatusSource.filesOpen)
+        let files = try #require(data.subscriptions.last)
+        #expect(files.requests.isEmpty)
+        #expect(source.statTaskForTesting == nil)
+        files.send(filesOpened)
+        await source.statTaskForTesting?.value
+        #expect(files.requests.count == 1)
+        let request = try #require(files.requests.first)
+        #expect(request.name == FilesService.Request.stat)
+        #expect(try #require(request.params).decode(FileStatParams.self).path == "~/Developer/Gone")
+        #expect(git.requests.isEmpty)
+    }
+
+    private func stat(exists: Bool, denied: Bool? = nil) throws -> JSONValue {
+        try JSONValue(encoding: FileStat(resolved: "/Users/b/Developer/Gone", exists: exists, readable: exists, home: "/Users/b",
+                                         denied: denied))
+    }
+
+    /// Reaches the stat: not a repository, files opened, answered by `respond`.
+    private func runStat(_ respond: @escaping (DataRequest) throws(RemoteTerminalError) -> JSONValue)
+        async throws -> (RemoteGitStatusSource, FakeRemoteData, GitSourceRecorder) {
+        let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(.notARepository, seq: 1))
+        let files = try #require(data.subscriptions.last)
+        files.respond = respond
+        files.send(filesOpened)
+        await source.statTaskForTesting?.value
+        return (source, data, recorder)
+    }
+
+    @Test func missingFolderDeliversFolderMissing() async throws {
+        let answer = try stat(exists: false)
+        let (_, data, recorder) = try await runStat { _ in answer }
+        #expect(recorder.states == [.notARepository(path: "~/Developer/Gone"), .folderMissing(path: "~/Developer/Gone")])
+        // The git subscription stays, so a folder that appears later shows.
+        #expect(data.subscriptions.first?.cancelCount == 0)
+    }
+
+    @Test func existingFolderStaysNotARepository() async throws {
+        let answer = try stat(exists: true)
+        let (_, _, recorder) = try await runStat { _ in answer }
+        #expect(recorder.states == [.notARepository(path: "~/Developer/Gone")])
+    }
+
+    @Test func deniedOrTimedOutStatDeliversNeedsPermission() async throws {
+        let needsPermission = GitStatusPaneState.scanFailed(RemoteViewStatusText.needsPermission(server: "cameron"))
+        let denied = try stat(exists: false, denied: true)
+        let (_, _, deniedRecorder) = try await runStat { _ in denied }
+        #expect(deniedRecorder.states.last == needsPermission)
+
+        let (_, _, timedOutRecorder) = try await runStat { _ throws(RemoteTerminalError) in
+            throw RemoteDataFixtures.error(.timedOut)
+        }
+        #expect(timedOutRecorder.states.last == needsPermission)
+
+        let (_, _, failedRecorder) = try await runStat { _ throws(RemoteTerminalError) in
+            throw RemoteDataFixtures.error(.serverError)
+        }
+        #expect(failedRecorder.states == [.notARepository(path: "~/Developer/Gone")])
+    }
+
+    @Test func filesEndedKeepsNotARepository() throws {
+        let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(.notARepository, seq: 1))
+        let files = try #require(data.subscriptions.last)
+        files.send(.ended(RemoteDataFixtures.error(.unsupportedService)))
+        #expect(recorder.states == [.notARepository(path: "~/Developer/Gone")])
+        #expect(recorder.statuses.contains { if case .stopped = $0 { true } else { false } } == false)
+        #expect(source.statTaskForTesting == nil)
+    }
+
+    @Test func aLateStatAnswerAfterRetargetIsDropped() async throws {
+        let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(.notARepository, seq: 1))
+        let files = try #require(data.subscriptions.last)
+        let answer = try stat(exists: false)
+        files.respond = { _ in answer }
+        files.send(filesOpened)
+        let task = try #require(source.statTaskForTesting)
+        source.retarget(path: "~/Developer/Other")
+        await task.value
+        #expect(!recorder.states.contains(.folderMissing(path: "~/Developer/Gone")))
+        #expect(recorder.states.contains { if case .folderMissing = $0 { true } else { false } } == false)
+    }
+
+    @Test func aNewerGitUpdateWinsOverAStatAnswer() async throws {
+        let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(.notARepository, seq: 1))
+        let files = try #require(data.subscriptions.last)
+        let answer = try stat(exists: false)
+        files.respond = { _ in answer }
+        files.send(filesOpened)
+        let task = try #require(source.statTaskForTesting)
+        git.send(try update(snapshotUpdate, seq: 2))
+        await task.value
+        guard case .snapshot? = recorder.states.last else {
+            Issue.record("expected the snapshot to stay, got \(String(describing: recorder.states.last))")
+            return
+        }
+    }
+
+    // MARK: Pause, refresh, retarget
+
+    @Test func setPausedPassesThroughOncePerChange() throws {
+        let (source, data, _) = makeSource()
+        let git = try #require(data.subscriptions.first)
+        source.setPaused(true)
+        source.setPaused(true)
+        source.setPaused(false)
+        source.setPaused(false)
+        #expect(git.pausedValues == [true, false])
+        #expect(data.subscribes.count == 1)
+    }
+
+    @Test func resumeDeliversTheResentSnapshot() throws {
+        let (source, data, recorder) = makeSource()
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(.loading, seq: 1))
+        source.setPaused(true)
+        source.setPaused(false)
+        git.send(try update(snapshotUpdate, seq: 2))
+        #expect(recorder.states.count == 2)
+        #expect(data.subscribes.count == 1)
+    }
+
+    @Test func refreshReturnsWithoutAnyRequest() async throws {
+        let (source, data, _) = makeSource()
+        await source.refresh()
+        #expect(data.subscriptions.first?.requests.isEmpty == true)
+        #expect(data.subscribes.count == 1)
+    }
+
+    @Test func retargetCancelsTheOldSubscriptionAndSubscribesTheNewPath() throws {
+        let (source, data, recorder) = makeSource()
+        let old = try #require(data.subscriptions.first)
+        old.send(try update(snapshotUpdate, seq: 1))
+        source.retarget(path: "/srv/other")
+        #expect(old.cancelCount == 1)
+        #expect(data.subscribes.count == 2)
+        #expect(try openedPath(data.subscribes[1].open) == "/srv/other")
+        // The new subscription's seq starts over.
+        try #require(data.subscriptions.last).send(try update(.loading, seq: 1))
+        #expect(recorder.states.last == .loading)
+    }
+
+    @Test func retargetWhilePausedSubscribesOnlyOnResume() throws {
+        let (source, data, _) = makeSource()
+        source.setPaused(true)
+        source.retarget(path: "/srv/other")
+        #expect(data.subscribes.count == 1)
+        #expect(data.subscriptions.first?.cancelCount == 1)
+        source.setPaused(false)
+        #expect(data.subscribes.count == 2)
+        #expect(try openedPath(data.subscribes[1].open) == "/srv/other")
+    }
+
+    // MARK: Protected folders
+
+    @Test(arguments: ["~/Documents/r", "/Users/b/Desktop/r", "~/Library/Mobile Documents/x", "/Volumes/Ext/r", "~/Downloads",
+                      "/Users/b/Library/CloudStorage/Dropbox"])
+    func protectedPathsWarnBeforeAnySubscription(path: String) {
+        let (source, data, recorder) = makeSource(path: path)
+        defer { source.stop() }
+        #expect(data.subscribes.isEmpty)
+        #expect(recorder.states == [.protectedFolder(path: path)])
+        #expect(recorder.statuses.isEmpty)
+    }
+
+    @Test(arguments: ["~/Developer/r", "/home/b/Documents/r", "~/DocumentsArchive/r", "/Users/b/Developer/r", "~", "/Users/Documents"])
+    func unprotectedPathsDoNotWarn(path: String) {
+        let (source, data, recorder) = makeSource(path: path)
+        defer { source.stop() }
+        #expect(data.subscribes.count == 1)
+        #expect(recorder.states.isEmpty)
+    }
+
+    @Test func confirmingAProtectedFolderSubscribesAndIsRememberedAcrossPauseAndRetarget() throws {
+        let (source, data, recorder) = makeSource(path: "~/Documents/r")
+        source.confirmProtectedFolder()
+        #expect(recorder.states == [.protectedFolder(path: "~/Documents/r"), .loading])
+        #expect(data.subscribes.count == 1)
+        #expect(try openedPath(data.subscribes[0].open) == "~/Documents/r")
+
+        source.setPaused(true)
+        source.setPaused(false)
+        #expect(data.subscribes.count == 1)
+
+        source.retarget(path: "~/Desktop/x")
+        #expect(recorder.states.last == .protectedFolder(path: "~/Desktop/x"))
+        #expect(data.subscribes.count == 1)
+        source.retarget(path: "~/Documents/r")
+        #expect(data.subscribes.count == 2)
+        #expect(recorder.states.last == .protectedFolder(path: "~/Desktop/x"))
+    }
+
+    // MARK: Connection
+
+    @Test func interruptedKeepsTheLastStateAndReportsItsTime() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(snapshotUpdate, seq: 1))
+        let error = RemoteDataFixtures.error(.unreachable)
+        git.send(.interrupted(error, attempt: 1, retrying: true))
+        #expect(recorder.statuses.last == .interrupted(error, lastUpdated: RemoteDataFixtures.scannedAt))
+        #expect(recorder.states.count == 1)
+    }
+
+    @Test func reopenedAfterInterruptionReportsLive() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(.interrupted(RemoteDataFixtures.error(.unreachable), attempt: 1, retrying: true))
+        #expect(recorder.statuses.last == .interrupted(RemoteDataFixtures.error(.unreachable), lastUpdated: nil))
+        git.send(opened)
+        #expect(recorder.statuses.last == .live)
+    }
+
+    @Test(arguments: [RemoteErrorKind.unsupportedService, .notPaired])
+    func endedIsFinal(kind: RemoteErrorKind) throws {
+        let (source, data, recorder) = makeSource()
+        let git = try #require(data.subscriptions.first)
+        let error = RemoteDataFixtures.error(kind)
+        git.send(.ended(error))
+        #expect(recorder.statuses.last == .stopped(error))
+        source.setPaused(true)
+        source.setPaused(false)
+        #expect(data.subscribes.count == 1)
+    }
+
+    @Test func stopCancelsBothSubscriptionsAndDeliversNothingAfter() throws {
+        let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(.notARepository, seq: 1))
+        let files = try #require(data.subscriptions.last)
+        let before = (recorder.states.count, recorder.statuses.count)
+        source.stop()
+        source.stop()
+        #expect(git.cancelCount == 1)
+        #expect(files.cancelCount == 1)
+        source.handleGit(try update(snapshotUpdate, seq: 2))
+        source.setPaused(true)
+        source.retarget(path: "/x")
+        #expect(recorder.states.count == before.0)
+        #expect(recorder.statuses.count == before.1)
+        #expect(data.subscribes.count == 2)
+    }
+
+    // MARK: Diff
+
+    private func liveSource() throws -> (RemoteGitStatusSource, FakeRemoteSubscription) {
+        let (source, data, _) = makeSource()
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        return (source, git)
+    }
+
+    @Test func diffSendsFileStagedAndOrigPath() async throws {
+        let (source, git) = try liveSource()
+        let entry = GitStatusFileEntry(path: "new/name.swift", origPath: "old/name.swift", statusKind: .renamed)
+        _ = await source.diff(atPath: "/srv/r", entry: entry, staged: true)
+        let request = try #require(git.requests.first)
+        #expect(request.name == GitService.Request.diff)
+        #expect(try #require(request.params).decode(GitDiffParams.self)
+            == GitDiffParams(file: "new/name.swift", staged: true, origPath: "old/name.swift"))
+    }
+
+    @Test func diffTextTruncatedAndBinaryMapToPeeks() async throws {
+        let (source, git) = try liveSource()
+        let entry = GitStatusFileEntry(path: "a.txt", statusKind: .modified)
+        for (answer, peek) in [
+            (GitDiff(text: "+x"), GitDiffPeek.text("+x", truncated: false)),
+            (GitDiff(text: "+y", truncated: true), .text("+y", truncated: true)),
+            (GitDiff(text: nil, binary: true), .binary),
+            (GitDiff(text: nil), .text("", truncated: false)),
+        ] {
+            let json = try JSONValue(encoding: answer)
+            git.respond = { _ in json }
+            #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == peek)
+        }
+    }
+
+    @Test func diffTimedOutMentionsThePermissionPrompt() async throws {
+        let (source, git) = try liveSource()
+        git.respond = { _ throws(RemoteTerminalError) in throw RemoteDataFixtures.error(.timedOut) }
+        let peek = await source.diff(atPath: "/r", entry: GitStatusFileEntry(path: "a.txt", statusKind: .modified), staged: false)
+        #expect(peek == .unavailable(GitStatusRemoteText.diffTimedOut(server: "cameron")))
+        #expect(GitStatusRemoteText.diffTimedOut(server: "cameron").contains("cameron's screen"))
+    }
+
+    @Test func diffGoneAndFailedAreUnavailable() async throws {
+        let (source, git) = try liveSource()
+        let entry = GitStatusFileEntry(path: "a.txt", statusKind: .modified)
+        git.respond = { _ throws(RemoteTerminalError) in throw RemoteDataFixtures.error(.gone) }
+        #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == .unavailable(GitStatusRemoteText.diffGone(server: "cameron")))
+        git.respond = { _ throws(RemoteTerminalError) in throw RemoteDataFixtures.error(.serverError) }
+        #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == .unavailable("server-error message"))
+        git.respond = { _ throws(RemoteTerminalError) in throw RemoteDataFixtures.error(.cancelled) }
+        #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == .unavailable(nil))
+    }
+
+    @Test func diffOfANameWithAReplacementCharacterSendsNoRequest() async throws {
+        let (source, git) = try liveSource()
+        let entry = GitStatusFileEntry(path: "caf\u{FFFD}.txt", statusKind: .modified)
+        #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == .unavailable(GitStatusRemoteText.diffUnreadableName))
+        let renamed = GitStatusFileEntry(path: "ok.txt", origPath: "caf\u{FFFD}.txt", statusKind: .renamed)
+        #expect(await source.diff(atPath: "/r", entry: renamed, staged: true) == .unavailable(GitStatusRemoteText.diffUnreadableName))
+        #expect(git.requests.isEmpty)
+    }
+
+    @Test func diffOfAnUntrackedFolderSendsNoRequest() async throws {
+        let (source, git) = try liveSource()
+        let entry = GitStatusFileEntry(path: "build/", statusKind: .untracked)
+        #expect(await source.diff(atPath: "/r", entry: entry, staged: false) == .unavailable(nil))
+        #expect(git.requests.isEmpty)
+    }
+}
+
+nonisolated struct GitRepositoryStatusMappingTests {
+    private let at = Date(timeIntervalSince1970: 1_900_000_000)
+
+    @Test func mapsEveryHeaderField() {
+        let status = GitRepositoryStatus(repoName: "Batty", toplevel: "/srv/Batty", branch: "main", ahead: 2, behind: 3,
+                                         hasUpstream: true, stashCount: 4, isWorktree: true, submoduleParentName: "Parent",
+                                         scannedAt: Date(timeIntervalSince1970: 1))
+        let snapshot = GitRepositoryStatusMapping.snapshot(from: status, updatedAt: at)
+        #expect(snapshot.repoName == "Batty")
+        #expect(snapshot.repositoryToplevel == "/srv/Batty")
+        #expect(snapshot.branch == "main")
+        #expect(snapshot.detachedSHA == nil)
+        #expect(snapshot.ahead == 2)
+        #expect(snapshot.behind == 3)
+        #expect(snapshot.hasUpstream)
+        #expect(snapshot.stashCount == 4)
+        #expect(snapshot.isWorktree)
+        #expect(snapshot.submoduleParentName == "Parent")
+        #expect(snapshot.operationState == .none)
+        #expect(snapshot.updatedAt == at)
+        #expect(snapshot.omitted == .none)
+    }
+
+    @Test func detachedSHAIsShortenedToSevenCharacters() {
+        let status = GitRepositoryStatus(repoName: "r", toplevel: "/r", detachedSHA: "0123456789abcdef0123456789abcdef01234567",
+                                         scannedAt: at)
+        #expect(GitRepositoryStatusMapping.snapshot(from: status, updatedAt: at).detachedSHA == "0123456")
+    }
+
+    @Test func mergeConflictCountIsTheConflictedTotal() {
+        let conflicted = GitStatusList(entries: [GitStatusEntry(path: "a", kind: .unmerged)], totalCount: 2_500)
+        let status = GitRepositoryStatus(repoName: "r", toplevel: "/r", operation: .merge, conflicted: conflicted, scannedAt: at)
+        let snapshot = GitRepositoryStatusMapping.snapshot(from: status, updatedAt: at)
+        #expect(snapshot.operationState == .merge(conflictCount: 2_500))
+        #expect(GitRepositoryStatusMapping.snapshot(from: GitRepositoryStatus(repoName: "r", toplevel: "/r", operation: .rebase, scannedAt: at),
+                                                    updatedAt: at).operationState == .rebase)
+        #expect(GitRepositoryStatusMapping.snapshot(from: GitRepositoryStatus(repoName: "r", toplevel: "/r", operation: .cherryPick, scannedAt: at),
+                                                    updatedAt: at).operationState == .cherryPick)
+    }
+
+    @Test func unknownOperationIsNoneAndUnknownEntryKindIsModified() {
+        let unstaged = GitStatusList(entries: [
+            GitStatusEntry(path: "a", kind: GitEntryKind(rawValue: "typechanged")),
+            GitStatusEntry(path: "b", kind: .deleted),
+        ])
+        let status = GitRepositoryStatus(repoName: "r", toplevel: "/r", operation: GitOperation(rawValue: "bisect"), unstaged: unstaged,
+                                         scannedAt: at)
+        let snapshot = GitRepositoryStatusMapping.snapshot(from: status, updatedAt: at)
+        #expect(snapshot.operationState == .none)
+        #expect(snapshot.unstaged.map(\.statusKind) == [.modified, .deleted])
+    }
+
+    @Test func cappedListsCarryOmittedCounts() {
+        let entries = (0..<2_000).map { GitStatusEntry(path: "f\($0)", kind: .untracked) }
+        let status = GitRepositoryStatus(repoName: "r", toplevel: "/r",
+                                         staged: GitStatusList(entries: [GitStatusEntry(path: "s", kind: .added)]),
+                                         untracked: GitStatusList(entries: entries, totalCount: 2_345), scannedAt: at)
+        let snapshot = GitRepositoryStatusMapping.snapshot(from: status, updatedAt: at)
+        #expect(snapshot.untracked.count == 2_000)
+        #expect(snapshot.omitted == GitStatusOmittedCounts(untracked: 345))
+    }
+
+    @Test func replacementCharacterPathsAreKeptVerbatim() {
+        let staged = GitStatusList(entries: [GitStatusEntry(path: "caf\u{FFFD}.txt", origPath: "old\u{FFFD}", kind: .renamed)])
+        let snapshot = GitRepositoryStatusMapping.snapshot(from: GitRepositoryStatus(repoName: "r", toplevel: "/r", staged: staged, scannedAt: at),
+                                                           updatedAt: at)
+        #expect(snapshot.staged == [GitStatusFileEntry(path: "caf\u{FFFD}.txt", origPath: "old\u{FFFD}", statusKind: .renamed)])
+    }
+
+    @Test func linkedWorktreesAreSortedAfterTheMainOneAndTheServerMarksCurrent() {
+        let worktrees = [
+            GitWorktree(path: "/srv/nowhere-on-this-mac/main", branch: "main"),
+            GitWorktree(path: "/srv/nowhere-on-this-mac/zeta", branch: "z", isCurrent: true),
+            GitWorktree(path: "/srv/nowhere-on-this-mac/alpha", branch: "a", isLocked: true, lockReason: "why"),
+        ]
+        let status = GitRepositoryStatus(repoName: "zeta", toplevel: "/srv/nowhere-on-this-mac/zeta", worktrees: worktrees, scannedAt: at)
+        let mapped = GitRepositoryStatusMapping.snapshot(from: status, updatedAt: at).worktrees
+        #expect(mapped.map(\.path) == ["/srv/nowhere-on-this-mac/main", "/srv/nowhere-on-this-mac/alpha", "/srv/nowhere-on-this-mac/zeta"])
+        #expect(mapped.map(\.isCurrent) == [false, false, true])
+        #expect(mapped[1].isLocked && mapped[1].lockReason == "why")
+    }
+}
+
+nonisolated struct GitStatusRemoteTextTests {
+    @Test func folderMissingKeepsThePathAsTyped() {
+        #expect(GitStatusRemoteText.folderMissing(path: "~/Developer/Batty", server: "cameron") == "~/Developer/Batty doesn't exist on cameron.")
+    }
+
+    @Test func protectedWarningNamesTheServer() {
+        #expect(GitStatusRemoteText.protectedWarning(server: "cameron") == "macOS will ask for permission on cameron's screen.")
+    }
+
+    @Test func nilFailureIsGeneric() {
+        #expect(GitStatusRemoteText.scanFailure(nil, server: "cameron") == "git failed on cameron.")
+    }
+
+    @Test func diffTexts() {
+        #expect(GitStatusRemoteText.diffTimedOut(server: "cameron")
+            == "git took longer than 10 seconds on cameron. If macOS is asking for permission on cameron's screen, answer it there.")
+        #expect(GitStatusRemoteText.diffGone(server: "cameron") == "This file is no longer in the repository on cameron.")
+        #expect(GitStatusRemoteText.serverTruncated(server: "cameron") == "cameron sent the first 256 KB of this diff.")
+        #expect(!GitStatusRemoteText.diffUnreadableName.isEmpty)
+        #expect(!GitStatusRemoteText.binaryDiff.isEmpty)
+    }
+}
+
+@MainActor
+struct RemoteGitStatusPaneContentTests {
+    private let server = RemoteDataFixtures.server
+
+    private func makeContent(path: String = "~/r", gateOpen: Bool = true) -> (GitStatusPaneContent, FakeRemoteData) {
+        let data = FakeRemoteData(gateOpen: gateOpen)
+        let content = GitStatusPaneContent(directoryPath: path, server: server, data: data, now: { RemoteDataFixtures.scannedAt })
+        return (content, data)
+    }
+
+    @Test func remoteContentReportsItsServerAndStartsConnecting() {
+        let (content, data) = makeContent()
+        defer { content.tearDown() }
+        #expect(content.server == server)
+        #expect(content.remoteStatus == nil)
+        content.setUp(visible: true)
+        #expect(content.remoteStatus == .connecting)
+        #expect(data.subscribes.count == 1)
+        #expect(content.state == .loading)
+    }
+
+    @Test func remoteHidingPausesAndShowingResumesWithoutResubscribing() throws {
+        let (content, data) = makeContent()
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let git = try #require(data.subscriptions.first)
+        content.setVisible(false)
+        content.setVisible(true)
+        #expect(git.pausedValues == [true, false])
+        #expect(data.subscribes.count == 1)
+        content.tearDown()
+        #expect(git.cancelCount == 1)
+    }
+
+    @Test func remoteSnapshotArrivingWhileHiddenIsNotPublished() throws {
+        let (content, data) = makeContent()
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let git = try #require(data.subscriptions.first)
+        content.setVisible(false)
+        git.send(try update(snapshotUpdate, seq: 1))
+        #expect(content.state == .loading)
+    }
+
+    @Test func remoteGateOffNeverScansThisMac() {
+        let (content, data) = makeContent(gateOpen: false)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        #expect(content.source is RemoteGitStatusSource)
+        #expect(data.subscribes.isEmpty)
+        #expect(content.state == .loading)
+        #expect(content.remoteStatus == .gateOff)
+    }
+
+    @Test func confirmProtectedFolderReachesTheSourceOnlyFromTheWarning() throws {
+        let (content, data) = makeContent(path: "~/Documents/r")
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        #expect(content.state == .protectedFolder(path: "~/Documents/r"))
+        #expect(data.subscribes.isEmpty)
+
+        content.setVisible(false)
+        content.confirmProtectedFolder()
+        #expect(data.subscribes.isEmpty)
+
+        content.setVisible(true)
+        #expect(content.state == .protectedFolder(path: "~/Documents/r"))
+        content.confirmProtectedFolder()
+        #expect(data.subscribes.count == 1)
+        #expect(content.state == .loading)
+
+        try #require(data.subscriptions.first).send(try update(snapshotUpdate, seq: 1))
+        content.confirmProtectedFolder()
+        #expect(data.subscribes.count == 1)
+    }
+
+    @Test func diffPeekPublishesBinaryAndServerTruncation() async throws {
+        let (content, data) = makeContent()
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(snapshotUpdate, seq: 1))
+        guard case .snapshot(let snapshot) = content.state else {
+            Issue.record("expected a snapshot")
+            return
+        }
+        let entry = try #require(snapshot.staged.first)
+
+        let binary = try JSONValue(encoding: GitDiff(text: nil, binary: true))
+        git.respond = { _ in binary }
+        content.selectEntry(entry, staged: true)
+        await content.diffTaskForTesting?.value
+        #expect(content.diffPeek == .binary)
+        #expect(content.diffText == nil)
+        #expect(!content.isDiffLoading)
+
+        content.clearSelection()
+        let truncated = try JSONValue(encoding: GitDiff(text: "+a", truncated: true))
+        git.respond = { _ in truncated }
+        content.selectEntry(entry, staged: true)
+        await content.diffTaskForTesting?.value
+        #expect(content.diffPeek == .text("+a", truncated: true))
+        #expect(content.diffText == "+a")
+    }
+
+    @Test func copyablePathJoinsWithoutTouchingTheFilesystem() throws {
+        let (content, data) = makeContent()
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let entry = GitStatusFileEntry(path: "dir/a.txt", statusKind: .modified)
+        #expect(content.copyablePath(for: entry) == "~/r/dir/a.txt")
+        let status = RemoteDataFixtures.statusFixture(toplevel: "/nowhere-on-this-mac/r")
+        try #require(data.subscriptions.first).send(try update(GitStatusUpdate(state: .snapshot, status: status), seq: 1))
+        #expect(content.copyablePath(for: entry) == "/nowhere-on-this-mac/r/dir/a.txt")
+    }
+
+    @Test func equalStatusWriteDoesNotNotify() throws {
+        let (content, data) = makeContent()
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        #expect(content.remoteStatus == .live)
+        let changed = GitStatusRemoteChangeFlag()
+        withObservationTracking {
+            _ = content.remoteStatus
+        } onChange: {
+            changed.fired = true
+        }
+        git.send(opened)
+        #expect(!changed.fired)
+        git.send(.interrupted(RemoteDataFixtures.error(.unreachable), attempt: 1, retrying: true))
+        #expect(changed.fired)
+    }
+}
+
+private nonisolated final class GitStatusRemoteChangeFlag: @unchecked Sendable {
+    var fired = false
+}

@@ -36,6 +36,9 @@ final class FakeRemoteData: RemoteDataSubscribing {
 final class FakeRemoteSubscription: RemoteDataSubscription {
     private(set) var pausedValues: [Bool] = []
     private(set) var cancelCount = 0
+    private(set) var requests: [DataRequest] = []
+    /// Answers each request; with none, every request answers `.null`.
+    var respond: ((DataRequest) throws(RemoteTerminalError) -> JSONValue)?
     private var onEvent: (@MainActor (RemoteDataEvent) -> Void)?
 
     init(onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) {
@@ -52,7 +55,9 @@ final class FakeRemoteSubscription: RemoteDataSubscription {
     }
 
     func request(_ request: DataRequest) async throws(RemoteTerminalError) -> JSONValue {
-        .null
+        requests.append(request)
+        guard let respond else { return .null }
+        return try respond(request)
     }
 
     /// Delivers `event` now, unless cancelled.
@@ -81,5 +86,21 @@ nonisolated enum RemoteDataFixtures {
 
     static func json(_ snapshot: HostSnapshot) throws -> Data {
         try BelfryJSON.encoder().encode(snapshot)
+    }
+
+    static func json(_ update: GitStatusUpdate) throws -> Data {
+        try BelfryJSON.encoder().encode(update)
+    }
+
+    static let scannedAt = Date(timeIntervalSince1970: 1_850_000_000)
+
+    static func statusFixture(
+        toplevel: String = "/Users/b/Developer/Batty",
+        branch: String? = "main",
+        staged: GitStatusList = GitStatusList(entries: [GitStatusEntry(path: "a.txt", kind: .modified)]),
+        worktrees: [GitWorktree] = []
+    ) -> GitRepositoryStatus {
+        GitRepositoryStatus(repoName: (toplevel as NSString).lastPathComponent, toplevel: toplevel, branch: branch,
+                            staged: staged, worktrees: worktrees, scannedAt: scannedAt)
     }
 }

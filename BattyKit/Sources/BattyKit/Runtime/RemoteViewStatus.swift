@@ -44,6 +44,12 @@ public nonisolated enum RemoteViewStatusText {
                comment: "Remote view body while the remote views gate is closed")
     }
 
+    /// A folder on a Mac server that macOS guards and the server may not read yet.
+    public static func needsPermission(server: String) -> String {
+        String(localized: "macOS on \(server) needs to allow Belfry to read this folder. Answer the prompt on \(server)'s screen, or allow it in System Settings \u{203A} Privacy & Security on \(server).",
+               comment: "Remote view: a folder on the server needs macOS privacy permission there")
+    }
+
     public static func connecting(server: String) -> String {
         RemoteTabStatusText.strip(.connecting, server: server)
     }

@@ -108,6 +108,9 @@ public nonisolated enum RemoteErrorKind: String, Sendable, CaseIterable {
     case responseTooLarge = "response-too-large"
     case gatewayUnavailable = "gateway-unavailable"
     case unsupportedService = "unsupported-service"
+    /// The server didn't answer a data request in time. For a folder read on
+    /// a Mac, macOS may be asking for permission on the server's screen.
+    case timedOut = "timed-out"
     case cancelled
     case `internal`
 }
@@ -254,7 +257,10 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             return RemoteTerminalError(kind: .rateLimited, category: .limitReached,
                                        message: String(localized: "Batty is asking \(server) for too much at once. It will try again."),
                                        remedy: .tryAgain, retry: .backoff, detail: detail)
-        case .failed, .timedOut, .other:
+        case .timedOut:
+            return RemoteTerminalError(kind: .timedOut, category: .serverProblem,
+                                       message: String(localized: "\(server) didn't answer in time."), remedy: .tryAgain, detail: detail)
+        case .failed, .other:
             return RemoteTerminalError(kind: .serverError, category: .serverProblem,
                                        message: String(localized: "\(server) couldn't answer: \(error.code.rawValue)."), remedy: .tryAgain, detail: detail)
         }
