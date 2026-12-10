@@ -214,7 +214,7 @@ actor MCPServer {
             return
         }
         guard let enable = fields["enable"] else {
-            let groups = MCPToolGroup.allCases.map { group -> MCPJSONValue in
+            let groups = MCPToolGroup.offered(in: catalog).map { group -> MCPJSONValue in
                 .object([
                     "name": .string(group.rawValue),
                     "description": .string(group.description),
@@ -225,14 +225,15 @@ actor MCPServer {
             send(result: Self.toolResult(text: Self.prettyJSON(.object(["groups": .array(groups)])), isError: false), id: id, output: output)
             return
         }
-        let allowed = MCPToolGroup.allCases.map(\.rawValue)
+        let offered = MCPToolGroup.offered(in: catalog)
+        let allowed = offered.map(\.rawValue)
         guard case let .array(values) = enable else {
             send(result: Self.toolResult(text: "invalid arguments: argument \"enable\" must be an array", isError: true), id: id, output: output)
             return
         }
         var requested: [MCPToolGroup] = []
         for value in values {
-            guard let group = value.stringValue.flatMap(MCPToolGroup.init(rawValue:)) else {
+            guard let group = value.stringValue.flatMap(MCPToolGroup.init(rawValue:)), offered.contains(group) else {
                 send(result: Self.toolResult(text: "invalid arguments: argument \"enable\" must be one of: \(allowed.joined(separator: ", "))", isError: true), id: id, output: output)
                 return
             }

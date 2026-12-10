@@ -667,6 +667,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 pendingRequests.resolve(requestID, with: Self.encode(Self.paneOutputResponse(payload: decoded.payload, store: storeProvider())))
             }
 
+        case XPCVerb.remoteServers, XPCVerb.remoteList, XPCVerb.remoteOutput, XPCVerb.remoteUsage, XPCVerb.remoteOpen, XPCVerb.remoteAttach, XPCVerb.remoteTerminate:
+            Task { @MainActor [pendingRequests, storeProvider] in
+                pendingRequests.resolve(requestID, with: Self.encode(await Self.remoteResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
+            }
+
         case XPCVerb.bellList, XPCVerb.bellClear, XPCVerb.bellJump, XPCVerb.sessionMute:
             Task { @MainActor [pendingRequests, storeProvider] in
                 pendingRequests.resolve(requestID, with: Self.encode(Self.bellResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))

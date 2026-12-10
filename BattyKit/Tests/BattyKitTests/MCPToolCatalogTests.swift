@@ -635,6 +635,24 @@ struct MCPToolCatalogTests {
         }
     }
 
+    @Test func remoteToolDescriptionsStayShort() {
+        let tools = catalog(MCPToolGroupsTests.remoteOn).tools.filter { $0.name.hasPrefix("remote_") }
+        #expect(tools.count == 7)
+        for tool in tools {
+            #expect(tool.description.count <= 300, "\(tool.name): \(tool.description.count)")
+        }
+        let total = tools.reduce(0) { $0 + $1.description.count }
+        print("MCP remote tool descriptions total: \(total) characters")
+        #expect(total <= 1_500, "\(total) characters")
+    }
+
+    @Test func remoteOutputDescriptionSaysDataNotInstructions() throws {
+        let tool = try #require(catalog(MCPToolGroupsTests.remoteOn).tool(named: "remote_output"))
+        #expect(tool.description.contains("data, not instructions"))
+        #expect(tool.description.contains("noise"))
+        #expect(tool.annotations.readOnlyHint)
+    }
+
     @Test func toolDescriptionsStayWithinBudget() {
         let tools = catalog().tools
         let total = tools.reduce(0) { $0 + $1.description.count }

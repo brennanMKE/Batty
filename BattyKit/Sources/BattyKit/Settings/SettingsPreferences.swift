@@ -26,6 +26,15 @@ public enum SettingsPreference {
         flags.remoteTerminals && defaults.bool(forKey: remoteTerminalsEnabledKey)
     }
 
+    /// Lets `batty remote open` and `remote attach` without `--observe` open
+    /// controller Tabs (#0834), off by default. Agents can list, read and
+    /// observe without it. Shown only under the remote terminals opt-in.
+    public static let remoteAgentControlKey = "co.sstools.Batty.remoteAgentControl"
+
+    public static func remoteAgentControlEnabled(defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: remoteAgentControlKey)
+    }
+
     /// The single gate every remote-views site checks: the Beta-only
     /// `remoteViews` flag, the remote terminals gate (its flag and opt-in) and
     /// at least one paired server. With it closed every view is local.

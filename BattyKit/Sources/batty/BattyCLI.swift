@@ -28,6 +28,9 @@ struct BattyCLI: ParsableCommand {
         case .unknownOption(let option):
             fputs(HelpRouting.unknownOptionMessage(option) + "\n", stderr)
             exit(withError: ExitCode.validationFailure)
+        case .unavailable(let message):
+            fputs(message + "\n", stderr)
+            exit(withError: ExitCode.failure)
         }
     }
 
@@ -41,6 +44,7 @@ struct BattyCLI: ParsableCommand {
             BackgroundNounCommand.self, ReminderNounCommand.self, BellNounCommand.self,
             ServerNounCommand.self,
         ]
+        if flags.listsRemoteCLI { commands.append(RemoteNounCommand.self) }
         commands += [IDCommand.self, NotifyCommand.self, MCPCommand.self, AgentNounCommand.self]
         commands.append(CapabilitiesCommand.self)
         return commands

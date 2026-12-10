@@ -137,6 +137,8 @@ public nonisolated struct GatewayRelay: Sendable {
         case .forget(_, let id):
             try await client.forget(id)
             return .done
+        case .output(_, let id, let lines):
+            return .output(try await client.textOutput(id, lines: lines))
         }
     }
 

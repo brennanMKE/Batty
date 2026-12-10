@@ -18,6 +18,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         case create(CreateTerminalRequest)
         case terminate(String)
         case forget(String)
+        case output(String, lines: Int?)
     }
 
     private let lock = NSLock()
@@ -103,6 +104,13 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     func forget(_ id: String) async throws {
         try record(.forget(id))
         await wait(id)
+    }
+
+    var outputText = "line 1\nline 2"
+
+    func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
+        try record(.output(id, lines: lines))
+        return TerminalOutput(id: id, state: .running, truncated: false, text: outputText)
     }
 
     /// Each stream the relay opens, in order.

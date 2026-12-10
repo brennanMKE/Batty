@@ -14,6 +14,8 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func create(_ request: CreateTerminalRequest) async throws -> CreatedTerminal
     func terminate(_ id: String) async throws
     func forget(_ id: String) async throws
+    /// The last `lines` of a terminal's output as plain text, without attaching.
+    func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput
     /// Opens a terminal stream; the WebSocket connects in the background.
     /// With `ifUncontrolled`, a controller attach is refused (4002) while
     /// another client controls the terminal.
@@ -71,6 +73,13 @@ public nonisolated protocol BelfryStreaming: Sendable {
 nonisolated extension BelfryStream: BelfryStreaming {}
 
 nonisolated extension BelfryClient: BelfryServerCalling {
+    public func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
+        guard case .text(let output) = try await output(id, lines: lines, format: .text) else {
+            throw BelfryClientError.invalidResponse
+        }
+        return output
+    }
+
     public func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool) -> any BelfryStreaming {
         stream(id, role: role, ifUncontrolled: ifUncontrolled)
     }

@@ -94,13 +94,19 @@ struct CapabilitiesCommand: ParsableCommand {
         CapabilitiesPayload(
             cliVersion: resolveAppVersion(),
             verbs: Self.verbs(flags: flags),
-            exitCodes: CapabilitiesPayload.standardExitCodes(
-                success: ExitCode.success.rawValue,
-                failure: ExitCode.failure.rawValue,
-                validationFailure: ExitCode.validationFailure.rawValue
-            ),
+            exitCodes: Self.exitCodes(flags: flags),
             jsonSchemaDialect: Self.jsonSchemaDialect
         )
+    }
+
+    static func exitCodes(flags: FeatureFlags) -> [CapabilitiesExitCodePayload] {
+        var codes = CapabilitiesPayload.standardExitCodes(
+            success: ExitCode.success.rawValue,
+            failure: ExitCode.failure.rawValue,
+            validationFailure: ExitCode.validationFailure.rawValue
+        )
+        if flags.listsRemoteCLI { codes.append(CapabilitiesPayload.remoteLimitReachedExitCode) }
+        return codes.sorted { $0.code < $1.code }
     }
 
     /// Walks `BattyCLI`'s own subcommand tree rather than hand-listing verb
@@ -285,6 +291,13 @@ struct CapabilitiesCommand: ParsableCommand {
         "bell jump": "jump",
         "session mute": "mute",
         "session unmute": "mute",
+        "remote servers": "list",
+        "remote list": "list",
+        "remote output": "info",
+        "remote usage": "info",
+        "remote open": "new",
+        "remote attach": "open",
+        "remote terminate": "close",
     ]
 
     static func annotations(forVerbPath verbPath: String) -> CapabilitiesAnnotationsPayload {

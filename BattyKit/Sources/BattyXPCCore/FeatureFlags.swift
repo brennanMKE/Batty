@@ -27,6 +27,10 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
         self.remoteViews = remoteViews
     }
 
+    /// Whether the `batty remote` verbs and their MCP tools are listed. Listing
+    /// follows this alone; the app checks the opt-in and paired servers at use.
+    public var listsRemoteCLI: Bool { remoteTerminals }
+
     /// Present in the environment only for UI-test runs; the same variable
     /// `UITestDriver.scriptEnvVar` names.
     public static let uiTestEnvironmentVar = "BATTY_UI_TEST_SCRIPT"

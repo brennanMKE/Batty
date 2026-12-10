@@ -75,6 +75,7 @@ nonisolated enum MCPInstructions {
         case .servers: "servers (`server_start`, `server_serve`; never `python3 -m http.server`, don't open a browser)"
         case .projects: "projects (Projects, backgrounds)"
         case .bells: "bells (`session_remind`, `bell_jump`, mute)"
+        case .remote: "remote (`remote_open`, `remote_attach`, `remote_terminate`)"
         }
     }
 

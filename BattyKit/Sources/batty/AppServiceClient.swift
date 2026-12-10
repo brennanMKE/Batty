@@ -280,7 +280,43 @@ nonisolated enum AppServiceClient {
         timeout: TimeInterval,
         logLabel: String
     ) -> Outcome<Payload> {
-        let once = XPCOnce<Outcome<Payload>>(defaultValue: .unreachable)
+        switch exchange(verb: verb, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: logLabel) {
+        case .success(let response):
+            return decode(response, logLabel: logLabel)
+        case .unreachable:
+            return .unreachable
+        case .requestFailed(let message):
+            return .requestFailed(message)
+        case .appTerminated:
+            return .appTerminated
+        }
+    }
+
+    /// `perform`'s reply handling, for a caller that already holds the raw
+    /// response (the `remote` verbs read a failure's payload first).
+    static func decode<Payload: Decodable & Sendable>(_ response: XPCResponse, logLabel: String) -> Outcome<Payload> {
+        guard response.ok, let payloadData = response.payload,
+              let payload = try? JSONDecoder().decode(Payload.self, from: payloadData)
+        else {
+            if response.error == XPCTerminationSignal.appTerminating {
+                logger.notice("\(logLabel, privacy: .public): app terminating mid-request")
+                return .appTerminated
+            }
+            logger.error("\(logLabel, privacy: .public): app reported failure — \(response.error ?? "<none>", privacy: .public)")
+            return .requestFailed(response.error ?? "app reported failure")
+        }
+        return .success(payload)
+    }
+
+    /// One request and its raw reply envelope.
+    static func exchange(
+        verb: String,
+        requestPayload: Data?,
+        endpoint: NSXPCListenerEndpoint,
+        timeout: TimeInterval,
+        logLabel: String
+    ) -> Outcome<XPCResponse> {
+        let once = XPCOnce<Outcome<XPCResponse>>(defaultValue: .unreachable)
         let connection = NSXPCConnection(listenerEndpoint: endpoint)
         connection.remoteObjectInterface = XPCInterfaces.appService
         // #0278: `endpoint` is data the broker handed back, not something
@@ -318,19 +354,7 @@ nonisolated enum AppServiceClient {
                 once.finish(.requestFailed("malformed response"))
                 return
             }
-            guard response.ok, let payloadData = response.payload,
-                  let payload = try? JSONDecoder().decode(Payload.self, from: payloadData)
-            else {
-                if response.error == XPCTerminationSignal.appTerminating {
-                    logger.notice("\(logLabel, privacy: .public): app terminating mid-request")
-                    once.finish(.appTerminated)
-                } else {
-                    logger.error("\(logLabel, privacy: .public): app reported failure — \(response.error ?? "<none>", privacy: .public)")
-                    once.finish(.requestFailed(response.error ?? "app reported failure"))
-                }
-                return
-            }
-            once.finish(.success(payload))
+            once.finish(.success(response))
         }
 
         let outcome = once.wait(timeout: timeout)

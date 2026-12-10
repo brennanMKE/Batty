@@ -632,7 +632,8 @@ struct CapabilitiesInputSchemaTests {
     /// unclassified nor linger in the table after it is removed.
     @Test func leafArchetypeByVerbPathCoversExactlyTheShippedVerbPaths() {
         let keys = Set(CapabilitiesCommand.leafArchetypeByVerbPath.keys)
-        #expect(keys == shippedVerbPaths(flags: .allOnForTests))
+        // The remote verbs are listed only with `remoteTerminals` (#0834).
+        #expect(keys == shippedVerbPaths(flags: FeatureFlags(sharedProjectImages: true, remoteTerminals: true)))
     }
 
     @Test func everyArchetypeLeafArchetypeByVerbPathPointsAtExists() {

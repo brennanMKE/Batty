@@ -7,13 +7,14 @@ import Foundation
 /// with `batty_tools`. Every other catalog tool is core. Groups are an MCP
 /// listing concern only: `batty capabilities` and the CLI stay flat.
 nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
-    case servers, projects, bells
+    case servers, projects, bells, remote
 
     var description: String {
         switch self {
         case .servers: "Dev servers, static sites, tailnet sharing"
         case .projects: "Projects and Session backgrounds"
         case .bells: "Reminders, jumping to and clearing Bell Feed rows, muting a Session"
+        case .remote: "Open, attach and end terminals on paired servers"
         }
     }
 
@@ -28,7 +29,15 @@ nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
                     "background_list", "background_apply"],
         .bells: ["session_remind", "reminder_list", "reminder_cancel", "bell_jump", "bell_clear",
                  "session_mute", "session_unmute"],
+        .remote: ["remote_open", "remote_attach", "remote_terminate"],
     ]
+
+    /// The groups with a tool in `catalog`: a group whose tools this build
+    /// doesn't list (`remote` without `FeatureFlags.listsRemoteCLI`) is never
+    /// named to an MCP host.
+    static func offered(in catalog: MCPToolCatalog) -> [MCPToolGroup] {
+        allCases.filter { group in membership[group, default: []].contains { catalog.tool(named: $0) != nil } }
+    }
 
     /// Nil for a core tool.
     static func group(ofTool name: String) -> MCPToolGroup? {
@@ -46,7 +55,7 @@ nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
         return Set(allCases)
     }
 
-    static func metaToolEntry() -> MCPJSONValue {
+    static func metaToolEntry(offered: [MCPToolGroup]) -> MCPJSONValue {
         .object([
             "name": .string(metaToolName),
             "description": .string("Loads more Batty tools by group, or calls any Batty tool by name. `enable` loads groups and returns their tools' schemas; call them directly, or with `call` and `arguments` if they don't appear in your tool list. No arguments: lists the groups."),
@@ -57,7 +66,7 @@ nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
                         "type": .string("array"),
                         "items": .object([
                             "type": .string("string"),
-                            "enum": .array(allCases.map { .string($0.rawValue) }),
+                            "enum": .array(offered.map { .string($0.rawValue) }),
                         ]),
                         "description": .string("Groups to load."),
                     ]),
@@ -85,9 +94,11 @@ nonisolated struct MCPToolListing: Sendable {
     let catalog: MCPToolCatalog
     let loaded: Set<MCPToolGroup>
 
-    var allLoaded: Bool { loaded == Set(MCPToolGroup.allCases) }
+    var offered: [MCPToolGroup] { MCPToolGroup.offered(in: catalog) }
 
-    var unloadedGroups: [MCPToolGroup] { MCPToolGroup.allCases.filter { !loaded.contains($0) } }
+    var allLoaded: Bool { Set(offered).isSubset(of: loaded) }
+
+    var unloadedGroups: [MCPToolGroup] { offered.filter { !loaded.contains($0) } }
 
     func isListed(_ name: String) -> Bool {
         guard catalog.tool(named: name) != nil else { return false }
@@ -99,6 +110,6 @@ nonisolated struct MCPToolListing: Sendable {
 
     var listEntries: [MCPJSONValue] {
         let entries = listedTools.map(\.listEntry)
-        return allLoaded ? entries : entries + [MCPToolGroup.metaToolEntry()]
+        return allLoaded ? entries : entries + [MCPToolGroup.metaToolEntry(offered: offered)]
     }
 }

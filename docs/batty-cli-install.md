@@ -394,7 +394,8 @@ Key points, verified against this source:
   session at the current working directory rather than printing usage.
   `batty <path>` remains shorthand for the default `new` subcommand. A path
   whose first component is a command name must be disambiguated explicitly,
-  for example `batty new status`.
+  for example `batty new status`. `remote` is reserved in every build, so a
+  folder named `remote` opens with `batty new remote` or `batty ./remote`.
 - **`--version`** is handled by `swift-argument-parser`'s built-in
   version flag, sourced from `resolveAppVersion()`. **`--help`** is
   `swift-argument-parser`'s automatic help generation from the

@@ -16,6 +16,9 @@ struct MCPToolGroupsTests {
         #expect(MCPToolGroup.clientGroups(clientName: name).isEmpty)
     }
 
+    /// Beta's flags: the remote verbs listed.
+    static let remoteOn = FeatureFlags(sharedProjectImages: true, ptyHost: true, remoteTerminals: true, remoteViews: true)
+
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
         MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
     }
@@ -27,7 +30,7 @@ struct MCPToolGroupsTests {
             let groups = MCPToolGroup.allCases.filter { MCPToolGroup.membership[$0]?.contains(tool.name) == true }
             #expect(groups.count <= 1, "\(tool.name) is in \(groups)")
         }
-        let names = Set(self.catalog().tools.map(\.name))
+        let names = Set(self.catalog(Self.remoteOn).tools.map(\.name))
         for (group, members) in MCPToolGroup.membership {
             for name in members {
                 #expect(names.contains(name), "\(group): \(name) is not a catalog tool")
@@ -64,9 +67,10 @@ struct MCPToolGroupsTests {
     }
 
     @Test func battyToolsEntryEnumeratesTheGroups() {
-        let entry = MCPToolGroup.metaToolEntry()
+        let offered = MCPToolGroup.offered(in: catalog())
+        let entry = MCPToolGroup.metaToolEntry(offered: offered)
         #expect(entry["name"] == .string("batty_tools"))
-        #expect(entry["inputSchema"]?["properties"]?["enable"]?["items"]?["enum"] == .array(MCPToolGroup.allCases.map { .string($0.rawValue) }))
+        #expect(entry["inputSchema"]?["properties"]?["enable"]?["items"]?["enum"] == .array(offered.map { .string($0.rawValue) }))
         #expect(entry["annotations"]?["readOnlyHint"] == nil)
         #expect(entry["annotations"]?["destructiveHint"] == nil)
     }
@@ -92,5 +96,54 @@ struct MCPToolGroupsTests {
 
     @Test func nilDefaultsLoadsNoGroup() {
         #expect(MCPToolGroup.startupGroups(allToolsFlag: false, defaults: nil).isEmpty)
+    }
+
+    // MARK: - Remote (#0834)
+
+    @Test func remoteGroupHoldsTheChangingRemoteTools() {
+        let catalog = catalog(Self.remoteOn)
+        let remote = catalog.tools.map(\.name).filter { $0.hasPrefix("remote_") }
+        #expect(remote.filter { MCPToolGroup.group(ofTool: $0) == .remote }.sorted() == ["remote_attach", "remote_open", "remote_terminate"])
+    }
+
+    @Test func remoteReadToolsAreCore() {
+        let catalog = catalog(Self.remoteOn)
+        let core = catalog.tools.map(\.name).filter { $0.hasPrefix("remote_") && MCPToolGroup.group(ofTool: $0) == nil }
+        #expect(core.sorted() == ["remote_list", "remote_output", "remote_servers", "remote_usage"])
+        let listed = MCPToolListing(catalog: catalog, loaded: []).listedTools.map(\.name)
+        #expect(Set(core).isSubset(of: Set(listed)))
+        #expect(!listed.contains("remote_open"))
+    }
+
+    @Test(arguments: [MCPToolCatalogTests.flagOn, MCPToolCatalogTests.flagOff])
+    func remoteGroupNotOfferedWithoutTheFlag(flags: FeatureFlags) {
+        let catalog = catalog(flags)
+        #expect(!catalog.tools.contains { $0.name.hasPrefix("remote_") })
+        let listing = MCPToolListing(catalog: catalog, loaded: [])
+        #expect(!listing.unloadedGroups.contains(.remote))
+        #expect(!MCPToolGroup.offered(in: catalog).contains(.remote))
+        let battyTools = listing.listEntries.last
+        guard case let .array(values)? = battyTools?["inputSchema"]?["properties"]?["enable"]?["items"]?["enum"] else {
+            Issue.record("no batty_tools enum")
+            return
+        }
+        #expect(!values.contains(.string("remote")))
+        // Every offered group loaded counts as all loaded, without `remote`.
+        #expect(MCPToolListing(catalog: catalog, loaded: Set(MCPToolGroup.offered(in: catalog))).allLoaded)
+    }
+
+    @Test func remoteGroupOfferedWithTheFlag() {
+        let catalog = catalog(Self.remoteOn)
+        #expect(MCPToolGroup.offered(in: catalog).contains(.remote))
+        #expect(MCPToolListing(catalog: catalog, loaded: []).unloadedGroups.contains(.remote))
+    }
+
+    @Test func coreListWithRemoteFlagsStaysWithinByteBudget() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let entries = MCPToolListing(catalog: catalog(Self.remoteOn), loaded: []).listEntries
+        let bytes = try encoder.encode(MCPJSONValue.array(entries)).count
+        print("MCP core tools/list tools array, remote on: \(bytes) bytes")
+        #expect(bytes <= 20_500, "\(bytes) bytes")
     }
 }

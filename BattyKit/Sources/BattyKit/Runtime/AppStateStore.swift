@@ -224,6 +224,11 @@ public final class AppStateStore {
     @ObservationIgnored var remoteTabSpecFactory: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = {
         RemoteTabSpec(server: $0, request: $1)
     }
+    /// The gateway the `batty remote` verbs call; tests pass a fake.
+    @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
+    /// Paces `remote terminate`'s forget retries while the ended terminal
+    /// is still exiting. Tests pass a `TestClock`.
+    @ObservationIgnored var remoteForgetClock: any SchedulingClock = SystemClock()
     /// Every live remote Tab's bridge, so a Tab doesn't take this Mac's own
     /// control from another Tab here.
     @ObservationIgnored let remoteControl: RemoteControlRegistry

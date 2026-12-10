@@ -150,6 +150,9 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case create(GatewayServerTarget, CreateTerminalRequest)
     case terminate(GatewayServerTarget, id: String)
     case forget(GatewayServerTarget, id: String)
+    /// The last `lines` of a terminal's output as plain text (Belfry's
+    /// default and cap when nil or larger). Never attaches.
+    case output(GatewayServerTarget, id: String, lines: Int?)
     /// Store-only: sets the server's short name. Never reaches the server.
     case rename(pin: String, shortName: String)
     /// Store-only: unpairs the server on this Mac. Never reaches the server.
@@ -175,6 +178,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .create: "create"
         case .terminate: "terminate"
         case .forget: "forget"
+        case .output: "output"
         case .rename: "rename"
         case .remove: "remove"
         case .pairStart: "pairStart"
@@ -188,7 +192,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         switch self {
         case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
-             .terminate(let target, _), .forget(let target, _): target
+             .terminate(let target, _), .forget(let target, _), .output(let target, _, _): target
         }
     }
 }
@@ -204,6 +208,8 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case done
     case pairing(GatewayPairingOffer)
     case paired(GatewayPairedServer)
+    /// A terminal's recent output as plain text. Untrusted.
+    case output(TerminalOutput)
     /// The server's answer to a `dataRequest`, as it sent it.
     case dataResponse(JSONValue)
 }

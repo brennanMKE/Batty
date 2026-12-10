@@ -112,8 +112,8 @@ final class RemoteTerminalListModel {
             for server in servers {
                 let target = GatewayServerTarget(pin: server.pin)
                 group.addTask {
-                    async let terminals = Self.terminals(calls, target)
-                    async let device = Self.device(calls, target)
+                    async let terminals = RemoteTerminalQuery.terminals(calls, target)
+                    async let device = try? RemoteTerminalQuery.device(calls, target).get()
                     return Loaded(pin: server.pin, terminals: await terminals, device: await device)
                 }
             }
@@ -138,22 +138,6 @@ final class RemoteTerminalListModel {
             }
             if sections[index].state != state { sections[index].state = state }
         }
-    }
-
-    private nonisolated static func terminals(_ calls: any GatewayCalling, _ target: GatewayServerTarget) async -> Result<[TerminalInfo], GatewayCallError> {
-        do {
-            guard case .terminals(let list) = try await calls.call(.terminals(target, labels: [:])) else {
-                return .failure(.other("unexpected reply"))
-            }
-            return .success(list)
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    private nonisolated static func device(_ calls: any GatewayCalling, _ target: GatewayServerTarget) async -> DeviceInfo? {
-        guard case .device(let info)? = try? await calls.call(.device(target)) else { return nil }
-        return info
     }
 
     /// Running before ended; newest activity first within each.

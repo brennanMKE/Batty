@@ -56,4 +56,9 @@ public nonisolated enum XPCExitCode {
     /// status (timed out, never started or run, or its Tab closed). The
     /// reply's `waitResult` says which. Batty did not fail.
     public static let waitIncomplete: Int32 = 10
+
+    /// A `batty remote` verb: a Belfry server limit refused the request
+    /// (terminal limit, rate limit or capacity). The `--json` error has
+    /// `usage` and, when rate-limited, `retryAfterSeconds`.
+    public static let remoteLimitReached: Int32 = 11
 }

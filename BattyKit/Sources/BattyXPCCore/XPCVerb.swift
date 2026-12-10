@@ -292,4 +292,18 @@ public nonisolated enum XPCVerb {
     /// split` or `tab new`. Only reads: never types into or signals the Tab.
     /// Request `PaneOutputRequest`, reply `PaneOutputReply`.
     public static let paneOutput = "paneOutput"
+
+    /// #0834: the `batty remote` verbs, on paired Belfry servers. Each
+    /// request and reply is in `RemotePayload.swift`; a refusal is an
+    /// `ok: false` reply whose payload is a `RemoteErrorPayload`.
+    public static let remoteServers = "remoteServers"
+    public static let remoteList = "remoteList"
+    /// Only reads: never attaches to, types into or signals the terminal.
+    public static let remoteOutput = "remoteOutput"
+    public static let remoteUsage = "remoteUsage"
+    public static let remoteOpen = "remoteOpen"
+    public static let remoteAttach = "remoteAttach"
+    public static let remoteTerminate = "remoteTerminate"
+
+    public static let remoteVerbs: [String] = [remoteServers, remoteList, remoteOutput, remoteUsage, remoteOpen, remoteAttach, remoteTerminate]
 }

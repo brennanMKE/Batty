@@ -100,7 +100,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 
 Batty has no web view or in-app browser. To look at or test a page, use the webdriver the developer has told you about (for example `safaridriver`, after they run `safaridriver --enable` once) against the URL from `"$BATTY" server list --json`.
 Batty never launches a browser or a browser automation tool, and you don't open a browser yourself unless asked.
-Share a server on the tailnet (`server tailnet`) only when the user asks.
+Share a server on the tailnet (`server tailnet`) only when the user asks. Remote terminals: in builds that list `remote` in `batty capabilities`, see its verbs.
 Stop or unshare only the servers you started or shared.
 
 ## 8. Close what you open

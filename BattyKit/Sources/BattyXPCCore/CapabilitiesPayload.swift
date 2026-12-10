@@ -77,6 +77,12 @@ public nonisolated struct CapabilitiesPayload: Codable, Sendable, Equatable {
         self.jsonSchemaDialect = jsonSchemaDialect
     }
 
+    /// Listed only in builds that list the `remote` verbs.
+    public static let remoteLimitReachedExitCode = CapabilitiesExitCodePayload(
+        code: XPCExitCode.remoteLimitReached,
+        meaning: "remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds."
+    )
+
     /// The exit-code vocabulary in numeric order: `ArgumentParser`'s own
     /// `0`/`1`/`64` (success, CLI-side failure, invalid syntax — see
     /// `XPCExitCode.swift`'s doc comment) plus every code `XPCExitCode`

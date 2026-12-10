@@ -83,6 +83,14 @@ nonisolated struct RemoteTerminalErrorTests {
         }
     }
 
+    @Test func outputOperationMaps404ToGone() {
+        #expect(RemoteOperation(.output(GatewayServerTarget(pin: "aa11"), id: "t1", lines: 40)) == .output)
+        let error = http(404, "no terminal t1", .output)
+        #expect(error.kind == .gone)
+        #expect(error.category == .gone)
+        #expect(!error.meansSuccess)
+    }
+
     @Test func notFoundOnForgetMeansAlreadyForgotten() {
         #expect(http(404, "no terminal x", .forget).meansSuccess)
         #expect(!http(404, "no terminal x", .terminate).meansSuccess)

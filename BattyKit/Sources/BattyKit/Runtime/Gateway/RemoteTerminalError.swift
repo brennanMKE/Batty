@@ -5,7 +5,7 @@ import Foundation
 import GatewayProtocol
 
 public nonisolated enum RemoteOperation: String, Sendable {
-    case info, device, list, create, terminate, forget, pair, rename, remove, data
+    case info, device, list, create, terminate, forget, pair, rename, remove, data, output
 
     public init(_ call: GatewayCall) {
         switch call {
@@ -15,6 +15,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .create: self = .create
         case .terminate: self = .terminate
         case .forget: self = .forget
+        case .output: self = .output
         case .rename: self = .rename
         case .remove: self = .remove
         case .pairStart, .pairConfirm, .pairCancel: self = .pair
@@ -412,7 +413,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                 return make(.alreadyForgotten, .gone, String(localized: "That terminal is already gone from \(server)."))
             case .pair:
                 return make(.pairingExpired, .gone, String(localized: "That pairing request is gone from \(server). Start pairing again."), remedy: .tryAgain)
-            case .info, .device, .list, .create, .terminate, .rename, .remove, .data:
+            case .info, .device, .list, .create, .terminate, .rename, .remove, .data, .output:
                 return make(.gone, .gone, String(localized: "That terminal is gone from \(server)."))
             }
         case 400:

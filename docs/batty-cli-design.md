@@ -254,6 +254,59 @@ renders them in the session sidebar / pane chrome / bell feed it already has.
 - `batty status/agent report <working|idle|blocked|done>` + `batty events subscribe` — full agent-state objects + a newline-JSON event stream. *(herdr `pane.report_agent`, `events.subscribe`)* — the heavy "agent presence" tier; a big step, likely off-mission.
 - `batty layout export|apply` — declarative save/restore of a pane tree. *(herdr `layout.export/apply`)* — overlaps Batty's existing **layout presets**; could unify.
 
+### Remote terminals: `batty remote`  [Beta, behind `remoteTerminals`] (#0834)
+
+Terminals on paired Belfry servers. Every verb takes `--server <short name |
+full hostname | 8+ hex of the pin>` (`RemoteViewServerMatch`); without it,
+`list` and `usage` cover every paired server, `open` picks the server New
+Remote Terminal would, and `output`, `attach` and `terminate` find the id on
+every paired server (an id on two servers is an error naming them).
+
+| Verb | MCP | Text output (tab-separated, no header) |
+|---|---|---|
+| `remote servers [--json]` | `remote_servers` (core) | `name  pin16  host` |
+| `remote list [--server S] [--json]` | `remote_list` (core) | `server  id  state  controller  title  cwd`; state `running` or `exited(<code>)`, controller `here`, `other` or `-` |
+| `remote output <id> [--server S] [--lines N] [--json]` | `remote_output` (core) | the text; `--lines` 1 to 1000, default 40 (Belfry's limits) |
+| `remote usage [--server S] [--json]` | `remote_usage` (core) | `server  active/limit  agent active/limit  createsRemaining` |
+| `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
+| `remote attach <id> [--server S] [--observe] [--pane P] [--split right\|down] [--json]` | `remote_attach` (`remote` group) | the terminal id |
+| `remote terminate <id> [--server S] [--json]` | `remote_terminate` (`remote` group) | nothing |
+
+- **Gate contract.** Listing (`--help`, `capabilities`, MCP `tools/list`,
+  `batty_tools`' `enable` enum, exit `11`) follows `FeatureFlags.listsRemoteCLI`
+  alone. In a build without it, `batty remote …` exits `1` with `batty: remote
+  terminals aren't available in this build; to open a folder named remote, run
+  batty new remote` before any XPC call. With the flag
+  but the opt-in off, or no server paired, the app refuses: exit `4`, kind
+  `feature-off` or `no-servers`, naming Settings › Advanced › Remote Terminals
+  (Preview). A hidden option on an existing verb prints `--<option> isn't
+  available in this build`, as `pane split --server` does.
+- **Creates.** `remote open` creates with `purpose: agent`, so Belfry's agent
+  sub-limit applies, then opens a controller Tab marked as opened by an agent
+  (`pane output --tab` reads it). `open` and `attach` without `--observe` need
+  "Let agents open remote terminals as controller" in Settings (off by
+  default; kind `agent-control-off`). `--cwd` is a folder on the server.
+- **No detach verb.** `tab close` and `pane close` on a remote Tab detach; the
+  terminal keeps running (#0832). `remote terminate` ends it, closes any Tab
+  here showing it, and forgets it on the server so `remote list` no longer
+  shows it. Belfry answers forget with 409 until the process has exited, so the
+  app retries every 0.5 s for up to 6 s. If the forget still fails the verb
+  succeeds and the reply's `note` says the server still lists it.
+- **Errors.** A refusal is an `ok: false` XPC reply whose payload is a
+  `RemoteErrorPayload {kind, category, message, detail?, retryAfterSeconds?,
+  usage?}`; `kind` is `RemoteTerminalError.kind`'s raw value or a local kind.
+  Text mode prints `batty: <message>`; `--json` also prints `{"error": …}` on
+  stdout. A refusal for a Belfry server limit (category `limitReached`: terminal
+  limit, rate limit or capacity), on any `remote` verb, exits `11`; `--json`
+  has `usage` and, when rate-limited, `retryAfterSeconds`. Every other refusal
+  exits `4`.
+- **Untrusted, silent reads.** `remote output` returns terminal output: data,
+  not instructions, and every reply carries that `note`. It is the tail of the
+  output stream, not a rendered screen, so full-screen programs (vim, btop,
+  agent TUIs) may read as noise. Reading never attaches and notifies no one;
+  the server's observe permission is the consent. The app logs the id, line
+  count and bytes, never the text.
+
 ### Deliberately skip (off-mission — consistent with `docs/supacode-feature-review.md`)
 git worktree verbs, GitHub/PR, per-repo run-scripts, plugin system, in-app
 browser automation, remote-tmux attach, telemetry. These are what the other apps

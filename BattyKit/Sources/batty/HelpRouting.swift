@@ -1,6 +1,7 @@
 // HelpRouting.swift
 
 import ArgumentParser
+import BattyXPCCore
 
 /// Rewrites help requests into `<path…> --help` before ArgumentParser sees
 /// argv. AP's built-in `help` subcommand exists only at the root, silently
@@ -14,7 +15,11 @@ nonisolated enum HelpRouting {
         case help([String])
         case unknownCommand(String)
         case unknownOption(String)
+        /// A noun this build doesn't list, with the message to print.
+        case unavailable(String)
     }
+
+    static let remoteUnavailableMessage = "batty: remote terminals aren't available in this build; to open a folder named remote, run batty new remote"
 
     private static let helpFlags: Set<String> = ["--help", "-h", "-help"]
 
@@ -26,7 +31,11 @@ nonisolated enum HelpRouting {
         "batty: unknown option '\(option)'; see `batty capabilities`"
     }
 
-    static func route(_ arguments: [String], root: ParsableCommand.Type = BattyCLI.self) -> Route {
+    static func route(_ arguments: [String], root: ParsableCommand.Type = BattyCLI.self, flags: FeatureFlags = .current) -> Route {
+        // Without this, `remote` would fall through to `new` and open a Session.
+        if !flags.listsRemoteCLI, arguments.first(where: { $0 != "help" && !helpFlags.contains($0) }) == "remote" {
+            return .unavailable(remoteUnavailableMessage)
+        }
         var node = root
         var path: [String] = []
         var index = 0

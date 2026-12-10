@@ -61,6 +61,28 @@ nonisolated struct GatewayRelayTests {
         harness.client.stop()
     }
 
+    @Test func outputRelaysLinesAndTextFormat() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let reply = try await harness.call(.output(RelayHarness.target, id: "t1", lines: 20)).get()
+        #expect(reply == .output(TerminalOutput(id: "t1", state: .running, truncated: false, text: harness.fake.outputText)))
+        #expect(harness.fake.calls == [.output("t1", lines: 20)])
+        harness.client.stop()
+    }
+
+    @Test func outputNotFoundMapsToGone() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.fail(with: BelfryClientError.http(status: 404, message: "no terminal t9"))
+        let result = await harness.call(.output(RelayHarness.target, id: "t9", lines: nil))
+        guard case .failure(let error) = result else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(RemoteTerminalError(error, operation: RemoteOperation(.output(RelayHarness.target, id: "t9", lines: nil)), serverName: "mini").kind == .gone)
+        harness.client.stop()
+    }
+
     @Test func labelsSurviveCreateAndList() async throws {
         let harness = try RelayHarness()
         let labels = ["batty.project": "p1", "batty.slot": "3"]

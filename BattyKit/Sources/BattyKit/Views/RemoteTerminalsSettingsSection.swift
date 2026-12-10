@@ -28,6 +28,7 @@ struct RemoteTerminalsSettingsSection: View {
     let model: RemoteTerminalsSettingsModel
     let servers: RemoteServersModel
     let pairing: RemoteServerPairingModel
+    @AppStorage(SettingsPreference.remoteAgentControlKey) private var agentControl = false
 
     var body: some View {
         Section("Remote Terminals (Preview)") {
@@ -67,6 +68,11 @@ struct RemoteTerminalsSettingsSection: View {
                             .accessibilityIdentifier("settings.remoteTerminals.key")
                     }
                     RemoteServersList(servers: servers, pairing: pairing)
+                    Toggle("Let agents open remote terminals as controller", isOn: $agentControl)
+                        .accessibilityIdentifier("settings.remoteTerminals.agentControl")
+                    Text("Lets batty remote open, and remote attach without --observe, type into a server's terminals. Off, agents can still list, read and observe them.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text("Not available in this build.")

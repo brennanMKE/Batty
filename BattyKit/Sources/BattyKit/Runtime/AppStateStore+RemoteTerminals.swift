@@ -190,7 +190,7 @@ extension AppStateStore {
         return spec
     }
 
-    private func splitRemoteTerminal(_ spec: RemoteTabSpec, from paneID: UUID, direction: SplitDirection) -> TabRuntime? {
+    func splitRemoteTerminal(_ spec: RemoteTabSpec, from paneID: UUID, direction: SplitDirection) -> TabRuntime? {
         guard let (window, session) = locate(paneID: paneID) else { return nil }
         let tab = TabRuntime(remote: stampingRemoteControl(spec))
         let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
@@ -255,7 +255,7 @@ extension AppStateStore {
         return nil
     }
 
-    private func remoteTargetPane(paneID: UUID?, in window: WindowRuntime? = nil) -> (WindowRuntime, PaneRuntime)? {
+    func remoteTargetPane(paneID: UUID?, in window: WindowRuntime? = nil) -> (WindowRuntime, PaneRuntime)? {
         if let paneID { return locatePane(id: paneID) }
         return (window ?? keyWindowOrFirstRegistered()).flatMap { window in
             window.selectedSession?.focusedTerminalPane.map { (window, $0) }
