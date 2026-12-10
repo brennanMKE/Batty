@@ -102,6 +102,29 @@ struct RemoteTerminalsMenuTests {
         #expect(commands.first { $0.id == "remote.new.sheet" }?.keyHint == "\u{2325}\u{2318}T")
     }
 
+    @Test func paletteListsTheDefaultFirst() {
+        let s = state(servers: [Self.gordon, Self.joe])
+        let ids = RemoteTerminalsMenu.paletteCommands(state: s, hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {}, defaultPin: "bb22").map(\.id)
+        let creates = ids.filter { $0 == "remote.new.aa11" || $0 == "remote.new.bb22" }
+        #expect(creates == ["remote.new.bb22", "remote.new.aa11"])
+        #expect(Set(ids) == Set(commands(s).map(\.id)))
+    }
+
+    @Test func paletteKeyHintFollowsTheDefault() {
+        let creatable = [Self.gordon, Self.joe]
+        let keyed = RemoteCreateRule.server(creatable: creatable, explicit: nil, source: .init(), defaultPin: "bb22", lastUsedPin: "aa11")
+        let commands = hinted(state(servers: creatable), keyedPin: keyed?.pin)
+        #expect(commands.first { $0.id == "remote.new.bb22" }?.keyHint == "\u{2303}\u{2318}T")
+        #expect(commands.first { $0.id == "remote.new.aa11" }?.keyHint == nil)
+    }
+
+    @Test func paletteOrderUnchangedWithoutDefault() {
+        let s = state(servers: [Self.gordon, Self.joe])
+        let ids = RemoteTerminalsMenu.paletteCommands(state: s, hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {}, defaultPin: nil).map(\.id)
+        #expect(ids == commands(s).map(\.id))
+        #expect(ids.filter { $0.hasPrefix("remote.new.") && $0.count == 15 } == ["remote.new.aa11", "remote.new.bb22"])
+    }
+
     @Test func paletteIdsAreUnchanged() {
         let s = state(servers: [Self.gordon, Self.joe])
         #expect(hinted(s, keyedPin: "aa11").map(\.id) == commands(s).map(\.id))

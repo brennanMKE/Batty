@@ -60,25 +60,35 @@ final class RemoteServersModel {
         case failed(String)
     }
 
+    enum DefaultControls: Equatable {
+        case none, makeDefault, clearDefault
+    }
+
     private(set) var servers: [Row] = []
     private(set) var loadError: String?
     private(set) var isLoading = false
     private(set) var checkResults: [String: CheckResult] = [:]
+    /// The server quick remote creates prefer; device state, never synced.
+    private(set) var defaultPin: String?
 
     @ObservationIgnored private let calls: any GatewayCalling
     @ObservationIgnored private let pairing: any RemoteServerPairingStarting
     @ObservationIgnored let variant: ServiceNames.Variant
     @ObservationIgnored let localHostName: String
     @ObservationIgnored private let directory: RemoteServerDirectory
+    @ObservationIgnored private let defaults: UserDefaults
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
         pairing: any RemoteServerPairingStarting = UnavailableRemoteServerPairing(),
         variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod,
         localHostName: String? = nil,
-        directory: RemoteServerDirectory = .shared
+        directory: RemoteServerDirectory = .shared,
+        defaults: UserDefaults = .standard
     ) {
         self.directory = directory
+        self.defaults = defaults
+        self.defaultPin = RemoteCreateMemory.defaultServerPin(defaults)
         self.calls = calls
         self.pairing = pairing
         self.variant = variant
@@ -134,11 +144,24 @@ final class RemoteServersModel {
         do {
             _ = try await calls.call(.remove(pin: pin))
             checkResults[pin] = nil
+            if defaultPin == pin { setDefault(pin: nil) }
         } catch {
             loadError = Self.message(for: error)
             return
         }
         await reload()
+    }
+
+    func setDefault(pin: String?) {
+        RemoteCreateMemory.setDefaultServerPin(pin, defaults: defaults)
+        let stored = RemoteCreateMemory.defaultServerPin(defaults)
+        if defaultPin != stored { defaultPin = stored }
+    }
+
+    /// With one server it is the default implicitly, so nothing shows.
+    nonisolated static func defaultControls(rowPin: String, defaultPin: String?, serverCount: Int) -> DefaultControls {
+        guard serverCount > 1 else { return .none }
+        return rowPin == defaultPin ? .clearDefault : .makeDefault
     }
 
     func check(pin: String) async {

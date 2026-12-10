@@ -25,6 +25,22 @@ struct NewRemoteTerminalModelTests {
         #expect(model().selectedPin == "bb22")
     }
 
+    @Test func preselectsDefaultOverLastUsed() {
+        defaults.set("aa11", forKey: NewRemoteTerminalModel.lastServerPinKey)
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: defaults)
+        #expect(model().selectedPin == "bb22")
+    }
+
+    @Test func focusedTabServerBeatsDefault() {
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: defaults)
+        #expect(model(focused: "aa11").selectedPin == "aa11")
+    }
+
+    @Test func preselectedServerBeatsDefault() {
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: defaults)
+        #expect(model(preselected: "aa11").selectedPin == "aa11")
+    }
+
     @Test func fallsBackToTheFirstServer() {
         defaults.set("gone", forKey: NewRemoteTerminalModel.lastServerPinKey)
         #expect(model(focused: "unknown").selectedPin == "aa11")

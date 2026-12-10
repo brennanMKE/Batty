@@ -35,6 +35,7 @@ public struct BattyCommands: Commands {
     @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = false
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteTerminalsOptIn = false
     @AppStorage(NewRemoteTerminalModel.lastServerPinKey) private var lastRemoteServerPin = ""
+    @AppStorage(RemoteCreateMemory.defaultServerPinKey) private var defaultRemoteServerPin = ""
     @Environment(\.colorScheme) private var colorScheme
 
     /// The theme name for whichever appearance is currently active.
@@ -238,15 +239,23 @@ public struct BattyCommands: Commands {
                 if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
                     let remoteTab = keyWindow?.selectedSession?.focusedTerminalPane?.activeTab
                     let creatable = RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied)
-                    let ordered = RemoteCreateRule.menuOrder(creatable, lastUsedPin: lastRemoteServerPin)
-                    let keyed = RemoteCreateRule.server(creatable: creatable, explicit: nil, source: RemoteCreateRule.source(for: remoteTab), lastUsedPin: lastRemoteServerPin)
+                    let defaultPin = defaultRemoteServerPin.isEmpty ? nil : defaultRemoteServerPin
+                    let ordered = RemoteCreateRule.menuOrder(creatable, defaultPin: defaultPin, lastUsedPin: lastRemoteServerPin)
+                    let keyed = RemoteCreateRule.server(creatable: creatable, explicit: nil, source: RemoteCreateRule.source(for: remoteTab), defaultPin: defaultPin, lastUsedPin: lastRemoteServerPin)
                     let noPane = keyWindow?.selectedSession?.focusedTerminalPane == nil
                     Divider()
 
                     if ordered.count > 1 {
                         Menu {
                             ForEach(ordered, id: \.pin) { server in
-                                createRemoteTerminalButton(server: server, title: server.name, keyed: server.pin == keyed?.pin)
+                                createRemoteTerminalButton(
+                                    server: server,
+                                    title: server.name,
+                                    subtitle: server.pin == defaultPin
+                                        ? String(localized: "Default", comment: "File › New Remote Terminal submenu: subtitle on the server chosen as default in Settings")
+                                        : nil,
+                                    keyed: server.pin == keyed?.pin
+                                )
                             }
                         } label: {
                             Label("New Remote Terminal", systemImage: "network")

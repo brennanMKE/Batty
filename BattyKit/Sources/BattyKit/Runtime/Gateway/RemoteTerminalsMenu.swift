@@ -48,7 +48,8 @@ nonisolated enum RemoteTerminalsMenu {
         showList: @escaping @MainActor () -> Void,
         sheetKeyHint: String? = nil,
         createKeyHint: String? = nil,
-        keyedPin: String? = nil
+        keyedPin: String? = nil,
+        defaultPin: String? = nil
     ) -> [PaletteCommand] {
         guard state.isVisible else { return [] }
         let createHint = createKeyHint?.isEmpty == false ? createKeyHint : nil
@@ -62,7 +63,7 @@ nonisolated enum RemoteTerminalsMenu {
                 action: { create(server) }
             ))
         } else {
-            for server in creatable {
+            for server in RemoteCreateRule.menuOrder(creatable, defaultPin: defaultPin, lastUsedPin: nil) {
                 commands.append(PaletteCommand(
                     id: "remote.new.\(server.pin)",
                     title: String(localized: "New Remote Terminal on \(server.name)", comment: "Command Palette: open a terminal on the named paired server"),

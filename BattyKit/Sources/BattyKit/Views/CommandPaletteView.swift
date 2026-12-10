@@ -252,10 +252,12 @@ struct CommandPaletteView: View {
         let state = remoteMenuState?() ?? .live(flags: store.featureFlags)
         let present = presentRemoteSheet
         let focusedPane = store.keyWindowOrFirstRegistered()?.selectedSession?.focusedTerminalPane
+        let defaultPin = RemoteCreateMemory.defaultServerPin(store.preferences)
         let keyed = RemoteCreateRule.server(
             creatable: RemoteTerminalsMenu.createServers(state.servers, denied: state.denied),
             explicit: nil,
             source: RemoteCreateRule.source(for: focusedPane?.activeTab),
+            defaultPin: defaultPin,
             lastUsedPin: RemoteCreateMemory.lastServerPin(store.preferences)
         )
         return RemoteTerminalsMenu.paletteCommands(
@@ -266,7 +268,8 @@ struct CommandPaletteView: View {
             showList: { runAfterDismiss { present?(.terminals) } },
             sheetKeyHint: ShortcutsStore.shared.binding(for: .newRemoteTerminal).displayString,
             createKeyHint: ShortcutsStore.shared.binding(for: .createRemoteTerminal).displayString,
-            keyedPin: keyed?.pin
+            keyedPin: keyed?.pin,
+            defaultPin: defaultPin
         )
     }
 

@@ -107,6 +107,9 @@ struct RemoteServersList: View {
             RemoteServerRow(
                 row: row,
                 check: servers.checkResults[row.pin],
+                defaultControls: RemoteServersModel.defaultControls(rowPin: row.pin, defaultPin: servers.defaultPin, serverCount: servers.servers.count),
+                onMakeDefault: { servers.setDefault(pin: row.pin) },
+                onClearDefault: { servers.setDefault(pin: nil) },
                 onRename: { sheet = .rename(row) },
                 onCheck: { Task { await servers.check(pin: row.pin) } },
                 onRemove: { removing = row }
@@ -142,6 +145,9 @@ struct RemoteServersList: View {
 private struct RemoteServerRow: View {
     let row: RemoteServersModel.Row
     let check: RemoteServersModel.CheckResult?
+    let defaultControls: RemoteServersModel.DefaultControls
+    let onMakeDefault: () -> Void
+    let onClearDefault: () -> Void
     let onRename: () -> Void
     let onCheck: () -> Void
     let onRemove: () -> Void
@@ -149,8 +155,15 @@ private struct RemoteServerRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.shortName)
-                    .font(.headline)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(row.shortName)
+                        .font(.headline)
+                    if defaultControls == .clearDefault {
+                        Text("Default", comment: "Settings › Paired Servers: caption on the server quick remote creates use")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Group {
                     if let hostLine = row.hostLine { Text(hostLine) }
                     if let date = row.lastConnectedAt {
@@ -171,14 +184,29 @@ private struct RemoteServerRow: View {
                 }
             }
             Spacer()
-            Menu("Actions") {
-                Button("Rename…", action: onRename)
-                Button("Check", action: onCheck)
-                Button("Remove…", role: .destructive, action: onRemove)
-            }
-            .fixedSize()
+            Menu("Actions") { actions }
+                .fixedSize()
         }
+        .contextMenu { actions }
         .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8))")
+    }
+
+    @ViewBuilder private var actions: some View {
+        switch defaultControls {
+        case .makeDefault:
+            Button("Make Default", action: onMakeDefault)
+                .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).makeDefault")
+            Divider()
+        case .clearDefault:
+            Button("Clear Default", action: onClearDefault)
+                .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).clearDefault")
+            Divider()
+        case .none:
+            EmptyView()
+        }
+        Button("Rename…", action: onRename)
+        Button("Check", action: onCheck)
+        Button("Remove…", role: .destructive, action: onRemove)
     }
 }
 

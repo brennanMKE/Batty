@@ -20,7 +20,7 @@ final class NewRemoteTerminalModel {
         self.folder = folder
         self.defaults = defaults
         let pins = Set(servers.map(\.pin))
-        let candidates = [preselectedPin, focusedTabPin, defaults.string(forKey: Self.lastServerPinKey)]
+        let candidates = [preselectedPin, focusedTabPin, RemoteCreateMemory.defaultServerPin(defaults), defaults.string(forKey: Self.lastServerPinKey)]
         selectedPin = candidates.compactMap { $0 }.first { pins.contains($0) } ?? servers.first?.pin
     }
 

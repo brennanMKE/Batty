@@ -53,12 +53,13 @@ struct RemoteServersModelTests {
 
     let calls = FakeGatewayCalls()
     let pairing = FakePairing()
+    private let testDefaults = TestDefaults()
 
     let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Cameron")
 
     private func model(variant: ServiceNames.Variant = .beta) -> RemoteServersModel {
         calls.answer("servers", with: .success(.servers([Self.gordon, Self.joe])))
-        return RemoteServersModel(calls: calls, pairing: pairing, variant: variant, localHostName: "Cameron", directory: directory)
+        return RemoteServersModel(calls: calls, pairing: pairing, variant: variant, localHostName: "Cameron", directory: directory, defaults: testDefaults.defaults)
     }
 
     @Test func reloadListsServersWithShortNamesAndAddresses() async {
@@ -109,6 +110,62 @@ struct RemoteServersModelTests {
         await model.remove(pin: "bb22")
         #expect(calls.calls == [.servers, .remove(pin: "bb22"), .servers])
         #expect(model.servers.map(\.pin) == ["aa11"])
+    }
+
+    @Test func initReadsTheStoredDefault() {
+        RemoteCreateMemory.setDefaultServerPin("aa11", defaults: testDefaults.defaults)
+        #expect(model().defaultPin == "aa11")
+    }
+
+    @Test func setDefaultStoresAndPublishes() {
+        let model = model()
+        model.setDefault(pin: "bb22")
+        #expect(model.defaultPin == "bb22")
+        #expect(RemoteCreateMemory.defaultServerPin(testDefaults.defaults) == "bb22")
+        model.setDefault(pin: nil)
+        #expect(model.defaultPin == nil)
+        #expect(testDefaults.defaults.object(forKey: RemoteCreateMemory.defaultServerPinKey) == nil)
+    }
+
+    @Test func removingTheDefaultServerClearsIt() async {
+        let model = model()
+        await model.reload()
+        model.setDefault(pin: "bb22")
+        calls.answer("servers", with: .success(.servers([Self.gordon])))
+        await model.remove(pin: "bb22")
+        #expect(model.defaultPin == nil)
+        #expect(testDefaults.defaults.object(forKey: RemoteCreateMemory.defaultServerPinKey) == nil)
+    }
+
+    @Test func removingAnotherServerKeepsTheDefault() async {
+        let model = model()
+        await model.reload()
+        model.setDefault(pin: "aa11")
+        calls.answer("servers", with: .success(.servers([Self.gordon])))
+        await model.remove(pin: "bb22")
+        #expect(model.defaultPin == "aa11")
+        #expect(RemoteCreateMemory.defaultServerPin(testDefaults.defaults) == "aa11")
+    }
+
+    @Test func failedRemoveKeepsTheDefault() async {
+        let model = model()
+        await model.reload()
+        model.setDefault(pin: "bb22")
+        calls.answer("remove", with: .failure(.gatewayUnavailable(reason: "closed")))
+        await model.remove(pin: "bb22")
+        #expect(model.defaultPin == "bb22")
+        #expect(RemoteCreateMemory.defaultServerPin(testDefaults.defaults) == "bb22")
+    }
+
+    @Test func noDefaultControlsWithOneServer() {
+        #expect(RemoteServersModel.defaultControls(rowPin: "aa11", defaultPin: "aa11", serverCount: 1) == .none)
+        #expect(RemoteServersModel.defaultControls(rowPin: "aa11", defaultPin: nil, serverCount: 1) == .none)
+    }
+
+    @Test func makeVersusClearDefault() {
+        #expect(RemoteServersModel.defaultControls(rowPin: "aa11", defaultPin: "aa11", serverCount: 2) == .clearDefault)
+        #expect(RemoteServersModel.defaultControls(rowPin: "bb22", defaultPin: "aa11", serverCount: 2) == .makeDefault)
+        #expect(RemoteServersModel.defaultControls(rowPin: "bb22", defaultPin: nil, serverCount: 3) == .makeDefault)
     }
 
     @Test func checkShowsServerNameOrError() async {

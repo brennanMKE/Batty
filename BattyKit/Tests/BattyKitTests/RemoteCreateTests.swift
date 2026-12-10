@@ -157,6 +157,54 @@ struct RemoteCreateTests {
         #expect(f.firstPane.tabs.contains { $0.id == copy.id })
     }
 
+    @Test func oneStepCreateUsesTheDefaultServer() throws {
+        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe])
+        defer { f.tearDown() }
+        f.defaults.set("aa11", forKey: NewRemoteTerminalModel.lastServerPinKey)
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: f.defaults)
+        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        #expect(tab.remote?.server.pin == "bb22")
+    }
+
+    @Test func remoteSourceTabBeatsTheDefault() throws {
+        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe])
+        defer { f.tearDown() }
+        _ = try #require(f.tab(f.store.createRemoteTerminal(on: RemoteServerRef(pin: "aa11", name: "gordon"), in: f.window)))
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: f.defaults)
+        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        #expect(tab.remote?.server.pin == "aa11")
+    }
+
+    @Test func clearingTheDefaultReturnsToLastUsed() throws {
+        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe])
+        defer { f.tearDown() }
+        f.defaults.set("aa11", forKey: NewRemoteTerminalModel.lastServerPinKey)
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: f.defaults)
+        RemoteCreateMemory.setDefaultServerPin(nil, defaults: f.defaults)
+        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        #expect(tab.remote?.server.pin == "aa11")
+    }
+
+    @Test func deniedDefaultFallsBackToLastUsed() throws {
+        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe])
+        defer { f.tearDown() }
+        f.defaults.set("aa11", forKey: NewRemoteTerminalModel.lastServerPinKey)
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: f.defaults)
+        f.store.remoteServerDirectory.noteCreateRefused(pin: "bb22")
+        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        #expect(tab.remote?.server.pin == "aa11")
+        #expect(RemoteCreateMemory.defaultServerPin(f.defaults) == "bb22")
+    }
+
+    @Test func duplicateIgnoresTheDefault() throws {
+        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe])
+        defer { f.tearDown() }
+        let source = try #require(f.tab(f.store.createRemoteTerminal(on: RemoteServerRef(pin: "bb22", name: "joe"), in: f.window)))
+        RemoteCreateMemory.setDefaultServerPin("aa11", defaults: f.defaults)
+        let copy = try #require(f.tab(f.store.duplicateRemoteTab(tabID: source.id)))
+        #expect(copy.remote?.server.pin == "bb22")
+    }
+
     @Test func duplicateIsDisallowedWhenServerDenied() {
         let f = RemoteCreateFixture()
         defer { f.tearDown() }

@@ -21,13 +21,16 @@ nonisolated enum RemoteCreateRule {
     }
 
     /// The explicit server if it can create, else the source Tab's server,
-    /// else the last used, else the first that can create.
-    static func server(creatable: [RemoteServerRef], explicit: RemoteServerRef?, source: Source, lastUsedPin: String?) -> RemoteServerRef? {
+    /// else the default server, else the last used, else the first that can
+    /// create. A default or last used server that can't create is skipped.
+    /// A Project's server (#0855) belongs between the source Tab's server and
+    /// the default.
+    static func server(creatable: [RemoteServerRef], explicit: RemoteServerRef?, source: Source, defaultPin: String?, lastUsedPin: String?) -> RemoteServerRef? {
         func pick(_ pin: String?) -> RemoteServerRef? {
             pin.flatMap { pin in creatable.first { $0.pin == pin } }
         }
         if let explicit { return pick(explicit.pin) }
-        return pick(source.remotePin) ?? pick(lastUsedPin) ?? creatable.first
+        return pick(source.remotePin) ?? pick(defaultPin) ?? pick(lastUsedPin) ?? creatable.first
     }
 
     /// The source remote Tab's folder on that server, else a local source's
@@ -42,11 +45,14 @@ nonisolated enum RemoteCreateRule {
         return nonEmpty(lastFolder)
     }
 
-    /// The last-used server first, the rest in their given order.
-    static func menuOrder(_ creatable: [RemoteServerRef], lastUsedPin: String?) -> [RemoteServerRef] {
-        guard let index = creatable.firstIndex(where: { $0.pin == lastUsedPin }) else { return creatable }
+    /// The default server first, then the last used, then the rest in their
+    /// given order. Pins not in `creatable` are ignored.
+    static func menuOrder(_ creatable: [RemoteServerRef], defaultPin: String?, lastUsedPin: String?) -> [RemoteServerRef] {
         var ordered = creatable
-        ordered.insert(ordered.remove(at: index), at: 0)
+        for pin in [lastUsedPin, defaultPin] {
+            guard let pin, let index = ordered.firstIndex(where: { $0.pin == pin }) else { continue }
+            ordered.insert(ordered.remove(at: index), at: 0)
+        }
         return ordered
     }
 

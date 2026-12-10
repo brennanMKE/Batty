@@ -61,27 +61,55 @@ struct RemoteCreateRuleTests {
         #expect(RemoteCreateRule.folder(serverPin: "aa11", source: source(nil, ""), lastFolder: "  /var/last ", home: home) == "/var/last")
     }
 
-    @Test func serverPrefersExplicitThenSourceThenLastUsedThenFirst() {
-        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: Self.kim, source: source("bb22"), lastUsedPin: "bb22") == Self.kim)
-        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source("cc33"), lastUsedPin: "bb22") == Self.kim)
-        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source(nil, "/x"), lastUsedPin: "bb22") == Self.joe)
-        #expect(RemoteCreateRule.server(creatable: [Self.joe, Self.kim], explicit: nil, source: source(), lastUsedPin: "gone") == Self.joe)
+    @Test func serverPrefersExplicitThenSourceThenDefaultThenLastUsedThenFirst() {
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: Self.kim, source: source("bb22"), defaultPin: "aa11", lastUsedPin: "bb22") == Self.kim)
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source("cc33"), defaultPin: "aa11", lastUsedPin: "bb22") == Self.kim)
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source(nil, "/x"), defaultPin: "aa11", lastUsedPin: "bb22") == Self.gordon)
+        #expect(RemoteCreateRule.server(creatable: [Self.joe, Self.kim], explicit: nil, source: source(), defaultPin: "gone", lastUsedPin: nil) == Self.joe)
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: Self.kim, source: source("bb22"), defaultPin: nil, lastUsedPin: "bb22") == Self.kim)
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source("cc33"), defaultPin: nil, lastUsedPin: "bb22") == Self.kim)
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source(nil, "/x"), defaultPin: nil, lastUsedPin: "bb22") == Self.joe)
+        #expect(RemoteCreateRule.server(creatable: [Self.joe, Self.kim], explicit: nil, source: source(), defaultPin: nil, lastUsedPin: "gone") == Self.joe)
+    }
+
+    @Test func sourceRemoteTabBeatsDefault() {
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source("aa11"), defaultPin: "bb22", lastUsedPin: nil) == Self.gordon)
+    }
+
+    @Test func defaultBeatsLastUsed() {
+        #expect(RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source(), defaultPin: "bb22", lastUsedPin: "aa11") == Self.joe)
+    }
+
+    @Test func deniedOrUnpairedDefaultIsSkipped() {
+        let creatable = [Self.gordon, Self.kim]
+        #expect(RemoteCreateRule.server(creatable: creatable, explicit: nil, source: source(), defaultPin: "bb22", lastUsedPin: "cc33") == Self.kim)
+        #expect(RemoteCreateRule.server(creatable: creatable, explicit: nil, source: source(), defaultPin: "bb22", lastUsedPin: nil) == Self.gordon)
+    }
+
+    @Test func explicitServerIgnoresDefault() {
+        #expect(RemoteCreateRule.server(creatable: [Self.gordon], explicit: Self.joe, source: source(), defaultPin: "aa11", lastUsedPin: "aa11") == nil)
+    }
+
+    @Test func menuOrderPutsDefaultFirstThenLastUsed() {
+        #expect(RemoteCreateRule.menuOrder(Self.all, defaultPin: "bb22", lastUsedPin: "cc33") == [Self.joe, Self.kim, Self.gordon])
+        #expect(RemoteCreateRule.menuOrder(Self.all, defaultPin: "cc33", lastUsedPin: "cc33") == [Self.kim, Self.gordon, Self.joe])
+        #expect(RemoteCreateRule.menuOrder(Self.all, defaultPin: "gone", lastUsedPin: "cc33") == [Self.kim, Self.gordon, Self.joe])
     }
 
     @Test func deniedServersAreNeverPicked() {
         let creatable = [Self.kim]
-        #expect(RemoteCreateRule.server(creatable: creatable, explicit: Self.gordon, source: source(), lastUsedPin: nil) == nil)
-        #expect(RemoteCreateRule.server(creatable: creatable, explicit: nil, source: source("aa11"), lastUsedPin: "bb22") == Self.kim)
+        #expect(RemoteCreateRule.server(creatable: creatable, explicit: Self.gordon, source: source(), defaultPin: nil, lastUsedPin: nil) == nil)
+        #expect(RemoteCreateRule.server(creatable: creatable, explicit: nil, source: source("aa11"), defaultPin: nil, lastUsedPin: "bb22") == Self.kim)
     }
 
     @Test func noCreatableServerPicksNil() {
-        #expect(RemoteCreateRule.server(creatable: [], explicit: nil, source: source("aa11"), lastUsedPin: "aa11") == nil)
+        #expect(RemoteCreateRule.server(creatable: [], explicit: nil, source: source("aa11"), defaultPin: nil, lastUsedPin: "aa11") == nil)
     }
 
     @Test func menuOrderPutsLastUsedFirst() {
-        #expect(RemoteCreateRule.menuOrder(Self.all, lastUsedPin: "cc33") == [Self.kim, Self.gordon, Self.joe])
-        #expect(RemoteCreateRule.menuOrder(Self.all, lastUsedPin: "gone") == Self.all)
-        #expect(RemoteCreateRule.menuOrder(Self.all, lastUsedPin: nil) == Self.all)
+        #expect(RemoteCreateRule.menuOrder(Self.all, defaultPin: nil, lastUsedPin: "cc33") == [Self.kim, Self.gordon, Self.joe])
+        #expect(RemoteCreateRule.menuOrder(Self.all, defaultPin: nil, lastUsedPin: "gone") == Self.all)
+        #expect(RemoteCreateRule.menuOrder(Self.all, defaultPin: nil, lastUsedPin: nil) == Self.all)
     }
 }
 
@@ -111,5 +139,31 @@ struct RemoteCreateMemoryTests {
         RemoteCreateMemory.record(pin: "bb22", folder: nil, defaults: defaults)
         #expect(RemoteCreateMemory.lastServerPin(defaults) == "bb22")
         #expect(defaults.string(forKey: NewRemoteTerminalModel.lastServerPinKey) == "bb22")
+    }
+
+    @Test func defaultServerPinRoundTrips() {
+        #expect(RemoteCreateMemory.defaultServerPin(defaults) == nil)
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: defaults)
+        #expect(RemoteCreateMemory.defaultServerPin(defaults) == "bb22")
+        #expect(defaults.string(forKey: RemoteCreateMemory.defaultServerPinKey) == "bb22")
+    }
+
+    @Test func clearDefaultRemovesTheKey() {
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: defaults)
+        RemoteCreateMemory.setDefaultServerPin(nil, defaults: defaults)
+        #expect(defaults.object(forKey: RemoteCreateMemory.defaultServerPinKey) == nil)
+    }
+
+    @Test func emptyDefaultReadsAsNil() {
+        defaults.set("", forKey: RemoteCreateMemory.defaultServerPinKey)
+        #expect(RemoteCreateMemory.defaultServerPin(defaults) == nil)
+        RemoteCreateMemory.setDefaultServerPin("", defaults: defaults)
+        #expect(defaults.object(forKey: RemoteCreateMemory.defaultServerPinKey) == nil)
+    }
+
+    @Test func recordDoesNotChangeTheDefault() {
+        RemoteCreateMemory.setDefaultServerPin("aa11", defaults: defaults)
+        RemoteCreateMemory.record(pin: "bb22", folder: "/srv", defaults: defaults)
+        #expect(RemoteCreateMemory.defaultServerPin(defaults) == "aa11")
     }
 }

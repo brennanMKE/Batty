@@ -36,6 +36,16 @@ struct TabBarPlusMenuTests {
         #expect(items.first { $0.id == "createRemoteTerminal" }?.isEnabled == false)
     }
 
+    @Test func plusMenuCreateUsesTheDefaultServer() throws {
+        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe])
+        defer { f.tearDown() }
+        f.defaults.set("aa11", forKey: NewRemoteTerminalModel.lastServerPinKey)
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: f.defaults)
+        let items = PaneView.plusMenuItems(appStore: f.store, paneID: f.firstPane.id, optIn: true)
+        try #require(items.first { $0.id == "createRemoteTerminal" }).action()
+        #expect(f.firstPane.activeTab?.remote?.server.pin == "bb22")
+    }
+
     @Test func newTabItemAddsALocalTab() throws {
         let f = RemoteCreateFixture()
         defer { f.tearDown() }

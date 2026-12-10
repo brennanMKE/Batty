@@ -72,6 +72,7 @@ extension AppStateStore {
         let src = RemoteCreateRule.source(for: source ?? pane.activeTab)
         guard let pick = RemoteCreateRule.server(
             creatable: creatable, explicit: server, source: src,
+            defaultPin: RemoteCreateMemory.defaultServerPin(preferences),
             lastUsedPin: RemoteCreateMemory.lastServerPin(preferences)
         ) else { return .unavailable }
         let folder = RemoteCreateRule.folder(
