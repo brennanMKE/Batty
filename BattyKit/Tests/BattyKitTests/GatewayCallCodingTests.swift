@@ -73,6 +73,23 @@ nonisolated struct GatewayCallCodingTests {
         #expect(relayed.capabilities == ["host/1", "logs/1+macos"])
     }
 
+    @Test func terminalFromAnOlderServerDecodesWithoutForegroundPid() throws {
+        let info = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_700_000_000), columns: 80, rows: 24)
+        var object = try #require(JSONSerialization.jsonObject(with: BelfryJSON.encoder().encode(info)) as? [String: Any])
+        object.removeValue(forKey: "foregroundPid")
+        let decoded = try BelfryJSON.decoder().decode(TerminalInfo.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(decoded.foregroundPid == nil)
+        #expect(try roundTrip(GatewayReply.terminals([decoded])) == .terminals([decoded]))
+    }
+
+    @Test func terminalsCarryForegroundPidThroughTheGateway() throws {
+        let info = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_700_000_000), columns: 80, rows: 24, foregroundPid: 4242)
+        let decoded = try roundTrip(GatewayReply.terminals([info]))
+        #expect(decoded == .terminals([info]))
+        guard case .terminals(let relayed) = decoded else { Issue.record("expected .terminals"); return }
+        #expect(relayed.first?.foregroundPid == 4242)
+    }
+
     @Test func everyBelfryClientErrorCaseSurvivesEncoding() throws {
         for error in GatewayRelayTests.belfryErrors {
             let decoded = try roundTrip(GatewayBelfryError(error))
