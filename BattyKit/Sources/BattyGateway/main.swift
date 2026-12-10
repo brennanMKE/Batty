@@ -3,6 +3,7 @@
 import BattyGatewayCore
 import BattyXPCCore
 import BelfryIdentity
+import BelfryProtocol
 import Darwin
 import Foundation
 import GatewayProtocol
@@ -13,6 +14,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 // An app that vanishes mid-write must not kill the helper.
 signal(SIGPIPE, SIG_IGN)
+
+// Before any Belfry API: Belfry's loggers read the subsystem on each use.
+BelfryLogging.configure(subsystem: Logging.subsystem)
 
 let keyURL = GatewayPaths.standard(for: ServiceNames.current)
 let loader = GatewayKeyLoader(store: FileDeviceKeyStore(url: keyURL, protection: .preferSecureEnclave), url: keyURL)

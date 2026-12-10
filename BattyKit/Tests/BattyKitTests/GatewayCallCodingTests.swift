@@ -52,6 +52,27 @@ nonisolated struct GatewayCallCodingTests {
         for reply in replies { #expect(try roundTrip(reply) == reply) }
     }
 
+    @Test func infoFromAnOlderServerDecodesWithoutPlatformOrCapabilities() throws {
+        let json = #"{"name":"mini","serverVersion":"1","protocolMin":1,"protocolMax":1,"keyHash":"aa11"}"#
+        let decoded = try BelfryJSON.decoder().decode(ServerInfo.self, from: Data(json.utf8))
+        #expect(decoded.platform == nil)
+        #expect(decoded.capabilities == nil)
+        #expect(decoded.dataCapabilities.isEmpty)
+        #expect(try roundTrip(GatewayReply.info(decoded)) == .info(decoded))
+    }
+
+    @Test func infoCarriesPlatformAndCapabilitiesThroughTheGateway() throws {
+        let info = ServerInfo(
+            name: "mini", serverVersion: "1", keyHash: "aa11",
+            platform: ServerPlatform(os: .macOS, osVersion: "26.0", architecture: "arm64", hostName: "cameron"),
+            capabilities: ["host/1", "logs/1+macos"]
+        )
+        let decoded = try roundTrip(GatewayReply.info(info))
+        #expect(decoded == .info(info))
+        guard case .info(let relayed) = decoded else { Issue.record("expected .info"); return }
+        #expect(relayed.capabilities == ["host/1", "logs/1+macos"])
+    }
+
     @Test func everyBelfryClientErrorCaseSurvivesEncoding() throws {
         for error in GatewayRelayTests.belfryErrors {
             let decoded = try roundTrip(GatewayBelfryError(error))

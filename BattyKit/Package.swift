@@ -46,8 +46,8 @@ let package = Package(
             revision: "5b06b811c0f5313b6b84bbef98c635a630638c38"
         ),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
-        // Belfry client milestone pin (#0825). The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", revision: "f1682ced85118eb5dad6753b946594dd7b9c67ea"),
+        // Belfry pin: remote data client (#0865). The app and BattyKit link BelfryProtocol only.
+        .package(url: "https://github.com/brennanMKE/Belfry", revision: "cf9508b3409532a2b721bde67cff6717aaa569d5"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)
