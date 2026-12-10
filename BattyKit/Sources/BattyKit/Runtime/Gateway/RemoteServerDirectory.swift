@@ -20,6 +20,9 @@ public final class RemoteServerDirectory {
     public private(set) var servers: [RemoteServerRef] = []
     /// Pins of servers known to refuse creating terminals, until the next reload.
     public private(set) var createDenied: Set<String> = []
+    /// Pin → the hosts of the server's addresses, for `--server` matching by
+    /// full hostname (`RemoteViewServerMatch`).
+    @ObservationIgnored public private(set) var hostnames: [String: [String]] = [:]
 
     @ObservationIgnored private let calls: any GatewayCalling
     @ObservationIgnored private let awaitConnected: @Sendable () async -> GatewayClient.Status
@@ -64,12 +67,14 @@ public final class RemoteServerDirectory {
         let refs = list
             .map { RemoteServerRef(pin: $0.pin, name: names[$0.pin] ?? $0.name) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        hostnames = Dictionary(list.map { ($0.pin, Self.hosts(of: $0)) }, uniquingKeysWith: { first, _ in first })
         if servers != refs { servers = refs }
         let pins = Set(refs.map(\.pin))
         if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
     }
 
     func clear() {
+        hostnames = [:]
         if !servers.isEmpty { servers = [] }
         setDenied([])
     }
@@ -92,6 +97,14 @@ public final class RemoteServerDirectory {
     public func connectIfEnabled() {
         guard gateOn() else { return }
         Task { await reload() }
+    }
+
+    private static func hosts(of server: GatewayPairedServer) -> [String] {
+        var hosts: [String] = []
+        for address in server.addresses + [server.lastWorkingAddress].compactMap({ $0 }) where !hosts.contains(address.host) {
+            hosts.append(address.host)
+        }
+        return hosts
     }
 
     private func setDenied(_ denied: Set<String>) {

@@ -6,7 +6,7 @@ import Testing
 @testable import batty
 
 struct MCPToolTextTests {
-    private let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: FeatureFlags(sharedProjectImages: true)))
+    private let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true)))
 
     private func listedProperties(_ tool: MCPTool) -> [String: MCPJSONValue] {
         if case let .object(fields)? = tool.inputSchema["properties"] { return fields }
@@ -51,6 +51,12 @@ struct MCPToolTextTests {
                 }
             }
         }
+    }
+
+    @Test func paneSplitToolHasNoServerArgumentWithFlagsOff() throws {
+        let off = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: FeatureFlags(sharedProjectImages: true)))
+        #expect(listedProperties(try #require(off.tool(named: "pane_split")))["server"] == nil)
+        #expect(listedProperties(try #require(catalog.tool(named: "pane_split")))["server"] != nil)
     }
 
     @Test func emptyOverridesOmitTheDescriptionKey() throws {

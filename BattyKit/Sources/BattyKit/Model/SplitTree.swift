@@ -493,11 +493,21 @@ public final class SplitTree {
         path: String? = nil,
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
+        source paneSource: PaneSource = .thisMac,
         isSessionSelected: Bool,
         tabLookup: @escaping (UUID) -> TabRuntime?
     ) -> PaneRuntime {
         if kind == .terminal, let tabs, !tabs.isEmpty {
             return PaneRuntime(tabs: tabs)
+        }
+        // An explicit server wins over anything inherited from the source Pane.
+        // `--path` is the server's path, as typed.
+        if kind != .terminal, case .server(let server) = paneSource {
+            let serverFactory: @MainActor (PaneContentKind) -> (any PaneContentLifecycle)? = { kind in
+                if kind == .gitStatus, let path { return GitStatusPaneContent(directoryPath: path, server: server) }
+                return PaneRuntime.makeContent(for: kind, source: paneSource)
+            }
+            return PaneRuntime(kind: kind, source: paneSource, isSessionSelected: isSessionSelected, contentFactory: contentFactory ?? serverFactory)
         }
         let inherited = inheritedSource(from: source, in: tree, tabLookup: tabLookup)
         guard kind == .terminal else {
@@ -755,6 +765,7 @@ public final class SplitTree {
         path: String? = nil,
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
+        source paneSource: PaneSource = .thisMac,
         movesFocus: Bool = true,
         isSessionSelected: Bool
     ) -> PaneRuntime? {
@@ -770,6 +781,7 @@ public final class SplitTree {
             path: path,
             tabs: tabs,
             contentFactory: contentFactory,
+            source: paneSource,
             isSessionSelected: isSessionSelected,
             tabLookup: Self.tabLookup(for: self)
         )

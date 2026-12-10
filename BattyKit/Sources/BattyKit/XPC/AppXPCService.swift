@@ -172,6 +172,22 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
                     return
                 }
+                var paneSource = PaneSource.thisMac
+                if let typedServer = request.server {
+                    if let refusal = Self.serverRefusal(kind: kind, viewOptions: request.viewOptions) {
+                        logger.error("perform paneSplit: refused: \(refusal, privacy: .public)")
+                        pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
+                        return
+                    }
+                    switch await store.resolveViewServer(named: typedServer) {
+                    case .success(let server):
+                        paneSource = .server(server)
+                    case .failure(let refusal):
+                        logger.notice("perform paneSplit: --server refused: \(refusal.message, privacy: .public)")
+                        pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal.message)))
+                        return
+                    }
+                }
                 // #0383: `--unique` find-or-create. `findUniquePane` itself
                 // guards `kind != .terminal` (there is no sensible "the
                 // terminal Pane" to find) — the CLI also rejects `--unique`
@@ -179,8 +195,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // invariant lives on the function that can violate it, not
                 // duplicated here.
                 if request.unique == true,
-                   let existingPaneID = store.findUniquePane(paneID: targetPaneID, kind: kind) {
-                    guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: existingPaneID, created: false)) else {
+                   let existingPaneID = store.findUniquePane(paneID: targetPaneID, kind: kind, source: paneSource) {
+                    guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: existingPaneID, created: false, server: paneSource.server?.name)) else {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane split reply")))
                         return
                     }
@@ -196,12 +212,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // already rejected the mismatched combination client-side).
                 let path = request.viewOptions?["path"]
                 let processStatusPid = request.viewOptions?["pid"].flatMap { Int32($0) }
-                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, keepsFocus: kind != .terminal, openedByAgent: true) else {
+                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, source: paneSource, keepsFocus: kind != .terminal, openedByAgent: true) else {
                     logger.error("perform paneSplit: unknown pane id \(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
                     return
                 }
-                guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: newPaneID, created: true, tabID: kind == .terminal ? store.terminalPane(id: newPaneID)?.tabs.first?.id : nil)) else {
+                guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: newPaneID, created: true, tabID: kind == .terminal ? store.terminalPane(id: newPaneID)?.tabs.first?.id : nil, server: paneSource.server?.name)) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode pane split reply")))
                     return
                 }
@@ -696,6 +712,13 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     /// know; no request can create one.
     static func unavailableKindRefusal(_ kind: PaneContentKind) -> String? {
         kind == .unavailable ? "unknown view kind \"\(kind.rawValue)\"" : nil
+    }
+
+    /// Why a `--server` request is refused before its name is resolved, or nil.
+    static func serverRefusal(kind: PaneContentKind, viewOptions: [String: String]?) -> String? {
+        guard ReadFromMenu.serverKinds.contains(kind) else { return "--server is not valid with --view \(kind.rawValue)" }
+        if viewOptions?["pid"] != nil { return "--pid can't be combined with --server yet" }
+        return nil
     }
 
     /// Why a `--wait` request is refused before anything is created, or nil.

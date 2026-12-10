@@ -84,9 +84,10 @@ nonisolated enum AppServiceClient {
         wait: Bool? = nil,
         waitTimeoutSeconds: Double? = nil,
         notify: Bool? = nil,
+        server: String? = nil,
         timeout: TimeInterval
     ) -> Outcome<PaneSplitReply> {
-        let requestPayload = try? JSONEncoder().encode(PaneSplitRequest(paneID: paneID, direction: direction, command: command, workingDirectory: workingDirectory, kind: kind, viewOptions: viewOptions, unique: unique, wait: wait, waitTimeoutSeconds: waitTimeoutSeconds, notify: notify))
+        let requestPayload = try? JSONEncoder().encode(PaneSplitRequest(paneID: paneID, direction: direction, command: command, workingDirectory: workingDirectory, kind: kind, viewOptions: viewOptions, unique: unique, wait: wait, waitTimeoutSeconds: waitTimeoutSeconds, notify: notify, server: server))
         let outcome: Outcome<PaneSplitReply> = perform(verb: XPCVerb.paneSplit, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: "paneSplit")
         if case .success(let payload) = outcome {
             logger.info("paneSplit -> pane=\(payload.paneID, privacy: .public)")

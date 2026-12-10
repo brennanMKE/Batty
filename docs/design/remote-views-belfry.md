@@ -332,8 +332,9 @@ Builds on #0855 step 1, which adds `Project.remote: ProjectRemote?` (`serverKeyH
 - **"Read from"** in the view's header menu: *This Mac* and each paired server by short name.
   Shown only with the gate on and at least one paired server (decision 8). No new menu bar items,
   no toolbar button, the Session row unchanged.
-- **CLI and MCP:** `batty pane split --view system-metrics --server cameron` (the `--server <short
-  name>` convention from #0834); `--path` for Git Status is a path on that server. Listed only when
+- **CLI and MCP:** `batty pane split --view system-metrics --server cameron` (the matching rule defined
+  by #0874, which #0834 reuses: exact short name, else full hostname, else a pin prefix of 8+
+  hex characters; ambiguity is an error); `--path` for Git Status is a path on that server. Listed only when
   the gate is open, like the `remote` verbs.
 
 ### How a view shows that it is remote

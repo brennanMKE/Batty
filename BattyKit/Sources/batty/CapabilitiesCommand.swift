@@ -31,12 +31,16 @@ import Foundation
 /// exists.
 protocol CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { get }
+    /// The schema for a build with `flags`, for a verb with a flag-gated
+    /// parameter. Defaults to `capabilitiesInputSchema`.
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload
     /// See `CapabilitiesVerbPayload.agentNotes` for the writing rules.
     nonisolated static var agentNotes: String? { get }
 }
 
 extension CapabilitiesDescribable {
     nonisolated static var agentNotes: String? { nil }
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload { capabilitiesInputSchema }
 }
 
 /// `batty capabilities` — a static, compiled-in description of this build's
@@ -112,10 +116,10 @@ struct CapabilitiesCommand: ParsableCommand {
     /// correctly absent from this list: it has no entry anywhere in
     /// `BattyCLI`'s tree because #0145 never gave it a CLI command.
     static func verbs(flags: FeatureFlags = .current) -> [CapabilitiesVerbPayload] {
-        BattyCLI.subcommands(for: flags).flatMap { collectVerbs(from: $0, prefix: []) }
+        BattyCLI.subcommands(for: flags).flatMap { collectVerbs(from: $0, prefix: [], flags: flags) }
     }
 
-    private static func collectVerbs(from type: ParsableCommand.Type, prefix: [String]) -> [CapabilitiesVerbPayload] {
+    private static func collectVerbs(from type: ParsableCommand.Type, prefix: [String], flags: FeatureFlags) -> [CapabilitiesVerbPayload] {
         let config = type.configuration
         let name = config.commandName ?? String(describing: type)
         let path = prefix + [name]
@@ -125,12 +129,12 @@ struct CapabilitiesCommand: ParsableCommand {
                 name: verbPath,
                 abstract: config.abstract,
                 aliases: config.aliases,
-                inputSchema: (type as? CapabilitiesDescribable.Type)?.capabilitiesInputSchema ?? .empty,
+                inputSchema: (type as? CapabilitiesDescribable.Type)?.capabilitiesInputSchema(flags: flags) ?? .empty,
                 annotations: Self.annotations(forVerbPath: verbPath),
                 agentNotes: (type as? CapabilitiesDescribable.Type)?.agentNotes
             )]
         }
-        return config.subcommands.flatMap { collectVerbs(from: $0, prefix: path) }
+        return config.subcommands.flatMap { collectVerbs(from: $0, prefix: path, flags: flags) }
     }
 
     /// Batty's CLI grammar deliberately reuses a small, closed vocabulary of

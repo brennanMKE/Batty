@@ -2,7 +2,12 @@
 
 @testable import BattyKit
 import Foundation
+import Observation
 import Testing
+
+private nonisolated final class Counter: @unchecked Sendable {
+    var count = 0
+}
 
 @MainActor
 struct PaneSourceTests {
@@ -51,6 +56,102 @@ struct PaneSourceTests {
         let content = try #require(PaneRuntime.makeContent(for: .processStatus, source: .server(server)) as? RemoteViewUnavailablePaneContent)
         #expect(content.kind == .processStatus)
         #expect(content.server == server)
+    }
+
+    // MARK: - Read from (#0874)
+
+    private func localMetrics(_ recorder: ContentFactoryRecorder, isHidden: Bool = false) -> PaneRuntime {
+        PaneRuntime(isHidden: isHidden, kind: .systemMetrics, isSessionSelected: true) { recorder.make($0, .thisMac) }
+    }
+
+    @Test func readFromRebuildsTheContentWithTheNewSource() throws {
+        let recorder = ContentFactoryRecorder()
+        let pane = localMetrics(recorder)
+        defer { pane.content?.tearDown() }
+        let id = pane.id
+        let old = try #require(pane.content as? SourceRecordingContent)
+        #expect(old.lifecyclePhase == .active)
+
+        #expect(pane.readFrom(.server(server), contentFactory: recorder.make))
+
+        #expect(old.lifecyclePhase == .tornDown)
+        let new = try #require(pane.content as? SourceRecordingContent)
+        #expect(new !== old)
+        #expect(new.kind == .systemMetrics)
+        #expect(new.source == .server(server))
+        #expect(new.lifecyclePhase == .active)
+        #expect(pane.source == .server(server))
+        #expect(pane.id == id)
+    }
+
+    @Test func readFromAHiddenPaneSetsUpSuspended() throws {
+        let recorder = ContentFactoryRecorder()
+        let pane = localMetrics(recorder, isHidden: true)
+        defer { pane.content?.tearDown() }
+        #expect(pane.content?.lifecyclePhase == .suspended)
+
+        #expect(pane.readFrom(.server(server), contentFactory: recorder.make))
+
+        #expect(pane.content?.lifecyclePhase == .suspended)
+    }
+
+    @Test func readFromTheSameSourceDoesNothing() {
+        let recorder = ContentFactoryRecorder()
+        let pane = localMetrics(recorder)
+        defer { pane.content?.tearDown() }
+        let before = pane.content
+
+        #expect(!pane.readFrom(.thisMac, contentFactory: recorder.make))
+
+        #expect(pane.content === before)
+        #expect(before?.lifecyclePhase == .active)
+        #expect(recorder.built.count == 1)
+    }
+
+    @Test(arguments: [PaneContentKind.gitStatus, .processStatus, .lmStudioDashboard])
+    func readFromIsRefusedForKindsThatCannotSwitch(kind: PaneContentKind) {
+        let recorder = ContentFactoryRecorder()
+        let pane = PaneRuntime(kind: kind, isSessionSelected: true) { recorder.make($0, .thisMac) }
+        defer { pane.content?.tearDown() }
+        let before = pane.content
+
+        #expect(!pane.readFrom(.server(server), contentFactory: recorder.make))
+
+        #expect(pane.source == .thisMac)
+        #expect(pane.content === before)
+        #expect(before?.lifecyclePhase == .active)
+    }
+
+    @Test func readFromBackToThisMacBuildsLocalContent() throws {
+        let data = FakeRemoteData()
+        let source = PaneSource.server(server)
+        let pane = PaneRuntime(kind: .systemMetrics, source: source, isSessionSelected: false) { _ in
+            SystemMetricsPaneContent(server: self.server, data: data)
+        }
+        defer { pane.content?.tearDown() }
+        let remote = try #require(pane.content as? SystemMetricsPaneContent)
+
+        #expect(pane.readFrom(.thisMac))
+
+        #expect(remote.lifecyclePhase == .tornDown)
+        let local = try #require(pane.content as? SystemMetricsPaneContent)
+        #expect(local.server == nil)
+        #expect(local.lifecyclePhase == .suspended)
+        #expect(pane.source == .thisMac)
+    }
+
+    @Test func switchingNotifiesContentAndSourceReadersOnce() {
+        let recorder = ContentFactoryRecorder()
+        let pane = localMetrics(recorder)
+        defer { pane.content?.tearDown() }
+        let contentReads = Counter(), sourceReads = Counter()
+        withObservationTracking { _ = pane.content } onChange: { contentReads.count += 1 }
+        withObservationTracking { _ = pane.source } onChange: { sourceReads.count += 1 }
+
+        #expect(pane.readFrom(.server(server), contentFactory: recorder.make))
+
+        #expect(contentReads.count == 1)
+        #expect(sourceReads.count == 1)
     }
 }
 

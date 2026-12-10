@@ -19,8 +19,10 @@ import Foundation
 /// Not captured: startup commands are never inferred from running processes,
 /// so a Tab the Project didn't open has none; automatic Tab titles (a process
 /// name or folder name would freeze into a wrong label), Process Status pids,
-/// scrollback, non-Terminal Panes' placeholder Tab, and the backgrounds:
-/// `SaveSessionAsProject` reads the Session's, Panes' and Tabs' overrides
+/// scrollback, non-Terminal Panes' placeholder Tab, view Panes that read a
+/// server (a Project has no per-Pane source yet, and one must never come
+/// back as a local view; the relaunch snapshot skips them the same way),
+/// and the backgrounds: `SaveSessionAsProject` reads the Session's, Panes' and Tabs' overrides
 /// through `paneIDs` and `tabIDs`, because it has to copy files.
 struct SessionProjectCapture: Equatable {
     var layout: ProjectLayout
@@ -171,7 +173,7 @@ struct SessionProjectCapture: Equatable {
             return .split(direction: direction, children: children)
         }
 
-        var topology = captureNode(tree.root)
+        var topology = Self.localLayout(of: tree.root).map(captureNode) ?? .pane(.terminal())
         // `PaneLayout.apply` builds the 2x2 grid column-major; the Project
         // preset is row-major. Reorder the slots so both read as the grid.
         if Self.shape(of: topology) == Self.columnMajorGridShape {
@@ -210,6 +212,18 @@ struct SessionProjectCapture: Equatable {
             tabIDs: tabIDs,
             paneIDs: paneIDs
         )
+    }
+
+    /// `root` without the view Panes that read a server, or nil when none is
+    /// left (the Project then gets one plain Terminal Pane).
+    @MainActor
+    private static func localLayout(of root: SplitTreeNode) -> SplitTreeNode? {
+        let remote = root.allLeafPanes.filter { $0.kind != .terminal && $0.source != .thisMac }
+        var pruned: SplitTreeNode? = root
+        for pane in remote {
+            pruned = pruned.flatMap { SplitTreeNode.removingPane(pane.id, from: $0) }
+        }
+        return pruned
     }
 
     /// Four decimals, with the last entry taking the rounding so each list

@@ -25,6 +25,7 @@ public struct PaneView: View {
     @State private var frameOwner = UUID()
     @State private var paneCloseFailureMessage: String?
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteOptIn = false
+    @AppStorage(RemoteCreateMemory.defaultServerPinKey) private var defaultServerPin = ""
 
     /// Header row height for both the terminal and non-terminal arms, pinned
     /// to match `SlidingTabBar`'s default `barHeight` (`SlidingTabs
@@ -372,6 +373,9 @@ public struct PaneView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: Self.nonTerminalHeaderHeight)
+            .modifier(ReadFromContextMenu(items: readFromItems) { source in
+                appStore?.readFrom(paneID: pane.id, source: source)
+            })
 
             if let text = remoteViewStripText {
                 RemoteStatusStrip(text: text, paneID: pane.id)
@@ -412,6 +416,17 @@ public struct PaneView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("on \(server.name)"))
         .accessibilityIdentifier("pane-remote-header.\(pane.id)")
+    }
+
+    /// The header's Read from items; empty (no context menu) unless the
+    /// remote views gate is open and this kind can switch. A pure read:
+    /// `remoteOptIn` and `defaultServerPin` re-render on their own changes,
+    /// and the directory is observable.
+    private var readFromItems: [ReadFromMenu.Item] {
+        guard let appStore else { return [] }
+        let servers = appStore.remoteServerDirectory.servers
+        let gateOpen = remoteOptIn && SettingsPreference.remoteViewsEnabled(flags: appStore.featureFlags, defaults: appStore.preferences, hasPairedServer: !servers.isEmpty)
+        return ReadFromMenu.items(kind: pane.kind, current: pane.source, gateOpen: gateOpen, servers: servers, defaultPin: defaultServerPin.isEmpty ? nil : defaultServerPin)
     }
 
     /// The strip line for a view Pane that reads a server and isn't live.
@@ -936,5 +951,31 @@ private struct PaneDragPreview: View {
                     .padding(.horizontal, 12)
             )
             .frame(width: max(160, min(size.width * 0.5, 360)), height: max(96, min(size.height * 0.5, 240)))
+    }
+}
+
+/// Right-click on a view Pane's header › Read from. Attached only when there
+/// are items, so with the gate closed the header has no context menu at all.
+private struct ReadFromContextMenu: ViewModifier {
+    let items: [ReadFromMenu.Item]
+    let choose: (PaneSource) -> Void
+
+    func body(content: Content) -> some View {
+        if items.isEmpty {
+            content
+        } else {
+            // The shape makes the header's empty middle (the Spacer) take
+            // the right-click too, not only its buttons and text.
+            content.contentShape(Rectangle()).contextMenu {
+                Menu("Read from") {
+                    ForEach(Array(items.enumerated()), id: \.element.identifier) { index, item in
+                        Toggle(item.title, isOn: Binding(get: { item.isChecked }, set: { _ in choose(item.source) }))
+                            .accessibilityIdentifier(item.identifier)
+                        if index == 0 { Divider() }
+                    }
+                }
+                .accessibilityIdentifier(ReadFromMenu.menuIdentifier)
+            }
+        }
     }
 }

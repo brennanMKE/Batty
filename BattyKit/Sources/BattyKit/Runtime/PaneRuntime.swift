@@ -79,15 +79,15 @@ public final class PaneRuntime: Identifiable {
     /// (`docs/pane-view-lifecycle.md` §5, "the conformer is model-owned").
     /// `nil` for `.terminal` panes and for any non-terminal kind that
     /// hasn't wired a concrete conformer yet — `.systemMetrics` (#0314) and
-    /// `.gitStatus` (#0304) are the only kinds with one today. Set once at
-    /// `init`, alongside `kind`, and never mutated.
-    public let content: (any PaneContentLifecycle)?
+    /// `.gitStatus` (#0304) are the only kinds with one today. Set at
+    /// `init`, alongside `kind`, and replaced only by ``readFrom(_:contentFactory:)``.
+    public private(set) var content: (any PaneContentLifecycle)?
 
-    /// Where a view Pane reads its data. Set once at `init`, alongside
-    /// `kind`; changing it means rebuilding the content, which this type
-    /// doesn't do. A Pane with a server source is built with a matching
+    /// Where a view Pane reads its data. Set at `init`, alongside `kind`, and
+    /// changed only by ``readFrom(_:contentFactory:)``, which rebuilds the
+    /// content with it. A Pane with a server source is built with a matching
     /// `contentFactory` (`makeContent(for:source:)`).
-    public let source: PaneSource
+    public private(set) var source: PaneSource
 
     /// This Pane's terminal background. `nil` follows the Session's override,
     /// then the app-wide default; a non-nil value is complete and ignores later
@@ -225,6 +225,28 @@ public final class PaneRuntime: Identifiable {
         content?.setUp(visible: !isHidden && isSessionSelected)
         self.kind = kind
         self.source = source
+    }
+
+    /// Switches a view Pane between this Mac and a server in place: same id,
+    /// same place in the tree. The old content is torn down before the new
+    /// one is set up, so a switch never leaves two samplers or subscriptions
+    /// alive. Returns false, changing nothing, for the current source, a kind
+    /// not in `ReadFromMenu.switchableKinds`, or a Pane without content. The
+    /// gate is the caller's (`AppStateStore.readFrom(paneID:source:)`).
+    /// Event-origin only: a menu action or a command, never `body`.
+    @discardableResult
+    func readFrom(
+        _ newSource: PaneSource,
+        contentFactory: @MainActor (PaneContentKind, PaneSource) -> (any PaneContentLifecycle)? = PaneRuntime.makeContent(for:source:)
+    ) -> Bool {
+        guard newSource != source, ReadFromMenu.switchableKinds.contains(kind), let old = content else { return false }
+        let visible = old.lifecyclePhase == .active
+        old.tearDown()
+        let new = contentFactory(kind, newSource)
+        new?.setUp(visible: visible)
+        content = new
+        source = newSource
+        return true
     }
 
     /// A `Pane` value-type snapshot suitable for workspace persistence.

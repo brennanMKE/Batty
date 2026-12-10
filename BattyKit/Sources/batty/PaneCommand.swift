@@ -105,6 +105,12 @@ struct PaneSplitCommand: ParsableCommand {
     @Flag(name: .long, help: "With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view.")
     var unique: Bool = false
 
+    /// #0874. Listed only in a build with both remote flags (Beta); the app
+    /// still refuses it while the Remote Terminals opt-in is off or the
+    /// name matches no paired server.
+    @Option(name: .long, help: ArgumentHelp(Self.serverDescription, visibility: Self.serverOptionVisibility))
+    var server: String?
+
     @Flag(name: .long, help: ArgumentHelp(stringLiteral: CommandNotifyCLI.notifyDescription))
     var notify: Bool = false
 
@@ -121,6 +127,39 @@ struct PaneSplitCommand: ParsableCommand {
         if let timeout, let error = WaitTimeout.validationError(timeout) {
             throw ValidationError("--timeout \(error)")
         }
+    }
+
+    nonisolated static let serverDescription = "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status or process-status. --path is then a path on that server, sent as typed."
+
+    nonisolated static func listsServer(flags: FeatureFlags) -> Bool {
+        flags.remoteViews && flags.remoteTerminals
+    }
+
+    nonisolated static var serverOptionVisibility: ArgumentVisibility {
+        listsServer(flags: .current) ? .default : .hidden
+    }
+
+    /// Why `--server` is refused before any XPC call, or nil. An unknown or
+    /// ambiguous name is the app's to report, since only it knows the
+    /// paired servers.
+    nonisolated static func serverValidationError(server: String?, view: PaneContentKind?, pid: Int32?, flags: FeatureFlags) -> String? {
+        guard let server else { return nil }
+        guard listsServer(flags: flags) else { return "--server isn't available in this build" }
+        guard !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "--server needs a server's short name" }
+        guard let view, view == .systemMetrics || view == .gitStatus || view == .processStatus else {
+            return "--server needs --view system-metrics, git-status or process-status"
+        }
+        if pid != nil { return "--pid can't be combined with --server yet" }
+        return nil
+    }
+
+    /// The `--path` sent to the app. With `--server` it is a path on that
+    /// server, sent exactly as typed; otherwise it is made absolute against
+    /// `currentDirectory`.
+    nonisolated static func wirePath(_ path: String?, server: String?, currentDirectory: String) -> String? {
+        guard let path else { return nil }
+        if server != nil { return path }
+        return URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: currentDirectory, isDirectory: true)).path
     }
 
     nonisolated static func cwdValidationError(cwd: String?, view: PaneContentKind?) -> String? {
@@ -158,6 +197,10 @@ struct PaneSplitCommand: ParsableCommand {
         // `-c` (#0315 review round 1, non-blocking item).
         if let resolvedKind, resolvedKind != .terminal, commandOverride != nil {
             fputs("batty: --command is not valid with --view \(resolvedKind.rawValue) (non-terminal panes have no shell)\n", stderr)
+            throw ExitCode.failure
+        }
+        if let message = Self.serverValidationError(server: server, view: resolvedKind, pid: pid, flags: .current) {
+            fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
         if let message = Self.cwdValidationError(cwd: cwd, view: resolvedKind) {
@@ -199,7 +242,7 @@ struct PaneSplitCommand: ParsableCommand {
             fputs("batty: --path is not valid with --view \(kindDescription) (only git-status accepts --path)\n", stderr)
             throw ExitCode.failure
         }
-        let resolvedPath = path.map { URL(fileURLWithPath: $0).path }
+        let resolvedPath = Self.wirePath(path, server: server, currentDirectory: FileManager.default.currentDirectoryPath)
         // Built incrementally, one key per kind-specific flag, so a future
         // flag is one more `if let` here rather than a restructuring of
         // this one — see the same reasoning on `viewOptions`'s doc comment
@@ -228,8 +271,12 @@ struct PaneSplitCommand: ParsableCommand {
             throw ExitCode(XPCExitCode.appBundleUnresolved)
         case .success(let endpoint):
             let wireUnique: Bool? = unique ? true : nil
-            switch AppServiceClient.paneSplit(endpoint: endpoint, paneID: targetPaneID, direction: wireDirection, command: commandOverride, workingDirectory: workingDirectory, kind: resolvedKind, viewOptions: wireViewOptions, unique: wireUnique, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil, notify: notify ? true : nil, timeout: CommandWaitCLI.clientTimeout(wait: wait, timeout: timeout)) {
+            switch AppServiceClient.paneSplit(endpoint: endpoint, paneID: targetPaneID, direction: wireDirection, command: commandOverride, workingDirectory: workingDirectory, kind: resolvedKind, viewOptions: wireViewOptions, unique: wireUnique, wait: wait ? true : nil, waitTimeoutSeconds: wait ? (timeout ?? CommandWaitDefaults.timeoutSeconds) : nil, notify: notify ? true : nil, server: server, timeout: CommandWaitCLI.clientTimeout(wait: wait, timeout: timeout)) {
             case .success(let reply):
+                if server != nil, reply.server == nil {
+                    fputs("batty: --server is not supported by the running Batty; pane \(reply.paneID) reads this Mac\n", stderr)
+                    throw ExitCode.failure
+                }
                 // No `batty: ` prefix (N1, #0383 review round 1): every
                 // other `batty: ` line in this file sits on a path that
                 // throws non-zero immediately after, so a caller treating
@@ -622,6 +669,22 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 .requires(parameter: "pid", requiresParameter: "view", allowedValues: [PaneContentKind.processStatus.rawValue], allowsOmission: false, description: "--pid is only valid with --view process-status"),
                 .requires(parameter: "path", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus.rawValue], allowsOmission: false, description: "--path is only valid with --view git-status"),
             ] + CommandWaitCLI.waitConflicts + CommandNotifyCLI.notifyConflicts
+        )
+    }
+
+    /// Adds `server` only in a build with both remote flags (#0874).
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        let base = capabilitiesInputSchema
+        guard listsServer(flags: flags) else { return base }
+        var properties = base.properties
+        properties["server"] = CapabilitiesPropertyPayload(cliKind: .option, names: ["--server"], type: "string", description: serverDescription, required: false)
+        return CapabilitiesInputSchemaPayload(
+            properties: properties,
+            required: base.required,
+            conflicts: base.conflicts + [
+                .requires(parameter: "server", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus, .processStatus, .systemMetrics].map(\.rawValue), allowsOmission: false, description: "--server needs --view system-metrics, git-status or process-status"),
+                .mutuallyExclusive(["server", "pid"], description: "--pid can't be combined with --server yet"),
+            ]
         )
     }
 }

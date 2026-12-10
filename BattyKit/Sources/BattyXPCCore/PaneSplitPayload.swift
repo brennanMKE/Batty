@@ -86,8 +86,14 @@ public nonisolated struct PaneSplitRequest: Codable, Sendable, Equatable {
     /// ignores it, so `--notify` is then a silent no-op, the same accepted
     /// gap as `PaneSplitRequest.unique`.
     public let notify: Bool?
+    /// `--server` (#0874): the paired server's short name as typed. The app
+    /// resolves it and echoes the match in `PaneSplitReply.server`; an app
+    /// that predates the key ignores it, which the CLI detects by the
+    /// missing echo.
+    public let server: String?
 
-    public init(paneID: UUID?, direction: TopologySplitDirection, command: String? = nil, workingDirectory: String? = nil, kind: PaneContentKind? = nil, viewOptions: [String: String]? = nil, unique: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil, notify: Bool? = nil) {
+    public init(paneID: UUID?, direction: TopologySplitDirection, command: String? = nil, workingDirectory: String? = nil, kind: PaneContentKind? = nil, viewOptions: [String: String]? = nil, unique: Bool? = nil, wait: Bool? = nil, waitTimeoutSeconds: Double? = nil, notify: Bool? = nil, server: String? = nil) {
+        self.server = server
         self.notify = notify
         self.wait = wait
         self.waitTimeoutSeconds = waitTimeoutSeconds
@@ -124,8 +130,12 @@ public nonisolated struct PaneSplitReply: Codable, Sendable, Equatable {
     public let exitCode: Int?
     public let durationMs: Int?
     public let waitResult: CommandWaitResult?
+    /// The short name of the server the Pane reads, set only for a request
+    /// with `server`.
+    public let server: String?
 
-    public init(paneID: UUID, created: Bool? = nil, tabID: UUID? = nil, exitCode: Int? = nil, durationMs: Int? = nil, waitResult: CommandWaitResult? = nil) {
+    public init(paneID: UUID, created: Bool? = nil, tabID: UUID? = nil, exitCode: Int? = nil, durationMs: Int? = nil, waitResult: CommandWaitResult? = nil, server: String? = nil) {
+        self.server = server
         self.paneID = paneID
         self.created = created
         self.tabID = tabID

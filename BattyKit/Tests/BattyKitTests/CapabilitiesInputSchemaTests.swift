@@ -180,10 +180,37 @@ struct CapabilitiesInputSchemaTests {
         assertNamesAreInvocable(SessionRemindCommand.capabilitiesInputSchema, helpMessage: SessionRemindCommand.helpMessage())
     }
 
+    private static let remoteFlagsOn = FeatureFlags(sharedProjectImages: true, ptyHost: true, remoteTerminals: true, remoteViews: true)
+
     @Test func paneSplitCommandSchemaMatchesStoredProperties() throws {
         let instance = try PaneSplitCommand.parse([])
-        assertSchemaMatchesStoredProperties(instance, schema: PaneSplitCommand.capabilitiesInputSchema)
+        let schema = PaneSplitCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        assertSchemaMatchesStoredProperties(instance, schema: schema)
+        assertNamesAreInvocable(schema, helpMessage: PaneSplitCommand.helpMessage(includeHidden: true))
         assertNamesAreInvocable(PaneSplitCommand.capabilitiesInputSchema, helpMessage: PaneSplitCommand.helpMessage())
+    }
+
+    @Test(arguments: [
+        FeatureFlags(sharedProjectImages: true),
+        FeatureFlags(sharedProjectImages: true, remoteViews: true),
+        FeatureFlags(sharedProjectImages: true, remoteTerminals: true),
+    ])
+    func paneSplitSchemaListsServerOnlyWithBothFlags(flags: FeatureFlags) throws {
+        let off = PaneSplitCommand.capabilitiesInputSchema(flags: flags)
+        #expect(off == PaneSplitCommand.capabilitiesInputSchema)
+        #expect(off.properties["server"] == nil)
+        #expect(!off.conflicts.contains { $0.parameter == "server" || ($0.parameters ?? []).contains("server") })
+
+        let on = PaneSplitCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        let server = try #require(on.properties["server"])
+        #expect(server.names == ["--server"])
+        #expect(server.type == "string")
+        #expect(on.conflicts.count == off.conflicts.count + 2)
+
+        let verb = try #require(CapabilitiesCommand.verbs(flags: flags).first { $0.name == "pane split" })
+        #expect(verb.inputSchema.properties["server"] == nil)
+        let onVerb = try #require(CapabilitiesCommand.verbs(flags: Self.remoteFlagsOn).first { $0.name == "pane split" })
+        #expect(onVerb.inputSchema.properties["server"] != nil)
     }
 
     @Test func paneSplitViewEnumExcludesServer() throws {
@@ -396,6 +423,18 @@ struct CapabilitiesInputSchemaTests {
     }
 
     // MARK: - The four PaneCommand.swift conflicts (#0402 Gap 2)
+
+    @Test func paneSplitServerConflictsWithBothFlags() throws {
+        let conflicts = PaneSplitCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn).conflicts
+        #expect(conflicts.count == 10)
+        let server = try #require(conflicts.first { $0.parameter == "server" })
+        #expect(server.kind == .requires)
+        #expect(server.requiresParameter == "view")
+        #expect(Set(server.allowedValues ?? []) == ["git-status", "process-status", "system-metrics"])
+        #expect(server.allowsOmission == false)
+        let exclusive = try #require(conflicts.first { $0.kind == .mutuallyExclusive && ($0.parameters ?? []).contains("server") })
+        #expect(Set(exclusive.parameters ?? []) == ["server", "pid"])
+    }
 
     @Test func paneSplitConflictsCoverEveryImperativeRule() throws {
         let conflicts = PaneSplitCommand.capabilitiesInputSchema.conflicts

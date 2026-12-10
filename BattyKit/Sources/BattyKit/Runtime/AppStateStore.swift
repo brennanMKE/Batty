@@ -949,13 +949,14 @@ public final class AppStateStore {
         processStatusPid: Int32? = nil,
         path: String? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
+        source: PaneSource = .thisMac,
         keepsFocus: Bool = false,
         openedByAgent: Bool = false
     ) -> UUID? {
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
                 let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
-                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
+                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, source: source, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
                     let event = WatchEventPayload(type: "pane_split", sessionID: session.id, targetPaneID: newPane.id)
                     AppEventWatcher.shared.send(eventType: event.type, payload: event)
                     if openedByAgent, newPane.kind == .terminal {
@@ -1006,11 +1007,15 @@ public final class AppStateStore {
     /// split --view terminal --unique` (or a caller that bypasses the CLI
     /// check some other way) would silently hand back the caller's own
     /// pane id instead of ever splitting.
-    public func findUniquePane(paneID: UUID, kind: PaneContentKind) -> UUID? {
+    ///
+    /// The Pane's source must match too (#0874), so `--unique --server
+    /// cameron` never returns a local Pane and a plain `--unique` never
+    /// returns one that reads a server.
+    public func findUniquePane(paneID: UUID, kind: PaneContentKind, source: PaneSource = .thisMac) -> UUID? {
         guard kind != .terminal else { return nil }
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
-                return session.tree.visiblePanes.first { $0.kind == kind }?.id
+                return session.tree.visiblePanes.first { $0.kind == kind && $0.source == source }?.id
             }
         }
         return nil

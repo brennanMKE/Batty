@@ -30,6 +30,7 @@ nonisolated enum MCPToolText {
             "unique": "Return an existing visible pane of this `view` kind instead of creating one; `path`/`pid` don't matter.",
             "pid": "Pin a process-status pane to this pid instead of the terminal's foreground process.",
             "path": "Directory a git-status pane monitors.",
+            "server": "Paired server the view reads instead of this Mac (short name, hostname or 8+ hex of its pin); git-status path is on that server.",
             "view": "Pane content kind; a non-terminal `view` pane does not take focus.",
             "direction": "",
         ],
