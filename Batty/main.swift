@@ -15,4 +15,8 @@ ArgvZeroGuard.enforce(
     terminate: { exit($0) }
 )
 
+// libghostty's global init sets process-wide locale and environment state, so it runs here,
+// before NSApplication or any Batty thread exists, not at the first TabRuntime.
+GhosttyRuntimeBootstrap.initialize()
+
 BattyApp.main()

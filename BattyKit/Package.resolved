@@ -1,5 +1,5 @@
 {
-  "originHash" : "c5e2606ea42922a78783cf7ff3dad19a1082f1dd65e5422faabe3388b4b4e29d",
+  "originHash" : "8499efe77f7a3b54cef9d4416facf09e46f5db53117a7145a826ed0d39019114",
   "pins" : [
     {
       "identity" : "belfry",
@@ -23,7 +23,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/libghostty-spm",
       "state" : {
-        "revision" : "f9eb73e7ffd555aef94b029f1a02aebadd4f85d0"
+        "revision" : "8ff236469d998750e343f264deea0a101aa74941"
       }
     },
     {

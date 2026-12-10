@@ -37,7 +37,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/brennanMKE/libghostty-spm",
-            revision: "f9eb73e7ffd555aef94b029f1a02aebadd4f85d0"
+            revision: "8ff236469d998750e343f264deea0a101aa74941"
         ),
         .package(path: "../../SlidingTabs"),
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
@@ -180,10 +180,16 @@ let package = Package(
             dependencies: ["BattyCLICore"],
             swiftSettings: swiftSettings
         ),
+        // Registers an XCTest observer that runs libghostty's global init at test-bundle start.
+        // Only BattyKitTests depends on it.
+        .target(
+            name: "BattyTestBootstrap",
+            linkerSettings: [.linkedFramework("XCTest")]
+        ),
         .testTarget(
             name: "BattyKitTests",
             dependencies: [
-                "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim",
+                "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim", "BattyTestBootstrap",
                 "BattyGatewayCore", "GatewayProtocol",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),
