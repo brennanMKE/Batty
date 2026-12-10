@@ -35,8 +35,8 @@ struct SessionSidebarOutlineTests {
     }
 
     private func settled(_ fixture: SessionDetailFixture) async -> SessionSidebarOutlineView? {
-        _ = await fixture.probe.settle()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
+        await fixture.probe.settleConverged()
         return try? outline(in: fixture.probe)
     }
 
@@ -73,12 +73,12 @@ struct SessionSidebarOutlineTests {
         let up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
         for expected in 1...3 {
             try key(down, keyCode: 125, to: outline, in: fixture.probe.window)
-            _ = await fixture.probe.settle()
+            await fixture.probe.settleConverged()
             #expect(selectedIndex(windowRuntime) == expected)
             #expect(outline.item(atRow: outline.selectedRow) is SessionRuntime, "a Pane row was selected")
         }
         try key(up, keyCode: 126, to: outline, in: fixture.probe.window)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(selectedIndex(windowRuntime) == 2)
         #expect(outline.item(atRow: outline.selectedRow) is SessionRuntime)
     }
@@ -94,7 +94,7 @@ struct SessionSidebarOutlineTests {
 
         try key("z", keyCode: 6, to: outline, in: fixture.probe.window)
         try key("e", keyCode: 14, to: outline, in: fixture.probe.window)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(selectedIndex(windowRuntime) == 2)
     }
 
@@ -119,7 +119,7 @@ struct SessionSidebarOutlineTests {
         let outline = try #require(await settled(fixture))
 
         windowRuntime.selectSession(at: 3)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.selectedRow == outline.row(forItem: windowRuntime.sessions[3]))
         #expect(outline.accessibilitySelectedRows()?.count == 1)
     }
@@ -134,14 +134,14 @@ struct SessionSidebarOutlineTests {
         let target = windowRuntime.sessions[2]
         outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: target)), byExtendingSelection: false)
         #expect(windowRuntime.selectedSessionID == target.id)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
 
         let pane = try #require(windowRuntime.sessions[1].tree.panesSortedByColumnThenRow.first)
         let paneRow = outline.row(forItem: pane)
         #expect(paneRow >= 0, "the Pane row is not shown")
         outline.selectRowIndexes(IndexSet(integer: paneRow), byExtendingSelection: false)
         #expect(windowRuntime.selectedSessionID == target.id, "a Pane row's selection reached the model")
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.selectedRow == outline.row(forItem: target), "the outline did not snap back")
     }
 
@@ -153,7 +153,7 @@ struct SessionSidebarOutlineTests {
         #expect(!outline.isItemExpanded(session))
 
         session.isPaneListExpanded = true
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.isItemExpanded(session))
         for pane in session.tree.panesSortedByColumnThenRow {
             #expect(outline.row(forItem: pane) >= 0)
@@ -174,21 +174,21 @@ struct SessionSidebarOutlineTests {
         let rootCount = outline.numberOfChildren(ofItem: nil)
 
         let added = windowRuntime.addSession()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.numberOfChildren(ofItem: nil) == rootCount + 1)
         #expect(outline.row(forItem: added) >= 0)
 
         let first = windowRuntime.sessions[0]
         first.isPaneListExpanded = true
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         let paneCount = outline.numberOfChildren(ofItem: first)
         let paneID = try #require(first.tree.allPanes.first?.id)
         #expect(store.splitPane(id: paneID, direction: .horizontal) != nil)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.numberOfChildren(ofItem: first) == paneCount + 1)
 
         windowRuntime.moveSessions(fromOffsets: IndexSet(integer: 0), toOffset: 3)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         let shown = (0..<outline.numberOfChildren(ofItem: nil)).map { outline.child($0, ofItem: nil) as? SessionRuntime }
         #expect(shown.map { $0?.id } == windowRuntime.sessions.map(\.id))
     }
@@ -234,8 +234,8 @@ struct SessionSidebarOutlineTests {
         }
         func step(_ label: String, _ change: () -> Void) async {
             change()
-            _ = await fixture.probe.settle()
-            _ = await fixture.probe.settle()
+            await fixture.probe.settleConverged()
+            await fixture.probe.settleConverged()
             expectUniformHeights(label)
         }
 
@@ -285,8 +285,8 @@ struct SessionSidebarOutlineTests {
             probe.tearDown()
         }
         windowRuntime.sessions[1].isPaneListExpanded = true
-        _ = await probe.settle()
-        _ = await probe.settle()
+        await probe.settleConverged()
+        await probe.settleConverged()
         let outline = try outline(in: probe)
 
         let selected = try #require(outline.rowView(atRow: outline.row(forItem: windowRuntime.sessions[0]), makeIfNecessary: false) as? SidebarOutlineRowView)
@@ -318,14 +318,14 @@ struct SessionSidebarOutlineTests {
         #expect(outline.row(forItem: paneRow) >= 0)
 
         windowRuntime.sidebarStyle = .symbols
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.numberOfRows == windowRuntime.sessions.count, "Pane rows are hidden in the rail")
         #expect(outline.numberOfChildren(ofItem: expanded) == 0)
         #expect(!outline.isExpandable(expanded))
         #expect(expanded.isPaneListExpanded, "the rail must not write the expanded state")
 
         windowRuntime.sidebarStyle = .names
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(expanded.isPaneListExpanded)
         #expect(outline.isItemExpanded(expanded))
         #expect(outline.row(forItem: paneRow) >= 0, "Pane rows return with names")
@@ -338,7 +338,7 @@ struct SessionSidebarOutlineTests {
         #expect(outline.style == .sourceList)
 
         fixture.windowRuntime.sidebarStyle = .symbols
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.style == .plain)
         #expect(outline.indentationPerLevel == 0)
         #expect(outline.rowHeight == SessionSidebarCoordinator.railRowHeight)
@@ -353,7 +353,7 @@ struct SessionSidebarOutlineTests {
         #expect(rowView.interiorBackgroundStyle == .normal)
 
         fixture.windowRuntime.sidebarStyle = .names
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(outline.style == .sourceList)
         #expect(outline.indentationPerLevel == 12)
         #expect(outline.rowSizeStyle == .medium)
@@ -372,7 +372,7 @@ struct SessionSidebarOutlineTests {
         let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
         for expected in 1...3 {
             try key(down, keyCode: 125, to: outline, in: fixture.probe.window)
-            _ = await fixture.probe.settle()
+            await fixture.probe.settleConverged()
             #expect(selectedIndex(windowRuntime) == expected)
         }
     }
@@ -385,7 +385,7 @@ struct SessionSidebarOutlineTests {
         let coordinator = try coordinator(of: outline)
         let titles = fixture.windowRuntime.sessions.map(\.title)
         coordinator.moveSession(from: 0, toRootIndex: 3)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sessions.map(\.title) == [titles[1], titles[2], titles[0], titles[3]])
         let shown = (0..<outline.numberOfChildren(ofItem: nil)).map { (outline.child($0, ofItem: nil) as? SessionRuntime)?.title }
         #expect(shown == fixture.windowRuntime.sessions.map(\.title))

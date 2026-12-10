@@ -90,8 +90,8 @@ struct SidebarSplitBridgeTests {
         }
 
         func settled(keyTarget: Bool = true) async throws -> SidebarSplitBridgeView {
-            _ = await probe.settle()
-            _ = await probe.settle()
+            await probe.settleConverged()
+            await probe.settleConverged()
             let bridge = try bridge()
             bridge.isKeyTarget = { keyTarget }
             return bridge
@@ -139,7 +139,7 @@ struct SidebarSplitBridgeTests {
         defer { fixture.tearDown() }
         let bridge = try await fixture.settled()
         bridge.apply(.symbols)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(abs(try width(bridge) - SidebarRailMetrics.wideRail) < 1)
     }
 
@@ -148,15 +148,15 @@ struct SidebarSplitBridgeTests {
         defer { fixture.tearDown() }
         let bridge = try await fixture.settled()
         try #require(bridge.splitView).setPosition(260, ofDividerAt: 0)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(abs(try width(bridge) - 260) < 1)
 
         bridge.apply(.symbols)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(abs(try width(bridge) - SidebarRailMetrics.defaultRail) < 1, "width \(bridge.sidebarWidth ?? -1)")
 
         bridge.apply(.names)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .names)
         #expect(abs(try width(bridge) - 260) < 1)
     }
@@ -167,7 +167,7 @@ struct SidebarSplitBridgeTests {
         let bridge = try await fixture.settled(keyTarget: false)
         let before = try width(bridge)
         NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .names)
         #expect(abs(try width(bridge) - before) < 1)
     }
@@ -180,7 +180,7 @@ struct SidebarSplitBridgeTests {
         bridge.beginDividerDrag()
         try #require(bridge.splitView).setPosition(100, ofDividerAt: 0)
         bridge.finishDividerDrag(startWidth: start)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .symbols)
         #expect(abs(try width(bridge) - SidebarRailMetrics.defaultRail) < 1, "width \(bridge.sidebarWidth ?? -1)")
         #expect(bridge.lastNamesWidth.map { abs($0 - start) < 1 } == true)
@@ -193,7 +193,7 @@ struct SidebarSplitBridgeTests {
         bridge.beginDividerDrag()
         try #require(bridge.splitView).setPosition(150, ofDividerAt: 0)
         bridge.finishDividerDrag()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .names)
         #expect(abs(try width(bridge) - SidebarRailMetrics.namesMin) < 1)
         #expect(try item(bridge).minimumThickness == SidebarRailMetrics.namesMin)
@@ -204,11 +204,11 @@ struct SidebarSplitBridgeTests {
         defer { fixture.tearDown() }
         let bridge = try await fixture.settled()
         bridge.apply(.symbols)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         bridge.beginDividerDrag()
         try #require(bridge.splitView).setPosition(240, ofDividerAt: 0)
         bridge.finishDividerDrag()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .names)
         #expect(abs(try width(bridge) - 240) < 1)
     }
@@ -227,11 +227,11 @@ struct SidebarSplitBridgeTests {
         #expect(try item(bridge).maximumThickness == SidebarRailMetrics.max)
 
         bridge.apply(.symbols)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(try item(bridge).minimumThickness == SidebarRailMetrics.defaultRail)
 
         bridge.apply(.names)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(try item(bridge).minimumThickness == SidebarRailMetrics.namesMin)
         #expect(abs(try width(bridge) - SidebarRailMetrics.ideal) < 1)
     }
@@ -242,7 +242,7 @@ struct SidebarSplitBridgeTests {
         defer { fixture.tearDown() }
         let bridge = try await fixture.settled()
         try #require(bridge.splitView).setPosition(60, ofDividerAt: 0)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(try width(bridge) >= SidebarRailMetrics.namesMin - 0.5, "width \(bridge.sidebarWidth ?? -1)")
     }
 
@@ -254,7 +254,7 @@ struct SidebarSplitBridgeTests {
         #expect(try item(bridge).minimumThickness == SidebarRailMetrics.defaultRail)
         try #require(bridge.splitView).setPosition(250, ofDividerAt: 0)
         bridge.finishDividerDrag()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .names)
         #expect(try item(bridge).minimumThickness == SidebarRailMetrics.namesMin)
         #expect(abs(try width(bridge) - 250) < 1)
@@ -262,8 +262,8 @@ struct SidebarSplitBridgeTests {
 
     private func toggleSidebar(_ fixture: Fixture) async {
         NotificationCenter.default.post(name: .battyToggleSidebar, object: nil)
-        _ = await fixture.probe.settle()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
+        await fixture.probe.settleConverged()
     }
 
     /// ⌥⌘B never shows or hides the Sidebar: while hidden it switches the
@@ -273,14 +273,14 @@ struct SidebarSplitBridgeTests {
         defer { fixture.tearDown() }
         let bridge = try await fixture.settled()
         try #require(bridge.splitView).setPosition(260, ofDividerAt: 0)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         let start = try width(bridge)
         #expect(abs(start - 260) < 1)
         await toggleSidebar(fixture)
         #expect(bridge.isSidebarCollapsed)
 
         NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .symbols)
         #expect(bridge.isSidebarCollapsed, "the style command must not show the hidden Sidebar")
 
@@ -293,7 +293,7 @@ struct SidebarSplitBridgeTests {
         await toggleSidebar(fixture)
         #expect(bridge.isSidebarCollapsed)
         NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .names)
         #expect(bridge.isSidebarCollapsed)
 
@@ -318,8 +318,8 @@ struct SidebarSplitBridgeTests {
         fixture.widths.geometry.removeAll()
         NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
         #expect(fixture.widths.frames.isEmpty, "inside the post: \(fixture.widths.frames)")
-        _ = await fixture.probe.settle()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
+        await fixture.probe.settleConverged()
         #expect(fixture.windowRuntime.sidebarStyle == .symbols)
         #expect(bridge.isSidebarCollapsed)
         #expect(fixture.widths.frames.isEmpty, "frames: \(fixture.widths.frames)")

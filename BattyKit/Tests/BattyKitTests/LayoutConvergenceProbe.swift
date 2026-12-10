@@ -285,6 +285,15 @@ final class LayoutConvergenceProbe {
         return result(rounds: Self.maxRounds + 1)
     }
 
+    /// `settle()` for a test that reads the window afterwards: records an
+    /// issue, with the result, when the settle did not converge.
+    @discardableResult
+    func settleConverged(sourceLocation: SourceLocation = #_sourceLocation) async -> SettleResult {
+        let result = await settle(sourceLocation: sourceLocation)
+        #expect(result.converged, "settle did not converge: \(result)", sourceLocation: sourceLocation)
+        return result
+    }
+
     /// Runs main-queue turns, with layout, until `condition` holds.
     /// `maxTurns` is a hang guard.
     func pump(

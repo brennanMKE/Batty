@@ -44,9 +44,37 @@ struct SessionSidebarOutlineLayoutTests {
             session.title = "Session 1"
             session.isPaneListExpanded = true
         }
-        _ = await fixture.probe.settle()
-        _ = await fixture.probe.settle()
-        return try #require(fixture.probe.allViews().compactMap { $0 as? SessionSidebarOutlineView }.first)
+        await fixture.probe.settleConverged()
+        await fixture.probe.settleConverged()
+        let outline = try #require(fixture.probe.allViews().compactMap { $0 as? SessionSidebarOutlineView }.first)
+        await fixture.probe.pump(until: { sessionCellsMatchSelection(outline) })
+        return outline
+    }
+
+    /// Every Session row's view and cell agree with the outline's selection,
+    /// and no cell has layout pending.
+    private func sessionCellsMatchSelection(_ outline: NSOutlineView) -> Bool {
+        sessionRows(outline).allSatisfy { row in
+            guard let rowView = outline.rowView(atRow: row, makeIfNecessary: false) as? SidebarOutlineRowView,
+                  let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellHostingView
+            else { return false }
+            return rowView.isSelected == (row == outline.selectedRow)
+                && cell.selected == rowView.isSelected
+                && !cell.needsLayout && !cell.needsUpdateConstraints
+        }
+    }
+
+    /// Lays the cell out first, so the bitmap shows its current state.
+    /// Records nothing, for use inside a pump condition.
+    private func measuredWidth(_ outline: NSOutlineView, row: Int) -> CGFloat? {
+        guard let view = outline.view(atColumn: 0, row: row, makeIfNecessary: false) else { return nil }
+        view.layoutSubtreeIfNeeded()
+        guard let extent = inkExtent(of: view) else { return nil }
+        return extent.maxX - extent.minX
+    }
+
+    private func inkWidth(_ outline: NSOutlineView, row: Int) throws -> CGFloat {
+        try #require(measuredWidth(outline, row: row), "no drawn extent in row \(row)")
     }
 
     private func sessionRows(_ outline: NSOutlineView) -> [Int] {
@@ -143,9 +171,7 @@ struct SessionSidebarOutlineLayoutTests {
             let rows = sessionRows(outline)
             let selected = try #require(rows.first { $0 == outline.selectedRow })
             let unselected = try #require(rows.first { $0 != outline.selectedRow })
-            let a = try #require(inkExtent(of: try cell(outline, row: selected)))
-            let b = try #require(inkExtent(of: try cell(outline, row: unselected)))
-            return (a.maxX - a.minX, b.maxX - b.minX)
+            return (try inkWidth(outline, row: selected), try inkWidth(outline, row: unselected))
         }
 
         let before = try widths()
@@ -154,11 +180,24 @@ struct SessionSidebarOutlineLayoutTests {
 
         let firstSelected = outline.selectedRow
         fixture.windowRuntime.selectSession(at: 1)
-        _ = await fixture.probe.settle()
-        _ = await fixture.probe.settle()
+        await fixture.probe.settleConverged()
+        await fixture.probe.settleConverged()
+        await fixture.probe.pump(until: {
+            outline.selectedRow != firstSelected && sessionCellsMatchSelection(outline)
+        })
+        // The cells' state is current once the pump above returns; their
+        // drawn weight can lag behind it, so wait until each draws its own.
+        await fixture.probe.pump(until: {
+            guard outline.selectedRow != firstSelected, sessionCellsMatchSelection(outline),
+                  let selected = measuredWidth(outline, row: outline.selectedRow),
+                  let old = measuredWidth(outline, row: firstSelected)
+            else { return false }
+            return abs(selected - before.selected) <= 1 && abs(old - before.unselected) <= 1
+        })
         #expect(outline.selectedRow != firstSelected)
-        let selectedCell = try #require(inkExtent(of: try cell(outline, row: outline.selectedRow)))
-        let oldCell = try #require(inkExtent(of: try cell(outline, row: firstSelected)))
-        #expect(abs(((selectedCell.maxX - selectedCell.minX) - (oldCell.maxX - oldCell.minX)) - boldGain) <= 1)
+        let selectedWidth = try inkWidth(outline, row: outline.selectedRow)
+        let oldWidth = try inkWidth(outline, row: firstSelected)
+        #expect(abs((selectedWidth - oldWidth) - boldGain) <= 1,
+                "selected \(selectedWidth), old \(oldWidth), bold gain \(boldGain)")
     }
 }
