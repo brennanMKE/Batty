@@ -202,6 +202,11 @@ public var body: some View {
 }
 ```
 
+The non-terminal arm (`PaneView.nonTerminalContent`) casts `pane.content`
+to each kind's conformer; it also renders `RemoteViewUnavailableView` for
+`RemoteViewUnavailablePaneContent`, the content a Git Status or Process
+Status Pane gets when split from a remote Tab (#0863).
+
 Two properties this split must preserve, both already true of the current
 `body` and worth stating explicitly so a future implementer doesn't drop
 them while doing the split:

@@ -391,7 +391,8 @@ public struct PaneView: View {
 
     /// The non-terminal kind's real content, where one has landed
     /// (`.systemMetrics`, #0314; `.lmStudioDashboard`, #0313;
-    /// `.processStatus`, #0305; `.gitStatus`, #0304) —
+    /// `.processStatus`, #0305; `.gitStatus`, #0304; a Git Status or
+    /// Process Status Pane split from a remote Tab, #0863) —
     /// `PaneContentPlaceholderView` otherwise, for any kind whose visual
     /// design isn't approved/implemented yet (none, at the time of
     /// writing — every `PaneContentKind` case has a real conformer).
@@ -411,6 +412,8 @@ public struct PaneView: View {
             ProcessStatusPaneView(content: processStatusContent, tree: tree)
         } else if let gitStatusContent = pane.content as? GitStatusPaneContent {
             GitStatusPaneView(content: gitStatusContent)
+        } else if let unavailable = pane.content as? RemoteViewUnavailablePaneContent {
+            RemoteViewUnavailableView(content: unavailable)
         } else {
             PaneContentPlaceholderView(kind: pane.kind)
         }
