@@ -1672,7 +1672,7 @@ public final class AppStateStore {
         let restore = HostRestoreCoordinator()
         self.hostRestore = restore
         let restoredWindows: [WindowRuntime] = layoutSnapshot.map { snapshot in
-            restore.noteRestoredPanes(snapshot.allPaneIDs)
+            restore.noteRestoredPanes(snapshot.terminalPaneIDs)
             let factory = HostBridgeFactory.restoring(.shared)
             let check = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
             return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction) {
@@ -1688,7 +1688,7 @@ public final class AppStateStore {
         var frames: [WindowID: CGRect] = [:]
         if let layoutSnapshot, !restoredWindows.isEmpty {
             logger.info("restored \(restoredWindows.count, privacy: .public) window(s) from the terminal layout snapshot")
-            for window in layoutSnapshot.windows {
+            for window in layoutSnapshot.restorable {
                 if let frame = window.frame { frames[WindowID(window.id)] = frame.cgRect }
             }
         }

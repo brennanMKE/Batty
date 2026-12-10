@@ -105,6 +105,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         case waitingForName
         /// The process-table walk failed, so nothing is known and the tick changes nothing.
         case lookupFailed
+        /// A restored pin's pid is gone or now names another process.
+        case pinnedProcessReplaced
     }
 
     /// What an on-demand disclosure section (`openFilesState`/
@@ -234,6 +236,24 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         var identity: ProcessInspector.ListedIdentity?
     }
     @ObservationIgnored private var followed: FollowedProcess?
+    /// A `.pinned` target's identity, read the first time the pin resolves,
+    /// or given at init. Cleared by ``retarget(to:seedPid:)``.
+    @ObservationIgnored public private(set) var pinnedIdentity: ProcessInspector.ListedIdentity?
+
+    /// A pin kept from before Batty quit, with the identity it was captured
+    /// with; nil when the pin never resolved or its process had ended.
+    public struct RestoredPin: Equatable, Sendable {
+        public var identity: ProcessInspector.ListedIdentity?
+
+        public init(identity: ProcessInspector.ListedIdentity?) {
+            self.identity = identity
+        }
+    }
+
+    @ObservationIgnored private var pinnedIdentityRead = false
+    /// Set for a restored pin: the first resolve checks the pid still names
+    /// the stored process.
+    @ObservationIgnored private var verifiesPinnedIdentity = false
     @ObservationIgnored var followedPid: pid_t? { followed?.pid }
     @ObservationIgnored private var samplingTask: Task<Void, Never>?
     /// `#0314` merge: the pid-keyed CPU-delta baseline (review round 1,
@@ -298,8 +318,15 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// on it. A nil-returning lookup tombstones every such target as
     /// `.sourceTabGone`, so every caller must supply a real one, even a
     /// target that will never invoke it (`.pinned`/`nil`).
+    ///
+    /// `restoredPin`, with a `.pinned` target, says the pin was kept from
+    /// before Batty quit. The first resolve shows the process only while its
+    /// pid still has the stored identity, because the pid may have been
+    /// reused while Batty was closed; a pin stored with no identity can't be
+    /// checked, so it ends without sampling.
     public init(
         target: Target?,
+        restoredPin: RestoredPin? = nil,
         tabLookup: @escaping (UUID) -> TabRuntime?,
         samplingInterval: Duration = .seconds(1),
         coreMetricsProvider: @escaping @MainActor (pid_t) -> Result<ProcessInspector.CoreMetrics, ProcessInspector.SampleFailure> = ProcessInspector.coreMetrics,
@@ -315,6 +342,11 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         self.clock = clock
         self.nameResolver = nameResolver
         self.identityReader = identityReader
+        if case .pinned = target, let restoredPin {
+            self.pinnedIdentity = restoredPin.identity
+            self.pinnedIdentityRead = true
+            self.verifiesPinnedIdentity = true
+        }
     }
 
     // MARK: - PaneContentLifecycle
@@ -357,6 +389,9 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         stopSampling()
         target = newTarget
         followed = nil
+        pinnedIdentity = nil
+        pinnedIdentityRead = false
+        verifiesPinnedIdentity = false
         if case .followingName(let name) = newTarget, let seedPid,
            let identity = identityReader(seedPid), identity.name == name {
             followed = FollowedProcess(pid: seedPid, identity: identity)
@@ -434,6 +469,13 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     private func resolveTarget() -> Resolution {
         switch target {
         case .pinned(let pid):
+            if verifiesPinnedIdentity {
+                verifiesPinnedIdentity = false
+                guard let expected = pinnedIdentity, identityReader(pid) == expected else { return .pinnedProcessReplaced }
+            } else if !pinnedIdentityRead {
+                pinnedIdentityRead = true
+                pinnedIdentity = identityReader(pid)
+            }
             return .pid(pid)
         case .followingTab(let tabID):
             guard let tab = tabLookup(tabID) else { return .sourceTabGone }
@@ -489,6 +531,12 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         switch resolveTarget() {
         case .sourceTabGone:
             logger.info("process-status: followed tab gone, tombstoning")
+            enterStaleState(.exited)
+            hasNoSelection = false
+            samplingTask?.cancel()
+            samplingTask = nil
+        case .pinnedProcessReplaced:
+            logger.info("process-status: restored pin's process is gone or its pid was reused, tombstoning")
             enterStaleState(.exited)
             hasNoSelection = false
             samplingTask?.cancel()

@@ -1,0 +1,376 @@
+// HostLayoutViewPaneTests.swift
+
+@testable import BattyKit
+import Foundation
+import Testing
+
+/// Stands in for a view Pane's content without starting any work, recording
+/// the visibility it was set up with.
+@MainActor
+private final class StubViewContent: PaneContentLifecycle {
+    private let controller = PaneLifecycleController()
+    var lifecyclePhase: PaneLifecyclePhase { controller.phase }
+    func setUp(visible: Bool) { _ = controller.apply(.setUp(visible: visible)) }
+    func setVisible(_ visible: Bool) { _ = controller.apply(visible ? .show : .hide) }
+    func tearDown() { _ = controller.apply(.tearDown) }
+}
+
+/// Every `ViewSpec` a restore asked for, with the Tab lookup it was given.
+@MainActor
+private final class ViewContentRecorder {
+    var specs: [HostLayoutRestorer.ViewSpec] = []
+    var lookups: [(UUID) -> TabRuntime?] = []
+    var contents: [StubViewContent] = []
+
+    var make: HostLayoutRestorer.MakeViewContent {
+        { [self] spec, lookup in
+            specs.append(spec)
+            lookups.append(lookup)
+            let content = StubViewContent()
+            contents.append(content)
+            return content
+        }
+    }
+}
+
+@MainActor
+struct HostLayoutViewPaneTests {
+    private static let repo = "/Users/test/Developer/RepoA"
+    private static let identity = ProcessInspector.ListedIdentity(name: "node", startSeconds: 1_700_000_123, startMicroseconds: 456)
+    private static let memoryAscending = ProcessRowSort(field: .memory, ascending: true)
+
+    private func tab() -> TabRuntime {
+        TabRuntime(hostBridgeFactory: .disabled)
+    }
+
+    private func makeTab(_ stored: HostLayoutSnapshot.Tab, _: ThemePair?) -> TabRuntime {
+        TabRuntime(id: stored.id, titleOverride: stored.titleOverride, workingDirectory: stored.workingDirectory, hostBridgeFactory: .disabled)
+    }
+
+    private func split(_ left: PaneRuntime, _ right: PaneRuntime, ratio: Double = 0.3) -> SplitTree {
+        SplitTree(root: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(ratio), left: .leaf(left), right: .leaf(right)))
+    }
+
+    private func window(_ sessions: [SessionRuntime]) -> WindowRuntime {
+        WindowRuntime(sessions: sessions, bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+    }
+
+    /// Captures, encodes and decodes, so every assertion reads the file's view.
+    private func roundTrip(_ sessions: [SessionRuntime]) throws -> HostLayoutSnapshot {
+        let snapshot = HostLayoutSnapshot.capture(windows: [window(sessions)]) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+        return decoded
+    }
+
+    private func rebuild(_ snapshot: HostLayoutSnapshot, recorder: ViewContentRecorder) -> [WindowRuntime] {
+        HostLayoutRestorer.makeWindows(snapshot, bellFeed: BellFeedStore(), firedReminders: FiredReminderStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero), makeViewContent: recorder.make, makeTab: makeTab)
+    }
+
+    private func gitStatusPane(isHidden: Bool = false) -> PaneRuntime {
+        PaneRuntime(isHidden: isHidden, kind: .gitStatus, isSessionSelected: false) { _ in GitStatusPaneContent(directoryPath: Self.repo) }
+    }
+
+    private func processStatusPane(_ target: ProcessStatusPaneContent.Target?, pinnedIdentity: ProcessInspector.ListedIdentity? = nil) -> PaneRuntime {
+        PaneRuntime(kind: .processStatus, isSessionSelected: false) { _ in
+            ProcessStatusPaneContent(target: target, restoredPin: pinnedIdentity.map { .init(identity: $0) }, tabLookup: { _ in nil })
+        }
+    }
+
+    private func metricsPane(isHidden: Bool = false, sort: ProcessRowSort = memoryAscending) -> PaneRuntime {
+        PaneRuntime(isHidden: isHidden, kind: .systemMetrics, isSessionSelected: false) { _ in
+            let content = SystemMetricsPaneContent()
+            content.setProcessSort(sort)
+            return content
+        }
+    }
+
+    private func onlySession(_ snapshot: HostLayoutSnapshot) throws -> HostLayoutSnapshot.Session {
+        try #require(snapshot.restorable.first?.sessions.first)
+    }
+
+    // MARK: - Each kind round-trips
+
+    @Test func gitStatusPaneRoundTripsWithItsFolder() throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let git = gitStatusPane()
+        let snapshot = try roundTrip([SessionRuntime(title: "Repo", tree: split(terminal, git))])
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeTab: makeTab))
+        guard case .split(_, .horizontal, let ratio, .leaf(let left), .leaf(let right)) = session.tree.root else {
+            Issue.record("split not rebuilt")
+            return
+        }
+        #expect(ratio.value == 0.3)
+        #expect(left.id == terminal.id && left.kind == .terminal)
+        #expect(right.id == git.id && right.kind == .gitStatus)
+        #expect((right.content as? GitStatusPaneContent)?.directoryPath == Self.repo)
+        right.content?.tearDown()
+    }
+
+    @Test func processStatusFollowingATabFollowsTheRestoredTab() throws {
+        let terminalTab = tab()
+        let terminal = PaneRuntime(tabs: [terminalTab])
+        let snapshot = try roundTrip([SessionRuntime(title: "Follow", tree: split(terminal, processStatusPane(.followingTab(terminalTab.id))))])
+        let recorder = ViewContentRecorder()
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeViewContent: recorder.make, makeTab: makeTab))
+        #expect(recorder.specs == [.processStatus(target: .followingTab(terminalTab.id), pinnedIdentity: nil)])
+        let restoredTab = try #require(session.tree.allPanes.first?.tabs.first)
+        #expect(restoredTab.id == terminalTab.id)
+        #expect(recorder.lookups.first?(terminalTab.id) === restoredTab)
+    }
+
+    /// The selected Session's Panes are set up visible, so the content
+    /// resolves its Tab during the restore; the tree must already exist.
+    @Test func processStatusFollowingATabInTheSelectedSessionFollowsTheRestoredTab() throws {
+        let terminalTab = tab()
+        let snapshot = try roundTrip([SessionRuntime(title: "Follow", tree: split(PaneRuntime(tabs: [terminalTab]), processStatusPane(.followingTab(terminalTab.id))))])
+        var resolved: [TabRuntime?] = []
+        var made: ProcessStatusPaneContent?
+        let makeContent: HostLayoutRestorer.MakeViewContent = { spec, lookup in
+            guard case .processStatus(let target, _) = spec else { return nil }
+            let content = ProcessStatusPaneContent(
+                target: target,
+                tabLookup: { id in
+                    let tab = lookup(id)
+                    resolved.append(tab)
+                    return tab
+                },
+                coreMetricsProvider: { _ in .failure(.processNotFound) },
+                clock: TestClock(),
+                nameResolver: { _ in .notRunning },
+                identityReader: { _ in nil }
+            )
+            made = content
+            return content
+        }
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: true, makeViewContent: makeContent, makeTab: makeTab))
+        let content = try #require(made)
+        defer { content.tearDown() }
+        let restoredTab = try #require(session.tree.allPanes.first?.tabs.first)
+        #expect(restoredTab.id == terminalTab.id)
+        #expect(content.lifecyclePhase == .active)
+        #expect(content.runState != .exited)
+        #expect(!resolved.isEmpty)
+        #expect(resolved.allSatisfy { $0 === restoredTab })
+    }
+
+    /// A pin whose process had ended when it first resolved is stored with no
+    /// identity, so the restored Pane can't tell it from a reused pid.
+    @Test func pinCapturedWithoutAnIdentityComesBackEnded() throws {
+        let pin = PaneRuntime(kind: .processStatus, isSessionSelected: false) { _ in
+            ProcessStatusPaneContent(target: .pinned(4242), tabLookup: { _ in nil }, coreMetricsProvider: { _ in .failure(.processNotFound) }, clock: TestClock(), identityReader: { _ in nil })
+        }
+        let pinContent = try #require(pin.content as? ProcessStatusPaneContent)
+        pinContent.sampleNowForTesting()
+        #expect(pinContent.pinnedIdentity == nil)
+        pinContent.tearDown()
+        let snapshot = try roundTrip([SessionRuntime(title: "Pin", tree: split(PaneRuntime(tabs: [tab()]), pin))])
+        let stored = try #require(try onlySession(snapshot).layout.panes.last?.processTarget)
+        #expect(stored.pid == 4242 && stored.pinnedIdentity == nil)
+
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: true, makeTab: makeTab))
+        let restored = try #require(session.tree.allPanes.last?.content as? ProcessStatusPaneContent)
+        defer { restored.tearDown() }
+        #expect(restored.target == .pinned(4242))
+        #expect(restored.runState == .exited)
+        #expect(restored.snapshot == nil)
+        #expect(!restored.isSamplingTaskAlive)
+    }
+
+    @Test func processStatusFollowingANameKeepsTheName() throws {
+        let snapshot = try roundTrip([SessionRuntime(title: "Name", tree: split(PaneRuntime(tabs: [tab()]), processStatusPane(.followingName("node"))))])
+        let recorder = ViewContentRecorder()
+        _ = HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeViewContent: recorder.make, makeTab: makeTab)
+        #expect(recorder.specs == [.processStatus(target: .followingName("node"), pinnedIdentity: nil)])
+    }
+
+    @Test func pinnedProcessKeepsItsPidAndIdentity() throws {
+        let snapshot = try roundTrip([SessionRuntime(title: "Pin", tree: split(PaneRuntime(tabs: [tab()]), processStatusPane(.pinned(4242), pinnedIdentity: Self.identity)))])
+        let recorder = ViewContentRecorder()
+        _ = HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeViewContent: recorder.make, makeTab: makeTab)
+        #expect(recorder.specs == [.processStatus(target: .pinned(4242), pinnedIdentity: Self.identity)])
+    }
+
+    @Test func systemMetricsKeepsItsSort() throws {
+        let snapshot = try roundTrip([SessionRuntime(title: "Metrics", tree: split(PaneRuntime(tabs: [tab()]), metricsPane()))])
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeTab: makeTab))
+        let metrics = try #require(session.tree.allPanes.first { $0.kind == .systemMetrics })
+        #expect((metrics.content as? SystemMetricsPaneContent)?.processSort == Self.memoryAscending)
+        metrics.content?.tearDown()
+    }
+
+    // MARK: - Hidden, selected and view-only Sessions
+
+    @Test func hiddenViewPaneStaysHidden() throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let snapshot = try roundTrip([SessionRuntime(title: "Hidden", tree: split(terminal, metricsPane(isHidden: true)))])
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeViewContent: ViewContentRecorder().make, makeTab: makeTab))
+        #expect(session.tree.allPanes.map(\.kind) == [.terminal, .systemMetrics])
+        #expect(session.tree.allPanes.map(\.isHidden) == [false, true])
+    }
+
+    @Test func allHiddenMixedSessionComesBackVisible() throws {
+        let snapshot = try roundTrip([SessionRuntime(title: "All hidden", tree: split(PaneRuntime(tabs: [tab()], isHidden: true), metricsPane(isHidden: true)))])
+        #expect(try onlySession(snapshot).layout.panes.allSatisfy(\.isHidden))
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeViewContent: ViewContentRecorder().make, makeTab: makeTab))
+        #expect(session.tree.allPanes.allSatisfy { !$0.isHidden })
+    }
+
+    @Test func viewOnlySessionIsRestored() throws {
+        let metricsOnly = SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(metricsPane())), colorIndex: 3)
+        let terminal = SessionRuntime(title: "Terminal", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))))
+        #expect(HostLayoutSnapshot.keepsSession(metricsOnly))
+        let snapshot = try roundTrip([metricsOnly, terminal])
+        let windows = rebuild(snapshot, recorder: ViewContentRecorder())
+        #expect(windows.first?.sessions.map(\.title) == ["Metrics", "Terminal"])
+        let restored = try #require(windows.first?.sessions.first)
+        #expect(restored.id == metricsOnly.id && restored.colorIndex == 3)
+        #expect(restored.tree.allPanes.map(\.kind) == [.systemMetrics])
+    }
+
+    @Test func onlyTheSelectedSessionsViewPanesStartVisible() throws {
+        let first = SessionRuntime(title: "First", tree: SplitTree(root: .leaf(metricsPane())))
+        let second = SessionRuntime(title: "Second", tree: SplitTree(root: .leaf(metricsPane())))
+        let source = window([first, second])
+        source.selectedSessionID = second.id
+        let snapshot = try #require(HostLayoutSnapshot.decode(try HostLayoutSnapshot.capture(windows: [source]) { _ in nil }.encoded()))
+        let recorder = ViewContentRecorder()
+        let windows = rebuild(snapshot, recorder: recorder)
+        #expect(windows.first?.selectedSessionID == second.id)
+        #expect(recorder.contents.map(\.lifecyclePhase) == [.suspended, .active])
+    }
+
+    // MARK: - What isn't restored
+
+    @Test func lmStudioPaneIsNotRestoredAndItsSplitCollapses() throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let lmStudio = PaneRuntime(kind: .lmStudioDashboard, contentFactory: { _ in nil })
+        let lmOnly = SessionRuntime(title: "LM", tree: SplitTree(root: .leaf(PaneRuntime(kind: .lmStudioDashboard, contentFactory: { _ in nil }))))
+        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: split(lmStudio, terminal)), lmOnly])
+        #expect(snapshot.windowsWithViews == nil)
+        #expect(snapshot.windows.flatMap(\.sessions).map(\.title) == ["Mixed"])
+        #expect(snapshot.windows.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
+        #expect(!HostLayoutSnapshot.keepsSession(lmOnly))
+    }
+
+    @Test func unavailablePaneIsNotCapturedAndItsSplitCollapses() throws {
+        let stored = try #require(try UnknownPaneKindFixture.layout().panes.last)
+        let terminal = PaneRuntime(tabs: [tab()])
+        func unavailable() -> PaneRuntime {
+            PaneRuntime(kind: .unavailable, isSessionSelected: false) { _ in UnavailableViewPaneContent(storedPane: stored) }
+        }
+        let unavailableOnly = SessionRuntime(title: "Unknown", tree: SplitTree(root: .leaf(unavailable())))
+        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: split(unavailable(), terminal)), unavailableOnly])
+        #expect(snapshot.windowsWithViews == nil)
+        #expect(snapshot.windows.flatMap(\.sessions).map(\.title) == ["Mixed"])
+        #expect(snapshot.windows.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
+        #expect(!HostLayoutSnapshot.keepsSession(unavailableOnly))
+    }
+
+    @Test(arguments: [PaneContentKind.gitStatus, .processStatus])
+    func remoteViewPlaceholderIsNotCaptured(kind: PaneContentKind) throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let server = RemoteServerRef(pin: "aa11bb22", name: "gordon")
+        let placeholder = PaneRuntime(kind: kind, isSessionSelected: false) { kind in RemoteViewUnavailablePaneContent(kind: kind, server: server) }
+        #expect(placeholder.content is RemoteViewUnavailablePaneContent)
+        let snapshot = try roundTrip([SessionRuntime(title: "Placeholder", tree: split(terminal, placeholder))])
+        #expect(snapshot.windowsWithViews == nil)
+        #expect(snapshot.restorable.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
+    }
+
+    @Test func unknownViewKindDropsOnlyThatPane() throws {
+        let terminalPaneID = UUID(), tabID = UUID()
+        let terminal = HostLayoutSnapshot.Pane(id: terminalPaneID, isHidden: false, activeTabID: tabID, tabs: [HostLayoutSnapshot.Tab(id: tabID)])
+        let hologram = HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [], kind: "hologram")
+        func session(_ layout: HostLayoutSnapshot.Node) -> HostLayoutSnapshot.Session {
+            HostLayoutSnapshot.Session(id: UUID(), title: "Future", titleOverride: false, colorIndex: 0, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil, layout: layout)
+        }
+        let mixed = session(.split(id: UUID(), direction: .vertical, ratio: 0.4, first: .pane(terminal), second: .pane(hologram)))
+        let onlyHologram = session(.pane(hologram))
+        let stored = HostLayoutSnapshot(
+            windows: [HostLayoutSnapshot.Window(id: UUID(), sessions: [session(.pane(terminal))])],
+            windowsWithViews: [HostLayoutSnapshot.Window(id: UUID(), sessions: [mixed, onlyHologram])]
+        )
+        let decoded = try #require(HostLayoutSnapshot.decode(try stored.encoded()))
+        let windows = rebuild(decoded, recorder: ViewContentRecorder())
+        #expect(windows.count == 1)
+        #expect(windows.first?.sessions.count == 1)
+        #expect(windows.first?.sessions.first?.tree.allPanes.map(\.id) == [terminalPaneID])
+    }
+
+    @Test func malformedProcessTargetDropsOnlyTheTarget() throws {
+        let snapshot = HostLayoutSnapshot.capture(windows: [window([SessionRuntime(title: "Pin", tree: split(PaneRuntime(tabs: [tab()]), processStatusPane(.pinned(4242))))])]) { _ in nil }
+        let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
+        #expect(json.contains("\"pid\":4242"))
+        let decoded = try #require(HostLayoutSnapshot.decode(Data(json.replacingOccurrences(of: "\"pid\":4242", with: "\"pid\":\"x\"").utf8)))
+        let recorder = ViewContentRecorder()
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(decoded), isSelected: false, makeViewContent: recorder.make, makeTab: makeTab))
+        #expect(session.tree.allPanes.map(\.kind) == [.terminal, .processStatus])
+        #expect(recorder.specs == [.processStatus(target: nil, pinnedIdentity: nil)])
+    }
+
+    @Test func unreadableFullCopyFallsBackToTheTerminals() throws {
+        let snapshot = HostLayoutSnapshot.capture(windows: [window([SessionRuntime(title: "Mixed", tree: split(PaneRuntime(tabs: [tab()]), metricsPane()))])]) { _ in nil }
+        let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
+        let broken = json.replacingOccurrences(of: "\"windowsWithViews\":[", with: "\"windowsWithViews\":[1,")
+        #expect(broken != json)
+        let decoded = try #require(HostLayoutSnapshot.decode(Data(broken.utf8)))
+        #expect(decoded.windowsWithViews == nil)
+        #expect(decoded.restorable == snapshot.windows)
+    }
+
+    // MARK: - Older readers and files
+
+    @Test func legacyWindowsStillHoldOnlyTerminals() throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let metrics = metricsPane()
+        let mixed = SessionRuntime(title: "Mixed", tree: split(metrics, terminal, ratio: 0.5))
+        let onlyMetrics = SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(metricsPane())))
+        let snapshot = try roundTrip([mixed, onlyMetrics])
+        #expect(snapshot.windows.flatMap(\.sessions).map(\.title) == ["Mixed"])
+        guard case .pane(let pane) = snapshot.windows.first?.sessions.first?.layout else {
+            Issue.record("expected the terminal Pane alone")
+            return
+        }
+        #expect(pane.id == terminal.id && pane.kind == nil)
+        let full = try #require(snapshot.windowsWithViews)
+        #expect(full.flatMap(\.sessions).map(\.title) == ["Mixed", "Metrics"])
+        #expect(full.first?.sessions.first?.layout.panes.map(\.id) == [metrics.id, terminal.id])
+    }
+
+    @Test func noViewPanesWritesNoSecondCopy() throws {
+        let snapshot = HostLayoutSnapshot.capture(windows: [window([SessionRuntime(title: "Plain", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))))])]) { _ in nil }
+        #expect(snapshot.windowsWithViews == nil)
+        let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
+        #expect(!json.contains("windowsWithViews"))
+        #expect(!json.contains("\"kind\""))
+    }
+
+    /// An older build reads `windows` alone.
+    @Test func olderReaderSeesOnlyTerminals() throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let snapshot = try roundTrip([
+            SessionRuntime(title: "Mixed", tree: split(gitStatusPane(), terminal)),
+            SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(metricsPane()))),
+        ])
+        var older = snapshot
+        older.windowsWithViews = nil
+        let recorder = ViewContentRecorder()
+        let windows = rebuild(older, recorder: recorder)
+        #expect(windows.first?.sessions.map(\.title) == ["Mixed"])
+        let panes = windows.flatMap { $0.sessions.flatMap(\.tree.allPanes) }
+        #expect(panes.map(\.id) == [terminal.id])
+        #expect(panes.map(\.kind) == [.terminal])
+        #expect(recorder.specs.isEmpty)
+    }
+
+    @Test func terminalPaneIDsExcludeViewPanes() throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let snapshot = try roundTrip([
+            SessionRuntime(title: "Mixed", tree: split(terminal, metricsPane())),
+            SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(metricsPane()))),
+        ])
+        #expect(snapshot.restorable.flatMap { $0.sessions.flatMap(\.layout.panes) }.count == 3)
+        #expect(snapshot.terminalPaneIDs == [terminal.id])
+    }
+}

@@ -923,6 +923,103 @@ struct ProcessStatusPaneContentTests {
             return
         }
     }
+
+    // MARK: - Restored pins
+
+    private static let restoredIdentity = ProcessInspector.ListedIdentity(name: "node", startSeconds: 1_700_000_123, startMicroseconds: 456)
+
+    private func restoredPin(reader: ProcessInspector.ListedIdentity?, metricsCalls: SampleCounter) -> ProcessStatusPaneContent {
+        ProcessStatusPaneContent(
+            target: .pinned(4242),
+            restoredPin: .init(identity: Self.restoredIdentity),
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { _ in
+                metricsCalls.count += 1
+                return .success(Self.fixedMetrics)
+            },
+            clock: TestClock(),
+            identityReader: { _ in reader }
+        )
+    }
+
+    @Test func restoredPinWithMatchingIdentitySamples() {
+        let calls = SampleCounter()
+        let content = restoredPin(reader: Self.restoredIdentity, metricsCalls: calls)
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+        #expect(content.runState == .running)
+        #expect(content.snapshot?.pid == 4242)
+        #expect(calls.count == 1)
+        #expect(content.pinnedIdentity == Self.restoredIdentity)
+    }
+
+    @Test func restoredPinWithADifferentProcessEndsAsExited() {
+        let calls = SampleCounter()
+        var other = Self.restoredIdentity
+        other.startSeconds += 60
+        let content = restoredPin(reader: other, metricsCalls: calls)
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+        #expect(content.runState == .exited)
+        #expect(calls.count == 0)
+        #expect(!content.isSamplingTaskAlive)
+    }
+
+    @Test func restoredPinWithAGonePidEndsAsExited() {
+        let calls = SampleCounter()
+        let content = restoredPin(reader: nil, metricsCalls: calls)
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+        #expect(content.runState == .exited)
+        #expect(calls.count == 0)
+    }
+
+    @Test func restoredPinWithNoIdentityEndsAsExitedWithoutSampling() {
+        let metricsCalls = SampleCounter()
+        let reads = SampleCounter()
+        let content = ProcessStatusPaneContent(
+            target: .pinned(4242),
+            restoredPin: .init(identity: nil),
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { _ in
+                metricsCalls.count += 1
+                return .success(Self.fixedMetrics)
+            },
+            clock: TestClock(),
+            identityReader: { _ in
+                reads.count += 1
+                return Self.restoredIdentity
+            }
+        )
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+        #expect(content.runState == .exited)
+        #expect(metricsCalls.count == 0)
+        #expect(reads.count == 0)
+        #expect(!content.isSamplingTaskAlive)
+    }
+
+    @Test func pinnedIdentityIsRecordedOnFirstResolveAndClearedOnRetarget() {
+        let reads = SampleCounter()
+        let content = ProcessStatusPaneContent(
+            target: .pinned(4242),
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { _ in .success(Self.fixedMetrics) },
+            clock: TestClock(),
+            identityReader: { _ in
+                reads.count += 1
+                return Self.restoredIdentity
+            }
+        )
+        #expect(content.pinnedIdentity == nil)
+        content.sampleNowForTesting()
+        #expect(content.pinnedIdentity == Self.restoredIdentity)
+        let afterFirst = reads.count
+        content.sampleNowForTesting()
+        #expect(reads.count == afterFirst, "the pin's identity is read once, not every tick")
+        content.retarget(to: .pinned(5))
+        #expect(content.pinnedIdentity == nil)
+    }
 }
 
 private nonisolated final class ProcessStatusChangeFlag: @unchecked Sendable {
@@ -931,4 +1028,8 @@ private nonisolated final class ProcessStatusChangeFlag: @unchecked Sendable {
 
 private final class FailureSwitch {
     var on = false
+}
+
+private final class SampleCounter {
+    var count = 0
 }

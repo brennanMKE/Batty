@@ -334,7 +334,8 @@ extension AppStateStore {
     }
 
     /// Pending Reminders on Sessions the terminal layout snapshot can't keep
-    /// (no terminal Pane), so a quit with Keep terminals running loses them.
+    /// (no terminal or restorable view Pane), so a quit with Keep terminals
+    /// running loses them.
     public var pendingRemindersNotRestored: Int {
         windows.reduce(0) { acc, window in
             acc + window.sessions.filter { $0.reminder != nil && !HostLayoutSnapshot.keepsSession($0) }.count

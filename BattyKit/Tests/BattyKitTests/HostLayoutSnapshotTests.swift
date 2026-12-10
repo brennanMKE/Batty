@@ -63,28 +63,12 @@ struct HostLayoutSnapshotTests {
         #expect(Set(snapshot.allTabIDs) == Set(windows.flatMap { $0.sessions.flatMap { $0.tree.allPanes.flatMap { $0.tabs.map(\.id) } } }))
     }
 
-    @Test func nonTerminalPaneCollapsesToItsTerminalSibling() {
-        let terminal = PaneRuntime(tabs: [tab()])
-        let metrics = PaneRuntime(kind: .systemMetrics, contentFactory: { _ in nil })
-        let tree = SplitTree(root: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(metrics), right: .leaf(terminal)))
-        let onlyMetrics = SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics, contentFactory: { _ in nil }))))
-        let window = WindowRuntime(sessions: [SessionRuntime(title: "Mixed", tree: tree), onlyMetrics], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
-        let snapshot = HostLayoutSnapshot.capture(windows: [window]) { _ in nil }
-        #expect(snapshot.windows.count == 1)
-        #expect(snapshot.windows[0].sessions.map(\.title) == ["Mixed"])
-        guard case .pane(let pane) = snapshot.windows[0].sessions[0].layout else {
-            Issue.record("expected the terminal Pane alone")
-            return
-        }
-        #expect(pane.id == terminal.id)
-    }
-
-    @Test func allHiddenPanesComeBackVisible() {
+    @Test func allHiddenPanesComeBackVisible() throws {
         let stored = HostLayoutSnapshot.Session(
             id: UUID(), title: "S", titleOverride: false, colorIndex: 99, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil,
             layout: .pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: true, activeTabID: nil, tabs: [HostLayoutSnapshot.Tab(id: UUID())]))
         )
-        let session = HostLayoutRestorer.makeSession(stored) { stored, _ in TabRuntime(id: stored.id, hostBridgeFactory: .disabled) }
+        let session = try #require(HostLayoutRestorer.makeSession(stored) { stored, _ in TabRuntime(id: stored.id, hostBridgeFactory: .disabled) })
         #expect(session.tree.allPanes.allSatisfy { !$0.isHidden })
         #expect(session.colorIndex == 0)
     }
@@ -141,9 +125,12 @@ struct HostLayoutSnapshotTests {
 
     @Test func schemaOneFileWithoutAReminderKeyStillDecodes() throws {
         let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
+        #expect(decoded.windowsWithViews == nil)
         let session = try #require(rebuild(decoded).first?.sessions.first)
         #expect(session.title == "Old")
         #expect(session.reminder == nil)
+        #expect(session.tree.allPanes.map(\.kind) == [.terminal])
+        #expect(session.tree.allPanes.first?.tabs.map(\.id.uuidString) == ["3E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F"])
     }
 
     @Test func reminderWithNoKnownTargetDropsOnlyTheReminder() throws {
@@ -159,14 +146,28 @@ struct HostLayoutSnapshotTests {
         #expect(!String(decoding: data, as: UTF8.self).contains("\"reminder\""))
     }
 
-    @Test func sessionWithoutATerminalPaneDropsItsReminder() {
-        let metrics = SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics))))
-        metrics.reminder = SessionReminder(createdAt: ReminderFixture.anchor, target: .instant(ReminderFixture.anchor.addingTimeInterval(900)), note: "gone")
+    @Test func viewOnlySessionKeepsItsReminder() throws {
+        let reminder = SessionReminder(createdAt: ReminderFixture.anchor, target: .instant(ReminderFixture.anchor.addingTimeInterval(900)), note: "kept")
+        let metrics = SessionRuntime(title: "Metrics", tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics, isSessionSelected: false, contentFactory: { _ in nil }))))
+        metrics.reminder = reminder
+        let window = WindowRuntime(sessions: [metrics], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+        #expect(HostLayoutSnapshot.keepsSession(metrics))
+        let snapshot = try #require(HostLayoutSnapshot.decode(try HostLayoutSnapshot.capture(windows: [window]) { _ in nil }.encoded()))
+        #expect(snapshot.windows.isEmpty)
+        let rebuilt = HostLayoutRestorer.makeWindows(snapshot, bellFeed: BellFeedStore(), firedReminders: FiredReminderStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero), makeViewContent: { _, _ in nil }) { stored, _ in
+            TabRuntime(id: stored.id, hostBridgeFactory: .disabled)
+        }
+        #expect(rebuilt.first?.sessions.first?.reminder == reminder)
+    }
+
+    @Test func sessionWithoutARestoredPaneDropsItsReminder() {
+        let lmStudio = SessionRuntime(title: "LM", tree: SplitTree(root: .leaf(PaneRuntime(kind: .lmStudioDashboard, contentFactory: { _ in nil }))))
+        lmStudio.reminder = SessionReminder(createdAt: ReminderFixture.anchor, target: .instant(ReminderFixture.anchor.addingTimeInterval(900)), note: "gone")
         let terminal = SessionRuntime(title: "Terminal", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))))
-        let window = WindowRuntime(sessions: [metrics, terminal], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
+        let window = WindowRuntime(sessions: [lmStudio, terminal], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))
         let snapshot = HostLayoutSnapshot.capture(windows: [window]) { _ in nil }
-        #expect(snapshot.windows.flatMap(\.sessions).map(\.id) == [terminal.id])
-        #expect(!HostLayoutSnapshot.keepsSession(metrics))
+        #expect(snapshot.restorable.flatMap(\.sessions).map(\.id) == [terminal.id])
+        #expect(!HostLayoutSnapshot.keepsSession(lmStudio))
         #expect(HostLayoutSnapshot.keepsSession(terminal))
     }
 

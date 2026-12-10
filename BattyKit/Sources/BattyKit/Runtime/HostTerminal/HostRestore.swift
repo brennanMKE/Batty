@@ -63,7 +63,7 @@ nonisolated enum HostRestorePlanner {
 final class HostRestoreCoordinator {
     private var bridges: [UUID: HostTerminalBridge] = [:]
     private var tabOrder: [UUID] = []
-    private var paneIDs: Set<UUID> = []
+    private(set) var paneIDs: Set<UUID> = []
     private(set) var hasRun = false
 
     /// The factory for snapshot Tabs: each gets a `.restore` bridge that this

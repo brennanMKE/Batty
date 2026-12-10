@@ -158,11 +158,19 @@ struct QuitConfirmationKeptTerminalsTests {
     }
 
     @Test func aReminderOnASessionTheLayoutCannotKeepStillWarns() throws {
-        let metricsOnly = SessionRuntime(tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics))))
-        let store = makeStore(flag: true, optIn: true, sessions: [keptOnlySession(), metricsOnly])
-        try #require(store.setReminder(.after(minutes: 15), note: "lost", forSessionID: metricsOnly.id) != nil)
+        let lmStudioOnly = SessionRuntime(tree: SplitTree(root: .leaf(PaneRuntime(kind: .lmStudioDashboard, contentFactory: { _ in nil }))))
+        let store = makeStore(flag: true, optIn: true, sessions: [keptOnlySession(), lmStudioOnly])
+        try #require(store.setReminder(.after(minutes: 15), note: "lost", forSessionID: lmStudioOnly.id) != nil)
         #expect(store.pendingRemindersNotRestored == 1)
         #expect(QuitConfirmation.alertText(store: store) == "1 pending reminder(s) will be cancelled. Your terminals keep running.")
+    }
+
+    @Test func aReminderOnAViewOnlySessionIsKept() throws {
+        let metricsOnly = SessionRuntime(tree: SplitTree(root: .leaf(PaneRuntime(kind: .systemMetrics, isSessionSelected: false, contentFactory: { _ in nil }))))
+        let store = makeStore(flag: true, optIn: true, sessions: [keptOnlySession(), metricsOnly])
+        try #require(store.setReminder(.after(minutes: 15), note: "kept", forSessionID: metricsOnly.id) != nil)
+        #expect(store.pendingRemindersNotRestored == 0)
+        #expect(QuitConfirmation.alertText(store: store) == nil)
     }
 
     @Test func optInOffStillCountsEveryPendingReminder() throws {

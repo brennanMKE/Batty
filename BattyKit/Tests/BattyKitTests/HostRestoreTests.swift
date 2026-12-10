@@ -148,6 +148,36 @@ struct AppStateStoreLayoutRestoreTests {
         #expect(store.hostRestore.pendingTabIDs.count == 2)
     }
 
+    @Test func restoredViewPaneIDsAreNotOfferedForPlacement() throws {
+        let tabID = UUID(), terminalPaneID = UUID(), viewPaneID = UUID()
+        let terminal = HostLayoutSnapshot.Pane(id: terminalPaneID, isHidden: false, activeTabID: tabID, tabs: [HostLayoutSnapshot.Tab(id: tabID)])
+        // Hidden, so its content is set up suspended and starts no sampling.
+        let view = HostLayoutSnapshot.Pane(id: viewPaneID, isHidden: true, activeTabID: nil, tabs: [], kind: PaneContentKind.processStatus.rawValue)
+        func session(_ layout: HostLayoutSnapshot.Node) -> HostLayoutSnapshot.Session {
+            HostLayoutSnapshot.Session(id: UUID(), title: "Mixed", titleOverride: false, colorIndex: 0, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil, layout: layout)
+        }
+        let snapshot = HostLayoutSnapshot(
+            windows: [HostLayoutSnapshot.Window(id: UUID(), sessions: [session(.pane(terminal))])],
+            windowsWithViews: [HostLayoutSnapshot.Window(id: UUID(), sessions: [session(.split(id: UUID(), direction: .horizontal, ratio: 0.5, first: .pane(terminal), second: .pane(view)))])]
+        )
+        let store = AppStateStore(layoutSnapshot: snapshot)
+        let panes = try #require(store.windows.first?.sessions.first?.tree.allPanes)
+        #expect(panes.map(\.id) == [terminalPaneID, viewPaneID])
+        #expect(panes.map(\.kind) == [.terminal, .processStatus])
+        #expect(store.hostRestore.paneIDs == [terminalPaneID])
+
+        let orphan = UUID()
+        let metadata = HostClientPlacement(paneID: viewPaneID, sessionID: nil).encoded()
+        let plan = HostRestorePlanner.plan(
+            restoredTabIDs: [],
+            restoredPaneIDs: store.hostRestore.paneIDs,
+            sessions: [HostSessionInfo(id: orphan, pid: 7, cols: 80, rows: 24, createdAt: Date(), state: .running, clientMetadata: metadata)]
+        )
+        #expect(plan.placements.isEmpty)
+        #expect(plan.claimed.isEmpty)
+        for pane in panes { pane.content?.tearDown() }
+    }
+
     // MARK: - Reminders (#0808)
 
     private func reminderSnapshot(_ reminder: SessionReminder, sessionID: UUID = UUID()) -> HostLayoutSnapshot {

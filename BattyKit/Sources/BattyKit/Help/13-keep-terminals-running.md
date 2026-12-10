@@ -1,6 +1,6 @@
 # Keep Terminals Running
 
-This is optional and stays off until you turn it on. With it on, new terminals run in a background helper, so quitting, crashing, updating or restarting Batty doesn't end them. When Batty opens again it brings back your Windows, Sessions, splits and Tabs and reconnects them to the terminals that kept running.
+This is optional and stays off until you turn it on. With it on, new terminals run in a background helper, so quitting, crashing, updating or restarting Batty doesn't end them. When Batty opens again it brings back your Windows, Sessions, splits and Tabs, and your Git Status, Process Status and System Metrics Panes, and reconnects them to the terminals that kept running.
 
 ## Turning it on
 
