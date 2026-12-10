@@ -199,6 +199,13 @@ public final class RemoteLogsSource: LogsSource {
         case .interrupted(let error, _, _):
             reconnectPending = true
             onStatus?(.interrupted(error, lastUpdated: lastUpdated))
+        case .notPermitted(let error):
+            // The subscription stays: `opened` follows if the server grants logs.
+            logger.info("logs/1 stream on \(self.server.logLabel, privacy: .public) not permitted; waiting")
+            isOpened = false
+            lastSeq = nil
+            reconnectPending = false
+            onStatus?(.stopped(RemoteLogsText.notPermittedError(error, server: server.name)))
         case .ended(let error):
             let wasOpened = isOpened
             subscription = nil

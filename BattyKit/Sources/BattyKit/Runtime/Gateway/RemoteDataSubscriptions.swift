@@ -24,6 +24,10 @@ public nonisolated enum RemoteDataEvent: Sendable, Equatable {
     /// The connection dropped; the subscription is still alive. With
     /// `retrying` false the gateway waits for a resume.
     case interrupted(RemoteTerminalError, attempt: Int, retrying: Bool)
+    /// The server refused the open for want of a permission. Not final: the
+    /// subscription stays, and `opened` follows if the server's permissions
+    /// change to allow it.
+    case notPermitted(RemoteTerminalError)
     /// Final; nothing follows.
     case ended(RemoteTerminalError)
 }
@@ -167,6 +171,14 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
             case .events: onEvent(.events(seq: payload.seq, json: payload.json, droppedHere: payload.droppedHere))
             }
         case .interrupted(let interrupted):
+            if case .dataRequestFailed(let refusal) = interrupted.error {
+                let error = RemoteTerminalError(dataEnded: .refused(refusal), serverName: serverName)
+                if error.serverCode == DataErrorCode.notPermitted.rawValue {
+                    logger.notice("not permitted \(self.label, privacy: .public); waiting")
+                    onEvent(.notPermitted(error))
+                    return
+                }
+            }
             let error = RemoteTerminalError(interrupted.error, operation: .data, serverName: serverName)
             logger.notice("interrupted \(self.label, privacy: .public): \(error.kind.rawValue, privacy: .public), attempt \(interrupted.attempt, privacy: .public)")
             onEvent(.interrupted(error, attempt: interrupted.attempt, retrying: interrupted.retrying))

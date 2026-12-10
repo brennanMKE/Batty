@@ -227,6 +227,30 @@ struct RemoteDataSubscriptionsTests {
         #expect(subscribed.events.buffered.isEmpty)
         harness.client.stop()
     }
+
+    @Test func notPermittedRefusalIsReportedAndNotFinal() async throws {
+        let harness = try RelayHarness()
+        let first = FakeBelfryDataLink()
+        first.refuse(service: "counter", with: DataError(code: .notPermitted, message: "this device may not use counter/1"))
+        let second = FakeBelfryDataLink(epoch: "e2")
+        harness.fake.queueLink(first)
+        harness.fake.queueLink(second)
+        try await harness.connect()
+        let subscribed = try subscribe(remoteData(harness))
+        guard case .notPermitted(let error)? = await subscribed.events.next() else {
+            Issue.record("expected notPermitted")
+            return
+        }
+        #expect(error.kind == .notPermitted)
+        #expect(error.message.contains("mini"))
+        first.end(.permissionsChanged(reason: BelfryCloseReason.permissionsChanged))
+        let belfry = try #require(await second.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened))
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await subscribed.events.next() == .snapshot(seq: 1, json: Data("{\"n\":1}".utf8)))
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
 }
 
 /// `RemoteTerminalError(dataEnded:serverName:)` and the data request errors.

@@ -403,7 +403,7 @@ nonisolated struct GatewayDataRelayTests {
         harness.client.stop()
     }
 
-    @Test func permissionsChangeKeepsPermittedAndRefusesLostSubscriptions() async throws {
+    @Test func permissionsChangeKeepsPermittedAndParksLostSubscriptions() async throws {
         let harness = try RelayHarness()
         let refusal = DataError(code: .notPermitted, message: "this device may not use logs/1")
         let second = FakeBelfryDataLink(epoch: "e2")
@@ -420,7 +420,7 @@ nonisolated struct GatewayDataRelayTests {
         let belfry = try #require(await second.opens.next())
         #expect(await counter.events.next() == .opened(Self.opened, epoch: "e2"))
         await deliver(belfry, to: counter)
-        #expect(await ended(logs.events) == .refused(refusal))
+        #expect(await logs.events.next() == parked(logs, refusal))
         #expect(harness.fake.dataLinkOpenCount == 2)
         #expect(harness.dataClock.pendingCount == 0)
         harness.client.stop()
@@ -885,6 +885,190 @@ nonisolated struct GatewayDataRelayTests {
         belfry.finish()
         peer.close()
         Darwin.close(peerFD)
+    }
+
+    // MARK: - Parked (#0903)
+
+    private static let logs = DataOpen(service: "logs", version: 1, topic: "stream")
+    private static let logsOpened = DataOpened(service: "logs", version: 1)
+    private static let logsRefusal = DataError(code: .notPermitted, message: "this device may not use logs/1")
+
+    private func parked(_ subscribed: Subscribed, _ refusal: DataError = logsRefusal) -> GatewayDataEvent {
+        .interrupted(GatewayDataInterrupted(subscriptionID: subscribed.id, error: .dataRequestFailed(refusal), attempt: 0, retrying: false))
+    }
+
+    private func withholdingLogs(epoch: String = "e1") -> FakeBelfryDataLink {
+        let link = FakeBelfryDataLink(epoch: epoch)
+        link.refuse(service: "logs", with: Self.logsRefusal)
+        return link
+    }
+
+    private func hasEnded(_ subscribed: Subscribed) -> Bool {
+        subscribed.events.buffered.contains { if case .ended = $0 { true } else { false } }
+    }
+
+    @Test func notPermittedRefusalParksAndTellsTheAppItIsWaiting() async throws {
+        let harness = try RelayHarness()
+        harness.fake.queueLink(withholdingLogs())
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        #expect(!hasEnded(logs))
+        harness.client.stop()
+    }
+
+    @Test func parkedSubscriberKeepsTheLinkOpen() async throws {
+        let harness = try RelayHarness()
+        let link = withholdingLogs()
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(await harness.dataClock.advance(by: .seconds(31)) == 0)
+        #expect(!link.isClosed)
+        logs.handle.close()
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(30)) == 1)
+        #expect(await link.closed.next() == true)
+        harness.client.stop()
+    }
+
+    @Test func notPermittedSubscriberReopensOnceAfterAPermissionsReconnect() async throws {
+        let harness = try RelayHarness()
+        let first = withholdingLogs()
+        let second = FakeBelfryDataLink(epoch: "e2")
+        harness.fake.queueLink(first)
+        harness.fake.queueLink(second)
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        first.end(Self.permissionsChanged)
+        #expect(try #require(await harness.fake.dataLinks.next(where: { $0 === second })) === second)
+        let belfry = try #require(await second.opens.next())
+        #expect(await logs.events.next() == .opened(Self.logsOpened, epoch: "e2"))
+        await deliver(belfry, to: logs)
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        #expect(second.openAttemptCount == 1)
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func parkedSubscriberRefusedAgainStaysParkedWithoutRetry() async throws {
+        let harness = try RelayHarness()
+        let first = withholdingLogs()
+        let second = withholdingLogs(epoch: "e2")
+        harness.fake.queueLink(first)
+        harness.fake.queueLink(second)
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        first.end(Self.permissionsChanged)
+        #expect(await logs.events.next() == parked(logs))
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        #expect(second.openedCount == 0)
+        #expect(second.openAttemptCount == 1)
+        #expect(!second.isClosed)
+        harness.client.stop()
+    }
+
+    @Test func parkedLinkUpPastHealthyReconnectsAtOnceOnTheNextPermissionsChange() async throws {
+        let harness = try RelayHarness()
+        let first = withholdingLogs()
+        let second = withholdingLogs(epoch: "e2")
+        let third = FakeBelfryDataLink(epoch: "e3")
+        harness.fake.queueLink(first)
+        harness.fake.queueLink(second)
+        harness.fake.queueLink(third)
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        first.end(Self.permissionsChanged)
+        #expect(await logs.events.next() == parked(logs))
+        #expect(await harness.dataClock.advance(by: GatewayDataBackoff.healthyAfter) == 0)
+        second.end(Self.permissionsChanged)
+        let belfry = try #require(await third.opens.next())
+        #expect(await logs.events.next() == .opened(Self.logsOpened, epoch: "e3"))
+        await deliver(belfry, to: logs)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 3)
+        #expect(!logs.events.buffered.contains { if case .interrupted(let interruption) = $0 { interruption.retrying } else { false } })
+        harness.client.stop()
+    }
+
+    @Test func secondPermissionsChangeOnAParkedLinkBeforeHealthyRecoversAfterTheBackoff() async throws {
+        let harness = try RelayHarness()
+        let first = withholdingLogs()
+        let second = withholdingLogs(epoch: "e2")
+        let third = FakeBelfryDataLink(epoch: "e3")
+        harness.fake.queueLink(first)
+        harness.fake.queueLink(second)
+        harness.fake.queueLink(third)
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        first.end(Self.permissionsChanged)
+        #expect(await logs.events.next() == parked(logs))
+        second.end(Self.permissionsChanged)
+        let interruption = try #require(await interrupted(logs.events))
+        #expect(interruption.attempt == 1)
+        #expect(interruption.retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .milliseconds(999)) == 0)
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        #expect(await harness.dataClock.advance(by: .milliseconds(1)) == 1)
+        _ = try #require(await third.opens.next())
+        #expect(await logs.events.next() == .opened(Self.logsOpened, epoch: "e3"))
+        #expect(harness.fake.dataLinkOpenCount == 3)
+        harness.client.stop()
+    }
+
+    @Test func newSubscriberToAParkedShareIsToldAtOnce() async throws {
+        let harness = try RelayHarness()
+        let link = withholdingLogs()
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let first = subscribe(harness, Self.logs)
+        #expect(await first.events.next() == parked(first))
+        let second = subscribe(harness, Self.logs)
+        #expect(await second.events.next() == parked(second))
+        #expect(link.openAttemptCount == 1)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func resumeDoesNotReopenAParkedShare() async throws {
+        let harness = try RelayHarness()
+        let link = withholdingLogs()
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        logs.handle.pause()
+        logs.handle.resume()
+        // A later open on the same connection, so the hub has handled the pause and resume.
+        let counter = subscribe(harness)
+        _ = try #require(await link.opens.next())
+        #expect(await counter.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(link.openAttemptCount == 2)
+        #expect(!logs.events.buffered.contains { if case .interrupted = $0 { true } else { false } })
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func parkedSubscriberEndsWhenTheServerIsUnpaired() async throws {
+        let harness = try RelayHarness()
+        let link = withholdingLogs()
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let logs = subscribe(harness, Self.logs)
+        #expect(await logs.events.next() == parked(logs))
+        link.end(.policy(reason: BelfryCloseReason.deviceUnpaired))
+        #expect(await ended(logs.events) == .disconnected(.policy(reason: BelfryCloseReason.deviceUnpaired)))
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
     }
 }
 

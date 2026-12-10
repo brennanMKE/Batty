@@ -392,6 +392,21 @@ struct RemoteLogsSourceTests {
         source.stop()
     }
 
+    @Test func notPermittedStopsThenStartsOnOpened() {
+        let (source, recorder) = make()
+        start(source, recorder)
+        let error = RemoteTerminalError(dataEnded: .refused(DataError(code: .notPermitted, message: "this device may not use logs/1")),
+                                        serverName: cameron)
+        subscription.send(.notPermitted(error))
+        #expect(stoppedMessage(recorder) == RemoteLogsText.notPermitted(server: cameron))
+        #expect(subscription.cancelCount == 0)
+        #expect(recorder.events.isEmpty)
+        subscription.send(Self.opened)
+        #expect(recorder.statuses.last == .live)
+        #expect(recorder.events == [.started])
+        source.stop()
+    }
+
     @Test func permissionRemovedStopsWithThePermissionText() {
         let (source, recorder) = make()
         start(source, recorder)

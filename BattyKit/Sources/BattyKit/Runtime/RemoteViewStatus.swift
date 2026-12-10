@@ -9,7 +9,9 @@ public nonisolated enum RemoteViewStatus: Sendable, Equatable {
     case live
     /// The connection dropped. The last snapshot stays, dimmed.
     case interrupted(RemoteTerminalError, lastUpdated: Date?)
-    /// Final: not paired, sign-in, refused or unsupported. Nothing retries.
+    /// Not paired, sign-in, refused or unsupported. Nothing retries, except a
+    /// not-permitted refusal, which goes live again if the server grants the
+    /// permission.
     case stopped(RemoteTerminalError)
     /// The remote views gate is closed; nothing touched the network.
     case gateOff

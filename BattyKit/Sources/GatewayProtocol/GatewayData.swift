@@ -47,7 +47,11 @@ public nonisolated struct GatewayDataOpened: Codable, Sendable, Equatable {
 
 /// Gateway to app: the connection to the server dropped and the subscription
 /// is still alive. With `retrying` false the gateway waits for a resume,
-/// because every subscriber is paused.
+/// because every subscriber is paused. With `error` `.dataRequestFailed`
+/// (code `notPermitted`) the server refused the open for want of a
+/// permission; the gateway opens it again after the server's next permissions
+/// change, and `dataOpened` follows if that succeeds. `attempt` is 0 and
+/// `retrying` false.
 public nonisolated struct GatewayDataInterrupted: Codable, Sendable, Equatable {
     public var subscriptionID: UInt64
     public var error: GatewayCallError

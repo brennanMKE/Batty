@@ -138,6 +138,8 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
             break
         case .interrupted(let error, _, _):
             onStatus?(.interrupted(error, lastUpdated: lastUpdated))
+        case .notPermitted(let error):
+            onStatus?(.stopped(error))
         case .ended(let error):
             hostSubscription = nil
             processSubscription?.cancel()
@@ -166,6 +168,10 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
             deliver()
         case .events, .interrupted:
             break
+        case .notPermitted:
+            latestList = nil
+            onProcessList?(.notPermitted)
+            deliver()
         case .ended(let error):
             processSubscription = nil
             latestList = nil

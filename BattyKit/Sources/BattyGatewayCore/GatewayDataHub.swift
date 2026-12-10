@@ -19,6 +19,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// going keeps backing off; only one that delivered data and stayed up
 /// `GatewayDataBackoff.healthyAfter` starts again at 1 s. A permissions change
 /// (4001) reconnects once at once, and again only after the link is healthy.
+/// An open refused `notPermitted` for a service the server's `hello` doesn't
+/// offer is parked, not ended: it keeps the link open and is opened again on
+/// the link's next reconnect, which a grant causes (4001).
 ///
 /// Confined to `queue`: async Belfry work runs in tasks that hop back, and a
 /// generation on each link and share drops stale completions. Belfry calls on
@@ -67,6 +70,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         case dormant
         case opening
         case live(any BelfryDataSubscribing, pump: Task<Void, Never>)
+        /// Refused for want of a permission; opened again on the link's next reconnect.
+        case parked(DataError)
     }
 
     private final class Share: @unchecked Sendable {
@@ -224,6 +229,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             case .dormant: openShare(share, on: link)
             case .opening: break
             case .live(let subscription, _): join(subscriber, share: share, link: link, subscription: subscription)
+            case .parked(let refusal): subscriber.outbox.send(parkedInterruption(refusal, for: subscriber))
             }
         case .connecting:
             break
@@ -257,7 +263,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             } else if let latest = share.latestSnapshot {
                 put(latest.seq, latest.json, kind: .snapshot, to: subscriber)
             }
-        case .opening:
+        case .opening, .parked:
             break
         case .dormant:
             switch link.state {
@@ -438,6 +444,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     private func shareOpenFailed(_ share: Share, link: Link, generation: Int, error: any Error) {
         guard isCurrent(share, on: link, generation: generation) else { return }
         switch error {
+        case BelfryDataError.refused(let refusal) where refusal.code == .notPermitted && !offers(link, share.open):
+            park(share, on: link, refusal)
         case BelfryDataError.refused(let refusal):
             logger.notice("\(share.open.service, privacy: .public) refused on \(link.prefix, privacy: .public): \(refusal.code.rawValue, privacy: .public) \(refusal.message ?? "", privacy: .private)")
             end(share, on: link, .refused(refusal))
@@ -478,6 +486,29 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         default:
             end(share, on: link, .failed(GatewayCallError(error)))
         }
+    }
+
+    /// Without a connection there is no `hello` to judge by, so it doesn't park.
+    private func offers(_ link: Link, _ open: DataOpen) -> Bool {
+        link.connection?.offers(open) ?? true
+    }
+
+    /// Keeps `share` on its link, so the link stays open for the 4001 a grant brings.
+    private func park(_ share: Share, on link: Link, _ refusal: DataError) {
+        logger.notice("\(share.open.service, privacy: .public) refused on \(link.prefix, privacy: .public): notPermitted; waiting for a permissions change")
+        share.state = .parked(refusal)
+        // The server answered the open, so the connection works: a link holding only parked shares turns healthy too.
+        link.deliveredPayload = true
+        share.belfryPaused = false
+        share.latestSnapshot = nil
+        for subscriber in all(share) {
+            subscriber.outbox.send(parkedInterruption(refusal, for: subscriber))
+        }
+    }
+
+    private func parkedInterruption(_ refusal: DataError, for subscriber: Subscriber) -> GatewayMessage {
+        .dataInterrupted(GatewayDataInterrupted(subscriptionID: subscriber.key.subscriptionID, error: .dataRequestFailed(refusal),
+                                                attempt: 0, retrying: false))
     }
 
     /// Ends every subscriber of `share` with `reason`.

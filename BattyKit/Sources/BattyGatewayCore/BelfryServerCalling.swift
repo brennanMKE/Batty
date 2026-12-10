@@ -28,6 +28,8 @@ public nonisolated protocol BelfryDataLinking: Sendable {
     /// Throws `BelfryDataError.refused` when the server refuses, and
     /// `.disconnected` when the connection ends first.
     func open(_ open: DataOpen) async throws -> any BelfryDataSubscribing
+    /// Whether the server's `hello` offers this device `open`'s service and major version.
+    func offers(_ open: DataOpen) -> Bool
     /// Returns once the connection has ended, with why.
     func ended() async -> BelfryDataConnectionEnd
     func close()
@@ -47,6 +49,10 @@ public nonisolated protocol BelfryDataSubscribing: Sendable {
 nonisolated extension BelfryDataConnection: BelfryDataLinking {
     public func open(_ open: DataOpen) async throws -> any BelfryDataSubscribing {
         try await subscribe(open)
+    }
+
+    public func offers(_ open: DataOpen) -> Bool {
+        capabilities.contains { $0.name == open.service && $0.major == open.version }
     }
 }
 

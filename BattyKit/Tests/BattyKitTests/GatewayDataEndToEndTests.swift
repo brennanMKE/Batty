@@ -300,13 +300,18 @@ nonisolated struct GatewayDataEndToEndTests {
         let hub = DataHub(services: [FakeLogsDataService()], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
         let harness = try await EndToEndHarness(permissions: [.controlOwn, .observeOthers], dataHub: hub)
         let subscribed = subscribe(harness, Self.logsOpen)
-        guard case .ended(.refused(let error))? = await subscribed.events.next() else {
-            Issue.record("expected a refusal")
-            await harness.shutdown()
-            return
-        }
-        #expect(error.code == .notPermitted)
+        #expect(Self.isParked(await subscribed.events.next()))
         await harness.shutdown()
+    }
+
+    /// The gateway's "refused for want of a permission; waiting for a grant".
+    private static func isParked(_ event: GatewayDataEvent?) -> Bool {
+        guard case .interrupted(let interrupted)? = event, case .dataRequestFailed(let error) = interrupted.error else { return false }
+        return error.code == .notPermitted && interrupted.attempt == 0 && !interrupted.retrying
+    }
+
+    private static func isInterrupted(_ event: GatewayDataEvent) -> Bool {
+        if case .interrupted = event { true } else { false }
     }
 
     private func makeCounterAndLogsHub() -> DataHub {
@@ -317,7 +322,7 @@ nonisolated struct GatewayDataEndToEndTests {
         if case .opened = event { true } else { false }
     }
 
-    @Test func takingLogsAwayKeepsCounterAndRefusesLogs() async throws {
+    @Test func takingLogsAwayKeepsCounterAndParksLogs() async throws {
         let harness = try await EndToEndHarness(dataHub: makeCounterAndLogsHub())
         let counter = subscribe(harness, CounterDataService.open(source: "a"))
         #expect(await counter.events.next() == .opened(Self.opened, epoch: "e1"))
@@ -327,34 +332,35 @@ nonisolated struct GatewayDataEndToEndTests {
         _ = try harness.server.setPermissions([.controlOwn, .observeOthers], for: harness.gateway.pin)
         #expect(await counter.events.next(where: isOpened) == .opened(Self.opened, epoch: "e1"))
         #expect(await snapshot(counter.events) != nil)
-        guard case .ended(.refused(let error))? = await logs.events.next(where: { if case .ended = $0 { true } else { false } }) else {
-            Issue.record("expected a refusal")
-            await harness.shutdown()
-            return
-        }
-        #expect(error.code == .notPermitted)
+        #expect(Self.isParked(await logs.events.next(where: Self.isInterrupted)))
         #expect(harness.dataClock.pendingCount == 0)
         await harness.shutdown()
     }
 
-    @Test func grantingLogsReconnectsTheLinkAndALaterLogsOpenSucceeds() async throws {
+    @Test func grantingLogsRevivesAParkedLogsSubscription() async throws {
         let harness = try await EndToEndHarness(permissions: [.controlOwn, .observeOthers], dataHub: makeCounterAndLogsHub())
+        let logs = subscribe(harness, Self.logsOpen)
+        #expect(Self.isParked(await logs.events.next()))
+        // Past the 30 s linger: nothing was armed, so the connection is still there for the grant's 4001.
+        #expect(await harness.dataClock.advance(by: .seconds(31)) == 0)
+        _ = try harness.server.setPermissions(.standard, for: harness.gateway.pin)
+        #expect(await logs.events.next(where: isOpened) == .opened(DataOpened(service: "logs", version: LogsService.version), epoch: "e1"))
+        #expect(harness.dataClock.pendingCount == 0)
+        await harness.shutdown()
+    }
+
+    /// The grant offers counter, not logs: the 4001 reconnect reopens logs once, and it parks again.
+    @Test func refusedAgainAfterAnUnrelatedGrantStaysParked() async throws {
+        let harness = try await EndToEndHarness(permissions: [.observeOthers], dataHub: makeCounterAndLogsHub())
+        let logs = subscribe(harness, Self.logsOpen)
+        #expect(Self.isParked(await logs.events.next()))
+        _ = try harness.server.setPermissions([.controlOwn, .observeOthers], for: harness.gateway.pin)
+        #expect(Self.isParked(await logs.events.next()))
+        #expect(harness.dataClock.pendingCount == 0)
+        // The link is still open: a counter subscription, now offered, opens on it.
         let counter = subscribe(harness, CounterDataService.open(source: "a"))
         #expect(await counter.events.next() == .opened(Self.opened, epoch: "e1"))
-        #expect(await snapshot(counter.events) != nil)
-        let refused = subscribe(harness, Self.logsOpen)
-        guard case .ended(.refused(let error))? = await refused.events.next() else {
-            Issue.record("expected a refusal")
-            await harness.shutdown()
-            return
-        }
-        #expect(error.code == .notPermitted)
-        _ = try harness.server.setPermissions(.standard, for: harness.gateway.pin)
-        #expect(await counter.events.next(where: isOpened) == .opened(Self.opened, epoch: "e1"))
-        #expect(await snapshot(counter.events) != nil)
-        #expect(harness.dataClock.pendingCount == 0)
-        let logs = subscribe(harness, Self.logsOpen)
-        #expect(await logs.events.next() == .opened(DataOpened(service: "logs", version: LogsService.version), epoch: "e1"))
+        #expect(logs.events.buffered.isEmpty)
         await harness.shutdown()
     }
 

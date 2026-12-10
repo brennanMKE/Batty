@@ -21,10 +21,13 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
     private let lock = NSLock()
     private var refusals: [DataError] = []
     private var serviceRefusals: [String: DataError] = [:]
+    /// Services the `hello` doesn't offer, as with a missing device permission.
+    private var withheld: Set<String> = []
     private var endedValue: BelfryDataConnectionEnd?
     private var endWaiters: [CheckedContinuation<BelfryDataConnectionEnd, Never>] = []
     private var subscriptions: [FakeBelfryDataSubscription] = []
     private var openCount = 0
+    private var attemptCount = 0
 
     init(epoch: String = "e1", limits: DataLimits = .standard) {
         self.epoch = epoch
@@ -33,19 +36,31 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
 
     var isClosed: Bool { lock.withLock { endedValue == .closed } }
     var openedCount: Int { lock.withLock { openCount } }
+    /// Every open asked of this connection, refused ones included.
+    var openAttemptCount: Int { lock.withLock { attemptCount } }
 
     /// The next open is refused with `error`.
     func refuse(next error: DataError) {
         lock.withLock { refusals.append(error) }
     }
 
-    /// Every open of `service` is refused with `error`.
+    /// Every open of `service` is refused with `error`. A `notPermitted`
+    /// refusal also withholds `service` from the `hello`, as Belfry does for a
+    /// missing device permission.
     func refuse(service: String, with error: DataError) {
-        lock.withLock { serviceRefusals[service] = error }
+        lock.withLock {
+            serviceRefusals[service] = error
+            if error.code == .notPermitted { withheld.insert(service) }
+        }
+    }
+
+    func offers(_ open: DataOpen) -> Bool {
+        lock.withLock { !withheld.contains(open.service) }
     }
 
     func open(_ open: DataOpen) async throws -> any BelfryDataSubscribing {
         let (refusal, end) = lock.withLock { () -> (DataError?, BelfryDataConnectionEnd?) in
+            attemptCount += 1
             if let end = endedValue { return (nil, end) }
             if let refusal = serviceRefusals[open.service] { return (refusal, nil) }
             return (refusals.isEmpty ? nil : refusals.removeFirst(), nil)

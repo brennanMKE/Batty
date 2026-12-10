@@ -537,6 +537,35 @@ struct RemoteGitStatusSourceTests {
         #expect(data.subscribes.count == 1)
     }
 
+    @Test func notPermittedStopsThenGoesLiveOnOpened() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(.loading, seq: 5))
+        let error = RemoteDataFixtures.error(.notPermitted)
+        git.send(.notPermitted(error))
+        #expect(recorder.statuses.last == .stopped(error))
+        #expect(git.cancelCount == 0)
+        git.send(opened)
+        #expect(recorder.statuses.last == .live)
+        git.send(try update(snapshotUpdate, seq: 1))
+        #expect(recorder.states.count == 2)
+        #expect(recorder.states.last.map { if case .snapshot = $0 { true } else { false } } == true)
+    }
+
+    @Test func filesNotPermittedCancelsTheHelperAndKeepsNotARepository() throws {
+        let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(try update(.notARepository, seq: 1))
+        let files = try #require(data.subscriptions.last)
+        files.send(.notPermitted(RemoteDataFixtures.error(.notPermitted)))
+        #expect(files.cancelCount == 1)
+        #expect(recorder.states == [.notARepository(path: "~/Developer/Gone")])
+        #expect(recorder.statuses.contains { if case .stopped = $0 { true } else { false } } == false)
+    }
+
     @Test func stopCancelsBothSubscriptionsAndDeliversNothingAfter() throws {
         let (source, data, recorder) = makeSource(path: "~/Developer/Gone")
         let git = try #require(data.subscriptions.first)

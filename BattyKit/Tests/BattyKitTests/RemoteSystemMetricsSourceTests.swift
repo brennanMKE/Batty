@@ -325,6 +325,40 @@ struct RemoteSystemMetricsSourceTests {
         #expect(data.subscribes.count == 2)
     }
 
+    @Test func processListNotPermittedRecoversOnOpened() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try subscription(data).send(.opened(DataOpened(service: "host", version: 1)))
+        try sendSnapshot(data, seq: 1)
+        try sendList(data, seq: 5)
+        try processes(data).send(.notPermitted(RemoteDataFixtures.error(.notPermitted)))
+        #expect(recorder.listStatuses.last == .notPermitted)
+        #expect(recorder.snapshots.last?.processes == [])
+        #expect(try processes(data).cancelCount == 0)
+        try processes(data).send(.opened(DataOpened(service: "processes", version: ProcessesService.version)))
+        try sendList(data, seq: 1)
+        #expect(recorder.listStatuses.last == .listed)
+        #expect(recorder.snapshots.last?.processes.isEmpty == false)
+        #expect(data.subscribes.count == 2)
+    }
+
+    @Test func hostNotPermittedStopsThenGoesLiveOnOpened() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        let error = RemoteDataFixtures.error(.notPermitted)
+        try subscription(data).send(.notPermitted(error))
+        #expect(recorder.statuses.last == .stopped(error))
+        #expect(try subscription(data).cancelCount == 0)
+        #expect(try processes(data).cancelCount == 0)
+        try subscription(data).send(.opened(DataOpened(service: "host", version: 1)))
+        #expect(recorder.statuses.last == .live)
+        try sendSnapshot(data, seq: 1)
+        #expect(recorder.snapshots.count == 1)
+        #expect(data.subscribes.count == 2)
+    }
+
     @Test func oldServerWithoutProcessesReportsUnsupported() throws {
         let data = FakeRemoteData()
         let (source, recorder) = start(data)

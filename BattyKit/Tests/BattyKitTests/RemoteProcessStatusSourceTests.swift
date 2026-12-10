@@ -272,6 +272,21 @@ struct RemoteProcessStatusSourceTests {
         #expect(recorder.statuses.last == .stopped(error))
     }
 
+    @Test func notPermittedStopsThenGoesLiveOnOpened() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, seq: 5, running())
+        let error = RemoteDataFixtures.error(.notPermitted)
+        try process(data).send(.notPermitted(error))
+        #expect(recorder.statuses.last == .stopped(error))
+        #expect(try process(data).cancelCount == 0)
+        try process(data).send(.opened(DataOpened(service: "processes", version: 1)))
+        #expect(recorder.statuses.last == .live)
+        try send(data, seq: 1, running())
+        #expect(recorder.samples.count == 2)
+    }
+
     @Test func interruptedKeepsTheSampleAndReportsLastUpdated() throws {
         let data = FakeRemoteData()
         let updated = Date(timeIntervalSince1970: 1_900_000_000)
