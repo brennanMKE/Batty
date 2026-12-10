@@ -101,8 +101,9 @@ public final class WindowRuntime {
     }
     public var pendingCloseRequest: PendingCloseRequest?
     /// Whether the window can be seen: false while it is fully occluded,
-    /// minimized, or the app is hidden. Written only by `setWindowVisible(_:)`.
-    /// No view reads it, so it is not observed.
+    /// minimized, or the app is hidden (AppKit folds ⌘H into occlusion, so
+    /// no separate `NSApplication` hide observer feeds it). Written only by
+    /// `setWindowVisible(_:)`. No view reads it, so it is not observed.
     @ObservationIgnored public private(set) var isWindowVisible = true
     /// Written only by `WindowDelegate`'s full-screen callbacks.
     public private(set) var isNativeFullScreen = false
@@ -117,7 +118,15 @@ public final class WindowRuntime {
     /// only from `WindowDelegate.windowDidChangeOcclusionState`; a window
     /// starts visible and its first order-in is an occlusion transition.
     /// Suspends or resumes the selected Session's visible Panes; hidden Panes
-    /// and other Sessions are already suspended and stay so.
+    /// and other Sessions are already suspended and stay so. The sweep reaches
+    /// every content kind, so a remote view's `setVisible(false)` becomes a
+    /// gateway pause; the gateway pauses Belfry only once every subscriber to
+    /// a shared subscription, in any Window, is paused.
+    ///
+    /// Never call this from a SwiftUI view callback (`onChange` of
+    /// `scenePhase` or `controlActiveState`, `onAppear`, `onGeometryChange`):
+    /// resuming can publish observed state synchronously, which is allowed
+    /// only from an event origin such as the delegate callback.
     public func setWindowVisible(_ visible: Bool) {
         guard isWindowVisible != visible else { return }
         isWindowVisible = visible
