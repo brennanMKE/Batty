@@ -399,6 +399,25 @@ public nonisolated enum ProtectedServerPath {
     static let homeFolders = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
 
     public static func mayPrompt(_ path: String) -> Bool {
+        walk(path, stopWhen: isProtected)?.stopped ?? false
+    }
+
+    /// `path` with empty and `.` components dropped and `..` applied, keeping
+    /// its `~` or `/` root, so two spellings of one folder compare equal. Nil
+    /// when a `..` leaves `~`, since the server's home isn't known here.
+    static func normalized(_ path: String) -> String? {
+        guard let stack = walk(path)?.stack else { return nil }
+        if stack.first == "~" {
+            return stack.count == 1 ? "~" : "~/" + stack.dropFirst().joined(separator: "/")
+        }
+        return "/" + stack.joined(separator: "/")
+    }
+
+    /// Resolves `path` lexically, one component at a time, and stops early
+    /// once `stopWhen` holds for the components so far. Nil when a `..`
+    /// leaves `~`.
+    private static func walk(_ path: String,
+                             stopWhen: ([String]) -> Bool = { _ in false }) -> (stack: [String], stopped: Bool)? {
         let tilde = path == "~" || path.hasPrefix("~/")
         var parts = path.split(separator: "/").map(String.init)
         if tilde { parts.removeFirst() }
@@ -408,14 +427,14 @@ public nonisolated enum ProtectedServerPath {
             case ".":
                 continue
             case "..":
-                if tilde, stack.count == 1 { return false }
+                if tilde, stack.count == 1 { return nil }
                 if !stack.isEmpty { stack.removeLast() }
             default:
                 stack.append(part)
-                if isProtected(stack) { return true }
+                if stopWhen(stack) { return (stack, true) }
             }
         }
-        return false
+        return (stack, false)
     }
 
     private static func isProtected(_ components: [String]) -> Bool {

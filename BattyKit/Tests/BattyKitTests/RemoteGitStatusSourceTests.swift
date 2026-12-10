@@ -786,11 +786,128 @@ nonisolated struct GitStatusRemoteTextTests {
 @MainActor
 struct RemoteGitStatusPaneContentTests {
     private let server = RemoteDataFixtures.server
+    private let bag = TestDefaultsBag()
 
-    private func makeContent(path: String = "~/r", gateOpen: Bool = true) -> (GitStatusPaneContent, FakeRemoteData) {
+    private func makeContent(path: String = "~/r", gateOpen: Bool = true, defaults: UserDefaults? = nil,
+                             clock: TestClock = TestClock()) -> (GitStatusPaneContent, FakeRemoteData) {
         let data = FakeRemoteData(gateOpen: gateOpen)
-        let content = GitStatusPaneContent(directoryPath: path, server: server, data: data, now: { RemoteDataFixtures.scannedAt })
+        let content = GitStatusPaneContent(directoryPath: path, server: server, data: data, now: { RemoteDataFixtures.scannedAt },
+                                           clock: clock, defaults: defaults ?? bag.make())
         return (content, data)
+    }
+
+    private func recents(_ defaults: UserDefaults, pin: String? = nil) -> [String] {
+        ServerFolderMemory.recentFolders(forPin: pin ?? server.pin, defaults: defaults)
+    }
+
+    /// The git subscription for the folder the content reads now.
+    private func currentGit(_ data: FakeRemoteData) throws -> FakeRemoteSubscription {
+        try #require(data.subscription(service: "git"))
+    }
+
+    @Test func changeFollowedBySnapshotRecordsTheFolderForThatServer() throws {
+        let defaults = bag.make()
+        ServerFolderMemory.record(pin: "otherpin", folder: "/elsewhere", defaults: defaults)
+        let (content, data) = makeContent(defaults: defaults)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        content.changeDirectory(to: "~/Developer/Batty")
+        #expect(recents(defaults).isEmpty)
+        try currentGit(data).send(try update(snapshotUpdate, seq: 1))
+        #expect(recents(defaults) == ["~/Developer/Batty"])
+        #expect(recents(defaults, pin: "otherpin") == ["/elsewhere"])
+    }
+
+    @Test func theFirstFolderIsNotRecordedWithoutAChange() throws {
+        let defaults = bag.make()
+        let (content, data) = makeContent(defaults: defaults)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        try currentGit(data).send(try update(snapshotUpdate, seq: 1))
+        #expect(recents(defaults).isEmpty)
+    }
+
+    @Test(arguments: [
+        GitStatusUpdate.notARepository,
+        GitStatusUpdate(state: .scanFailed, failure: GitScanFailure(code: .failed, message: "fatal: bad object")),
+    ])
+    func changeToAFolderThatIsNotReadIsNotRecorded(first: GitStatusUpdate) throws {
+        let defaults = bag.make()
+        let (content, data) = makeContent(defaults: defaults)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        content.changeDirectory(to: "~/typo")
+        let git = try currentGit(data)
+        git.send(try update(first, seq: 1))
+        git.send(try update(snapshotUpdate, seq: 2))
+        #expect(recents(defaults).isEmpty)
+    }
+
+    @Test func adoptedFolderIsNotRecorded() throws {
+        let defaults = bag.make()
+        let (content, data) = makeContent(path: "", defaults: defaults)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        content.adoptReportedFolder("/home/me/x")
+        #expect(content.directoryPath == "/home/me/x")
+        try currentGit(data).send(try update(snapshotUpdate, seq: 1))
+        #expect(recents(defaults).isEmpty)
+    }
+
+    @Test func protectedFolderContinuedThenSnapshotIsRecorded() throws {
+        let defaults = bag.make()
+        let (content, data) = makeContent(defaults: defaults)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let before = data.subscribes(service: "git").count
+        content.changeDirectory(to: "~/Documents/r")
+        #expect(content.state == .protectedFolder(path: "~/Documents/r"))
+        #expect(data.subscribes(service: "git").count == before)
+        content.confirmProtectedFolder()
+        try currentGit(data).send(try update(snapshotUpdate, seq: 1))
+        #expect(recents(defaults) == ["~/Documents/r"])
+    }
+
+    @Test func beginEditingBuildsSuggestionsOnlyForAServer() {
+        let defaults = bag.make()
+        ServerFolderMemory.record(pin: server.pin, folder: "~/used", defaults: defaults)
+        let local = GitStatusPaneContent(directoryPath: "/tmp")
+        local.beginEditingServerFolder(initialText: "/tmp", terminalFolders: ["/x"])
+        #expect(local.folderSuggestions == nil)
+
+        let (content, data) = makeContent(defaults: defaults)
+        defer { content.tearDown() }
+        content.beginEditingServerFolder(initialText: "~/r", terminalFolders: ["/home/me/t"])
+        let suggestions = content.folderSuggestions
+        #expect(suggestions?.recentFolders == ["~/used"])
+        #expect(suggestions?.terminalFolders == ["/home/me/t"])
+        #expect(suggestions?.suggestions(for: "~/r").items.map(\.text) == ["/home/me/t", "~/used"])
+        #expect(data.subscribes.isEmpty)
+        content.endEditingServerFolder()
+        #expect(content.folderSuggestions == nil)
+    }
+
+    @Test func tearDownClosesSuggestions() async throws {
+        let clock = TestClock()
+        let (content, data) = makeContent(path: "~/r", clock: clock)
+        content.setUp(visible: true)
+        content.beginEditingServerFolder(initialText: "~/r", terminalFolders: [])
+        let suggestions = try #require(content.folderSuggestions)
+        suggestions.textChanged("~/x")
+        #expect(data.subscribes(service: "files").isEmpty)
+        suggestions.setFieldFocused(true)
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: ServerFolderSuggestions.debounce)
+        await suggestions.debounceTaskForTesting?.value
+        let files = try #require(data.subscription(service: "files"))
+        files.send(.opened(DataOpened(service: "files", version: 1)))
+        #expect(files.cancelCount == 0)
+
+        content.tearDown()
+        #expect(files.cancelCount == 1)
+        #expect(content.folderSuggestions == nil)
+        content.beginEditingServerFolder(initialText: "~/r", terminalFolders: [])
+        #expect(content.folderSuggestions == nil)
     }
 
     @Test func remoteContentReportsItsServerAndStartsConnecting() {

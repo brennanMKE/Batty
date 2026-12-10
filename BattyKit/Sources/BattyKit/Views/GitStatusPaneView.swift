@@ -22,6 +22,9 @@ public struct GitStatusPaneView: View {
     /// The server folder sheet. Written only by its buttons and typing.
     @State private var isEditingServerFolder = false
     @State private var serverFolderText = ""
+    @State private var highlightedSuggestion: String?
+    @FocusState private var serverFolderFocused: Bool
+    @Environment(\.appStateStore) private var appStore
 
     public init(content: GitStatusPaneContent) {
         self.init(content: content, initiallyExpandsFileGroups: false)
@@ -36,7 +39,7 @@ public struct GitStatusPaneView: View {
 
     public var body: some View {
         stateContent
-            .sheet(isPresented: $isEditingServerFolder) {
+            .sheet(isPresented: $isEditingServerFolder, onDismiss: { content.endEditingServerFolder() }) {
                 serverFolderSheet
             }
     }
@@ -179,11 +182,28 @@ public struct GitStatusPaneView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Change Folder")
                 .font(.headline)
+            let suggestions = content.folderSuggestions?.suggestions(for: serverFolderText)
+                ?? ServerFolderSuggestionList(items: [])
             TextField("Folder on \(content.server?.name ?? "")", text: $serverFolderText)
                 .textFieldStyle(.roundedBorder)
                 .frame(minWidth: 320)
+                .focused($serverFolderFocused)
                 .onSubmit { commitServerFolder() }
+                .onKeyPress(.upArrow) { moveHighlight(-1, in: suggestions.items) }
+                .onKeyPress(.downArrow) { moveHighlight(1, in: suggestions.items) }
+                .onKeyPress(.return) { fillHighlighted(from: suggestions.items) }
+                .onKeyPress(.escape) { clearHighlight() }
                 .accessibilityIdentifier("git-status.server-folder-field")
+            if !suggestions.items.isEmpty {
+                serverFolderSuggestionRows(suggestions.items)
+            }
+            if let note = suggestions.note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("git-status.server-folder-incomplete")
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { isEditingServerFolder = false }
@@ -194,6 +214,78 @@ public struct GitStatusPaneView: View {
             }
         }
         .padding(16)
+        .onAppear { serverFolderFocused = true }
+        .onChange(of: serverFolderText) { _, text in
+            highlightedSuggestion = nil
+            content.folderSuggestions?.textChanged(text)
+        }
+        // Focus-origin: allowed only because the model writes no observed state here.
+        .onChange(of: serverFolderFocused) { _, focused in
+            content.folderSuggestions?.setFieldFocused(focused)
+        }
+    }
+
+    private func serverFolderSuggestionRows(_ items: [ServerFolderSuggestion]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        serverFolderText = item.text
+                        highlightedSuggestion = nil
+                        serverFolderFocused = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: Self.symbol(for: item.source))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16)
+                            Text(item.text)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                        .background(item.text == highlightedSuggestion ? Color.accentColor.opacity(0.25) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("git-status.server-folder-suggestion.\(index)")
+                }
+            }
+        }
+        .frame(maxHeight: 180)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("git-status.server-folder-suggestions")
+    }
+
+    private static func symbol(for source: ServerFolderSuggestion.Source) -> String {
+        switch source {
+        case .terminal: "terminal"
+        case .recent: "clock"
+        case .completion: "folder"
+        }
+    }
+
+    private func moveHighlight(_ step: Int, in items: [ServerFolderSuggestion]) -> KeyPress.Result {
+        guard !items.isEmpty else { return .ignored }
+        let current = highlightedSuggestion.flatMap { text in items.firstIndex { $0.text == text } }
+        let next = current.map { min(max($0 + step, 0), items.count - 1) } ?? 0
+        highlightedSuggestion = items[next].text
+        return .handled
+    }
+
+    private func fillHighlighted(from items: [ServerFolderSuggestion]) -> KeyPress.Result {
+        guard let text = highlightedSuggestion, items.contains(where: { $0.text == text }) else { return .ignored }
+        serverFolderText = text
+        highlightedSuggestion = nil
+        return .handled
+    }
+
+    private func clearHighlight() -> KeyPress.Result {
+        guard highlightedSuggestion != nil else { return .ignored }
+        highlightedSuggestion = nil
+        return .handled
     }
 
     private func commitServerFolder() {
@@ -779,8 +871,12 @@ public struct GitStatusPaneView: View {
     /// A Finder panel for this Mac; a folder field for a server, whose path
     /// is sent as typed.
     private func changeDirectory() {
-        if content.server != nil {
+        if let server = content.server {
             serverFolderText = content.directoryPath
+            highlightedSuggestion = nil
+            content.beginEditingServerFolder(
+                initialText: content.directoryPath,
+                terminalFolders: ServerFolderSuggestions.terminalFolders(pin: server.pin, windows: appStore?.windows ?? []))
             isEditingServerFolder = true
         } else {
             presentChangeDirectoryPanel()

@@ -68,15 +68,67 @@ final class FakeRemoteSubscription: RemoteDataSubscription {
         onEvent = nil
     }
 
+    /// While set, each request waits for `answerHeld(at:with:)`.
+    var holdsRequests = false
+    private var held: [CheckedContinuation<Result<JSONValue, RemoteTerminalError>, Never>?] = []
+    private var heldWaiters: [(count: Int, once: ResumeOnce<Bool>)] = []
+    private let heldProgress = HeldRequestProgress()
+
+    /// Requests held so far, answered or not.
+    var heldRequestCount: Int { held.count }
+
     func request(_ request: DataRequest) async throws(RemoteTerminalError) -> JSONValue {
         requests.append(request)
+        if holdsRequests {
+            let result = await withCheckedContinuation { continuation in
+                held.append(continuation)
+                heldProgress.set(held.count)
+                let ready = heldWaiters.filter { $0.count <= held.count }
+                heldWaiters.removeAll { $0.count <= held.count }
+                ready.forEach { $0.once.resume(true) }
+            }
+            return try result.get()
+        }
         guard let respond else { return .null }
         return try respond(request)
+    }
+
+    func answerHeld(at index: Int, with result: Result<JSONValue, RemoteTerminalError>) {
+        guard held.indices.contains(index), let continuation = held[index] else { return }
+        held[index] = nil
+        continuation.resume(returning: result)
+    }
+
+    /// Returns once `count` requests have been held; false if the hang guard
+    /// expired first.
+    func waitForHeldRequests(_ count: Int, bound: TimeInterval = TestBounds.hangGuard) async -> Bool {
+        if held.count >= count { return true }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let once = ResumeOnce(continuation)
+            let progress = heldProgress
+            let progressGuard = MainQueueProgressGuard(bound: bound, progress: { progress.value }) { _ in
+                once.resume(false)
+            }
+            once.setOnResumed { progressGuard.cancel() }
+            heldWaiters.append((count, once))
+            progressGuard.arm()
+        }
     }
 
     /// Delivers `event` now, unless cancelled.
     func send(_ event: RemoteDataEvent) {
         onEvent?(event)
+    }
+}
+
+nonisolated final class HeldRequestProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int { lock.withLock { count } }
+
+    func set(_ value: Int) {
+        lock.withLock { count = value }
     }
 }
 

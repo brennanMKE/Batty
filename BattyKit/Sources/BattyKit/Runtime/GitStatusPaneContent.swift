@@ -699,10 +699,24 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     /// `SplitTree.makePane` for a server Pane that starts without one.
     @ObservationIgnored var cancelFolderWait: (@MainActor () -> Void)?
 
-    public init(directoryPath: String, source: any GitStatusSource, server: RemoteServerRef? = nil) {
+    /// Suggestions for the server folder sheet while it is open; nil otherwise.
+    public private(set) var folderSuggestions: ServerFolderSuggestions?
+
+    @ObservationIgnored private let suggestionData: (any RemoteDataSubscribing)?
+    @ObservationIgnored private let clock: any SchedulingClock
+    @ObservationIgnored private let defaults: UserDefaults
+    /// A folder the person chose, recorded as used before on its first snapshot.
+    @ObservationIgnored private var pendingRecentFolder: String?
+
+    public init(directoryPath: String, source: any GitStatusSource, server: RemoteServerRef? = nil,
+                suggestionData: (any RemoteDataSubscribing)? = nil, clock: any SchedulingClock = SystemClock(),
+                defaults: UserDefaults = .standard) {
         self.directoryPath = directoryPath
         self.source = source
         self.server = server
+        self.suggestionData = suggestionData
+        self.clock = clock
+        self.defaults = defaults
         if let remote = source as? RemoteGitStatusSource {
             remote.onStatus = { [weak self] status in self?.receive(status: status) }
         }
@@ -712,10 +726,12 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     /// path is the server's, as typed; `~` is the server's home.
     public convenience init(directoryPath: String, server: RemoteServerRef,
                             data: any RemoteDataSubscribing = GatewayRemoteData.shared,
-                            now: @escaping () -> Date = Date.init) {
+                            now: @escaping () -> Date = Date.init,
+                            clock: any SchedulingClock = SystemClock(),
+                            defaults: UserDefaults = .standard) {
         self.init(directoryPath: directoryPath,
                   source: RemoteGitStatusSource(server: server, data: data, now: now),
-                  server: server)
+                  server: server, suggestionData: data, clock: clock, defaults: defaults)
     }
 
     public convenience init(
@@ -779,6 +795,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         logger.info("tearDown path=\(self.directoryPath, privacy: .private)")
         cancelFolderWait?()
         cancelFolderWait = nil
+        endEditingServerFolder()
         generation += 1
         isRefreshing = false
         source.stop()
@@ -788,6 +805,22 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     private func receive(_ newState: GitStatusPaneState) {
         guard controller.phase == .active else { return }
         state = newState
+        recordRecentFolder(for: newState)
+    }
+
+    private func recordRecentFolder(for newState: GitStatusPaneState) {
+        guard let folder = pendingRecentFolder else { return }
+        switch newState {
+        case .snapshot:
+            pendingRecentFolder = nil
+            if let server, folder == directoryPath {
+                ServerFolderMemory.record(pin: server.pin, folder: folder, defaults: defaults)
+            }
+        case .notARepository, .folderMissing, .scanFailed:
+            pendingRecentFolder = nil
+        case .loading, .protectedFolder, .awaitingFolder:
+            break
+        }
     }
 
     private func receive(status: RemoteViewStatus) {
@@ -882,6 +915,11 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     /// path — the same "one-time resolution, explicit re-trigger" shape as
     /// creation, just user-initiated.
     public func changeDirectory(to newPath: String) {
+        retarget(to: newPath, recordsRecent: true)
+    }
+
+    private func retarget(to newPath: String, recordsRecent: Bool) {
+        pendingRecentFolder = recordsRecent && server != nil ? newPath : nil
         generation += 1
         isRefreshing = false
         directoryPath = newPath
@@ -900,7 +938,27 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     func adoptReportedFolder(_ path: String?) {
         guard let path, !path.isEmpty, directoryPath.isEmpty, lifecyclePhase != .tornDown else { return }
         logger.info("adopt reported folder path=\(path, privacy: .private)")
-        changeDirectory(to: path)
+        retarget(to: path, recordsRecent: false)
+    }
+
+    // MARK: Server folder suggestions
+
+    /// Called when the server folder sheet opens. Nothing is read from the
+    /// server until the field has focus.
+    public func beginEditingServerFolder(initialText: String, terminalFolders: [String]) {
+        guard let server, lifecyclePhase != .tornDown else { return }
+        folderSuggestions?.close()
+        folderSuggestions = ServerFolderSuggestions(
+            server: server, initialText: initialText, terminalFolders: terminalFolders,
+            recentFolders: ServerFolderMemory.recentFolders(forPin: server.pin, defaults: defaults),
+            data: suggestionData ?? GatewayRemoteData.shared, clock: clock)
+    }
+
+    /// Called when the server folder sheet closes, and on teardown.
+    public func endEditingServerFolder() {
+        guard let suggestions = folderSuggestions else { return }
+        suggestions.close()
+        folderSuggestions = nil
     }
 }
 
