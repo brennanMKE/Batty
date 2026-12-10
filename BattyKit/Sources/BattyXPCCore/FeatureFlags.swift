@@ -15,11 +15,16 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// #0825: the remote terminals client. Also needs the user's opt-in, see
     /// `SettingsPreference.remoteTerminalsEnabled`.
     public var remoteTerminals: Bool
+    /// #0866: remote Git Status, Process Status, System Metrics and Logs
+    /// views. Also needs `remoteTerminals`, its opt-in and a paired server,
+    /// see `SettingsPreference.remoteViewsEnabled`.
+    public var remoteViews: Bool
 
-    public init(sharedProjectImages: Bool, ptyHost: Bool = false, remoteTerminals: Bool = false) {
+    public init(sharedProjectImages: Bool, ptyHost: Bool = false, remoteTerminals: Bool = false, remoteViews: Bool = false) {
         self.sharedProjectImages = sharedProjectImages
         self.ptyHost = ptyHost
         self.remoteTerminals = remoteTerminals
+        self.remoteViews = remoteViews
     }
 
     /// Present in the environment only for UI-test runs; the same variable
@@ -34,6 +39,10 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// off. It can never force a flag on.
     public static let uiTestForceRemoteTerminalsOffVar = "BATTY_UI_TEST_FORCE_REMOTE_TERMINALS_OFF"
 
+    /// When "1" alongside `uiTestEnvironmentVar`, forces `remoteViews` off.
+    /// It can never force a flag on.
+    public static let uiTestForceRemoteViewsOffVar = "BATTY_UI_TEST_FORCE_REMOTE_VIEWS_OFF"
+
     /// A nil or unknown identifier fails closed.
     public static func resolved(
         bundleIdentifier: String? = Bundle.main.bundleIdentifier,
@@ -41,11 +50,11 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     ) -> FeatureFlags {
         guard let variant = ServiceNames.Variant(bundleIdentifier: bundleIdentifier) else {
             logger.error("feature flags off: bundle identifier \(bundleIdentifier ?? "<nil>", privacy: .public) is no known Batty variant")
-            return FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+            return FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false, remoteViews: false)
         }
         let isBeta = variant == .beta
         return applyingUITestOverride(
-            FeatureFlags(sharedProjectImages: isBeta, ptyHost: isBeta, remoteTerminals: isBeta),
+            FeatureFlags(sharedProjectImages: isBeta, ptyHost: isBeta, remoteTerminals: isBeta, remoteViews: isBeta),
             environment: environment
         )
     }
@@ -56,7 +65,7 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// reads this; it uses `resolved(bundleIdentifier:)`.
     public static var current: FeatureFlags {
         let isBeta = ServiceNames.current == .beta
-        return FeatureFlags(sharedProjectImages: isBeta, ptyHost: isBeta, remoteTerminals: isBeta)
+        return FeatureFlags(sharedProjectImages: isBeta, ptyHost: isBeta, remoteTerminals: isBeta, remoteViews: isBeta)
     }
 
     public static func applyingUITestOverride(_ flags: FeatureFlags, environment: [String: String]) -> FeatureFlags {
@@ -67,6 +76,9 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
         }
         if environment[uiTestForceRemoteTerminalsOffVar] == "1" {
             result.remoteTerminals = false
+        }
+        if environment[uiTestForceRemoteViewsOffVar] == "1" {
+            result.remoteViews = false
         }
         return result
     }

@@ -26,6 +26,13 @@ public enum SettingsPreference {
         flags.remoteTerminals && defaults.bool(forKey: remoteTerminalsEnabledKey)
     }
 
+    /// The single gate every remote-views site checks: the Beta-only
+    /// `remoteViews` flag, the remote terminals gate (its flag and opt-in) and
+    /// at least one paired server. With it closed every view is local.
+    public static func remoteViewsEnabled(flags: FeatureFlags, defaults: UserDefaults, hasPairedServer: Bool) -> Bool {
+        flags.remoteViews && remoteTerminalsEnabled(flags: flags, defaults: defaults) && hasPairedServer
+    }
+
     public static let defaultShellKey = "co.sstools.Batty.defaultShell"
     public static let fontSizeKey = "co.sstools.Batty.fontSize"
     public static let cursorStyleKey = "co.sstools.Batty.cursorStyle"
