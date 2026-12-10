@@ -254,7 +254,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             return RemoteTerminalError(kind: .rateLimited, category: .limitReached,
                                        message: String(localized: "Batty is asking \(server) for too much at once. It will try again."),
                                        remedy: .tryAgain, retry: .backoff, detail: detail)
-        case .failed, .other:
+        case .failed, .timedOut, .other:
             return RemoteTerminalError(kind: .serverError, category: .serverProblem,
                                        message: String(localized: "\(server) couldn't answer: \(error.code.rawValue)."), remedy: .tryAgain, detail: detail)
         }

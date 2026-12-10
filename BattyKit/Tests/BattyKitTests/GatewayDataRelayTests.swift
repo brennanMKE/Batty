@@ -423,6 +423,32 @@ nonisolated struct GatewayDataRelayTests {
         harness.client.stop()
     }
 
+    @Test func dataRequestOnAClosedChannelIsCancelled() async throws {
+        try await expectRequest(failingWith: BelfryDataError.closed, toBe: .other("cancelled"))
+    }
+
+    @Test func dataRequestOnAnEndedChannelIsCancelled() async throws {
+        try await expectRequest(failingWith: BelfryDataError.ended(DataEnded(reason: .targetEnded)), toBe: .other("cancelled"))
+    }
+
+    @Test func dataRequestOnADroppedConnectionIsNotLive() async throws {
+        try await expectRequest(failingWith: BelfryDataError.disconnected(.restarting(reason: "hand-off")), toBe: .dataSubscriptionNotLive)
+    }
+
+    private func expectRequest(failingWith thrown: BelfryDataError, toBe expected: GatewayCallError) async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness)
+        belfry.answer { _ in throw thrown }
+        do {
+            _ = try await subscribed.handle.request(DataRequest(name: "diff"))
+            Issue.record("expected a failure")
+        } catch {
+            #expect(error == expected)
+        }
+        harness.client.stop()
+    }
+
     @Test func dataRequestOnAnUnknownSubscriptionIsNotLive() async throws {
         let harness = try RelayHarness()
         try await harness.connect()

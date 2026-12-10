@@ -147,6 +147,22 @@ struct RemoteDataSubscriptionsTests {
         harness.client.stop()
     }
 
+    @Test func aRequestWhoseChannelClosesIsCancelledNotAnError() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness, remoteData(harness))
+        belfry.answer { _ in throw BelfryDataError.closed }
+        do {
+            _ = try await subscribed.subscription.request(DataRequest(name: "diff"))
+            Issue.record("expected a failure")
+        } catch {
+            #expect(error.kind == .cancelled)
+            #expect(error.category == .retryable)
+        }
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
     @Test func requestMapsTheServersCodeToRemoteTerminalError() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
@@ -224,7 +240,7 @@ nonisolated struct RemoteDataErrorMappingTests {
             (.unknownService, .unsupportedService), (.unsupportedVersion, .unsupportedService), (.unsupportedDialect, .unsupportedService),
             (.notPermitted, .notPermitted), (.notFound, .gone),
             (.badParams, .invalidRequest), (.unknownRequest, .invalidRequest), (.badChannel, .invalidRequest),
-            (.limit, .rateLimited), (.failed, .serverError), (.other("tooBig"), .serverError),
+            (.limit, .rateLimited), (.failed, .serverError), (.timedOut, .serverError), (.other("tooBig"), .serverError),
         ]
         for (code, kind) in rows {
             let error = refused(code)

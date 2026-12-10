@@ -301,6 +301,13 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         } catch BelfryDataError.requestFailed(let error) {
             logger.notice("request on subscription \(subscriptionID, privacy: .public) failed: \(error.code.rawValue, privacy: .public)")
             return .failure(.dataRequestFailed(error))
+        } catch BelfryDataError.closed {
+            return .failure(.other("cancelled"))
+        } catch BelfryDataError.ended(let ended) {
+            logger.notice("request on subscription \(subscriptionID, privacy: .public) ended: \(ended.reason.rawValue, privacy: .public)")
+            return .failure(.other("cancelled"))
+        } catch BelfryDataError.disconnected {
+            return .failure(.dataSubscriptionNotLive)
         } catch {
             return .failure(GatewayCallError(error))
         }

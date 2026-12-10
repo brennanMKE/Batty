@@ -62,6 +62,8 @@ public protocol RemoteDataSubscription: AnyObject {
     /// Final, synchronous and idempotent. No event is delivered after it returns.
     func cancel()
     /// Sends `request` on this subscription and returns the server's answer.
+    /// A `.cancelled` error means the subscription closed or ended under the
+    /// request; treat it as silent, not as an error to show.
     func request(_ request: DataRequest) async throws(RemoteTerminalError) -> JSONValue
 }
 
