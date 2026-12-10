@@ -9,6 +9,8 @@ planned by the Belfry session in the Belfry repo (`~/Developer/brennanMKE/Belfry
 doc uses for Belfry pieces are placeholders until that plan lands, and the two plans are aligned
 through the "Asks of Belfry" list below.
 
+**Priority (user, 2026-12-10):** "Make Linux a lower priority for now. Just keep in mind we want to support it and we should not box ourselves into Mac only." Remote views and remote Projects on macOS servers (cameron) come first; the Linux server track (and the yoyo test T1) is unscheduled. Keep it possible: platform-neutral payloads with optional fields, `ServerInfo.platform`, no Batty assumption that a server is a Mac (paths, Bonjour, pairing hints, process fields).
+
 Everything stays behind `FeatureFlags.remoteTerminals` and the Settings › Advanced › Remote
 Terminals (Preview) opt-in, and appears only once a server is paired (#0838's rule). With the gate
 off, every view is local and looks exactly as it does today.
