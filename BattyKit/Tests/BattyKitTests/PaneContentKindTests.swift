@@ -31,6 +31,7 @@ struct PaneContentKindTests {
             "process-status",
             "lm-studio-dashboard",
             "system-metrics",
+            "logs",
             "unavailable",
         ])
     }
@@ -45,11 +46,34 @@ struct PaneContentKindTests {
         }
     }
 
-    @Test func paneSplitAndProjectSlotKindsAreEveryKindButUnavailable() {
+    private static let flagsOff = FeatureFlags(sharedProjectImages: false)
+    private static let remoteViewsOn = FeatureFlags(sharedProjectImages: false, remoteViews: true)
+
+    @Test func paneSplitAndProjectSlotKindsAreEveryKindButUnavailableWithTheFlagOn() {
         let offered = PaneContentKind.allCases.filter { $0 != .unavailable }
         #expect(offered.count == PaneContentKind.allCases.count - 1)
-        #expect(PaneContentKind.paneSplitKinds == offered)
-        #expect(PaneContentKind.projectSlotKinds == offered)
+        #expect(PaneContentKind.paneSplitKinds(flags: Self.remoteViewsOn) == offered)
+        #expect(PaneContentKind.projectSlotKinds(flags: Self.remoteViewsOn) == offered)
+        #expect(!PaneContentKind.unavailable.isOffered(flags: Self.remoteViewsOn))
+    }
+
+    @Test func paneSplitKindsLeaveOutLogsWithTheFlagOff() {
+        #expect(!PaneContentKind.paneSplitKinds(flags: Self.flagsOff).contains(.logs))
+        #expect(!PaneContentKind.logs.isOffered(flags: Self.flagsOff))
+        #expect(PaneContentKind.paneSplitKinds(flags: Self.flagsOff) == PaneContentKind.allCases.filter { $0 != .unavailable && $0 != .logs })
+    }
+
+    @Test func paneSplitKindsListLogsWithTheFlagOn() {
+        #expect(PaneContentKind.paneSplitKinds(flags: Self.remoteViewsOn).contains(.logs))
+        #expect(PaneContentKind.logs.isOffered(flags: Self.remoteViewsOn))
+    }
+
+    @Test func projectSlotKindsLeaveOutLogsWithTheFlagOff() {
+        #expect(!PaneContentKind.projectSlotKinds(flags: Self.flagsOff).contains(.logs))
+    }
+
+    @Test func projectSlotKindsListLogsWithTheFlagOn() {
+        #expect(PaneContentKind.projectSlotKinds(flags: Self.remoteViewsOn).contains(.logs))
     }
 
     @Test func retiredWebPreviewRawValueIsUnknown() throws {

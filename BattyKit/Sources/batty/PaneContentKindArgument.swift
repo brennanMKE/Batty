@@ -21,11 +21,11 @@ import BattyXPCCore
 /// this discipline for the CLI/broker split.
 nonisolated extension PaneContentKind: ExpressibleByArgument {
     public init?(argument: String) {
-        guard let kind = PaneContentKind(rawValue: argument), PaneContentKind.paneSplitKinds.contains(kind) else { return nil }
+        guard let kind = PaneContentKind(rawValue: argument), PaneContentKind.paneSplitKinds(flags: .current).contains(kind) else { return nil }
         self = kind
     }
 
     public static var allValueStrings: [String] {
-        paneSplitKinds.map(\.rawValue)
+        paneSplitKinds(flags: .current).map(\.rawValue)
     }
 }

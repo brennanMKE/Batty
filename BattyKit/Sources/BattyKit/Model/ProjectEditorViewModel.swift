@@ -13,6 +13,7 @@ enum ProjectEditorField: Hashable {
     case name
     case root
     case repository(slot: Int)
+    case logPredicate(slot: Int)
     case tabDirectory(slot: Int, tab: Int)
     case tabCommand(slot: Int, tab: Int)
     case background
@@ -90,6 +91,8 @@ final class ProjectEditorViewModel {
     static let untitledName = "Untitled Project"
 
     let store: ProjectStore
+    /// Which Pane kinds a slot may hold (`PaneContentKind.projectSlotKinds(flags:)`).
+    @ObservationIgnored let featureFlags: FeatureFlags
 
     @ObservationIgnored private let directoryExists: @MainActor (String) -> Bool
     @ObservationIgnored private let defaultRoot: @MainActor () -> String?
@@ -173,8 +176,10 @@ final class ProjectEditorViewModel {
         sharedImagesMessage: @escaping @MainActor () -> String? = { nil },
         sharedImagesAvailable: Bool = false,
         tabImageIdentity: TabImageIdentity? = nil,
+        featureFlags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         projectLoaded: @escaping @MainActor (Project) -> Void = { _ in }
     ) {
+        self.featureFlags = featureFlags
         self.tabImageIdentity = tabImageIdentity
         self.projectLoaded = projectLoaded
         self.sharedImagesMessage = sharedImagesMessage
@@ -263,6 +268,16 @@ final class ProjectEditorViewModel {
     var panes: [ProjectPane] { draft?.layout.panes ?? [] }
     var slotFrames: [CGRect] { draft?.layout.slotFrames ?? [] }
     var selectedPane: ProjectPane? { panes.indices.contains(selectedSlot) ? panes[selectedSlot] : nil }
+
+    /// The kind the editor shows for `pane`: a stored kind this build doesn't offer (a Logs Pane
+    /// with the `remoteViews` flag off) shows as `.unavailable`, kept as is, as the Session builds it.
+    func editorKind(of pane: ProjectPane) -> PaneContentKind {
+        Self.editorKind(pane.kind, flags: featureFlags)
+    }
+
+    static func editorKind(_ kind: PaneContentKind, flags: FeatureFlags) -> PaneContentKind {
+        kind == .logs && !PaneContentKind.logs.isOffered(flags: flags) ? .unavailable : kind
+    }
     var selectedPosition: String {
         slotFrames.indices.contains(selectedSlot)
             ? ProjectLayoutGeometry.positionDescription(of: slotFrames[selectedSlot])
@@ -410,7 +425,8 @@ final class ProjectEditorViewModel {
             imageState: { [backgroundImageState, tabImageStates] path in
                 path == projectPath ? backgroundImageState : tabImageStates[path] ?? .none
             },
-            captureNotes: draft.captureNotes)
+            captureNotes: draft.captureNotes,
+            flags: featureFlags)
     }
 
     static func commandProblem(_ command: String) -> String? {
@@ -677,7 +693,7 @@ final class ProjectEditorViewModel {
             }
         case .gitStatus:
             return !["", "."].contains((pane.repositoryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
-        case .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable:
+        case .processStatus, .systemMetrics, .lmStudioDashboard, .logs, .unavailable:
             return true
         }
     }
@@ -796,6 +812,20 @@ final class ProjectEditorViewModel {
         updateSelectedPane { pane in
             guard pane.kind == .terminal, pane.tabs.indices.contains(index) else { return }
             transform(&pane.tabs[index])
+        }
+    }
+
+    func setLogPredicate(_ predicate: String) {
+        updateSelectedPane { pane in
+            guard pane.kind == .logs else { return }
+            pane.logPredicate = predicate
+        }
+    }
+
+    func setLogLevel(_ level: LogsQueryLevel) {
+        updateSelectedPane { pane in
+            guard pane.kind == .logs else { return }
+            pane.logLevel = level == .default ? nil : level.rawValue
         }
     }
 

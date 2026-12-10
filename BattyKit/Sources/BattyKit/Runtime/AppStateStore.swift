@@ -1696,7 +1696,7 @@ public final class AppStateStore {
             restore.noteRestoredPanes(snapshot.terminalPaneIDs)
             let factory = HostBridgeFactory.restoring(.shared)
             let check = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
-            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction) {
+            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction, flags: featureFlags) {
                 restore.makeTab($0, sessionTheme: $1, factory: factory)
             }
         } ?? []
@@ -1997,6 +1997,7 @@ public final class AppStateStore {
             project: opened,
             contentFactory: contentFactory,
             isSessionSelected: target.isWindowVisible,
+            flags: featureFlags,
             checkBackground: { value in
                 let checked = projectBackgrounds.checked(value)
                 if tabProblem == nil { tabProblem = checked.problem }

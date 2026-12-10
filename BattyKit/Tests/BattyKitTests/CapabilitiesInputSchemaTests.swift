@@ -197,7 +197,7 @@ struct CapabilitiesInputSchemaTests {
     ])
     func paneSplitSchemaListsServerOnlyWithBothFlags(flags: FeatureFlags) throws {
         let off = PaneSplitCommand.capabilitiesInputSchema(flags: flags)
-        #expect(off == PaneSplitCommand.capabilitiesInputSchema)
+        #expect(off == PaneSplitCommand.baseInputSchema(flags: flags))
         #expect(off.properties["server"] == nil)
         #expect(!off.conflicts.contains { $0.parameter == "server" || ($0.parameters ?? []).contains("server") })
 
@@ -374,9 +374,19 @@ struct CapabilitiesInputSchemaTests {
 
     // MARK: - #0402's motivating gap: the five PaneContentKind values
 
+    @Test func paneSplitViewListsLogsOnlyWithTheFlag() throws {
+        let off = PaneSplitCommand.capabilitiesInputSchema(flags: FeatureFlags(sharedProjectImages: false))
+        let on = PaneSplitCommand.capabilitiesInputSchema(flags: FeatureFlags(sharedProjectImages: false, remoteViews: true))
+        #expect(!(try #require(off.properties["view"]).enumValues ?? []).contains("logs"))
+        #expect((try #require(on.properties["view"]).enumValues ?? []).contains("logs"))
+        let unique = try #require(on.conflicts.first { $0.parameter == "unique" })
+        #expect(unique.allowedValues?.contains("logs") == true)
+        #expect(!PaneSplitCommand.capabilitiesInputSchema.properties["view"]!.enumValues!.contains("logs"))
+    }
+
     @Test func viewParameterEnumMatchesPaneContentKindAllCases() throws {
         let view = try #require(PaneSplitCommand.capabilitiesInputSchema.properties["view"])
-        #expect(view.enumValues == PaneContentKind.paneSplitKinds.map(\.rawValue))
+        #expect(view.enumValues == PaneContentKind.paneSplitKinds(flags: .current).map(\.rawValue))
         #expect(view.enumValues?.contains("git-status") == true)
         #expect(view.enumValues?.contains("process-status") == true)
         #expect(view.enumValues?.contains("lm-studio-dashboard") == true)

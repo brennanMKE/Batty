@@ -572,7 +572,7 @@ struct ProjectSharingPickerTests {
         ]
         let open: Set<UUID> = [projects[0].id]
         let view = ProjectPickerView(
-            projects: { projects }, openProjectIDs: { open }, homeDirectory: home,
+            projects: { projects }, openProjectIDs: { open }, homeDirectory: home, flags: FeatureFlags(sharedProjectImages: false),
             rootExists: { $0 != "/Users/test/Gone" }, onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 860, height: 600)

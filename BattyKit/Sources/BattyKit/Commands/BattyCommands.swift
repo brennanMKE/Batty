@@ -519,6 +519,15 @@ public struct BattyCommands: Commands {
                 }
                 .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitHorizontalLMStudioDashboard))
                 .disabled(keyWindow?.selectedSession == nil)
+
+                if LogsViewMenu.isVisible(flags: store.featureFlags) {
+                    Button {
+                        actionWindow?.createPane(kind: .logs, direction: .horizontal)
+                    } label: {
+                        Label(PaneContentKind.logs.displayName, systemImage: LogsViewMenu.systemImage)
+                    }
+                    .disabled(keyWindow?.selectedSession == nil)
+                }
             }
 
             Divider()
@@ -582,6 +591,14 @@ public struct BattyCommands: Commands {
                 } label: {
                     Label(PaneContentKind.lmStudioDashboard.displayName, systemImage: "cpu")
                 }
+
+                if LogsViewMenu.isVisible(flags: store.featureFlags) {
+                    Button {
+                        actionWindow?.createPane(kind: .logs, direction: .horizontal)
+                    } label: {
+                        Label(PaneContentKind.logs.displayName, systemImage: LogsViewMenu.systemImage)
+                    }
+                }
             } label: {
                 Label("Split Horizontally", systemImage: "rectangle.split.2x1")
             }
@@ -625,6 +642,14 @@ public struct BattyCommands: Commands {
                     Label(PaneContentKind.lmStudioDashboard.displayName, systemImage: "cpu")
                 }
                 .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitVerticalLMStudioDashboard))
+
+                if LogsViewMenu.isVisible(flags: store.featureFlags) {
+                    Button {
+                        actionWindow?.createPane(kind: .logs, direction: .vertical)
+                    } label: {
+                        Label(PaneContentKind.logs.displayName, systemImage: LogsViewMenu.systemImage)
+                    }
+                }
             } label: {
                 Label("Split Vertically", systemImage: "rectangle.split.1x2")
             }

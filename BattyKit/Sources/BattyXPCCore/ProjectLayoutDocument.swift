@@ -62,9 +62,16 @@ public nonisolated struct ProjectLayoutDocument: Codable, Sendable, Equatable {
         public var background: Background?
         public var hidden: Bool?
         public var activeTab: Int?
+        /// Logs Panes only: the `log` predicate.
+        public var predicate: String?
+        /// Logs Panes only: `default`, `info` or `debug`.
+        public var level: String?
 
-        public init(kind: String, tabs: [Tab]? = nil, repository: String? = nil, background: Background? = nil, hidden: Bool? = nil, activeTab: Int? = nil) {
+        public init(kind: String, tabs: [Tab]? = nil, repository: String? = nil, background: Background? = nil, hidden: Bool? = nil, activeTab: Int? = nil,
+                    predicate: String? = nil, level: String? = nil) {
             self.kind = kind
+            self.predicate = predicate
+            self.level = level
             self.tabs = tabs
             self.repository = repository
             self.background = background
@@ -72,7 +79,7 @@ public nonisolated struct ProjectLayoutDocument: Codable, Sendable, Equatable {
             self.activeTab = activeTab
         }
 
-        private enum CodingKeys: String, CodingKey { case kind, tabs, repository, background, hidden, activeTab }
+        private enum CodingKeys: String, CodingKey { case kind, tabs, repository, background, hidden, activeTab, predicate, level }
 
         public init(from decoder: Decoder) throws {
             try ProjectLayoutDocument.rejectUnknownKeys(ProjectLayoutDocument.keys(of: decoder), allowed: CodingKeys.self, decoder: decoder)
@@ -83,6 +90,8 @@ public nonisolated struct ProjectLayoutDocument: Codable, Sendable, Equatable {
             background = try c.decodeIfPresent(Background.self, forKey: .background)
             hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden)
             activeTab = try c.decodeIfPresent(Int.self, forKey: .activeTab)
+            predicate = try c.decodeIfPresent(String.self, forKey: .predicate)
+            level = try c.decodeIfPresent(String.self, forKey: .level)
         }
     }
 

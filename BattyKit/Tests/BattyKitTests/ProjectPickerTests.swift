@@ -683,7 +683,7 @@ struct ProjectPickerViewTests {
         let withOpen = [project("Alpha"), project("Beta"), project("Gamma"), project("Delta"), project("Eps")]
         for (projects, open) in [(four, Set<UUID>()), ([project("Alpha"), project("Beta")], Set<UUID>()), ([], Set<UUID>()), (withOpen, Set([withOpen[1].id, withOpen[4].id]))] {
             let view = ProjectPickerView(
-                projects: { projects }, openProjectIDs: { open }, homeDirectory: "/Users/test",
+                projects: { projects }, openProjectIDs: { open }, homeDirectory: "/Users/test", flags: FeatureFlags(sharedProjectImages: false),
                 onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: 860, height: 600)

@@ -9,7 +9,7 @@ import Testing
 /// `tabs` and a hidden flag.
 @MainActor
 enum UnknownPaneKindFixture {
-    static let paneJSON = #"{"kind":"logs","isHidden":true,"source":{"predicate":"subsystem == \"co.example\"","level":3},"tabs":[{"workingDirectory":"web","startupCommand":"tail -f x"}],"presets":["errors",1.5,null,false]}"#
+    static let paneJSON = #"{"kind":"future-view","isHidden":true,"source":{"predicate":"subsystem == \"co.example\"","level":3},"tabs":[{"workingDirectory":"web","startupCommand":"tail -f x"}],"presets":["errors",1.5,null,false]}"#
 
     static let terminalJSON = #"{"kind":"terminal","tabs":[{"title":"server","workingDirectory":"web","startupCommand":"npm start"}]}"#
 

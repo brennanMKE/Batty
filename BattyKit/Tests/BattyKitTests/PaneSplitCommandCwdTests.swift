@@ -15,10 +15,15 @@ nonisolated struct PaneSplitCommandCwdTests {
         #expect(PaneSplitCommand.cwdValidationError(cwd: "/tmp", view: view) == nil)
     }
 
-    @Test(arguments: PaneContentKind.paneSplitKinds.filter { $0 != .terminal })
+    @Test(arguments: PaneContentKind.paneSplitKinds(flags: .current).filter { $0 != .terminal })
     func cwdIsRejectedWithEveryNonTerminalView(view: PaneContentKind) {
         let message = PaneSplitCommand.cwdValidationError(cwd: "/tmp", view: view)
         #expect(message?.contains("--cwd is not valid with --view \(view.rawValue)") == true)
         #expect(PaneSplitCommand.cwdValidationError(cwd: nil, view: view) == nil)
+    }
+
+    @Test func viewLogsIsAnUnknownValueWithFlagsOff() {
+        #expect(!FeatureFlags.current.remoteViews)
+        #expect(throws: (any Error).self) { try PaneSplitCommand.parse(["--view", "logs"]) }
     }
 }

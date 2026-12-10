@@ -83,6 +83,7 @@ struct ProjectPickerModel: Equatable {
     private var projects: [Project]
     private var openProjectIDs: Set<UUID>
     private let homeDirectory: String
+    private let flags: FeatureFlags
     private let rootCache: RootExistenceCache
 
     /// Answers whether a root folder exists, once per root, and shares the
@@ -111,12 +112,14 @@ struct ProjectPickerModel: Equatable {
         projects: [Project],
         openProjectIDs: Set<UUID>,
         homeDirectory: String,
+        flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) }
     ) {
         let ranked = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
         self.projects = ranked
         self.openProjectIDs = openProjectIDs
         self.homeDirectory = homeDirectory
+        self.flags = flags
         rootCache = RootExistenceCache(rootExists)
         selectedID = ranked.first?.id
     }
@@ -363,7 +366,7 @@ struct ProjectPickerModel: Equatable {
             displayPath: Self.abbreviate(path: project.rootPath, homeDirectory: homeDirectory),
             summary: Self.summary(panes: project.paneCount, tabs: project.tabCount, startupCommands: project.startupCommandCount),
             isOpen: openProjectIDs.contains(project.id),
-            slots: zip(frames, panes).map { ProjectPickerCard.Slot(frame: $0, kind: $1.kind) },
+            slots: zip(frames, panes).map { ProjectPickerCard.Slot(frame: $0, kind: ProjectEditorViewModel.editorKind($1.kind, flags: flags)) },
             lastOpenedAt: project.lastOpenedAt,
             isShared: project.isShared,
             rootIsMissing: rootCache.isMissing(project.rootPath)

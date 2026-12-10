@@ -37,7 +37,7 @@ struct ProjectTests {
         let decoded = try roundTrip(project)
         #expect(decoded == project)
         #expect(decoded.layout.panes.allSatisfy { $0.unrecognized == nil })
-        #expect(Set(decoded.layout.panes.map(\.kind)) == Set(PaneContentKind.projectSlotKinds))
+        #expect(Set(decoded.layout.panes.map(\.kind)) == Set(PaneContentKind.projectSlotKinds(flags: FeatureFlags(sharedProjectImages: false))))
         #expect(decoded.paneCount == 5)
         #expect(decoded.tabCount == 2)
         #expect(decoded.startupCommands == [ProjectStartupCommand(paneIndex: 0, tabIndex: 0, command: "npm run dev")])
@@ -141,7 +141,7 @@ struct ProjectTests {
         #expect(terminal == ProjectPane.terminal(tabs: [ProjectTab(title: "server", workingDirectory: "web", startupCommand: "npm start")]))
         let unknown = project.layout.panes[1]
         #expect(unknown.kind == .unavailable)
-        #expect(unknown.unrecognized?.kind == "logs")
+        #expect(unknown.unrecognized?.kind == "future-view")
         #expect(unknown.tabs.isEmpty)
         #expect(unknown.isHidden)
         #expect(unknown.repositoryPath == nil && unknown.background == nil && unknown.activeTab == nil)
@@ -167,7 +167,7 @@ struct ProjectTests {
         #expect(UnknownPaneKindFixture.object(data) == expected)
         let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: data)
         #expect(reread.kind == .unavailable)
-        #expect(reread.unrecognized?.kind == "logs")
+        #expect(reread.unrecognized?.kind == "future-view")
         #expect(!reread.isHidden)
         #expect(UnknownPaneKindFixture.object(try ProjectsFile.encoder.encode(reread)) == expected)
     }
@@ -184,7 +184,7 @@ struct ProjectTests {
         #expect(UnknownPaneKindFixture.object(data) == UnknownPaneKindFixture.paneObject)
         let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: data)
         #expect(reread.kind == .unavailable)
-        #expect(reread.unrecognized?.kind == "logs")
+        #expect(reread.unrecognized?.kind == "future-view")
         #expect(reread.isHidden)
         #expect(UnknownPaneKindFixture.object(try ProjectsFile.encoder.encode(reread)) == UnknownPaneKindFixture.paneObject)
     }

@@ -11,7 +11,8 @@ enum ProjectValidator {
         rootNeedsChoosing: Bool = false,
         directoryExists: (String) -> Bool,
         imageState: (String) -> BackgroundImageState,
-        captureNotes: [ProjectEditorField: String] = [:]
+        captureNotes: [ProjectEditorField: String] = [:],
+        flags: FeatureFlags
     ) -> ProjectEditorValidation {
         var result = ProjectEditorValidation()
 
@@ -65,6 +66,16 @@ enum ProjectValidator {
                     directoryExists: directoryExists,
                     missingFolderWarning: String(localized: "This folder does not exist yet; the Git Status view will not find a repository there.", comment: "Project Editor warning"),
                     into: &result)
+            case .logs:
+                // With the flag off the slot is kept as is, like `.unavailable`.
+                guard PaneContentKind.logs.isOffered(flags: flags) else { break }
+                let settings = LogsStreamSettings(
+                    predicate: pane.logPredicate ?? "",
+                    level: pane.logLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
+                )
+                if LogsQueryValidation.error(for: settings) != nil {
+                    result.warnings[.logPredicate(slot: slot)] = String(localized: "The Logs Pane opens waiting for a valid predicate.", comment: "Project Editor warning: a Logs Pane's predicate is empty or Batty refuses it")
+                }
             case .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable:
                 break
             }
@@ -143,6 +154,7 @@ extension ProjectEditorField {
         case .name: "name"
         case .root: "path"
         case .repository(let slot): "layout.panes[\(slot)].repository"
+        case .logPredicate(let slot): "layout.panes[\(slot)].predicate"
         case .tabDirectory(let slot, let tab): "layout.panes[\(slot)].tabs[\(tab)].cwd"
         case .tabCommand(let slot, let tab): "layout.panes[\(slot)].tabs[\(tab)].command"
         case .background: "background"

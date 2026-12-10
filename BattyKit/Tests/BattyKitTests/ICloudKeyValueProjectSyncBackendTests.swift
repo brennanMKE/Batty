@@ -104,7 +104,7 @@ struct ICloudKeyValueProjectSyncBackendTests {
             Issue.record("a record with an unknown Pane kind did not decode")
             return
         }
-        #expect(decoded.layout.panes.last?.unrecognized?.kind == "logs")
+        #expect(decoded.layout.panes.last?.unrecognized?.kind == "future-view")
         #expect(decoded.name == r.name && decoded.symbol == r.symbol)
 
         f.store.seed(data, forKey: projectKey(r.id))

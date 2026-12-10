@@ -54,12 +54,13 @@ extension ProjectLayoutDocument {
     }
 
     /// Structure only: everything `makeLayout` checks except the images.
-    func check() throws(ProjectLayoutMappingError) {
-        _ = try makeLayout(images: nil)
+    func check(flags: FeatureFlags) throws(ProjectLayoutMappingError) {
+        _ = try makeLayout(images: nil, flags: flags)
     }
 
-    /// `images` nil checks structure without resolved images.
-    func makeLayout(images: [ProjectBackgroundReference: ResolvedProjectImage]?) throws(ProjectLayoutMappingError) -> ProjectLayout {
+    /// `images` nil checks structure without resolved images. A kind `flags`
+    /// doesn't offer is refused like an unknown one.
+    func makeLayout(images: [ProjectBackgroundReference: ResolvedProjectImage]?, flags: FeatureFlags) throws(ProjectLayoutMappingError) -> ProjectLayout {
         let preset: PaneLayout?
         let root: ProjectLayoutNode
         if let name = self.preset {
@@ -74,7 +75,7 @@ extension ProjectLayoutDocument {
                 }
                 var mapped: [ProjectPane] = []
                 for (index, pane) in panes.enumerated() {
-                    mapped.append(try Self.map(pane, path: "panes[\(index)]", images: images))
+                    mapped.append(try Self.map(pane, path: "panes[\(index)]", images: images, flags: flags))
                 }
                 root = skeleton.root.withPanes(mapped)
             } else {
@@ -82,7 +83,7 @@ extension ProjectLayoutDocument {
             }
         } else if let node = self.root {
             preset = nil
-            root = try Self.map(node, path: "root", images: images)
+            root = try Self.map(node, path: "root", images: images, flags: flags)
         } else {
             throw ProjectLayoutMappingError(path: "layout", problem: "give a preset or a root")
         }
@@ -104,25 +105,26 @@ extension ProjectLayoutDocument {
         return root.map { walk($0, "root") } ?? []
     }
 
-    private static func map(_ node: Node, path: String, images: [ProjectBackgroundReference: ResolvedProjectImage]?) throws(ProjectLayoutMappingError) -> ProjectLayoutNode {
+    private static func map(_ node: Node, path: String, images: [ProjectBackgroundReference: ResolvedProjectImage]?, flags: FeatureFlags) throws(ProjectLayoutMappingError) -> ProjectLayoutNode {
         switch node {
         case .pane(let pane):
-            return .pane(try map(pane, path: path, images: images))
+            return .pane(try map(pane, path: path, images: images, flags: flags))
         case .split(let name, let children):
             guard let direction = SplitDirection(rawValue: name) else {
                 throw ProjectLayoutMappingError(path: "\(path).split", problem: "must be \"horizontal\" or \"vertical\"")
             }
             var mapped: [ProjectLayoutNode] = []
             for (index, child) in children.enumerated() {
-                mapped.append(try map(child, path: "\(path).children[\(index)]", images: images))
+                mapped.append(try map(child, path: "\(path).children[\(index)]", images: images, flags: flags))
             }
             return .split(direction: direction, children: mapped)
         }
     }
 
-    private static func map(_ pane: Pane, path: String, images: [ProjectBackgroundReference: ResolvedProjectImage]?) throws(ProjectLayoutMappingError) -> ProjectPane {
-        guard let kind = PaneContentKind(rawValue: pane.kind), PaneContentKind.projectSlotKinds.contains(kind) else {
-            throw ProjectLayoutMappingError(path: "\(path).kind", problem: "unknown kind \"\(pane.kind)\"; use one of \(PaneContentKind.projectSlotKinds.map(\.rawValue).joined(separator: ", "))")
+    private static func map(_ pane: Pane, path: String, images: [ProjectBackgroundReference: ResolvedProjectImage]?, flags: FeatureFlags) throws(ProjectLayoutMappingError) -> ProjectPane {
+        let kinds = PaneContentKind.projectSlotKinds(flags: flags)
+        guard let kind = PaneContentKind(rawValue: pane.kind), kinds.contains(kind) else {
+            throw ProjectLayoutMappingError(path: "\(path).kind", problem: "unknown kind \"\(pane.kind)\"; use one of \(kinds.map(\.rawValue).joined(separator: ", "))")
         }
         if kind != .terminal {
             if pane.tabs != nil { throw ProjectLayoutMappingError(path: "\(path).tabs", problem: "only a terminal Pane has Tabs") }
@@ -131,6 +133,13 @@ extension ProjectLayoutDocument {
         }
         if kind != .gitStatus, pane.repository != nil {
             throw ProjectLayoutMappingError(path: "\(path).repository", problem: "only a git-status Pane has a repository")
+        }
+        if kind != .logs {
+            if pane.predicate != nil { throw ProjectLayoutMappingError(path: "\(path).predicate", problem: "only a logs Pane has a predicate") }
+            if pane.level != nil { throw ProjectLayoutMappingError(path: "\(path).level", problem: "only a logs Pane has a level") }
+        }
+        if let level = pane.level, LogsQueryLevel(rawValue: level) == nil {
+            throw ProjectLayoutMappingError(path: "\(path).level", problem: "must be one of \(LogsQueryLevel.allCases.map(\.rawValue).joined(separator: ", "))")
         }
         var tabs: [ProjectTab] = []
         for (index, tab) in (pane.tabs ?? []).enumerated() {
@@ -148,7 +157,9 @@ extension ProjectLayoutDocument {
         let level = try background(pane.background, path: "\(path).background", images: images)
         return ProjectPane(
             kind: kind, tabs: tabs, repositoryPath: kind == .gitStatus ? (pane.repository ?? ".") : nil,
-            background: level?.settings, image: level?.image, isHidden: pane.hidden ?? false, activeTab: pane.activeTab)
+            background: level?.settings, image: level?.image, isHidden: pane.hidden ?? false, activeTab: pane.activeTab,
+            logPredicate: pane.predicate.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 },
+            logLevel: pane.level.flatMap { $0 == LogsQueryLevel.default.rawValue ? nil : $0 })
     }
 
     private static func background(

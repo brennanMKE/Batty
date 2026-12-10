@@ -13,8 +13,12 @@ public final class UnavailableViewPaneContent: PaneContentLifecycle {
         self.storedPane = storedPane
     }
 
-    /// The kind as stored, or empty when none was kept.
-    public var kindName: String { storedPane.unrecognized?.kind ?? "" }
+    /// The kind as stored: an unknown kind's name, or a known kind this build
+    /// doesn't offer (`PaneContentKind.isOffered(flags:)`).
+    public var kindName: String {
+        if let stored = storedPane.unrecognized?.kind { return stored }
+        return storedPane.kind == .unavailable ? "" : storedPane.kind.rawValue
+    }
 
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
 

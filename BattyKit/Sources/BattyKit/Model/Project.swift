@@ -83,6 +83,11 @@ public struct ProjectPane: Codable, Sendable, Hashable {
     /// Set only on an `.unavailable` Pane read from storage: what was stored,
     /// written back unchanged except for `isHidden`.
     public var unrecognized: UnrecognizedProjectPane?
+    /// Logs Panes only: the `log` predicate (JSON key `predicate`).
+    public var logPredicate: String?
+    /// Logs Panes only: a `LogsQueryLevel` raw value (JSON key `level`). An
+    /// unknown value opens as Default and is written back as stored.
+    public var logLevel: String?
 
     public init(
         kind: PaneContentKind,
@@ -91,9 +96,13 @@ public struct ProjectPane: Codable, Sendable, Hashable {
         background: TerminalBackgroundSettings? = nil,
         image: ProjectTabImage? = nil,
         isHidden: Bool = false,
-        activeTab: Int? = nil
+        activeTab: Int? = nil,
+        logPredicate: String? = nil,
+        logLevel: String? = nil
     ) {
         self.kind = kind
+        self.logPredicate = kind == .logs ? logPredicate : nil
+        self.logLevel = kind == .logs ? logLevel : nil
         self.tabs = kind == .terminal && tabs.isEmpty ? [ProjectTab()] : tabs
         self.repositoryPath = repositoryPath
         self.background = background
@@ -121,6 +130,8 @@ public struct ProjectPane: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case kind, tabs, repositoryPath, background, image, isHidden, activeTab
+        case logPredicate = "predicate"
+        case logLevel = "level"
     }
 
     /// Optional keys are written only when set, so a Pane without them encodes
@@ -145,6 +156,10 @@ public struct ProjectPane: Codable, Sendable, Hashable {
         try c.encodeIfPresent(background == nil ? nil : image, forKey: .image)
         if isHidden { try c.encode(true, forKey: .isHidden) }
         if let activeTab, activeTab > 0 { try c.encode(activeTab, forKey: .activeTab) }
+        if kind == .logs {
+            try c.encodeIfPresent(logPredicate, forKey: .logPredicate)
+            try c.encodeIfPresent(logLevel, forKey: .logLevel)
+        }
     }
 
     /// A missing `kind` throws. A kind this build doesn't know (including a
@@ -179,6 +194,10 @@ public struct ProjectPane: Codable, Sendable, Hashable {
         image = background == nil ? nil : ProjectTabImage.decodeTolerantly(from: c, forKey: .image)
         isHidden = (try? c.decodeIfPresent(Bool.self, forKey: .isHidden)) ?? false
         activeTab = ((try? c.decodeIfPresent(Int.self, forKey: .activeTab)) ?? nil).flatMap { $0 > 0 ? $0 : nil }
+        if kind == .logs {
+            logPredicate = (try? c.decodeIfPresent(String.self, forKey: .logPredicate)) ?? nil
+            logLevel = (try? c.decodeIfPresent(String.self, forKey: .logLevel)) ?? nil
+        }
     }
 }
 

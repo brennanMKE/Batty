@@ -592,7 +592,7 @@ public final class SplitTree {
         case .gitStatus: path == nil ? inherited.directoryServer : nil
         case .processStatus: processStatusPid == nil ? inherited.followedServer : nil
         case .systemMetrics: inherited.followedServer
-        case .terminal, .lmStudioDashboard, .unavailable: nil
+        case .terminal, .lmStudioDashboard, .logs, .unavailable: nil
         }
         return server.map(PaneSource.server) ?? .thisMac
     }

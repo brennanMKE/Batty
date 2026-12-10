@@ -52,7 +52,9 @@ enum ProjectTreeBuilder {
         project: Project,
         contentFactory: ContentFactory? = nil,
         gitStatusContent: ((String) -> (any PaneContentLifecycle)?)? = nil,
+        logsContent: @escaping (LogsStreamSettings) -> (any PaneContentLifecycle)? = { LogsPaneContent(settings: $0) },
         isSessionSelected: Bool,
+        flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         fileManager: FileManager = .default,
         checkBackground: (TerminalBackgroundSettings) -> TerminalBackgroundSettings = { $0 }
     ) throws -> SplitTree {
@@ -108,6 +110,12 @@ enum ProjectTreeBuilder {
                 return Slot(kind: .gitStatus, tabs: nil, path: directory(pane.repositoryPath ?? "."))
             case .processStatus, .systemMetrics, .lmStudioDashboard:
                 return Slot(kind: pane.kind, tabs: nil, path: nil)
+            case .logs:
+                // With the flag off nothing runs, and a save writes the stored Pane back.
+                guard PaneContentKind.logs.isOffered(flags: flags) else {
+                    return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
+                }
+                return Slot(kind: .logs, tabs: nil, path: nil, stored: pane)
             case .unavailable:
                 return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
             }
@@ -122,6 +130,13 @@ enum ProjectTreeBuilder {
                 return { _ in UnavailableViewPaneContent(storedPane: stored) }
             }
             if let contentFactory { return contentFactory }
+            if slot.kind == .logs, let stored = slot.stored {
+                let settings = LogsStreamSettings(
+                    predicate: stored.logPredicate ?? "",
+                    level: stored.logLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
+                )
+                return { _ in logsContent(settings) }
+            }
             guard slot.kind == .gitStatus, let gitStatusContent, let path = slot.path else { return nil }
             return { _ in gitStatusContent(path) }
         }

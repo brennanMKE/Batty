@@ -140,6 +140,13 @@ struct SessionProjectCapture: Equatable {
                 return ProjectPane(kind: .gitStatus, repositoryPath: repository)
             case .processStatus, .systemMetrics, .lmStudioDashboard:
                 return ProjectPane(kind: pane.kind)
+            case .logs:
+                guard let settings = (pane.content as? LogsPaneContent)?.settings else { return ProjectPane(kind: .logs) }
+                return ProjectPane(
+                    kind: .logs,
+                    logPredicate: settings.isPredicateBlank ? nil : settings.predicate,
+                    logLevel: settings.level == .default ? nil : settings.level.rawValue
+                )
             case .unavailable:
                 return (pane.content as? UnavailableViewPaneContent)?.storedPane ?? ProjectPane(kind: .unavailable)
             }

@@ -147,6 +147,7 @@ public final class PaneRuntime: Identifiable {
         case .processStatus: return nil
         case .lmStudioDashboard: return LMStudioDashboardPaneContent()
         case .systemMetrics: return SystemMetricsPaneContent()
+        case .logs: return LogsPaneContent()
         case .unavailable: return nil
         }
     }
@@ -174,7 +175,7 @@ public final class PaneRuntime: Identifiable {
         case .systemMetrics: return SystemMetricsPaneContent(server: server)
         case .gitStatus: return GitStatusPaneContent(directoryPath: "~", server: server)
         case .processStatus: return ProcessStatusPaneContent(server: server, target: nil, tabLookup: tabLookup)
-        case .terminal, .lmStudioDashboard, .unavailable: return makeContent(for: kind)
+        case .terminal, .lmStudioDashboard, .logs, .unavailable: return makeContent(for: kind)
         }
     }
 

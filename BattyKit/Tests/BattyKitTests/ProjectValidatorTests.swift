@@ -20,7 +20,8 @@ struct ProjectValidatorTests {
             project, others: others, rootNeedsChoosing: rootNeedsChoosing,
             directoryExists: { existing.contains($0) },
             imageState: { images[$0] ?? .none },
-            captureNotes: notes)
+            captureNotes: notes,
+            flags: FeatureFlags(sharedProjectImages: false))
     }
 
     private func project(name: String = "App", tabs: [ProjectTab] = [ProjectTab()]) -> Project {
@@ -132,7 +133,8 @@ struct ProjectValidatorTests {
         let shared = ProjectValidator.validate(
             draft.makeProject(), others: store.projects, rootNeedsChoosing: draft.rootNeedsChoosing,
             directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
-            imageState: { _ in .none }, captureNotes: draft.captureNotes)
+            imageState: { _ in .none }, captureNotes: draft.captureNotes,
+            flags: model.featureFlags)
         #expect(!editor.errors.isEmpty && !editor.warnings.isEmpty)
         #expect(editor.errors == shared.errors)
         #expect(editor.warnings == shared.warnings)

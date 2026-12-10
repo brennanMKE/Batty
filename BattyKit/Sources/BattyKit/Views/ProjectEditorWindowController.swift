@@ -66,7 +66,8 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
             appWideBackground: { [weak store] in store?.backgroundGate.settings() ?? .off },
             sharedImagesMessage: { [weak store] in store?.sharedProjectImages?.message },
             sharedImagesAvailable: store.sharedProjectImages != nil,
-            tabImageIdentity: store.tabImageIdentity
+            tabImageIdentity: store.tabImageIdentity,
+            featureFlags: store.featureFlags
         )
         model.projectLoaded = { [weak store] project in store?.projectEditorShowed(project) }
         if let newDraft { model.requestNavigation(.newDraft(newDraft)) }

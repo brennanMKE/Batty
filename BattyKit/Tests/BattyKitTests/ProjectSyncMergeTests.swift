@@ -55,7 +55,7 @@ struct ProjectSyncMergeTests {
         #expect(result.isShared)
         #expect(result.name == "Site Renamed")
         #expect(result.layout.panes.count == 2)
-        #expect(result.layout.panes.last?.unrecognized?.kind == "logs")
+        #expect(result.layout.panes.last?.unrecognized?.kind == "future-view")
         #expect(result.layout == mine.layout)
         #expect(result.approvedCommandsHash == "approved-Site")
         #expect(result.lastOpenedAt == opened)
@@ -70,7 +70,7 @@ struct ProjectSyncMergeTests {
         let inserted = try #require(result.first { $0.id == id })
         #expect(result.count == 2)
         #expect(inserted.isShared)
-        #expect(inserted.layout.panes.last?.unrecognized?.kind == "logs")
+        #expect(inserted.layout.panes.last?.unrecognized?.kind == "future-view")
     }
 
     @Test func aNewerRemoteReplacesTheDefinitionAndKeepsDeviceState() throws {

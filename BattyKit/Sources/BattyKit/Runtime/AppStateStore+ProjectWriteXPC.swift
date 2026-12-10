@@ -60,7 +60,7 @@ extension AppStateStore {
 
         var document: ProjectLayoutDocument?
         if case .document(let value) = request.layout {
-            do { try value.check() } catch { return .failure(error.message) }
+            do { try value.check(flags: featureFlags) } catch { return .failure(error.message) }
             document = value
         }
 
@@ -89,7 +89,7 @@ extension AppStateStore {
         do {
             project = try ProjectWriteBuilder.apply(request, to: base, imagePath: imagePath)
             if let document {
-                project.layout = try document.makeLayout(images: resolved)
+                project.layout = try document.makeLayout(images: resolved, flags: featureFlags)
             }
             if let commands = request.startupCommands {
                 project.layout = try ProjectWriteBuilder.assign(startupCommands: commands, to: project.layout)
@@ -112,7 +112,8 @@ extension AppStateStore {
             project, others: projectStore.projects, rootNeedsChoosing: rootNeedsChoosing,
             directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
             imageState: { projectBackgrounds.imageState(ofPath: $0) },
-            captureNotes: captureNotes)
+            captureNotes: captureNotes,
+            flags: featureFlags)
         if !validation.isValid {
             return .failure(Self.lines(validation.errors).joined(separator: "; "))
         }

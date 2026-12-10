@@ -623,7 +623,7 @@ struct BackgroundListXPCTests {
 @MainActor
 struct ProjectLayoutMappingTests {
     private func map(_ doc: ProjectLayoutDocument) throws(ProjectLayoutMappingError) -> ProjectLayout {
-        try doc.makeLayout(images: [:])
+        try doc.makeLayout(images: [:], flags: FeatureFlags(sharedProjectImages: false))
     }
 
     private func error(_ doc: ProjectLayoutDocument) -> ProjectLayoutMappingError? {

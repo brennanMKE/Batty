@@ -1,0 +1,169 @@
+// LogsProcessLaunching.swift
+
+import Darwin
+import Foundation
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "LogsProcessLaunching")
+
+/// Starts the `log stream` child for a local Logs source. Injected so tests never run `/usr/bin/log`.
+public protocol LogsProcessLaunching: Sendable {
+    /// `onStdout` is called on a background queue for each read. `onExit` is called once, after
+    /// the child has exited and both of its output pipes have reached end of file, with the exit
+    /// status and the start of its stderr.
+    nonisolated func launch(
+        executable: URL,
+        arguments: [String],
+        onStdout: @escaping @Sendable (Data) -> Void,
+        onExit: @escaping @Sendable (_ status: Int32, _ stderr: String) -> Void
+    ) throws -> any LogsChildProcess
+}
+
+public protocol LogsChildProcess: AnyObject, Sendable {
+    /// SIGTERM, then a bounded reap that escalates to SIGKILL. Returns at once; the reap is
+    /// registered with `PendingTeardownReapRegistry`, so quit drains it.
+    nonisolated func stopAndReap()
+}
+
+/// Runs the child with `Process`. One process, no process group: `/usr/bin/log` forks no
+/// children, and if Batty dies first `log` gets SIGPIPE on its next write and exits.
+public nonisolated final class FoundationLogsProcessLauncher: LogsProcessLaunching {
+    static let maxStderrBytes = 4_096
+
+    private let holdsStandardInput: Bool
+    private let reapRegistry: PendingTeardownReapRegistry
+    private let reapClock: SchedulingClock
+    private let reapBound: TimeInterval
+
+    /// - Parameter holdsStandardInput: give the child a pipe nobody writes to instead of
+    ///   `/dev/null`, so a test fixture that reads stdin lives until it is killed.
+    public init(
+        holdsStandardInput: Bool = false,
+        reapRegistry: PendingTeardownReapRegistry = .shared,
+        reapClock: SchedulingClock = SystemClock(),
+        reapBound: TimeInterval = 1
+    ) {
+        self.holdsStandardInput = holdsStandardInput
+        self.reapRegistry = reapRegistry
+        self.reapClock = reapClock
+        self.reapBound = reapBound
+    }
+
+    public func launch(
+        executable: URL,
+        arguments: [String],
+        onStdout: @escaping @Sendable (Data) -> Void,
+        onExit: @escaping @Sendable (Int32, String) -> Void
+    ) throws -> any LogsChildProcess {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardInput = holdsStandardInput ? Pipe() : FileHandle.nullDevice
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+
+        let stderrText = StderrCollector(limit: Self.maxStderrBytes)
+        let finished = DispatchGroup()
+        finished.enter()
+        finished.enter()
+        finished.enter()
+        stdout.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                finished.leave()
+            } else {
+                onStdout(data)
+            }
+        }
+        stderr.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                finished.leave()
+            } else {
+                stderrText.append(data)
+            }
+        }
+        process.terminationHandler = { _ in finished.leave() }
+
+        do {
+            try process.run()
+        } catch {
+            stdout.fileHandleForReading.readabilityHandler = nil
+            stderr.fileHandleForReading.readabilityHandler = nil
+            throw error
+        }
+        finished.notify(queue: .global(qos: .utility)) {
+            onExit(process.terminationStatus, stderrText.text)
+        }
+        return FoundationLogsChild(process: process, registry: reapRegistry, clock: reapClock, bound: reapBound)
+    }
+}
+
+nonisolated final class FoundationLogsChild: LogsChildProcess, @unchecked Sendable {
+    private let process: Process
+    private let registry: PendingTeardownReapRegistry
+    private let clock: SchedulingClock
+    private let bound: TimeInterval
+    private let lock = NSLock()
+    private var reapTask: Task<Void, Never>?
+
+    init(process: Process, registry: PendingTeardownReapRegistry, clock: SchedulingClock, bound: TimeInterval) {
+        self.process = process
+        self.registry = registry
+        self.clock = clock
+        self.bound = bound
+    }
+
+    var processIdentifier: pid_t { process.processIdentifier }
+
+    /// Test support: the child's `Process`, for cleanup and liveness checks.
+    var processForTesting: Process { process }
+
+    func stopAndReap() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard reapTask == nil else { return }
+        ProcessSignal.send(SIGTERM, to: process)
+        let process = process
+        let registry = registry
+        let clock = clock
+        let bound = bound
+        let token = registry.register(process: process, label: "log-stream", bound: bound, clock: clock)
+        reapTask = Task.detached(priority: .utility) {
+            await TeardownReaper.reap(process, bound: bound, label: "log-stream", clock: clock, logger: logger, logPrefix: "logs")
+            registry.deregister(token)
+        }
+    }
+
+    /// Awaits the reap `stopAndReap()` started. Test support; production never waits on it.
+    func awaitReapForTesting() async {
+        let task = lock.withLock { reapTask }
+        await task?.value
+    }
+}
+
+private nonisolated final class StderrCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var data = Data()
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func append(_ chunk: Data) {
+        lock.withLock {
+            let room = limit - data.count
+            guard room > 0 else { return }
+            data.append(chunk.prefix(room))
+        }
+    }
+
+    var text: String {
+        lock.withLock { String(decoding: data, as: UTF8.self) }
+    }
+}

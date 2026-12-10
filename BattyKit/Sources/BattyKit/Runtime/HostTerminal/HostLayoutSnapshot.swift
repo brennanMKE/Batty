@@ -153,6 +153,10 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var gitStatusPath: String?
         var processTarget: ProcessTarget?
         var metricsSort: MetricsSort?
+        /// A Logs Pane's predicate and level (`LogsQueryLevel` raw value);
+        /// nil for an empty predicate or the default level.
+        var logsPredicate: String?
+        var logsLevel: String?
     }
 
     /// A Process Status Pane's target. Every field decodes on its own, so a
@@ -412,13 +416,28 @@ extension HostLayoutSnapshot {
             guard let content = pane.content else { return viewPane(pane) }
             guard let metrics = content as? SystemMetricsPaneContent, metrics.server == nil else { return nil }
             return viewPane(pane, metricsSort: metrics.processSort == .default ? nil : MetricsSort(metrics.processSort))
+        case .logs:
+            guard includeViews, let logs = pane.content as? LogsPaneContent else { return nil }
+            let settings = logs.settings
+            return viewPane(
+                pane,
+                logsPredicate: settings.isPredicateBlank ? nil : settings.predicate,
+                logsLevel: settings.level == .default ? nil : settings.level.rawValue
+            )
         case .lmStudioDashboard, .unavailable:
             return nil
         }
     }
 
     @MainActor
-    private static func viewPane(_ pane: PaneRuntime, gitStatusPath: String? = nil, processTarget: ProcessTarget? = nil, metricsSort: MetricsSort? = nil) -> Pane {
+    private static func viewPane(
+        _ pane: PaneRuntime,
+        gitStatusPath: String? = nil,
+        processTarget: ProcessTarget? = nil,
+        metricsSort: MetricsSort? = nil,
+        logsPredicate: String? = nil,
+        logsLevel: String? = nil
+    ) -> Pane {
         Pane(
             id: pane.id,
             isHidden: pane.isHidden,
@@ -427,7 +446,9 @@ extension HostLayoutSnapshot {
             kind: pane.kind.rawValue,
             gitStatusPath: gitStatusPath,
             processTarget: processTarget,
-            metricsSort: metricsSort
+            metricsSort: metricsSort,
+            logsPredicate: logsPredicate,
+            logsLevel: logsLevel
         )
     }
 }
@@ -461,6 +482,7 @@ enum HostLayoutRestorer {
         case gitStatus(path: String)
         case processStatus(target: ProcessStatusPaneContent.Target?, pinnedIdentity: ProcessInspector.ListedIdentity?)
         case systemMetrics(sort: ProcessRowSort)
+        case logs(LogsStreamSettings)
     }
 
     static func liveViewContent(_ spec: ViewSpec, tabLookup: @escaping (UUID) -> TabRuntime?) -> (any PaneContentLifecycle)? {
@@ -473,6 +495,8 @@ enum HostLayoutRestorer {
             let content = SystemMetricsPaneContent()
             content.setProcessSort(sort)
             return content
+        case .logs(let settings):
+            return LogsPaneContent(settings: settings)
         }
     }
 
@@ -483,15 +507,16 @@ enum HostLayoutRestorer {
         nameCache: SessionNameCache,
         checkBackground: @escaping CheckBackground = { ($0, nil) },
         makeViewContent: @escaping MakeViewContent = liveViewContent,
+        flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         makeTab: @escaping MakeTab
     ) -> [WindowRuntime] {
         snapshot.restorable.compactMap { window in
             // The Session that ends up selected, worked out first so only its
             // view Panes are resumed and every other Session's stay suspended.
-            let buildable = window.sessions.filter { $0.layout.panes.contains(where: isBuildable) }
+            let buildable = window.sessions.filter { $0.layout.panes.contains { isBuildable($0, flags: flags) } }
             let selected = window.selectedSessionID.flatMap { id in buildable.contains { $0.id == id } ? id : nil } ?? buildable.first?.id
             let sessions = window.sessions.compactMap {
-                makeSession($0, isSelected: $0.id == selected, checkBackground: checkBackground, makeViewContent: makeViewContent, makeTab: makeTab)
+                makeSession($0, isSelected: $0.id == selected, checkBackground: checkBackground, makeViewContent: makeViewContent, flags: flags, makeTab: makeTab)
             }
             guard !sessions.isEmpty else { return nil }
             let runtime = WindowRuntime(id: WindowID(window.id), sessions: sessions, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache)
@@ -511,9 +536,10 @@ enum HostLayoutRestorer {
         isSelected: Bool = true,
         checkBackground: @escaping CheckBackground = { ($0, nil) },
         makeViewContent: @escaping MakeViewContent = liveViewContent,
+        flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         makeTab: @escaping MakeTab
     ) -> SessionRuntime? {
-        let built = session.layout.panes.filter(isBuildable)
+        let built = session.layout.panes.filter { isBuildable($0, flags: flags) }
         guard !built.isEmpty else {
             logger.notice("not restoring session \(session.id, privacy: .public): no Pane of a kind this build restores")
             return nil
@@ -528,6 +554,7 @@ enum HostLayoutRestorer {
             keepsSeeds: session.projectID != nil,
             checkBackground: checkBackground,
             makeViewContent: makeViewContent,
+            flags: flags,
             tabLookup: { tabID in box.tree?.allPanes.flatMap(\.tabs).first(where: { $0.id == tabID }) },
             makeTab: makeTab
         )
@@ -594,6 +621,7 @@ enum HostLayoutRestorer {
         let keepsSeeds: Bool
         let checkBackground: CheckBackground
         let makeViewContent: MakeViewContent
+        let flags: FeatureFlags
         let tabLookup: (UUID) -> TabRuntime?
         let makeTab: MakeTab
 
@@ -603,17 +631,19 @@ enum HostLayoutRestorer {
         }
     }
 
-    /// The view kinds a restore rebuilds; a nil kind is a terminal Pane.
-    private static func viewKind(_ pane: HostLayoutSnapshot.Pane) -> PaneContentKind? {
+    /// The view kinds a restore rebuilds; a nil kind is a terminal Pane. A
+    /// Logs Pane is rebuilt only in a build that offers the kind.
+    private static func viewKind(_ pane: HostLayoutSnapshot.Pane, flags: FeatureFlags) -> PaneContentKind? {
         guard let raw = pane.kind, let kind = PaneContentKind(rawValue: raw) else { return nil }
         switch kind {
         case .gitStatus, .processStatus, .systemMetrics: return kind
+        case .logs: return kind.isOffered(flags: flags) ? kind : nil
         case .terminal, .lmStudioDashboard, .unavailable: return nil
         }
     }
 
-    private static func isBuildable(_ pane: HostLayoutSnapshot.Pane) -> Bool {
-        pane.kind == nil || viewKind(pane) != nil
+    private static func isBuildable(_ pane: HostLayoutSnapshot.Pane, flags: FeatureFlags) -> Bool {
+        pane.kind == nil || viewKind(pane, flags: flags) != nil
     }
 
     private static func viewSpec(_ pane: HostLayoutSnapshot.Pane, kind: PaneContentKind) -> ViewSpec? {
@@ -621,6 +651,10 @@ enum HostLayoutRestorer {
         case .gitStatus: .gitStatus(path: pane.gitStatusPath ?? NSHomeDirectory())
         case .processStatus: .processStatus(target: pane.processTarget?.target, pinnedIdentity: pane.processTarget?.pinnedIdentity)
         case .systemMetrics: .systemMetrics(sort: pane.metricsSort?.sort ?? .default)
+        case .logs: .logs(LogsStreamSettings(
+            predicate: pane.logsPredicate ?? "",
+            level: pane.logsLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
+        ))
         case .terminal, .lmStudioDashboard, .unavailable: nil
         }
     }
@@ -663,7 +697,7 @@ enum HostLayoutRestorer {
     }
 
     private static func makeViewPane(_ pane: HostLayoutSnapshot.Pane, _ context: NodeContext) -> PaneRuntime? {
-        guard let kind = viewKind(pane), let spec = viewSpec(pane, kind: kind) else {
+        guard let kind = viewKind(pane, flags: context.flags), let spec = viewSpec(pane, kind: kind) else {
             logger.notice("not restoring a Pane of kind \(pane.kind ?? "", privacy: .public)")
             return nil
         }

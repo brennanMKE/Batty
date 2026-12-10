@@ -15,6 +15,7 @@ extension PaneContentKind {
         case .processStatus: "\u{2261}"
         case .systemMetrics: "\u{25A5}"
         case .lmStudioDashboard: "LM"
+        case .logs: "\u{2630}"
         case .unavailable: "?"
         }
     }
@@ -26,6 +27,7 @@ extension PaneContentKind {
         case .processStatus: "#5CC8B0"
         case .systemMetrics: "#B48EF0"
         case .lmStudioDashboard: "#F07FA8"
+        case .logs: "#E0C060"
         case .unavailable: "#9AA0A6"
         }
         return RGBColor(hex: hex)?.swiftUIColor ?? .gray
@@ -38,6 +40,7 @@ extension PaneContentKind {
         case .processStatus: String(localized: "Live process list.", comment: "Project Editor: Process Status view blurb")
         case .systemMetrics: String(localized: "CPU, memory and GPU load for this Mac.", comment: "Project Editor: System Metrics view blurb")
         case .lmStudioDashboard: String(localized: "Loaded models and server status from LM Studio.", comment: "Project Editor: LM Studio view blurb")
+        case .logs: String(localized: "This Mac's log, filtered by a predicate.", comment: "Project Editor: Logs view blurb")
         case .unavailable: String(localized: "This view needs a newer Batty. It is kept as is.", comment: "Project Editor: blurb for a stored view kind this Batty doesn't know")
         }
     }
@@ -716,6 +719,7 @@ private struct PanePreview: View {
                         PaneCard(
                             slot: slot,
                             pane: pane,
+                            kind: model.editorKind(of: pane),
                             tabs: model.tabSummaries(slot: slot),
                             isSelected: slot == model.selectedSlot
                         ) {
@@ -765,25 +769,32 @@ private struct KindBadge: View {
 private struct PaneCard: View {
     let slot: Int
     let pane: ProjectPane
+    /// `pane.kind`, or `.unavailable` for a stored kind this build doesn't offer.
+    let kind: PaneContentKind
     let tabs: [ProjectEditorTabSummary]
     let isSelected: Bool
     let onSelect: () -> Void
 
+    private var storedKindName: String? {
+        if let stored = pane.unrecognized?.kind, !stored.isEmpty { return stored }
+        return kind != pane.kind ? pane.kind.rawValue : nil
+    }
+
     private var title: String {
-        guard let stored = pane.unrecognized?.kind, !stored.isEmpty else { return pane.kind.displayName }
-        return String(localized: "\(pane.kind.displayName) (\(stored))", comment: "Project Editor: Pane card title for a stored view kind this Batty doesn't know; the argument is the stored kind")
+        guard let stored = storedKindName else { return kind.displayName }
+        return String(localized: "\(kind.displayName) (\(stored))", comment: "Project Editor: Pane card title for a stored view kind this Batty doesn't know; the argument is the stored kind")
     }
 
     var body: some View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    KindBadge(kind: pane.kind)
+                    KindBadge(kind: kind)
                     Text(title).fontWeight(.semibold).lineLimit(1)
                     Spacer(minLength: 4)
                     Text("Pane \(slot + 1)").font(.caption).foregroundStyle(.secondary)
                 }
-                switch pane.kind {
+                switch kind {
                 case .terminal:
                     HStack(spacing: 4) {
                         ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
@@ -808,8 +819,8 @@ private struct PaneCard: View {
                     let relative = pane.repositoryPath.map { $0 == "." ? "" : $0 } ?? ""
                     Text(String(localized: "Repository: root/\(relative)", comment: "Project Editor: Git Status Pane card; the argument is the relative folder"))
                         .foregroundStyle(.secondary)
-                case .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable:
-                    Text(pane.kind.projectEditorBlurb).foregroundStyle(.secondary)
+                case .processStatus, .systemMetrics, .lmStudioDashboard, .logs, .unavailable:
+                    Text(kind.projectEditorBlurb).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -848,7 +859,7 @@ private struct PaneInspector: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Shows").font(.caption).foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                        ForEach(PaneContentKind.projectSlotKinds, id: \.self) { kind in
+                        ForEach(PaneContentKind.projectSlotKinds(flags: model.featureFlags), id: \.self) { kind in
                             KindButton(kind: kind, isSelected: model.selectedPane?.kind == kind) {
                                 model.setKind(kind)
                             }
@@ -857,7 +868,8 @@ private struct PaneInspector: View {
                 }
 
                 if let pane = model.selectedPane {
-                    switch pane.kind {
+                    let kind = model.editorKind(of: pane)
+                    switch kind {
                     case .terminal:
                         if model.showsBackground {
                             PaneBackgroundRow(model: model, validation: validation, slot: model.selectedSlot)
@@ -873,11 +885,13 @@ private struct PaneInspector: View {
                             identifier: "project-editor.repository",
                             choose: { chooseFolder(tab: nil) }
                         )
+                    case .logs:
+                        LogsPaneSettings(model: model, validation: validation, pane: pane)
                     case .processStatus, .systemMetrics, .lmStudioDashboard:
-                        Text("\(pane.kind.projectEditorBlurb) Nothing to set up for this view.")
+                        Text("\(kind.projectEditorBlurb) Nothing to set up for this view.")
                             .foregroundStyle(.secondary)
                     case .unavailable:
-                        Text(String(localized: "\(pane.kind.projectEditorBlurb) Choose another view above to replace it.", comment: "Project Editor: inspector for a stored view kind this Batty doesn't know"))
+                        Text(String(localized: "\(kind.projectEditorBlurb) Choose another view above to replace it.", comment: "Project Editor: inspector for a stored view kind this Batty doesn't know"))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -922,6 +936,43 @@ private struct KindButton: View {
         .accessibilityLabel(Text(kind.displayName))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("project-editor.kind.\(kind.projectEditorIdentifier)")
+    }
+}
+
+private struct LogsPaneSettings: View {
+    let model: ProjectEditorViewModel
+    let validation: ProjectEditorValidation
+    let pane: ProjectPane
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(String(localized: "Predicate", comment: "Project Editor: Logs Pane setting")).font(.caption).foregroundStyle(.secondary)
+            TextField(
+                String(localized: "Predicate", comment: "Project Editor: Logs Pane setting"),
+                text: Binding(get: { model.selectedPane?.logPredicate ?? "" }, set: { model.setLogPredicate($0) }),
+                prompt: Text(verbatim: "subsystem == \"com.example\"")
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .font(.system(.body, design: .monospaced))
+            .accessibilityIdentifier("project-editor.log-predicate")
+            if let warning = validation.warnings[.logPredicate(slot: model.selectedSlot)] {
+                Text(warning).font(.caption).foregroundStyle(.orange)
+            }
+            Picker(
+                String(localized: "Level", comment: "Project Editor: Logs Pane setting"),
+                selection: Binding(
+                    get: { pane.logLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default },
+                    set: { model.setLogLevel($0) }
+                )
+            ) {
+                ForEach(LogsQueryLevel.allCases, id: \.self) { level in
+                    Text(level.displayName).tag(level)
+                }
+            }
+            .fixedSize()
+            .accessibilityIdentifier("project-editor.log-level")
+        }
     }
 }
 

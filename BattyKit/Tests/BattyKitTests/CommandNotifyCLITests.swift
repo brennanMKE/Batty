@@ -12,7 +12,7 @@ nonisolated struct CommandNotifyCLITests {
         #expect(CommandNotifyCLI.validationError(notify: false, command: nil, view: nil) == nil)
     }
 
-    @Test(arguments: PaneContentKind.paneSplitKinds.filter { $0 != .terminal })
+    @Test(arguments: PaneContentKind.paneSplitKinds(flags: .current).filter { $0 != .terminal })
     func notifyIsRejectedWithEveryNonTerminalView(kind: PaneContentKind) {
         #expect(CommandNotifyCLI.validationError(notify: true, command: "x", view: kind) == "--notify is not valid with --view \(kind.rawValue)")
     }

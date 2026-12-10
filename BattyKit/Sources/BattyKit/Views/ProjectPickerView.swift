@@ -29,6 +29,7 @@ struct ProjectPickerView: View {
         projects: @escaping () -> [Project],
         openProjectIDs: @escaping () -> Set<UUID>,
         homeDirectory: String = NSHomeDirectory(),
+        flags: FeatureFlags,
         rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
         onAction: @escaping (ProjectPickerAction) -> Void,
         onSetShared: @escaping (UUID, Bool) -> Void,
@@ -37,7 +38,7 @@ struct ProjectPickerView: View {
         onCancel: @escaping () -> Void
     ) {
         _base = State(initialValue: ProjectPickerModel(
-            projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, rootExists: rootExists))
+            projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags, rootExists: rootExists))
         self.projects = projects
         self.openProjectIDs = openProjectIDs
         self.onAction = onAction

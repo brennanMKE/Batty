@@ -148,6 +148,12 @@ struct ProjectDraft: Equatable {
                     let path = Self.normalizedRelativePath(pane.repositoryPath)
                     normalized.repositoryPath = path == "." ? nil : path
                     normalized.clearTerminalOnlyFields()
+                case .logs:
+                    normalized.tabs = []
+                    normalized.repositoryPath = nil
+                    normalized.clearTerminalOnlyFields()
+                    let predicate = pane.logPredicate ?? ""
+                    normalized.logPredicate = predicate.allSatisfy(\.isWhitespace) ? nil : predicate
                 case .processStatus, .systemMetrics, .lmStudioDashboard:
                     normalized.tabs = []
                     normalized.repositoryPath = nil

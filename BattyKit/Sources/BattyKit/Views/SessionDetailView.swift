@@ -117,6 +117,7 @@ public struct SessionDetailView: View {
             ProjectPickerView(
                 projects: { store.projectStore.projects },
                 openProjectIDs: { store.openProjectIDs },
+                flags: store.featureFlags,
                 onAction: { action in
                     afterProjectPicker = action
                     windowRuntime.projectPickerShown = false

@@ -39,6 +39,9 @@ public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, Ca
     case lmStudioDashboard = "lm-studio-dashboard"
     /// #0314 — `docs/design/system-metrics-view.md` (not yet approved).
     case systemMetrics = "system-metrics"
+    /// #0885 — this Mac's unified log, filtered by a predicate. Offered only
+    /// with the `remoteViews` flag until 1.7.0 ships (`isOffered(flags:)`).
+    case logs
     /// Stands in for a stored Pane kind this build doesn't know, which the
     /// Project keeps as it was read. No user or CLI can choose or create it:
     /// it is in neither `paneSplitKinds` nor `projectSlotKinds`, and the XPC
@@ -74,13 +77,28 @@ public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, Ca
         case .processStatus: return "Process Status"
         case .lmStudioDashboard: return "LM Studio Dashboard"
         case .systemMetrics: return "System Metrics"
+        case .logs: return "Logs"
         case .unavailable: return "Unavailable View"
         }
     }
 
-    /// Kinds `batty pane split --view` accepts: every kind but `.unavailable`.
-    public static var paneSplitKinds: [PaneContentKind] { allCases.filter { $0 != .unavailable } }
+    /// Whether a user, the CLI or a Project may choose this kind in a build
+    /// with `flags`: never `.unavailable`, and `.logs` only with `remoteViews`.
+    public func isOffered(flags: FeatureFlags) -> Bool {
+        switch self {
+        case .unavailable: return false
+        case .logs: return flags.remoteViews
+        default: return true
+        }
+    }
 
-    /// Kinds a Project slot can hold: every kind but `.unavailable`.
-    public static var projectSlotKinds: [PaneContentKind] { allCases.filter { $0 != .unavailable } }
+    /// Kinds `batty pane split --view` accepts in a build with `flags`.
+    public static func paneSplitKinds(flags: FeatureFlags) -> [PaneContentKind] {
+        allCases.filter { $0.isOffered(flags: flags) }
+    }
+
+    /// Kinds a Project slot can hold in a build with `flags`.
+    public static func projectSlotKinds(flags: FeatureFlags) -> [PaneContentKind] {
+        allCases.filter { $0.isOffered(flags: flags) }
+    }
 }

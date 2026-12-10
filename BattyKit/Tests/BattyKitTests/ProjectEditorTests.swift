@@ -1091,12 +1091,34 @@ struct ProjectEditorLayoutTests {
         #expect(saved.layout.panes.map(\.kind) == [.terminal, .terminal])
         #expect(saved.layout.panes.allSatisfy { $0.unrecognized == nil })
         let data = try Data(contentsOf: fixture.projectsFile)
-        #expect(!String(decoding: data, as: UTF8.self).contains("\"logs\""))
+        #expect(!String(decoding: data, as: UTF8.self).contains("\"future-view\""))
     }
 
     @Test func everyKindIsOfferedAndLMStudioUsesItsDisplayName() {
-        #expect(PaneContentKind.projectSlotKinds.count == 5)
+        #expect(PaneContentKind.projectSlotKinds(flags: FeatureFlags(sharedProjectImages: false)).count == 5)
+        #expect(PaneContentKind.projectSlotKinds(flags: FeatureFlags(sharedProjectImages: false, remoteViews: true)).count == 6)
         #expect(PaneContentKind.lmStudioDashboard.displayName == "LM Studio Dashboard")
+    }
+
+    @Test func logsSlotSetsPredicateAndLevel() throws {
+        let fixture = try EditorFixture()
+        let store = fixture.store()
+        let project = fixture.richProject()
+        try store.upsert(project)
+        let model = fixture.model(store: store, selecting: project.id)
+        model.selectSlot(1)
+        model.setKind(.logs)
+        model.setLogPredicate(#"subsystem == "com.example""#)
+        model.setLogLevel(.debug)
+        let saved = try #require(model.save())
+        let pane = saved.layout.panes[1]
+        #expect(pane.kind == .logs)
+        #expect(pane.logPredicate == #"subsystem == "com.example""#)
+        #expect(pane.logLevel == "debug")
+        #expect(pane.repositoryPath == nil)
+        #expect(fixture.reloaded().project(id: project.id)?.layout.panes[1] == pane)
+        model.setLogLevel(.default)
+        #expect(model.selectedPane?.logLevel == nil)
     }
 
     @Test func tabsAddAndRemoveButTheLastCannotGo() throws {

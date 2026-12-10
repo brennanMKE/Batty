@@ -194,7 +194,7 @@ struct ProjectStoreTests {
 
         let store = ProjectStore(fileURL: url)
         #expect(store.projects.map(\.id) == [newer.id, good.id])
-        #expect(store.projects.first?.layout.panes.last?.unrecognized?.kind == "logs")
+        #expect(store.projects.first?.layout.panes.last?.unrecognized?.kind == "future-view")
         try store.upsert(project("Other"))
 
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
