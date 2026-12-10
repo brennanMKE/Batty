@@ -2,6 +2,7 @@
 
 import BattyXPCCore
 import BelfryIdentity
+import BelfryProtocol
 import Darwin
 import Foundation
 import GatewayProtocol
@@ -37,6 +38,8 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
             var lastWorking: GatewayServerAddress?
             /// The user's name for the server; never sent to it.
             var shortName: String?
+            /// What the server's `ServerInfo` last said.
+            var details: GatewayServerDetails?
         }
 
         var version = 1
@@ -95,7 +98,7 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
                 return GatewayPairedServer(
                     pin: device.pin.hex, name: device.name, pairedAt: device.pairedAt, lastConnectedAt: device.lastConnectedAt,
                     addresses: entry?.addresses ?? [], lastWorkingAddress: entry?.lastWorking,
-                    shortName: entry?.shortName
+                    shortName: entry?.shortName, details: entry?.details
                 )
             }
         }
@@ -163,6 +166,17 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
         if !entry.addresses.contains(address) { entry.addresses.append(address) }
         entry.lastWorking = address
+        try update(pin.hex, entry)
+    }
+
+    /// Keeps what `info` says about the server, in the address file only. Does
+    /// nothing when the server is no longer paired, so a removed entry stays removed.
+    public func recordInfo(_ info: ServerInfo, pin: KeyPin, at date: Date) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard devices.device(for: pin) != nil else { return }
+        var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
+        entry.details = GatewayServerDetails(info: info, at: date)
         try update(pin.hex, entry)
     }
 

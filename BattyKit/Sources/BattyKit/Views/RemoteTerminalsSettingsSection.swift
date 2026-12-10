@@ -156,7 +156,7 @@ private struct RemoteServerRow: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(row.shortName)
+                    Text(RemoteServerDetailsText.title(shortName: row.shortName, details: row.details))
                         .font(.headline)
                     if defaultControls == .clearDefault {
                         Text("Default", comment: "Settings › Paired Servers: caption on the server quick remote creates use")
@@ -166,6 +166,8 @@ private struct RemoteServerRow: View {
                 }
                 Group {
                     if let hostLine = row.hostLine { Text(hostLine) }
+                    if let platformLine = RemoteServerDetailsText.platformLine(row.details) { Text(platformLine) }
+                    if let servicesLine = RemoteServerDetailsText.servicesLine(row.details) { Text(servicesLine) }
                     if let date = row.lastConnectedAt {
                         Text("Last connected \(date, format: .relative(presentation: .named))")
                     } else {

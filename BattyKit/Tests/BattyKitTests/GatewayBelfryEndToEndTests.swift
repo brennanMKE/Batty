@@ -79,6 +79,9 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
 /// The gateway on its real path (`BelfryClients.live`, mutual TLS) against a
 /// `BelfryServer` on 127.0.0.1:0.
 nonisolated final class EndToEndHarness: @unchecked Sendable {
+    static let platform = ServerPlatform(os: .macOS, osVersion: "26.1.0", architecture: "arm64", hostName: "loopback")
+    static let capabilities = ["host/1", "logs/1+macos"]
+
     let gateway: DeviceIdentity
     let serverIdentity: DeviceIdentity
     let devices: InMemoryPairedDeviceStore
@@ -123,7 +126,8 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         self.coordinator = coordinator
         server = BelfryServer(
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
-                                     info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex)),
+                                     info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
+                                                      platform: Self.platform, capabilities: Self.capabilities)),
             provider: provider, devices: devices, pairing: coordinator, limiter: TerminalLimiter(limits: limits, now: { now })
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()
@@ -221,6 +225,9 @@ nonisolated struct GatewayBelfryEndToEndTests {
         }
         #expect(device.keyHash == harness.gateway.pin.hex)
         #expect(device.permissions == ["controlOwn", "observeOthers"])
+        let details = try harness.folder.store().servers().first?.details
+        #expect(details?.platform == EndToEndHarness.platform)
+        #expect(details?.capabilities == EndToEndHarness.capabilities)
         await harness.shutdown()
     }
 

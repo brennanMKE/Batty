@@ -173,10 +173,38 @@ struct RemoteServersModelTests {
         calls.answer("info", with: .success(.info(ServerInfo(name: "gordon", serverVersion: "0.9", keyHash: "aa11"))))
         await model.check(pin: "aa11")
         #expect(model.checkResults["aa11"] == .ok("Reachable: gordon, Belfry 0.9"))
-        #expect(calls.calls == [.info(GatewayServerTarget(pin: "aa11"))])
+        #expect(calls.calls == [.info(GatewayServerTarget(pin: "aa11")), .servers])
         calls.answer("info", with: .failure(.transport(domain: NSURLErrorDomain, code: -1004, message: "refused")))
         await model.check(pin: "aa11")
         #expect(model.checkResults["aa11"] == .failed("Not reachable (refused)"))
+        #expect(calls.calls == [.info(GatewayServerTarget(pin: "aa11")), .servers, .info(GatewayServerTarget(pin: "aa11"))])
+    }
+
+    static let details = GatewayServerDetails(
+        serverVersion: "0.9",
+        platform: ServerPlatform(os: .macOS, osVersion: "26.1.0", architecture: "arm64", hostName: "gordon"),
+        capabilities: ["host/1"], learnedAt: date
+    )
+
+    @Test func reloadCarriesDetailsIntoRows() async {
+        let model = model()
+        var gordon = Self.gordon
+        gordon.details = Self.details
+        calls.answer("servers", with: .success(.servers([gordon, Self.joe])))
+        await model.reload()
+        #expect(model.servers.map(\.details) == [Self.details, nil])
+    }
+
+    @Test func checkRefreshesTheRowFromTheGateway() async {
+        let model = model()
+        await model.reload()
+        #expect(model.servers.first?.details == nil)
+        var gordon = Self.gordon
+        gordon.details = Self.details
+        calls.answer("servers", with: .success(.servers([gordon, Self.joe])))
+        calls.answer("info", with: .success(.info(ServerInfo(name: "gordon", serverVersion: "0.9", keyHash: "aa11"))))
+        await model.check(pin: "aa11")
+        #expect(model.servers.first?.details == Self.details)
     }
 
     @Test func addServerHandsOffToPairingWithAddressAndName() async {

@@ -52,6 +52,7 @@ final class RemoteServersModel {
         var hostLine: String?
         var lastConnectedAt: Date?
         var advertisedName: String
+        var details: GatewayServerDetails? = nil
         var id: String { pin }
     }
 
@@ -114,7 +115,8 @@ final class RemoteServersModel {
                     shortName: names[server.pin] ?? server.name,
                     hostLine: (server.lastWorkingAddress ?? server.addresses.first).map(Self.hostLine),
                     lastConnectedAt: server.lastConnectedAt,
-                    advertisedName: server.name
+                    advertisedName: server.name,
+                    details: server.details
                 )
             }
             loadError = nil
@@ -169,6 +171,7 @@ final class RemoteServersModel {
             let reply = try await calls.call(.info(GatewayServerTarget(pin: pin)))
             if case .info(let info) = reply {
                 checkResults[pin] = .ok("Reachable: \(info.name), Belfry \(info.serverVersion)")
+                await reload()
             } else {
                 checkResults[pin] = .failed("The background helper sent an unexpected reply.")
             }

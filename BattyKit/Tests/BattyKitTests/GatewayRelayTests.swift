@@ -107,6 +107,60 @@ nonisolated struct GatewayRelayTests {
         harness.client.stop()
     }
 
+    static let linuxInfo = ServerInfo(
+        name: "box", serverVersion: "0.9.0", keyHash: "aa11",
+        platform: ServerPlatform(os: .linux, osVersion: "6.8.0", architecture: "x86_64", hostName: "box"),
+        capabilities: ["host/1", "logs/1+journald"]
+    )
+
+    @Test func infoCallRecordsServerDetails() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo = Self.linuxInfo
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let details = try harness.folder.store().servers().first?.details
+        #expect(details == GatewayServerDetails(info: Self.linuxInfo, at: RelayHarness.now))
+        #expect(details?.learnedAt == RelayHarness.now)
+        harness.client.stop()
+    }
+
+    @Test func failedInfoKeepsTheLastDetails() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo = Self.linuxInfo
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let before = try #require(try harness.folder.store().servers().first?.details)
+        harness.fake.fail(with: URLError(.cannotConnectToHost))
+        guard case .failure = await harness.call(.info(RelayHarness.target)) else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(try harness.folder.store().servers().first?.details == before)
+        harness.client.stop()
+    }
+
+    @Test func otherCallsDoNotTouchDetails() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo = Self.linuxInfo
+        try await harness.connect()
+        _ = try await harness.call(.terminals(RelayHarness.target, labels: [:])).get()
+        _ = try await harness.call(.device(RelayHarness.target)).get()
+        #expect(try harness.folder.store().servers().first?.details == nil)
+        harness.client.stop()
+    }
+
+    @Test func refreshInfoIgnoresFailure() async throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: RelayHarness.now), address: RelayHarness.address)
+        let fake = FakeBelfryServer()
+        fake.fail(with: URLError(.cannotConnectToHost))
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _ in fake }, now: { RelayHarness.now })
+        await relay.refreshInfo(pinHex: RelayHarness.serverPin.hex)
+        #expect(fake.calls == [.info])
+        #expect(store.servers().first?.details == nil)
+    }
+
     @Test func transportErrorsReachTheApp() async throws {
         let harness = try RelayHarness()
         try await harness.connect()

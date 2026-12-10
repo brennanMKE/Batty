@@ -73,8 +73,10 @@ public nonisolated struct GatewayPairedServer: Codable, Sendable, Equatable {
     public var lastWorkingAddress: GatewayServerAddress?
     /// The user's name for the server, kept by the gateway and never sent to it.
     public var shortName: String?
+    /// What the gateway last learned from the server's `ServerInfo`; nil when it never has.
+    public var details: GatewayServerDetails?
 
-    public init(pin: String, name: String, pairedAt: Date, lastConnectedAt: Date?, addresses: [GatewayServerAddress], lastWorkingAddress: GatewayServerAddress?, shortName: String? = nil) {
+    public init(pin: String, name: String, pairedAt: Date, lastConnectedAt: Date?, addresses: [GatewayServerAddress], lastWorkingAddress: GatewayServerAddress?, shortName: String? = nil, details: GatewayServerDetails? = nil) {
         self.pin = pin
         self.name = name
         self.pairedAt = pairedAt
@@ -82,6 +84,27 @@ public nonisolated struct GatewayPairedServer: Codable, Sendable, Equatable {
         self.addresses = addresses
         self.lastWorkingAddress = lastWorkingAddress
         self.shortName = shortName
+        self.details = details
+    }
+}
+
+/// A paired server's version, platform and capabilities from its `ServerInfo`, as last
+/// learned. `capabilities` is kept as sent, including entries Batty can't parse.
+public nonisolated struct GatewayServerDetails: Codable, Sendable, Equatable {
+    public var serverVersion: String
+    public var platform: ServerPlatform?
+    public var capabilities: [String]?
+    public var learnedAt: Date
+
+    public init(serverVersion: String, platform: ServerPlatform?, capabilities: [String]?, learnedAt: Date) {
+        self.serverVersion = serverVersion
+        self.platform = platform
+        self.capabilities = capabilities
+        self.learnedAt = learnedAt
+    }
+
+    public init(info: ServerInfo, at date: Date) {
+        self.init(serverVersion: info.serverVersion, platform: info.platform, capabilities: info.capabilities, learnedAt: date)
     }
 }
 

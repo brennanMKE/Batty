@@ -3,6 +3,7 @@
 import BattyGatewayCore
 import BattyXPCCore
 import BelfryIdentity
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Testing
@@ -311,6 +312,78 @@ nonisolated struct PairedServerStoreTests {
         let servers = try folder.store().servers()
         #expect(servers.first?.addresses == [Self.manual])
         #expect(servers.first?.shortName == nil)
+    }
+
+    static let learnedAt = Date(timeIntervalSince1970: 1_800_000_500)
+    static let macInfo = ServerInfo(
+        name: "mini", serverVersion: "0.9.0", keyHash: "aa11",
+        platform: ServerPlatform(os: .macOS, osVersion: "26.1.0", architecture: "arm64", hostName: "mini"),
+        capabilities: ["host/1", "logs/1+macos", "bogus"]
+    )
+
+    @Test func recordInfoStoresPlatformAndCapabilitiesAndSurvivesReopen() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        try store.recordInfo(Self.macInfo, pin: Self.device.pin, at: Self.learnedAt)
+        let details = try #require(try folder.store().servers().first?.details)
+        #expect(details == GatewayServerDetails(serverVersion: "0.9.0", platform: Self.macInfo.platform, capabilities: ["host/1", "logs/1+macos", "bogus"], learnedAt: Self.learnedAt))
+    }
+
+    @Test func recordInfoFromAnOlderServerKeepsVersionWithoutPlatform() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        try store.recordInfo(ServerInfo(name: "mini", serverVersion: "0.5.0", keyHash: "aa11"), pin: Self.device.pin, at: Self.learnedAt)
+        let details = try #require(store.servers().first?.details)
+        #expect(details.serverVersion == "0.5.0")
+        #expect(details.platform == nil)
+        #expect(details.capabilities == nil)
+    }
+
+    @Test func recordInfoForAnUnpairedPinWritesNothing() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        try store.recordInfo(Self.macInfo, pin: KeyPin(hex: "bb22"), at: Self.learnedAt)
+        #expect(!String(decoding: try Data(contentsOf: folder.addresses), as: UTF8.self).contains("bb22"))
+        #expect(store.servers().first?.details == nil)
+    }
+
+    @Test func oldAddressFileWithoutDetailsStillOpens() throws {
+        let folder = PairedServerFolder()
+        try folder.store().save(Self.device, address: nil)
+        let json = """
+        {"servers":{"aa11":{"addresses":[{"host":"127.0.0.1","kind":"manual","port":7443}],"shortName":"joe"}},"version":1}
+        """
+        try Data(json.utf8).write(to: folder.addresses)
+        let servers = try folder.store().servers()
+        #expect(servers.first?.shortName == "joe")
+        #expect(servers.first?.details == nil)
+    }
+
+    @Test func removeDropsTheServerDetails() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        try store.recordInfo(Self.macInfo, pin: Self.device.pin, at: Self.learnedAt)
+        try store.remove(pin: Self.device.pin)
+        try store.save(Self.device, address: Self.manual)
+        #expect(store.servers().first?.details == nil)
+    }
+
+    @Test func saveRenameAndRecordSuccessKeepDetails() throws {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(Self.device, address: Self.manual)
+        try store.recordInfo(Self.macInfo, pin: Self.device.pin, at: Self.learnedAt)
+        let before = try #require(store.servers().first?.details)
+        try store.save(Self.device, address: Self.tailnet, shortName: "joe")
+        #expect(store.servers().first?.details == before)
+        try store.rename(pin: Self.device.pin, to: "jim")
+        #expect(store.servers().first?.details == before)
+        try store.recordSuccess(pin: Self.device.pin, address: Self.tailnet, at: Self.learnedAt.addingTimeInterval(60))
+        #expect(try folder.store().servers().first?.details == before)
     }
 
     @Test func removeDropsTheShortName() throws {

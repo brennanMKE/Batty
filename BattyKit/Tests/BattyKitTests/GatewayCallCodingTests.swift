@@ -111,6 +111,24 @@ nonisolated struct GatewayCallCodingTests {
         #expect(server.name == "mini")
     }
 
+    @Test func pairedServerWithoutDetailsDecodes() throws {
+        let json = #"{"pin":"aa11","name":"mini","pairedAt":"2027-01-15T08:00:00Z","addresses":[]}"#
+        let server = try BelfryJSON.decoder().decode(GatewayPairedServer.self, from: Data(json.utf8))
+        #expect(server.details == nil)
+    }
+
+    @Test func pairedServerDetailsRoundTrip() throws {
+        let details = GatewayServerDetails(
+            serverVersion: "0.9.0",
+            platform: ServerPlatform(os: .other("freebsd"), osVersion: "14.1", architecture: "amd64", hostName: "bsd"),
+            capabilities: ["host/1", "weird"], learnedAt: Self.date
+        )
+        let server = GatewayPairedServer(pin: "aa11", name: "bsd", pairedAt: Self.date, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, details: details)
+        let decoded = try BelfryJSON.decoder().decode(GatewayPairedServer.self, from: BelfryJSON.encoder().encode(server))
+        #expect(decoded == server)
+        #expect(decoded.details?.platform?.os == .other("freebsd"))
+    }
+
     @Test func belfryStoreErrorsMapToStoreErrors() {
         #expect(GatewayCallError(FilePairedDeviceStore.Error.unwritable("x")) == .storeUnwritable(reason: "x"))
         #expect(GatewayCallError(FilePairedDeviceStore.Error.unreadable("y")) == .storeUnreadable(reason: "y"))

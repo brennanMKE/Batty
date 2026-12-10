@@ -79,6 +79,14 @@ public nonisolated struct GatewayRelay: Sendable {
             } catch {
                 logger.error("couldn't record a success for \(prefix, privacy: .public): \(String(describing: error), privacy: .public)")
             }
+            if case .info(let info) = reply {
+                do {
+                    try store.recordInfo(info, pin: pin, at: now())
+                    logger.info("info \(prefix, privacy: .public): os \(info.platform?.os.rawValue ?? "none", privacy: .public), \(info.capabilities?.count ?? 0) capabilities")
+                } catch {
+                    logger.error("couldn't record the info for \(prefix, privacy: .public): \(String(describing: error), privacy: .public)")
+                }
+            }
             logger.info("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public): ok")
             return .success(reply)
         } catch {
@@ -86,6 +94,12 @@ public nonisolated struct GatewayRelay: Sendable {
             logger.notice("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public) failed: \(Self.summary(mapped), privacy: .public)")
             return .failure(mapped)
         }
+    }
+
+    /// Fetches the server's `ServerInfo` so its details are stored. A failure is
+    /// logged by `perform` and otherwise ignored.
+    public func refreshInfo(pinHex: String) async {
+        _ = await perform(.info(GatewayServerTarget(pin: pinHex)))
     }
 
     /// A call that changes only the store: no client is built.
