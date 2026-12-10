@@ -268,6 +268,7 @@ struct CommandPaletteViewActionTests {
             var view = CommandPaletteView(isPresented: .constant(true), store: AppStateStore())
             view.remoteMenuState = { state }
             #expect(!view.allCommands.contains { $0.id == "action:\(ShortcutAction.newRemoteTerminal.rawValue)" })
+            #expect(!view.allCommands.contains { $0.id == "action:\(ShortcutAction.createRemoteTerminal.rawValue)" })
         }
     }
 
@@ -278,5 +279,18 @@ struct CommandPaletteViewActionTests {
     @Test func paletteHasRemoteEntriesWithAServer() {
         let ids = remoteIDs(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [RemoteServerRef(pin: "aa11", name: "gordon")], denied: []))
         #expect(ids.contains("remote.list"))
+    }
+
+    @Test func paletteOneStepEntryCreatesThroughTheFolderRule() throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        var view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.remoteMenuState = { f.store.remoteMenuState() }
+        let command = try #require(view.allCommands.first { $0.id == "remote.new.aa11" })
+        #expect(command.keyHint == ShortcutsStore.shared.binding(for: .createRemoteTerminal).displayString)
+        command.action()
+        #expect(f.requests.last?.1 == .create(workingDirectory: "~/Developer/x", command: nil, labels: [:]))
+        #expect(f.firstPane.tabs.count == 2)
+        #expect(f.firstPane.activeTab?.isRemote == true)
     }
 }

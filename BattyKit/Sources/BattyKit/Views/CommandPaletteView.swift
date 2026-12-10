@@ -251,15 +251,22 @@ struct CommandPaletteView: View {
     private func remoteCommands() -> [PaletteCommand] {
         let state = remoteMenuState?() ?? .live(flags: store.featureFlags)
         let present = presentRemoteSheet
+        let focusedPane = store.keyWindowOrFirstRegistered()?.selectedSession?.focusedTerminalPane
+        let keyed = RemoteCreateRule.server(
+            creatable: RemoteTerminalsMenu.createServers(state.servers, denied: state.denied),
+            explicit: nil,
+            source: RemoteCreateRule.source(for: focusedPane?.activeTab),
+            lastUsedPin: RemoteCreateMemory.lastServerPin(store.preferences)
+        )
         return RemoteTerminalsMenu.paletteCommands(
             state: state,
-            hasTerminalPane: store.keyWindowOrFirstRegistered()?.selectedSession?.focusedTerminalPane != nil,
-            create: { server in
-                store.openRemoteTerminal(on: server, .create(workingDirectory: nil, command: nil, labels: [:]))
-            },
+            hasTerminalPane: focusedPane != nil,
+            create: { server in store.createRemoteTerminal(on: server) },
             showSheet: { runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil) } },
             showList: { runAfterDismiss { present?(.terminals) } },
-            sheetKeyHint: ShortcutsStore.shared.binding(for: .newRemoteTerminal).displayString
+            sheetKeyHint: ShortcutsStore.shared.binding(for: .newRemoteTerminal).displayString,
+            createKeyHint: ShortcutsStore.shared.binding(for: .createRemoteTerminal).displayString,
+            keyedPin: keyed?.pin
         )
     }
 
@@ -483,6 +490,8 @@ struct CommandPaletteView: View {
         case .newRemoteTerminal:
             // Gated actions get no catalog entry; `remoteCommands()` offers it.
             runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil, in: window) }
+        case .createRemoteTerminal:
+            store.createRemoteTerminal(in: window)
         }
     }
 }

@@ -9,6 +9,7 @@ struct PaneTabStrip<Chip: View>: View {
     @Bindable var pane: PaneRuntime
     let activeID: Binding<UUID?>
     let onAdd: () -> Void
+    var addMenuItems: [SlidingTabBarAddMenuItem] = []
     @ViewBuilder let chip: (TabRuntime, Bool, CGFloat) -> Chip
 
     @State private var stripWidth: CGFloat = 0
@@ -43,7 +44,8 @@ struct PaneTabStrip<Chip: View>: View {
                     items: $pane.tabs,
                     activeID: activeID,
                     onReorderCommit: nil,
-                    onAdd: onAdd
+                    onAdd: onAdd,
+                    addMenuItems: addMenuItems
                 ) { tab, isActive in
                     chip(tab, isActive, chipWidth)
                 }

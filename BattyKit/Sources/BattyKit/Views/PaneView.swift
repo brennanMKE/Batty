@@ -3,6 +3,7 @@
 import AppKit
 import GhosttyTerminal
 import OSLog
+import SlidingTabs
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -23,6 +24,7 @@ public struct PaneView: View {
     @Environment(\.paneFrameTracker) private var paneFrameTracker
     @State private var frameOwner = UUID()
     @State private var paneCloseFailureMessage: String?
+    @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteOptIn = false
 
     /// Header row height for both the terminal and non-terminal arms, pinned
     /// to match `SlidingTabBar`'s default `barHeight` (`SlidingTabs
@@ -176,7 +178,8 @@ public struct PaneView: View {
                 PaneTabStrip(
                     pane: pane,
                     activeID: activeIDBinding,
-                    onAdd: { addTabFromPlus() }
+                    onAdd: { addTabFromPlus() },
+                    addMenuItems: Self.plusMenuItems(appStore: appStore, paneID: pane.id, optIn: remoteOptIn)
                 ) { tab, isActive, chipWidth in
                     BattyTabChip(
                         title: chipTitle(for: tab),
@@ -616,9 +619,15 @@ public struct PaneView: View {
         Divider()
 
         Button("Duplicate Tab") {
-            addTabFocusingPane(inheritingCWDFrom: tab)
+            if tab.isRemote {
+                appStore?.duplicateRemoteTab(tabID: tab.id)
+            } else {
+                addTabFocusingPane(inheritingCWDFrom: tab)
+            }
         }
-        .disabled(tab.isRemote)
+        .disabled(tab.remote.map { remote in
+            !(appStore.map { RemoteTerminalsMenu.canCreate(on: remote.server.pin, state: $0.remoteMenuState()) } ?? false)
+        } ?? false)
 
         Divider()
 
@@ -648,6 +657,36 @@ public struct PaneView: View {
 
     private func startupWaiting(for tab: TabRuntime) -> StartupCommandWaiting? {
         return tab.startupCommandWaiting
+    }
+
+    /// The Tab bar +'s context menu: New Tab and a one-step New Remote
+    /// Terminal in this Pane, only while the remote gate is open; otherwise
+    /// none, so a right-click does nothing. Pure: the actions run on click.
+    static func plusMenuItems(appStore: AppStateStore?, paneID: UUID, optIn: Bool) -> [SlidingTabBarAddMenuItem] {
+        guard let appStore else { return [] }
+        let directory = appStore.remoteServerDirectory
+        guard RemoteTerminalsMenu.isVisible(flags: appStore.featureFlags, optIn: optIn, servers: directory.servers) else { return [] }
+        let canCreate = !RemoteTerminalsMenu.createServers(directory.servers, denied: directory.createDenied).isEmpty
+        return [
+            SlidingTabBarAddMenuItem(
+                id: "newTab",
+                title: String(localized: "New Tab", comment: "Tab bar + context menu: add a local Tab"),
+                accessibilityIdentifier: "tab-bar-plus.newTab"
+            ) { [weak appStore] in
+                appStore?.addTabFromTabBarPlus(paneID: paneID, optionHeld: false)
+            },
+            SlidingTabBarAddMenuItem(
+                id: "createRemoteTerminal",
+                title: String(localized: "New Remote Terminal", comment: "Tab bar + context menu: create a remote terminal in this Pane at once"),
+                systemImage: "network",
+                isEnabled: canCreate,
+                accessibilityIdentifier: "tab-bar-plus.createRemoteTerminal"
+            ) { [weak appStore] in
+                if appStore?.createRemoteTerminal(paneID: paneID) == .unavailable {
+                    NSSound.beep()
+                }
+            },
+        ]
     }
 
     /// The Button action runs inside the click's event dispatch, so the

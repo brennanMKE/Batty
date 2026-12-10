@@ -48,7 +48,35 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.newRemoteTerminal.defaultBinding
             == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .option]).rawValue))
         #expect(ShortcutAction.newRemoteTerminal.displayName == "New Remote Terminal\u{2026}")
-        #expect(ShortcutAction.allCases.last == .newRemoteTerminal, "the catalog is append-only")
+    }
+
+    @Test func createRemoteTerminalDefaultsToControlCommandT() {
+        #expect(ShortcutAction.createRemoteTerminal.defaultBinding
+            == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue))
+        #expect(ShortcutAction.createRemoteTerminal.displayName == "New Remote Terminal")
+        #expect(ShortcutAction.allCases.last == .createRemoteTerminal, "the catalog is append-only")
+    }
+
+    @Test func createRemoteTerminalDefaultCollidesWithNoOtherDefault() {
+        let binding = ShortcutAction.createRemoteTerminal.defaultBinding
+        for action in ShortcutAction.allCases where action != .createRemoteTerminal {
+            #expect(action.defaultBinding != binding, "\(action.rawValue)")
+        }
+        #expect(!ShortcutsStore.reservedShortcuts.contains(binding))
+    }
+
+    /// The File item's ⌥ and ⌥⇧ alternates add one modifier to ⌃⌘T.
+    @Test func remoteSplitAlternateChordsAreFree() {
+        let alternates = [
+            ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control, .option]).rawValue),
+            ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control, .option, .shift]).rawValue),
+        ]
+        for binding in alternates {
+            for action in ShortcutAction.allCases {
+                #expect(action.defaultBinding != binding, "\(action.rawValue)")
+            }
+            #expect(!ShortcutsStore.reservedShortcuts.contains(binding))
+        }
     }
 
     @Test func newRemoteTerminalDefaultCollidesWithNoOtherDefault() {

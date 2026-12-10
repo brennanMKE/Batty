@@ -27,6 +27,8 @@ public final class RemoteTabModel {
     @ObservationIgnored private let clock: any SchedulingClock
     /// The pending delayed strip write; tests await it.
     @ObservationIgnored private(set) var stripTask: Task<Void, Never>?
+    /// Called once the server refuses to let this Mac create the terminal.
+    @ObservationIgnored var onCreateRefused: (@MainActor (RemoteServerRef) -> Void)?
 
     init(server: RemoteServerRef, clock: any SchedulingClock = SystemClock()) {
         self.server = server
@@ -74,6 +76,10 @@ public final class RemoteTabModel {
         guard connection != snapshot.connection else { return }
         connection = snapshot.connection
         updateStrip()
+        if case .stopped(.createFailed(let error)) = connection,
+           RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
+            onCreateRefused?(server)
+        }
     }
 
     private func updateStrip() {

@@ -39,7 +39,8 @@ public enum BattyShortcuts {
         if let candidate = makeCandidate(from: event, mods: mods) {
             let shortcuts = ShortcutsStore.shared
             for action in ShortcutAction.allCases
-            where shortcuts.binding(for: action) == candidate {
+            where shortcuts.binding(for: action) == candidate
+                && ShortcutAction.dispatches(action, isOpen: appStore.isShortcutGateOpen) {
                 run(action, appStore: appStore)
                 return true
             }
@@ -145,6 +146,10 @@ public enum BattyShortcuts {
                 NSSound.beep()
             case .presented:
                 break
+            }
+        case .createRemoteTerminal:
+            if appStore.createRemoteTerminal(in: window) == .unavailable {
+                NSSound.beep()
             }
         case .splitHorizontal:
             if let tree = window.selectedSession?.tree {

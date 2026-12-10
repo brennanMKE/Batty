@@ -34,6 +34,7 @@ public struct BattyCommands: Commands {
     /// #0696: File › Restart shows only with this opt-in and `FeatureFlags.ptyHost`.
     @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = false
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteTerminalsOptIn = false
+    @AppStorage(NewRemoteTerminalModel.lastServerPinKey) private var lastRemoteServerPin = ""
     @Environment(\.colorScheme) private var colorScheme
 
     /// The theme name for whichever appearance is currently active.
@@ -88,6 +89,35 @@ public struct BattyCommands: Commands {
     /// Session. A nil Session gives disabled items.
     private var saveSessionMenu: SaveSessionAsProjectMenuModel {
         SaveSessionAsProject.menuModel(store: store, session: keyWindow?.selectedSession)
+    }
+
+    /// File › New Remote Terminal, at once on `server`, and its ⌥ (Split
+    /// Right) and ⌥⇧ (Split Down) alternates. Unlike the Split items
+    /// (#0331), the alternates' chords ⌃⌥⌘T and ⌃⌥⇧⌘T are free, pinned by
+    /// `ShortcutsStoreTests.remoteSplitAlternateChordsAreFree`.
+    private func createRemoteTerminalButton(server: RemoteServerRef?, title: String, subtitle: String? = nil, keyed: Bool) -> some View {
+        Button {
+            logger.notice("File → New Remote Terminal")
+            store.createRemoteTerminal(on: server, in: actionWindow)
+        } label: {
+            Text(title)
+            if let subtitle {
+                Text(subtitle)
+            }
+        }
+        .keyboardShortcut(keyed ? shortcuts.keyboardShortcut(for: .createRemoteTerminal) : nil)
+        .modifierKeyAlternate(.option) {
+            Button(String(localized: "\(title) in Split Right", comment: "File menu: the Option alternate of New Remote Terminal; the title is New Remote Terminal or a server's short name")) {
+                logger.notice("File → New Remote Terminal in Split Right")
+                store.createRemoteTerminal(on: server, placement: .split(.horizontal), in: actionWindow)
+            }
+        }
+        .modifierKeyAlternate([.option, .shift]) {
+            Button(String(localized: "\(title) in Split Down", comment: "File menu: the Option-Shift alternate of New Remote Terminal; the title is New Remote Terminal or a server's short name")) {
+                logger.notice("File → New Remote Terminal in Split Down")
+                store.createRemoteTerminal(on: server, placement: .split(.vertical), in: actionWindow)
+            }
+        }
     }
 
     @ViewBuilder
@@ -207,7 +237,32 @@ public struct BattyCommands: Commands {
                 // Only with the flag, the opt-in and a paired server.
                 if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
                     let remoteTab = keyWindow?.selectedSession?.focusedTerminalPane?.activeTab
+                    let creatable = RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied)
+                    let ordered = RemoteCreateRule.menuOrder(creatable, lastUsedPin: lastRemoteServerPin)
+                    let keyed = RemoteCreateRule.server(creatable: creatable, explicit: nil, source: RemoteCreateRule.source(for: remoteTab), lastUsedPin: lastRemoteServerPin)
+                    let noPane = keyWindow?.selectedSession?.focusedTerminalPane == nil
                     Divider()
+
+                    if ordered.count > 1 {
+                        Menu {
+                            ForEach(ordered, id: \.pin) { server in
+                                createRemoteTerminalButton(server: server, title: server.name, keyed: server.pin == keyed?.pin)
+                            }
+                        } label: {
+                            Label("New Remote Terminal", systemImage: "network")
+                        }
+                        .accessibilityIdentifier("menu.file.createRemoteTerminal")
+                        .disabled(noPane)
+                    } else {
+                        createRemoteTerminalButton(
+                            server: ordered.first,
+                            title: String(localized: "New Remote Terminal"),
+                            subtitle: ordered.isEmpty ? String(localized: "No server lets this Mac create terminals") : nil,
+                            keyed: true
+                        )
+                        .accessibilityIdentifier("menu.file.createRemoteTerminal")
+                        .disabled(noPane || ordered.isEmpty)
+                    }
 
                     Button {
                         logger.notice("File → New Remote Terminal…")

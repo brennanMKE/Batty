@@ -89,6 +89,7 @@ nonisolated final class ShortcutsSettingsTests: XCTestCase {
 
         XCTAssertTrue(element(app, "shortcuts.row.newTab").waitForExistence(timeout: 5))
         XCTAssertFalse(element(app, "shortcuts.row.newRemoteTerminal").exists)
+        XCTAssertFalse(element(app, "shortcuts.row.createRemoteTerminal").exists)
     }
 
     @MainActor

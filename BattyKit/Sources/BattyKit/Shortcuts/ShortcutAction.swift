@@ -58,6 +58,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     case toggleSidebarStyle
     case jumpToLatestBell
     case newRemoteTerminal
+    case createRemoteTerminal
 
     public var id: String { rawValue }
 
@@ -101,6 +102,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
         case .toggleSidebarStyle: return String(localized: "Toggle Symbols-Only Sidebar")
         case .jumpToLatestBell: return String(localized: "Jump to Latest Unread Bell")
         case .newRemoteTerminal: return String(localized: "New Remote Terminal\u{2026}")
+        case .createRemoteTerminal: return String(localized: "New Remote Terminal")
         }
     }
 
@@ -198,16 +200,18 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
             return ShortcutBinding(key: "j", modifiers: EventModifiers([.command, .option]).rawValue)
         case .newRemoteTerminal:
             return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .option]).rawValue)
+        case .createRemoteTerminal:
+            return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue)
         }
     }
 
     /// The gate a gated action sits behind, or nil. While its gate is closed
     /// the action is left out of Settings › Shortcuts and the Command
-    /// Palette's catalog loop; its chord still dispatches, and `perform`
-    /// decides what it does then.
+    /// Palette's catalog loop, and its chord dispatches only when
+    /// `dispatchesWhileGateClosed`.
     public var gate: ShortcutGate? {
         switch self {
-        case .newRemoteTerminal:
+        case .newRemoteTerminal, .createRemoteTerminal:
             return .remoteTerminals
         default:
             return nil
@@ -216,6 +220,17 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
 
     public static func visible(_ actions: [ShortcutAction], isOpen: (ShortcutGate) -> Bool) -> [ShortcutAction] {
         actions.filter { $0.gate.map(isOpen) ?? true }
+    }
+
+    /// True for a gated action whose chord still acts while its gate is
+    /// closed (`perform` falls back to an ungated action). Any other gated
+    /// action's chord falls through to the terminal then.
+    public var dispatchesWhileGateClosed: Bool {
+        self == .newRemoteTerminal
+    }
+
+    public static func dispatches(_ action: ShortcutAction, isOpen: (ShortcutGate) -> Bool) -> Bool {
+        action.gate.map { isOpen($0) || action.dispatchesWhileGateClosed } ?? true
     }
 }
 

@@ -185,6 +185,26 @@ nonisolated final class TabChipRenderingTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "remote-terminal-sheet").firstMatch.exists)
     }
 
+    /// Right-clicking the Tab bar's + shows no context menu while Remote
+    /// Terminals is off (#0860).
+    @MainActor
+    func testRightClickPlusShowsNoMenuWhileRemoteTerminalsOff() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+
+        let plus = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'New tab'")).firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 5), "the New tab button must exist")
+
+        plus.rightClick()
+
+        for identifier in ["tab-bar-plus.newTab", "tab-bar-plus.createRemoteTerminal"] {
+            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: identifier).firstMatch.waitForExistence(timeout: 1),
+                           "\(identifier) must not appear with Remote Terminals off")
+        }
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     // MARK: - Home dir tab shows "~" by default — [[0142]] default case
 
     /// A fresh tab (likely at $HOME) shows a non-empty chip title.

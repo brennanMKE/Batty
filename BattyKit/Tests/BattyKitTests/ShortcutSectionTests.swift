@@ -55,26 +55,39 @@ struct ShortcutSectionTests {
             "newWindow", "exitShell",
             "resizeSplitLeft", "resizeSplitRight", "resizeSplitUp", "resizeSplitDown",
             "remindMe", "toggleReminders", "toggleSidebarStyle", "jumpToLatestBell",
-            "newRemoteTerminal",
+            "newRemoteTerminal", "createRemoteTerminal",
         ]
-        #expect(expected.count == 38)
+        #expect(expected.count == 39)
         #expect(Set(ShortcutAction.allCases.map(\.rawValue)) == expected)
     }
 
     @Test func gatedActionsAreHiddenWhenTheGateIsClosed() {
         let visible = ShortcutAction.visible(ShortcutAction.allCases, isOpen: { _ in false })
         #expect(!visible.contains(.newRemoteTerminal))
-        #expect(visible == ShortcutAction.allCases.filter { $0 != .newRemoteTerminal })
+        #expect(!visible.contains(.createRemoteTerminal))
+        #expect(visible == ShortcutAction.allCases.filter { $0.gate == nil })
     }
 
     @Test func gatedActionsAreShownWhenTheGateIsOpen() {
         #expect(ShortcutAction.visible(ShortcutAction.allCases, isOpen: { _ in true }) == ShortcutAction.allCases)
         #expect(ShortcutAction.visible(ShortcutSection.tabs.actions, isOpen: { $0 == .remoteTerminals }).contains(.newRemoteTerminal))
+        #expect(ShortcutAction.visible(ShortcutSection.tabs.actions, isOpen: { $0 == .remoteTerminals }).contains(.createRemoteTerminal))
     }
 
-    @Test func onlyRemoteActionsAreGated() {
+    @Test func onlyTheRemoteActionsAreGated() {
+        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal]
         for action in ShortcutAction.allCases {
-            #expect(action.gate == (action == .newRemoteTerminal ? .remoteTerminals : nil), "\(action.rawValue)")
+            #expect(action.gate == (remote.contains(action) ? .remoteTerminals : nil), "\(action.rawValue)")
+        }
+    }
+
+    @Test func onlyTheSheetActionDispatchesWhileGateClosed() {
+        #expect(!ShortcutAction.dispatches(.createRemoteTerminal, isOpen: { _ in false }))
+        #expect(ShortcutAction.dispatches(.newRemoteTerminal, isOpen: { _ in false }))
+        #expect(ShortcutAction.dispatches(.createRemoteTerminal, isOpen: { _ in true }))
+        #expect(ShortcutAction.dispatches(.newRemoteTerminal, isOpen: { _ in true }))
+        for action in ShortcutAction.allCases where action.gate == nil {
+            #expect(ShortcutAction.dispatches(action, isOpen: { _ in false }), "\(action.rawValue)")
         }
     }
 }

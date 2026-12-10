@@ -110,6 +110,7 @@ patching a row, so they stay checkable against source at a glance.
 |---|---|---|---|
 | `newTab` | New Tab | `Cmd-T` | `pane.addTab(inheritingCWDFrom: pane.activeTab)` |
 | `newRemoteTerminal` | New Remote Terminal… | `Cmd-Option-T` | `store.presentNewRemoteTerminal(paneID: nil, in: window)`; New Tab while the gate is closed |
+| `createRemoteTerminal` | New Remote Terminal | `Cmd-Ctrl-T` | `store.createRemoteTerminal(in: window)`: a remote Tab at once, by the folder rule; not consumed while the gate is closed |
 | `closeTab` | Close Tab | `Cmd-W` | `store.closeFocusedTab()` |
 | `previousTab` | Show Previous Tab | `Cmd-Shift-[` | `pane.selectPreviousTab()` |
 | `nextTab` | Show Next Tab | `Cmd-Shift-]` | `pane.selectNextTab()` |
@@ -185,11 +186,18 @@ The recorder accepts:
 to a feature that is off until the user opts in. While its gate is closed it
 is left out of Settings ▸ Shortcuts (including the "Used by …" collision
 warning), the Command Palette's `ShortcutAction.allCases` loop and Help's
-`05-shortcuts.md`, which ships in Prod. Its chord still dispatches:
+`05-shortcuts.md`, which ships in Prod. Its chord dispatches only when
+`ShortcutAction.dispatchesWhileGateClosed` is true (`ShortcutAction.dispatches`):
 `newRemoteTerminal` (gate `.remoteTerminals`: the flag, the opt-in and a
 paired server) acts as New Tab while the gate is closed, and with the gate
-open but no server allowing creates it beeps. It is the last case, so a user
-binding of another action to the same chord wins (#0852).
+open but no server allowing creates it beeps (#0852). `createRemoteTerminal`
+(⌃⌘T) is not consumed while the gate is closed, so the chord reaches the
+terminal program; with the gate open but no server allowing creates it beeps
+(#0860). The File item's ⌥ (*in Split Right*) and ⌥⇧ (*in Split Down*)
+alternates are `modifierKeyAlternate` menu items, not catalog actions; their
+chords derive from `createRemoteTerminal`'s binding (⌃⌥⌘T and ⌃⌥⇧⌘T by
+default), which no other default or reserved shortcut uses. The gated actions are the last cases, so a user binding of another
+action to the same chord wins.
 
 Related issues per action: `closeTab` → `#0062`; `newSession` → `#0063`;
 `exitShell` → `#0309`; `resizeSplitLeft`/`resizeSplitRight`/`resizeSplitUp`/

@@ -206,6 +206,10 @@ public final class AppStateStore {
 
     /// The paired servers the remote gate reads. Tests replace it.
     @ObservationIgnored var remoteServerDirectory: RemoteServerDirectory = .shared
+    /// Builds every one-step remote create's spec; tests swap in a fake channel.
+    @ObservationIgnored var remoteTabSpecFactory: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = {
+        RemoteTabSpec(server: $0, request: $1)
+    }
 
     /// Every tracked server, app-wide (#0691).
     public let servers = ServerRegistry()

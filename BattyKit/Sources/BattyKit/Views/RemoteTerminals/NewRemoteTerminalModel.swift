@@ -7,7 +7,7 @@ import Observation
 @MainActor
 @Observable
 final class NewRemoteTerminalModel {
-    static let lastServerPinKey = "co.sstools.Batty.remoteTerminals.lastServerPin"
+    static let lastServerPinKey = RemoteCreateMemory.lastServerPinKey
 
     let servers: [RemoteServerRef]
     var selectedPin: String?
@@ -36,7 +36,9 @@ final class NewRemoteTerminalModel {
     /// True when a Tab opened.
     func open(using opener: (RemoteServerRef, RemoteTerminalRequest, UUID?) -> TabRuntime?, paneID: UUID?) -> Bool {
         guard let (server, request) = request(), opener(server, request, paneID) != nil else { return false }
-        defaults.set(server.pin, forKey: Self.lastServerPinKey)
+        var folder: String?
+        if case .create(let workingDirectory, _, _) = request { folder = workingDirectory }
+        RemoteCreateMemory.record(pin: server.pin, folder: folder, defaults: defaults)
         return true
     }
 }

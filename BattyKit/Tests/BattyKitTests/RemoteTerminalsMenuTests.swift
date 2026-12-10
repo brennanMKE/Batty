@@ -83,4 +83,28 @@ struct RemoteTerminalsMenuTests {
         #expect(ids.contains("remote.new.sheet"))
         #expect(ids.contains("remote.list"))
     }
+    private func hinted(_ state: RemoteMenuState, keyedPin: String?) -> [PaletteCommand] {
+        RemoteTerminalsMenu.paletteCommands(state: state, hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
+                                            sheetKeyHint: "\u{2325}\u{2318}T", createKeyHint: "\u{2303}\u{2318}T", keyedPin: keyedPin)
+    }
+
+    @Test func oneStepEntryCarriesTheCreateKeyHint() throws {
+        let entry = try #require(hinted(state(), keyedPin: nil).first { $0.id == "remote.new.aa11" })
+        #expect(entry.keyHint == "\u{2303}\u{2318}T")
+        let empty = RemoteTerminalsMenu.paletteCommands(state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {}, createKeyHint: "")
+        #expect(try #require(empty.first { $0.id == "remote.new.aa11" }).keyHint == nil)
+    }
+
+    @Test func onlyTheKeyedServersEntryCarriesTheHint() {
+        let commands = hinted(state(servers: [Self.gordon, Self.joe]), keyedPin: "bb22")
+        #expect(commands.first { $0.id == "remote.new.aa11" }?.keyHint == nil)
+        #expect(commands.first { $0.id == "remote.new.bb22" }?.keyHint == "\u{2303}\u{2318}T")
+        #expect(commands.first { $0.id == "remote.new.sheet" }?.keyHint == "\u{2325}\u{2318}T")
+    }
+
+    @Test func paletteIdsAreUnchanged() {
+        let s = state(servers: [Self.gordon, Self.joe])
+        #expect(hinted(s, keyedPin: "aa11").map(\.id) == commands(s).map(\.id))
+        #expect(hinted(s, keyedPin: "aa11").map(\.title) == commands(s).map(\.title))
+    }
 }

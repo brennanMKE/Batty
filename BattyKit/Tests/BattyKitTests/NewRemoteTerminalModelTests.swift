@@ -66,6 +66,22 @@ struct NewRemoteTerminalModelTests {
         #expect(defaults.string(forKey: NewRemoteTerminalModel.lastServerPinKey) == "bb22")
     }
 
+    @Test func openRecordsTheFolderForTheServer() {
+        let model = model(preselected: "bb22")
+        model.folder = " ~/src "
+        #expect(model.open(using: { _, _, _ in TabRuntime() }, paneID: nil))
+        #expect(RemoteCreateMemory.lastFolder(forPin: "bb22", defaults: defaults) == "~/src")
+        #expect(RemoteCreateMemory.lastFolder(forPin: "aa11", defaults: defaults) == nil)
+    }
+
+    @Test func openWithEmptyFolderClearsTheServersFolder() {
+        RemoteCreateMemory.record(pin: "bb22", folder: "/srv/old", defaults: defaults)
+        let model = model(preselected: "bb22")
+        model.folder = ""
+        #expect(model.open(using: { _, _, _ in TabRuntime() }, paneID: nil))
+        #expect(RemoteCreateMemory.lastFolder(forPin: "bb22", defaults: defaults) == nil)
+    }
+
     @Test func failedOpenDoesNotRecordTheServer() {
         let model = model(preselected: "bb22")
         #expect(!model.open(using: { _, _, _ in nil }, paneID: nil))

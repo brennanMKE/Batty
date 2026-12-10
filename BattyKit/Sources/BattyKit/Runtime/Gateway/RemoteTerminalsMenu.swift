@@ -35,22 +35,30 @@ nonisolated enum RemoteTerminalsMenu {
     }
 
     @MainActor
+    static func canCreate(on pin: String, state: RemoteMenuState) -> Bool {
+        state.isVisible && createServers(state.servers, denied: state.denied).contains { $0.pin == pin }
+    }
+
+    @MainActor
     static func paletteCommands(
         state: RemoteMenuState,
         hasTerminalPane: Bool,
         create: @escaping @MainActor (RemoteServerRef) -> Void,
         showSheet: @escaping @MainActor () -> Void,
         showList: @escaping @MainActor () -> Void,
-        sheetKeyHint: String? = nil
+        sheetKeyHint: String? = nil,
+        createKeyHint: String? = nil,
+        keyedPin: String? = nil
     ) -> [PaletteCommand] {
         guard state.isVisible else { return [] }
+        let createHint = createKeyHint?.isEmpty == false ? createKeyHint : nil
         var commands: [PaletteCommand] = []
         let creatable = hasTerminalPane ? createServers(state.servers, denied: state.denied) : []
         if creatable.count == 1, let server = creatable.first {
             commands.append(PaletteCommand(
                 id: "remote.new.\(server.pin)",
                 title: String(localized: "New Remote Terminal", comment: "Command Palette: open a terminal on the one paired server"),
-                keyHint: nil,
+                keyHint: createHint,
                 action: { create(server) }
             ))
         } else {
@@ -58,7 +66,7 @@ nonisolated enum RemoteTerminalsMenu {
                 commands.append(PaletteCommand(
                     id: "remote.new.\(server.pin)",
                     title: String(localized: "New Remote Terminal on \(server.name)", comment: "Command Palette: open a terminal on the named paired server"),
-                    keyHint: nil,
+                    keyHint: server.pin == keyedPin ? createHint : nil,
                     action: { create(server) }
                 ))
             }
