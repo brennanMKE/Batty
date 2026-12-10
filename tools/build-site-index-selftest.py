@@ -50,7 +50,7 @@ def _git(d, *args, date=FIXED, tz=None):
                    cwd=d, env=env, check=True, capture_output=True)
 
 
-def _fixture(d, hold="/docs/\n/llms.txt\n/llms-full.txt\n"):
+def _fixture(d, hold="/docs/remote-terminals.md\n/docs/remote-terminals.html\n/llms.txt\n/llms-full.txt\n"):
     site = Path(d)
     files = {
         ".deploy-hold": hold,
@@ -64,6 +64,8 @@ def _fixture(d, hold="/docs/\n/llms.txt\n/llms-full.txt\n"):
         "docs/cli/index.html": "<p>y</p>\n",
         "docs/cli/index.md": "# CLI\n\nBack to [docs](../index.md#top), [json](capabilities.json), [h](#here).\n",
         "docs/cli/capabilities.json": "{}\n",
+        "docs/remote-terminals.html": "<p>r</p>\n",
+        "docs/remote-terminals.md": "# Remote\n\nSee [docs](index.md).\n",
     }
     for rel, text in files.items():
         p = site / rel
@@ -88,7 +90,8 @@ def _build(site):
 def test_sitemap_skips_held_paths():
     with tempfile.TemporaryDirectory() as d:
         sm = _build(_fixture(d))["sitemap.xml"]
-        assert "docs/" not in sm, sm
+        assert "remote-terminals" not in sm, sm
+        assert "<loc>https://batty.sstools.co/docs/</loc>" in sm, sm
         assert "<loc>https://batty.sstools.co/</loc>" in sm
         assert "demo.html" in sm
 
@@ -101,6 +104,24 @@ def test_removing_hold_entry_adds_page():
         sm = _build(site)["sitemap.xml"]
         assert "<loc>https://batty.sstools.co/docs/</loc>" in sm, sm
         assert "<loc>https://batty.sstools.co/docs/cli/</loc>" in sm, sm
+        assert "<loc>https://batty.sstools.co/docs/remote-terminals.html</loc>" in sm, sm
+
+
+def test_held_docs_entry_left_out_of_llms():
+    with tempfile.TemporaryDirectory() as d:
+        out = _build(_fixture(d))
+        assert "remote-terminals" not in out["llms.txt"], out["llms.txt"]
+        assert "remote-terminals" not in out["llms-full.txt"], out["llms-full.txt"]
+        assert "docs/index.md" in out["llms.txt"]
+
+
+def test_unheld_docs_entry_listed_in_llms():
+    with tempfile.TemporaryDirectory() as d:
+        out = _build(_fixture(d, hold=""))
+        assert "- [Remote Terminals (Preview)](https://batty.sstools.co/docs/remote-terminals.md): " in out["llms.txt"], out["llms.txt"]
+        full = out["llms-full.txt"]
+        assert "Source: https://batty.sstools.co/docs/remote-terminals.md" in full
+        assert "](https://batty.sstools.co/docs/index.md)" in full
 
 
 def test_held_file_entry():

@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Refresh website/docs/index.md from the agent snippets and render index.html.
+"""Refresh website/docs/index.md from the agent snippets and render the Docs pages.
 
     python3 -I tools/build-docs-page.py [--check] [--md PATH] [--html PATH]
                                         [--snippets DIR] [--capabilities FILE]
 
-Each `<!-- generated:<name> -->` ... `<!-- /generated -->` region of the
+Renders every page in PAGES (index.md, remote-terminals.md), or the one page
+--md/--html name. Each `<!-- generated:<name> -->` ... `<!-- /generated -->` region of the
 Markdown is replaced with a fenced block holding website/docs/snippets/<name>.
 The Markdown is then rendered, as a small subset (ATX headings #-###,
 paragraphs, flat `- ` and `1. ` lists, fenced code, inline code, bold, links),
 into a page with the site's header, footer and stylesheet. Anything else is
 an error, so the subset stays honest.
 
---check writes nothing and exits 1 when either file would change.
+--check writes nothing and exits 1 when any file would change.
 --capabilities FILE checks every `batty ...` command, flag and MCP tool name
-on the page against a `batty capabilities --json` listing.
+on index.md against a `batty capabilities --json` listing (the other pages
+document verbs a Prod listing may not have yet).
 Exit 0 when fine, 1 for a stale page or a capabilities miss, 2 for a bad page,
 snippet or usage error. Standard library only.
 """
@@ -59,7 +61,7 @@ def _fence_for(text):
     return "`" * max(3, (max(runs) + 1) if runs else 3)
 
 
-def refresh_markers(md, snippets, path="index.md"):
+def refresh_markers(md, snippets, path="index.md", require_all=True):
     snippets = Path(snippets)
     lines = md.split("\n")
     out, used, i = [], set(), 0
@@ -96,7 +98,7 @@ def refresh_markers(md, snippets, path="index.md"):
         out.append(lines[j])
         used.add(name)
         i = j + 1
-    if snippets.is_dir():
+    if require_all and snippets.is_dir():
         extra = sorted(p.name for p in snippets.iterdir() if p.is_file() and p.name not in used)
         if extra:
             raise PageError(f"{path}: snippets no marker uses: {', '.join(extra)}")
@@ -216,7 +218,7 @@ TEMPLATE = """<!doctype html>
 
     <meta property="og:title" content="Batty {title}">
     <meta property="og:description" content="{desc}">
-    <meta property="og:url" content="https://batty.sstools.co/docs/">
+    <meta property="og:url" content="https://batty.sstools.co/docs/{url}">
     <meta property="og:type" content="website">
 
     <meta name="twitter:card" content="summary">
@@ -235,7 +237,7 @@ TEMPLATE = """<!doctype html>
     </header>
 
     <main class="prose docs">
-        <p class="meta">Generated from <a href="index.md">index.md</a>, which agents can read as plain Markdown.</p>
+        <p class="meta">Generated from <a href="{md}">{md}</a>, which agents can read as plain Markdown.</p>
 {body}
     </main>
 
@@ -254,13 +256,27 @@ TEMPLATE = """<!doctype html>
 """
 
 DESC = "How an agent running in a Batty Pane detects Batty and drives it by CLI or MCP."
+DESC_REMOTE = "Pair Batty with a Belfry server and open terminals that run on another Mac."
+
+# (Markdown, HTML, description). Only index.md has snippet markers and is
+# checked against --capabilities.
+PAGES = [
+    ("index.md", "index.html", DESC),
+    ("remote-terminals.md", "remote-terminals.html", DESC_REMOTE),
+]
 
 
-def render_page(md, path="index.md"):
+def render_page(md, path="index.md", desc=None):
     title, body = render(md, path)
+    name = Path(path).name
+    html_name = re.sub(r"\.md$", ".html", name)
+    url = "" if html_name == "index.html" else html_name
+    if desc is None:
+        desc = next((d for m, _, d in PAGES if m == name), DESC)
     # Only each block's first line is indented, so <pre> content keeps its whitespace.
     lines = ["        " + l for l in body]
-    return TEMPLATE.format(title=html.escape(title), desc=html.escape(DESC), body="\n".join(lines))
+    return TEMPLATE.format(title=html.escape(title), desc=html.escape(desc), url=html.escape(url),
+                           md=html.escape(name), body="\n".join(lines))
 
 
 def _commands(md):
@@ -320,33 +336,22 @@ def _write(path, text):
     os.replace(tmp, path)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--check", action="store_true")
-    ap.add_argument("--md", default=str(DOCS / "index.md"))
-    ap.add_argument("--html", default=str(DOCS / "index.html"))
-    ap.add_argument("--snippets", default=str(DOCS / "snippets"))
-    ap.add_argument("--capabilities")
-    a = ap.parse_args(argv)
-    md_path, html_path = Path(a.md), Path(a.html)
+def _build(md_path, html_path, desc, snippets, caps, check):
+    """0 when fine (or written), 1 for stale or a capabilities miss, 2 for a bad page."""
+    is_index = md_path.name == "index.md"
     try:
         old_md = md_path.read_text(encoding="utf-8")
-        new_md = refresh_markers(old_md, a.snippets, md_path.name)
-        page = render_page(new_md, md_path.name)
+        new_md = refresh_markers(old_md, snippets, md_path.name, require_all=is_index)
+        page = render_page(new_md, md_path.name, desc)
     except (OSError, UnicodeDecodeError, PageError) as e:
         print(f"build-docs-page: {e}", file=sys.stderr)
         return 2
     status = 0
-    if a.capabilities:
-        try:
-            caps = json.loads(Path(a.capabilities).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            print(f"build-docs-page: capabilities: {e}", file=sys.stderr)
-            return 2
+    if caps is not None and is_index:
         for p in check_verbs(new_md, caps):
             print(f"build-docs-page: {p}", file=sys.stderr)
             status = 1
-    if a.check:
+    if check:
         old_html = html_path.read_text(encoding="utf-8") if html_path.exists() else None
         for path, old, new in ((md_path, old_md, new_md), (html_path, old_html, page)):
             if old != new:
@@ -357,6 +362,33 @@ def main(argv=None):
     if new_md != old_md:
         _write(md_path, new_md)
     _write(html_path, page)
+    return status
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--md")
+    ap.add_argument("--html")
+    ap.add_argument("--snippets", default=str(DOCS / "snippets"))
+    ap.add_argument("--capabilities")
+    a = ap.parse_args(argv)
+    caps = None
+    if a.capabilities:
+        try:
+            caps = json.loads(Path(a.capabilities).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"build-docs-page: capabilities: {e}", file=sys.stderr)
+            return 2
+    if a.md or a.html:
+        md_path = Path(a.md or DOCS / "index.md")
+        html_path = Path(a.html) if a.html else md_path.with_suffix(".html")
+        jobs = [(md_path, html_path, None)]
+    else:
+        jobs = [(DOCS / m, DOCS / h, d) for m, h, d in PAGES]
+    status = 0
+    for md_path, html_path, desc in jobs:
+        status = max(status, _build(md_path, html_path, desc, a.snippets, caps, a.check))
     return status
 
 

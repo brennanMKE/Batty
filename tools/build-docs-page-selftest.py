@@ -133,9 +133,53 @@ class _Balance(html.parser.HTMLParser):
 
 
 def test_html_well_formed():
-    p = _Balance()
-    p.feed((DOCS / "index.html").read_text())
-    assert not p.errors and not p.stack, (p.errors, p.stack)
+    for _, html_name, _ in gen.PAGES:
+        p = _Balance()
+        p.feed((DOCS / html_name).read_text())
+        assert not p.errors and not p.stack, (html_name, p.errors, p.stack)
+
+
+def test_pages_lists_index_and_remote_terminals():
+    assert [m for m, _, _ in gen.PAGES] == ["index.md", "remote-terminals.md"]
+    for md, html_name, _ in gen.PAGES:
+        assert (DOCS / md).is_file() and (DOCS / html_name).is_file(), md
+
+
+def test_meta_line_and_url_name_the_page():
+    index = gen.render_page("# T\n", "index.md")
+    assert '<a href="index.md">index.md</a>' in index
+    assert 'content="https://batty.sstools.co/docs/"' in index
+    assert gen.DESC in index
+    remote = gen.render_page("# T\n", "remote-terminals.md")
+    assert '<a href="remote-terminals.md">remote-terminals.md</a>' in remote
+    assert 'content="https://batty.sstools.co/docs/remote-terminals.html"' in remote
+    assert gen.DESC_REMOTE in remote and "index.md" not in remote
+
+
+def test_page_without_markers_needs_no_snippets():
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        shutil.copytree(DOCS / "snippets", d / "snippets")
+        shutil.copy(DOCS / "remote-terminals.md", d / "remote-terminals.md")
+        args = ["--md", str(d / "remote-terminals.md"), "--snippets", str(d / "snippets")]
+        assert gen.main(args) == 0
+        assert (d / "remote-terminals.html").is_file()
+        assert gen.main(args + ["--check"]) == 0
+
+
+def test_check_covers_every_page():
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        shutil.copytree(DOCS, d / "docs")
+        saved = gen.DOCS
+        gen.DOCS = d / "docs"
+        try:
+            assert gen.main(["--check", "--snippets", str(d / "docs" / "snippets")]) == 0
+            page = d / "docs" / "remote-terminals.html"
+            page.write_text(page.read_text() + "<!-- stale -->\n")
+            assert gen.main(["--check", "--snippets", str(d / "docs" / "snippets")]) == 1
+        finally:
+            gen.DOCS = saved
 
 
 def test_repo_page_current():

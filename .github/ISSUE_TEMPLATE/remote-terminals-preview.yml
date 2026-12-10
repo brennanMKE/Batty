@@ -1,0 +1,72 @@
+name: Remote Terminals preview feedback
+description: Tell us how the Remote Terminals preview worked for you
+title: "Remote Terminals: "
+labels: ["remote-terminals-preview"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the Remote Terminals preview. What you report here shapes the next version.
+
+        This issue is public. Don't paste terminal output, tokens, pairing codes, key pins or addresses that may hold secrets. Describe what you saw instead, or remove the private parts first.
+  - type: input
+    id: batty-version
+    attributes:
+      label: Batty version
+      description: Batty › About Batty. Say whether it is Batty or Batty Beta.
+      placeholder: Batty Beta 1.6.0 (1234)
+    validations:
+      required: true
+  - type: input
+    id: belfry-version
+    attributes:
+      label: Belfry.app version
+      description: On the server Mac. Say whether it is Belfry or Belfry Beta.
+      placeholder: Belfry 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: macos-client
+    attributes:
+      label: macOS on this Mac (running Batty)
+      placeholder: macOS 26.1
+    validations:
+      required: true
+  - type: input
+    id: macos-server
+    attributes:
+      label: macOS on the server Mac (running Belfry)
+      placeholder: macOS 26.1
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How the Macs connect
+      options:
+        - Same Mac
+        - Local network
+        - Tailscale (tailnet)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: The steps, menu items or commands you used.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Include any message Batty or Belfry showed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: false

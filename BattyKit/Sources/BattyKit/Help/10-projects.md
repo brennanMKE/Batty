@@ -64,16 +64,6 @@ In Batty Beta, a Shared Project's image also travels to your other Macs, through
 
 On a Mac still waiting for the image, the Project opens without the picture and the terminal is usable straight away. The Project Editor says "Waiting for" the image, with **Don't Use This Image** beside it. The picture appears when it arrives. If iCloud Drive is off, full, or not allowed in System Settings, Batty says so, and the rest of the Project still syncs.
 
-## Open on a Belfry server
-
-In Batty Beta with Remote Terminals turned on in Settings and a paired server, the Project Editor shows **Remote**, **Remote folder** and **Open on** under the root folder. Choose the server and the Project's folder there (`~` is the server's home), then **Open on: *server***.
-
-- The Project's Tabs then open on that server, in the remote folder. Opening it again finds the same terminals if they are still running, and doesn't type their startup commands again. A terminal someone else controls, or another Mac made, is observed. When another Mac made it, the Tab's context menu says which one and offers **Start My Own**: a new terminal on the server in the same folder, controlled from this Mac, with the Tab's startup command if this Mac would run it on open. The other Mac's terminal keeps running, and opening the Project again on this Mac reconnects to your own. If the server can't create it, the Tab keeps observing and the menu shows why.
-- In that Session, ⌘T, the Tab bar's **+**, ⌘D and ⌘⇧D make new terminals on the server. **Tab ▸ New Local Tab** (no shortcut until you set one in Settings ▸ Shortcuts) makes a Tab on this Mac. Full-height and full-width splits, and Duplicate Tab of a local Tab, stay on this Mac.
-- The local root folder doesn't have to exist on this Mac. With remote views available (Batty Beta), the Project's Git Status, Process Status, System Metrics and Logs Panes read the server: Git Status shows the Project's folder there, and each header says *on server*. **Read from** in a view's header switches it to this Mac. Otherwise views read this Mac, and Git Status says *This needs ~/Developer/Batty on this Mac.* when the folder isn't here.
-- A Shared Project carries its server and folder to your other Macs. A Mac paired with the server opens it there; the server itself opens it locally, recognised by its Belfry key (or, when its Belfry isn't running, because the folder exists); a Mac that isn't paired shows each Tab as not paired. Share remote Projects from Batty 1.6 or later: an older Batty doesn't sync them, and keeps its own copy as a local Project.
-- With Remote Terminals off, the Project opens on this Mac if its folder is here, and otherwise says to turn Remote Terminals on.
-
 ## From the command line
 
 `batty project list` prints your Projects (`--json` includes each Project's look), and `batty project open <name> [--new]` opens one, or focuses its session if it is open. `--new` always opens another copy. If the Project has startup commands that need your approval, the prompt appears in Batty and the command waits for your answer. See the command-line docs for the full list of verbs and exit codes.

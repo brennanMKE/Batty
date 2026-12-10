@@ -11,7 +11,7 @@ public struct HelpView: View {
     public init(featureFlags: FeatureFlags) {
         let sections = HelpCatalog.sections(flags: featureFlags)
         self.sections = sections
-        _selection = State(initialValue: sections.first!.id)
+        _selection = State(initialValue: HelpRequest.initialSelection(sections: sections, requested: HelpRequest.shared.sectionID))
     }
 
     public var body: some View {
@@ -22,6 +22,13 @@ public struct HelpView: View {
         }
         .task(id: selection) {
             await loadIfNeeded(selection)
+        }
+        // `serial` changes only from a Learn More click, so this write follows
+        // an event, not a layout or focus change.
+        .onChange(of: HelpRequest.shared.serial) {
+            if let id = HelpRequest.shared.sectionID, sections.contains(where: { $0.id == id }) {
+                selection = id
+            }
         }
     }
 

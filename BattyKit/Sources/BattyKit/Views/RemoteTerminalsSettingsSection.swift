@@ -29,6 +29,7 @@ struct RemoteTerminalsSettingsSection: View {
     let servers: RemoteServersModel
     let pairing: RemoteServerPairingModel
     @AppStorage(SettingsPreference.remoteAgentControlKey) private var agentControl = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Section("Remote Terminals (Preview)") {
@@ -44,9 +45,17 @@ struct RemoteTerminalsSettingsSection: View {
                 .task(id: model.isOn && model.isGatewayConnected) {
                     if model.isOn && model.isGatewayConnected { await servers.reload() }
                 }
-                Text("Lets this Mac open terminals on other Macs you pair with. Turning it on starts a background helper, and macOS may show a background item notification.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(alignment: .top) {
+                    Text("Lets this Mac open terminals on other Macs you pair with. Turning it on starts a background helper, and macOS may show a background item notification.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Learn More") {
+                        HelpRequest.shared.open(HelpCatalog.remoteTerminalsSectionID)
+                        openWindow(id: "help")
+                    }
+                    .accessibilityIdentifier("settings.remoteTerminals.help")
+                }
                 if model.isOn {
                     if model.showsApprovalGuidance {
                         HStack {

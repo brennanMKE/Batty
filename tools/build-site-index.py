@@ -4,7 +4,8 @@
     python3 -I tools/build-site-index.py [--check] [--site DIR]
 
 sitemap.xml lists every .html page under the site that website/.deploy-hold
-does not hold. llms.txt follows llmstxt.org; llms-full.txt concatenates the
+does not hold; llms.txt and llms-full.txt leave out held DOCS and FULL_SOURCES
+entries too. llms.txt follows llmstxt.org; llms-full.txt concatenates the
 agent docs with links made absolute. --check writes nothing and exits 1 when
 a file is stale. Exit 2 on bad input.
 """
@@ -34,13 +35,14 @@ DOCS = [
     ("Agent docs", "docs/index.md", "detect Batty, CLI and MCP setup for Claude Code, Codex, Cursor and OpenCode"),
     ("CLI reference", "docs/cli/index.md", "every batty command and flag"),
     ("capabilities.json", "docs/cli/capabilities.json", "machine-readable CLI surface"),
+    ("Remote Terminals (Preview)", "docs/remote-terminals.md", "pair with a Belfry server and open terminals on it"),
 ]
 SKILL_ZIP = "docs/skill/batty-cli-skill-latest.zip"
 OPTIONAL = [
     ("Changelog", BASE + "changelog.html"),
     ("Source on GitHub", "https://github.com/brennanMKE/Batty"),
 ]
-FULL_SOURCES = ["docs/index.md", "docs/cli/index.md"]
+FULL_SOURCES = ["docs/index.md", "docs/cli/index.md", "docs/remote-terminals.md"]
 
 _spec = importlib.util.spec_from_file_location("check_website_hold", HERE / "check-website-hold.py")
 hold = importlib.util.module_from_spec(_spec)
@@ -131,10 +133,12 @@ def latest_dmg(site):
     return m.group(1), m.group(2)
 
 
-def build_llms(site):
+def build_llms(site, entries=()):
     dmg_url, version = latest_dmg(site)
     lines = ["# Batty", "", SUMMARY, "", INTRO, "", "## Docs", ""]
     for text, rel, note in DOCS:
+        if hold.held_by(rel, entries):
+            continue
         lines.append(f"- [{text}]({BASE + rel}): {note}")
     lines += ["", "## Downloads", ""]
     if (site / SKILL_ZIP).is_file():
@@ -163,9 +167,11 @@ def _absolute(target, src_dir):
     return url + ("#" + frag if frag else "")
 
 
-def build_full(site):
+def build_full(site, entries=()):
     parts = []
     for rel in FULL_SOURCES:
+        if hold.held_by(rel, entries):
+            continue
         path = site / rel
         try:
             text = path.read_text()
@@ -202,8 +208,8 @@ def main(argv=None):
         entries = load_hold(site)
         outputs = {
             "sitemap.xml": build_sitemap(site, entries),
-            "llms.txt": build_llms(site),
-            "llms-full.txt": build_full(site),
+            "llms.txt": build_llms(site, entries),
+            "llms-full.txt": build_full(site, entries),
         }
     except InputError as e:
         print(f"error: {e}", file=sys.stderr)

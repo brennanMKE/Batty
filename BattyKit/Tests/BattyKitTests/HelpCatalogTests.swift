@@ -25,6 +25,8 @@ struct HelpCatalogTests {
         #expect(HelpCatalog.sections.contains { $0.id == "11-backgrounds" })
         #expect(HelpCatalog.sections.contains { $0.id == "12-ai-agents" })
         #expect(HelpCatalog.sections.contains { $0.id == "13-keep-terminals-running" })
+        #expect(HelpCatalog.sections.contains { $0.id == "14-remote-terminals" })
+        #expect(HelpCatalog.sections.contains { $0.id == "15-remote-views" })
     }
 
     @Test func keepTerminalsRunningPageNeedsThePTYHostFlag() throws {
@@ -53,5 +55,61 @@ struct HelpCatalogTests {
                 #expect(!text.contains("(\(name).md)"), "\(file.lastPathComponent) links \(name)")
             }
         }
+    }
+
+    @Test func remoteTerminalsPageNeedsTheRemoteTerminalsFlag() {
+        let off = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false)).map(\.id)
+        #expect(!off.contains("14-remote-terminals"))
+
+        let on = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true)).map(\.id)
+        #expect(on.contains("14-remote-terminals"))
+        #expect(!on.contains("15-remote-views"))
+        #expect(on.last == "09-third-party-licenses")
+    }
+
+    @Test func remoteViewsPageNeedsTheRemoteViewsFlag() throws {
+        let preview = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: false)).map(\.id)
+        #expect(!preview.contains("15-remote-views"))
+
+        let both = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true)).map(\.id)
+        let terminals = try #require(both.firstIndex(of: "14-remote-terminals"))
+        #expect(both[terminals + 1] == "15-remote-views")
+        #expect(both[terminals + 2] == "09-third-party-licenses")
+        #expect(both.last == "09-third-party-licenses")
+    }
+
+    @Test func remoteTerminalsPageDoesNotLinkTheRemoteViewsPage() throws {
+        let file = Self.helpFolder().appending(path: "14-remote-terminals.md", directoryHint: .notDirectory)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(!text.contains("(15-remote-views.md)"))
+    }
+
+    @Test func ungatedPagesDescribeNoRemoteTerminals() throws {
+        let ungated = HelpCatalog.sections
+            .filter { $0.requiredFlag == nil && $0.id != "09-third-party-licenses" }
+            .map(\.resourceName)
+        #expect(ungated.contains("10-projects"))
+        for name in ungated {
+            let file = Self.helpFolder().appending(path: "\(name).md", directoryHint: .notDirectory)
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for term in ["Belfry", "Remote Terminal", "Paired Server", "Read from"] {
+                #expect(!text.contains(term), "\(name).md mentions \(term)")
+            }
+        }
+    }
+
+    @Test func remotePagesLinkTheFeedbackTemplate() throws {
+        for name in ["14-remote-terminals", "15-remote-views"] {
+            let file = Self.helpFolder().appending(path: "\(name).md", directoryHint: .notDirectory)
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(text.contains("issues/new?template=remote-terminals-preview.yml"), "\(name)")
+        }
+        let template = Self.helpFolder()
+            .deletingLastPathComponent() // -> Sources/BattyKit/
+            .deletingLastPathComponent() // -> Sources/
+            .deletingLastPathComponent() // -> BattyKit/
+            .deletingLastPathComponent() // -> repo root
+            .appending(path: ".github/ISSUE_TEMPLATE/remote-terminals-preview.yml", directoryHint: .notDirectory)
+        #expect(FileManager.default.fileExists(atPath: template.path))
     }
 }

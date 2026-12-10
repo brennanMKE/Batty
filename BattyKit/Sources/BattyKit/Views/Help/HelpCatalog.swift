@@ -4,6 +4,8 @@ import Foundation
 import BattyXPCCore
 
 enum HelpCatalog {
+    static let remoteTerminalsSectionID = "14-remote-terminals"
+
     static let sections: [HelpSection] = [
         .init(id: "01-overview",      title: String(localized: "Overview"),           resourceName: "01-overview"),
         .init(id: "02-sessions",      title: String(localized: "Sessions"),           resourceName: "02-sessions"),
@@ -17,6 +19,8 @@ enum HelpCatalog {
         .init(id: "10-projects",      title: String(localized: "Projects"),          resourceName: "10-projects"),
         .init(id: "12-ai-agents",     title: String(localized: "AI Agents and Servers"), resourceName: "12-ai-agents"),
         .init(id: "13-keep-terminals-running", title: String(localized: "Keep Terminals Running"), resourceName: "13-keep-terminals-running", requiredFlag: \.ptyHost),
+        .init(id: remoteTerminalsSectionID, title: String(localized: "Remote Terminals (Preview)"), resourceName: "14-remote-terminals", requiredFlag: \.remoteTerminals),
+        .init(id: "15-remote-views", title: String(localized: "Remote Views"), resourceName: "15-remote-views", requiredFlag: \.remoteViews),
         .init(id: "09-third-party-licenses", title: String(localized: "Third-Party Licenses"), resourceName: "09-third-party-licenses"),
     ]
 

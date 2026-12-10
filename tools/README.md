@@ -436,14 +436,18 @@ catalog's thumbnails. Run it before every website deploy.
 
 ## build-docs-page.py
 
-Builds the agent Docs page, `website/docs/index.html`, from the hand-written
-`website/docs/index.md`. Each `<!-- generated:<name> -->` … `<!-- /generated -->`
+Builds the Docs pages from their hand-written Markdown: the agent Docs page,
+`website/docs/index.html` from `website/docs/index.md`, and the Remote Terminals
+(Preview) page, `website/docs/remote-terminals.html` from
+`website/docs/remote-terminals.md` (`PAGES` in the script; `--md`/`--html` build
+one page). Each `<!-- generated:<name> -->` … `<!-- /generated -->`
 region of the Markdown is first refreshed from `website/docs/snippets/<name>`
 (written by `build-agent-snippets.sh`), then the Markdown is rendered as a small
 subset (headings `#`-`###`, paragraphs, flat lists, fenced code, inline code,
 bold, links) into a page with the site's header, footer and stylesheet. Any
-other construct is an error. `--capabilities FILE` checks every `batty …`
-command, flag and MCP tool name on the page against `batty capabilities --json`.
+other construct is an error. Only `index.md` has snippet markers. `--capabilities FILE`
+checks every `batty …` command, flag and MCP tool name on `index.md` against
+`batty capabilities --json`.
 
 ```bash
 tools/build-agent-snippets.sh                        # first, when the snippets changed
@@ -453,7 +457,7 @@ python3 -I tools/build-docs-page.py --check --capabilities caps.json  # caps.jso
 python3 -I tools/build-docs-page-selftest.py         # self-test
 ```
 
-The page lives under `docs/`, which `website/.deploy-hold` holds back until 1.5.0.
+`website/.deploy-hold` holds `remote-terminals.md` and `.html` back until 1.6.0.
 
 ## build-site-index.py
 
@@ -462,7 +466,9 @@ Generates `website/sitemap.xml` (every `.html` page not held by
 uncommitted), `website/llms.txt` (llmstxt.org index of the agent docs, skill zip
 when committed, the newest DMG from `appcast.xml`, changelog and GitHub; every
 site link must exist) and `website/llms-full.txt` (`docs/index.md` and
-`docs/cli/index.md` with relative links made absolute). `website/robots.txt` is
+`docs/cli/index.md` with relative links made absolute). `llms.txt` and
+`llms-full.txt` leave out any of their sources that `.deploy-hold` holds, as the
+sitemap does, so `docs/remote-terminals.md` joins them when its hold entry goes. `website/robots.txt` is
 hand-written.
 
 ```bash

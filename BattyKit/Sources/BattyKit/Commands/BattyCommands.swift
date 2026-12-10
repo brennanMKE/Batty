@@ -938,6 +938,7 @@ private struct BattyHelpMenuButton: View {
 
     var body: some View {
         Button("Batty Help") {
+            HelpRequest.shared.clear()
             openWindow(id: "help")
         }
         .keyboardShortcut("?", modifiers: .command)

@@ -624,6 +624,7 @@ private struct AgentSetupIntro: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button("Learn More") {
+                HelpRequest.shared.clear()
                 openWindow(id: "help")
             }
             .accessibilityIdentifier("settings.agents.help")
