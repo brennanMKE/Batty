@@ -67,6 +67,9 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     /// them in whatever order its hops land, so it drops an older one. Zero
     /// is a snapshot made outside a bridge, always applied.
     var sequence: UInt64 = 0
+    /// The role of the stream attached or being attached; nil for a
+    /// snapshot made outside a bridge.
+    var role: TerminalRole? = nil
 }
 
 /// Joins one remote Tab's `.inMemory` surface to a Belfry stream relayed by
@@ -78,10 +81,25 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
 /// `receiveReplay`; every attach after the first puts a reset (RIS) in front,
 /// so a reconnect rebuilds the screen rather than appending to it. Surface
 /// writes are dropped until then, and always as an observer.
+///
+/// An observer's replay is held at `replayEnd` until its surface has the
+/// controller's grid (`geometry`), so a full-screen program's screen isn't
+/// parsed at the Pane's grid and then damaged by the resize. A server with
+/// `stream.geometryFirst` sends `geometry` before the replay, so the grid is
+/// usually in place by `replayEnd` and nothing waits. A hold always ends:
+/// once `heldOutputLimit` bytes queue behind it, or `heldReplayFallback`
+/// after `replayEnd`, the replay is drawn at whatever grid the surface has.
 nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// After this many bytes go to the surface, the gateway queue waits for
     /// the parser, which pushes back to the gateway and then to Belfry.
     static let backpressureChunk = 256 * 1024
+    /// Output queued behind a held replay past this releases it, so a held
+    /// stream never buffers more than one backpressure chunk unparsed.
+    static let heldOutputLimit = backpressureChunk
+    /// A held replay is drawn this long after `replayEnd` even if the
+    /// surface never reaches the grid (a background Tab, or a surface that
+    /// never publishes); the Tab letterboxes on its next show.
+    static let heldReplayFallback: Duration = .seconds(2)
     static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
     static let reset = Data("\u{1B}c".utf8)
 
@@ -112,6 +130,18 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var hasAttached = false
     private var replayDone = false
     private var pendingReplay = Data()
+    /// An observer's replay waiting for its surface to have `grid`, and the
+    /// output that arrived meanwhile; nil when nothing is held.
+    private var heldReplay: Data?
+    private var heldOutput: [Data] = []
+    /// A release is feeding the surface; output keeps queueing behind it.
+    private var releasingHeld = false
+    private var heldGeneration = 0
+    private var heldBytes = 0
+    /// The output offset just past the held bytes; `outputOffset` stays at
+    /// the last byte delivered to the surface until the hold is released.
+    private var heldOffset: UInt64?
+    private var heldFallback: Task<Void, Never>?
     private var bytesSinceWait = 0
     private var failures = 0
     /// A restored Tab asks the server before every attach until its first
@@ -157,6 +187,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var outputOffset: UInt64?
     /// The current stream's `since`, and whether it came from `outputOffset`.
     private var streamSince: UInt64?
+    /// `outputOffset` when the current stream opened, which a held replay
+    /// puts back until it is drawn.
+    private var offsetBeforeStream: UInt64?
     private var streamSentSavedOffset = false
     private var streamPositionKnown = false
     private var streamDroppedBytes: UInt64?
@@ -173,6 +206,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     var pendingAttach: Task<Void, Never>? { lock.withLock { retryTask } }
     /// The who-controls lookup in flight, so tests can await it.
     var pendingControlLookup: Task<Void, Never>? { lock.withLock { controlLookup } }
+    /// The fallback release of a held replay, so tests can await it.
+    var pendingHeldRelease: Task<Void, Never>? { lock.withLock { heldFallback } }
     /// The forget `close()` started, nil when it sent none, so tests can await it.
     var closeForget: Task<Void, Never>? { lock.withLock { closeForgetTask } }
 
@@ -233,7 +268,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, demotion: demotion, missedOutput: missedOutput, sequence: sequence)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, demotion: demotion, missedOutput: missedOutput, sequence: sequence, role: role)
     }
 
     /// Under the lock: whether events of stream `generation` still apply.
@@ -617,6 +652,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             self.role = role
             lastIfUncontrolled = ifUncontrolled
             // A first attach asks from 0, so the next one has an offset to give.
+            offsetBeforeStream = outputOffset
             streamSince = sinceDisabled ? nil : (outputOffset ?? 0)
             streamSentSavedOffset = !sinceDisabled && outputOffset != nil
             streamPositionKnown = false
@@ -628,6 +664,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
             replayDone = false
             pendingReplay = Data()
+            dropHeldLocked()
             bytesSinceWait = 0
             streamHandle?.close()
             streamHandle = nil
@@ -663,14 +700,98 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     func handleResize(_ grid: TerminalGrid) {
-        let (handle, needsBegin) = lock.withLock { () -> ((any RemoteStreamHandle)?, Bool) in
-            guard !closed else { return (nil, false) }
+        let (handle, needsBegin, release) = lock.withLock { () -> ((any RemoteStreamHandle)?, Bool, Bool) in
+            guard !closed else { return (nil, false, false) }
             viewport = grid
             let live = replayDone && role == .controller && { if case .live = connection { true } else { false } }()
-            return (live ? streamHandle : nil, requested && !begun)
+            return (live ? streamHandle : nil, requested && !begun, heldReplay != nil && Self.sameCells(grid, self.grid))
         }
         handle?.send(.resize(grid))
         if needsBegin { begin() }
+        if release { releaseHeldReplay() }
+    }
+
+    /// The observer's surface won't come closer to the grid than it is (a
+    /// fit that can't match exactly): draws a held replay anyway.
+    func observerLayoutSettled() {
+        releaseHeldReplay()
+    }
+
+    /// Whether `viewport` has `grid`'s columns and rows.
+    static func sameCells(_ viewport: TerminalGrid?, _ grid: TerminalGrid?) -> Bool {
+        guard let viewport, let grid else { return false }
+        return viewport.columns == grid.columns && viewport.rows == grid.rows
+    }
+
+    /// Under the lock: forgets a held replay, for a new stream, a stop or a close.
+    private func dropHeldLocked() {
+        heldReplay = nil
+        heldOutput = []
+        heldBytes = 0
+        heldOffset = nil
+        releasingHeld = false
+        heldFallback?.cancel()
+        heldFallback = nil
+    }
+
+    /// Feeds a held replay, then the output held behind it in order, then
+    /// whatever arrived while it was feeding. Output that arrives meanwhile
+    /// queues, so nothing overtakes the replay.
+    private func releaseHeldReplay() {
+        let taken = lock.withLock { () -> (Data, [Data], Int, any RemoteSurfaceSink)? in
+            guard !closed, let replay = heldReplay, !releasingHeld, heldGeneration == generation, let sink else { return nil }
+            heldReplay = nil
+            releasingHeld = true
+            let output = heldOutput
+            heldOutput = []
+            heldBytes = 0
+            outputOffset = heldOffset
+            heldOffset = nil
+            heldFallback?.cancel()
+            heldFallback = nil
+            return (replay, output, generation, sink)
+        }
+        guard let (replay, output, releasing, sink) = taken else { return }
+        logger.notice("\(self.logLabel, privacy: .public) observer replay released")
+        sink.discardPendingOutput()
+        if !replay.isEmpty { sink.receiveReplay(replay) }
+        var batch = output
+        while true {
+            for chunk in batch { sink.receive(chunk) }
+            let more = lock.withLock { () -> [Data]? in
+                guard releasingHeld, generation == releasing, !heldOutput.isEmpty else {
+                    if generation == releasing { releasingHeld = false }
+                    return nil
+                }
+                let next = heldOutput
+                heldOutput = []
+                heldBytes = 0
+                return next
+            }
+            guard let more else { return }
+            batch = more
+        }
+    }
+
+    private enum HeldOutput { case deliver, queued, releaseAndWait }
+
+    /// Under the lock: releases the replay held at `generation`'s
+    /// `replayEnd` after `heldReplayFallback`, whatever the surface's grid.
+    private func scheduleHeldFallbackLocked(generation: Int) {
+        heldFallback?.cancel()
+        let clock = clock
+        heldFallback = Task { [weak self] in
+            await clock.sleep(for: Self.heldReplayFallback)
+            guard !Task.isCancelled, let self else { return }
+            guard lock.withLock({ heldGeneration == generation && heldReplay != nil }) else { return }
+            logger.notice("\(self.logLabel, privacy: .public) observer replay released by the fallback")
+            releaseHeldReplay()
+        }
+    }
+
+    /// Under the lock: output that must wait behind a held replay.
+    private func holdsOutputLocked() -> Bool {
+        heldReplay != nil || releasingHeld
     }
 
     private func handle(_ event: GatewayStreamEvent, generation eventGeneration: Int) {
@@ -708,11 +829,19 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if streamPositionKnown { outputOffset? += UInt64(data.count) }
             }
         case .replayEnd:
-            let ready = lock.withLock { () -> (Data, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot)? in
+            let ready = lock.withLock { () -> (Data?, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot)? in
                 guard isCurrentLocked(generation) else { return nil }
                 var replay = hasAttached ? Self.reset : Data()
                 replay.append(pendingReplay)
                 pendingReplay = Data()
+                // The surface must have the controller's grid first; a
+                // controller's own grid is the surface's.
+                let holds = role == .observer && !Self.sameCells(viewport, grid)
+                if holds {
+                    heldReplay = replay
+                    heldOutput = []
+                    heldGeneration = generation
+                }
                 hasAttached = true
                 wasLive = true
                 replayDone = true
@@ -723,6 +852,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 sinceRefusals = 0
                 // A server that sent no position: the offset can't be followed.
                 if !streamPositionKnown { outputOffset = nil }
+                if holds {
+                    // The replay isn't drawn yet: the surface still shows
+                    // what this Tab saw before the stream opened.
+                    heldOffset = outputOffset
+                    outputOffset = offsetBeforeStream
+                    scheduleHeldFallbackLocked(generation: generation)
+                }
                 if let dropped = streamDroppedBytes {
                     missedOutput = RemoteMissedOutput(sequence: (missedOutput?.sequence ?? 0) + 1, droppedBytes: dropped)
                     streamDroppedBytes = nil
@@ -732,16 +868,39 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 takingControl = false
                 if role == .observer { lookUpControlLocked(generation: generation) }
                 let resize = role == .controller ? viewport.flatMap { grid in streamHandle.map { (grid, $0) } } : nil
-                return (replay, resize, snapshotLocked())
+                return (holds ? nil : replay, resize, snapshotLocked())
             }
             guard let (replay, resize, snapshot) = ready else { return }
-            sink.discardPendingOutput()
-            if !replay.isEmpty { sink.receiveReplay(replay) }
+            if let replay {
+                sink.discardPendingOutput()
+                if !replay.isEmpty { sink.receiveReplay(replay) }
+            } else {
+                logger.notice("\(self.logLabel, privacy: .public) observer replay held for the grid")
+            }
             if let (grid, handle) = resize { handle.send(.resize(grid)) }
             logger.notice("\(self.logLabel, privacy: .public) live as \(self.lock.withLock { self.role }.rawValue, privacy: .public)")
             onStateChange(snapshot)
         case .output(let data):
-            guard lock.withLock({ isCurrentLocked(generation) }) else { return }
+            let held = lock.withLock { () -> HeldOutput? in
+                guard isCurrentLocked(generation) else { return nil }
+                guard holdsOutputLocked() else { return .deliver }
+                heldOutput.append(data)
+                heldBytes += data.count
+                if streamPositionKnown {
+                    if heldReplay != nil { heldOffset? += UInt64(data.count) } else { outputOffset? += UInt64(data.count) }
+                }
+                return heldReplay != nil && heldBytes >= Self.heldOutputLimit ? .releaseAndWait : .queued
+            }
+            switch held {
+            case .deliver: break
+            case .releaseAndWait:
+                logger.notice("\(self.logLabel, privacy: .public) held output reached its limit")
+                releaseHeldReplay()
+                lock.withLock { bytesSinceWait = 0 }
+                sink.waitForPendingOutput()
+                return
+            case .queued, nil: return
+            }
             sink.receive(data)
             let shouldWait = lock.withLock { () -> Bool in
                 guard isCurrentLocked(generation) else { return false }
@@ -754,6 +913,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if shouldWait { sink.waitForPendingOutput() }
         case .geometry(let grid):
             update(generation: generation) { $0.grid = grid }
+            if lock.withLock({ heldReplay != nil && Self.sameCells(viewport, grid) }) { releaseHeldReplay() }
         case .metadata(let change):
             update(generation: generation) { bridge in
                 var merged = bridge.metadata ?? TerminalMetadata()
@@ -773,6 +933,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if bridge.replayDone { bridge.connection = .live(newRole) }
                 if newRole == .observer { bridge.lookUpControlLocked(generation: generation) }
             }
+            if newRole == .controller { releaseHeldReplay() }
         case .exited(let code, let runtimeMilliseconds):
             logger.notice("\(self.logLabel, privacy: .public) exited code=\(code, privacy: .public)")
             let exited = lock.withLock { () -> (Bool, RemoteTerminalSnapshot)? in
@@ -790,6 +951,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .error(let text):
             logger.notice("\(self.logLabel, privacy: .public) server error: \(text, privacy: .private)")
         case .input, .resize, .sequencedInput, .inputAck, .closeInput:
+            break
+        case .refusal:
+            // The `error` frame after it ends the attach, as before.
             break
         }
     }
@@ -855,6 +1019,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
             streamHandle = nil
             replayDone = false
+            dropHeldLocked()
             let (role, ifUncontrolled) = (role, lastIfUncontrolled)
             retryTask?.cancel()
             retryTask = Task { [self] in await attach(role: role, ifUncontrolled: ifUncontrolled) }
@@ -879,6 +1044,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             reconnectedNowSinceLive = true
             streamHandle = nil
             replayDone = false
+            dropHeldLocked()
             connection = .reconnecting(attempt: failures + 1)
             retryTask?.cancel()
             retryTask = Task { [weak self] in
@@ -903,6 +1069,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if !wasLive { keepsSavedController = true }
             streamHandle = nil
             replayDone = false
+            dropHeldLocked()
             retryTask?.cancel()
             retryTask = Task { [self] in await attach(role: .observer) }
             return true
@@ -920,6 +1087,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             streamHandle?.close()
             streamHandle = nil
             replayDone = false
+            dropHeldLocked()
             connection = .stopped(reason)
             return snapshotLocked()
         }
@@ -950,6 +1118,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard isCurrentLocked(generation) else { return nil }
             streamHandle = nil
             replayDone = false
+            dropHeldLocked()
             failures += 1
             if parksLocked(networkFailure: networkFailure) { return (.zero, failures, role, snapshotLocked()) }
             let delay = Self.backoff[min(failures, Self.backoff.count) - 1]
@@ -1036,6 +1205,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             sinceDisabled = false
             wasLive = false
             replayDone = false
+            dropHeldLocked()
             pendingReplay = Data()
             bytesSinceWait = 0
             role = .controller
@@ -1152,6 +1322,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             keepsSavedController = false
             streamHandle = nil
             replayDone = false
+            dropHeldLocked()
             retryTask?.cancel()
             retryTask = Task { [self] in await attach(role: .observer) }
             return snapshotLocked()
@@ -1267,6 +1438,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             retryTask?.cancel()
             retryTask = nil
             controlLookup?.cancel()
+            dropHeldLocked()
             defer { streamHandle = nil }
             // Started under the lock, so `closeForget` is set before `close()` returns.
             if exitedAsController && !forgotten, let id = terminalID {
@@ -1289,6 +1461,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             closed = true
             retryTask?.cancel()
             retryTask = nil
+            dropHeldLocked()
             defer { streamHandle = nil }
             return streamHandle
         }

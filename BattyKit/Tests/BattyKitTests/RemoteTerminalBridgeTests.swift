@@ -1449,6 +1449,8 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(open.terminalID == "theirs")
         #expect(open.role == .observer)
         harness.sink.reset()
+        // Geometry first, as the surface already has it: the replay isn't held.
+        open.events(.frame(.geometry(Self.grid)))
         open.events(.frame(.replay(Data("theirs".utf8))))
         open.events(.frame(.replayEnd))
         #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Data("theirs".utf8))])

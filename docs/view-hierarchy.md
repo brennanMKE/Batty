@@ -254,6 +254,15 @@ and kill the shell. The persistent-host design moves ownership of the
   `updatePlacements(_:forWindowID:)` is a per-window reconcile, kept
   for tests, scoped so one window's placements cannot affect another
   window's terminals (amendment 4 in §4).
+- An observer remote Tab (#0845) draws at the controller's grid, not
+  its Pane's. Its view's frame is the grid's frame, centred inside the
+  rect its placeholder reports and clamped to it, while `frames[id]`
+  stays that rect. `RemoteTabModel.observedGrid` reaches
+  `setObservedGrid(_:forTabID:)` and the surface's published metrics
+  reach `surfaceMetricsChanged(_:forTabID:)`, both from events; only
+  those two change the observer's font (Scale to Fit), never
+  `reportFrame`. A layer border draws the hairline, so no subview or
+  overlay is added; `PaneView` fills the margin behind the host.
 - The store records every released tab id and refuses to create a view
   or record a frame or shown state for it again. SwiftUI can evaluate a closing
   Pane's placeholder `body` after the close, and without that refusal it

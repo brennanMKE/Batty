@@ -1,6 +1,7 @@
 // TerminalHostStore.swift
 
 import AppKit
+import BelfryProtocol
 import Foundation
 import GhosttyTerminal
 import OSLog
@@ -97,6 +98,16 @@ public final class TerminalHostStore {
     /// means no frame yet, so a shown Tab stays hidden until its placeholder
     /// reports one.
     private var frames: [UUID: CGRect] = [:]
+
+    /// `tab.id` → the controller's grid an observer remote Tab draws at, and
+    /// what fitting it has learned. Its view is placed at the grid's frame
+    /// inside `frames[id]`, not at `frames[id]` itself.
+    private var observerFits: [UUID: ObserverFit] = [:]
+
+    /// `tab.id` → a remote Tab's last published surface metrics. libghostty
+    /// publishes only on a change, and a surface usually has its size before
+    /// any `geometry` arrives, so a new fit starts from these.
+    private var remoteSurfaceMetrics: [UUID: TerminalGridMetrics] = [:]
 
     /// Every `tab.id` passed to ``releaseTerminalView(forTabID:)``. A
     /// released tab never gets a view or placement again: SwiftUI can
@@ -454,6 +465,8 @@ public final class TerminalHostStore {
         // still have been marked shown (or, in tests, given a frame).
         shownTabIDs.remove(id)
         frames.removeValue(forKey: id)
+        observerFits.removeValue(forKey: id)
+        remoteSurfaceMetrics.removeValue(forKey: id)
         if let bridge = hostBridges.removeValue(forKey: id)?.bridge {
             if HostTerminalLifecycle.isTerminating {
                 bridge.detach()
@@ -588,9 +601,11 @@ public final class TerminalHostStore {
     private func recordFrame(_ frame: CGRect, forTabID id: UUID) {
         frames[id] = frame
         guard shownTabIDs.contains(id), let view = terminalViews[id] else { return }
-        if view.frame != frame {
-            view.frame = frame
+        let placed = placedFrame(frame, forTabID: id, view: view)
+        if view.frame != placed {
+            view.frame = placed
         }
+        if observerFits[id] != nil { updateHairline(view, paneRect: frame, forTabID: id) }
         if view.isHidden {
             view.isHidden = false
         }
@@ -608,8 +623,9 @@ public final class TerminalHostStore {
         guard let view = terminalViews[id] else { return false }
         if shown {
             guard let frame = frames[id] else { return false }
-            if view.frame != frame {
-                view.frame = frame
+            let placed = placedFrame(frame, forTabID: id, view: view)
+            if view.frame != placed {
+                view.frame = placed
             }
             guard view.isHidden else { return false }
             view.isHidden = false
@@ -678,6 +694,164 @@ public final class TerminalHostStore {
             view.setSurfaceVisible(effective)
         }
         syncOccludedTicker()
+    }
+
+    // MARK: - Observer grid (#0845)
+
+    /// What the host store knows about fitting one observer Tab's grid.
+    struct ObserverFit {
+        var grid: TerminalGrid
+        /// The surface's last published metrics; nil until the first.
+        var metrics: TerminalGridMetrics?
+        /// The Tab's own font, captured before fitting changed it.
+        var baseFont: Float?
+        /// The font fitting last set; nil while it hasn't changed it.
+        var appliedFont: Float?
+        /// A font seen not to fit `ceilingPane`'s size, so growing stops below it.
+        var ceiling: Float?
+        var ceilingPane: CGSize?
+        /// The cell size when fitting last set the font: metrics still
+        /// showing it may predate the change, so they can't set `ceiling`.
+        var cellAtFontChange: CGSize?
+    }
+
+    /// How the store changes an observer's font. A test seam; production
+    /// always uses Ghostty's `set_font_size` binding action.
+    var observerFontSetter: (AppTerminalView, Float) -> Void = { view, size in
+        view.performBindingAction("set_font_size:\(size)")
+    }
+
+    /// Reads an observer's current font. A test seam for `fontSize`.
+    var observerFontReader: (AppTerminalView) -> Float? = { $0.fontSize }
+
+    /// Called when an observer's surface won't come closer to its grid, so
+    /// a replay held for the grid is drawn. A test seam.
+    var observerLayoutSettled: (UUID) -> Void = { id in
+        TerminalHostStore.shared.tabRuntime(forTabID: id)?.remoteBridge?.observerLayoutSettled()
+    }
+
+    func observerFit(forTabID id: UUID) -> ObserverFit? { observerFits[id] }
+
+    /// The frame `id`'s view goes at for the placeholder's `paneRect`: the
+    /// observed grid's frame once the surface's cell size is known, else
+    /// the rect itself.
+    private func placedFrame(_ paneRect: CGRect, forTabID id: UUID, view: AppTerminalView) -> CGRect {
+        guard let fit = observerFits[id], let metrics = fit.metrics, metrics.cellWidthPixels > 0, metrics.cellHeightPixels > 0 else { return paneRect }
+        return ObserverGridLayout.frame(in: paneRect, grid: fit.grid, cellPixels: Self.cellPixels(metrics), scale: Self.scale(of: view))
+    }
+
+    private static func cellPixels(_ metrics: TerminalGridMetrics) -> CGSize {
+        CGSize(width: CGFloat(metrics.cellWidthPixels), height: CGFloat(metrics.cellHeightPixels))
+    }
+
+    private static func scale(of view: AppTerminalView) -> CGFloat {
+        view.window?.backingScaleFactor ?? 1
+    }
+
+    /// A hairline at the grid's edge while it leaves some of the Pane
+    /// uncovered. A layer border draws above the Metal contents, inside the
+    /// view's padding, and takes no subview or hit testing.
+    private func updateHairline(_ view: AppTerminalView, paneRect: CGRect?, forTabID id: UUID) {
+        guard let layer = view.layer else { return }
+        let letterboxed = observerFits[id] != nil && paneRect.map { ObserverGridLayout.isLetterboxed(frame: view.frame, paneRect: $0) } == true
+        let width = letterboxed ? 1 / Self.scale(of: view) : 0
+        if layer.borderWidth != width { layer.borderWidth = width }
+        if letterboxed {
+            var color: CGColor?
+            view.effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.separatorColor.cgColor }
+            layer.borderColor = color
+        }
+    }
+
+    /// Puts `id`'s view where its fit says: a shown view at its placed
+    /// frame, a hidden one only resized (it reveals nothing, like the seed
+    /// size), and a view never sized not at all.
+    private func applyObserverPlacement(forTabID id: UUID) {
+        guard let view = terminalViews[id] else { return }
+        guard let paneRect = frames[id] else {
+            updateHairline(view, paneRect: nil, forTabID: id)
+            return
+        }
+        let placed = placedFrame(paneRect, forTabID: id, view: view)
+        if shownTabIDs.contains(id) {
+            if view.frame != placed { view.frame = placed }
+        } else if view.frame.size != .zero, view.frame.size != placed.size {
+            view.setFrameSize(placed.size)
+        }
+        updateHairline(view, paneRect: paneRect, forTabID: id)
+    }
+
+    /// The grid an observer remote Tab draws at, or nil when it stops
+    /// observing. Called only from `RemoteTabModel.apply` (a stream event),
+    /// never from a view. Clearing puts the view back at its Pane's frame
+    /// and the Tab's own font back.
+    func setObservedGrid(_ grid: TerminalGrid?, forTabID id: UUID) {
+        guard !releasedTabIDs.contains(id) else { return }
+        guard let grid else {
+            guard let fit = observerFits.removeValue(forKey: id) else { return }
+            if let view = terminalViews[id], fit.appliedFont != nil, let base = fit.baseFont {
+                observerFontSetter(view, base)
+            }
+            applyObserverPlacement(forTabID: id)
+            return
+        }
+        var fit = observerFits[id] ?? ObserverFit(grid: grid, metrics: remoteSurfaceMetrics[id])
+        if fit.grid != grid {
+            fit.grid = grid
+            fit.ceiling = nil
+        }
+        observerFits[id] = fit
+        applyObserverPlacement(forTabID: id)
+        fitObserverFont(forTabID: id)
+    }
+
+    /// A remote Tab's surface published new metrics (event-origin, from
+    /// libghostty's delegate). Kept for every remote Tab; an observer's view
+    /// is re-placed and takes the next font step. Never runs inside
+    /// SwiftUI's update or layout.
+    func surfaceMetricsChanged(_ metrics: TerminalGridMetrics?, forTabID id: UUID) {
+        guard !releasedTabIDs.contains(id), let metrics else { return }
+        remoteSurfaceMetrics[id] = metrics
+        guard var fit = observerFits[id] else { return }
+        fit.metrics = metrics
+        observerFits[id] = fit
+        applyObserverPlacement(forTabID: id)
+        fitObserverFont(forTabID: id)
+    }
+
+    /// One font step towards the grid fitting the Pane, or, when none is
+    /// left and the surface's grid still isn't the target, tells the bridge
+    /// the layout has settled.
+    private func fitObserverFont(forTabID id: UUID) {
+        guard var fit = observerFits[id], let metrics = fit.metrics, let view = terminalViews[id] else { return }
+        let scale = Self.scale(of: view)
+        if fit.baseFont == nil { fit.baseFont = observerFontReader(view) }
+        let current = fit.appliedFont ?? observerFontReader(view)
+        if let paneRect = frames[id], let current, let base = fit.baseFont {
+            let cell = Self.cellPixels(metrics)
+            let fits = ObserverGridLayout.fits(grid: fit.grid, cellPixels: cell, in: paneRect.size, scale: scale)
+            if fit.ceilingPane != paneRect.size {
+                fit.ceiling = nil
+                fit.ceilingPane = paneRect.size
+            }
+            if !fits, fit.appliedFont == current, fit.cellAtFontChange != cell {
+                fit.ceiling = min(fit.ceiling ?? current, current)
+            }
+            if let next = ObserverGridLayout.nextFontSize(current: current, base: base, ceiling: fit.ceiling, grid: fit.grid, cellPixels: cell, available: paneRect.size, scale: scale), next != current {
+                fit.appliedFont = next
+                fit.cellAtFontChange = cell
+                observerFits[id] = fit
+                observerFontSetter(view, next)
+                return
+            }
+        }
+        observerFits[id] = fit
+        let gridMatches = metrics.columns == fit.grid.columns && metrics.rows == fit.grid.rows
+        let sizedForFrame = abs(CGFloat(metrics.widthPixels) - view.frame.width * scale) <= 1
+            && abs(CGFloat(metrics.heightPixels) - view.frame.height * scale) <= 1
+        // A view with no frame yet (a background Tab) hasn't been placed,
+        // so it can still come closer; the bridge's fallback covers it.
+        if !gridMatches, sizedForFrame, frames[id] != nil { observerLayoutSettled(id) }
     }
 
     // MARK: - Window occlusion (#0288)

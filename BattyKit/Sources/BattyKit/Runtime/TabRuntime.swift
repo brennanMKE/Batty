@@ -1,6 +1,8 @@
 // TabRuntime.swift
 
 import AppKit
+import BelfryProtocol
+import Combine
 import Foundation
 import GhosttyTerminal
 import Observation
@@ -217,6 +219,13 @@ public final class TabRuntime: Identifiable {
 
     public var isRemote: Bool { remote != nil }
 
+    /// True while this remote Tab observes: its cursor is hollow.
+    @ObservationIgnored private var observerCursor = false
+    /// The appearance ``refreshAppearance(_:appWide:)`` last gave, so a role
+    /// change re-renders with the same font and cursor values.
+    @ObservationIgnored private var lastAppearance: TerminalAppearance?
+    @ObservationIgnored private var surfaceSizeSubscription: AnyCancellable?
+
     /// True when BattyHost or a Belfry server holds this Tab's Terminal
     /// Session, so it survives a quit. Read only by the quit path.
     var keepsRunningAfterQuit: Bool {
@@ -341,6 +350,25 @@ public final class TabRuntime: Identifiable {
             self?.deliverTypedExitNotice(exitCode: exitCode)
             self?.notifyCommandFinishedObservers(exitCode: exitCode, durationNanos: durationNanos)
         }
+        if let model = self.remote {
+            model.onObservedGridChange = { [weak self] grid in self?.observedGridChanged(grid) }
+            // Published from libghostty's delegate a main-queue turn later,
+            // never inside a SwiftUI update.
+            surfaceSizeSubscription = terminal.$surfaceSize.sink { [id] metrics in
+                MainActor.assumeIsolated { TerminalHostStore.shared.surfaceMetricsChanged(metrics, forTabID: id) }
+            }
+        }
+    }
+
+    /// The remote Tab started or stopped observing, or the controller's
+    /// grid changed. Event-origin, from `RemoteTabModel.apply`.
+    private func observedGridChanged(_ grid: TerminalGrid?) {
+        let observing = grid != nil
+        if observing != observerCursor {
+            observerCursor = observing
+            Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate), appearance: lastAppearance ?? .resolved(defaults: .standard), observerCursor: observing)
+        }
+        TerminalHostStore.shared.setObservedGrid(grid, forTabID: id)
     }
 
     func markOpenedByAgent() {
@@ -502,7 +530,7 @@ public final class TabRuntime: Identifiable {
             inputs.paneID = paneID
             inputs.sessionID = sessionID
         }
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate), observerCursor: observerCursor)
     }
 
     /// Goes through this Tab's own builder, so the per-Tab lines
@@ -546,21 +574,22 @@ public final class TabRuntime: Identifiable {
     }
 
     private func render() {
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate), observerCursor: observerCursor)
     }
 
     /// A new app-wide value, through this Tab's own builder for the same
     /// reason as ``setBackgroundOverrides(pane:session:)``.
     func refreshAppWideBackground(_ appWide: TerminalBackgroundSettings) {
         guard backgroundOverride == nil else { return }
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: nil, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide))
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: nil, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide), observerCursor: observerCursor)
     }
 
     /// New font and cursor values, through this Tab's own builder for the same
     /// reason as ``setBackgroundOverrides(pane:session:)``. Both arguments come
     /// from the store, whose `UserDefaults` and gate may not be this Tab's.
     func refreshAppearance(_ appearance: TerminalAppearance, appWide: TerminalBackgroundSettings) {
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide), appearance: appearance)
+        lastAppearance = appearance
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide), appearance: appearance, observerCursor: observerCursor)
     }
 
     private static func effectiveBackground(
@@ -599,7 +628,8 @@ public final class TabRuntime: Identifiable {
         command: String? = nil,
         exitReport: CommandPaneLaunch.ExitReport? = nil,
         background: TerminalBackgroundSettings,
-        appearance: TerminalAppearance = .resolved(defaults: .standard)
+        appearance: TerminalAppearance = .resolved(defaults: .standard),
+        observerCursor: Bool = false
     ) {
         let shell = SettingsPreference.resolvedShell()
         let configuration = TerminalConfiguration { builder in
@@ -683,6 +713,12 @@ public final class TabRuntime: Identifiable {
             builder.withCustom("keybind", "cmd+c=copy_to_clipboard")
             // Last, because `keybind = clear` must precede the bindings this adds.
             builder.withSharedPreferences(fontSize: appearance.fontSize, cursor: appearance.cursor, blink: appearance.blink, background: background)
+            if observerCursor {
+                // Later lines win: an observer's cursor stays hollow, as in an
+                // unfocused terminal, even after a click for a selection.
+                builder.withCustom("cursor-style", "block_hollow")
+                builder.withCustom("cursor-style-blink", "false")
+            }
         }
         terminal.controller.setTerminalConfiguration(configuration)
     }

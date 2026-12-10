@@ -59,7 +59,7 @@ Quitting Batty only disconnects: remote terminals keep running, and the quit que
 
 ## Control and observe
 
-One client controls a terminal at a time: it types into it and sets its size. Others observe it: they see it update but can't type. You can still select and copy. A terminal someone else controls opens as an observer.
+One client controls a terminal at a time: it types into it and sets its size. Others observe it: they see it update but can't type. You can still select and copy. A terminal someone else controls opens as an observer. An observer shows the terminal at the controller's size, centred in its Pane with a thin line around it, and in a smaller font when the Pane is too small; its cursor is hollow.
 
 To type into a terminal you observe, right-click its Tab and choose **Take Control**, or choose **Tab › Take Control** or use the Command Palette. The other client becomes an observer, and the terminal takes this Pane's size. **Observe Only** gives up control and keeps watching. Neither has a shortcut until you set one in **Settings › Shortcuts**. Take Control isn't offered for a terminal another Mac started, or one started on the server itself.
 

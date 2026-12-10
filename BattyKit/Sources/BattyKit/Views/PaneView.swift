@@ -294,10 +294,20 @@ public struct PaneView: View {
                         }
                 }
             }
+            // Behind the terminal host: the margin around an observer's
+            // letterboxed grid. A pure read; nothing overlays the terminal.
+            .background(observerMargin)
             .onChange(of: pane.tabs.map(\.bellCount).reduce(0, +)) { _, _ in
                 triggerBellFlash()
             }
         }
+    }
+
+    /// The Theme background while the active Tab observes a remote
+    /// terminal at the controller's grid, clear otherwise.
+    private var observerMargin: Color {
+        guard pane.activeTab?.remote?.observedGrid != nil, !windowIsSeeThrough else { return .clear }
+        return themeChrome?.windowBackground ?? .clear
     }
 
     /// Non-terminal pane body (#0315): no Tab bar, no `TerminalPlaceholderView`

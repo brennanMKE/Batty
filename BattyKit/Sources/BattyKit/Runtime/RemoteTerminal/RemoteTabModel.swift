@@ -29,6 +29,10 @@ public final class RemoteTabModel {
     public private(set) var connection: RemoteConnectionState = .connecting
     /// The controller's grid, from `geometry`.
     public private(set) var lastGrid: TerminalGrid?
+    /// The grid this Tab draws at while it observes: `lastGrid` while the
+    /// stream is or was last an observer's, nil while controlling. A Tab
+    /// that reconnects, stops or ends keeps it, so its screen stays right.
+    public private(set) var observedGrid: TerminalGrid?
     public private(set) var metadata: TerminalMetadata?
     /// Kept for the remote terminals list; never shown in the Session row.
     public private(set) var status: TerminalStatusReport?
@@ -80,6 +84,9 @@ public final class RemoteTabModel {
     @ObservationIgnored var announceReadOnly: @MainActor () -> Void = {
         AccessibilityNotification.Announcement(String(localized: "Read-only")).post()
     }
+    /// Called from `apply` when `observedGrid` changes.
+    @ObservationIgnored var onObservedGridChange: (@MainActor (TerminalGrid?) -> Void)?
+    @ObservationIgnored private var displaysAsObserver = false
     @ObservationIgnored private var slotResolutionWaiters: [@MainActor (SlotResolution?) -> Void] = []
 
     /// `terminalID` is the terminal an attach or restore already names, so a
@@ -277,6 +284,21 @@ public final class RemoteTabModel {
             }
         }
         if missedOutput != nil, case .live = connection { showMissedOutput() }
+        updateObservedGrid(snapshot)
+    }
+
+    /// A live stream says which role draws; while not live, the role being
+    /// attached does when it is an observer's (so a `geometry` before the
+    /// replay sizes the surface first), and the last one holds otherwise.
+    private func updateObservedGrid(_ snapshot: RemoteTerminalSnapshot) {
+        switch snapshot.connection {
+        case .live(let role): displaysAsObserver = role == .observer
+        default: if snapshot.role == .observer { displaysAsObserver = true }
+        }
+        let grid = displaysAsObserver ? snapshot.grid : nil
+        guard grid != observedGrid else { return }
+        observedGrid = grid
+        onObservedGridChange?(grid)
     }
 
     /// Says in the strip, for a while, that a reconnect's replay couldn't

@@ -91,6 +91,35 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    /// Belfry 0087 sends a `refusal` frame before the refusal's `error`: it
+    /// is relayed, and the `error` still decides the end.
+    @Test func refusalFrameBeforeTheErrorStillEndsAsRefused() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        let refusal = StreamRefusal(reason: StreamRefusalReason.sincePastEnd, message: "since 9 is past the terminal's output (3)")
+        attached.opened.stream.yield(.refusal(refusal), .error(refusal.message))
+        attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+        #expect(await attached.events.next() == .frame(.refusal(refusal)))
+        #expect(await ended(attached.events)?.0 == .refused(refusal.message))
+        harness.client.stop()
+    }
+
+    /// A `stream.geometryFirst` server's leading `geometry` reaches the app
+    /// before the replay, in order.
+    @Test func leadingGeometryReachesTheAppBeforeTheReplay() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        let grid = TerminalGrid(columns: 132, rows: 43)
+        attached.opened.stream.yield(.geometry(grid), .replay(Data("ab".utf8)), .replayEnd, .geometry(grid))
+        #expect(await attached.events.next() == .frame(.geometry(grid)))
+        #expect(await attached.events.next() == .frame(.replay(Data("ab".utf8))))
+        #expect(await attached.events.next() == .frame(.replayEnd))
+        #expect(await attached.events.next() == .frame(.geometry(grid)))
+        harness.client.stop()
+    }
+
     @Test func ifUncontrolledReachesTheBelfryStream() async throws {
         let harness = try RelayHarness()
         try await harness.connect()

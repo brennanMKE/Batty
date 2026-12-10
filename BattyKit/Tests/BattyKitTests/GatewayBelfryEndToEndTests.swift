@@ -87,6 +87,10 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
 nonisolated final class EndToEndHarness: @unchecked Sendable {
     static let platform = ServerPlatform(os: .macOS, osVersion: "26.1.0", architecture: "arm64", hostName: "loopback")
     static let capabilities = ["host/1", "logs/1+macos"]
+    /// What the server lists: once it has any stream feature or data
+    /// service of its own (every server lists `stream.geometryFirst`), those
+    /// replace the configured `capabilities`.
+    static let servedCapabilities = [ServerCapability.streamGeometryFirst]
 
     let gateway: DeviceIdentity
     let serverIdentity: DeviceIdentity
@@ -238,7 +242,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
         #expect(device.permissions == ["controlOwn", "observeOthers", "logs"])
         let details = try harness.folder.store().servers().first?.details
         #expect(details?.platform == EndToEndHarness.platform)
-        #expect(details?.capabilities == EndToEndHarness.capabilities)
+        #expect(details?.capabilities == EndToEndHarness.servedCapabilities)
         await harness.shutdown()
     }
 

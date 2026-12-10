@@ -116,7 +116,7 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
         #expect(server.shortName == "loopback")
         #expect(server.addresses == [setup.start.address])
         #expect(server.details?.platform == EndToEndHarness.platform)
-        #expect(server.details?.capabilities == EndToEndHarness.capabilities)
+        #expect(server.details?.capabilities == EndToEndHarness.servedCapabilities)
         #expect(await servers(harness)?.map(\.pin) == [harness.serverIdentity.pin.hex])
         #expect(await servers(harness)?.first?.details?.platform == EndToEndHarness.platform)
         guard case .success(.info(let info)) = await harness.call(.info(GatewayServerTarget(pin: server.pin))) else {
