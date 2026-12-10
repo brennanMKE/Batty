@@ -37,6 +37,7 @@ public struct BattyCommands: Commands {
     @AppStorage(NewRemoteTerminalModel.lastServerPinKey) private var lastRemoteServerPin = ""
     @AppStorage(RemoteCreateMemory.defaultServerPinKey) private var defaultRemoteServerPin = ""
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openSettings) private var openSettings
 
     /// The theme name for whichever appearance is currently active.
     private var activeThemeName: String {
@@ -838,10 +839,34 @@ public struct BattyCommands: Commands {
             .disabled(focusedTerminalPane?.activeTab == nil)
 
             if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
-                let offered = focusedTerminalPane?.activeTab.flatMap { store.remoteControlAction(for: $0) }
+                let focusedTab = focusedTerminalPane?.activeTab
+                let offers = focusedTab.map { store.remoteTabOffers(for: $0) } ?? .none
                 Divider()
-                remoteControlItem(.takeControl, offered: offered, identifier: "menu.tab.takeControl")
-                remoteControlItem(.observeOnly, offered: offered, identifier: "menu.tab.observeOnly")
+                remoteControlItem(.takeControl, offered: offers.control, identifier: "menu.tab.takeControl")
+                remoteControlItem(.observeOnly, offered: offers.control, identifier: "menu.tab.observeOnly")
+                Button("Try Again") {
+                    guard let actionWindow else { return }
+                    logger.notice("Tab → Try Again")
+                    store.retryRemoteTab(in: actionWindow)
+                }
+                .keyboardShortcut(optionalShortcut(for: .retryRemoteTab))
+                .disabled(!offers.tryAgain)
+                .accessibilityIdentifier("menu.tab.tryAgain")
+                if let remedy = offers.remedy, let tabID = focusedTab?.id {
+                    Button(remedy.title) {
+                        logger.notice("Tab → \(remedy.title, privacy: .public)")
+                        store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() })
+                    }
+                    .accessibilityIdentifier("menu.tab.remedy")
+                }
+                Button("Forget") {
+                    guard let actionWindow else { return }
+                    logger.notice("Tab → Forget")
+                    if store.forgetRemoteTab(in: actionWindow) == nil { NSSound.beep() }
+                }
+                .keyboardShortcut(optionalShortcut(for: .forgetRemoteTerminal))
+                .disabled(!offers.forget)
+                .accessibilityIdentifier("menu.tab.forget")
             }
 
             Divider()
@@ -891,14 +916,19 @@ public struct BattyCommands: Commands {
     /// Listed whenever the remote gate is open; enabled only when it applies
     /// to the focused Tab.
     private func remoteControlItem(_ action: RemoteTabControl.Action, offered: RemoteTabControl.Action?, identifier: String) -> some View {
-        let binding = shortcuts.binding(for: action == .takeControl ? .takeControl : .observeOnly)
-        return Button(action.title) {
+        Button(action.title) {
             guard let actionWindow else { return }
             store.performRemoteControl(action, in: actionWindow)
         }
-        .keyboardShortcut(binding.isUnbound ? nil : binding.keyboardShortcut)
+        .keyboardShortcut(optionalShortcut(for: action == .takeControl ? .takeControl : .observeOnly))
         .disabled(offered != action)
         .accessibilityIdentifier(identifier)
+    }
+
+    /// Nil while the action is unbound, the default for remote Tab actions.
+    private func optionalShortcut(for action: ShortcutAction) -> KeyboardShortcut? {
+        let binding = shortcuts.binding(for: action)
+        return binding.isUnbound ? nil : binding.keyboardShortcut
     }
 
     private var cmdNumberSwitchesSessions: Bool {

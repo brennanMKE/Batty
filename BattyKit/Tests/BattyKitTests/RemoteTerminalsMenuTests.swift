@@ -27,22 +27,22 @@ struct RemoteTerminalsMenuTests {
     }
 
     @Test func paletteOffersTakeControlForAFocusedObserver() throws {
-        var performed: [RemoteTabControl.Action] = []
+        var performed: [RemotePaletteTabCommand] = []
         let list = RemoteTerminalsMenu.paletteCommands(
             state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
-            controlAction: .takeControl, controlKeyHint: "", performControl: { performed.append($0) })
+            tab: RemoteTabOffers(control: .takeControl), keyHint: { _ in "" }, perform: { performed.append($0) })
         let command = try #require(list.first { $0.id == "remote.takeControl" })
         #expect(command.title == "Take Control")
         #expect(command.keyHint == nil)
         #expect(!list.contains { $0.id == "remote.observeOnly" })
         command.action()
-        #expect(performed == [.takeControl])
+        #expect(performed == [.control(.takeControl)])
     }
 
     @Test func paletteOffersObserveOnlyForAFocusedController() throws {
         let list = RemoteTerminalsMenu.paletteCommands(
             state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
-            controlAction: .observeOnly, controlKeyHint: "\u{2303}\u{2318}O")
+            tab: RemoteTabOffers(control: .observeOnly), keyHint: { _ in "\u{2303}\u{2318}O" })
         let command = try #require(list.first { $0.id == "remote.observeOnly" })
         #expect(command.title == "Observe Only")
         #expect(command.keyHint == "\u{2303}\u{2318}O")
@@ -52,9 +52,106 @@ struct RemoteTerminalsMenuTests {
     @Test func paletteOffersNeitherWithTheGateClosed() {
         let list = RemoteTerminalsMenu.paletteCommands(
             state: state(optIn: false), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
-            controlAction: .takeControl)
+            tab: RemoteTabOffers(control: .takeControl))
         #expect(list.isEmpty)
         #expect(!commands(state()).contains { $0.id == "remote.takeControl" || $0.id == "remote.observeOnly" })
+    }
+
+    static let tabIDs: Set<String> = [
+        "remote.takeControl", "remote.observeOnly", "remote.tryAgain", "remote.openSettings", "remote.signIn",
+        "remote.forget", "remote.disconnect", "remote.end",
+    ]
+
+    private func tabCommands(
+        _ offers: RemoteTabOffers, optIn: Bool = true, keyHint: @escaping (RemotePaletteTabCommand) -> String? = { _ in nil },
+        perform: @escaping @MainActor (RemotePaletteTabCommand) -> Void = { _ in }
+    ) -> [PaletteCommand] {
+        RemoteTerminalsMenu.paletteCommands(
+            state: state(optIn: optIn), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
+            tab: offers, keyHint: keyHint, perform: perform)
+    }
+
+    @Test func paletteOffersTryAgainForAFailedRemoteTab() throws {
+        var performed: [RemotePaletteTabCommand] = []
+        let list = tabCommands(RemoteTabOffers(tryAgain: true), keyHint: { _ in "" }, perform: { performed.append($0) })
+        let command = try #require(list.first { $0.id == "remote.tryAgain" })
+        #expect(command.title == "Try Again")
+        #expect(command.keyHint == nil)
+        command.action()
+        #expect(performed == [.tryAgain])
+        #expect(!list.contains { $0.id == "remote.openSettings" || $0.id == "remote.signIn" })
+    }
+
+    @Test func paletteOffersTheRemedyEntryBesideTryAgain() throws {
+        let settings = tabCommands(RemoteTabOffers(tryAgain: true, remedy: .openSettings)).map(\.id)
+        let index = try #require(settings.firstIndex(of: "remote.tryAgain"))
+        #expect(settings[index + 1] == "remote.openSettings")
+        var performed: [RemotePaletteTabCommand] = []
+        let signIn = tabCommands(RemoteTabOffers(tryAgain: true, remedy: .signIn), perform: { performed.append($0) })
+        let command = try #require(signIn.first { $0.id == "remote.signIn" })
+        #expect(command.title == "Sign In\u{2026}")
+        #expect(try #require(tabCommands(RemoteTabOffers(tryAgain: true, remedy: .openSettings)).first { $0.id == "remote.openSettings" }).title == "Open Settings\u{2026}")
+        command.action()
+        #expect(performed == [.remedy(.signIn)])
+    }
+
+    @Test func paletteOffersForgetForAnEndedRemoteTab() throws {
+        var performed: [RemotePaletteTabCommand] = []
+        let list = tabCommands(RemoteTabOffers(forget: true), keyHint: { $0 == .forget ? "\u{2303}\u{2318}F" : nil }, perform: { performed.append($0) })
+        let command = try #require(list.first { $0.id == "remote.forget" })
+        #expect(command.title == "Forget")
+        #expect(command.keyHint == "\u{2303}\u{2318}F")
+        command.action()
+        #expect(performed == [.forget])
+        #expect(!list.contains { $0.id == "remote.disconnect" || $0.id == "remote.end" || $0.id == "remote.tryAgain" })
+    }
+
+    @Test func paletteOffersDisconnectAndEndForALiveRemoteTab() throws {
+        var performed: [RemotePaletteTabCommand] = []
+        let live = tabCommands(
+            RemoteTabOffers(control: .observeOnly, disconnect: true, end: true),
+            keyHint: { command in
+                switch command {
+                case .disconnect: "\u{2318}W"
+                case .end: "\u{2325}\u{2318}W"
+                default: nil
+                }
+            },
+            perform: { performed.append($0) })
+        let disconnect = try #require(live.first { $0.id == "remote.disconnect" })
+        let end = try #require(live.first { $0.id == "remote.end" })
+        #expect(disconnect.title == "Disconnect")
+        #expect(disconnect.keyHint == "\u{2318}W")
+        #expect(end.title == "End Remote Terminal")
+        #expect(end.keyHint == "\u{2325}\u{2318}W")
+        disconnect.action()
+        end.action()
+        #expect(performed == [.disconnect, .end])
+        let ids = live.map(\.id)
+        #expect(ids.firstIndex(of: "remote.end")! < ids.firstIndex(of: "remote.list")!)
+
+        let reconnecting = tabCommands(RemoteTabOffers(tryAgain: true, disconnect: true)).map(\.id)
+        #expect(reconnecting.contains("remote.disconnect"))
+        #expect(!reconnecting.contains("remote.end"))
+    }
+
+    @Test func paletteOffersNoTabEntriesForALocalTab() {
+        let ids = Set(tabCommands(.none).map(\.id))
+        #expect(ids.isDisjoint(with: Self.tabIDs))
+        #expect(ids.contains("remote.list"))
+    }
+
+    @Test func paletteOffersNoTabEntriesWithTheGateClosed() {
+        let all = RemoteTabOffers(control: .takeControl, tryAgain: true, remedy: .openSettings, forget: true, disconnect: true, end: true)
+        #expect(tabCommands(all, optIn: false).isEmpty)
+    }
+
+    @Test func paletteTabEntryIdsAreStable() {
+        let settings = tabCommands(RemoteTabOffers(tryAgain: true, remedy: .openSettings)).map(\.id)
+        let again = tabCommands(RemoteTabOffers(tryAgain: true, remedy: .openSettings)).map(\.id)
+        #expect(settings == again)
+        let signIn = tabCommands(RemoteTabOffers(tryAgain: true, remedy: .signIn)).map(\.id)
+        #expect(settings.filter { $0 != "remote.openSettings" } == signIn.filter { $0 != "remote.signIn" })
     }
 
     @Test func hiddenWithTheFlagOff() {

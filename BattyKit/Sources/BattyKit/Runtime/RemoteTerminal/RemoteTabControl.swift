@@ -45,9 +45,46 @@ public nonisolated struct RemoteDemotion: Sendable, Equatable {
     public var controllerName: String?
 }
 
-/// Take Control and Observe Only: the one rule for when each is offered,
-/// shared by the Tab chip's menu, the Tab menu, the Command Palette and
-/// the shortcuts.
+/// The fix a failed remote Tab's error names, offered beside Try Again.
+public nonisolated enum RemoteTabRemedy: Sendable, Equatable {
+    case openSettings
+    case signIn
+
+    public var title: String {
+        switch self {
+        case .openSettings: String(localized: "Open Settings\u{2026}")
+        case .signIn: String(localized: "Sign In\u{2026}")
+        }
+    }
+}
+
+/// Which per-Tab remote actions apply to a remote Tab right now.
+public nonisolated struct RemoteTabOffers: Sendable, Equatable {
+    public var control: RemoteTabControl.Action?
+    public var tryAgain: Bool
+    /// Never set without `tryAgain`.
+    public var remedy: RemoteTabRemedy?
+    public var forget: Bool
+    public var disconnect: Bool
+    public var end: Bool
+
+    public init(control: RemoteTabControl.Action? = nil, tryAgain: Bool = false, remedy: RemoteTabRemedy? = nil,
+                forget: Bool = false, disconnect: Bool = false, end: Bool = false) {
+        self.control = control
+        self.tryAgain = tryAgain
+        self.remedy = remedy
+        self.forget = forget
+        self.disconnect = disconnect
+        self.end = end
+    }
+
+    public static let none = RemoteTabOffers()
+}
+
+/// The one rule for which per-Tab remote actions are offered (Take Control,
+/// Observe Only, Try Again and its remedy, Forget, Disconnect, End Remote
+/// Terminal), shared by the Tab chip's menu, the Tab menu, the Command
+/// Palette and the shortcuts.
 public nonisolated enum RemoteTabControl {
     public enum Action: Sendable, Equatable {
         case takeControl
@@ -83,5 +120,55 @@ public nonisolated enum RemoteTabControl {
         case .connecting, .reconnecting, .unreachable, .stopped, .ended:
             return nil
         }
+    }
+
+    /// The states Try Again can fix.
+    public static func canRetry(_ connection: RemoteConnectionState) -> Bool {
+        switch connection {
+        case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused): true
+        case .connecting, .live, .stopped(.gone), .stopped(.createFailed), .ended: false
+        }
+    }
+
+    /// While a live stream can end the terminal.
+    public static func canEnd(_ connection: RemoteConnectionState, terminalID: String?) -> Bool {
+        guard terminalID != nil, case .live = connection else { return false }
+        return true
+    }
+
+    /// Everything offered for one remote Tab. Forget applies only to an
+    /// ended terminal whose record the server may still keep; Belfry lets a
+    /// device forget only what it created, so another device's terminal
+    /// isn't offered, and an unknown creator is (a refusal is reported).
+    public static func offers(
+        connection: RemoteConnectionState,
+        terminalID: String?,
+        observedSlot: ObservedSlot?,
+        control: RemoteControlInfo?,
+        serverName: String,
+        gateOpen: Bool,
+        canControlOnServer: Bool,
+        signInAvailable: Bool = false
+    ) -> RemoteTabOffers {
+        guard gateOpen else { return .none }
+        let tryAgain = canRetry(connection)
+        var remedy: RemoteTabRemedy?
+        if tryAgain, case .stopped(let reason) = connection {
+            switch reason.remedy(serverName: serverName, signInAvailable: signInAvailable) {
+            case .openSettings: remedy = .openSettings
+            case .signIn: remedy = .signIn
+            case .tryAgain, .none: remedy = nil
+            }
+        }
+        let ended: Bool = if case .ended = connection { true } else { false }
+        return RemoteTabOffers(
+            control: available(connection: connection, observedSlot: observedSlot, control: control,
+                               gateOpen: gateOpen, canControlOnServer: canControlOnServer),
+            tryAgain: tryAgain,
+            remedy: remedy,
+            forget: ended && terminalID != nil && control?.creatorIsMine != false,
+            disconnect: connection.isConnectedOrConnecting,
+            end: canEnd(connection, terminalID: terminalID)
+        )
     }
 }

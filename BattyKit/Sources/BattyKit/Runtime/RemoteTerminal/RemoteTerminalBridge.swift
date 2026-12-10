@@ -56,6 +56,8 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var takeControlError: RemoteStopReason? = nil
     /// Who controls the terminal, looked up while observing.
     var control: RemoteControlInfo? = nil
+    /// Why the last Forget of an ended terminal failed; cleared by the next.
+    var forgetError: GatewayCallError? = nil
     /// The last time another client took control from this Tab.
     var demotion: RemoteDemotion? = nil
     /// The last reconnect whose replay couldn't cover everything since the
@@ -104,6 +106,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var begun = false
     private var closed = false
     private var exitedAsController = false
+    /// Forget removed the record, so closing sends no second forget.
+    private var forgotten = false
+    private var forgetError: GatewayCallError?
     private var hasAttached = false
     private var replayDone = false
     private var pendingReplay = Data()
@@ -162,11 +167,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var lastIfUncontrolled = false
     /// The create, attach or delayed reconnect in flight; one at a time.
     private var retryTask: Task<Void, Never>?
+    private var closeForgetTask: Task<Void, Never>?
 
     /// The attach in flight, so tests can await it.
     var pendingAttach: Task<Void, Never>? { lock.withLock { retryTask } }
     /// The who-controls lookup in flight, so tests can await it.
     var pendingControlLookup: Task<Void, Never>? { lock.withLock { controlLookup } }
+    /// The forget `close()` started, nil when it sent none, so tests can await it.
+    var closeForget: Task<Void, Never>? { lock.withLock { closeForgetTask } }
 
     init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }) {
         self.tabID = tabID
@@ -225,7 +233,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, demotion: demotion, missedOutput: missedOutput, sequence: sequence)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, demotion: demotion, missedOutput: missedOutput, sequence: sequence)
     }
 
     /// Under the lock: whether events of stream `generation` still apply.
@@ -1212,27 +1220,66 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// Forget: removes an ended terminal's record from the server. A record
+    /// already gone counts as forgotten. A refusal stays in the snapshot for
+    /// the status line until the next Forget.
+    func forgetOnServer() async -> Result<Void, GatewayCallError> {
+        let started = lock.withLock { () -> (id: String, snapshot: RemoteTerminalSnapshot?)? in
+            guard !closed, case .ended = connection, let terminalID else { return nil }
+            guard forgetError != nil else { return (terminalID, nil) }
+            forgetError = nil
+            return (terminalID, snapshotLocked())
+        }
+        guard let started else { return .failure(.other("The terminal hasn't ended.")) }
+        if let snapshot = started.snapshot { onStateChange(snapshot) }
+        logger.notice("\(self.logLabel, privacy: .public) forget")
+        let failure: GatewayCallError
+        do throws(GatewayCallError) {
+            _ = try await channel.call(.forget(server.target, id: started.id))
+            lock.withLock { forgotten = true }
+            return .success(())
+        } catch {
+            failure = error
+        }
+        if RemoteTerminalError(failure, operation: .forget, serverName: server.name).meansSuccess {
+            lock.withLock { forgotten = true }
+            return .success(())
+        }
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed else { return nil }
+            forgetError = failure
+            return snapshotLocked()
+        }
+        logger.notice("\(self.logLabel, privacy: .public) forget failed: \(String(describing: failure), privacy: .public)")
+        if let snapshot { onStateChange(snapshot) }
+        return .failure(failure)
+    }
+
     /// Detaches when the Tab closes. Forgets the record only when this Tab
-    /// controlled the terminal and saw it end. Idempotent.
+    /// controlled the terminal and saw it end, unless Forget already did.
+    /// Idempotent.
     func close() {
-        let taken = lock.withLock { () -> (handle: (any RemoteStreamHandle)?, forget: String?)? in
+        let channel = channel
+        let target = server.target
+        let taken = lock.withLock { () -> (handle: (any RemoteStreamHandle)?, forgets: Bool)? in
             guard !closed else { return nil }
             closed = true
             retryTask?.cancel()
             retryTask = nil
             controlLookup?.cancel()
             defer { streamHandle = nil }
-            return (streamHandle, exitedAsController ? terminalID : nil)
+            // Started under the lock, so `closeForget` is set before `close()` returns.
+            if exitedAsController && !forgotten, let id = terminalID {
+                closeForgetTask = Task { _ = try? await channel.call(.forget(target, id: id)) }
+            }
+            return (streamHandle, closeForgetTask != nil)
         }
         guard let taken else { return }
         network?.unregister(self)
         taken.handle?.close()
         logger.notice("\(self.logLabel, privacy: .public) detached")
-        if let id = taken.forget {
-            let channel = channel
-            let target = server.target
+        if taken.forgets {
             logger.notice("\(self.logLabel, privacy: .public) forget")
-            Task { _ = try? await channel.call(.forget(target, id: id)) }
         }
     }
 

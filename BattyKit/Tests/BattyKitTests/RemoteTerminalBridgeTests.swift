@@ -239,7 +239,9 @@ nonisolated struct RemoteTerminalBridgeTests {
         open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
         harness.bridge.close()
         #expect(await open.handle.closed.next() == true)
-        #expect(await harness.channel.calls.next() == .forget(Self.server.target, id: "t1"))
+        let forget = try #require(harness.bridge.closeForget)
+        await forget.value
+        #expect(harness.channel.calls.buffered == [.forget(Self.server.target, id: "t1")])
     }
 
     @Test func closeWithoutExitNeverTerminatesOrForgets() async throws {
@@ -249,6 +251,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         harness.bridge.close()
         harness.bridge.close()
         #expect(await open.handle.closed.next() == true)
+        #expect(harness.bridge.closeForget == nil)
         #expect(harness.channel.calls.buffered.isEmpty)
         // Nothing reaches the surface after the close.
         harness.sink.reset()
@@ -266,6 +269,68 @@ nonisolated struct RemoteTerminalBridgeTests {
         }
         #expect(await harness.channel.calls.next() == .terminate(Self.server.target, id: "t1"))
         #expect(open.handle.closed.buffered.isEmpty)
+    }
+
+    @Test func forgetOnServerSendsForgetForAnEndedTerminal() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        guard case .success = await harness.bridge.forgetOnServer() else {
+            Issue.record("expected success")
+            return
+        }
+        let forget = await harness.channel.calls.next { if case .forget = $0 { true } else { false } }
+        #expect(forget == .forget(Self.server.target, id: "t1"))
+    }
+
+    @Test func forgetOnServerRefusesWhileLive() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        guard case .failure = await harness.bridge.forgetOnServer() else {
+            Issue.record("expected failure")
+            return
+        }
+        #expect(harness.channel.calls.buffered.isEmpty)
+    }
+
+    @Test func forgetOnServerReportsARefusalInTheSnapshot() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        let refusal = GatewayCallError.belfry(.http(status: 403, message: "not yours"))
+        harness.channel.reply { _ in .failure(refusal) }
+        guard case .failure(let error) = await harness.bridge.forgetOnServer() else {
+            Issue.record("expected failure")
+            return
+        }
+        #expect(error == refusal)
+        #expect(harness.bridge.snapshot.forgetError == refusal)
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 0))
+        // The next Forget clears it first.
+        harness.channel.reply { _ in .success(.done) }
+        guard case .success = await harness.bridge.forgetOnServer() else {
+            Issue.record("expected success")
+            return
+        }
+        #expect(harness.bridge.snapshot.forgetError == nil)
+    }
+
+    @Test func closeAfterForgetDoesNotForgetAgain() async throws {
+        let harness = await restoreExited(savedRole: .controller)
+        #expect(Self.isList(await harness.channel.calls.next()))
+        guard case .success = await harness.bridge.forgetOnServer() else {
+            Issue.record("expected success")
+            return
+        }
+        #expect(await harness.channel.calls.next() == .forget(Self.server.target, id: "t1"))
+        harness.bridge.close()
+        // Await any close-time forget, so a second one can't land after the check.
+        await harness.bridge.closeForget?.value
+        #expect(harness.bridge.closeForget == nil)
+        #expect(harness.channel.calls.buffered.isEmpty)
     }
 
     @Test func detachClosesTheStreamOnly() async throws {
@@ -763,6 +828,8 @@ nonisolated struct RemoteTerminalBridgeTests {
         let harness = await restoreExited(savedRole: .observer)
         #expect(Self.isList(await harness.channel.calls.next()))
         harness.bridge.close()
+        await harness.bridge.closeForget?.value
+        #expect(harness.bridge.closeForget == nil)
         #expect(harness.channel.calls.buffered.isEmpty)
     }
 

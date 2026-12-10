@@ -24,6 +24,16 @@ struct RemoteMenuState {
     var isVisible: Bool { RemoteTerminalsMenu.isVisible(flags: flags, optIn: optIn, servers: servers) }
 }
 
+/// A per-Tab remote entry in the Command Palette.
+nonisolated enum RemotePaletteTabCommand: Sendable, Equatable {
+    case control(RemoteTabControl.Action)
+    case tryAgain
+    case remedy(RemoteTabRemedy)
+    case forget
+    case disconnect
+    case end
+}
+
 /// No remote entry appears without the flag, the opt-in and a paired server.
 nonisolated enum RemoteTerminalsMenu {
     static func isVisible(flags: FeatureFlags, optIn: Bool, servers: [RemoteServerRef]) -> Bool {
@@ -50,9 +60,9 @@ nonisolated enum RemoteTerminalsMenu {
         createKeyHint: String? = nil,
         keyedPin: String? = nil,
         defaultPin: String? = nil,
-        controlAction: RemoteTabControl.Action? = nil,
-        controlKeyHint: String? = nil,
-        performControl: @escaping @MainActor (RemoteTabControl.Action) -> Void = { _ in }
+        tab: RemoteTabOffers = .none,
+        keyHint: (RemotePaletteTabCommand) -> String? = { _ in nil },
+        perform: @escaping @MainActor (RemotePaletteTabCommand) -> Void = { _ in }
     ) -> [PaletteCommand] {
         guard state.isVisible else { return [] }
         let createHint = createKeyHint?.isEmpty == false ? createKeyHint : nil
@@ -83,12 +93,13 @@ nonisolated enum RemoteTerminalsMenu {
                 action: showSheet
             ))
         }
-        if let controlAction {
+        for (command, id, title) in tabEntries(tab) {
+            let hint = keyHint(command)
             commands.append(PaletteCommand(
-                id: controlAction == .takeControl ? "remote.takeControl" : "remote.observeOnly",
-                title: controlAction.title,
-                keyHint: controlKeyHint?.isEmpty == false ? controlKeyHint : nil,
-                action: { performControl(controlAction) }
+                id: id,
+                title: title,
+                keyHint: hint?.isEmpty == false ? hint : nil,
+                action: { perform(command) }
             ))
         }
         commands.append(PaletteCommand(
@@ -98,5 +109,29 @@ nonisolated enum RemoteTerminalsMenu {
             action: showList
         ))
         return commands
+    }
+
+    /// The focused Tab's entries in menu order, each with its stable id.
+    static func tabEntries(_ tab: RemoteTabOffers) -> [(RemotePaletteTabCommand, String, String)] {
+        var entries: [(RemotePaletteTabCommand, String, String)] = []
+        if let control = tab.control {
+            entries.append((.control(control), control == .takeControl ? "remote.takeControl" : "remote.observeOnly", control.title))
+        }
+        if tab.tryAgain {
+            entries.append((.tryAgain, "remote.tryAgain", String(localized: "Try Again", comment: "Command Palette: reconnect the focused remote Tab")))
+            if let remedy = tab.remedy {
+                entries.append((.remedy(remedy), remedy == .signIn ? "remote.signIn" : "remote.openSettings", remedy.title))
+            }
+        }
+        if tab.forget {
+            entries.append((.forget, "remote.forget", String(localized: "Forget", comment: "Command Palette: remove the focused ended remote terminal from its server's list and close the Tab")))
+        }
+        if tab.disconnect {
+            entries.append((.disconnect, "remote.disconnect", String(localized: "Disconnect", comment: "Command Palette: close the focused remote Tab, leaving its terminal running on the server")))
+        }
+        if tab.end {
+            entries.append((.end, "remote.end", String(localized: "End Remote Terminal", comment: "Command Palette: stop the focused remote Tab's terminal on its server")))
+        }
+        return entries
     }
 }

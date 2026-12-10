@@ -44,6 +44,8 @@ public final class RemoteTabModel {
     public private(set) var takeControlError: RemoteStopReason?
     /// Who controls the terminal, as last looked up while observing.
     public private(set) var control: RemoteControlInfo?
+    /// Why the last Forget failed, while the Tab stays ended.
+    public private(set) var forgetError: GatewayCallError?
     /// The Pane's one-line strip; nil while live.
     public private(set) var stripText: String?
     /// Bumped once per demotion and once per burst of refused input; the
@@ -97,7 +99,13 @@ public final class RemoteTabModel {
         guard stripText != nil else { return }
         // A live Tab's strip, the missed-output sentence, names no server.
         if case .live = connection { return }
-        stripText = RemoteTabStatusText.strip(connection, server: name)
+        stripText = strip(for: connection)
+    }
+
+    /// The strip for `state`; an ended Tab whose Forget failed says why.
+    private func strip(for state: RemoteConnectionState) -> String {
+        if case .ended = state, let forgetError { return RemoteTabStatusText.forgetText(forgetError, server: server.name) }
+        return RemoteTabStatusText.strip(state, server: server.name)
     }
 
     /// Calls `body` once with the server-reported folder, or with nil if
@@ -135,7 +143,7 @@ public final class RemoteTabModel {
     public var statusLine: String {
         RemoteTabStatusText.statusLine(
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
-            takeControlError: takeControlError, control: control)
+            takeControlError: takeControlError, control: control, forgetError: forgetError)
     }
 
     /// Take Control or Observe Only, when one applies.
@@ -146,18 +154,16 @@ public final class RemoteTabModel {
     }
 
     /// True while a live stream can end the terminal.
-    public var canEndRemoteTerminal: Bool {
-        guard terminalID != nil else { return false }
-        if case .live = connection { return true }
-        return false
-    }
+    public var canEndRemoteTerminal: Bool { RemoteTabControl.canEnd(connection, terminalID: terminalID) }
 
     /// Try Again applies.
-    public var canRetry: Bool {
-        switch connection {
-        case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused): true
-        default: false
-        }
+    public var canRetry: Bool { RemoteTabControl.canRetry(connection) }
+
+    /// Every per-Tab remote action that applies now.
+    func offers(gateOpen: Bool, canControlOnServer: Bool) -> RemoteTabOffers {
+        RemoteTabControl.offers(
+            connection: connection, terminalID: terminalID, observedSlot: observedSlot, control: control,
+            serverName: server.name, gateOpen: gateOpen, canControlOnServer: canControlOnServer)
     }
 
     /// The chip's glyph and whether it is dimmed.
@@ -242,6 +248,10 @@ public final class RemoteTabModel {
         if observedSlot != snapshot.observedSlot { observedSlot = snapshot.observedSlot }
         if takeControlError != snapshot.takeControlError { takeControlError = snapshot.takeControlError }
         if control != snapshot.control { control = snapshot.control }
+        if forgetError != snapshot.forgetError {
+            forgetError = snapshot.forgetError
+            if case .ended = connection, connection == snapshot.connection { stripText = strip(for: connection) }
+        }
         if let demotion = snapshot.demotion, demotion != lastDemotion {
             lastDemotion = demotion
             glyphPulse += 1
@@ -323,7 +333,7 @@ public final class RemoteTabModel {
         case .live:
             stripText = nil
         case .stopped, .ended, .unreachable:
-            stripText = RemoteTabStatusText.strip(state, server: server.name)
+            stripText = strip(for: state)
         case .connecting, .reconnecting:
             // Already showing: a later attempt keeps the strip up.
             if stripText != nil {

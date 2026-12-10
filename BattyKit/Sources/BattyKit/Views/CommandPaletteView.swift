@@ -62,6 +62,8 @@ struct CommandPaletteView: View {
     /// opt-in and `RemoteServerDirectory.shared`.
     var remoteMenuState: (@MainActor () -> RemoteMenuState)?
 
+    @Environment(\.openSettings) private var openSettings
+
     @State private var query = ""
     @State private var selectedIndex = 0
     @FocusState private var queryFocused: Bool
@@ -276,23 +278,44 @@ struct CommandPaletteView: View {
             defaultPin: defaultPin,
             lastUsedPin: RemoteCreateMemory.lastServerPin(store.preferences)
         )
-        let controlAction = focusedPane?.activeTab?.remote.flatMap { remote in
-            remote.controlAction(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
-        }
+        let tab = focusedPane?.activeTab
+        let offers = tab?.remote.map { remote in
+            remote.offers(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
+        } ?? .none
+        let shortcuts = ShortcutsStore.shared
+        let openSettings = openSettings
         return RemoteTerminalsMenu.paletteCommands(
             state: state,
             hasTerminalPane: focusedPane != nil,
             create: { server in store.createRemoteTerminal(on: server) },
             showSheet: { runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil) } },
             showList: { runAfterDismiss { present?(.terminals) } },
-            sheetKeyHint: ShortcutsStore.shared.binding(for: .newRemoteTerminal).displayString,
-            createKeyHint: ShortcutsStore.shared.binding(for: .createRemoteTerminal).displayString,
+            sheetKeyHint: shortcuts.binding(for: .newRemoteTerminal).displayString,
+            createKeyHint: shortcuts.binding(for: .createRemoteTerminal).displayString,
             keyedPin: keyed?.pin,
             defaultPin: defaultPin,
-            controlAction: controlAction,
-            controlKeyHint: controlAction.map { ShortcutsStore.shared.binding(for: $0 == .takeControl ? .takeControl : .observeOnly).displayString },
-            performControl: { action in
-                if let tabID = focusedPane?.activeTab?.id { store.performRemoteControl(action, tabID: tabID) }
+            tab: offers,
+            keyHint: { command in
+                switch command {
+                case .control(let action): shortcuts.binding(for: action == .takeControl ? .takeControl : .observeOnly).displayString
+                case .tryAgain: shortcuts.binding(for: .retryRemoteTab).displayString
+                case .forget: shortcuts.binding(for: .forgetRemoteTerminal).displayString
+                case .disconnect: shortcuts.binding(for: .closeTab).displayString
+                // The File menu's fixed End Remote Terminal key.
+                case .end: "\u{2325}\u{2318}W"
+                case .remedy: nil
+                }
+            },
+            perform: { command in
+                guard let tabID = tab?.id else { return }
+                switch command {
+                case .control(let action): store.performRemoteControl(action, tabID: tabID)
+                case .tryAgain: store.retryRemoteTab(tabID: tabID)
+                case .remedy: runAfterDismiss { store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() }) }
+                case .forget: Task { await store.forgetRemoteTab(tabID: tabID) }
+                case .disconnect: store.requestCloseTab(id: tabID)
+                case .end: Task { await store.endRemoteTerminal(tabID: tabID) }
+                }
             }
         )
     }
@@ -519,6 +542,10 @@ struct CommandPaletteView: View {
             store.performRemoteControl(.takeControl, in: window)
         case .observeOnly:
             store.performRemoteControl(.observeOnly, in: window)
+        case .retryRemoteTab:
+            store.retryRemoteTab(in: window)
+        case .forgetRemoteTerminal:
+            store.forgetRemoteTab(in: window)
         }
     }
 }

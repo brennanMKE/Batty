@@ -301,6 +301,67 @@ struct CommandPaletteViewActionTests {
         #expect(try #require(await channel.opens.next()).role == .controller)
     }
 
+    /// A remote Tab focused in the fixture's first Pane, its stream open.
+    private func openRemote(_ f: RemoteCreateFixture, channel: FakeRemoteChannel, role: TerminalRole = .observer) async throws -> (TabRuntime, FakeRemoteChannel.Open) {
+        let server = RemoteServerRef(pin: "aa11", name: "gordon")
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: role), channel: channel, clock: TestClock())
+        let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        try #require(tab.remoteBridge).handleResize(TerminalGrid(columns: 80, rows: 24))
+        return (tab, try #require(await channel.opens.next()))
+    }
+
+    @Test func dispatchRetryRemoteTabRetriesTheFocusedFailedTab() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let (tab, open) = try await openRemote(f, channel: channel)
+        let bridge = try #require(tab.remoteBridge)
+        open.events(.frame(.replayEnd))
+        tab.remote?.apply(bridge.snapshot)
+        let view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.dispatch(.retryRemoteTab)
+        #expect(channel.opens.buffered.isEmpty)
+        open.events(.ended(.refused("busy"), terminal: nil))
+        tab.remote?.apply(bridge.snapshot)
+        #expect(tab.remote?.connection == .stopped(.refused("busy")))
+        view.dispatch(.retryRemoteTab)
+        #expect(try #require(await channel.opens.next()).terminalID == "t1")
+    }
+
+    @Test func dispatchForgetRemoteTerminalForgetsTheFocusedEndedTab() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let (tab, open) = try await openRemote(f, channel: channel)
+        let bridge = try #require(tab.remoteBridge)
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        tab.remote?.apply(bridge.snapshot)
+        let view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.dispatch(.forgetRemoteTerminal)
+        let call = await channel.calls.next { if case .forget = $0 { true } else { false } }
+        #expect(call == .forget(server.target, id: "t1"))
+    }
+
+    private let server = RemoteServerRef(pin: "aa11", name: "gordon")
+
+    @Test func remoteTabEntriesAbsentWithTheGateClosed() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        let (tab, open) = try await openRemote(f, channel: channel, role: .controller)
+        open.events(.frame(.replayEnd))
+        tab.remote?.apply(try #require(tab.remoteBridge).snapshot)
+        let tabIDs: Set<String> = ["remote.tryAgain", "remote.forget", "remote.disconnect", "remote.end", "remote.observeOnly"]
+        var view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.remoteMenuState = { f.store.remoteMenuState() }
+        let withGate = Set(view.allCommands.map(\.id))
+        #expect(withGate.contains("remote.disconnect"))
+        #expect(withGate.contains("remote.end"))
+        view.remoteMenuState = { RemoteMenuState(flags: Self.remoteOn, optIn: false, servers: [self.server], denied: []) }
+        #expect(Set(view.allCommands.map(\.id)).isDisjoint(with: tabIDs))
+    }
+
     @Test func paletteOneStepEntryCreatesThroughTheFolderRule() throws {
         let f = RemoteCreateFixture()
         defer { f.tearDown() }

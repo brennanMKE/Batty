@@ -156,6 +156,121 @@ struct RemoteTabTests {
         #expect(try #require(await channel.opens.next()).role == .controller)
     }
 
+    private func pairGordon(_ store: AppStateStore) {
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        directory.replace(with: [GatewayPairedServer(pin: Self.server.pin, name: "gordon", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")])
+        store.remoteServerDirectory = directory
+    }
+
+    /// An observer Tab whose terminal exited, so it stays open, ended.
+    private func openEnded(_ store: AppStateStore, channel: FakeRemoteChannel) async throws -> TabRuntime {
+        pairGordon(store)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let spec = RemoteTabSpec(server: Self.server, request: .attach(terminalID: "t1", role: .observer), channel: channel, clock: TestClock())
+        let tab = try #require(store.openRemoteTerminal(spec, inPaneID: pane.id))
+        let bridge = try #require(tab.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        tab.remote?.apply(bridge.snapshot)
+        #expect(tab.remote?.connection == .ended(exitCode: 0))
+        return tab
+    }
+
+    @Test func remoteTabOffersAreNoneForALocalTab() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        pairGordon(store)
+        let local = try #require(store.sessions[0].tree.allPanes[0].activeTab)
+        #expect(store.remoteTabOffers(for: local) == .none)
+        #expect(!store.retryRemoteTab(in: store.windows[0]))
+        #expect(store.forgetRemoteTab(in: store.windows[0]) == nil)
+    }
+
+    @Test func forgetRemoteTabClosesTheTabOnceTheServerForgets() async throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let channel = FakeRemoteChannel()
+        let tab = try await openEnded(store, channel: channel)
+        #expect(store.remoteTabOffers(for: tab).forget)
+        let task = try #require(store.forgetRemoteTab(in: store.windows[0]))
+        guard case .success = await task.value else {
+            Issue.record("expected success")
+            return
+        }
+        let forget = await channel.calls.next { if case .forget = $0 { true } else { false } }
+        #expect(forget == .forget(Self.server.target, id: "t1"))
+        #expect(!store.remoteTabs().contains { $0.id == tab.id })
+    }
+
+    @Test func forgetRemoteTabTreatsNotFoundAsForgotten() async throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let channel = FakeRemoteChannel()
+        let tab = try await openEnded(store, channel: channel)
+        channel.reply { _ in .failure(.belfry(.http(status: 404, message: "not found"))) }
+        guard case .success = await store.forgetRemoteTab(tabID: tab.id) else {
+            Issue.record("expected success")
+            return
+        }
+        #expect(!store.remoteTabs().contains { $0.id == tab.id })
+    }
+
+    @Test func forgetRemoteTabKeepsTheTabWhenTheServerRefuses() async throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let channel = FakeRemoteChannel()
+        let tab = try await openEnded(store, channel: channel)
+        let refusal = GatewayCallError.belfry(.http(status: 403, message: "not yours"))
+        channel.reply { _ in .failure(refusal) }
+        guard case .failure(let error) = await store.forgetRemoteTab(tabID: tab.id) else {
+            Issue.record("expected failure")
+            return
+        }
+        #expect(error == refusal)
+        #expect(store.remoteTabs().contains { $0.id == tab.id })
+        let bridge = try #require(tab.remoteBridge)
+        tab.remote?.apply(bridge.snapshot)
+        let reason = RemoteTerminalError(refusal, operation: .forget, serverName: "gordon").message
+        #expect(tab.remote?.statusLine == reason)
+        #expect(tab.remote?.stripText == reason)
+        #expect(tab.remote?.connection == .ended(exitCode: 0))
+    }
+
+    @Test func retryRemoteTabInWindowDoesNothingWhileLive() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        pairGordon(store)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let channel = FakeRemoteChannel()
+        let spec = RemoteTabSpec(server: Self.server, request: .attach(terminalID: "t1", role: .controller), channel: channel, clock: TestClock())
+        let tab = try #require(store.openRemoteTerminal(spec, inPaneID: pane.id))
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller)))
+        #expect(!store.retryRemoteTab(in: store.windows[0]))
+        #expect(channel.opens.buffered.isEmpty)
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .stopped(.refused("busy"))))
+        #expect(store.retryRemoteTab(in: store.windows[0]))
+    }
+
+    @Test func performRemoteRemedyOpensSettingsOnlyWhenOffered() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        pairGordon(store)
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = try #require(store.openRemoteTerminal(spec(), inPaneID: pane.id))
+        var opened = 0
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .stopped(.refused("busy"))))
+        let refusedRemedy = store.performRemoteRemedy(tabID: tab.id, openSettings: { opened += 1 })
+        #expect(!refusedRemedy)
+        #expect(opened == 0)
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .stopped(.notPaired)))
+        #expect(store.remoteTabOffers(for: tab).remedy == .openSettings)
+        let notPairedRemedy = store.performRemoteRemedy(tabID: tab.id, openSettings: { opened += 1 })
+        #expect(notPairedRemedy)
+        #expect(opened == 1)
+    }
+
     private func openObserved(_ store: AppStateStore, clock: TestClock = TestClock()) throws -> TabRuntime {
         let pane = store.sessions[0].tree.allPanes[0]
         let spec = RemoteTabSpec(server: Self.server, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: clock)

@@ -22,6 +22,7 @@ public struct PaneView: View {
     @State private var backgroundTab: TabRuntime?
     @State private var renameDraft: String = ""
     @Environment(\.paneFrameTracker) private var paneFrameTracker
+    @Environment(\.openSettings) private var openSettings
     @State private var frameOwner = UUID()
     @State private var paneCloseFailureMessage: String?
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteOptIn = false
@@ -658,6 +659,10 @@ public struct PaneView: View {
             if remote.canRetry {
                 Button("Try Again") { appStore?.retryRemoteTab(tabID: tab.id) }
                     .accessibilityIdentifier("tab-context.try-again")
+                if let appStore, let remedy = appStore.remoteTabOffers(for: tab).remedy {
+                    Button(remedy.title) { appStore.performRemoteRemedy(tabID: tab.id, openSettings: { openSettings() }) }
+                        .accessibilityIdentifier("tab-context.remedy")
+                }
             }
             Divider()
         }

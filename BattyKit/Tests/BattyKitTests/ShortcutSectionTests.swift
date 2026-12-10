@@ -56,9 +56,9 @@ struct ShortcutSectionTests {
             "resizeSplitLeft", "resizeSplitRight", "resizeSplitUp", "resizeSplitDown",
             "remindMe", "toggleReminders", "toggleSidebarStyle", "jumpToLatestBell",
             "newRemoteTerminal", "createRemoteTerminal", "newLocalTab",
-            "takeControl", "observeOnly",
+            "takeControl", "observeOnly", "retryRemoteTab", "forgetRemoteTerminal",
         ]
-        #expect(expected.count == 42)
+        #expect(expected.count == 44)
         #expect(Set(ShortcutAction.allCases.map(\.rawValue)) == expected)
     }
 
@@ -76,7 +76,7 @@ struct ShortcutSectionTests {
     }
 
     @Test func onlyTheRemoteActionsAreGated() {
-        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly]
+        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal]
         for action in ShortcutAction.allCases {
             #expect(action.gate == (remote.contains(action) ? .remoteTerminals : nil), "\(action.rawValue)")
         }
@@ -87,11 +87,11 @@ struct ShortcutSectionTests {
         #expect(ShortcutAction.newLocalTab.gate == .remoteTerminals)
         #expect(ShortcutAction.newLocalTab.section == .tabs)
         #expect(!ShortcutAction.dispatches(.newLocalTab, isOpen: { _ in false }))
-        #expect(Array(ShortcutAction.allCases.suffix(3)) == [.newLocalTab, .takeControl, .observeOnly], "raw values are append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(5)) == [.newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal], "raw values are append-only")
     }
 
     @Test func remoteControlActionsAreInTabsWithNoDefaultChord() {
-        for action in [ShortcutAction.takeControl, .observeOnly] {
+        for action in [ShortcutAction.takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal] {
             #expect(action.defaultBinding.isUnbound)
             #expect(action.gate == .remoteTerminals)
             #expect(action.section == .tabs)
@@ -100,6 +100,10 @@ struct ShortcutSectionTests {
         }
         #expect(ShortcutAction.takeControl.displayName == "Take Control")
         #expect(ShortcutAction.observeOnly.displayName == "Observe Only")
+        #expect(ShortcutAction.retryRemoteTab.displayName == "Try Again")
+        #expect(ShortcutAction.forgetRemoteTerminal.displayName == "Forget")
+        let tabs = ShortcutSection.tabs.actions
+        #expect(Array(tabs.suffix(4)) == [.takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal])
     }
 
     @Test func onlyTheSheetActionDispatchesWhileGateClosed() {

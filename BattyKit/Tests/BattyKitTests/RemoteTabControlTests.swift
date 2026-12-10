@@ -2,6 +2,7 @@
 
 @testable import BattyKit
 import BelfryProtocol
+import GatewayProtocol
 import Testing
 
 nonisolated struct RemoteTabControlTests {
@@ -59,5 +60,84 @@ nonisolated struct RemoteTabControlTests {
         var unknown = Self.mine
         unknown.creatorIsMine = nil
         #expect(action(.live(.observer), control: unknown) == .takeControl)
+    }
+
+    private func offers(
+        _ connection: RemoteConnectionState, terminalID: String? = "t1", control: RemoteControlInfo? = mine,
+        gateOpen: Bool = true, signInAvailable: Bool = false
+    ) -> RemoteTabOffers {
+        RemoteTabControl.offers(
+            connection: connection, terminalID: terminalID, observedSlot: nil, control: control, serverName: "gordon",
+            gateOpen: gateOpen, canControlOnServer: true, signInAvailable: signInAvailable)
+    }
+
+    static let challenge = GatewayCallError.belfry(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil)))
+
+    @Test(arguments: [RemoteConnectionState.reconnecting(attempt: 1), .unreachable, .stopped(.refused("x"))])
+    func offersTryAgainWhileReconnectingUnreachableOrRefused(state: RemoteConnectionState) {
+        let offered = offers(state)
+        #expect(offered.tryAgain)
+        #expect(offered.remedy == nil)
+    }
+
+    @Test func notPairedOffersTryAgainWithOpenSettings() {
+        let offered = offers(.stopped(.notPaired))
+        #expect(offered.tryAgain)
+        #expect(offered.remedy == .openSettings)
+        #expect(offers(.stopped(.unavailable(.noAddress(pin: "aa")))).remedy == .openSettings)
+    }
+
+    @Test func signInFailureOffersTryAgainWithSignIn() {
+        let offered = offers(.stopped(.unavailable(Self.challenge)), signInAvailable: true)
+        #expect(offered.tryAgain)
+        #expect(offered.remedy == .signIn)
+        // Until Batty can sign in, the failure names no fix.
+        #expect(offers(.stopped(.unavailable(Self.challenge))).remedy == nil)
+    }
+
+    @Test(arguments: [RemoteConnectionState.connecting, .live(.controller), .live(.observer), .stopped(.gone), .ended(exitCode: 0)])
+    func noTryAgainWhileConnectingLiveGoneOrEnded(state: RemoteConnectionState) {
+        let offered = offers(state)
+        #expect(!offered.tryAgain)
+        #expect(offered.remedy == nil)
+    }
+
+    @Test func forgetOnlyForAnEndedTerminalWithAnID() {
+        #expect(offers(.ended(exitCode: 0)).forget)
+        #expect(offers(.ended(exitCode: 0), control: nil).forget)
+        #expect(!offers(.ended(exitCode: 0), terminalID: nil).forget)
+        for state in [RemoteConnectionState.live(.observer), .live(.controller), .connecting, .stopped(.gone), .unreachable] {
+            #expect(!offers(state).forget)
+        }
+    }
+
+    @Test func forgetHiddenForAnotherDevicesTerminal() {
+        var other = Self.mine
+        other.creatorIsMine = false
+        #expect(!offers(.ended(exitCode: 0), control: other).forget)
+        other.creatorIsMine = nil
+        #expect(offers(.ended(exitCode: 0), control: other).forget)
+    }
+
+    @Test(arguments: [
+        RemoteConnectionState.connecting, .live(.controller), .live(.observer), .reconnecting(attempt: 2), .unreachable,
+        .stopped(.gone), .stopped(.notPaired), .ended(exitCode: 1),
+    ])
+    func disconnectWhileConnectedOrConnecting(state: RemoteConnectionState) {
+        #expect(offers(state).disconnect == state.isConnectedOrConnecting)
+    }
+
+    @Test func endOnlyWhileLiveWithAnID() {
+        #expect(offers(.live(.controller)).end)
+        #expect(offers(.live(.observer)).end)
+        #expect(!offers(.live(.controller), terminalID: nil).end)
+        for state in [RemoteConnectionState.connecting, .reconnecting(attempt: 1), .stopped(.gone), .ended(exitCode: 0)] {
+            #expect(!offers(state).end)
+        }
+    }
+
+    @Test(arguments: [RemoteConnectionState.stopped(.notPaired), .ended(exitCode: 0), .live(.controller), .live(.observer)])
+    func nothingOffersWithTheGateClosed(state: RemoteConnectionState) {
+        #expect(offers(state, gateOpen: false) == .none)
     }
 }

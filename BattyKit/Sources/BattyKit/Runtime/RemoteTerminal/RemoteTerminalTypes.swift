@@ -146,6 +146,16 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
     case notPaired
     case createFailed(GatewayCallError)
     case unavailable(GatewayCallError)
+
+    /// The fix the stop's error names; `.none` when there isn't one.
+    public func remedy(serverName: String, signInAvailable: Bool = false) -> RemoteErrorRemedy {
+        switch self {
+        case .notPaired: .openSettings
+        case .unavailable(let error):
+            RemoteTerminalError(error, operation: .info, serverName: serverName, signInAvailable: signInAvailable).remedy
+        case .refused, .gone, .createFailed: .none
+        }
+    }
 }
 
 public nonisolated enum RemoteConnectionState: Sendable, Equatable {
@@ -227,11 +237,13 @@ extension RemoteStopReason {
 public nonisolated enum RemoteTabStatusText {
     /// `startOwnError` is a failed Start My Own's create and
     /// `takeControlError` a failed Take Control, each shown while the Tab is
-    /// back to observing. `control` names who holds control.
+    /// back to observing. `control` names who holds control. `forgetError`
+    /// is a refused Forget, shown while the Tab stays ended.
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
-        takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil
+        takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil
     ) -> String {
+        if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
         if case .live(.observer) = state {
             if let takeControlError { return takeControlText(takeControlError, server: server) }
             if let startOwnError { return RemoteTerminalError(startOwnError, operation: .create, serverName: server).message }
@@ -253,6 +265,10 @@ public nonisolated enum RemoteTabStatusText {
     }
 
     public static var missedOutput: String { String(localized: "Some output was missed while disconnected.") }
+
+    static func forgetText(_ error: GatewayCallError, server: String) -> String {
+        RemoteTerminalError(error, operation: .forget, serverName: server).message
+    }
 
     static func takeControlText(_ reason: RemoteStopReason, server: String) -> String {
         switch reason {

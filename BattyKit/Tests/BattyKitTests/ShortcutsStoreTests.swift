@@ -54,7 +54,7 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.createRemoteTerminal.defaultBinding
             == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue))
         #expect(ShortcutAction.createRemoteTerminal.displayName == "New Remote Terminal")
-        #expect(Array(ShortcutAction.allCases.suffix(4)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly], "the catalog is append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(6)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal], "the catalog is append-only")
     }
 
     @Test func createRemoteTerminalDefaultCollidesWithNoOtherDefault() {
@@ -144,6 +144,8 @@ struct ShortcutsStoreTests {
         store.setBinding(.unbound, for: .newTab)
         #expect(store.binding(for: .takeControl).isUnbound)
         #expect(store.binding(for: .observeOnly).isUnbound)
+        #expect(store.binding(for: .retryRemoteTab).isUnbound)
+        #expect(store.binding(for: .forgetRemoteTerminal).isUnbound)
         #expect(store.collisions(.unbound, excluding: .takeControl).isEmpty)
         #expect(store.collisions(store.binding(for: .newLocalTab), excluding: .newLocalTab).isEmpty)
 

@@ -375,12 +375,61 @@ extension AppStateStore {
         remoteTabs().first { $0.id == tabID }?.remoteBridge?.retryNow()
     }
 
+    /// Try Again on the focused remote Tab, only when the rule offers it.
+    /// False when it doesn't apply. Call from user-event handlers.
+    @discardableResult
+    func retryRemoteTab(in window: WindowRuntime) -> Bool {
+        guard let tab = focusedRemoteTab(in: window), remoteTabOffers(for: tab).tryAgain else { return false }
+        logger.notice("try again: tab \(tab.id, privacy: .public)")
+        retryRemoteTab(tabID: tab.id)
+        return true
+    }
+
+    /// Every per-Tab remote action that applies to `tab`; `.none` for a local
+    /// Tab or with the gate closed.
+    func remoteTabOffers(for tab: TabRuntime) -> RemoteTabOffers {
+        guard let remote = tab.remote else { return .none }
+        let state = remoteMenuState()
+        return remote.offers(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
+    }
+
     /// Take Control or Observe Only for `tab`, when one applies: the gate is
     /// open and the server lets this Mac control its terminals.
     func remoteControlAction(for tab: TabRuntime) -> RemoteTabControl.Action? {
-        guard let remote = tab.remote else { return nil }
-        let state = remoteMenuState()
-        return remote.controlAction(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
+        remoteTabOffers(for: tab).control
+    }
+
+    /// Forget on an ended remote Tab: removes the terminal's record from the
+    /// server, then closes the Tab. A refusal keeps the Tab, its reason in
+    /// the status line and the strip. Call from user-event handlers.
+    @discardableResult
+    func forgetRemoteTab(tabID: UUID) async -> Result<Void, GatewayCallError> {
+        guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteTabOffers(for: tab).forget,
+              let bridge = tab.remoteBridge else { return .failure(.other("Forget doesn't apply to this Tab.")) }
+        logger.notice("forget: tab \(tabID, privacy: .public)")
+        let result = await bridge.forgetOnServer()
+        if case .success = result { closeTab(id: tabID) }
+        return result
+    }
+
+    /// Forget on the focused remote Tab. Nil when it doesn't apply (the
+    /// caller beeps); otherwise the started forget, for tests to await.
+    @discardableResult
+    func forgetRemoteTab(in window: WindowRuntime) -> Task<Result<Void, GatewayCallError>, Never>? {
+        guard let tab = focusedRemoteTab(in: window), remoteTabOffers(for: tab).forget else { return nil }
+        let tabID = tab.id
+        return Task { await self.forgetRemoteTab(tabID: tabID) }
+    }
+
+    /// Open Settings… or Sign In… beside Try Again: opens Settings, where
+    /// the server's pairing lives, only when the rule offers a remedy. Sign
+    /// In… opens Settings too until Batty can sign in.
+    @discardableResult
+    func performRemoteRemedy(tabID: UUID, openSettings: @MainActor () -> Void) -> Bool {
+        guard let tab = remoteTabs().first(where: { $0.id == tabID }), let remedy = remoteTabOffers(for: tab).remedy else { return false }
+        logger.notice("remedy \(String(describing: remedy), privacy: .public): tab \(tabID, privacy: .public)")
+        openSettings()
+        return true
     }
 
     /// The focused terminal Pane's active Tab, when it is remote.

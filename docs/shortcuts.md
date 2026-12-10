@@ -118,6 +118,8 @@ patching a row, so they stay checkable against source at a glance.
 | `exitShell` | Exit Shell | `Cmd-Shift-X` | `ExitDispatcher.sendExit(store:)` |
 | `takeControl` | Take Control | `none` | `store.performRemoteControl(.takeControl, in: window)`: the focused remote Tab, while it observes, becomes the controller; beeps when it doesn't apply; no default chord, gated like the remote actions |
 | `observeOnly` | Observe Only | `none` | `store.performRemoteControl(.observeOnly, in: window)`: the focused remote Tab gives up control and keeps watching; beeps when it doesn't apply; no default chord, gated like the remote actions |
+| `retryRemoteTab` | Try Again | `none` | `store.retryRemoteTab(in: window)`: reconnects the focused failed remote Tab now; beeps when it doesn't apply; no default chord, gated like the remote actions |
+| `forgetRemoteTerminal` | Forget | `none` | `store.forgetRemoteTab(in: window)`: removes the focused ended remote Tab's terminal from its server's list and closes the Tab; beeps when it doesn't apply; no default chord, gated like the remote actions |
 
 ### Panes and Splits
 
