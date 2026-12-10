@@ -6,7 +6,7 @@ public nonisolated enum GatewayProtocolVersion {
     public static let current = 8
     /// Bumped by hand when the gateway's behaviour changes; independent of
     /// the wire version.
-    public static let gatewayVersion = "0869.1"
+    public static let gatewayVersion = "0912.1"
 }
 
 /// Unknown types are a decoding error, so a new type needs a version bump.

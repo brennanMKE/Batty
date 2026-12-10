@@ -269,6 +269,19 @@ struct RemoteLogsSourceTests {
         source.stop()
     }
 
+    @Test func featureOnlyCapabilitiesAreNotOffered() {
+        #expect(RemoteLogsSource.offer(["stream.ifUncontrolled"]) == .notOffered)
+        let (source, recorder) = make(capabilities: ["stream.ifUncontrolled"])
+        start(source, recorder)
+        #expect(data.subscribes.isEmpty)
+        #expect(stoppedMessage(recorder) == RemoteLogsText.notOffered(server: cameron))
+        source.stop()
+    }
+
+    @Test func featureEntriesBeforeLogsStillOfferMacOS() {
+        #expect(RemoteLogsSource.offer(["stream.ifUncontrolled", "logs/1+macos"]) == .macOS)
+    }
+
     @Test func otherDialectShowsDoesntServeWithoutSubscribing() {
         let (source, recorder) = make(capabilities: ["host/1", "logs/1+journald"])
         start(source, recorder)

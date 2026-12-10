@@ -22,11 +22,30 @@ nonisolated struct GatewayStreamCodingTests {
             .streamEnded(GatewayStreamEnded(streamID: 9, reason: .finished)),
             .streamEnded(GatewayStreamEnded(streamID: 9, reason: .refused("not permitted"))),
             .streamEnded(GatewayStreamEnded(streamID: 9, reason: .gone)),
+            .streamEnded(GatewayStreamEnded(streamID: 9, reason: .controlled)),
             .streamEnded(GatewayStreamEnded(streamID: 9, reason: .failed(.notPaired(pin: "aa11")), terminal: terminal)),
         ]
         for message in messages {
             #expect(try roundTrip(message) == message)
         }
+    }
+
+    @Test func streamOpenRoundTripsIfUncontrolled() throws {
+        let open = GatewayStreamOpen(streamID: 3, target: GatewayServerTarget(pin: "aa11"), terminalID: "t1", role: .controller, ifUncontrolled: true)
+        let decoded = try JSONDecoder().decode(GatewayStreamOpen.self, from: JSONEncoder().encode(open))
+        #expect(decoded == open)
+        #expect(decoded.ifUncontrolled)
+        #expect(try roundTrip(.streamOpen(open)) == .streamOpen(open))
+    }
+
+    @Test func streamOpenWithoutIfUncontrolledDecodesAsFalse() throws {
+        let open = GatewayStreamOpen(streamID: 3, target: GatewayServerTarget(pin: "aa11"), terminalID: "t1", role: .controller, ifUncontrolled: true)
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(open)) as? [String: Any])
+        #expect(object.removeValue(forKey: "ifUncontrolled") != nil)
+        let decoded = try JSONDecoder().decode(GatewayStreamOpen.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(decoded.ifUncontrolled == false)
+        #expect(decoded.terminalID == "t1")
+        #expect(decoded.role == .controller)
     }
 
     @Test func streamDataCarriesBinaryFrames() throws {

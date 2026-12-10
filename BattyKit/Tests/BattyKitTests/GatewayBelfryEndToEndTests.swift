@@ -67,6 +67,12 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
         throw PTYProviderError.notFound(id)
     }
 
+    /// As if another client controls every terminal. `attachesIfUncontrolled`
+    /// stays false, so the server's capabilities are unchanged.
+    func attachIfUncontrolled(_ id: String, for client: ClientIdentity) async throws -> any TerminalAttachment {
+        throw PTYProviderError.controlled("controlled by another client")
+    }
+
     func annotate(_ id: String, _ annotation: TerminalAnnotation) async throws {
         throw PTYProviderError.notFound(id)
     }
@@ -455,6 +461,21 @@ nonisolated struct GatewayBelfryEndToEndTests {
             #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").kind == .atCapacity)
         }
         #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        await harness.shutdown()
+    }
+
+    @Test func conditionalAttachRefusedWith4002EndsAsControlled() async throws {
+        let harness = try await EndToEndHarness()
+        guard case .success(.created(let created, _)) = await harness.call(.create(harness.target, CreateTerminalRequest())) else {
+            Issue.record("expected created")
+            await harness.shutdown()
+            return
+        }
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        let handle = harness.client.openStream(target: harness.target, terminalID: created.id, role: .controller, ifUncontrolled: true) { events.put($0) }
+        let ended = await events.next { if case .ended = $0 { true } else { false } }
+        #expect(ended == .ended(.controlled, terminal: nil))
+        handle.close()
         await harness.shutdown()
     }
 

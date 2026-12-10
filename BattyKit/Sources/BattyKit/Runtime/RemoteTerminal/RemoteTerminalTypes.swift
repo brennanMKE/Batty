@@ -68,8 +68,25 @@ public nonisolated enum SlotResolution: Sendable, Equatable {
 /// controller only when that is wanted and no other client holds control,
 /// so an attach never takes control from someone else.
 nonisolated enum RemoteAttachRole {
-    static func choose(preferred: TerminalRole, info: TerminalInfo) -> TerminalRole {
-        preferred == .controller && info.controller == nil ? .controller : .observer
+    /// Who holds control, as this Mac sees it.
+    enum Control: Sendable, Equatable {
+        case free
+        /// This Mac's own device key: a stale stream from before a quit, or
+        /// another window on this Mac.
+        case mine
+        case held
+    }
+
+    /// Only `controlledBy`'s key hash makes control this Mac's own, never a
+    /// name. A controller with no `controlledBy` (the server's own user, or a
+    /// server older than Belfry 0082) is someone else.
+    static func control(of info: TerminalInfo, myKeyHash: String?) -> Control {
+        if let myKeyHash, info.isControlled(byDevice: myKeyHash) { return .mine }
+        return info.controller != nil || info.controlledBy != nil ? .held : .free
+    }
+
+    static func choose(preferred: TerminalRole, info: TerminalInfo, myKeyHash: String?) -> TerminalRole {
+        preferred == .controller && control(of: info, myKeyHash: myKeyHash) != .held ? .controller : .observer
     }
 }
 
@@ -101,6 +118,8 @@ public nonisolated enum RemoteConnectionState: Sendable, Equatable {
 nonisolated enum RemoteRetryDecision: Sendable, Equatable {
     case retry
     case stop(RemoteStopReason)
+    /// Another client controls the terminal: attach as observer at once.
+    case observe
 }
 
 extension RemoteStopReason {
@@ -114,6 +133,8 @@ extension RemoteStopReason {
             return .stop(.refused(text))
         case .gone:
             return .stop(.gone)
+        case .controlled:
+            return .observe
         case .failed(let error):
             switch error {
             case .notPaired:

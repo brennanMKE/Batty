@@ -91,6 +91,12 @@ struct RemoteServerDirectoryTests {
         #expect(directory.capabilities.isEmpty)
     }
 
+    @Test func featureOnlyCapabilitiesAreKeptAsSent() {
+        let directory = directory()
+        directory.replace(with: [Self.withCapabilities(Self.gordon, ["stream.ifUncontrolled"])])
+        #expect(directory.capabilities == ["aa11": ["stream.ifUncontrolled"]])
+    }
+
     @Test func clearDropsCapabilities() {
         let directory = directory()
         directory.replace(with: [Self.withCapabilities(Self.gordon, ["logs/1+macos"])])

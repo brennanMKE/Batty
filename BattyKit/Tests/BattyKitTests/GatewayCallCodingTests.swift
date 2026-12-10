@@ -195,5 +195,6 @@ nonisolated struct GatewayCallCodingTests {
         #expect(GatewayCallError(BelfryStreamEnd.policy(reason: "u")) == .transport(domain: "BelfryStream", code: 1008, message: "u"))
         #expect(GatewayCallError(BelfryStreamEnd.tryAgainLater(reason: "r")) == .transport(domain: "BelfryStream", code: 1013, message: "r"))
         #expect(GatewayCallError(BelfryStreamEnd.closed(code: 4999, reason: "x")) == .transport(domain: "BelfryStream", code: 4999, message: "x"))
+        #expect(GatewayCallError(BelfryStreamEnd.controlled(reason: "c")) == .transport(domain: "BelfryStream", code: 4002, message: "c"))
     }
 }

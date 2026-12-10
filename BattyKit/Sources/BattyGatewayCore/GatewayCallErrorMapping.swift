@@ -65,6 +65,8 @@ extension GatewayCallError {
                 self = .transport(domain: "BelfryStream", code: BelfryCloseCode.policy, message: reason)
             case .tryAgainLater(let reason):
                 self = .transport(domain: "BelfryStream", code: BelfryCloseCode.tryAgainLater, message: reason)
+            case .controlled(let reason):
+                self = .transport(domain: "BelfryStream", code: BelfryCloseCode.controlled, message: reason)
             case .closed(let code, let reason):
                 self = .transport(domain: "BelfryStream", code: code, message: reason)
             }

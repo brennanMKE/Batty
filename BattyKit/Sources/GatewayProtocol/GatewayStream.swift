@@ -10,12 +10,30 @@ public nonisolated struct GatewayStreamOpen: Codable, Sendable, Equatable {
     public var target: GatewayServerTarget
     public var terminalID: String
     public var role: TerminalRole
+    /// Attach as controller only if no other client controls the terminal
+    /// (Belfry's `ifUncontrolled`); else the stream ends `.controlled`.
+    public var ifUncontrolled: Bool
 
-    public init(streamID: UInt64, target: GatewayServerTarget, terminalID: String, role: TerminalRole) {
+    public init(streamID: UInt64, target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool = false) {
         self.streamID = streamID
         self.target = target
         self.terminalID = terminalID
         self.role = role
+        self.ifUncontrolled = ifUncontrolled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case streamID, target, terminalID, role, ifUncontrolled
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        streamID = try container.decode(UInt64.self, forKey: .streamID)
+        target = try container.decode(GatewayServerTarget.self, forKey: .target)
+        terminalID = try container.decode(String.self, forKey: .terminalID)
+        role = try container.decode(TerminalRole.self, forKey: .role)
+        // Absent from an open sent by an app built before the flag existed.
+        ifUncontrolled = try container.decodeIfPresent(Bool.self, forKey: .ifUncontrolled) ?? false
     }
 }
 
@@ -40,6 +58,9 @@ public nonisolated struct GatewayStreamEnded: Codable, Sendable, Equatable {
         case refused(String)
         /// The terminal doesn't exist on the server.
         case gone
+        /// Opened with `ifUncontrolled` and another client controls the
+        /// terminal (Belfry 4002); nothing was attached.
+        case controlled
         case failed(GatewayCallError)
     }
 

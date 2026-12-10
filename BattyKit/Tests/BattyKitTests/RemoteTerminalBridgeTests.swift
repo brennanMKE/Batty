@@ -20,6 +20,7 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
     struct Open: Sendable {
         var terminalID: String
         var role: TerminalRole
+        var ifUncontrolled: Bool
         var events: @Sendable (GatewayStreamEvent) -> Void
         var handle: FakeRemoteHandle
     }
@@ -35,9 +36,9 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
 
     func awaitConnected() async -> GatewayClient.Status { lock.withLock { currentStatus } }
 
-    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
         let handle = FakeRemoteHandle()
-        opens.put(Open(terminalID: terminalID, role: role, events: events, handle: handle))
+        opens.put(Open(terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, events: events, handle: handle))
         return handle
     }
 
@@ -417,9 +418,25 @@ nonisolated struct RemoteTerminalBridgeTests {
 
     // MARK: - Restore (#0847)
 
-    static func info(_ id: String = "t1", controller: String? = nil, state: TerminalState = .running) -> TerminalInfo {
-        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, state: state)
+    static func info(_ id: String = "t1", controller: String? = nil, controlledBy: TerminalCreator? = nil, state: TerminalState = .running) -> TerminalInfo {
+        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy, state: state)
     }
+
+    /// The hello ack's key pin in `FakeRemoteChannel`: this Mac's device key hash.
+    static let ackKeyHash = "abc"
+
+    /// Answers `.terminals` with `terminals` and `.info` with a server offering `capabilities`.
+    static func serving(_ terminals: [TerminalInfo], capabilities: [String]?) -> (GatewayCall) -> Result<GatewayReply, GatewayCallError> {
+        { call in
+            switch call {
+            case .terminals: .success(.terminals(terminals))
+            case .info: .success(.info(ServerInfo(name: "gordon", serverVersion: "1", keyHash: server.pin, capabilities: capabilities)))
+            default: .success(.done)
+            }
+        }
+    }
+
+    static let offered = [ServerCapability.streamIfUncontrolled]
 
     static func listing(_ terminals: [TerminalInfo]) -> (GatewayCall) -> Result<GatewayReply, GatewayCallError> {
         { call in
@@ -454,22 +471,154 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.connection == .live(.controller))
     }
 
-    @Test func restoreAsObserverWhenAnotherClientControls() async throws {
+    @Test func restoreAsObserverWhenAnotherClientControlsKeepsTheSavedRole() async throws {
         let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
         harness.channel.reply(Self.listing([Self.info(controller: "MacBook Pro")]))
         let open = try await harness.start()
         #expect(open.role == .observer)
         open.events(.frame(.replayEnd))
         #expect(harness.bridge.snapshot.connection == .live(.observer))
-        #expect(harness.bridge.persistedRecord?.role == .observer)
+        #expect(harness.bridge.persistedRecord?.role == .controller)
         #expect(harness.channel.opens.buffered.isEmpty)
     }
 
     @Test func restoreSavedAsObserverNeverAttachesAsController() async throws {
         let harness = Harness(request: .restore(terminalID: "t1", savedRole: .observer))
-        harness.channel.reply(Self.listing([Self.info()]))
+        harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
         let open = try await harness.start()
         #expect(open.role == .observer)
+        #expect(!open.ifUncontrolled)
+        #expect(!harness.channel.calls.buffered.contains { if case .info = $0 { true } else { false } })
+    }
+
+    // MARK: - Conditional attach (#0912)
+
+    @Test func restoreSendsIfUncontrolledWhenTheServerOffersIt() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(open.ifUncontrolled)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func restoreWithoutTheCapabilityAttachesAsControllerWithoutTheFlag() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.serving([Self.info()], capabilities: ["logs/1+macos"]))
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(!open.ifUncontrolled)
+        #expect(await harness.channel.calls.next(where: { if case .info = $0 { true } else { false } }) == .info(Self.server.target))
+    }
+
+    @Test func restoreWhenInfoFailsAttachesWithoutTheFlag() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply { call in
+            switch call {
+            case .terminals: .success(.terminals([Self.info()]))
+            case .info: .failure(.transport(domain: NSURLErrorDomain, code: -1004, message: "down"))
+            default: .success(.done)
+            }
+        }
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(!open.ifUncontrolled)
+        #expect(harness.bridge.snapshot.connection == .connecting)
+    }
+
+    /// Restores with the capability offered; the conditional attach is refused with 4002.
+    private func restoreRefusedWith4002() async throws -> (Harness, FakeRemoteChannel.Open) {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
+        let first = try await harness.start()
+        #expect(first.role == .controller)
+        #expect(first.ifUncontrolled)
+        first.events(.ended(.controlled, terminal: nil))
+        let second = try await harness.nextOpen()
+        return (harness, second)
+    }
+
+    @Test func restoreRefusedWith4002OpensOneObserverRightAway() async throws {
+        let (harness, second) = try await restoreRefusedWith4002()
+        #expect(second.role == .observer)
+        #expect(!second.ifUncontrolled)
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(harness.clock.pendingCount == 0)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        let connections = harness.states.buffered.map(\.connection)
+        #expect(!connections.contains { if case .reconnecting = $0 { true } else { false } })
+        #expect(!connections.contains { if case .stopped = $0 { true } else { false } })
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func restoreRefusedWith4002KeepsTheSavedControllerRole() async throws {
+        let (harness, second) = try await restoreRefusedWith4002()
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+    }
+
+    @Test func restoreTreatsItsOwnStaleControlAsFree() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        let mine = Self.info(controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: Self.ackKeyHash))
+        harness.channel.reply(Self.serving([mine], capabilities: Self.offered))
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(open.ifUncontrolled)
+    }
+
+    @Test func restoreNeverTreatsANameMatchAsItsOwnControl() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        let other = Self.info(controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: "other"))
+        harness.channel.reply(Self.serving([other], capabilities: Self.offered))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(!open.ifUncontrolled)
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+    }
+
+    @Test func restoreTreatsControllerWithoutControlledByAsHeld() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.serving([Self.info(controller: "x")], capabilities: Self.offered))
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+    }
+
+    @Test func restoreAfterAListing403KeepsTheSavedControllerRole() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply { _ in .failure(.belfry(.http(status: 403, message: "not permitted"))) }
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+    }
+
+    @Test func reattachClearsTheKeptControllerRole() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info(controller: "MacBook Pro")]))
+        let first = try await harness.start()
+        first.events(.frame(.replayEnd))
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+        harness.bridge.reattach(role: .observer)
+        _ = try await harness.nextOpen()
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+    }
+
+    @Test func runtimeDemotionStillSavesAsObserver() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+        open.events(.frame(.role(.observer)))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+    }
+
+    @Test func controlledEndIsClassifiedAsObserve() {
+        #expect(RemoteStopReason.classify(.controlled) == .observe)
     }
 
     @Test func restoreOfAMissingTerminalStopsAsGoneWithoutOpeningAStream() async throws {
@@ -555,6 +704,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         harness.channel.reply(Self.listing([Self.info()]))
         let first = try await harness.start()
         #expect(Self.isList(await harness.channel.calls.next()))
+        #expect(await harness.channel.calls.next() == .info(Self.server.target))
         first.events(.frame(.replayEnd))
         first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
         #expect(await harness.clock.waitForSleepers(1))
@@ -627,6 +777,18 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.slotResolution == .observing)
     }
 
+    @Test func projectSlotTreatsControlByThisMacsKeyAsItsOwn() async throws {
+        let controlled = TerminalInfo(
+            id: "mine", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
+            controller: "Mac", controlledBy: .device(name: "Mac", keyHash: Self.myKey),
+            creator: .device(name: "Mac", keyHash: Self.myKey), labels: Self.slot.labels)
+        let harness = Self.slotHarness([controlled])
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+    }
+
     @Test func projectSlotObservesAnotherDevicesTerminal() async throws {
         let harness = Self.slotHarness([Self.slotInfo("theirs", creatorKey: "ffee")])
         let open = try await harness.start()
@@ -680,19 +842,36 @@ nonisolated extension RemoteTerminalBridgeTests {
 }
 
 nonisolated struct RemoteAttachRoleTests {
-    private func info(controller: String?) -> TerminalInfo {
-        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller)
+    private func info(controller: String?, controlledBy: TerminalCreator? = nil) -> TerminalInfo {
+        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy)
     }
 
     @Test func controllerWhenNoneHoldsControl() {
-        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: nil)) == .controller)
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: nil), myKeyHash: "k") == .controller)
     }
 
     @Test func observerWhenAnotherHoldsControl() {
-        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: "MacBook Pro")) == .observer)
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: "MacBook Pro"), myKeyHash: "k") == .observer)
     }
 
     @Test func preferredObserverStaysObserver() {
-        #expect(RemoteAttachRole.choose(preferred: .observer, info: info(controller: nil)) == .observer)
+        #expect(RemoteAttachRole.choose(preferred: .observer, info: info(controller: nil), myKeyHash: "k") == .observer)
+    }
+
+    @Test func controlByThisMacsKeyIsMine() {
+        let mine = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "k"))
+        #expect(RemoteAttachRole.control(of: mine, myKeyHash: "k") == .mine)
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: mine, myKeyHash: "k") == .controller)
+    }
+
+    @Test func aNameMatchIsNeverMine() {
+        let other = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "other"))
+        #expect(RemoteAttachRole.control(of: other, myKeyHash: "k") == .held)
+    }
+
+    @Test func unknownKeyMakesAnyControllerHeld() {
+        let controlled = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "k"))
+        #expect(RemoteAttachRole.control(of: controlled, myKeyHash: nil) == .held)
+        #expect(RemoteAttachRole.control(of: info(controller: nil), myKeyHash: nil) == .free)
     }
 }

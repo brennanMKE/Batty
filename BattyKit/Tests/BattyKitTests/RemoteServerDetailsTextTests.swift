@@ -61,6 +61,10 @@ nonisolated struct RemoteServerDetailsTextTests {
         #expect(RemoteServerDetailsText.servicesLine(Self.details(capabilities: [])) == "Belfry 0.9.0 · terminals only")
     }
 
+    @Test func featureOnlyCapabilitiesReadTerminalsOnly() {
+        #expect(RemoteServerDetailsText.servicesLine(Self.details(capabilities: ["stream.ifUncontrolled"])) == "Belfry 0.9.0 · terminals only")
+    }
+
     @Test func unparseableCapabilitiesAreSkippedAndKnownOnesKept() {
         let details = Self.details(capabilities: ["host/1", "HOST/1", "logs/1+macos", "x", "files/0", "host/1"])
         #expect(RemoteServerDetailsText.servicesLine(details) == "Belfry 0.9.0 · host/1, logs/1+macos")

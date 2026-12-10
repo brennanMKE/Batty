@@ -1,12 +1,12 @@
 {
-  "originHash" : "8499efe77f7a3b54cef9d4416facf09e46f5db53117a7145a826ed0d39019114",
+  "originHash" : "eac7041638c45eb2b1222e26fa93946a90db0ffefbb78580848caee924b54d15",
   "pins" : [
     {
       "identity" : "belfry",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/Belfry",
       "state" : {
-        "revision" : "e773bbad5a100758011c67360d58da98e2a79723"
+        "revision" : "a85d00feb954c7326ef8d60ec8e5682724588918"
       }
     },
     {

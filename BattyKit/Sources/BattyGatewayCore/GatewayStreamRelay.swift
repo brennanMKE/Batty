@@ -1,6 +1,7 @@
 // GatewayStreamRelay.swift
 
 import BattyXPCCore
+import BelfryClient
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -50,7 +51,9 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             logger.notice("\(self.logPrefix, privacy: .public) not opened: \(GatewayRelay.summary(error), privacy: .public)")
             onEnd(GatewayStreamEnded(streamID: streamID, reason: .failed(error)))
         case .success(let resolved):
-            let stream = resolved.client.openStream(open.terminalID, role: open.role)
+            // Belfry refuses the flag with an observer attach.
+            let ifUncontrolled = open.ifUncontrolled && open.role == .controller
+            let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled)
             let started = lock.withLock { () -> Bool in
                 guard !closed else { return false }
                 self.stream = stream
@@ -60,7 +63,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 stream.close()
                 return
             }
-            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public) at \(resolved.address.host, privacy: .public)")
+            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public)\(ifUncontrolled ? " ifUncontrolled" : "", privacy: .public) at \(resolved.address.host, privacy: .public)")
             let task = Task { [self] in await run(stream, resolved: resolved) }
             lock.withLock { pump = task }
         }
@@ -165,6 +168,11 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             }
             return
         }
+        // Belfry sends an `error` frame before a 4002 close, so this comes before the refusal.
+        if case .controlled? = failure as? BelfryStreamEnd {
+            end(.controlled, terminal: nil)
+            return
+        }
         if let refusal {
             logger.notice("\(self.logPrefix, privacy: .public) refused: \(refusal, privacy: .private)")
             end(.refused(refusal), terminal: nil)
@@ -195,6 +203,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         case .finished: "finished"
         case .refused: "refused"
         case .gone: "gone"
+        case .controlled: "controlled"
         case .failed(let error): "failed \(GatewayRelay.summary(error))"
         }
         logger.notice("\(self.logPrefix, privacy: .public) ended: \(summary, privacy: .public)")

@@ -18,9 +18,9 @@ nonisolated struct GatewayStreamRelayTests {
         var opened: OpenedStream
     }
 
-    private func attach(_ harness: RelayHarness, target: GatewayServerTarget = RelayHarness.target, role: TerminalRole = .controller) async throws -> Attached {
+    private func attach(_ harness: RelayHarness, target: GatewayServerTarget = RelayHarness.target, role: TerminalRole = .controller, ifUncontrolled: Bool = false) async throws -> Attached {
         let events = AsyncMailbox<GatewayStreamEvent>()
-        let handle = harness.client.openStream(target: target, terminalID: "t1", role: role) { events.put($0) }
+        let handle = harness.client.openStream(target: target, terminalID: "t1", role: role, ifUncontrolled: ifUncontrolled) { events.put($0) }
         let opened = try #require(await harness.fake.openedStreams.next())
         return Attached(handle: handle, events: events, opened: opened)
     }
@@ -88,6 +88,35 @@ nonisolated struct GatewayStreamRelayTests {
         attached.opened.stream.yield(.error("not permitted: observe only"))
         attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
         #expect(await ended(attached.events)?.0 == .refused("not permitted: observe only"))
+        harness.client.stop()
+    }
+
+    @Test func ifUncontrolledReachesTheBelfryStream() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness, role: .controller, ifUncontrolled: true)
+        #expect(attached.opened.ifUncontrolled == true)
+        harness.client.stop()
+    }
+
+    @Test func ifUncontrolledIsNotSentForAnObserver() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness, role: .observer, ifUncontrolled: true)
+        #expect(attached.opened.ifUncontrolled == false)
+        harness.client.stop()
+    }
+
+    @Test func controlledEndIsReportedAsControlled() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness, ifUncontrolled: true)
+        attached.opened.stream.yield(.error("controlled"))
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.controlled(reason: "controlled"))
+        let end = await ended(attached.events)
+        #expect(end?.0 == .controlled)
+        #expect(end?.1 == nil)
+        #expect(!harness.fake.calls.contains { if case .terminals = $0 { true } else { false } })
         harness.client.stop()
     }
 

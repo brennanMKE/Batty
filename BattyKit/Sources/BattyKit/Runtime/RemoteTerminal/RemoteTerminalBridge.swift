@@ -28,13 +28,13 @@ nonisolated extension GatewayStreamHandle: RemoteStreamHandle {}
 /// production, a scripted fake in tests.
 nonisolated protocol RemoteGatewayChannel: Sendable {
     func awaitConnected() async -> GatewayClient.Status
-    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply
 }
 
 nonisolated extension GatewayClient: RemoteGatewayChannel {
-    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
-        openStream(target: target, terminalID: terminalID, role: role, events: events)
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
+        openStream(target: target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, events: events)
     }
 }
 
@@ -92,6 +92,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// A restored Tab asks the server before every attach until its first
     /// replay completes.
     private var restoring = false
+    /// The snapshot keeps controller, though the Tab is an observer, because
+    /// only the restore's probe or a 4002 lowered it; a later launch asks again.
+    private var keepsSavedController = false
     private var slotResolution: SlotResolution?
     /// Bumped on every attach; events from an older stream are ignored.
     private var generation = 0
@@ -243,7 +246,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         } catch {
             switch RemoteStopReason.classify(.failed(error)) {
             case .stop(let reason): stop(reason)
-            case .retry: scheduleSlotRetry(slot)
+            case .retry, .observe: scheduleSlotRetry(slot)
             }
             return false
         }
@@ -260,7 +263,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
         let outcome: (String, TerminalRole, SlotResolution)?
         if let mine {
-            let role = RemoteAttachRole.choose(preferred: .controller, info: mine)
+            let role = RemoteAttachRole.choose(preferred: .controller, info: mine, myKeyHash: myKeyHash)
             outcome = (mine.id, role, role == .controller ? .reconnected : .observing)
         } else if let other = running.first {
             outcome = (other.id, .observer, .observing)
@@ -309,6 +312,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// What the terminal list says a restored Tab should do.
     enum ProbeOutcome: Sendable, Equatable {
         case attach(TerminalRole)
+        /// Attach as controller with `ifUncontrolled`, so the server refuses
+        /// (4002) if another client took control since the list.
+        case attachIfUncontrolled
         case gone
         case exited(Int32)
         case stop(RemoteStopReason)
@@ -318,7 +324,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The layout snapshot's record of this Tab, or nil when there is
     /// nothing to reattach to: no terminal id yet, or the terminal ended or
     /// is gone. The role is the current one, so a Tab demoted while open is
-    /// saved as an observer.
+    /// saved as an observer, except when only restore demoted it.
     var persistedRecord: (terminalID: String, role: TerminalRole)? {
         lock.withLock {
             guard let terminalID else { return nil }
@@ -326,7 +332,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             case .stopped(.gone), .stopped(.createFailed), .ended:
                 return nil
             case .connecting, .live, .reconnecting, .stopped:
-                return (terminalID, role)
+                return (terminalID, keepsSavedController ? .controller : role)
             }
         }
     }
@@ -334,9 +340,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Asks the server for the terminal's state and who controls it, so an
     /// attach never takes control from another client: `wanted` controller
     /// becomes observer while someone else holds control. A server that
-    /// won't list terminals (403) gets an observer attach.
+    /// won't list terminals (403) gets an observer attach. Control held by
+    /// this Mac's own device key counts as free. A controller attach uses
+    /// `ifUncontrolled` when the server offers it.
     func probeRole(wanted: TerminalRole) async -> ProbeOutcome {
-        guard case .connected = await channel.awaitConnected() else { return .retry }
+        guard case .connected(let ack) = await channel.awaitConnected() else { return .retry }
+        let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
         guard let terminalID = lock.withLock({ terminalID }) else { return .gone }
         let reply: GatewayReply
         do throws(GatewayCallError) {
@@ -348,7 +357,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
             switch RemoteStopReason.classify(.failed(error)) {
             case .stop(let reason): return .stop(reason)
-            case .retry: return .retry
+            case .retry, .observe: return .retry
             }
         }
         guard case .terminals(let list) = reply else {
@@ -358,14 +367,30 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) restore probe: state=gone")
             return .gone
         }
-        let held = info.controller != nil
+        let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash)
         switch info.state {
         case .exited(let code):
-            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(held ? "held" : "free", privacy: .public) state=exited")
+            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) state=exited")
             return .exited(code)
         case .running:
-            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(held ? "held" : "free", privacy: .public) state=running")
-            return .attach(RemoteAttachRole.choose(preferred: wanted, info: info))
+            guard RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
+                logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) state=running")
+                return .attach(.observer)
+            }
+            let offered = await offersIfUncontrolled()
+            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) state=running ifUncontrolled=\(offered ? "offered" : "absent", privacy: .public)")
+            return offered ? .attachIfUncontrolled : .attach(.controller)
+        }
+    }
+
+    /// Whether the server takes `ifUncontrolled`. An older server ignores it
+    /// and takes control, so a failed or odd answer reads as not offered.
+    private func offersIfUncontrolled() async -> Bool {
+        do throws(GatewayCallError) {
+            guard case .info(let info) = try await channel.call(.info(server.target)) else { return false }
+            return info.offers(ServerCapability.streamIfUncontrolled)
+        } catch {
+            return false
         }
     }
 
@@ -379,7 +404,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         guard !Task.isCancelled else { return }
         switch outcome {
         case .attach(let decided):
+            if role == .controller, decided == .observer {
+                lock.withLock { keepsSavedController = true }
+            }
             await attach(role: decided)
+        case .attachIfUncontrolled:
+            await attach(role: .controller, ifUncontrolled: true)
         case .gone:
             stop(.gone)
         case .exited(let code):
@@ -407,7 +437,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         onStateChange(snapshot)
     }
 
-    private func attach(role: TerminalRole) async {
+    private func attach(role: TerminalRole, ifUncontrolled: Bool = false) async {
         let status = await channel.awaitConnected()
         let opened = lock.withLock { () -> (Int, String)? in
             guard !closed, let terminalID else { return nil }
@@ -425,8 +455,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             handle(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected.")), terminal: nil), generation: current)
             return
         }
-        logger.notice("\(self.logLabel, privacy: .public) opening as \(role.rawValue, privacy: .public)")
-        let newHandle = channel.openRemoteStream(target: server.target, terminalID: terminalID, role: role) { [weak self] event in
+        logger.notice("\(self.logLabel, privacy: .public) opening as \(role.rawValue, privacy: .public)\(ifUncontrolled ? " (ifUncontrolled)" : "", privacy: .public)")
+        let newHandle = channel.openRemoteStream(target: server.target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled) { [weak self] event in
             self?.handle(event, generation: current)
         }
         let stale = lock.withLock { () -> Bool in
@@ -556,7 +586,26 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             stop(stopReason)
         case .retry:
             scheduleRetry(terminal: terminal)
+        case .observe:
+            fallBackToObserver()
         }
+    }
+
+    /// A conditional controller attach was refused (4002): another client
+    /// controls the terminal. Not an error and not retried as controller;
+    /// the Tab attaches as observer at once and stays saved as controller.
+    private func fallBackToObserver() {
+        let fellBack = lock.withLock { () -> Bool in
+            guard !closed else { return false }
+            keepsSavedController = true
+            streamHandle = nil
+            replayDone = false
+            retryTask?.cancel()
+            retryTask = Task { [self] in await attach(role: .observer) }
+            return true
+        }
+        guard fellBack else { return }
+        logger.notice("\(self.logLabel, privacy: .public) controlled by another client; attaching as observer")
     }
 
     private func stop(_ reason: RemoteStopReason) {
@@ -635,6 +684,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     func reattach(role: TerminalRole) {
         lock.withLock {
             guard !closed, terminalID != nil else { return }
+            keepsSavedController = false
             retryTask?.cancel()
             retryTask = Task { [self] in await attach(role: role) }
         }
