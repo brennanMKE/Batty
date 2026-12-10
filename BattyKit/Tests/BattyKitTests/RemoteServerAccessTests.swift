@@ -44,6 +44,17 @@ nonisolated struct RemoteServerAccessTests {
         }
     }
 
+    @Test func logsNeedsControlOwnAndTheLogsBit() {
+        #expect(RemoteDevicePermissions(names: ["logs"]) == .logs)
+        #expect(RemoteDevicePermissions.logs.names == ["logs"])
+        #expect(access(["controlOwn", "logs"]).readsLogs)
+        #expect(!access(["controlOwn"]).readsLogs)
+        #expect(!access(["logs"]).readsLogs)
+        #expect(!RemoteServerAccess(server: Self.server, device: nil).readsLogs)
+        #expect(access(["controlOwn", "logs"]).settingsLines == ["Can create terminals"])
+        #expect(access(["controlOwn", "logs"]).offeredActions == access(["controlOwn"]).offeredActions)
+    }
+
     @Test func perTerminalActionsFollowBelfrysTable() {
         let own = terminal(.device(name: "Batty", keyHash: Self.me))
         let other = terminal(.device(name: "Other", keyHash: "dd44"))

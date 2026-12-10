@@ -229,7 +229,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         #expect(device.keyHash == harness.gateway.pin.hex)
-        #expect(device.permissions == ["controlOwn", "observeOthers"])
+        #expect(device.permissions == ["controlOwn", "observeOthers", "logs"])
         let details = try harness.folder.store().servers().first?.details
         #expect(details?.platform == EndToEndHarness.platform)
         #expect(details?.capabilities == EndToEndHarness.capabilities)

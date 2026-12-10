@@ -2,6 +2,7 @@
 
 @testable import BattyKit
 import BattyGatewayCore
+import BelfryIdentity
 import BelfryProtocol
 import BelfryServer
 import Foundation
@@ -189,6 +190,46 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    private static let logsOpen = DataOpen(service: "logs", version: LogsService.version, topic: LogsService.Topic.stream,
+                                           params: try? JSONValue(encoding: LogStreamParams(query: .predicate("subsystem == \"t\""))))
+
+    /// One events batch from a `logs/1 stream` source goes through Belfry's
+    /// client buffer and the hub to the app, records in order, nothing dropped.
+    @Test func logsEventsBatchReachesTheApp() async throws {
+        let hub = DataHub(services: [FakeLogsDataService()], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
+        let harness = try await EndToEndHarness(dataHub: hub)
+        let subscribed = subscribe(harness, Self.logsOpen)
+        var records: [LogRecord] = []
+        while records.count < 2 {
+            guard case .payload(let payload)? = await subscribed.events.next(where: {
+                if case .payload(let payload) = $0 { payload.kind == .events } else { false }
+            }) else {
+                Issue.record("expected an events payload")
+                break
+            }
+            let batch = try BelfryJSON.decoder().decode(LogBatch.self, from: payload.json)
+            #expect(batch.dropped == 0)
+            #expect(payload.droppedHere == 0)
+            records += batch.records
+        }
+        #expect(records.map(\.message) == ["first", "second"])
+        subscribed.handle.close()
+        await harness.shutdown()
+    }
+
+    @Test func logsOpenIsRefusedWithoutTheLogsBit() async throws {
+        let hub = DataHub(services: [FakeLogsDataService()], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
+        let harness = try await EndToEndHarness(permissions: [.controlOwn, .observeOthers], dataHub: hub)
+        let subscribed = subscribe(harness, Self.logsOpen)
+        guard case .ended(.refused(let error))? = await subscribed.events.next() else {
+            Issue.record("expected a refusal")
+            await harness.shutdown()
+            return
+        }
+        #expect(error.code == .notPermitted)
+        await harness.shutdown()
+    }
+
     @Test func requestEchoesThroughTheGateway() async throws {
         let harness = try await EndToEndHarness(dataHub: makeHub())
         let subscribed = subscribe(harness, CounterDataService.open(source: "a"))
@@ -267,5 +308,30 @@ private nonisolated final class FakeProcessesDataService: DataService, @unchecke
         } catch {
             throw DataError(code: .badParams)
         }
+    }
+}
+
+/// `logs/1 stream` that starts, sends two records in one element, then stays open.
+private nonisolated final class FakeLogsDataService: DataService {
+    let name = "logs"
+    let version = LogsService.version
+    var dialect: String? { LogDialect.macOS }
+    var permissions: DevicePermissions { [.controlOwn, .logs] }
+
+    func subscribe(_ open: DataOpen, for caller: Caller) async throws(DataError) -> DataSubscriptionPlan {
+        guard open.topic == LogsService.Topic.stream else { throw DataError(code: .unknownRequest) }
+        let records = ["first", "second"].enumerated().map { index, message in
+            LogRecord(time: LogTime(microsecondsSince1970: 1_850_000_000_000_000 + Int64(index)), level: .default,
+                      subsystem: "t", process: "fake", pid: 7, message: message)
+        }
+        let encoded = (try? records.map { try BelfryJSON.encoder().encode($0) }) ?? []
+        let plan = DataEventsPlan(batchInterval: .milliseconds(100), maxBatchBytes: 65_536, maxRecordsPerSecond: 200,
+                                  maxQueuedRecords: 200, readyTimeout: .seconds(10)) {
+            AsyncThrowingStream { continuation in
+                continuation.yield(DataEvents())
+                continuation.yield(DataEvents(records: encoded))
+            }
+        }
+        return DataSubscriptionPlan(opened: DataOpened(service: name, version: version), source: "fake", events: plan)
     }
 }

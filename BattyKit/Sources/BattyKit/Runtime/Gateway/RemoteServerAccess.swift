@@ -13,10 +13,11 @@ public nonisolated struct RemoteDevicePermissions: OptionSet, Sendable, Hashable
     public static let observeOthers = RemoteDevicePermissions(rawValue: 1 << 1)
     public static let observeLocal = RemoteDevicePermissions(rawValue: 1 << 2)
     public static let mcp = RemoteDevicePermissions(rawValue: 1 << 3)
+    public static let logs = RemoteDevicePermissions(rawValue: 1 << 4)
 
     /// Wire names in Belfry's bit order.
     public static let named: [(name: String, permission: RemoteDevicePermissions)] = [
-        ("controlOwn", .controlOwn), ("observeOthers", .observeOthers), ("observeLocal", .observeLocal), ("mcp", .mcp),
+        ("controlOwn", .controlOwn), ("observeOthers", .observeOthers), ("observeLocal", .observeLocal), ("mcp", .mcp), ("logs", .logs),
     ]
 
     /// Names this build doesn't know are ignored.
@@ -49,6 +50,10 @@ public nonisolated struct RemoteServerAccess: Equatable, Sendable {
     }
 
     public var signInRequired: Bool { account != nil }
+
+    /// Belfry's `logs/1` needs both bits; without them the server doesn't list it in `hello`
+    /// and refuses an open with `notPermitted`, even when it serves logs.
+    public var readsLogs: Bool { permissions.isSuperset(of: [.controlOwn, .logs]) }
 
     public var offeredActions: Set<RemoteTerminalAction> {
         guard deviceKeyHash != nil else { return [] }
