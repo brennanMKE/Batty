@@ -298,10 +298,11 @@ struct ProcessFollowByNameTests {
     }
 
     @Test func stopFollowingIsANoOpForOtherTargets() {
-        let content = ProcessStatusPaneContent(target: .pinned(getpid()), tabLookup: { _ in nil })
+        let content = ProcessStatusPaneContent(target: .pinned(getpid()), tabLookup: { _ in nil }, clock: TestClock())
         content.setUp(visible: true)
         content.stopFollowingName()
         #expect(content.target == .pinned(getpid()))
+        content.tearDown()
     }
 
     @Test func retargetingAwayClearsTheFollowedPid() {
@@ -326,23 +327,26 @@ struct ProcessFollowByNameTests {
             target: .pinned(501),
             tabLookup: { _ in nil },
             coreMetricsProvider: { world.metrics($0) },
-            nameResolver: { _ in world.resolverCalls += 1; return world.lookup() }
+            clock: TestClock(),
+            nameResolver: { _ in world.resolverCalls += 1; return world.lookup() },
+            identityReader: { world.identity($0) }
         )
         content.setUp(visible: true)
         #expect(content.runState == .exited)
         #expect(content.isSamplingTaskAlive == false)
         #expect(world.resolverCalls == 0)
+        content.tearDown()
     }
 
-    @Test func permissionDeniedKeepsTheFollowedPid() {
+    /// The identity at the resolved pid is scripted: an unscripted read hits
+    /// the host's real pid 501, which a loaded host may have reused (#0909).
+    @Test(arguments: [nil, "app"] as [String?])
+    func permissionDeniedKeepsTheFollowedPid(listedName: String?) {
         let world = World()
         world.denied = true
-        let content = ProcessStatusPaneContent(
-            target: .followingName("app"),
-            tabLookup: { _ in nil },
-            coreMetricsProvider: { pid in world.denied ? .failure(.permissionDenied) : world.metrics(pid) },
-            nameResolver: { _ in world.resolverCalls += 1; return .found(501) }
-        )
+        world.resolves = 501
+        world.identities[501] = listedName.map { identity($0) }
+        let content = makePermissionDeniedContent(world: world)
         world.alive = [501: 10]
         content.setUp(visible: true)
         #expect(content.runState == .permissionDenied)
@@ -352,6 +356,36 @@ struct ProcessFollowByNameTests {
         content.sampleNowForTesting()
         #expect(content.runState == .running)
         #expect(world.resolverCalls == 1)
+        content.tearDown()
+    }
+
+    @Test func permissionDeniedWithTheResolvedPidListedUnderAnotherNameWaits() {
+        let world = World()
+        world.denied = true
+        world.resolves = 501
+        world.identities[501] = identity("other")
+        let content = makePermissionDeniedContent(world: world)
+        world.alive = [501: 10]
+        content.setUp(visible: true)
+        #expect(content.runState == .waiting)
+        #expect(content.followedPid == nil)
+
+        world.denied = false
+        content.sampleNowForTesting()
+        #expect(content.runState == .waiting)
+        #expect(world.resolverCalls == 2)
+        content.tearDown()
+    }
+
+    private func makePermissionDeniedContent(world: World) -> ProcessStatusPaneContent {
+        ProcessStatusPaneContent(
+            target: .followingName("app"),
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { pid in world.denied ? .failure(.permissionDenied) : world.metrics(pid) },
+            clock: TestClock(),
+            nameResolver: { _ in world.resolverCalls += 1; return world.lookup() },
+            identityReader: { world.identity($0) }
+        )
     }
 
     // MARK: - #0498
