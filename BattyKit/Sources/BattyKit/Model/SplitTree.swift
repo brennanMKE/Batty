@@ -471,7 +471,10 @@ public final class SplitTree {
     /// source) and there is no `path`, the Pane never reads this Mac: with
     /// `remoteViewsGateOpen` it reads `inherited.serverFolder` on that server
     /// (waiting for the Tab's first report when none is known yet), otherwise
-    /// it shows `RemoteViewUnavailablePaneContent`.
+    /// it shows `RemoteViewUnavailablePaneContent`. Likewise a Process Status
+    /// or System Metrics split whose followed Tab is remote (or whose source
+    /// reads a server) reads that server with `remoteViewsGateOpen`; Process
+    /// Status follows that Tab's terminal there (#0875).
     ///
     /// `tabs`, when non-empty, are the Tabs a new `.terminal` pane is built
     /// with instead of the single cwd-inheriting one; ignored for every
@@ -522,6 +525,8 @@ public final class SplitTree {
         guard kind == .terminal else {
             let resolvedFactory: @MainActor (PaneContentKind) -> (any PaneContentLifecycle)?
             var resolvedSource = PaneSource.thisMac
+            let viewSource = inheritedViewSource(kind: kind, path: path, processStatusPid: processStatusPid,
+                                                 inherited: inherited, remoteViewsGateOpen: remoteViewsGateOpen)
             if let contentFactory {
                 resolvedFactory = contentFactory
             } else if kind == .processStatus {
@@ -533,10 +538,15 @@ public final class SplitTree {
                 // (the "No process selected" empty state) with no source or
                 // no terminal Pane to follow. A followed remote Tab has no
                 // local process, so that split says so instead (#0863).
+                // With the gate open, a followed remote Tab's server is read
+                // instead (#0875).
                 let target: ProcessStatusPaneContent.Target? = processStatusPid.map { .pinned($0) }
                     ?? inherited.processTarget
                     ?? inherited.followedTabID.map { .followingTab($0) }
-                if processStatusPid == nil, inherited.processTarget == nil, let server = inherited.followedServer {
+                if case .server(let server) = viewSource {
+                    resolvedSource = .server(server)
+                    resolvedFactory = { _ in Self.remoteProcessStatusContent(server: server, inherited: inherited, tabLookup: tabLookup) }
+                } else if processStatusPid == nil, inherited.processTarget == nil, let server = inherited.followedServer {
                     resolvedFactory = { kind in RemoteViewUnavailablePaneContent(kind: kind, server: server) }
                 } else {
                     resolvedFactory = { _ in ProcessStatusPaneContent(target: target, tabLookup: tabLookup) }
@@ -545,7 +555,7 @@ public final class SplitTree {
                 // #0304's own directory resolution — see this function's
                 // doc comment above for why this branch comes *after* the
                 // `if let contentFactory` check, never before it.
-                if case .server(let server) = inheritedGitStatusSource(path: path, inherited: inherited, remoteViewsGateOpen: remoteViewsGateOpen) {
+                if case .server(let server) = viewSource {
                     resolvedSource = .server(server)
                     let remoteTab = inherited.directoryRemoteTabID.flatMap(tabLookup)?.remote
                     let folder = inherited.serverFolder
@@ -556,6 +566,9 @@ public final class SplitTree {
                     let resolvedPath = path ?? inherited.workingDirectory ?? NSHomeDirectory()
                     resolvedFactory = { _ in GitStatusPaneContent(directoryPath: resolvedPath) }
                 }
+            } else if kind == .systemMetrics, case .server = viewSource {
+                resolvedSource = viewSource
+                resolvedFactory = { kind in PaneRuntime.makeContent(for: kind, source: viewSource, tabLookup: tabLookup) }
             } else {
                 resolvedFactory = PaneRuntime.makeContent
             }
@@ -567,12 +580,42 @@ public final class SplitTree {
         return PaneRuntime(tabs: [TabRuntime(workingDirectory: workingDirectory ?? inherited.workingDirectory, command: command, notifyOnExit: notifyOnExit)])
     }
 
-    /// The source an inheriting Git Status split gets: the inherited server
-    /// with the gate open and no `path`, else this Mac (the placeholder and
-    /// a local scan both count as this Mac).
-    private static func inheritedGitStatusSource(path: String?, inherited: InheritedSource, remoteViewsGateOpen: Bool) -> PaneSource {
-        guard path == nil, remoteViewsGateOpen, let server = inherited.directoryServer else { return .thisMac }
-        return .server(server)
+    /// The source a view split that names no server gets: the inherited
+    /// server with the gate open, else this Mac (the placeholder and a local
+    /// view both count as this Mac). Git Status reads the folder's server
+    /// unless given a `path`; Process Status and System Metrics read the
+    /// followed Tab's server, Process Status only without a `pid`.
+    private static func inheritedViewSource(kind: PaneContentKind, path: String?, processStatusPid: Int32?,
+                                            inherited: InheritedSource, remoteViewsGateOpen: Bool) -> PaneSource {
+        guard remoteViewsGateOpen else { return .thisMac }
+        let server: RemoteServerRef? = switch kind {
+        case .gitStatus: path == nil ? inherited.directoryServer : nil
+        case .processStatus: processStatusPid == nil ? inherited.followedServer : nil
+        case .systemMetrics: inherited.followedServer
+        case .terminal, .lmStudioDashboard, .unavailable: nil
+        }
+        return server.map(PaneSource.server) ?? .thisMac
+    }
+
+    /// A server Process Status Pane on `server`: the source's own server
+    /// target, else the followed Tab when it is a remote Tab on `server`,
+    /// else no selection. Never follows a Tab on another machine.
+    private static func remoteProcessStatusContent(server: RemoteServerRef, inherited: InheritedSource,
+                                                   tabLookup: @escaping (UUID) -> TabRuntime?) -> ProcessStatusPaneContent {
+        let target: ProcessStatusPaneContent.Target?
+        let label: String
+        if let carried = inherited.serverProcessTarget {
+            target = carried
+            label = "carried"
+        } else if let id = inherited.followedTabID, tabLookup(id)?.remote?.server.pin == server.pin {
+            target = .followingTab(id)
+            label = "tab"
+        } else {
+            target = nil
+            label = "none"
+        }
+        logger.info("split-tree: remote process status server=\(server.logLabel, privacy: .public) target=\(label, privacy: .public)")
+        return ProcessStatusPaneContent(server: server, target: target, tabLookup: tabLookup)
     }
 
     /// A server Git Status Pane at `folder`, or, with no folder yet, one that
@@ -593,20 +636,22 @@ public final class SplitTree {
     /// The source a split of `targetPaneID` into a `kind` Pane would get, so
     /// `pane split --unique` compares against what the split would build:
     /// `source` when it names a server (or for a terminal), else what the
-    /// split inherits. Nil when `targetPaneID` isn't in this tree.
+    /// split inherits (for any view kind). Nil when `targetPaneID` isn't in
+    /// this tree.
     func effectiveSplitSource(
         forPaneID targetPaneID: UUID,
         kind: PaneContentKind,
         path: String? = nil,
+        processStatusPid: Int32? = nil,
         source paneSource: PaneSource = .thisMac,
         remoteViewsGateOpen: Bool
     ) -> PaneSource? {
         guard let targetPane = root.findPane(id: targetPaneID) else { return nil }
         if kind == .terminal { return paneSource }
         if case .server = paneSource { return paneSource }
-        guard kind == .gitStatus else { return .thisMac }
         let inherited = Self.inheritedSource(from: targetPane, in: self, tabLookup: Self.tabLookup(for: self))
-        return Self.inheritedGitStatusSource(path: path, inherited: inherited, remoteViewsGateOpen: remoteViewsGateOpen)
+        return Self.inheritedViewSource(kind: kind, path: path, processStatusPid: processStatusPid,
+                                        inherited: inherited, remoteViewsGateOpen: remoteViewsGateOpen)
     }
 
     struct InheritedSource: Equatable {
@@ -629,6 +674,9 @@ public final class SplitTree {
         var serverFolder: String? = nil
         /// The remote Tab `directoryServer` came from, if any.
         var directoryRemoteTabID: UUID? = nil
+        /// A server Process Status source's target, on `followedServer`;
+        /// never applied to this Mac (that is `processTarget`).
+        var serverProcessTarget: ProcessStatusPaneContent.Target? = nil
     }
 
     /// The single owner of "what does a Pane split from `source` inherit".
@@ -659,7 +707,9 @@ public final class SplitTree {
     /// folder, else its shell's OSC 7 folder, else its create request's
     /// folder; or a server Git Status source's `directoryPath`.
     /// `directoryRemoteTabID` is the remote Tab it came from, so a split made
-    /// before the Tab reported a folder can wait for it.
+    /// before the Tab reported a folder can wait for it. A server view source
+    /// carries its server into both `directoryServer` and `followedServer`,
+    /// and a server Process Status source's target into `serverProcessTarget`.
     ///
     /// `tree` is nil only for a Pane built before its tree exists
     /// (`withFirstPane`), which has no `source` either, so the result is
@@ -723,6 +773,7 @@ public final class SplitTree {
             var followedServer: RemoteServerRef?
             var serverFolderPath: String?
             var directoryRemoteTabID: UUID?
+            var serverProcessTarget: ProcessStatusPaneContent.Target?
             if let unavailable = source.content as? RemoteViewUnavailablePaneContent {
                 directoryServer = unavailable.server
                 followedServer = unavailable.server
@@ -730,11 +781,16 @@ public final class SplitTree {
                 // Its pid, name or terminal is the server's; never apply it to this Mac.
                 directoryServer = server
                 followedServer = server
+                serverProcessTarget = process.target
+            } else if let metrics = source.content as? SystemMetricsPaneContent, let server = metrics.server {
+                directoryServer = server
+                followedServer = server
             } else if let git = source.content as? GitStatusPaneContent {
                 directoryPath = git.directoryPath
                 step = .gitStatusDirectory
                 if let server = git.server {
                     directoryServer = server
+                    followedServer = server
                     serverFolderPath = git.directoryPath.isEmpty ? nil : git.directoryPath
                 }
             } else if let process = source.content as? ProcessStatusPaneContent {
@@ -782,11 +838,12 @@ public final class SplitTree {
                 directoryServer: directoryServer,
                 followedServer: followedServer,
                 serverFolder: serverFolderPath,
-                directoryRemoteTabID: directoryRemoteTabID
+                directoryRemoteTabID: directoryRemoteTabID,
+                serverProcessTarget: serverProcessTarget
             )
         }
         let server = result.directoryServer ?? result.followedServer
-        logger.info("split-tree: inherited cwd step=\(result.step.rawValue, privacy: .public) source-kind=\(source.kind.rawValue, privacy: .public) resolved=\(result.workingDirectory ?? "nil", privacy: .private) remote=\(server?.logLabel ?? "none", privacy: .public) server-folder=\(result.serverFolder ?? "nil", privacy: .private)")
+        logger.info("split-tree: inherited cwd step=\(result.step.rawValue, privacy: .public) source-kind=\(source.kind.rawValue, privacy: .public) resolved=\(result.workingDirectory ?? "nil", privacy: .private) remote=\(server?.logLabel ?? "none", privacy: .public) server-folder=\(result.serverFolder ?? "nil", privacy: .private) server-target=\(result.serverProcessTarget == nil ? "nil" : "set", privacy: .public)")
         return result
     }
 

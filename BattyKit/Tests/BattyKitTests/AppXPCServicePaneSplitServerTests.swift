@@ -144,8 +144,8 @@ struct AppXPCServicePaneSplitServerTests {
     // MARK: Inherited from a remote Tab (#0878)
 
     @discardableResult
-    private func addRemoteTab(folder: String = "/srv/repo") throws -> TabRuntime {
-        let spec = RemoteTabSpec(server: Self.gordonRef, request: .create(workingDirectory: folder, command: nil, labels: [:]),
+    private func addRemoteTab(folder: String = "/srv/repo", server: RemoteServerRef = Self.gordonRef) throws -> TabRuntime {
+        let spec = RemoteTabSpec(server: server, request: .create(workingDirectory: folder, command: nil, labels: [:]),
                                  channel: FakeRemoteChannel(), clock: TestClock())
         return try #require(session.tree.allPanes[0].addRemoteTab(spec))
     }
@@ -210,5 +210,89 @@ struct AppXPCServicePaneSplitServerTests {
         #expect(matched.paneID == created.paneID)
         #expect(matched.server == nil)
         #expect(session.tree.allPanes.count == 3)
+    }
+
+    // MARK: Process Status and System Metrics from a remote Tab (#0875)
+
+    private func split(_ kind: PaneContentKind, in suite: AppXPCServicePaneSplitServerTests? = nil, viewOptions: [String: String]? = nil,
+                       unique: Bool? = nil) async throws -> (PaneSplitReply, PaneRuntime) {
+        let suite = suite ?? self
+        let response = try await suite.perform(PaneSplitRequest(paneID: suite.target, direction: .horizontal, kind: kind, viewOptions: viewOptions, unique: unique))
+        #expect(response.ok == true)
+        let reply = try JSONDecoder().decode(PaneSplitReply.self, from: try #require(response.payload))
+        let pane = try #require(suite.session.tree.allPanes.first { $0.id == reply.paneID })
+        return (reply, pane)
+    }
+
+    @Test func processStatusSplitFromARemoteTabFollowsItsTerminalOnTheServer() async throws {
+        defer { tearDown() }
+        let remote = try addRemoteTab()
+        let (reply, pane) = try await split(.processStatus)
+        #expect(reply.server == "gordon")
+        #expect(pane.source == .server(Self.gordonRef))
+        let content = try #require(pane.content as? ProcessStatusPaneContent)
+        #expect(content.server == Self.gordonRef)
+        #expect(content.target == .followingTab(remote.id))
+    }
+
+    @Test func systemMetricsSplitFromARemoteTabReadsItsServer() async throws {
+        defer { tearDown() }
+        try addRemoteTab()
+        let (reply, pane) = try await split(.systemMetrics)
+        #expect(reply.server == "gordon")
+        #expect(pane.source == .server(Self.gordonRef))
+        #expect((pane.content as? SystemMetricsPaneContent)?.server == Self.gordonRef)
+    }
+
+    @Test(arguments: [PaneContentKind.processStatus, .systemMetrics])
+    func processStatusAndSystemMetricsFromARemoteTabWithTheGateClosedStayOff(kind: PaneContentKind) async throws {
+        defer { tearDown() }
+        let closed = AppXPCServicePaneSplitServerTests(optIn: false)
+        defer { closed.tearDown() }
+        try closed.addRemoteTab()
+        let (reply, pane) = try await split(kind, in: closed)
+        #expect(reply.server == nil)
+        #expect(pane.source == .thisMac)
+        if kind == .processStatus {
+            #expect((pane.content as? RemoteViewUnavailablePaneContent)?.server == Self.gordonRef)
+        } else {
+            #expect((pane.content as? SystemMetricsPaneContent)?.server == nil)
+        }
+    }
+
+    @Test func processStatusWithAPidFromARemoteTabStaysOnThisMac() async throws {
+        defer { tearDown() }
+        try addRemoteTab()
+        let (reply, pane) = try await split(.processStatus, viewOptions: ["pid": "42"])
+        #expect(reply.server == nil)
+        #expect(pane.source == .thisMac)
+        let content = try #require(pane.content as? ProcessStatusPaneContent)
+        #expect(content.server == nil)
+        #expect(content.target == .pinned(42))
+    }
+
+    @Test(arguments: [PaneContentKind.processStatus, .systemMetrics])
+    func uniqueProcessStatusAndSystemMetricsFromARemoteTabFindTheServerPaneTheyMade(kind: PaneContentKind) async throws {
+        defer { tearDown() }
+        try addRemoteTab()
+        let (created, _) = try await split(kind, unique: true)
+        #expect(created.created == true)
+        #expect(created.server == "gordon")
+
+        let (matched, _) = try await split(kind, unique: true)
+        #expect(matched.created == false)
+        #expect(matched.paneID == created.paneID)
+        #expect(matched.server == "gordon")
+        #expect(session.tree.allPanes.count == 2)
+    }
+
+    @Test func viewSplitFromATabOnAnUnpairedServerStillReadsThatServer() async throws {
+        defer { tearDown() }
+        let hal = RemoteServerRef(pin: "cc33", name: "hal")
+        try addRemoteTab(server: hal)
+        let (reply, pane) = try await split(.systemMetrics)
+        #expect(reply.server == "hal")
+        #expect(pane.source == .server(hal))
+        #expect((pane.content as? SystemMetricsPaneContent)?.server == hal)
     }
 }

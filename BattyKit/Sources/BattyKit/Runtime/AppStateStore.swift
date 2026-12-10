@@ -972,12 +972,14 @@ public final class AppStateStore {
     // MARK: - XPC pane split `--unique` (#0383)
 
     /// The source a split of `paneID` into a `kind` Pane would get, after
-    /// inheritance: a Git Status split from a remote Tab reads its server
-    /// while the remote views gate is open. `source` when `paneID` is unknown.
-    func effectiveSplitSource(paneID: UUID, kind: PaneContentKind, path: String? = nil, source: PaneSource = .thisMac) -> PaneSource {
+    /// inheritance: a view split from a remote Tab reads its server while the
+    /// remote views gate is open. `source` when `paneID` is unknown.
+    func effectiveSplitSource(paneID: UUID, kind: PaneContentKind, path: String? = nil, processStatusPid: Int32? = nil,
+                              source: PaneSource = .thisMac) -> PaneSource {
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
-                return session.tree.effectiveSplitSource(forPaneID: paneID, kind: kind, path: path, source: source, remoteViewsGateOpen: remoteViewsGateOpen) ?? source
+                return session.tree.effectiveSplitSource(forPaneID: paneID, kind: kind, path: path, processStatusPid: processStatusPid,
+                                                         source: source, remoteViewsGateOpen: remoteViewsGateOpen) ?? source
             }
         }
         return source

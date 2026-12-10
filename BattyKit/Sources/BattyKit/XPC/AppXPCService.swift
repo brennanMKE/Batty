@@ -194,10 +194,18 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 // without a non-terminal `--view` client-side, but the
                 // invariant lives on the function that can violate it, not
                 // duplicated here.
+                // Each kind reads its own key out of the same generic bag
+                // (#0304's shared-wire-shape decision) — `path` only
+                // matters inside `.gitStatus`'s own construction path,
+                // `pid` only inside `.processStatus`'s; neither is read
+                // or validated against the other's kind here (the CLI
+                // already rejected the mismatched combination client-side).
+                let path = request.viewOptions?["path"]
+                let processStatusPid = request.viewOptions?["pid"].flatMap { Int32($0) }
                 // The source the split builds, after inheritance, so a plain
-                // `--unique` Git Status from a remote Tab matches the server
-                // Pane it built before.
-                let effectiveSource = store.effectiveSplitSource(paneID: targetPaneID, kind: kind, path: request.viewOptions?["path"], source: paneSource)
+                // `--unique` view from a remote Tab matches the server Pane it
+                // built before.
+                let effectiveSource = store.effectiveSplitSource(paneID: targetPaneID, kind: kind, path: path, processStatusPid: processStatusPid, source: paneSource)
                 if request.unique == true,
                    let existingPaneID = store.findUniquePane(paneID: targetPaneID, kind: kind, source: effectiveSource) {
                     guard let replyData = try? JSONEncoder().encode(PaneSplitReply(paneID: existingPaneID, created: false, server: effectiveSource.server?.name)) else {
@@ -208,14 +216,6 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
                     return
                 }
-                // Each kind reads its own key out of the same generic bag
-                // (#0304's shared-wire-shape decision) — `path` only
-                // matters inside `.gitStatus`'s own construction path,
-                // `pid` only inside `.processStatus`'s; neither is read
-                // or validated against the other's kind here (the CLI
-                // already rejected the mismatched combination client-side).
-                let path = request.viewOptions?["path"]
-                let processStatusPid = request.viewOptions?["pid"].flatMap { Int32($0) }
                 guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, source: paneSource, keepsFocus: kind != .terminal, openedByAgent: true) else {
                     logger.error("perform paneSplit: unknown pane id \(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))

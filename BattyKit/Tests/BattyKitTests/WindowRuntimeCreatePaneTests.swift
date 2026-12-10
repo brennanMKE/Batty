@@ -182,6 +182,40 @@ struct WindowRuntimeCreatePaneTests {
         #expect(content.directoryPath == "/srv/repo")
     }
 
+    @Test func createPaneProcessStatusAndSystemMetricsFromARemoteTabUseTheWindowGate() throws {
+        let store = AppStateStore(featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: false))
+        let window = store.windows[0]
+        let session = try #require(window.selectedSession)
+        let server = RemoteServerRef(pin: "aa11bb22", name: "gordon")
+        let spec = RemoteTabSpec(server: server, request: .create(workingDirectory: "/srv/repo", command: nil, labels: [:]), channel: FakeRemoteChannel(), clock: TestClock())
+        let terminal = session.tree.focusedPane
+        let remote = try #require(terminal.addRemoteTab(spec))
+        #expect(terminal.activeTabID == remote.id)
+        defer { session.tree.allPanes.forEach { $0.content?.tearDown() } }
+
+        // The store's own gate is closed: the Process Status placeholder, and
+        // System Metrics stays on this Mac.
+        let closedProcess = try #require(window.createPane(kind: .processStatus))
+        #expect(closedProcess.source == .thisMac)
+        #expect((closedProcess.content as? RemoteViewUnavailablePaneContent)?.server == server)
+        session.tree.focusedPaneID = terminal.id
+        let closedMetrics = try #require(window.createPane(kind: .systemMetrics))
+        #expect(closedMetrics.source == .thisMac)
+        #expect((closedMetrics.content as? SystemMetricsPaneContent)?.server == nil)
+
+        window.remoteViewsGate = { true }
+        session.tree.focusedPaneID = terminal.id
+        let openProcess = try #require(window.createPane(kind: .processStatus))
+        #expect(openProcess.source == .server(server))
+        let process = try #require(openProcess.content as? ProcessStatusPaneContent)
+        #expect(process.server == server)
+        #expect(process.target == .followingTab(remote.id))
+        session.tree.focusedPaneID = terminal.id
+        let openMetrics = try #require(window.createPane(kind: .systemMetrics))
+        #expect(openMetrics.source == .server(server))
+        #expect((openMetrics.content as? SystemMetricsPaneContent)?.server == server)
+    }
+
     @Test func theStoreInstallsItsRemoteViewsGateOnTheWindow() throws {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }

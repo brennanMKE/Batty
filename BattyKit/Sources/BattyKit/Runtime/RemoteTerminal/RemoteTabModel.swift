@@ -56,6 +56,7 @@ public final class RemoteTabModel {
     }
 
     var hasWorkingDirectoryWaitersForTesting: Bool { !workingDirectoryWaiters.isEmpty }
+    var hasTerminalIDWaitersForTesting: Bool { !terminalIDWaiters.isEmpty }
 
     private func notifyWorkingDirectoryWaiters() {
         guard !workingDirectoryWaiters.isEmpty else { return }

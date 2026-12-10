@@ -388,17 +388,195 @@ struct SplitTreeRemoteSourceTests {
         #expect(local.directoryRemoteTabID == nil)
     }
 
-    @Test func effectiveSplitSourceIsTheInheritedServerOnlyForAGateOpenGitStatus() throws {
+    @Test func effectiveSplitSourceIsTheInheritedServerForAGateOpenView() throws {
         let (tree, pane, _) = try remoteTree()
         #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .gitStatus, remoteViewsGateOpen: true) == .server(Self.server))
-        #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .gitStatus, remoteViewsGateOpen: false) == .thisMac)
         #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .gitStatus, path: "/x", remoteViewsGateOpen: true) == .thisMac)
-        #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .processStatus, remoteViewsGateOpen: true) == .thisMac)
+        #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .processStatus, remoteViewsGateOpen: true) == .server(Self.server))
+        #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .systemMetrics, remoteViewsGateOpen: true) == .server(Self.server))
+        #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .processStatus, processStatusPid: 42, remoteViewsGateOpen: true) == .thisMac)
+        for kind in [PaneContentKind.gitStatus, .processStatus, .systemMetrics] {
+            #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: kind, remoteViewsGateOpen: false) == .thisMac)
+        }
         #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .gitStatus, source: .server(Self.other), remoteViewsGateOpen: true) == .server(Self.other))
+        #expect(tree.effectiveSplitSource(forPaneID: pane.id, kind: .terminal, source: .server(Self.other), remoteViewsGateOpen: true) == .server(Self.other))
 
         let (localTree, localPane, _) = localTree()
-        #expect(localTree.effectiveSplitSource(forPaneID: localPane.id, kind: .gitStatus, remoteViewsGateOpen: true) == .thisMac)
+        for kind in [PaneContentKind.gitStatus, .processStatus, .systemMetrics] {
+            #expect(localTree.effectiveSplitSource(forPaneID: localPane.id, kind: kind, remoteViewsGateOpen: true) == .thisMac)
+        }
         #expect(localTree.effectiveSplitSource(forPaneID: UUID(), kind: .gitStatus, remoteViewsGateOpen: true) == nil)
+    }
+
+    // MARK: - Process Status and System Metrics read the Tab's server (#0875)
+
+    /// A Pane that reads `server`, not the placeholder.
+    private func expectServerView(_ pane: PaneRuntime, kind: PaneContentKind, server: RemoteServerRef = Self.server) {
+        #expect(pane.kind == kind)
+        #expect(pane.source == .server(server))
+        #expect(pane.content as? RemoteViewUnavailablePaneContent == nil)
+    }
+
+    private func serverProcess(_ pane: PaneRuntime, server: RemoteServerRef = Self.server) throws -> ProcessStatusPaneContent {
+        expectServerView(pane, kind: .processStatus, server: server)
+        let content = try #require(pane.content as? ProcessStatusPaneContent)
+        #expect(content.server == server)
+        return content
+    }
+
+    private func serverMetrics(_ pane: PaneRuntime, server: RemoteServerRef = Self.server) throws -> SystemMetricsPaneContent {
+        expectServerView(pane, kind: .systemMetrics, server: server)
+        let content = try #require(pane.content as? SystemMetricsPaneContent)
+        #expect(content.server == server)
+        return content
+    }
+
+    @Test func systemMetricsFromARemoteTabReadsItsServer() throws {
+        let (tree, pane, _) = try remoteTree()
+        defer { tearDown(tree) }
+        _ = try serverMetrics(try split(tree, from: pane, kind: .systemMetrics, gate: true))
+    }
+
+    @Test func systemMetricsFromARemoteTabWithTheGateClosedShowsThisMac() throws {
+        let (tree, pane, _) = try remoteTree()
+        defer { tearDown(tree) }
+        let made = try split(tree, from: pane, kind: .systemMetrics, gate: false)
+        #expect(made.source == .thisMac)
+        #expect(try #require(made.content as? SystemMetricsPaneContent).server == nil)
+    }
+
+    @Test func systemMetricsFromALocalTabWithTheGateOpenIsUnchanged() throws {
+        let (tree, pane, _) = localTree()
+        defer { tearDown(tree) }
+        let made = try split(tree, from: pane, kind: .systemMetrics, gate: true)
+        #expect(made.source == .thisMac)
+        #expect(try #require(made.content as? SystemMetricsPaneContent).server == nil)
+    }
+
+    @Test func processStatusFromARemoteTabFollowsItsTerminalOnTheServer() throws {
+        let (tree, pane, remote) = try remoteTree()
+        defer { tearDown(tree) }
+        #expect(try serverProcess(try split(tree, from: pane, kind: .processStatus, gate: true)).target == .followingTab(remote.id))
+    }
+
+    @Test func processStatusFromARemoteTabWaitsForItsTerminalID() throws {
+        let (tree, pane, remote) = try remoteTree(remoteFolder: nil)
+        defer { tearDown(tree) }
+        let model = try #require(remote.remote)
+        #expect(model.terminalID == nil)
+        let content = try serverProcess(try split(tree, from: pane, kind: .processStatus, gate: true, selected: true))
+        #expect(content.target == .followingTab(remote.id))
+        #expect(model.hasTerminalIDWaitersForTesting)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller)))
+        #expect(!model.hasTerminalIDWaitersForTesting)
+    }
+
+    @Test func processStatusFromARemoteTabWithTheGateClosedShowsTheUnavailableState() throws {
+        let (tree, pane, _) = try remoteTree()
+        let made = try split(tree, from: pane, kind: .processStatus, gate: false)
+        expectUnavailable(made, kind: .processStatus)
+        #expect(made.source == .thisMac)
+    }
+
+    @Test func processStatusFromALocalTabWithTheGateOpenIsUnchanged() throws {
+        let (tree, pane, tab) = localTree()
+        defer { tearDown(tree) }
+        let made = try split(tree, from: pane, kind: .processStatus, gate: true)
+        #expect(made.source == .thisMac)
+        let content = try #require(made.content as? ProcessStatusPaneContent)
+        #expect(content.server == nil)
+        #expect(content.target == .followingTab(tab.id))
+    }
+
+    @Test func processStatusFromAProcessStatusFollowingARemoteTabReadsTheServer() throws {
+        let (tree, pane, remote) = try remoteTree()
+        defer { tearDown(tree) }
+        let process = try processStatusPane(in: tree, splitting: pane, following: remote.id)
+        #expect(try serverProcess(try split(tree, from: process, kind: .processStatus, gate: true)).target == .followingTab(remote.id))
+    }
+
+    @Test func processStatusFromAServerProcessStatusCarriesItsTarget() throws {
+        let (tree, pane, _) = localTree()
+        defer { tearDown(tree) }
+        let made = tree.splitPane(
+            id: pane.id, direction: .horizontal, kind: .processStatus,
+            contentFactory: { _ in ProcessStatusPaneContent(server: Self.server, target: .pinned(42), tabLookup: { _ in nil }, data: FakeRemoteData()) },
+            source: .server(Self.server),
+            isSessionSelected: false
+        )
+        let source = try #require(made)
+        let inherited = SplitTree.inheritedSource(from: source, in: tree, tabLookup: lookup(tree))
+        #expect(inherited.serverProcessTarget == .pinned(42))
+        #expect(inherited.processTarget == nil)
+        #expect(try serverProcess(try split(tree, from: source, kind: .processStatus, gate: true)).target == .pinned(42))
+    }
+
+    @Test func processStatusOnTheServerNeverFollowsATabOnAnotherMachine() throws {
+        let (tree, pane, _) = localTree()
+        defer { tearDown(tree) }
+        let made = tree.splitPane(
+            id: pane.id, direction: .horizontal, kind: .processStatus,
+            contentFactory: { _ in ProcessStatusPaneContent(server: Self.server, target: nil, tabLookup: { _ in nil }, data: FakeRemoteData()) },
+            source: .server(Self.server),
+            isSessionSelected: false
+        )
+        let source = try #require(made)
+        #expect(try serverProcess(try split(tree, from: source, kind: .processStatus, gate: true)).target == nil)
+    }
+
+    @Test(arguments: [PaneContentKind.processStatus, .systemMetrics])
+    func viewsFromSystemMetricsWhoseFallbackTerminalIsRemoteReadTheServer(kind: PaneContentKind) throws {
+        let (tree, pane, remote) = try remoteTree()
+        defer { tearDown(tree) }
+        let made = tree.splitPane(id: pane.id, direction: .horizontal, kind: .systemMetrics, contentFactory: { _ in nil }, isSessionSelected: false)
+        let metrics = try #require(made)
+        let view = try split(tree, from: metrics, kind: kind, gate: true)
+        expectServerView(view, kind: kind)
+        if kind == .processStatus {
+            #expect(try serverProcess(view).target == .followingTab(remote.id))
+        }
+    }
+
+    @Test func processStatusFromAServerGitStatusPaneReadsItsServer() throws {
+        let (tree, pane, _) = localTree()
+        defer { tearDown(tree) }
+        let made = tree.splitPane(
+            id: pane.id, direction: .horizontal, kind: .gitStatus,
+            contentFactory: { _ in GitStatusPaneContent(directoryPath: "/srv/repo", server: Self.server) },
+            isSessionSelected: false
+        )
+        let git = try #require(made)
+        #expect(try serverProcess(try split(tree, from: git, kind: .processStatus, gate: true)).target == nil)
+        expectUnavailable(try split(tree, from: git, kind: .processStatus), kind: .processStatus)
+    }
+
+    @Test func systemMetricsFromAServerSystemMetricsPaneKeepsItsServer() throws {
+        let (tree, pane, _) = localTree()
+        defer { tearDown(tree) }
+        let made = tree.splitPane(
+            id: pane.id, direction: .horizontal, kind: .systemMetrics,
+            contentFactory: { _ in SystemMetricsPaneContent(server: Self.server, data: FakeRemoteData()) },
+            source: .server(Self.server),
+            isSessionSelected: false
+        )
+        let metrics = try #require(made)
+        _ = try serverMetrics(try split(tree, from: metrics, kind: .systemMetrics, gate: true))
+        #expect(try split(tree, from: metrics, kind: .systemMetrics).source == .thisMac)
+    }
+
+    @Test(arguments: [PaneContentKind.processStatus, .systemMetrics])
+    func splittingFromTheUnavailablePaneWithTheGateOpenReadsTheServer(kind: PaneContentKind) throws {
+        let (tree, pane, _) = try remoteTree()
+        defer { tearDown(tree) }
+        let unavailable = try split(tree, from: pane, kind: .gitStatus)
+        expectServerView(try split(tree, from: unavailable, kind: kind, gate: true), kind: kind)
+    }
+
+    @Test(arguments: [PaneContentKind.processStatus, .systemMetrics])
+    func explicitServerStillWinsForProcessStatusAndSystemMetrics(kind: PaneContentKind) throws {
+        let (tree, pane, _) = try remoteTree()
+        defer { tearDown(tree) }
+        expectServerView(try split(tree, from: pane, kind: kind, source: .server(Self.other), gate: true), kind: kind, server: Self.other)
     }
 }
 
