@@ -56,11 +56,15 @@ Quitting Batty only disconnects: remote terminals keep running, and the quit que
 
 ## Control and observe
 
-One client controls a terminal at a time: it types into it and sets its size. Others observe it: they see it update but can't type. You can still select and copy. A terminal someone else controls opens as an observer, and Batty never takes control back from another client on its own.
+One client controls a terminal at a time: it types into it and sets its size. Others observe it: they see it update but can't type. You can still select and copy. A terminal someone else controls opens as an observer.
+
+To type into a terminal you observe, right-click its Tab and choose **Take Control**, or choose **Tab › Take Control** or use the Command Palette. The other client becomes an observer, and the terminal takes this Pane's size. **Observe Only** gives up control and keeps watching. Neither has a shortcut until you set one in **Settings › Shortcuts**. Take Control isn't offered for a terminal another Mac started, or one started on the server itself.
+
+Typing into a terminal you observe does nothing to it: the Tab's eye symbol pulses instead. If someone takes control while you are typing in that Tab, the Bell Feed says who. Batty never takes control back from another client on its own.
 
 ## After a relaunch
 
-If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, remote Tabs come back after Batty relaunches, in the same Pane and position, and reconnect in the role they had. If another client took control while Batty was closed, the Tab comes back as an observer. A terminal that ended or is gone shows that, and a server you removed shows as not paired. With either setting off, remote Tabs aren't reopened; open them again from Show Remote Terminals.
+If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, remote Tabs come back after Batty relaunches, in the same Pane and position, and reconnect in the role they had. If another client took control while Batty was closed, the Tab comes back as an observer. Take Control and Observe Only change the role a Tab comes back in. A terminal that ended or is gone shows that, and a server you removed shows as not paired. With either setting off, remote Tabs aren't reopened; open them again from Show Remote Terminals.
 
 ## Remote Projects
 

@@ -137,7 +137,7 @@ see `AppStateStore.recordCLINotification(tabID:title:body:playSound:)`
 in section 10. It always resolves to a real tab (an explicit `--tab`,
 `BATTY_TAB_ID` env, or the app's focused tab) and records a plain
 `BellFeedEntry`, the same as a BEL/OSC-9 entry.
-Each row records its `source` (`bell`, `osc`, `cli` or `system`, #0704);
+Each row records its `source` (`bell`, `osc`, `cli`, `system` or `remote`, #0704; `remote` is a remote Tab's demotion row, #0844);
 the message text is `title`, or `title\nbody` when `--body` is given.
 
 **From the CLI (#0704).** `batty bell list` reads the rows back (marking

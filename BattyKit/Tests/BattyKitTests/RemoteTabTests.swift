@@ -1,5 +1,6 @@
 // RemoteTabTests.swift
 
+import AppKit
 @testable import BattyKit
 import BelfryProtocol
 import Foundation
@@ -119,6 +120,188 @@ struct RemoteTabTests {
         let added = pane.addTab(inheritingCWDFrom: remote)
         #expect(added.terminal.configuration.workingDirectory != "/srv/on-the-server")
         #expect(!added.isRemote)
+    }
+
+    @Test func takeControlCallsTheBridgeOnlyWhenOffered() async throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        directory.replace(with: [GatewayPairedServer(pin: Self.server.pin, name: "gordon", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")])
+        store.remoteServerDirectory = directory
+        let pane = store.sessions[0].tree.allPanes[0]
+        let channel = FakeRemoteChannel()
+        let spec = RemoteTabSpec(server: Self.server, request: .attach(terminalID: "t1", role: .observer), channel: channel, clock: TestClock())
+        let tab = try #require(store.openRemoteTerminal(spec, inPaneID: pane.id))
+        let bridge = try #require(tab.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        // Not offered while connecting.
+        #expect(store.remoteControlAction(for: tab) == nil)
+        #expect(!store.performRemoteControl(.takeControl, tabID: tab.id))
+        open.events(.frame(.replayEnd))
+        tab.remote?.apply(bridge.snapshot)
+        #expect(store.remoteControlAction(for: tab) == .takeControl)
+        #expect(!store.performRemoteControl(.observeOnly, tabID: tab.id))
+        #expect(store.performRemoteControl(.takeControl, tabID: tab.id))
+        #expect(try #require(await channel.opens.next()).role == .controller)
+    }
+
+    private func openObserved(_ store: AppStateStore, clock: TestClock = TestClock()) throws -> TabRuntime {
+        let pane = store.sessions[0].tree.allPanes[0]
+        let spec = RemoteTabSpec(server: Self.server, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: clock)
+        let tab = try #require(store.openRemoteTerminal(spec, inPaneID: pane.id))
+        tab.remote?.announceReadOnly = {}
+        return tab
+    }
+
+    private func demote(_ tab: TabRuntime, name: String?) {
+        var snapshot = RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer))
+        snapshot.demotion = RemoteDemotion(sequence: 1, controllerName: name)
+        tab.remote?.apply(snapshot)
+    }
+
+    /// A never-shown content Window for `store.windows[0]`, made key.
+    private func makeKey(_ store: AppStateStore) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        store.registerNSWindow(window, for: store.windows[0].id)
+        store.keyWindowProvider = { window }
+        return window
+    }
+
+    @Test func demotionWhileTypingRecordsOneUnseenRowForTheTab() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let tab = try openObserved(store)
+        let window = makeKey(store)
+        defer { store.unregisterNSWindow(window) }
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller)))
+        store.noteRemoteInput(tabID: tab.id)
+        demote(tab, name: "MacBook Pro")
+        let rows = store.bellFeed.entries.filter { $0.source == .remote }
+        #expect(rows.count == 1)
+        let row = try #require(rows.first)
+        #expect(row.tabID == tab.id)
+        #expect(row.seen == false)
+        #expect(row.message == "MacBook Pro took control of \u{201C}\(TabTitleFormatter.chipTitle(for: tab))\u{201D}")
+        #expect(tab.unseenBellCount == 1)
+    }
+
+    @Test func demotionOfAnUnfocusedTabRecordsNothing() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let local = try #require(pane.activeTab)
+        let tab = try openObserved(store)
+        let window = makeKey(store)
+        defer { store.unregisterNSWindow(window) }
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller)))
+        store.noteRemoteInput(tabID: tab.id)
+        pane.activeTabID = local.id
+        demote(tab, name: nil)
+        #expect(store.bellFeed.entries.isEmpty)
+    }
+
+    @Test func demotionWithNoKeyWindowRecordsNothing() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        store.keyWindowProvider = { nil }
+        let tab = try openObserved(store)
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller)))
+        store.noteRemoteInput(tabID: tab.id)
+        demote(tab, name: "MacBook Pro")
+        #expect(tab.remote?.glyphPulse == 1)
+        #expect(store.bellFeed.entries.isEmpty)
+    }
+
+    @Test func remoteInputOnAnObserverPulsesItsChip() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let tab = try openObserved(store)
+        let model = try #require(tab.remote)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer)))
+        store.noteRemoteInput(tabID: tab.id)
+        #expect(model.glyphPulse == 1)
+        #expect(store.bellFeed.entries.isEmpty)
+    }
+
+    @Test func confirmedPasteIntoAnObserverPulsesItsChip() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let tab = try openObserved(store)
+        let model = try #require(tab.remote)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer)))
+        #expect(AppStateStore.focusedTerminalTab(in: store.windows[0])?.id == tab.id)
+        let saved = PasteDispatcher.sendText
+        defer { PasteDispatcher.sendText = saved }
+        var sent: [(UUID, String)] = []
+        PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
+
+        PasteDispatcher.confirm(PendingPaste(text: "a\nb"), in: store.windows[0], store: store)
+        #expect(model.glyphPulse == 1)
+        #expect(sent.map(\.0) == [tab.id])
+    }
+
+    @Test func directPasteIntoAnObserverPulsesItsChip() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        testDefaults.defaults.set(PasteStrictness.never.rawValue, forKey: SettingsPreference.pasteStrictnessKey)
+        let tab = try openObserved(store)
+        let model = try #require(tab.remote)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer)))
+        let savedPasteboard = NSPasteboard.general.string(forType: .string)
+        let saved = PasteDispatcher.sendText
+        defer {
+            PasteDispatcher.sendText = saved
+            NSPasteboard.general.clearContents()
+            if let savedPasteboard { NSPasteboard.general.setString(savedPasteboard, forType: .string) }
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("ls", forType: .string)
+        var sent: [(UUID, String)] = []
+        PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
+
+        PasteDispatcher.handlePasteRequest(store: store)
+        #expect(sent.map(\.0) == [tab.id])
+        #expect(model.glyphPulse == 1)
+    }
+
+    @Test func pasteIntoALocalTabNotesNothing() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let observer = try openObserved(store)
+        let model = try #require(observer.remote)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer)))
+        let pane = store.sessions[0].tree.allPanes[0]
+        let local = try #require(pane.tabs.first { !$0.isRemote })
+        pane.activeTabID = local.id
+        let saved = PasteDispatcher.sendText
+        defer { PasteDispatcher.sendText = saved }
+        var sent: [(UUID, String)] = []
+        PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
+
+        PasteDispatcher.confirm(PendingPaste(text: "a\nb"), in: store.windows[0], store: store)
+        #expect(sent.map(\.0) == [local.id])
+        #expect(sent.map(\.1) == ["a\nb"])
+        #expect(model.glyphPulse == 0)
+        #expect(!testDefaults.defaults.bool(forKey: AppStateStore.readOnlyHintShownKey))
+    }
+
+    @Test func readOnlyHintShowsOnceEver() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let first = try #require(try openObserved(store).remote)
+        let second = try #require(try openObserved(store).remote)
+        for model in [first, second] {
+            model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer)))
+        }
+        #expect(!testDefaults.defaults.bool(forKey: AppStateStore.readOnlyHintShownKey))
+        store.noteRemoteInput(tabID: try #require(store.remoteTabs().first { $0.remote === first }).id)
+        #expect(first.readOnlyHintVisible)
+        #expect(testDefaults.defaults.bool(forKey: AppStateStore.readOnlyHintShownKey))
+        store.noteRemoteInput(tabID: try #require(store.remoteTabs().first { $0.remote === second }).id)
+        #expect(second.glyphPulse == 1)
+        #expect(!second.readOnlyHintVisible)
     }
 
     @Test func requestedWorkingDirectoryComesFromTheCreateRequest() throws {
@@ -253,6 +436,173 @@ struct RemoteTabModelTests {
         #expect(model.statusLine == RemoteTerminalError(error, operation: .create, serverName: "gordon").message)
         #expect(model.statusLine == "gordon doesn't let this Mac create terminals.")
         #expect(refused == ["aa"])
+    }
+
+    @Test func olderSnapshotIsIgnored() {
+        let model = model()
+        var newer = snapshot(.live(.observer))
+        newer.sequence = 5
+        var older = snapshot(.live(.controller))
+        older.sequence = 4
+        model.apply(newer)
+        model.apply(older)
+        #expect(model.connection == .live(.observer))
+        var next = snapshot(.reconnecting(attempt: 1))
+        next.sequence = 6
+        model.apply(next)
+        #expect(model.connection == .reconnecting(attempt: 1))
+    }
+
+    private func observing(_ control: RemoteControlInfo?) -> RemoteTerminalSnapshot {
+        var snapshot = snapshot(.live(.observer))
+        snapshot.control = control
+        return snapshot
+    }
+
+    @Test func statusLineNamesTheController() {
+        let model = model()
+        model.apply(observing(RemoteControlInfo(controllerName: "belfry attach", heldByThisMac: false, creatorIsMine: true, creatorOnlyByOther: false)))
+        #expect(model.statusLine == "Observing · belfry attach in control")
+    }
+
+    @Test func statusLineSaysNoOneInControl() {
+        let model = model()
+        model.apply(observing(RemoteControlInfo(controllerName: nil, heldByThisMac: false, creatorIsMine: true, creatorOnlyByOther: false)))
+        #expect(model.statusLine == "Observing · no one in control")
+    }
+
+    @Test func statusLineSaysAnotherTabHereIsInControl() {
+        let model = model()
+        model.apply(observing(RemoteControlInfo(controllerName: "Mac", heldByThisMac: true, creatorIsMine: true, creatorOnlyByOther: false)))
+        #expect(model.statusLine == "Observing · another Tab here in control")
+    }
+
+    @Test func statusLineShowsAFailedTakeControlWhileObserving() {
+        let model = model()
+        var snapshot = observing(nil)
+        snapshot.takeControlError = .refused("not permitted")
+        model.apply(snapshot)
+        #expect(model.statusLine == "gordon refused control: not permitted")
+    }
+
+    @Test func statusLineForAControllerSaysYouControl() {
+        let model = model()
+        model.apply(snapshot(.live(.controller)))
+        #expect(model.statusLine == "On gordon · you control")
+    }
+
+    // MARK: - Read-only cue and demotion (#0844)
+
+    private func observerModel(_ clock: TestClock) -> (RemoteTabModel, Counter) {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        let announcements = Counter()
+        model.announceReadOnly = { announcements.count += 1 }
+        model.apply(snapshot(.live(.observer)))
+        return (model, announcements)
+    }
+
+    final class Counter { var count = 0 }
+
+    @Test func refusedInputPulsesOncePerBurst() async {
+        let clock = TestClock()
+        let (model, announcements) = observerModel(clock)
+        for _ in 0..<3 { model.noteUserInput { false } }
+        #expect(model.glyphPulse == 1)
+        #expect(announcements.count == 1)
+        #expect(await clock.waitForSleepers(1))
+        let burst = model.burstTask
+        #expect(await clock.advance(by: .seconds(3)) == 1)
+        await burst?.value
+        model.noteUserInput { false }
+        #expect(model.glyphPulse == 2)
+        #expect(announcements.count == 2)
+    }
+
+    @Test func steadyInputKeepsOneBurstOpen() async {
+        let clock = TestClock()
+        let (model, _) = observerModel(clock)
+        for _ in 0..<4 {
+            model.noteUserInput { false }
+            #expect(await clock.waitForSleepers(1))
+            #expect(await clock.advance(by: .seconds(2)) == 0)
+        }
+        #expect(model.glyphPulse == 1)
+    }
+
+    @Test func refusedInputOnAControllerGivesNoCue() {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.live(.controller)))
+        var asked = false
+        model.noteUserInput { asked = true; return true }
+        #expect(model.glyphPulse == 0)
+        #expect(!model.readOnlyHintVisible)
+        #expect(!asked)
+        #expect(model.lastInputAt != nil)
+        #expect(clock.pendingCount == 0)
+    }
+
+    @Test func readOnlyHintHidesAfterFourSeconds() async {
+        let clock = TestClock()
+        let (model, _) = observerModel(clock)
+        model.noteUserInput { true }
+        #expect(model.readOnlyHintVisible)
+        #expect(await clock.waitForSleepers(2))
+        let hint = model.hintTask
+        #expect(await clock.advance(by: .seconds(3)) == 1)
+        #expect(model.readOnlyHintVisible)
+        #expect(await clock.advance(by: .seconds(1)) == 1)
+        await hint?.value
+        #expect(!model.readOnlyHintVisible)
+    }
+
+    private func demoted(_ name: String?, sequence: Int = 1) -> RemoteTerminalSnapshot {
+        var snapshot = snapshot(.live(.observer))
+        snapshot.demotion = RemoteDemotion(sequence: sequence, controllerName: name)
+        return snapshot
+    }
+
+    @Test func demotionPulsesTheGlyphOnce() {
+        let model = model()
+        model.apply(snapshot(.live(.controller)))
+        model.apply(demoted("MacBook Pro"))
+        model.apply(demoted("MacBook Pro"))
+        #expect(model.glyphPulse == 1)
+        #expect(model.chipIndicator.systemImage == "eye")
+        model.apply(demoted(nil, sequence: 2))
+        #expect(model.glyphPulse == 2)
+    }
+
+    @Test func observeOnlyIsNotADemotion() {
+        let model = model()
+        model.apply(snapshot(.live(.controller)))
+        model.apply(snapshot(.live(.observer)))
+        #expect(model.glyphPulse == 0)
+    }
+
+    @Test func demotionAfterARecentKeyAsksForABellRow() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        var asked: [String?] = []
+        model.onDemotionWhileTyping = { asked.append($0) }
+        model.apply(snapshot(.live(.controller)))
+        model.noteUserInput { false }
+        _ = await clock.advance(by: .seconds(9))
+        model.apply(demoted("MacBook Pro"))
+        #expect(asked == ["MacBook Pro"])
+    }
+
+    @Test func demotionWithoutARecentKeyAsksForNothing() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        var asked: [String?] = []
+        model.onDemotionWhileTyping = { asked.append($0) }
+        model.apply(snapshot(.live(.controller)))
+        model.noteUserInput { false }
+        _ = await clock.advance(by: .seconds(11))
+        model.apply(demoted("MacBook Pro"))
+        #expect(asked.isEmpty)
+        #expect(model.glyphPulse == 1)
     }
 
     @Test func terminalIDWaiterFiresOnApply() {

@@ -276,6 +276,9 @@ struct CommandPaletteView: View {
             defaultPin: defaultPin,
             lastUsedPin: RemoteCreateMemory.lastServerPin(store.preferences)
         )
+        let controlAction = focusedPane?.activeTab?.remote.flatMap { remote in
+            remote.controlAction(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
+        }
         return RemoteTerminalsMenu.paletteCommands(
             state: state,
             hasTerminalPane: focusedPane != nil,
@@ -285,7 +288,12 @@ struct CommandPaletteView: View {
             sheetKeyHint: ShortcutsStore.shared.binding(for: .newRemoteTerminal).displayString,
             createKeyHint: ShortcutsStore.shared.binding(for: .createRemoteTerminal).displayString,
             keyedPin: keyed?.pin,
-            defaultPin: defaultPin
+            defaultPin: defaultPin,
+            controlAction: controlAction,
+            controlKeyHint: controlAction.map { ShortcutsStore.shared.binding(for: $0 == .takeControl ? .takeControl : .observeOnly).displayString },
+            performControl: { action in
+                if let tabID = focusedPane?.activeTab?.id { store.performRemoteControl(action, tabID: tabID) }
+            }
         )
     }
 
@@ -507,6 +515,10 @@ struct CommandPaletteView: View {
             store.createRemoteTerminal(in: window)
         case .newLocalTab:
             store.newLocalTab(in: window)
+        case .takeControl:
+            store.performRemoteControl(.takeControl, in: window)
+        case .observeOnly:
+            store.performRemoteControl(.observeOnly, in: window)
         }
     }
 }

@@ -152,6 +152,10 @@ public enum BattyShortcuts {
             }
         case .newLocalTab:
             appStore.newLocalTab(in: window)
+        case .takeControl:
+            if !appStore.performRemoteControl(.takeControl, in: window) { NSSound.beep() }
+        case .observeOnly:
+            if !appStore.performRemoteControl(.observeOnly, in: window) { NSSound.beep() }
         case .splitHorizontal:
             appStore.splitFollowingHome(in: window, direction: .horizontal)
         case .splitVertical:

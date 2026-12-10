@@ -34,7 +34,7 @@ public enum ShortcutSection: String, CaseIterable, Identifiable, Sendable {
         case .sessions:
             return [.newSession]
         case .tabs:
-            return [.newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell]
+            return [.newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell, .takeControl, .observeOnly]
         case .panes:
             return [
                 .splitHorizontal, .splitVertical, .splitFullHeightColumn, .splitFullWidthRow,
@@ -64,7 +64,7 @@ extension ShortcutAction {
         switch self {
         case .newSession:
             return .sessions
-        case .newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell:
+        case .newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell, .takeControl, .observeOnly:
             return .tabs
         case .splitHorizontal, .splitVertical, .splitFullHeightColumn, .splitFullWidthRow,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown,

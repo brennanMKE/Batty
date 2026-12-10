@@ -93,6 +93,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
                 CopyDiagnostics.noteShortcutConsumed()
                 return nil
             }
+            RemoteInputCue.noteKeyDown(event)
             return PlainShellKeyRewrite.rewrite(event)
         }
         TerminalClickFocusMonitor.start()

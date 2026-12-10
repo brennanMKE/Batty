@@ -54,7 +54,7 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.createRemoteTerminal.defaultBinding
             == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue))
         #expect(ShortcutAction.createRemoteTerminal.displayName == "New Remote Terminal")
-        #expect(Array(ShortcutAction.allCases.suffix(2)) == [.createRemoteTerminal, .newLocalTab], "the catalog is append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(4)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly], "the catalog is append-only")
     }
 
     @Test func createRemoteTerminalDefaultCollidesWithNoOtherDefault() {
@@ -137,6 +137,20 @@ struct ShortcutsStoreTests {
         let hits = store.collisions(combo, excluding: .newTab)
         #expect(hits.contains(.closeTab))
         #expect(!hits.contains(.newTab))
+    }
+
+    @Test func unboundActionsDoNotCollideButASharedChordStillDoes() {
+        let store = ShortcutsStore(userDefaults: makeDefaults())
+        store.setBinding(.unbound, for: .newTab)
+        #expect(store.binding(for: .takeControl).isUnbound)
+        #expect(store.binding(for: .observeOnly).isUnbound)
+        #expect(store.collisions(.unbound, excluding: .takeControl).isEmpty)
+        #expect(store.collisions(store.binding(for: .newLocalTab), excluding: .newLocalTab).isEmpty)
+
+        let combo = ShortcutBinding(key: "j", modifiers: EventModifiers([.command, .control, .option]).rawValue)
+        store.setBinding(combo, for: .takeControl)
+        store.setBinding(combo, for: .observeOnly)
+        #expect(store.collisions(combo, excluding: .takeControl) == [.observeOnly])
     }
 
     @Test func sidebarStyleBindingReportsACollision() {
@@ -241,7 +255,7 @@ struct ShortcutsStoreTests {
 
     @Test func everyActionHasAUniqueDefaultBinding() {
         var seen: [ShortcutBinding: ShortcutAction] = [:]
-        for action in ShortcutAction.allCases {
+        for action in ShortcutAction.allCases where !action.defaultBinding.isUnbound {
             let binding = action.defaultBinding
             if let existing = seen[binding] {
                 Issue.record("\(action) and \(existing) share default binding \(binding)")

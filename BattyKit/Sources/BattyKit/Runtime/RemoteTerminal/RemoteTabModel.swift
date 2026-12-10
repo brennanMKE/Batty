@@ -4,6 +4,7 @@ import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Observation
+import SwiftUI
 
 /// A remote Tab's connection as the UI reads it. Written only from the
 /// bridge's state changes (event-origin), hopped to the main actor.
@@ -13,6 +14,11 @@ public final class RemoteTabModel {
     /// Connecting and reconnecting show in the Pane only after this long,
     /// so a quick reconnect doesn't flash.
     static let stripDelay: Duration = .seconds(2)
+    /// Refused input closes its burst after this long without more.
+    static let burstQuiet: Duration = .seconds(3)
+    static let readOnlyHintDuration: Duration = .seconds(4)
+    /// A demotion this soon after a key interrupted typing.
+    static let typingWindow: TimeInterval = 10
 
     public private(set) var server: RemoteServerRef
     /// The create request's folder on the server; nil for an attach.
@@ -32,8 +38,17 @@ public final class RemoteTabModel {
     public private(set) var observedSlot: ObservedSlot?
     /// Why the last Start My Own went back to observing.
     public private(set) var startOwnError: GatewayCallError?
+    /// Why the last Take Control went back to observing.
+    public private(set) var takeControlError: RemoteStopReason?
+    /// Who controls the terminal, as last looked up while observing.
+    public private(set) var control: RemoteControlInfo?
     /// The Pane's one-line strip; nil while live.
     public private(set) var stripText: String?
+    /// Bumped once per demotion and once per burst of refused input; the
+    /// chip pulses its glyph on each change.
+    public private(set) var glyphPulse = 0
+    /// The once-per-Mac read-only callout under the chip.
+    public private(set) var readOnlyHintVisible = false
 
     @ObservationIgnored private let clock: any SchedulingClock
     /// The pending delayed strip write; tests await it.
@@ -45,6 +60,21 @@ public final class RemoteTabModel {
     @ObservationIgnored private var workingDirectoryWaiters: [UUID: @MainActor (String?) -> Void] = [:]
     /// One-shot callbacks waiting for `terminalID`, keyed by their token.
     @ObservationIgnored private var terminalIDWaiters: [UUID: @MainActor (String?) -> Void] = [:]
+    @ObservationIgnored private var lastAppliedSequence: UInt64 = 0
+    @ObservationIgnored private var lastDemotion: RemoteDemotion?
+    /// When the user last aimed a key, paste or drop at this Tab.
+    @ObservationIgnored private(set) var lastInputAt: Date?
+    /// Open while a burst of refused input lasts; tests await it.
+    @ObservationIgnored private(set) var burstTask: Task<Void, Never>?
+    /// Hides the read-only callout; tests await it.
+    @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
+    /// Another client took control while the user was typing here; gets
+    /// who took it, when the server said.
+    @ObservationIgnored var onDemotionWhileTyping: (@MainActor (String?) -> Void)?
+    /// Says *Read-only* to VoiceOver, once per burst.
+    @ObservationIgnored var announceReadOnly: @MainActor () -> Void = {
+        AccessibilityNotification.Announcement(String(localized: "Read-only")).post()
+    }
     @ObservationIgnored private var slotResolutionWaiters: [@MainActor (SlotResolution?) -> Void] = []
 
     /// `terminalID` is the terminal an attach or restore already names, so a
@@ -99,7 +129,16 @@ public final class RemoteTabModel {
     public var isConnectedOrConnecting: Bool { connection.isConnectedOrConnecting }
 
     public var statusLine: String {
-        RemoteTabStatusText.statusLine(connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError)
+        RemoteTabStatusText.statusLine(
+            connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
+            takeControlError: takeControlError, control: control)
+    }
+
+    /// Take Control or Observe Only, when one applies.
+    func controlAction(gateOpen: Bool, canControlOnServer: Bool) -> RemoteTabControl.Action? {
+        RemoteTabControl.available(
+            connection: connection, observedSlot: observedSlot, control: control,
+            gateOpen: gateOpen, canControlOnServer: canControlOnServer)
     }
 
     /// True while a live stream can end the terminal.
@@ -184,6 +223,10 @@ public final class RemoteTabModel {
     }
 
     func apply(_ snapshot: RemoteTerminalSnapshot) {
+        if snapshot.sequence != 0 {
+            guard snapshot.sequence > lastAppliedSequence else { return }
+            lastAppliedSequence = snapshot.sequence
+        }
         defer { notifyWorkingDirectoryWaiters() }
         defer { notifySlotResolutionWaiters() }
         defer { notifyTerminalIDWaiters() }
@@ -193,6 +236,15 @@ public final class RemoteTabModel {
         if status != snapshot.status { status = snapshot.status }
         if slotResolution != snapshot.slotResolution { slotResolution = snapshot.slotResolution }
         if observedSlot != snapshot.observedSlot { observedSlot = snapshot.observedSlot }
+        if takeControlError != snapshot.takeControlError { takeControlError = snapshot.takeControlError }
+        if control != snapshot.control { control = snapshot.control }
+        if let demotion = snapshot.demotion, demotion != lastDemotion {
+            lastDemotion = demotion
+            glyphPulse += 1
+            if let lastInputAt, clock.now.timeIntervalSince(lastInputAt) <= Self.typingWindow {
+                onDemotionWhileTyping?(demotion.controllerName)
+            }
+        }
         if startOwnError != snapshot.startOwnError {
             startOwnError = snapshot.startOwnError
             if let error = startOwnError,
@@ -206,6 +258,39 @@ public final class RemoteTabModel {
         if case .stopped(.createFailed(let error)) = connection,
            RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
             onCreateRefused?(server)
+        }
+    }
+
+    /// A key, paste or drop the user aimed at this Tab. On an observer it is
+    /// refused: the glyph pulses and VoiceOver hears *Read-only* once per
+    /// burst, which closes after `burstQuiet` without input; `showHint` is
+    /// asked once per burst whether the one-time callout shows. Event-origin
+    /// only.
+    func noteUserInput(showHint: () -> Bool) {
+        lastInputAt = clock.now
+        guard case .live(.observer) = connection else { return }
+        if burstTask == nil {
+            glyphPulse += 1
+            announceReadOnly()
+            if showHint() { showReadOnlyHint() }
+        }
+        burstTask?.cancel()
+        let clock = clock
+        burstTask = Task { [weak self] in
+            await clock.sleep(for: Self.burstQuiet)
+            guard !Task.isCancelled, let self else { return }
+            burstTask = nil
+        }
+    }
+
+    private func showReadOnlyHint() {
+        readOnlyHintVisible = true
+        hintTask?.cancel()
+        let clock = clock
+        hintTask = Task { [weak self] in
+            await clock.sleep(for: Self.readOnlyHintDuration)
+            guard !Task.isCancelled, let self else { return }
+            readOnlyHintVisible = false
         }
     }
 

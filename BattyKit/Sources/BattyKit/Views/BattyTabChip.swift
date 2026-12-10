@@ -31,8 +31,15 @@ public struct BattyTabChip: View {
     private let onRunStartupCommand: (() -> Void)?
     private let onDismissStartupCommand: (() -> Void)?
     private let remoteIndicator: RemoteIndicator?
+    /// Each change pulses the remote glyph once.
+    private let glyphPulse: Int
+    /// Shows the one-time read-only callout under the chip.
+    private let readOnlyHint: Bool
+
+    static let readOnlyHintText = "Read-only. Control-click the Tab to take control."
 
     @Environment(\.themeChrome) private var themeChrome
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered: Bool = false
 
     private var showsUnseenDot: Bool { hasUnseen && !isActive }
@@ -48,9 +55,13 @@ public struct BattyTabChip: View {
         startupWaiting: StartupCommandWaiting? = nil,
         onRunStartupCommand: (() -> Void)? = nil,
         onDismissStartupCommand: (() -> Void)? = nil,
-        remoteIndicator: RemoteIndicator? = nil
+        remoteIndicator: RemoteIndicator? = nil,
+        glyphPulse: Int = 0,
+        readOnlyHint: Bool = false
     ) {
         self.remoteIndicator = remoteIndicator
+        self.glyphPulse = glyphPulse
+        self.readOnlyHint = readOnlyHint
         self.title = title
         self.isActive = isActive
         self.isPaneFocused = isPaneFocused
@@ -59,6 +70,29 @@ public struct BattyTabChip: View {
         self.startupWaiting = startupWaiting
         self.onRunStartupCommand = onRunStartupCommand
         self.onDismissStartupCommand = onDismissStartupCommand
+    }
+
+    /// What the glyph's pulse animates; at rest it changes nothing.
+    struct GlyphPulse {
+        var scale: Double = 1
+        var tint: Double = 0
+    }
+
+    /// Hangs below the chip without taking part in layout, clicks or focus.
+    @ViewBuilder
+    private var readOnlyHintCallout: some View {
+        if readOnlyHint {
+            Text(Self.readOnlyHintText)
+                .font(.system(size: 11))
+                .foregroundStyle(primaryColor)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                .alignmentGuide(.bottom) { dimensions in dimensions[.top] - 4 }
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("tab-remote-readonly-hint")
+        }
     }
 
     static let startupWaitingHelp = "Startup command not run \u{2014} the shell didn\u{2019}t report it was ready"
@@ -136,6 +170,20 @@ public struct BattyTabChip: View {
                     .font(.system(size: 12))
                     .foregroundStyle(remoteIndicator.systemImage == "network.slash" ? Color.orange : secondaryColor)
                     .opacity(remoteIndicator.dimmed ? 0.5 : 1)
+                    .keyframeAnimator(initialValue: GlyphPulse(), trigger: glyphPulse) { content, pulse in
+                        content
+                            .scaleEffect(reduceMotion ? 1 : pulse.scale)
+                            .shadow(color: accentColor.opacity(pulse.tint), radius: 3)
+                    } keyframes: { _ in
+                        KeyframeTrack(\.scale) {
+                            CubicKeyframe(1.15, duration: 0.2)
+                            CubicKeyframe(1, duration: 0.4)
+                        }
+                        KeyframeTrack(\.tint) {
+                            CubicKeyframe(1, duration: 0.2)
+                            CubicKeyframe(0, duration: 0.4)
+                        }
+                    }
                     .accessibilityIdentifier("tab-remote-indicator")
                 HStack(spacing: 0) {
                     titleText
@@ -187,5 +235,6 @@ public struct BattyTabChip: View {
         .onHover { hovering in
             isHovered = hovering
         }
+        .overlay(alignment: .bottomLeading) { readOnlyHintCallout }
     }
 }

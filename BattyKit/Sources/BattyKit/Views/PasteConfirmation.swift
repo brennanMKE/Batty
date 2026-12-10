@@ -94,16 +94,23 @@ public enum PasteDispatcher {
                 userInfo: ["paste": pending]
             )
         } else {
-            sendText(tab, text)
+            deliver(tab, text, store: store)
         }
     }
 
     /// Sends a confirmed paste to `window`, the Window that presented the
     /// confirmation sheet. Not resolved through `store.focusedTerminalTab`,
     /// which is nil while that sheet is still attached.
-    public static func confirm(_ paste: PendingPaste, in window: WindowRuntime?) {
+    public static func confirm(_ paste: PendingPaste, in window: WindowRuntime?, store: AppStateStore = .shared) {
         guard let tab = AppStateStore.focusedTerminalTab(in: window) else { return }
-        sendText(tab, paste.text)
+        deliver(tab, paste.text, store: store)
+    }
+
+    /// A paste into a remote observer is refused by its bridge, so it is
+    /// noted first for the Tab's read-only cue.
+    private static func deliver(_ tab: TabRuntime, _ text: String, store: AppStateStore) {
+        if tab.isRemote { store.noteRemoteInput(tabID: tab.id) }
+        sendText(tab, text)
     }
 
     /// Injectable seam, not `private`: a test cannot observe PTY bytes, so it

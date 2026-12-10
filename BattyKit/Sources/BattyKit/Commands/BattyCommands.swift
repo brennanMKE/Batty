@@ -837,6 +837,13 @@ public struct BattyCommands: Commands {
             .keyboardShortcut(shortcuts.keyboardShortcut(for: .exitShell))
             .disabled(focusedTerminalPane?.activeTab == nil)
 
+            if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
+                let offered = focusedTerminalPane?.activeTab.flatMap { store.remoteControlAction(for: $0) }
+                Divider()
+                remoteControlItem(.takeControl, offered: offered, identifier: "menu.tab.takeControl")
+                remoteControlItem(.observeOnly, offered: offered, identifier: "menu.tab.observeOnly")
+            }
+
             Divider()
 
             Button {
@@ -879,6 +886,19 @@ public struct BattyCommands: Commands {
     private func postToContentWindow(_ name: Notification.Name) {
         guard !store.projectEditorIsKey, !store.auxiliaryWindowIsKey else { return }
         NotificationCenter.default.post(name: name, object: nil)
+    }
+
+    /// Listed whenever the remote gate is open; enabled only when it applies
+    /// to the focused Tab.
+    private func remoteControlItem(_ action: RemoteTabControl.Action, offered: RemoteTabControl.Action?, identifier: String) -> some View {
+        let binding = shortcuts.binding(for: action == .takeControl ? .takeControl : .observeOnly)
+        return Button(action.title) {
+            guard let actionWindow else { return }
+            store.performRemoteControl(action, in: actionWindow)
+        }
+        .keyboardShortcut(binding.isUnbound ? nil : binding.keyboardShortcut)
+        .disabled(offered != action)
+        .accessibilityIdentifier(identifier)
     }
 
     private var cmdNumberSwitchesSessions: Bool {

@@ -14,14 +14,17 @@ nonisolated protocol RemoteControlHolder: AnyObject, Sendable {
     /// Nil unless the holder is begun, a controller, has a terminal id, and
     /// is neither stopped nor ended. Read under the holder's own lock.
     var controlClaim: RemoteControlClaim? { get }
+    /// Another holder here took control of the same terminal: become an
+    /// observer now. Takes only the holder's own lock.
+    func yieldControl()
 }
 
 /// The app's live remote Tabs, so a Tab doesn't take this Mac's own control
 /// from another Tab here.
 ///
-/// Lock order is registry, then holder: `deciding` reads each holder's claim
-/// while holding the registry's lock. A holder must never call into the
-/// registry while holding its own lock.
+/// Lock order is registry, then holder: `deciding` reads each holder's claim,
+/// and `yield` calls `yieldControl`, while holding the registry's lock. A
+/// holder must never call into the registry while holding its own lock.
 nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     private struct Entry {
         weak var holder: (any RemoteControlHolder)?
@@ -58,6 +61,18 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
             let decision = decide(heldHere)
             afterDecide?()
             return decision
+        }
+    }
+
+    /// Take Control: every other holder here claiming `terminalID` on `pin`
+    /// yields, so only `taker` holds control on this Mac.
+    func yield(pin: String, terminalID: String, to taker: any RemoteControlHolder) {
+        lock.withLock {
+            for entry in entries {
+                guard let other = entry.holder, other !== taker, let claim = other.controlClaim else { continue }
+                guard claim.pin == pin, claim.terminalID == terminalID else { continue }
+                other.yieldControl()
+            }
         }
     }
 

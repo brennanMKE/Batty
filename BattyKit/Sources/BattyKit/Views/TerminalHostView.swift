@@ -158,6 +158,8 @@ final class TerminalHostView: NSView {
             return false
         }
         let joined = ShellQuote.joinPaths(paths)
+        // A remote observer's bridge drops the paste; this reports it.
+        RemoteInputCue.note(tab: tab)
         tab.terminal.paste(text: joined)
         logger.info("file-drop: perform tab=\(tab.id, privacy: .public) urls=\(urls.count, privacy: .public) paths=\(paths.count, privacy: .public) joinedLen=\(joined.count, privacy: .public) success=true")
         return true

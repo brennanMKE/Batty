@@ -84,7 +84,7 @@ public struct SessionDetailView: View {
             PasteConfirmationSheet(
                 paste: pending,
                 onConfirm: { _ in
-                    PasteDispatcher.confirm(pending, in: windowRuntime)
+                    PasteDispatcher.confirm(pending, in: windowRuntime, store: store)
                     pendingPaste = nil
                 },
                 onCancel: { pendingPaste = nil }

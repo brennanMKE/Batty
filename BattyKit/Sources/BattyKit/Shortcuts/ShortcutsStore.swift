@@ -69,9 +69,10 @@ public final class ShortcutsStore {
     // MARK: - Validation
 
     /// Other actions that share the same binding. Used by the recorder UI to
-    /// surface a "Used by …" warning row.
+    /// surface a "Used by …" warning row. No chord collides with nothing.
     public func collisions(_ binding: ShortcutBinding, excluding: ShortcutAction?) -> [ShortcutAction] {
-        bindings.compactMap { (action, existing) in
+        if binding.isUnbound { return [] }
+        return bindings.compactMap { (action, existing) in
             guard action != excluding else { return nil }
             return existing == binding ? action : nil
         }

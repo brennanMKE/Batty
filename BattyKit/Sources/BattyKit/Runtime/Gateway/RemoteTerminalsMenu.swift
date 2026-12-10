@@ -49,7 +49,10 @@ nonisolated enum RemoteTerminalsMenu {
         sheetKeyHint: String? = nil,
         createKeyHint: String? = nil,
         keyedPin: String? = nil,
-        defaultPin: String? = nil
+        defaultPin: String? = nil,
+        controlAction: RemoteTabControl.Action? = nil,
+        controlKeyHint: String? = nil,
+        performControl: @escaping @MainActor (RemoteTabControl.Action) -> Void = { _ in }
     ) -> [PaletteCommand] {
         guard state.isVisible else { return [] }
         let createHint = createKeyHint?.isEmpty == false ? createKeyHint : nil
@@ -78,6 +81,14 @@ nonisolated enum RemoteTerminalsMenu {
                 title: String(localized: "New Remote Terminal\u{2026}", comment: "Command Palette: choose a server and folder for a new remote terminal"),
                 keyHint: sheetKeyHint?.isEmpty == false ? sheetKeyHint : nil,
                 action: showSheet
+            ))
+        }
+        if let controlAction {
+            commands.append(PaletteCommand(
+                id: controlAction == .takeControl ? "remote.takeControl" : "remote.observeOnly",
+                title: controlAction.title,
+                keyHint: controlKeyHint?.isEmpty == false ? controlKeyHint : nil,
+                action: { performControl(controlAction) }
             ))
         }
         commands.append(PaletteCommand(

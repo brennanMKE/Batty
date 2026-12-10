@@ -205,21 +205,38 @@ extension RemoteStopReason {
 /// The strip and status-line sentences. Failures that carry a
 /// `GatewayCallError` use #0829's `RemoteTerminalError` wording.
 public nonisolated enum RemoteTabStatusText {
-    /// `startOwnError` is a failed Start My Own's create, shown while the
-    /// Tab is back to observing.
-    public static func statusLine(_ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil) -> String {
-        if case .live(.observer) = state, let startOwnError {
-            return RemoteTerminalError(startOwnError, operation: .create, serverName: server).message
+    /// `startOwnError` is a failed Start My Own's create and
+    /// `takeControlError` a failed Take Control, each shown while the Tab is
+    /// back to observing. `control` names who holds control.
+    public static func statusLine(
+        _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
+        takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil
+    ) -> String {
+        if case .live(.observer) = state {
+            if let takeControlError { return takeControlText(takeControlError, server: server) }
+            if let startOwnError { return RemoteTerminalError(startOwnError, operation: .create, serverName: server).message }
         }
         switch state {
-        case .live(.controller): return String(localized: "Connected to \(server)")
+        case .live(.controller): return String(localized: "On \(server) · you control")
         case .live(.observer):
             switch observedSlot?.origin {
             case .device(let name)?: return String(localized: "Observing · started from \(name)")
             case .server?: return String(localized: "Observing · started on \(server)")
-            case nil: return String(localized: "Observing on \(server)")
+            case nil: break
             }
+            guard let control else { return String(localized: "Observing on \(server)") }
+            if control.heldByThisMac { return String(localized: "Observing · another Tab here in control") }
+            if let name = control.controllerName { return String(localized: "Observing · \(name) in control") }
+            return String(localized: "Observing · no one in control")
         default: return strip(state, server: server)
+        }
+    }
+
+    static func takeControlText(_ reason: RemoteStopReason, server: String) -> String {
+        switch reason {
+        case .refused(let text): String(localized: "\(server) refused control: \(text)")
+        case .createFailed(let error), .unavailable(let error): RemoteTerminalError(error, operation: .info, serverName: server).message
+        case .gone, .notPaired: strip(.stopped(reason), server: server)
         }
     }
 

@@ -197,7 +197,9 @@ public struct PaneView: View {
                         startupWaiting: startupWaiting(for: tab),
                         onRunStartupCommand: { tab.runWaitingStartupCommand() },
                         onDismissStartupCommand: { tab.dismissWaitingStartupCommand() },
-                        remoteIndicator: tab.remote?.chipIndicator
+                        remoteIndicator: tab.remote?.chipIndicator,
+                        glyphPulse: tab.remote?.glyphPulse ?? 0,
+                        readOnlyHint: tab.remote?.readOnlyHintVisible ?? false
                     )
                     .frame(width: chipWidth)
                     .accessibilityIdentifier("tab-chip.\(chipTitle(for: tab))")
@@ -638,6 +640,16 @@ public struct PaneView: View {
         if let remote = tab.remote {
             Text(remote.statusLine)
                 .accessibilityIdentifier("tab-context.status")
+            switch appStore?.remoteControlAction(for: tab) {
+            case .takeControl?:
+                Button("Take Control") { appStore?.performRemoteControl(.takeControl, tabID: tab.id) }
+                    .accessibilityIdentifier("tab-context.take-control")
+            case .observeOnly?:
+                Button("Observe Only") { appStore?.performRemoteControl(.observeOnly, tabID: tab.id) }
+                    .accessibilityIdentifier("tab-context.observe-only")
+            case nil:
+                EmptyView()
+            }
             if remote.observedSlot != nil, let appStore, appStore.startMyOwnTarget(tabID: tab.id) != nil {
                 Button("Start My Own") { appStore.startMyOwnTerminal(tabID: tab.id) }
                     .accessibilityIdentifier("tab-context.start-my-own")

@@ -48,6 +48,7 @@ extension AppStateStore {
         window.focusPane(id: pane.id)
         guard let tab = pane.addRemoteTab(stampingRemoteControl(spec)) else { return nil }
         wireCreateRefusal(tab)
+        wireDemotion(tab)
         logger.notice("opened remote tab \(tab.id, privacy: .public) on \(spec.server.logLabel, privacy: .public)")
         return tab
     }
@@ -196,6 +197,7 @@ extension AppStateStore {
         let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
         guard let newPane = session.tree.splitPane(id: paneID, direction: direction, tabs: [tab], isSessionSelected: isSessionSelected) else { return nil }
         wireCreateRefusal(tab)
+        wireDemotion(tab)
         window.focusPane(id: newPane.id)
         return tab
     }
@@ -206,6 +208,37 @@ extension AppStateStore {
     func wireCreateRefusal(_ tab: TabRuntime) {
         tab.remote?.onCreateRefused = { [weak self] server in
             self?.remoteServerDirectory.noteCreateRefused(pin: server.pin)
+        }
+    }
+
+    /// A demotion that interrupted typing records one Bell Feed row, when
+    /// the Tab is still the focused Tab of the key Window.
+    func wireDemotion(_ tab: TabRuntime) {
+        tab.remote?.onDemotionWhileTyping = { [weak self, weak tab] name in
+            guard let self, let tab else { return }
+            let title = TabTitleFormatter.chipTitle(for: tab)
+            let message = if let name {
+                String(localized: "\(name) took control of \u{201C}\(title)\u{201D}")
+            } else {
+                String(localized: "Another client took control of \u{201C}\(title)\u{201D}")
+            }
+            recordRemoteDemotion(tabID: tab.id, message: message)
+        }
+    }
+
+    /// The device-state flag for the once-per-Mac read-only callout. Never synced.
+    static let readOnlyHintShownKey = "co.sstools.Batty.remoteTerminals.readOnlyHintShown"
+
+    /// A key, paste or drop the user aimed at a remote Tab: refused input on
+    /// an observer pulses its chip, and the first one ever on this Mac shows
+    /// the read-only callout. Call from user-event handlers.
+    func noteRemoteInput(tabID: UUID) {
+        guard remoteTerminalsEnabled, let model = remoteTabs().first(where: { $0.id == tabID })?.remote else { return }
+        let defaults = preferences
+        model.noteUserInput {
+            guard !defaults.bool(forKey: Self.readOnlyHintShownKey) else { return false }
+            defaults.set(true, forKey: Self.readOnlyHintShownKey)
+            return true
         }
     }
 
@@ -340,6 +373,41 @@ extension AppStateStore {
 
     public func retryRemoteTab(tabID: UUID) {
         remoteTabs().first { $0.id == tabID }?.remoteBridge?.retryNow()
+    }
+
+    /// Take Control or Observe Only for `tab`, when one applies: the gate is
+    /// open and the server lets this Mac control its terminals.
+    func remoteControlAction(for tab: TabRuntime) -> RemoteTabControl.Action? {
+        guard let remote = tab.remote else { return nil }
+        let state = remoteMenuState()
+        return remote.controlAction(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
+    }
+
+    /// The focused terminal Pane's active Tab, when it is remote.
+    func focusedRemoteTab(in window: WindowRuntime) -> TabRuntime? {
+        guard let tab = window.selectedSession?.focusedTerminalPane?.activeTab, tab.isRemote else { return nil }
+        return tab
+    }
+
+    /// Take Control or Observe Only on a remote Tab, only when the rule
+    /// offers it. No confirmation: either is undone from the other side.
+    /// False when it doesn't apply. Call from user-event handlers.
+    @discardableResult
+    func performRemoteControl(_ action: RemoteTabControl.Action, tabID: UUID) -> Bool {
+        guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteControlAction(for: tab) == action,
+              let bridge = tab.remoteBridge else { return false }
+        logger.notice("\(String(describing: action), privacy: .public): tab \(tabID, privacy: .public)")
+        switch action {
+        case .takeControl: bridge.takeControl()
+        case .observeOnly: bridge.observeOnly()
+        }
+        return true
+    }
+
+    @discardableResult
+    func performRemoteControl(_ action: RemoteTabControl.Action, in window: WindowRuntime) -> Bool {
+        guard let tab = focusedRemoteTab(in: window) else { return false }
+        return performRemoteControl(action, tabID: tab.id)
     }
 
     /// Gives every remote Tab on one of `servers` that server's current

@@ -1,6 +1,7 @@
 // CommandPaletteViewActionTests.swift
 
 import BattyXPCCore
+import BelfryProtocol
 import Foundation
 import SwiftUI
 import Testing
@@ -279,6 +280,25 @@ struct CommandPaletteViewActionTests {
     @Test func paletteHasRemoteEntriesWithAServer() {
         let ids = remoteIDs(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [RemoteServerRef(pin: "aa11", name: "gordon")], denied: []))
         #expect(ids.contains("remote.list"))
+    }
+
+    @Test func dispatchTakeControlActsOnTheFocusedRemoteTab() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let server = RemoteServerRef(pin: "aa11", name: "gordon")
+        let channel = FakeRemoteChannel()
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .observer), channel: channel, clock: TestClock())
+        let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        let bridge = try #require(tab.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayEnd))
+        tab.remote?.apply(bridge.snapshot)
+        let view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+        view.dispatch(.observeOnly)
+        #expect(channel.opens.buffered.isEmpty)
+        view.dispatch(.takeControl)
+        #expect(try #require(await channel.opens.next()).role == .controller)
     }
 
     @Test func paletteOneStepEntryCreatesThroughTheFolderRule() throws {

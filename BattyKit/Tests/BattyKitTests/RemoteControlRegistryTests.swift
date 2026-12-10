@@ -10,9 +10,19 @@ nonisolated final class FakeControlHolder: RemoteControlHolder, @unchecked Senda
 
     init(_ claim: RemoteControlClaim? = nil) { self.claim = claim }
 
+    private var yields = 0
+    var yieldCount: Int { lock.withLock { yields } }
+
     var controlClaim: RemoteControlClaim? {
         get { lock.withLock { claim } }
         set { lock.withLock { claim = newValue } }
+    }
+
+    func yieldControl() {
+        lock.withLock {
+            yields += 1
+            claim = nil
+        }
     }
 }
 
@@ -36,6 +46,29 @@ nonisolated struct RemoteControlRegistryTests {
         #expect(heldHere(registry, for: asking))
         #expect(!heldHere(registry, for: asking, terminalID: "t2"))
         withExtendedLifetime(other) {}
+    }
+
+    @Test func yieldDemotesOnlyOtherHoldersOfThatTerminal() {
+        let registry = RemoteControlRegistry()
+        let same = FakeControlHolder(Self.claim())
+        let otherTerminal = FakeControlHolder(Self.claim("t2"))
+        let otherServer = FakeControlHolder(Self.claim(pin: "ffee"))
+        let taker = FakeControlHolder()
+        for holder in [same, otherTerminal, otherServer, taker] { registry.register(holder) }
+        registry.yield(pin: Self.pin, terminalID: "t1", to: taker)
+        #expect(same.yieldCount == 1)
+        #expect(otherTerminal.yieldCount == 0)
+        #expect(otherServer.yieldCount == 0)
+        withExtendedLifetime([same, otherTerminal, otherServer]) {}
+    }
+
+    @Test func yieldSkipsTheTaker() {
+        let registry = RemoteControlRegistry()
+        let taker = FakeControlHolder(Self.claim())
+        registry.register(taker)
+        registry.yield(pin: Self.pin, terminalID: "t1", to: taker)
+        #expect(taker.yieldCount == 0)
+        #expect(taker.controlClaim != nil)
     }
 
     @Test func aHolderNeverCountsItself() {

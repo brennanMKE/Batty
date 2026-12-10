@@ -26,6 +26,37 @@ struct RemoteTerminalsMenuTests {
         #expect(try #require(empty.first { $0.id == "remote.new.sheet" }).keyHint == nil)
     }
 
+    @Test func paletteOffersTakeControlForAFocusedObserver() throws {
+        var performed: [RemoteTabControl.Action] = []
+        let list = RemoteTerminalsMenu.paletteCommands(
+            state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
+            controlAction: .takeControl, controlKeyHint: "", performControl: { performed.append($0) })
+        let command = try #require(list.first { $0.id == "remote.takeControl" })
+        #expect(command.title == "Take Control")
+        #expect(command.keyHint == nil)
+        #expect(!list.contains { $0.id == "remote.observeOnly" })
+        command.action()
+        #expect(performed == [.takeControl])
+    }
+
+    @Test func paletteOffersObserveOnlyForAFocusedController() throws {
+        let list = RemoteTerminalsMenu.paletteCommands(
+            state: state(), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
+            controlAction: .observeOnly, controlKeyHint: "\u{2303}\u{2318}O")
+        let command = try #require(list.first { $0.id == "remote.observeOnly" })
+        #expect(command.title == "Observe Only")
+        #expect(command.keyHint == "\u{2303}\u{2318}O")
+        #expect(!list.contains { $0.id == "remote.takeControl" })
+    }
+
+    @Test func paletteOffersNeitherWithTheGateClosed() {
+        let list = RemoteTerminalsMenu.paletteCommands(
+            state: state(optIn: false), hasTerminalPane: true, create: { _ in }, showSheet: {}, showList: {},
+            controlAction: .takeControl)
+        #expect(list.isEmpty)
+        #expect(!commands(state()).contains { $0.id == "remote.takeControl" || $0.id == "remote.observeOnly" })
+    }
+
     @Test func hiddenWithTheFlagOff() {
         #expect(!RemoteTerminalsMenu.isVisible(flags: Self.off, optIn: true, servers: [Self.gordon]))
     }

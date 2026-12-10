@@ -404,6 +404,106 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(harness.sink.calls == [.discard])
     }
 
+    // MARK: - Stale frames inside the generation window (#0844)
+
+    /// Starts a live-or-not stream whose next event passes the gate and then
+    /// finds the stream invalidated, as an attach starting in that window would.
+    private func staleWindow(replayDone: Bool) async throws -> (Harness, FakeRemoteChannel.Open) {
+        let harness = Harness()
+        let open = try await harness.start()
+        if replayDone {
+            open.events(.frame(.replayEnd))
+            #expect(await open.handle.sent.next() == .resize(Self.grid))
+        }
+        let bridge = harness.bridge
+        bridge.afterEventGateForTesting = { [weak bridge] in
+            bridge?.afterEventGateForTesting = nil
+            bridge?.invalidateStreamForTesting()
+        }
+        return (harness, open)
+    }
+
+    @Test func staleReplayEndInsideTheGenerationWindowIsDropped() async throws {
+        let (harness, open) = try await staleWindow(replayDone: false)
+        open.events(.frame(.replayEnd))
+        #expect(harness.sink.calls.isEmpty)
+        #expect(harness.bridge.snapshot.connection == .connecting)
+        harness.bridge.handleWrite(Data("x".utf8))
+        #expect(open.handle.sent.buffered.isEmpty)
+    }
+
+    @Test func staleRoleFrameInsideTheGenerationWindowIsDropped() async throws {
+        let (harness, open) = try await staleWindow(replayDone: true)
+        open.events(.frame(.role(.observer)))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+    }
+
+    @Test func staleExitedInsideTheGenerationWindowIsDropped() async throws {
+        let (harness, open) = try await staleWindow(replayDone: true)
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 5)))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(!harness.sink.calls.contains(.finish(0)))
+    }
+
+    @Test func staleGoneEndDoesNotStop() async throws {
+        let (harness, open) = try await staleWindow(replayDone: true)
+        open.events(.ended(.gone, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func staleFinishedEndSchedulesNoRetry() async throws {
+        let (harness, open) = try await staleWindow(replayDone: true)
+        open.events(.ended(.finished, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func staleControlledEndOpensNoObserverStream() async throws {
+        let (harness, open) = try await staleWindow(replayDone: true)
+        open.events(.ended(.controlled, terminal: nil))
+        // A fallback would have dropped this stream's handle and replay.
+        harness.bridge.handleWrite(Data("x".utf8))
+        #expect(open.handle.sent.buffered == [.input(Data("x".utf8))])
+    }
+
+    @Test func staleOutputDoesNotReachTheSink() async throws {
+        let (harness, open) = try await staleWindow(replayDone: true)
+        harness.sink.reset()
+        open.events(.frame(.output(Data("old".utf8))))
+        #expect(harness.sink.calls.isEmpty)
+    }
+
+    @Test func staleReplayIsNotFedIntoTheNextStreamsReplay() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        let bridge = harness.bridge
+        bridge.afterEventGateForTesting = { [weak bridge] in
+            bridge?.afterEventGateForTesting = nil
+            bridge?.attachNowForTesting(role: .controller)
+        }
+        open.events(.frame(.replay(Data("old".utf8))))
+        let next = try #require(await harness.channel.opens.next())
+        next.events(.frame(.replay(Data("new".utf8))))
+        next.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(Data("new".utf8))])
+    }
+
+    @Test func snapshotSequenceIncreasesWithEverySnapshot() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.metadata(TerminalMetadata(title: "vim"))))
+        open.events(.frame(.role(.observer)))
+        let sequences = harness.states.buffered.map(\.sequence)
+        #expect(sequences.count == 3)
+        #expect(sequences == sequences.sorted())
+        #expect(Set(sequences).count == sequences.count)
+        #expect(sequences.allSatisfy { $0 > 0 })
+        #expect(harness.bridge.snapshot.sequence > sequences.last ?? 0)
+    }
+
     @Test func unreachableGatewayRetries() async throws {
         let harness = Harness()
         harness.channel.setStatus(.unavailable("no helper"))
@@ -1369,5 +1469,248 @@ nonisolated struct ObservedSlotTests {
         #expect(ProjectSlotRequest.parseSlot("1") == nil)
         #expect(ProjectSlotRequest.parseSlot("a.b") == nil)
         #expect(ProjectSlotRequest.parseSlot("1.-1") == nil)
+    }
+}
+
+// MARK: - Take Control and Observe Only (#0844)
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static func owned(_ id: String = "t1", creatorKey: String? = ackKeyHash, controller: String? = nil, controlledByKey: String? = nil) -> TerminalInfo {
+        TerminalInfo(
+            id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
+            controller: controller, controlledBy: controlledByKey.map { .device(name: controller ?? "Mac", keyHash: $0) },
+            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) })
+    }
+
+    /// A live observer Tab whose who-controls lookup has answered.
+    static func liveObserver(listing list: [TerminalInfo] = [owned(controller: "belfry attach")], controls: RemoteControlRegistry? = nil) async throws -> (Harness, FakeRemoteChannel.Open) {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer), controls: controls)
+        harness.channel.reply(Self.listing(list))
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        return (harness, open)
+    }
+
+    @Test func observerReplayRecordsTheCreatorAndController() async throws {
+        let (harness, _) = try await Self.liveObserver()
+        let control = try #require(harness.bridge.snapshot.control)
+        #expect(control.controllerName == "belfry attach")
+        #expect(control.creatorIsMine == true)
+        #expect(!control.heldByThisMac)
+        #expect(!control.creatorOnlyByOther)
+    }
+
+    @Test func anotherDevicesTerminalIsNotMine() async throws {
+        let (harness, _) = try await Self.liveObserver(listing: [Self.owned(creatorKey: "other")])
+        #expect(harness.bridge.snapshot.control?.creatorIsMine == false)
+        #expect(harness.bridge.snapshot.control?.controllerName == nil)
+    }
+
+    @Test func takeControlReattachesAsControllerWithoutIfUncontrolled() async throws {
+        let (harness, first) = try await Self.liveObserver()
+        harness.bridge.takeControl()
+        let second = try await harness.nextOpen()
+        #expect(await first.handle.closed.next() == true)
+        #expect(second.role == .controller)
+        #expect(!second.ifUncontrolled)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(await second.handle.sent.next() == .resize(Self.grid))
+        harness.bridge.handleWrite(Data("ls".utf8))
+        #expect(await second.handle.sent.next() == .input(Data("ls".utf8)))
+    }
+
+    @Test func takeControlSavesControllerAndClearsTheKeptRole() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info(controller: "MacBook Pro")]))
+        let first = try await harness.start()
+        #expect(first.role == .observer)
+        first.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        harness.bridge.takeControl()
+        let second = try await harness.nextOpen()
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+        harness.bridge.observeOnly()
+        _ = try await harness.nextOpen()
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+    }
+
+    @Test func observeOnlyReattachesAsObserverAndSavesObserver() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        first.events(.frame(.replayEnd))
+        harness.bridge.observeOnly()
+        let second = try await harness.nextOpen()
+        #expect(await first.handle.closed.next() == true)
+        #expect(second.role == .observer)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+    }
+
+    @Test func takeControlDoesNothingUnlessLive() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        _ = try await harness.start()
+        harness.bridge.takeControl()
+        harness.bridge.observeOnly()
+        #expect(harness.channel.opens.buffered.isEmpty)
+        // A live controller doesn't take control again, an observer doesn't observe again.
+        let (observer, _) = try await Self.liveObserver()
+        observer.bridge.observeOnly()
+        #expect(observer.channel.opens.buffered.isEmpty)
+    }
+
+    private func failedTakeControl(_ reason: GatewayStreamEnded.Reason) async throws -> (Harness, FakeRemoteChannel.Open) {
+        let (harness, _) = try await Self.liveObserver()
+        harness.bridge.takeControl()
+        let taking = try await harness.nextOpen()
+        taking.events(.ended(reason, terminal: nil))
+        let observing = try await harness.nextOpen()
+        #expect(observing.role == .observer)
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+        return (harness, observing)
+    }
+
+    @Test func takeControlRefusedReturnsToObservingWithTheReason() async throws {
+        let (harness, observing) = try await failedTakeControl(.refused("not permitted: control"))
+        #expect(harness.bridge.snapshot.takeControlError == .refused("not permitted: control"))
+        observing.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.snapshot.takeControlError == .refused("not permitted: control"))
+        #expect(RemoteTabStatusText.statusLine(.live(.observer), server: "gordon", takeControlError: harness.bridge.snapshot.takeControlError) == "gordon refused control: not permitted: control")
+    }
+
+    @Test func takeControlNeedingRecentSignInReturnsToObserving() async throws {
+        let error = GatewayCallError.belfry(.unauthorized(GatewayAuthChallenge(error: "insufficient_user_authentication", description: nil, maxAge: 300)))
+        let (harness, _) = try await failedTakeControl(.failed(error))
+        #expect(harness.bridge.snapshot.takeControlError == .unavailable(error))
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func takeControlTransientFailureObservesAndNeverRetriesAsController() async throws {
+        let error = GatewayCallError.transport(domain: "test", code: 54, message: "reset")
+        let (harness, observing) = try await failedTakeControl(.failed(error))
+        #expect(harness.bridge.snapshot.takeControlError == .unavailable(error))
+        // A later drop retries as an observer.
+        observing.events(.ended(.failed(error), terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        #expect(try await harness.nextOpen().role == .observer)
+    }
+
+    @Test func takeControlGoneStopsAsGone() async throws {
+        let (harness, _) = try await Self.liveObserver()
+        harness.bridge.takeControl()
+        let taking = try await harness.nextOpen()
+        taking.events(.ended(.gone, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .stopped(.gone))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func takeControlErrorClearsOnObserveOnly() async throws {
+        let (harness, observing) = try await failedTakeControl(.refused("no"))
+        observing.events(.frame(.replayEnd))
+        harness.bridge.takeControl()
+        let taking = try await harness.nextOpen()
+        taking.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.takeControlError == nil)
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        harness.bridge.observeOnly()
+        #expect(harness.bridge.snapshot.takeControlError == nil)
+    }
+
+    @Test func takeControlYieldsAnotherTabHereAtOnce() async throws {
+        let controls = RemoteControlRegistry()
+        let a = Harness(request: .attach(terminalID: "t1", role: .controller), controls: controls)
+        let aOpen = try await a.start()
+        aOpen.events(.frame(.replayEnd))
+        #expect(await aOpen.handle.sent.next() == .resize(Self.grid))
+        #expect(a.bridge.controlClaim != nil)
+        let (b, _) = try await Self.liveObserver(controls: controls)
+        b.bridge.takeControl()
+        // Before any frame reaches A.
+        #expect(a.bridge.snapshot.connection == .live(.observer))
+        #expect(a.bridge.controlClaim == nil)
+        #expect(a.bridge.snapshot.control?.heldByThisMac == true)
+        #expect(a.bridge.persistedRecord?.role == .observer)
+        a.bridge.handleWrite(Data("x".utf8))
+        #expect(aOpen.handle.sent.buffered.isEmpty)
+        #expect(a.channel.opens.buffered.isEmpty)
+        #expect(try await b.nextOpen().role == .controller)
+        // Belfry's demotion then reaches A, which already yielded: not reported.
+        aOpen.events(.frame(.role(.observer)))
+        await a.bridge.pendingControlLookup?.value
+        #expect(a.bridge.snapshot.demotion == nil)
+    }
+
+    @Test func demotionLooksUpWhoTookControl() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.channel.reply(Self.listing([Self.owned(controller: "MacBook Pro", controlledByKey: "other")]))
+        open.events(.frame(.role(.observer)))
+        await harness.bridge.pendingControlLookup?.value
+        let snapshot = harness.bridge.snapshot
+        #expect(snapshot.demotion == RemoteDemotion(sequence: 1, controllerName: "MacBook Pro"))
+        #expect(snapshot.control?.controllerName == "MacBook Pro")
+        #expect(snapshot.control?.heldByThisMac == false)
+    }
+
+    @Test func staleDemotionLookupIsNotReportedAfterTakeControl() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        let bridge = harness.bridge
+        let firstLookup = NSLock()
+        var invalidated = false
+        let list = Self.listing([Self.owned(controller: "MacBook Pro", controlledByKey: "other")])
+        harness.channel.reply { [weak bridge] call in
+            if case .terminals = call, firstLookup.withLock({ defer { invalidated = true }; return !invalidated }) {
+                bridge?.invalidateStreamForTesting()
+            }
+            return list(call)
+        }
+        open.events(.frame(.role(.observer)))
+        await bridge.pendingControlLookup?.value
+        #expect(bridge.snapshot.demotion == nil)
+
+        bridge.takeControl()
+        let controller = try await harness.nextOpen()
+        controller.events(.frame(.replayEnd))
+        bridge.observeOnly()
+        let observer = try await harness.nextOpen()
+        observer.events(.frame(.replayEnd))
+        await bridge.pendingControlLookup?.value
+        #expect(bridge.snapshot.connection == .live(.observer))
+        #expect(bridge.snapshot.control?.controllerName == "MacBook Pro")
+        #expect(bridge.snapshot.demotion == nil)
+    }
+
+    @Test func demotionLookupFailureStillReportsTheDemotion() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.channel.reply { _ in .failure(.belfry(.http(status: 403, message: "not permitted"))) }
+        open.events(.frame(.role(.observer)))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.demotion == RemoteDemotion(sequence: 1, controllerName: nil))
+        #expect(harness.bridge.snapshot.control == nil)
+    }
+
+    @Test func yieldedTabThatWasReconnectingComesBackAsObserver() async throws {
+        let controls = RemoteControlRegistry()
+        let a = Harness(request: .attach(terminalID: "t1", role: .controller), controls: controls)
+        let aOpen = try await a.start()
+        aOpen.events(.frame(.replayEnd))
+        aOpen.events(.ended(.failed(.transport(domain: "test", code: 54, message: "reset")), terminal: nil))
+        #expect(await a.clock.waitForSleepers(1))
+        #expect(a.bridge.controlClaim != nil)
+        let (b, _) = try await Self.liveObserver(controls: controls)
+        b.bridge.takeControl()
+        #expect(a.bridge.controlClaim == nil)
+        #expect(await a.clock.advance(by: .seconds(1)) == 1)
+        #expect(try await a.nextOpen().role == .observer)
     }
 }

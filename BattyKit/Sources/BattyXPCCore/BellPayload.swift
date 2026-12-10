@@ -6,6 +6,8 @@ import Foundation
 /// `batty notify`, or Batty itself (the memory-footprint warning).
 public nonisolated enum BellSource: String, Codable, Sendable, Equatable {
     case bell, osc, cli, system
+    /// A remote terminal event, such as another client taking control.
+    case remote
 }
 
 /// `sessionID` filters (no fallback to `BATTY_SESSION_ID`).

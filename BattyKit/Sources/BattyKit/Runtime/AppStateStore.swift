@@ -2073,6 +2073,7 @@ public final class AppStateStore {
             session.remoteHome = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
             for tab in session.tree.allPanes.flatMap(\.tabs) where tab.isRemote {
                 wireCreateRefusal(tab)
+                wireDemotion(tab)
             }
         }
         if opened.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
@@ -2791,6 +2792,35 @@ public final class AppStateStore {
             }
         }
         return .unknownTab
+    }
+
+    /// Another client took control of a remote Tab the user was typing in:
+    /// one unseen row on that Tab, with no sound and no system notification
+    /// (Batty was frontmost). Bypasses the focused-Tab drop that ordinary
+    /// bells take, since the row is for exactly that Tab. Nothing when the
+    /// Tab is no longer the focused Tab of the key Window, or no Batty
+    /// Window is key.
+    func recordRemoteDemotion(tabID: UUID, message: String) {
+        guard let key = keyWindowProvider(), let keyWindowID = nsWindowMap[ObjectIdentifier(key)] else { return }
+        for window in windows {
+            guard let location = window.locate(tabID: tabID) else { continue }
+            guard location.isFocused, window.id == keyWindowID else { return }
+            let entry = BellFeedEntry(
+                timestamp: Date(),
+                windowID: window.id.value,
+                sessionID: location.session.id,
+                paneID: location.pane.id,
+                tabID: location.tab.id,
+                surfaceID: location.tab.id,
+                message: message,
+                seen: false,
+                source: .remote
+            )
+            bellFeed.record(entry)
+            window.propagateUnseenForced(at: location)
+            logger.notice("remote demotion row for tab \(tabID, privacy: .public)")
+            return
+        }
     }
 
     private static func formatNotifyMessage(title: String, body: String?) -> String {

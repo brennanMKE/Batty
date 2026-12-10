@@ -60,6 +60,8 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     case newRemoteTerminal
     case createRemoteTerminal
     case newLocalTab
+    case takeControl
+    case observeOnly
 
     public var id: String { rawValue }
 
@@ -105,6 +107,8 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
         case .newRemoteTerminal: return String(localized: "New Remote Terminal\u{2026}")
         case .createRemoteTerminal: return String(localized: "New Remote Terminal")
         case .newLocalTab: return String(localized: "New Local Tab")
+        case .takeControl: return String(localized: "Take Control")
+        case .observeOnly: return String(localized: "Observe Only")
         }
     }
 
@@ -204,7 +208,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
             return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .option]).rawValue)
         case .createRemoteTerminal:
             return ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue)
-        case .newLocalTab:
+        case .newLocalTab, .takeControl, .observeOnly:
             return .unbound
         }
     }
@@ -215,7 +219,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Identifiable, Sendab
     /// `dispatchesWhileGateClosed`.
     public var gate: ShortcutGate? {
         switch self {
-        case .newRemoteTerminal, .createRemoteTerminal, .newLocalTab:
+        case .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly:
             return .remoteTerminals
         default:
             return nil
