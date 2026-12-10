@@ -35,7 +35,11 @@
 	<key>NSFileProviderDomainUsageDescription</key>
 	<string>Batty needs access to iCloud Drive to copy the background images of your Shared Projects, and so shell commands you run can read and write files there.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Batty needs local-network access so shell commands you run can reach devices on your local network (mDNS, Bonjour, intranet services).</string>
+	<string>Batty needs local-network access so shell commands you run can reach devices on your local network (mDNS, Bonjour, intranet services), and so Remote Terminals can find Belfry servers on your network.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_belfry._tcp</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

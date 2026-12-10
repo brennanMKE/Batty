@@ -20,6 +20,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .remove: self = .remove
         case .pairStart, .pairConfirm, .pairCancel: self = .pair
         case .dataRequest, .networkChanged: self = .data
+        case .discoveryStart, .discoveryStop, .tailnetCandidates: self = .list
         }
     }
 }

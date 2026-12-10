@@ -13,6 +13,9 @@ nonisolated enum TailscaleFixtures {
     static let loggedOut = #"{"BackendState":"NeedsLogin"}"#
     static let missingSelf = #"{"BackendState":"Running","CertDomains":["host.tailnet.ts.net"]}"#
     static let malformed = #"{"BackendState":"#
+    /// Self is user 1; gordon is user 1 and online, pi is user 1 and offline,
+    /// shared is user 2 and online.
+    static let withPeers = #"{"BackendState":"Running","Self":{"DNSName":"host.tailnet.ts.net.","HostName":"host","UserID":1,"TailscaleIPs":["100.64.0.1"],"Online":true},"Peer":{"k1":{"DNSName":"gordon.tailnet.ts.net.","HostName":"gordon","UserID":1,"TailscaleIPs":["100.64.0.2"],"Online":true},"k2":{"DNSName":"pi.tailnet.ts.net.","HostName":"pi","UserID":1,"Online":false},"k3":{"DNSName":"shared.tailnet.ts.net.","HostName":"shared","UserID":2,"Online":true}},"User":{"1":{"LoginName":"me@example.com"},"2":{"LoginName":"them@example.com"}}}"#
 
     // Unverified against real tailscale serve status --json output (#0697): replace with a captured fixture when available.
     static let emptyServe = "{}"

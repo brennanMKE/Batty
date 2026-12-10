@@ -78,7 +78,7 @@ struct RemoteServersModelTests {
         calls.answer("servers", with: .failure(.gatewayUnavailable(reason: "closed")))
         await model.reload()
         #expect(model.servers.count == 2)
-        #expect(model.loadError == "The background helper isn't connected.")
+        #expect(model.loadError == "Batty's background helper isn't available: closed.")
     }
 
     @Test func renameSendsNormalizedName() async {
@@ -176,8 +176,37 @@ struct RemoteServersModelTests {
         #expect(calls.calls == [.info(GatewayServerTarget(pin: "aa11")), .servers])
         calls.answer("info", with: .failure(.transport(domain: NSURLErrorDomain, code: -1004, message: "refused")))
         await model.check(pin: "aa11")
-        #expect(model.checkResults["aa11"] == .failed("Not reachable (refused)"))
+        let expected = RemoteTerminalError(.transport(domain: NSURLErrorDomain, code: -1004, message: "refused"), operation: .info, serverName: "gordon").message
+        #expect(expected.contains("gordon"))
+        #expect(model.checkResults["aa11"] == .failed(expected))
         #expect(calls.calls == [.info(GatewayServerTarget(pin: "aa11")), .servers, .info(GatewayServerTarget(pin: "aa11"))])
+    }
+
+    @Test func loadAccessStoresPermissionsAndUsage() async {
+        let model = model()
+        await model.reload()
+        calls.answer("device", with: .success(.device(DeviceInfo(deviceName: "Cameron", keyHash: "cc33", permissions: ["controlOwn"], usage: GatewayRelayTests.usage))))
+        await model.loadAccess()
+        #expect(model.access["aa11"]?.permissions == [.controlOwn])
+        #expect(model.usage["aa11"] == GatewayRelayTests.usage)
+        #expect(model.accessLine(pin: "aa11") == "Can create terminals")
+        #expect(calls.calls.filter { $0.kind == "device" }.compactMap(\.target?.pin).sorted() == ["aa11", "bb22"])
+    }
+
+    @Test func loadAccessFailureShowsMappedMessage() async {
+        let model = model()
+        await model.reload()
+        let error = GatewayCallError.notPaired(pin: "aa11")
+        calls.answer("device", with: .failure(error))
+        await model.loadAccess()
+        #expect(model.access["aa11"] == nil)
+        #expect(model.usage["aa11"] == nil)
+        #expect(model.accessLine(pin: "aa11") == RemoteTerminalError(error, operation: .device, serverName: "gordon").message)
+        #expect(model.accessLine(pin: "bb22") == RemoteTerminalError(error, operation: .device, serverName: "cameron-beta").message)
+    }
+
+    @Test func usageLineWording() {
+        #expect(RemoteServersModel.usageLine(name: "gordon", usage: GatewayRelayTests.usage) == "gordon: 2 of 16 agent terminals, 3 of 32 total")
     }
 
     static let details = GatewayServerDetails(

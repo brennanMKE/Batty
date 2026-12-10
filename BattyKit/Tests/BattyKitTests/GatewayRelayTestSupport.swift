@@ -285,7 +285,8 @@ nonisolated final class RelayHarness: @unchecked Sendable {
         dataClock: TestClock = TestClock(),
         dataBudget: Int = 256 * 1024,
         maxEventBatches: Int = 64,
-        onDataPulled: (@Sendable (UInt64) -> Void)? = nil
+        onDataPulled: (@Sendable (UInt64) -> Void)? = nil,
+        browse: @escaping GatewayDiscovery.Browse = { AsyncThrowingStream { _ in } }
     ) throws {
         self.dataClock = dataClock
         let identity = try DeviceIdentity.ephemeral(name: "gateway")
@@ -312,6 +313,7 @@ nonisolated final class RelayHarness: @unchecked Sendable {
             dataBudget: dataBudget,
             maxEventBatches: maxEventBatches,
             onDataPulled: onDataPulled,
+            browse: browse,
             onIdle: {}
         )
         service.addClient(fd: opener.peerFD)

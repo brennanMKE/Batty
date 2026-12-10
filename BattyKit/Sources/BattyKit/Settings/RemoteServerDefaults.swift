@@ -1,12 +1,12 @@
 // RemoteServerDefaults.swift
 
 import BattyXPCCore
+import BelfryProtocol
 
-/// Belfry's paired-device TLS API ports. Switch to `BelfryVariant.apiPort`
-/// once the Belfry pin includes it.
+/// Belfry's paired-device TLS API ports.
 nonisolated enum RemoteServerDefaults {
-    static let prodAPIPort: UInt16 = 7622
-    static let betaAPIPort: UInt16 = 7632
+    static let prodAPIPort: UInt16 = BelfryVariant.prod.apiPort
+    static let betaAPIPort: UInt16 = BelfryVariant.beta.apiPort
 
     static func apiPort(for variant: ServiceNames.Variant) -> UInt16 {
         switch variant {

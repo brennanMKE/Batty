@@ -93,6 +93,8 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
     case dataPayload(GatewayDataPayload)
     case dataInterrupted(GatewayDataInterrupted)
     case dataEnded(GatewayDataEnded)
+    /// Gateway to app, while the app asked for discovery.
+    case discovery(GatewayDiscoveryEvent)
 
     public var type: GatewayMessageType {
         switch self {
@@ -114,6 +116,7 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .dataPayload: .dataPayload
         case .dataInterrupted: .dataInterrupted
         case .dataEnded: .dataEnded
+        case .discovery: .discovery
         }
     }
 
@@ -144,6 +147,7 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .dataPayload(let value): value.encoded()
         case .dataInterrupted(let value): try belfry.encode(value)
         case .dataEnded(let value): try belfry.encode(value)
+        case .discovery(let value): try encoder.encode(value)
         }
         return GatewayFrame(type: type, payload: payload)
     }
@@ -180,6 +184,7 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
             case .dataPayload: throw GatewayFrameError.malformed(.dataPayload)
             case .dataInterrupted: self = .dataInterrupted(try belfry.decode(GatewayDataInterrupted.self, from: frame.payload))
             case .dataEnded: self = .dataEnded(try belfry.decode(GatewayDataEnded.self, from: frame.payload))
+            case .discovery: self = .discovery(try decoder.decode(GatewayDiscoveryEvent.self, from: frame.payload))
             }
         } catch {
             throw .malformed(frame.type)

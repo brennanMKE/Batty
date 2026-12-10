@@ -1,6 +1,7 @@
 // GatewayService.swift
 
 import BattyXPCCore
+import BelfryClient
 import BelfryIdentity
 import Darwin
 import Foundation
@@ -47,6 +48,10 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private var dataHubStorage: GatewayDataHub?
     private let onIdle: @Sendable () -> Void
     private let pid: Int32
+    /// Bonjour discovery, shared by every channel that asked for it.
+    public let discovery: GatewayDiscovery
+    /// The opened store, readable off `queue` for discovery's pin matching.
+    private let openedStore: OpenedStore
     private var cachedKey: GatewayLoadedKey?
     private var store: PairedServerStore?
     private var clients: [UInt64: Client] = [:]
@@ -98,8 +103,12 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         dataBudget: Int = 256 * 1024,
         maxEventBatches: Int = 64,
         onDataPulled: (@Sendable (UInt64) -> Void)? = nil,
+        browse: @escaping GatewayDiscovery.Browse = { BelfryBrowser.browse() },
         onIdle: @escaping @Sendable () -> Void
     ) {
+        let openedStore = OpenedStore()
+        self.openedStore = openedStore
+        discovery = GatewayDiscovery(browse: browse, pairedPins: { openedStore.value?.servers().map(\.pin) ?? [] })
         self.onStreamPaused = onStreamPaused
         self.dataClock = dataClock
         self.dataLinger = dataLinger
@@ -187,10 +196,29 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             logger.info("hello from \(hello.clientKind, privacy: .public); key ready=\(key.isReady, privacy: .public)")
             send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key)), to: client)
         case .request(let request) where client.greeted:
-            if case .networkChanged(let online) = request.call {
+            switch request.call {
+            case .networkChanged(let online):
                 dataHub().networkChanged(online: online)
                 respond(request.id, .success(.done), to: client)
-            } else {
+            case .discoveryStart:
+                // Opened now so the first matches can name paired servers.
+                _ = currentStore()
+                let clientID = client.id
+                discovery.addInterest(clientID: clientID) { [weak self] event in
+                    guard let self else { return }
+                    queue.async {
+                        guard let client = self.clients[clientID] else { return }
+                        self.send(.discovery(event), to: client)
+                    }
+                }
+                respond(request.id, .success(.done), to: client)
+            case .discoveryStop:
+                discovery.removeInterest(clientID: client.id)
+                respond(request.id, .success(.done), to: client)
+            case .tailnetCandidates(let json, let port):
+                let servers = (try? currentStore().get())?.servers() ?? []
+                respond(request.id, .success(.tailnet(GatewayDiscovery.tailnetCandidates(statusJSON: json, port: port, servers: servers))), to: client)
+            default:
                 start(request, for: client)
             }
         case .streamOpen(let open) where client.greeted:
@@ -237,7 +265,11 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             }
             return .failure(.keyUnavailable(reason: reason))
         }
-        return currentStore().map { GatewayRelay(identity: identity, store: $0, makeClient: makeClient, now: now) }
+        let discovery = discovery
+        return currentStore().map {
+            GatewayRelay(identity: identity, store: $0, makeClient: makeClient, now: now,
+                         liveAddresses: { discovery.liveAddresses(pin: $0) })
+        }
     }
 
     private func openStream(_ open: GatewayStreamOpen, for client: Client) {
@@ -385,7 +417,10 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private func currentStore() -> Result<PairedServerStore, GatewayCallError> {
         if let store { return .success(store) }
         let result = openStore()
-        if case .success(let opened) = result { store = opened }
+        if case .success(let opened) = result {
+            store = opened
+            openedStore.value = opened
+        }
         return result
     }
 
@@ -402,6 +437,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private func remove(_ client: Client) {
         guard clients.removeValue(forKey: client.id) != nil else { return }
         pairings.cancelAll(clientID: client.id)
+        discovery.removeInterest(clientID: client.id)
         client.streams.values.forEach { $0.close() }
         client.streams.removeAll()
         dataHubStorage?.removeClient(client.id)
@@ -417,5 +453,14 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             logger.info("last client closed")
             onIdle()
         }
+    }
+}
+
+nonisolated private final class OpenedStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: PairedServerStore?
+    var value: PairedServerStore? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }

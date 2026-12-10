@@ -152,6 +152,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     private var generation = 0
     private var timeoutTask: Task<Void, Never>?
     private var statusObservers: [@Sendable (Status) -> Void] = []
+    private var discoveryObservers: [@Sendable (GatewayDiscoveryEvent) -> Void] = []
     private var pending: [UInt64: CheckedContinuation<GatewayResult, Never>] = [:]
     private var writer: GatewaySocketWriter?
     private var streams: [UInt64: @Sendable (GatewayStreamEvent) -> Void] = [:]
@@ -198,6 +199,11 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             statusObservers.append(observer)
             observer(status)
         }
+    }
+
+    /// Called on the client's queue with each discovery event the gateway pushes.
+    func observeDiscovery(_ observer: @escaping @Sendable (GatewayDiscoveryEvent) -> Void) {
+        queue.async { [self] in discoveryObservers.append(observer) }
     }
 
     /// Connects unless already connecting or connected.
@@ -500,6 +506,8 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             dataSubscriptions[interrupted.subscriptionID]?.events(.interrupted(interrupted))
         case .dataEnded(let ended):
             dataSubscriptions.removeValue(forKey: ended.subscriptionID)?.events(.ended(ended.reason))
+        case .discovery(let event):
+            discoveryObservers.forEach { $0(event) }
         case .hello, .request, .streamOpen, .streamClose, .dataOpen, .dataPause, .dataResume, .dataClose:
             break
         }

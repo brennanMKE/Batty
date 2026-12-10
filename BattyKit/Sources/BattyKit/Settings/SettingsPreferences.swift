@@ -26,6 +26,12 @@ public enum SettingsPreference {
         flags.remoteTerminals && defaults.bool(forKey: remoteTerminalsEnabledKey)
     }
 
+    /// The user pressed Find Nearby in Remote Terminals settings at least
+    /// once (#0843), so Bonjour and `tailscale status` may run while that
+    /// section is open. Nothing looks for servers before this is set, so the
+    /// Local Network prompt only ever follows the user's own press.
+    public static let remoteDiscoveryUsedKey = "co.sstools.Batty.remoteDiscoveryUsed"
+
     /// Lets `batty remote open` and `remote attach` without `--observe` open
     /// controller Tabs (#0834), off by default. Agents can list, read and
     /// observe without it. Shown only under the remote terminals opt-in.

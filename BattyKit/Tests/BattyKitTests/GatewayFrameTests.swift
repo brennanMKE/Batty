@@ -18,6 +18,15 @@ nonisolated struct GatewayFrameTests {
         .response(GatewayResponse(id: 4, result: .failure(.belfry(.http(status: 409, message: "not permitted: x"))))),
         .dataOpen(GatewayDataOpen(subscriptionID: 2, target: GatewayServerTarget(pin: "ef"), open: DataOpen(service: "host", version: 1, topic: "state"))),
         .dataEnded(GatewayDataEnded(subscriptionID: 2, reason: .refused(DataError(code: .limit, message: "slow down")))),
+        .discovery(.found(GatewayDiscoveredServer(
+            id: "bonjour:gordon.local.", name: "gordon", host: "gordon.local", port: 7632, source: .bonjour(serviceName: "gordon", domain: "local."),
+            txt: GatewayDiscoveredTXT(protocolMin: 1, protocolMax: 2, keyHashPrefix: "aa11", variant: "beta", compatible: true), matchedPins: ["aa11"]))),
+        .discovery(.found(GatewayDiscoveredServer(
+            id: "bonjour:junk.local.", name: "junk", host: "junk.local", port: 7622, source: .bonjour(serviceName: "junk", domain: "local."),
+            txt: nil, matchedPins: []))),
+        .discovery(.lost(id: "bonjour:gordon.local.")),
+        .discovery(.failed(reason: "Bonjour error -65537")),
+        .discovery(.localNetworkDenied),
     ]
 
     @Test func roundTripsEveryMessage() throws {

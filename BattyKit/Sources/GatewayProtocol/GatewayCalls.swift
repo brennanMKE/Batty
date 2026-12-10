@@ -171,6 +171,13 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// subscriptions stop retrying while offline and reconnect at once when
     /// it is back. Answered with `.done`.
     case networkChanged(online: Bool)
+    /// Starts Bonjour discovery for this channel: the gateway pushes
+    /// `.discovery` events until `.discoveryStop` or the channel closes.
+    /// Answered with `.done`.
+    case discoveryStart
+    case discoveryStop
+    /// Parses `tailscale status --json` the app ran; answered with `.tailnet`.
+    case tailnetCandidates(statusJSON: Data, port: UInt16)
 
     /// For logs: never the arguments.
     public var kind: String {
@@ -190,12 +197,16 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .pairCancel: "pairCancel"
         case .dataRequest: "dataRequest"
         case .networkChanged: "networkChanged"
+        case .discoveryStart: "discoveryStart"
+        case .discoveryStop: "discoveryStop"
+        case .tailnetCandidates: "tailnetCandidates"
         }
     }
 
     public var target: GatewayServerTarget? {
         switch self {
-        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged: nil
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged,
+             .discoveryStart, .discoveryStop, .tailnetCandidates: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .output(let target, _, _): target
         }
@@ -217,6 +228,7 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case output(TerminalOutput)
     /// The server's answer to a `dataRequest`, as it sent it.
     case dataResponse(JSONValue)
+    case tailnet(GatewayTailnetCandidates)
 }
 
 /// A Codable `BelfryAuthChallenge`.

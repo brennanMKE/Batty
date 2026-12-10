@@ -30,7 +30,7 @@ nonisolated final class PairedServerFolder: @unchecked Sendable {
     }
 
     func open() -> Result<PairedServerStore, GatewayCallError> {
-        PairedServerStore.open(serversURL: servers, addressesURL: addresses)
+        PairedServerStore.open(serversURL: servers, addressesURL: addresses, localHostName: "Cameron")
     }
 
     func store() throws -> PairedServerStore {
@@ -294,6 +294,51 @@ nonisolated struct PairedServerStoreTests {
         try store.checkShortName("gordon", for: Self.device.pin)
         #expect(store.server(pin: Self.gordonDevice.pin) == nil)
         #expect(store.server(pinHex: "aa11")?.shortName == "gordon")
+    }
+
+    @Test func candidatesOrderLastWorkingFirstWithoutDuplicates() throws {
+        let store = try PairedServerFolder().store()
+        let bonjour = GatewayServerAddress(kind: .bonjour, host: "mini.local", port: 7443, serviceName: "mini")
+        try store.save(Self.device, address: Self.manual)
+        try store.save(Self.device, address: Self.tailnet)
+        try store.save(Self.device, address: bonjour)
+        try store.recordSuccess(pin: Self.device.pin, address: Self.tailnet, at: Self.pairedAt)
+        let target = GatewayServerTarget(pin: "aa11")
+        #expect(try store.candidates(target).get().addresses == [Self.tailnet, Self.manual, bonjour])
+        #expect(try store.candidates(GatewayServerTarget(pin: "aa11", address: bonjour)).get().addresses == [bonjour])
+        #expect(try store.resolve(target).get().address == Self.tailnet)
+        guard case .failure(.notPaired) = store.candidates(GatewayServerTarget(pin: "cc33")) else {
+            Issue.record("expected notPaired")
+            return
+        }
+    }
+
+    @Test func renameRefusesAnotherServersFallbackName() throws {
+        let store = try PairedServerFolder().store()
+        try store.save(Self.device, address: Self.manual, shortName: "joe")
+        // No short name: shown as "mini", from its address.
+        try store.save(Self.gordonDevice, address: Self.tailnet)
+        #expect(throws: GatewayCallError.nameTaken(name: "mini")) { try store.rename(pin: Self.device.pin, to: "mini") }
+        #expect(store.server(pinHex: "aa11")?.shortName == "joe")
+    }
+
+    @Test func saveWithShortNameRefusesAnotherServersFallbackName() throws {
+        let store = try PairedServerFolder().store()
+        // On this Mac's Beta port: shown as "cameron-beta".
+        try store.save(Self.device, address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7632))
+        let newcomer = PairedDevice(pin: KeyPin(hex: "cc33"), name: "new", pairedAt: Self.pairedAt.addingTimeInterval(120), permissions: [])
+        #expect(throws: GatewayCallError.nameTaken(name: "cameron-beta")) {
+            try store.save(newcomer, address: Self.tailnet, shortName: "cameron-beta")
+        }
+        #expect(store.server(pin: newcomer.pin) == nil)
+        #expect(throws: GatewayCallError.nameTaken(name: "cameron-beta")) { try store.checkShortName("cameron-beta", for: newcomer.pin) }
+    }
+
+    @Test func fallbackNameOfTheSameServerIsAllowed() throws {
+        let store = try PairedServerFolder().store()
+        try store.save(Self.gordonDevice, address: Self.tailnet)
+        try store.rename(pin: Self.gordonDevice.pin, to: "mini")
+        #expect(store.server(pinHex: "bb22")?.shortName == "mini")
     }
 
     @Test func saveWithShortNameStoresIt() throws {

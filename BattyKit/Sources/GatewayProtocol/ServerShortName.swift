@@ -1,6 +1,7 @@
 // ServerShortName.swift
 
 import Foundation
+import SystemConfiguration
 
 /// The user's short name for a paired server: `[a-z0-9-]`, 1–32 characters,
 /// starting and ending with a letter or digit, unique case-insensitively.
@@ -87,6 +88,12 @@ public nonisolated enum ServerShortName {
             names[server.pin] = chosen
         }
         return names
+    }
+
+    /// The computer name from System Settings › General › Sharing; no DNS lookup.
+    public static func thisMacName() -> String {
+        if let name = SCDynamicStoreCopyComputerName(nil, nil) as String? { return name }
+        return String(ProcessInfo.processInfo.hostName.split(separator: ".").first ?? "")
     }
 
     private static func firstLabel(_ host: String) -> String {

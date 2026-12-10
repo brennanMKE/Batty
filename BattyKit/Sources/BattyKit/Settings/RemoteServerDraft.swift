@@ -17,6 +17,10 @@ nonisolated struct RemoteServerDraft: Sendable, Equatable {
     var shortNameEdited = false
     /// What the server's user sees this Mac called; the computer name by default.
     var deviceName = ""
+    /// Where a prefilled address came from, kept while the host is as prefilled.
+    var kind: GatewayServerAddress.Kind = .manual
+    var serviceName: String?
+    var prefilledHost: String?
 
     func parsedAddress() -> Result<GatewayServerAddress, DraftError> {
         var host = host.trimmingCharacters(in: .whitespaces)
@@ -30,6 +34,9 @@ nonisolated struct RemoteServerDraft: Sendable, Equatable {
         guard !host.isEmpty else { return .failure(.emptyHost) }
         guard !host.contains(where: { $0.isWhitespace || $0 == "[" || $0 == "]" || $0 == "/" }) else { return .failure(.invalidHost) }
         guard let port = UInt16(portText), port > 0 else { return .failure(.invalidPort) }
+        if kind != .manual, let prefilledHost, prefilledHost == self.host.trimmingCharacters(in: .whitespaces) {
+            return .success(GatewayServerAddress(kind: kind, host: host, port: port, serviceName: kind == .bonjour ? serviceName : nil))
+        }
         return .success(GatewayServerAddress(kind: .manual, host: host, port: port))
     }
 

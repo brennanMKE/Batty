@@ -22,6 +22,12 @@ Belfry Beta runs beside Belfry with its own port and paired devices. Batty pairs
 3. In Batty, click **Add Server…**. Enter the server's **Address** (a host name, a Tailscale name such as `gordon.tail1234.ts.net`, or `localhost` for this Mac), its **Port**, and **This Mac's name**, which the server shows when you pair. Click **Pair**.
 4. Batty shows a 6-digit code. Check that the server shows the same code, approve it there, and click **Codes Match** in Batty.
 
+### Finding servers
+
+Below Paired Servers, click **Find Nearby** to look for Belfry servers on your network (by Bonjour) and on your tailnet. The first time, macOS may ask whether Batty can find devices on your local network. After that, Batty looks whenever this section is open and stops when you leave it. Click **Add…** next to a server to open Add Server… with its address filled in. A server running Belfry Beta shows "(Beta)". A server this Mac can't talk to says why instead of offering Add…. A server you already paired shows where it was found on its own row, and Batty also tries that address when the recorded one doesn't answer. If Local Network access is off, Settings says how to turn it on in System Settings › Privacy & Security › Local Network. **On Your Tailnet** lists your own Macs that are online on your tailnet; if Tailscale isn't installed or running, it says so in one line.
+
+Each paired server's row shows what this Mac may do there (for example "Can create terminals") and how many terminals it has running there, such as "gordon: 3 of 16 agent terminals, 5 of 32 total".
+
 Each Paired Server has a **short name**, shown in menus, Tab chips and lists. It is this Mac's own name for the server and is never sent to it: 1 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit. Batty suggests one from the address, and you can change it while pairing.
 
 Under **Paired Servers**, each server's **Actions** menu (or right-click the server) has:

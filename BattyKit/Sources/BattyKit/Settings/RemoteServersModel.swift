@@ -1,10 +1,10 @@
 // RemoteServersModel.swift
 
 import BattyXPCCore
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Observation
-import SystemConfiguration
 
 protocol GatewayCalling: Sendable {
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply
@@ -71,6 +71,12 @@ final class RemoteServersModel {
     private(set) var checkResults: [String: CheckResult] = [:]
     /// The server quick remote creates prefer; device state, never synced.
     private(set) var defaultPin: String?
+    /// Pin → what this Mac may do there, from the last `.device` call.
+    private(set) var access: [String: RemoteServerAccess] = [:]
+    /// Pin → the server's usage for this Mac, from the same call.
+    private(set) var usage: [String: TerminalUsage] = [:]
+    /// Pin → why the last `.device` call failed.
+    private(set) var accessErrors: [String: String] = [:]
 
     @ObservationIgnored private let calls: any GatewayCalling
     @ObservationIgnored private let pairing: any RemoteServerPairingStarting
@@ -93,7 +99,7 @@ final class RemoteServersModel {
         self.calls = calls
         self.pairing = pairing
         self.variant = variant
-        self.localHostName = localHostName ?? Self.thisMacName()
+        self.localHostName = localHostName ?? ServerShortName.thisMacName()
     }
 
     var defaultPort: UInt16 { RemoteServerDefaults.apiPort(for: variant) }
@@ -122,8 +128,63 @@ final class RemoteServersModel {
             loadError = nil
             directory.replace(with: list)
         } catch {
-            loadError = Self.message(for: error)
+            loadError = Self.message(for: error, call: .servers, serverName: RemoteTerminalError.genericServerName)
         }
+    }
+
+    /// Asks each paired server what this Mac may do there and how many
+    /// terminals it has, all at once. Runs after `reload` while the section is open.
+    func loadAccess() async {
+        let rows = servers
+        let calls = calls
+        let results = await withTaskGroup(of: (String, String, Result<DeviceInfo, GatewayCallError>).self) { group in
+            for row in rows {
+                group.addTask {
+                    do throws(GatewayCallError) {
+                        guard case .device(let info) = try await calls.call(.device(GatewayServerTarget(pin: row.pin))) else {
+                            return (row.pin, row.shortName, .failure(.other("unexpected reply")))
+                        }
+                        return (row.pin, row.shortName, .success(info))
+                    } catch {
+                        return (row.pin, row.shortName, .failure(error))
+                    }
+                }
+            }
+            var collected: [(String, String, Result<DeviceInfo, GatewayCallError>)] = []
+            for await result in group { collected.append(result) }
+            return collected
+        }
+        var access = access, usage = usage, errors = accessErrors
+        for (pin, name, result) in results {
+            switch result {
+            case .success(let info):
+                let granted = RemoteServerAccess(server: nil, device: info)
+                access[pin] = granted
+                usage[pin] = info.usage
+                errors[pin] = nil
+                directory.noteAccess(pin: pin, access: granted)
+            case .failure(let error):
+                access[pin] = nil
+                usage[pin] = nil
+                errors[pin] = Self.message(for: error, call: .device(GatewayServerTarget(pin: pin)), serverName: name)
+            }
+        }
+        if self.access != access { self.access = access }
+        if self.usage != usage { self.usage = usage }
+        if accessErrors != errors { accessErrors = errors }
+    }
+
+    /// The access line for a row: one fact per item, or why it couldn't be read.
+    func accessLine(pin: String) -> String? {
+        if let error = accessErrors[pin] { return error }
+        guard let lines = access[pin]?.settingsLines, !lines.isEmpty else { return nil }
+        return lines.joined(separator: " · ")
+    }
+
+    /// "gordon: 3 of 16 agent terminals, 5 of 32 total"
+    nonisolated static func usageLine(name: String, usage: TerminalUsage) -> String {
+        String(localized: "\(name): \(usage.agentActive) of \(usage.agentLimit) agent terminals, \(usage.active) of \(usage.activeLimit) total",
+               comment: "Settings › Paired Servers: a server's terminal usage for this Mac")
     }
 
     /// Returns the line to show in the sheet, or nil when renamed.
@@ -136,7 +197,7 @@ final class RemoteServersModel {
         do {
             _ = try await calls.call(.rename(pin: pin, shortName: name))
         } catch {
-            return Self.message(for: error)
+            return Self.message(for: error, call: .rename(pin: pin, shortName: name), serverName: name)
         }
         await reload()
         return nil
@@ -148,7 +209,7 @@ final class RemoteServersModel {
             checkResults[pin] = nil
             if defaultPin == pin { setDefault(pin: nil) }
         } catch {
-            loadError = Self.message(for: error)
+            loadError = Self.message(for: error, call: .remove(pin: pin), serverName: shortName(pin: pin))
             return
         }
         await reload()
@@ -167,8 +228,9 @@ final class RemoteServersModel {
     }
 
     func check(pin: String) async {
+        let call = GatewayCall.info(GatewayServerTarget(pin: pin))
         do {
-            let reply = try await calls.call(.info(GatewayServerTarget(pin: pin)))
+            let reply = try await calls.call(call)
             if case .info(let info) = reply {
                 checkResults[pin] = .ok("Reachable: \(info.name), Belfry \(info.serverVersion)")
                 await reload()
@@ -176,7 +238,7 @@ final class RemoteServersModel {
                 checkResults[pin] = .failed("The background helper sent an unexpected reply.")
             }
         } catch {
-            checkResults[pin] = .failed(Self.message(for: error))
+            checkResults[pin] = .failed(Self.message(for: error, call: call, serverName: shortName(pin: pin)))
         }
     }
 
@@ -219,37 +281,16 @@ final class RemoteServersModel {
         "Another server is already called \(name)."
     }
 
-    static func hostLine(_ address: GatewayServerAddress) -> String {
+    nonisolated static func hostLine(_ address: GatewayServerAddress) -> String {
         let host = address.host.contains(":") ? "[\(address.host)]" : address.host
         return "\(host):\(address.port)"
     }
 
-    // A plain fallback until #0829 provides the one mapping for gateway errors.
-    static func message(for error: GatewayCallError) -> String {
-        switch error {
-        case .gatewayUnavailable: "The background helper isn't connected."
-        case .transport(_, _, let message): "Not reachable (\(message))"
-        case .belfry(.http(_, let message)): "The server refused: \(message)"
-        case .belfry(.protocolMismatch): "The server's Belfry version doesn't match this Mac's."
-        case .belfry(.unauthorized): "The server needs you to sign in again."
-        case .belfry(let other): String(describing: other)
-        case .pairing: "Pairing with the server didn't finish."
-        case .keyUnavailable(let reason): "This Mac's key couldn't be read: \(reason)"
-        case .storeUnreadable(let reason), .storeUnwritable(let reason): reason
-        case .notPaired: "This server isn't paired."
-        case .noAddress: "No address is recorded for this server."
-        case .nameTaken(let name): takenMessage(name)
-        case .invalidName: invalidNameMessage
-        case .responseTooLarge: "The server's reply was too large."
-        case .dataRequestFailed(let error): "The server couldn't answer: \(error.code.rawValue)"
-        case .dataSubscriptionNotLive: "The server isn't connected right now."
-        case .other(let message): message
-        }
+    private func shortName(pin: String) -> String {
+        servers.first { $0.pin == pin }?.shortName ?? RemoteTerminalError.genericServerName
     }
 
-    /// The computer name from System Settings › General › Sharing; no DNS lookup.
-    static func thisMacName() -> String {
-        if let name = SCDynamicStoreCopyComputerName(nil, nil) as String? { return name }
-        return String(ProcessInfo.processInfo.hostName.split(separator: ".").first ?? "")
+    static func message(for error: GatewayCallError, call: GatewayCall, serverName: String) -> String {
+        RemoteTerminalError(error, operation: RemoteOperation(call), serverName: serverName).message
     }
 }

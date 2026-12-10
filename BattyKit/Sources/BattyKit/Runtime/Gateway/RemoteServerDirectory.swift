@@ -64,7 +64,7 @@ public final class RemoteServerDirectory {
         self.calls = calls
         self.awaitConnected = awaitConnected
         self.gateOn = gateOn
-        self.localHostName = localHostName ?? RemoteServersModel.thisMacName()
+        self.localHostName = localHostName ?? ServerShortName.thisMacName()
     }
 
     public func reload() async {

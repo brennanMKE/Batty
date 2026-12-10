@@ -9,8 +9,14 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GatewayRelay")
 
-/// Runs one app call against a paired server. One attempt at one address:
-/// every refusal, a `409 not permitted` among them, is returned once.
+/// Runs one app call against a paired server. It tries the server's recorded
+/// addresses (the one that worked last first), then any Bonjour address
+/// discovery has seen for its pin. Whether a failed attempt moves on to the
+/// next address depends on the call (`fallback(for:)`): a read moves on after
+/// any connection error, but `create`, `terminate` and `forget` move on only
+/// after an error that proves the request never reached the server, so a
+/// timeout or a lost connection can't run them twice. Any answer from the
+/// server, a `409 not permitted` among them, ends the call and is returned once.
 ///
 /// Logs carry the call kind, pin prefix, host and status only: never labels,
 /// request bodies, secrets or terminal output.
@@ -19,12 +25,16 @@ public nonisolated struct GatewayRelay: Sendable {
     public let store: PairedServerStore
     public let makeClient: BelfryClientFactory
     public let now: @Sendable () -> Date
+    /// Addresses discovery sees for a pin now, tried after the recorded ones.
+    public let liveAddresses: @Sendable (KeyPin) -> [GatewayServerAddress]
 
-    public init(identity: DeviceIdentity, store: PairedServerStore, makeClient: @escaping BelfryClientFactory, now: @escaping @Sendable () -> Date = Date.init) {
+    public init(identity: DeviceIdentity, store: PairedServerStore, makeClient: @escaping BelfryClientFactory, now: @escaping @Sendable () -> Date = Date.init,
+                liveAddresses: @escaping @Sendable (KeyPin) -> [GatewayServerAddress] = { _ in [] }) {
         self.identity = identity
         self.store = store
         self.makeClient = makeClient
         self.now = now
+        self.liveAddresses = liveAddresses
     }
 
     /// A resolved paired server: the client to reach it and what to log and
@@ -46,6 +56,92 @@ public nonisolated struct GatewayRelay: Sendable {
         }
     }
 
+    /// For a reconnect loop: attempt `n` uses the `n`th address of the same
+    /// list a call walks, wrapping around.
+    public func resolve(_ target: GatewayServerTarget, attempt: Int) -> Result<Resolved, GatewayCallError> {
+        switch addresses(for: target) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let (pin, list)):
+            let address = list[max(attempt, 0) % list.count]
+            guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
+            return .success(Resolved(client: makeClient(baseURL, pin, identity), pin: pin, address: address))
+        }
+    }
+
+    /// The recorded addresses, then live ones not already among them. A
+    /// target with its own address gets that address only.
+    func addresses(for target: GatewayServerTarget) -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
+        store.candidates(target).map { pin, recorded in
+            guard target.address == nil else { return (pin, recorded) }
+            var list = recorded
+            for address in liveAddresses(pin) where !list.contains(address) { list.append(address) }
+            return (pin, list)
+        }
+    }
+
+    /// When a failed attempt may be repeated at the next address.
+    enum Fallback: Equatable {
+        /// A read: repeating it at another address is harmless.
+        case afterAnyTransportError
+        /// Changes the server: repeat it only if the first attempt can't have
+        /// reached the server, or a timeout after the server acted would run
+        /// it twice (a second terminal, or a 404 for a terminate that worked).
+        case onlyIfNothingWasSent
+        /// Not sent to a server by `perform(_:pin:address:)`.
+        case notRelayed
+    }
+
+    /// No `default:`, so a new call has to choose.
+    static func fallback(for call: GatewayCall) -> Fallback {
+        switch call {
+        case .info, .device, .terminals, .output:
+            .afterAnyTransportError
+        case .create, .terminate, .forget:
+            .onlyIfNothingWasSent
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged,
+             .discoveryStart, .discoveryStop, .tailnetCandidates:
+            .notRelayed
+        }
+    }
+
+    /// URL loading codes raised before any request byte reached the server:
+    /// the name didn't resolve, the connection was refused or unreachable, or
+    /// TLS failed. `cancelled` is the pin or client-certificate rejection
+    /// (`.cancelAuthenticationChallenge` in Belfry's session delegate) during
+    /// the handshake; a cancelled task is ruled out separately by
+    /// `Task.isCancelled`. Timeouts, lost connections and bad responses are
+    /// absent on purpose: the server may already have acted.
+    static let urlCodesBeforeSending: Set<Int> = [
+        NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed,
+        NSURLErrorNotConnectedToInternet, NSURLErrorCannotLoadFromNetwork,
+        NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+        NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+        NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
+        NSURLErrorCancelled,
+    ]
+
+    /// POSIX connect failures: no connection, so nothing was sent.
+    static let posixCodesBeforeSending: Set<Int> = [Int(ECONNREFUSED), Int(EHOSTUNREACH), Int(ENETUNREACH)]
+
+    /// The request provably never reached the server.
+    static func nothingWasSent(_ error: GatewayCallError) -> Bool {
+        guard case .transport(let domain, let code, _) = error else { return false }
+        if domain == NSURLErrorDomain || domain == kCFErrorDomainCFNetwork as String { return urlCodesBeforeSending.contains(code) }
+        if domain == NSPOSIXErrorDomain { return posixCodesBeforeSending.contains(code) }
+        return false
+    }
+
+    /// Another address may answer `call` after `error`.
+    static func triesNextAddress(after error: GatewayCallError, for call: GatewayCall) -> Bool {
+        guard case .transport(let domain, _, _) = error, domain != GatewayCallError.belfryStreamDomain else { return false }
+        switch fallback(for: call) {
+        case .afterAnyTransportError: return true
+        case .onlyIfNothingWasSent: return nothingWasSent(error)
+        case .notRelayed: return false
+        }
+    }
+
     public func perform(_ call: GatewayCall) async -> GatewayResult {
         switch call {
         case .rename(let pinHex, let name):
@@ -60,19 +156,32 @@ public nonisolated struct GatewayRelay: Sendable {
             return .failure(.other("pairing calls are handled by GatewayPairings"))
         case .dataRequest, .networkChanged:
             return .failure(.other("data requests and network changes are handled by the data hub"))
+        case .discoveryStart, .discoveryStop, .tailnetCandidates:
+            return .failure(.other("discovery calls are handled by the gateway service"))
         default:
             break
         }
         guard let target = call.target else { return .success(.servers(store.servers())) }
-        let resolved: Resolved
-        switch resolve(target) {
+        let pin: KeyPin
+        let addresses: [GatewayServerAddress]
+        switch self.addresses(for: target) {
         case .failure(let error):
             logger.notice("\(call.kind, privacy: .public) not sent: \(String(describing: error), privacy: .public)")
             return .failure(error)
         case .success(let value):
-            resolved = value
+            (pin, addresses) = value
         }
-        let (client, pin, address) = (resolved.client, resolved.pin, resolved.address)
+        for (index, address) in addresses.enumerated() {
+            let result = await perform(call, pin: pin, address: address)
+            guard case .failure(let error) = result, Self.triesNextAddress(after: error, for: call), !Task.isCancelled, index < addresses.count - 1 else { return result }
+            logger.notice("\(call.kind, privacy: .public) \(String(pin.hex.prefix(8)), privacy: .public) at \(address.host, privacy: .public) failed: transport, trying next")
+        }
+        return .failure(.noAddress(pin: pin.hex))
+    }
+
+    private func perform(_ call: GatewayCall, pin: KeyPin, address: GatewayServerAddress) async -> GatewayResult {
+        guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
+        let client = makeClient(baseURL, pin, identity)
         let prefix = String(pin.hex.prefix(8))
         do {
             let reply = try await run(call, on: client)
@@ -119,7 +228,8 @@ public nonisolated struct GatewayRelay: Sendable {
 
     private func run(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
         switch call {
-        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged:
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged,
+             .discoveryStart, .discoveryStop, .tailnetCandidates:
             return .servers(store.servers())
         case .info:
             return .info(try await client.info())

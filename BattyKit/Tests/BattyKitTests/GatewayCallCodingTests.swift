@@ -61,6 +61,19 @@ nonisolated struct GatewayCallCodingTests {
         }
     }
 
+    @Test func discoveryCallsAndRepliesRoundTrip() throws {
+        let calls: [GatewayCall] = [.discoveryStart, .discoveryStop, .tailnetCandidates(statusJSON: Data(#"{"a":1}"#.utf8), port: 7632)]
+        for call in calls {
+            #expect(try roundTrip(call) == call)
+            #expect(call.target == nil)
+        }
+        #expect(calls.map(\.kind) == ["discoveryStart", "discoveryStop", "tailnetCandidates"])
+        let server = GatewayDiscoveredServer(id: "tailnet:gordon.ts.net", name: "gordon", host: "gordon.ts.net", port: 7632,
+                                             source: .tailnet(login: "me@example.com"), txt: nil, matchedPins: ["aa11"])
+        let replies: [GatewayReply] = [.tailnet(.candidates([server])), .tailnet(.candidates([])), .tailnet(.notRunning(state: "Stopped")), .tailnet(.unreadable)]
+        for reply in replies { #expect(try roundTrip(reply) == reply) }
+    }
+
     @Test func infoFromAnOlderServerDecodesWithoutPlatformOrCapabilities() throws {
         let json = #"{"name":"mini","serverVersion":"1","protocolMin":1,"protocolMax":1,"keyHash":"aa11"}"#
         let decoded = try BelfryJSON.decoder().decode(ServerInfo.self, from: Data(json.utf8))

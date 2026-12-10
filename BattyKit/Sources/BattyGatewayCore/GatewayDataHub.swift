@@ -640,7 +640,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
     private func connect(_ link: Link) {
         let resolved: GatewayRelay.Resolved
-        switch link.relay.resolve(link.target) {
+        switch link.relay.resolve(link.target, attempt: link.attempt) {
         case .failure(let error):
             finish(link, .failed(error))
             return

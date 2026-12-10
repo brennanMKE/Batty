@@ -31,6 +31,8 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
     private let lock = NSLock()
     private let devices: FilePairedDeviceStore
     private var book: AddressBook
+    /// For the names shown for servers without a short name.
+    private let localHostName: String
 
     struct AddressBook: Codable, Equatable {
         struct Entry: Codable, Equatable {
@@ -46,14 +48,16 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         var servers: [String: Entry] = [:]
     }
 
-    private init(serversURL: URL, addressesURL: URL, devices: FilePairedDeviceStore, book: AddressBook) {
+    private init(serversURL: URL, addressesURL: URL, devices: FilePairedDeviceStore, book: AddressBook, localHostName: String) {
+        self.localHostName = localHostName
         self.serversURL = serversURL
         self.addressesURL = addressesURL
         self.devices = devices
         self.book = book
     }
 
-    public static func open(serversURL: URL, addressesURL: URL) -> Result<PairedServerStore, GatewayCallError> {
+    /// `localHostName` names a server on this Mac that has no short name, as Settings shows it.
+    public static func open(serversURL: URL, addressesURL: URL, localHostName: String = ServerShortName.thisMacName()) -> Result<PairedServerStore, GatewayCallError> {
         if let problem = unreadable(addressesURL) {
             logger.error("paired-server store not opened, left as it is: \(problem, privacy: .public)")
             return .failure(.storeUnreadable(reason: problem))
@@ -76,7 +80,7 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
                 return .failure(.storeUnreadable(reason: reason))
             }
         }
-        return .success(PairedServerStore(serversURL: serversURL, addressesURL: addressesURL, devices: devices, book: book))
+        return .success(PairedServerStore(serversURL: serversURL, addressesURL: addressesURL, devices: devices, book: book, localHostName: localHostName))
     }
 
     /// Why a file that exists can't be opened for reading, or nil.
@@ -92,15 +96,18 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
     }
 
     public func servers() -> [GatewayPairedServer] {
-        lock.withLock {
-            devices.all().sorted { $0.pairedAt < $1.pairedAt }.map { device in
-                let entry = book.servers[device.pin.hex]
-                return GatewayPairedServer(
-                    pin: device.pin.hex, name: device.name, pairedAt: device.pairedAt, lastConnectedAt: device.lastConnectedAt,
-                    addresses: entry?.addresses ?? [], lastWorkingAddress: entry?.lastWorking,
-                    shortName: entry?.shortName, details: entry?.details
-                )
-            }
+        lock.withLock { serversLocked() }
+    }
+
+    /// Call with `lock` held.
+    private func serversLocked() -> [GatewayPairedServer] {
+        devices.all().sorted { $0.pairedAt < $1.pairedAt }.map { device in
+            let entry = book.servers[device.pin.hex]
+            return GatewayPairedServer(
+                pin: device.pin.hex, name: device.name, pairedAt: device.pairedAt, lastConnectedAt: device.lastConnectedAt,
+                addresses: entry?.addresses ?? [], lastWorkingAddress: entry?.lastWorking,
+                shortName: entry?.shortName, details: entry?.details
+            )
         }
     }
 
@@ -154,6 +161,9 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         let lowered = name.lowercased()
         let taken = book.servers.contains { key, entry in key != pin && entry.shortName?.lowercased() == lowered }
         if taken { throw .nameTaken(name: name) }
+        // A name equal to another server's shown fallback would make that one show as `-2`.
+        let shown = ServerShortName.displayNames(for: serversLocked(), localHostName: localHostName, betaPort: BelfryVariant.beta.apiPort)
+        if shown.contains(where: { $0.key != pin && $0.value.lowercased() == lowered }) { throw .nameTaken(name: name) }
     }
 
     /// Sets `lastConnectedAt` and the address that worked.
@@ -217,6 +227,21 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         let entry = lock.withLock { book.servers[pin.hex] }
         guard let address = entry?.lastWorking ?? entry?.addresses.first else { return .failure(.noAddress(pin: pin.hex)) }
         return .success((pin, address))
+    }
+
+    /// Every address a call may try, in order: the target's own address
+    /// alone, else the one that worked last, then the rest as recorded.
+    public func candidates(_ target: GatewayServerTarget) -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
+        let pin = KeyPin(hex: target.pin)
+        guard devices.device(for: pin) != nil else { return .failure(.notPaired(pin: pin.hex)) }
+        if let address = target.address { return .success((pin, [address])) }
+        let entry = lock.withLock { book.servers[pin.hex] }
+        var ordered: [GatewayServerAddress] = []
+        for address in [entry?.lastWorking].compactMap({ $0 }) + (entry?.addresses ?? []) where !ordered.contains(address) {
+            ordered.append(address)
+        }
+        guard !ordered.isEmpty else { return .failure(.noAddress(pin: pin.hex)) }
+        return .success((pin, ordered))
     }
 
     /// Call with `lock` held.

@@ -57,7 +57,7 @@ public nonisolated enum TailnetError: Error, Equatable, Sendable {
 @MainActor
 @Observable
 public final class TailnetSharing {
-    public static let fakeEnvironmentVar = "BATTY_UI_TEST_FAKE_TAILSCALE"
+    nonisolated public static let fakeEnvironmentVar = "BATTY_UI_TEST_FAKE_TAILSCALE"
     static let statusCacheSeconds: TimeInterval = 10
     /// Nonisolated so quit cleanup never needs the main actor it blocks.
     nonisolated static let commandTimeout: Duration = .seconds(20)

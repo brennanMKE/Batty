@@ -10,16 +10,18 @@ struct RemoteTerminalsSettings: View {
     @State private var model: RemoteTerminalsSettingsModel
     @State private var servers: RemoteServersModel
     @State private var pairing: RemoteServerPairingModel
+    @State private var discovery: RemoteDiscoveryModel
 
     init(flags: FeatureFlags) {
         _model = State(initialValue: RemoteTerminalsSettingsModel(agent: GatewayAgentController(), statusModel: .shared, flags: flags))
         let pairing = RemoteServerPairingModel()
         _pairing = State(initialValue: pairing)
         _servers = State(initialValue: RemoteServersModel(pairing: pairing))
+        _discovery = State(initialValue: RemoteDiscoveryModel(flags: flags))
     }
 
     var body: some View {
-        RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: pairing)
+        RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: pairing, discovery: discovery)
             .onAppear { model.refresh() }
     }
 }
@@ -28,6 +30,7 @@ struct RemoteTerminalsSettingsSection: View {
     let model: RemoteTerminalsSettingsModel
     let servers: RemoteServersModel
     let pairing: RemoteServerPairingModel
+    let discovery: RemoteDiscoveryModel
     @AppStorage(SettingsPreference.remoteAgentControlKey) private var agentControl = false
     @Environment(\.openWindow) private var openWindow
 
@@ -43,7 +46,9 @@ struct RemoteTerminalsSettingsSection: View {
                 // several rows. Runs when the gateway's status flips to
                 // connected (an event), never from body.
                 .task(id: model.isOn && model.isGatewayConnected) {
-                    if model.isOn && model.isGatewayConnected { await servers.reload() }
+                    guard model.isOn && model.isGatewayConnected else { return }
+                    await servers.reload()
+                    await servers.loadAccess()
                 }
                 HStack(alignment: .top) {
                     Text("Lets this Mac open terminals on other Macs you pair with. Turning it on starts a background helper, and macOS may show a background item notification.")
@@ -76,7 +81,7 @@ struct RemoteTerminalsSettingsSection: View {
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("settings.remoteTerminals.key")
                     }
-                    RemoteServersList(servers: servers, pairing: pairing)
+                    RemoteServersList(servers: servers, pairing: pairing, discovery: discovery, canLook: model.isGatewayConnected)
                     Toggle("Let agents open remote terminals as controller", isOn: $agentControl)
                         .accessibilityIdentifier("settings.remoteTerminals.agentControl")
                     Text("Lets batty remote open, and remote attach without --observe, type into a server's terminals. Off, agents can still list, read and observe them.")
@@ -94,19 +99,33 @@ struct RemoteTerminalsSettingsSection: View {
 
 private enum RemoteServerSheet: Identifiable {
     case add
+    /// Add Server… filled in from a found server.
+    case addPrefilled(id: String, RemoteServerDraft)
     case rename(RemoteServersModel.Row)
 
     var id: String {
         switch self {
         case .add: "add"
+        case .addPrefilled(let id, _): "add-\(id)"
         case .rename(let row): "rename-\(row.pin)"
         }
     }
 }
 
+/// What restarts the discovery tasks: the gateway coming up, the first
+/// Find Nearby press, and each later press.
+private struct RemoteDiscoveryTaskID: Hashable {
+    var canLook: Bool
+    var wantsBrowse: Bool
+    var run: Int
+}
+
 struct RemoteServersList: View {
     let servers: RemoteServersModel
     let pairing: RemoteServerPairingModel
+    let discovery: RemoteDiscoveryModel
+    /// The opt-in is on and the gateway is connected.
+    let canLook: Bool
     @State private var sheet: RemoteServerSheet?
     @State private var removing: RemoteServersModel.Row?
 
@@ -121,6 +140,9 @@ struct RemoteServersList: View {
         ForEach(servers.servers) { row in
             RemoteServerRow(
                 row: row,
+                hint: discovery.hint(pin: row.pin),
+                accessLine: servers.accessLine(pin: row.pin),
+                usageLine: servers.usage[row.pin].map { RemoteServersModel.usageLine(name: row.shortName, usage: $0) },
                 check: servers.checkResults[row.pin],
                 defaultControls: RemoteServersModel.defaultControls(rowPin: row.pin, defaultPin: servers.defaultPin, serverCount: servers.servers.count),
                 onMakeDefault: { servers.setDefault(pin: row.pin) },
@@ -141,6 +163,7 @@ struct RemoteServersList: View {
             .sheet(item: $sheet, onDismiss: { pairing.cancel() }) { sheet in
                 switch sheet {
                 case .add: RemoteServerAddSheet(servers: servers, pairing: pairing)
+                case .addPrefilled(_, let draft): RemoteServerAddSheet(servers: servers, pairing: pairing, draft: draft)
                 case .rename(let row): RemoteServerRenameSheet(servers: servers, row: row)
                 }
             }
@@ -154,11 +177,113 @@ struct RemoteServersList: View {
             } message: { row in
                 Text("This Mac will no longer be able to open terminals on \(row.shortName). Terminals there keep running.")
             }
+        discoverySections
+    }
+
+    private var taskID: RemoteDiscoveryTaskID {
+        RemoteDiscoveryTaskID(canLook: canLook, wantsBrowse: discovery.wantsBrowse, run: discovery.run)
+    }
+
+    private var pairedPins: Set<String> { Set(servers.servers.map(\.pin)) }
+
+    private func add(_ candidate: RemoteDiscoveryModel.Candidate) {
+        sheet = .addPrefilled(id: candidate.id, RemoteDiscoveryModel.prefill(candidate.server, localHostName: servers.localHostName, taken: servers.takenNames))
+    }
+
+    @ViewBuilder private var discoverySections: some View {
+        // On the header, a single view, so the browse runs once. Cancelled
+        // when the section leaves the screen, Settings closes, the opt-in
+        // goes off or the gateway disconnects, which stops the browse.
+        Text("Found Nearby")
+            .font(.headline)
+            .task(id: taskID) {
+                guard taskID.canLook else { return }
+                await discovery.browse()
+            }
+        if !discovery.wantsBrowse {
+            HStack(alignment: .top) {
+                Text("Looks for Belfry servers on your network and your tailnet. Finding nearby servers may ask for Local Network access.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Find Nearby") { discovery.findNearby() }
+                    .disabled(!canLook)
+                    .accessibilityIdentifier("settings.remoteTerminals.findNearby")
+            }
+        } else {
+            if let failure = discovery.browseFailure {
+                HStack(alignment: .top) {
+                    Text(failure)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try Again") { discovery.findNearby() }
+                        .accessibilityIdentifier("settings.remoteTerminals.findNearby.retry")
+                }
+            }
+            let nearby = discovery.nearby(pairedPins: pairedPins)
+            if nearby.isEmpty && discovery.browseFailure == nil {
+                Text("No other servers found nearby.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(nearby) { candidate in
+                RemoteDiscoveredRow(candidate: candidate, identifier: "settings.remoteTerminals.nearby", onAdd: { add(candidate) })
+            }
+            HStack {
+                Text("On Your Tailnet")
+                    .font(.headline)
+                    .task(id: taskID) {
+                        guard taskID.canLook else { return }
+                        await discovery.refreshTailnet()
+                    }
+                Spacer()
+                Button("Refresh") { Task { await discovery.refreshTailnet() } }
+                    .disabled(!canLook || discovery.isRefreshingTailnet)
+                    .accessibilityIdentifier("settings.remoteTerminals.tailnet.refresh")
+            }
+            if let line = discovery.tailnetLine {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(discovery.tailnetPeers(pairedPins: pairedPins)) { candidate in
+                RemoteDiscoveredRow(candidate: candidate, identifier: "settings.remoteTerminals.tailnet", onAdd: { add(candidate) })
+            }
+        }
+    }
+}
+
+private struct RemoteDiscoveredRow: View {
+    let candidate: RemoteDiscoveryModel.Candidate
+    let identifier: String
+    let onAdd: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(candidate.title)
+                Group {
+                    Text(candidate.hostLine)
+                    if case .incompatible(let reason) = candidate.status { Text(reason) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if candidate.status == .addable {
+                Button("Add…", action: onAdd)
+                    .accessibilityIdentifier("\(identifier).\(candidate.id).add")
+            }
+        }
     }
 }
 
 private struct RemoteServerRow: View {
     let row: RemoteServersModel.Row
+    let hint: String?
+    let accessLine: String?
+    let usageLine: String?
     let check: RemoteServersModel.CheckResult?
     let defaultControls: RemoteServersModel.DefaultControls
     let onMakeDefault: () -> Void
@@ -181,6 +306,9 @@ private struct RemoteServerRow: View {
                 }
                 Group {
                     if let hostLine = row.hostLine { Text(hostLine) }
+                    if let hint { Text(hint) }
+                    if let accessLine { Text(accessLine) }
+                    if let usageLine { Text(usageLine) }
                     if let platformLine = RemoteServerDetailsText.platformLine(row.details) { Text(platformLine) }
                     if let servicesLine = RemoteServerDetailsText.servicesLine(row.details) { Text(servicesLine) }
                     if let date = row.lastConnectedAt {
@@ -278,11 +406,11 @@ struct RemoteServerAddSheet: View {
     @State private var error: String?
     @State private var isWorking = false
 
-    init(servers: RemoteServersModel, pairing: RemoteServerPairingModel, error: String? = nil) {
+    init(servers: RemoteServersModel, pairing: RemoteServerPairingModel, draft: RemoteServerDraft? = nil, error: String? = nil) {
         self.servers = servers
         self.pairing = pairing
         _error = State(initialValue: error)
-        _draft = State(initialValue: RemoteServerDraft(port: String(servers.defaultPort), deviceName: String(servers.localHostName.prefix(64))))
+        _draft = State(initialValue: draft ?? RemoteServerDraft(port: String(servers.defaultPort), deviceName: String(servers.localHostName.prefix(64))))
     }
 
     var body: some View {
