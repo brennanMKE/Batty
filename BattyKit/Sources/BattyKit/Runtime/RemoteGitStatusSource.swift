@@ -16,7 +16,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// judged from its text alone and waits for `confirmProtectedFolder()` before
 /// anything is sent, because any lookup there raises the prompt on the
 /// server's screen. That check is only an early exit: Belfry judges the path
-/// too, and its `needsPermissionOnServer` refusal shows the same warning.
+/// too, including through symlinks, and its `needsPermissionOnServer` refusal shows the same warning.
 /// After *Continue* the git open and the stat carry `touch: true`, so Belfry
 /// reads the path and the prompt appears on purpose.
 @MainActor
@@ -346,7 +346,8 @@ public final class RemoteGitStatusSource: GitStatusSource {
                 onState?(.protectedFolder(path: statPath))
             } else if stat.denied == true {
                 onState?(.scanFailed(RemoteViewStatusText.needsPermission(server: server.name)))
-            } else if !stat.exists {
+            } else if !stat.exists || stat.kind == .symlink {
+                // Belfry's stat follows links, so `.symlink` means the link couldn't be followed: a loop or a dangling target.
                 onState?(.folderMissing(path: statPath))
             }
         case .failure(let error):
@@ -386,7 +387,14 @@ public final class RemoteGitStatusSource: GitStatusSource {
 /// lexically, and any protected folder the path passes through counts, so
 /// `~/Desktop/../proj` is protected. Two differences, because the server's
 /// home isn't known here: `~` and `/Users/<any name>` count as a home, and a
-/// `..` that leaves `~` stops the check (Belfry's refusal covers both).
+/// `..` that leaves `~` stops the check (Belfry's refusal covers both). The
+/// home spelled through the data volume, `/System/Volumes/Data/Users/<name>/…`,
+/// counts as Belfry's does; `/System/Volumes/Data/Volumes/…` doesn't.
+///
+/// Belfry also walks symlinks before any lookup (Belfry 0075), which a text
+/// check can't. A typed link into a guarded folder is caught by the server's
+/// untouched answer (`needsPermissionOnServer` with `accessUnknown`) and shows
+/// the same warning.
 public nonisolated enum ProtectedServerPath {
     static let homeFolders = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
 
@@ -412,6 +420,11 @@ public nonisolated enum ProtectedServerPath {
 
     private static func isProtected(_ components: [String]) -> Bool {
         if components.count >= 2, components[0] == "Volumes" { return true }
+        if components.starts(with: ["System", "Volumes", "Data"]), inHomeFolder(Array(components.dropFirst(3))) { return true }
+        return inHomeFolder(components)
+    }
+
+    private static func inHomeFolder(_ components: [String]) -> Bool {
         let underHome: ArraySlice<String>
         if components.first == "~" {
             underHome = components.dropFirst()

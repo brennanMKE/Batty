@@ -226,8 +226,8 @@ struct RemoteGitStatusSourceTests {
         #expect(git.requests.isEmpty)
     }
 
-    private func stat(exists: Bool, denied: Bool? = nil) throws -> JSONValue {
-        try JSONValue(encoding: FileStat(resolved: "/Users/b/Developer/Gone", exists: exists, readable: exists, home: "/Users/b",
+    private func stat(exists: Bool, kind: FileKind? = nil, denied: Bool? = nil) throws -> JSONValue {
+        try JSONValue(encoding: FileStat(resolved: "/Users/b/Developer/Gone", exists: exists, kind: kind, readable: exists, home: "/Users/b",
                                          denied: denied))
     }
 
@@ -253,9 +253,16 @@ struct RemoteGitStatusSourceTests {
     }
 
     @Test func existingFolderStaysNotARepository() async throws {
-        let answer = try stat(exists: true)
+        let answer = try stat(exists: true, kind: .directory)
         let (_, _, recorder) = try await runStat { _ in answer }
         #expect(recorder.states == [.notARepository(path: "~/Developer/Gone")])
+    }
+
+    @Test func aStatOfALinkThatCantBeFollowedDeliversFolderMissing() async throws {
+        let answer = try JSONValue(encoding: FileStat(resolved: "/Users/b/Developer/Gone", exists: true, kind: .symlink, readable: false,
+                                                      home: "/Users/b"))
+        let (_, _, recorder) = try await runStat { _ in answer }
+        #expect(recorder.states == [.notARepository(path: "~/Developer/Gone"), .folderMissing(path: "~/Developer/Gone")])
     }
 
     @Test func deniedOrTimedOutStatDeliversNeedsPermission() async throws {
@@ -426,7 +433,7 @@ struct RemoteGitStatusSourceTests {
         #expect(try openedTouch(data.subscribes[0].open) == true)
     }
 
-    @Test(arguments: ["~/../b/Desktop/r", "/home/b/Documents/r"])
+    @Test(arguments: ["~/../b/Desktop/r", "/home/b/Documents/r", "~/proj/link"])
     func aServerRefusalShowsTheProtectedFolderWarning(path: String) throws {
         let (source, data, recorder) = makeSource(path: path)
         defer { source.stop() }
@@ -437,8 +444,9 @@ struct RemoteGitStatusSourceTests {
         #expect(git.cancelCount == 0)
     }
 
-    @Test func continueAfterAServerRefusalResubscribesWithTouch() throws {
-        let path = "~/../b/Desktop/r"
+    @Test(arguments: ["~/../b/Desktop/r", "~/proj/link"])
+    func continueAfterAServerRefusalResubscribesWithTouch(path: String) throws {
+        #expect(!ProtectedServerPath.mayPrompt(path))
         let (source, data, recorder) = makeSource(path: path)
         defer { source.stop() }
         let first = try #require(data.subscriptions.first)
@@ -649,6 +657,19 @@ nonisolated struct ProtectedServerPathTests {
                       ("~/Library/CloudStorage/Box/a", true), ("~/Developer/../Documents/x", true), ("~/Developer/../proj", false), ("~", false)])
     func tildePathsResolveDotDotTheSameWay(path: String, guarded: Bool) {
         #expect(ProtectedServerPath.mayPrompt(path) == guarded)
+    }
+
+    @Test(arguments: ["/System/Volumes/Data/Users/x/Documents/a", "/System/Volumes/Data/Users/x/Desktop",
+                      "/System/Volumes/Data/Users/x/Downloads/a", "/System/Volumes/Data/Users/x/Library/Mobile Documents/a",
+                      "/System/Volumes/Data/Users/x/Library/CloudStorage/Box", "/System/Volumes/Data/Users/x/Developer/../Documents/a"])
+    func guardsTheHomeSpelledThroughTheDataVolume(path: String) {
+        #expect(ProtectedServerPath.mayPrompt(path))
+    }
+
+    @Test(arguments: ["/System/Volumes/Data/Users/x/Developer", "/System/Volumes/Data/Users/x", "/System/Volumes/Data/Volumes/Ext/r",
+                      "/System/Volumes/Data/private/tmp/x", "/System/Volumes/Preboot/Users/x/Documents", "/System/Volumes/Data"])
+    func leavesOtherDataVolumePathsAlone(path: String) {
+        #expect(!ProtectedServerPath.mayPrompt(path))
     }
 
     @Test func dotDotPastTheHomeIsLeftToTheServer() {
