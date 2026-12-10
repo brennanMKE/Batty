@@ -2,9 +2,6 @@
 
 import Foundation
 import Observation
-import OSLog
-
-nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "ProcessStatusPaneContent")
 
 /// Model-owned `PaneContentLifecycle` conformer for a `.processStatus`
 /// Pane (`#0305`), hung off `PaneRuntime` the way `TabRuntime.terminal`
@@ -13,13 +10,10 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// directly rather than relying on SwiftUI view teardown
 /// (`docs/pane-view-lifecycle.md` §5).
 ///
-/// Samples only what the design's spike proved obtainable via libproc for
-/// a same-uid target, at a 1-second cadence: CPU% (delta-computed),
-/// memory footprint, thread count, open-file count. No subprocess, no
-/// Mach task port — every call in `ProcessInspector` is synchronous and
-/// sub-millisecond, so the sampling loop runs directly on this type's own
-/// actor (MainActor, this package's default isolation) with no dispatch
-/// hop.
+/// Publishes what an injected `ProcessStatusSource` delivers
+/// (`LocalProcessStatusSource`, this Mac's process table, by default). The
+/// source resolves the target and samples it; this type owns the target the
+/// user chose, the on-demand disclosures and the lifecycle.
 @Observable
 public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// Which process this pane tracks (`docs/design/process-status-view.md`
@@ -96,18 +90,6 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         public var openFileCount: Int?
     }
 
-    private enum Resolution {
-        case pid(pid_t)
-        /// A pid found by re-enumerating this tick after a loss; its sample must not re-enumerate.
-        case successorPid(pid_t)
-        case noSelection
-        case sourceTabGone
-        case waitingForName
-        /// The process-table walk failed, so nothing is known and the tick changes nothing.
-        case lookupFailed
-        /// A restored pin's pid is gone or now names another process.
-        case pinnedProcessReplaced
-    }
 
     /// What an on-demand disclosure section (`openFilesState`/
     /// `childProcessesState`) has to show. `#0357`: collapsing "never
@@ -142,8 +124,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// unavailable banner reuses the same shape). `.exited`'s displayed
     /// time (`lastSeenAt`) is therefore the real
     /// last-successful-sample instant, never a fabricated one (review
-    /// round 1, B5). **`.permissionDenied` is different**: that branch in
-    /// `sample(pid:)` *replaces* `snapshot` with a freshly-resolved,
+    /// round 1, B5). **`.permissionDenied` is different**: the local
+    /// source's permission-denied branch *replaces* `snapshot` with a freshly-resolved,
     /// identity-only `Snapshot` (all metrics `nil`) rather than leaving
     /// the prior one in place.
     public private(set) var snapshot: Snapshot?
@@ -175,9 +157,9 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     public private(set) var childProcessesState: DisclosureContent<[ProcessInspector.ChildProcess]> = .notLoaded
     /// Whether the Open Files `DisclosureGroup` is expanded. Owned here,
     /// not by the view's `@State` (review round 1, B1): the view binds to
-    /// this directly, so `sample(pid:)` can see it. When a sample detects
-    /// the pid changed — including the fresh sample `startSampling()` takes
-    /// immediately inside ``retarget(to:)`` while the pane is active —
+    /// this directly, so `receive` can see it. When a delivered sample
+    /// changes the pid — including the fresh sample a running source
+    /// delivers immediately inside ``retarget(to:)`` —
     /// `refreshDisclosuresForNewPid()` resets ``openFilesState`` to
     /// `.notLoaded` and, if this is still `true`, reloads it right there
     /// instead of leaving the `DisclosureGroup`'s body stuck on "Loading…"
@@ -192,106 +174,26 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
 
     private let controller = PaneLifecycleController()
-    private let tabLookup: (UUID) -> TabRuntime?
-    /// Sampling cadence (design: 1 second). Injectable so
-    /// `ProcessStatusPaneContentTests`/`ProcessStatusPaneLifecycleWiringTests`
-    /// can exercise the real periodic-resume/periodic-suspend behavior
-    /// without a real 1s (or, for the negative "nothing sampled while
-    /// hidden" assertion, several-seconds) wait per test — the same
-    /// injectable-cadence seam `GitStatusPaneContent.debounceNanoseconds`
-    /// already uses for its own timer.
+    /// Sampling cadence (design: 1 second), passed to the source as a
+    /// request. Injectable so tests can exercise the periodic-resume/
+    /// periodic-suspend behavior without a real 1s wait per test.
     private let samplingInterval: Duration
-    /// Injectable so `ProcessStatusPaneContentTests` can drive
-    /// `.failure(.unexpected(errno:))` deterministically (#0356) — no live
-    /// process reliably produces that errno, so tests inject it instead of
-    /// hunting for one. Defaults to the real `ProcessInspector.coreMetrics`,
-    /// following the same protocol/closure-with-a-real-default seam
-    /// `GitStatusPaneContent` already uses for `scanner`/`watcherFactory`.
-    private let coreMetricsProvider: @MainActor (pid_t) -> Result<ProcessInspector.CoreMetrics, ProcessInspector.SampleFailure>
-    /// `#0428`: the sampler's own notion of time. Injectable so
-    /// `ProcessStatusPaneLifecycleWiringTests` can drive the periodic
-    /// sampling loop with a `TestClock` — advancing it explicitly instead
-    /// of waiting on a real interval — without touching `samplingInterval`
-    /// itself. Defaults to the real `SystemClock`, following the same
-    /// defaulted-real-value shape `samplingInterval`/`coreMetricsProvider`
-    /// already use on this type. `#0431`: also the timestamp
-    /// ``cpuPercent(for:)`` feeds `ProcessCPUDeltaTracker` as `at:`, so
-    /// `ProcessStatusPaneContentTests`' CPU% tests can control that
-    /// interval explicitly too, instead of bracketing it with `Date()`.
-    private let clock: SchedulingClock
-    /// Resolves a followed name to a pid, or reports that the walk failed.
-    /// Defaults to the real enumerator; injectable so tests can script which
-    /// process appears and disappears, and when the walk fails.
-    private let nameResolver: @MainActor (String) -> ProcessInspector.NameLookup
-    /// Reads a pid's enumerator name and start time. Injectable so tests can
-    /// script PID reuse; defaults to the real `bsdInfo` read.
-    private let identityReader: @MainActor (pid_t) -> ProcessInspector.ListedIdentity?
+    @ObservationIgnored private let source: any ProcessStatusSource
 
-    /// The process currently resolved for a `.followingName` target. `identity`
-    /// is nil when it could not be read at resolution time, which disables the
-    /// reuse check for that process. Cleared when the process is lost and on
-    /// every ``retarget(to:seedPid:)``.
-    private struct FollowedProcess {
-        var pid: pid_t
-        var identity: ProcessInspector.ListedIdentity?
-    }
-    @ObservationIgnored private var followed: FollowedProcess?
-    /// A `.pinned` target's identity, read the first time the pin resolves,
-    /// or given at init. Cleared by ``retarget(to:seedPid:)``.
-    @ObservationIgnored public private(set) var pinnedIdentity: ProcessInspector.ListedIdentity?
+    @ObservationIgnored var followedPid: pid_t? { source.followedPid }
+    /// A `.pinned` target's identity, as the source recorded it. Read when a
+    /// layout is captured.
+    @ObservationIgnored public var pinnedIdentity: ProcessInspector.ListedIdentity? { source.pinnedIdentity }
 
-    /// A pin kept from before Batty quit, with the identity it was captured
-    /// with; nil when the pin never resolved or its process had ended.
-    public struct RestoredPin: Equatable, Sendable {
-        public var identity: ProcessInspector.ListedIdentity?
+    public typealias RestoredPin = LocalProcessStatusSource.RestoredPin
 
-        public init(identity: ProcessInspector.ListedIdentity?) {
-            self.identity = identity
-        }
-    }
-
-    @ObservationIgnored private var pinnedIdentityRead = false
-    /// Set for a restored pin: the first resolve checks the pid still names
-    /// the stored process.
-    @ObservationIgnored private var verifiesPinnedIdentity = false
-    @ObservationIgnored var followedPid: pid_t? { followed?.pid }
-    @ObservationIgnored private var samplingTask: Task<Void, Never>?
-    /// `#0314` merge: the pid-keyed CPU-delta baseline (review round 1,
-    /// B2 — mode B's followed pid changes tick to tick, and delta-ing
-    /// process B's current CPU time against process A's previous sample
-    /// produces a meaningless bogus value) is now the shared
-    /// `ProcessCPUDeltaTracker` (`ProcessCPUDeltaTracker.swift`, #0314)
-    /// instead of a hand-rolled dictionary-of-one — the same type #0314's
-    /// whole-system view uses for every row, fed one `ProcessSample` at a
-    /// time here. A pid absent from one call's `samples` simply doesn't
-    /// appear in the tracker's next internal baseline, which is exactly
-    /// "reset on pid change" for a single-sample-per-tick caller like
-    /// this one.
-    @ObservationIgnored private var cpuTracker = ProcessCPUDeltaTracker()
-    /// The errno last logged at `.error` for the current `.unavailable`
-    /// run — lets `sample(pid:)` tell "just became unavailable" and "the
-    /// failure reason itself changed" (both worth an `.error` line) apart
-    /// from "same failure, same tick as before" (logged at `.debug`
-    /// instead, so a stuck pane doesn't spam Console.app once per second).
-    /// Only cleared on recovery (the `.success` branch), not on every other
-    /// way out of `.unavailable` — that's sufficient because every other
-    /// exit (`retarget(to:)` back to `.running`, or a later sample landing
-    /// on `.exited`/`.permissionDenied`) already changes `runState` away
-    /// from `.unavailable`, so the `.unexpected` branch's own
-    /// `runState != .unavailable` check logs at `.error` on the next
-    /// failure regardless of whatever errno is left over in this property.
-    @ObservationIgnored private var lastUnavailableErrno: Int32?
+    private var localSource: LocalProcessStatusSource? { source as? LocalProcessStatusSource }
 
     /// Testability hook only (`internal`, reached via `@testable import`
-    /// in `BattyKitTests`) — lets a test assert the sampling `Task` is
-    /// actually gone after hide/teardown, not merely that observable
-    /// state stopped changing. Review round 1's own test-gap finding:
-    /// removing `stopSampling()` from the hide path left
-    /// `aHiddenProcessStatusPaneDoesNotKeepSampling` passing anyway,
-    /// because the loop's `lifecyclePhase == .active` guard alone was
-    /// enough to satisfy that test — a leaked once-per-second-waking
-    /// `Task` would have gone undetected.
-    var isSamplingTaskAlive: Bool { samplingTask != nil }
+    /// in `BattyKitTests`) — lets a test assert the local source's sampling
+    /// `Task` is actually gone after hide/teardown, not merely that
+    /// observable state stopped changing. `false` for any other source.
+    var isSamplingTaskAlive: Bool { localSource?.isSamplingTaskAlive ?? false }
 
     /// Testability hook only (`internal`) — every test that cares about the
     /// periodic sampler's cadence injects its own value (short to observe a
@@ -303,13 +205,32 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// any real wait to notice.
     var samplingIntervalForTesting: Duration { samplingInterval }
 
-    /// Testability hook only (`internal`) — forces one `performSample()`
-    /// call synchronously, so a test can control exactly when a sample
-    /// happens (e.g. immediately after a real busy-loop or a real
-    /// spawned process's exit) instead of waiting on the 1s `Task` timer
-    /// or going through `setVisible`, which resets the CPU baseline.
+    /// Testability hook only (`internal`) — forces one sample of the local
+    /// source synchronously, so a test can control exactly when a sample
+    /// happens (e.g. immediately after a real busy-loop or a real spawned
+    /// process's exit) instead of waiting on the 1s timer or going through
+    /// `setVisible`, which resets the CPU baseline.
     func sampleNowForTesting() {
-        performSample()
+        localSource?.sampleNowForTesting()
+    }
+
+    /// Testability hook only (`internal`) — the local source's CPU% delta
+    /// for a synthetic `ProcessSample` (`LocalProcessStatusSource.cpuPercent(for:)`).
+    func cpuPercent(for sample: ProcessSample) -> Double? {
+        localSource?.cpuPercent(for: sample)
+    }
+
+    public init(target: Target?, samplingInterval: Duration = .seconds(1), source: any ProcessStatusSource) {
+        self.target = target
+        self.hasNoSelection = target == nil
+        self.samplingInterval = samplingInterval
+        self.source = source
+        // Started here, paused, rather than in `setUp`: a source can deliver
+        // before `setUp` (`sampleNowForTesting()`), and starting paused does
+        // no work.
+        source.start(target: target, interval: samplingInterval, paused: true, onSample: { [weak self] sample in
+            self?.receive(sample)
+        })
     }
 
     /// `tabLookup` has no default: resolving a `.followingTab` target —
@@ -320,11 +241,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// target that will never invoke it (`.pinned`/`nil`).
     ///
     /// `restoredPin`, with a `.pinned` target, says the pin was kept from
-    /// before Batty quit. The first resolve shows the process only while its
-    /// pid still has the stored identity, because the pid may have been
-    /// reused while Batty was closed; a pin stored with no identity can't be
-    /// checked, so it ends without sampling.
-    public init(
+    /// before Batty quit (see `LocalProcessStatusSource.init`).
+    public convenience init(
         target: Target?,
         restoredPin: RestoredPin? = nil,
         tabLookup: @escaping (UUID) -> TabRuntime?,
@@ -334,19 +252,18 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         nameResolver: @escaping @MainActor (String) -> ProcessInspector.NameLookup = ProcessInspector.firstSameUserProcess(named:),
         identityReader: @escaping @MainActor (pid_t) -> ProcessInspector.ListedIdentity? = ProcessInspector.listedIdentity(pid:)
     ) {
-        self.target = target
-        self.hasNoSelection = target == nil
-        self.tabLookup = tabLookup
-        self.samplingInterval = samplingInterval
-        self.coreMetricsProvider = coreMetricsProvider
-        self.clock = clock
-        self.nameResolver = nameResolver
-        self.identityReader = identityReader
-        if case .pinned = target, let restoredPin {
-            self.pinnedIdentity = restoredPin.identity
-            self.pinnedIdentityRead = true
-            self.verifiesPinnedIdentity = true
-        }
+        self.init(
+            target: target,
+            samplingInterval: samplingInterval,
+            source: LocalProcessStatusSource(
+                restoredPin: restoredPin,
+                tabLookup: tabLookup,
+                coreMetricsProvider: coreMetricsProvider,
+                clock: clock,
+                nameResolver: nameResolver,
+                identityReader: identityReader
+            )
+        )
     }
 
     // MARK: - PaneContentLifecycle
@@ -354,16 +271,16 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     public func setUp(visible: Bool) {
         let result = controller.apply(.setUp(visible: visible))
         guard case .applied(_, .active) = result else { return }
-        startSampling()
+        source.setPaused(false)
     }
 
     public func setVisible(_ visible: Bool) {
         let result = controller.apply(visible ? .show : .hide)
         switch result {
         case .applied(_, .active):
-            startSampling()
+            source.setPaused(false)
         case .applied(_, .suspended):
-            stopSampling()
+            source.setPaused(true)
         default:
             break
         }
@@ -372,30 +289,41 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     public func tearDown() {
         let result = controller.apply(.tearDown)
         guard case .applied = result else { return }
-        stopSampling()
+        source.stop()
+    }
+
+    // MARK: - Delivery
+
+    /// Publishes one delivered sample. Equal values don't notify, so an idle
+    /// tick stays silent. A pid change in the delivered snapshot resets (and,
+    /// if expanded, reloads) the disclosures, which were loaded for the
+    /// previous pid.
+    private func receive(_ sample: ProcessStatusSample) {
+        guard controller.phase != .tornDown else { return }
+        let pidChanged = sample.snapshot != nil && sample.snapshot?.pid != snapshot?.pid
+        hasNoSelection = sample.hasNoSelection
+        runState = sample.runState
+        lastSampleAt = sample.lastSampleAt
+        lastSeenAt = sample.lastSeenAt
+        snapshot = sample.snapshot
+        if pidChanged {
+            refreshDisclosuresForNewPid()
+        }
     }
 
     // MARK: - Retargeting (§2's "Choose Process…")
 
-    /// Tears down whatever sampling was running for the old target and
-    /// re-runs identity resolution against the new one — the same
-    /// "one-time resolution, explicit re-trigger" shape
-    /// `docs/design/git-status-view.md` uses for its own retarget action.
+    /// Resets the published state and hands the new target to the source,
+    /// which re-runs identity resolution against it — the same "one-time
+    /// resolution, explicit re-trigger" shape `docs/design/git-status-view.md`
+    /// uses for its own retarget action. A running source delivers the new
+    /// target's first sample from inside this call.
     ///
     /// `seedPid` applies to `.followingName` only: when that pid is alive and
     /// listed under the followed name, it is followed first, ahead of the
     /// enumerator's first match.
     public func retarget(to newTarget: Target?, seedPid: pid_t? = nil) {
-        stopSampling()
         target = newTarget
-        followed = nil
-        pinnedIdentity = nil
-        pinnedIdentityRead = false
-        verifiesPinnedIdentity = false
-        if case .followingName(let name) = newTarget, let seedPid,
-           let identity = identityReader(seedPid), identity.name == name {
-            followed = FollowedProcess(pid: seedPid, identity: identity)
-        }
         hasNoSelection = newTarget == nil
         runState = .running
         snapshot = nil
@@ -405,13 +333,12 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         // no `snapshot` yet to reload against (it was just cleared above),
         // so an immediate reload attempt here would read `.unavailable`
         // from `loadOpenFiles()`'s own nil-pid guard. The real reload (if a
-        // section is expanded) happens once `startSampling()` below
-        // produces a fresh snapshot and `sample(pid:)` detects the pid
-        // change itself.
+        // section is expanded) happens once the source delivers a fresh
+        // snapshot and `receive` sees the pid change. These writes come
+        // before the source call so that delivery compares against `nil`.
         openFilesState = .notLoaded
         childProcessesState = .notLoaded
-        guard lifecyclePhase == .active else { return }
-        startSampling()
+        source.retarget(newTarget, seedPid: seedPid)
     }
 
     /// Leaves mode C: pins the currently resolved pid, or clears the target
@@ -425,300 +352,6 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// pivots straight to mode A pinned on that pid.
     public func watchInstead(pid: pid_t) {
         retarget(to: .pinned(pid))
-    }
-
-    // MARK: - Sampling
-
-    /// Starts (or resumes) the 1s sampling loop. Guarded on `runState`
-    /// *twice* — once before the immediate sample, once after (review
-    /// round 1, B4): the immediate `performSample()` call below can
-    /// itself discover the target is gone and tombstone mid-call, and
-    /// without the second guard this function would go on to schedule a
-    /// fresh periodic `Task` anyway, which would then re-detect the same
-    /// exit a second time roughly a tick later — proved empirically: a
-    /// pane pinned to an already-exited pid tombstoned once at the
-    /// immediate sample, then again ~1s later with a *later* timestamp,
-    /// silently overwriting the first (and, pre-B5-fix, correct) exit
-    /// time. "Stops sampling — there is nothing left to sample" (the
-    /// design's own words) means exactly that: no further `performSample`
-    /// call of any kind once `.exited`.
-    private func startSampling() {
-        guard samplingTask == nil else { return }
-        if case .exited = runState { return }
-        performSample()
-        if case .exited = runState { return }
-        let interval = samplingInterval
-        let clock = clock
-        samplingTask = Task { [weak self] in
-            while true {
-                await clock.sleep(for: interval)
-                guard let self else { return }
-                if Task.isCancelled { return }
-                guard self.lifecyclePhase == .active else { return }
-                self.performSample()
-            }
-        }
-    }
-
-    private func stopSampling() {
-        samplingTask?.cancel()
-        samplingTask = nil
-        cpuTracker.reset()
-    }
-
-    private func resolveTarget() -> Resolution {
-        switch target {
-        case .pinned(let pid):
-            if verifiesPinnedIdentity {
-                verifiesPinnedIdentity = false
-                guard let expected = pinnedIdentity, identityReader(pid) == expected else { return .pinnedProcessReplaced }
-            } else if !pinnedIdentityRead {
-                pinnedIdentityRead = true
-                pinnedIdentity = identityReader(pid)
-            }
-            return .pid(pid)
-        case .followingTab(let tabID):
-            guard let tab = tabLookup(tabID) else { return .sourceTabGone }
-            guard let pid = tab.terminalNSView?.foregroundPid else { return .noSelection }
-            return .pid(pid)
-        case .followingName(let name):
-            if let followed {
-                // One `proc_pidinfo` per tick; a different start time or name
-                // means the kernel recycled the pid or the process exec'd into another name.
-                if let recorded = followed.identity, let current = identityReader(followed.pid), current != recorded {
-                    logger.info("process-status: followed name=\(name, privacy: .public) pid=\(followed.pid, privacy: .public) was recycled or changed name, re-resolving")
-                    let resolution = reresolve(name: name, lost: followed.pid)
-                    if case .pid(let successor) = resolution { return .successorPid(successor) }
-                    // The followed process is known to be gone, so a failed
-                    // walk still means Waiting, not "nothing changed".
-                    if case .lookupFailed = resolution { return .waitingForName }
-                    return resolution
-                }
-                return .pid(followed.pid)
-            }
-            return resolveByName(name, excluding: nil)
-        case nil:
-            return .noSelection
-        }
-    }
-
-    private func resolveByName(_ name: String, excluding lost: pid_t?) -> Resolution {
-        let pid: pid_t
-        switch nameResolver(name) {
-        case .unknown: return .lookupFailed
-        case .notRunning: return .waitingForName
-        case .found(let found): pid = found
-        }
-        guard pid != lost else { return .waitingForName }
-        let identity = identityReader(pid)
-        // A resolved pid whose listed name differs was replaced between the
-        // enumeration and this read.
-        if let identity, identity.name != name { return .waitingForName }
-        logger.info("process-status: followed name=\(name, privacy: .public) resolved pid=\(pid, privacy: .public)")
-        followed = FollowedProcess(pid: pid, identity: identity)
-        return .pid(pid)
-    }
-
-    /// The followed process is gone (or was replaced under its pid): drop it
-    /// and look for a successor at once rather than a tick later.
-    private func reresolve(name: String, lost: pid_t) -> Resolution {
-        cpuTracker.reset()
-        followed = nil
-        return resolveByName(name, excluding: lost)
-    }
-
-    private func performSample() {
-        switch resolveTarget() {
-        case .sourceTabGone:
-            logger.info("process-status: followed tab gone, tombstoning")
-            enterStaleState(.exited)
-            hasNoSelection = false
-            samplingTask?.cancel()
-            samplingTask = nil
-        case .pinnedProcessReplaced:
-            logger.info("process-status: restored pin's process is gone or its pid was reused, tombstoning")
-            enterStaleState(.exited)
-            hasNoSelection = false
-            samplingTask?.cancel()
-            samplingTask = nil
-        case .noSelection:
-            hasNoSelection = true
-        case .waitingForName:
-            hasNoSelection = false
-            enterStaleState(.waiting)
-        case .lookupFailed:
-            // Keep the current state; `allPids` already logged the error.
-            logger.debug("process-status: name lookup failed, keeping current state")
-        case .pid(let pid):
-            hasNoSelection = false
-            sample(pid: pid)
-        case .successorPid(let pid):
-            hasNoSelection = false
-            sample(pid: pid, canReresolve: false)
-        }
-    }
-
-    /// `canReresolve` bounds the loss handling to one extra enumeration per
-    /// tick: the successor sampled in the same tick never re-enters it.
-    private func sample(pid: pid_t, canReresolve: Bool = true) {
-        switch coreMetricsProvider(pid) {
-        case .success(let metrics):
-            if runState == .unavailable {
-                logger.info("process-status: pid=\(pid, privacy: .public) recovered from unavailable")
-            }
-            // Mode B's followed pid can change tick to tick (§2) — a
-            // disclosure loaded for the *previous* foreground process must
-            // not linger and be shown as if it described this one. Compared
-            // before `snapshot` below is overwritten; the actual reset (and,
-            // review round 1 B1, immediate reload if a section is expanded)
-            // happens after, once `snapshot` reflects the *new* pid.
-            let pidChanged = snapshot?.pid != pid
-            runState = .running
-            lastUnavailableErrno = nil
-            lastSampleAt = clock.now
-            let identity = ProcessInspector.identity(pid: pid)
-            let commandLine = try? ProcessInspector.commandLine(pid: pid).get()
-            let name = identity.name ?? basename(of: identity.executablePath) ?? "pid \(pid)"
-            let listedName = pidChanged ? identityReader(pid)?.name : snapshot?.listedName
-            let processSample = ProcessSample(
-                pid: pid,
-                name: name,
-                path: identity.executablePath,
-                threadCount: metrics.threadCount,
-                physFootprintBytes: metrics.physFootprintBytes,
-                residentSizeBytes: metrics.residentBytes,
-                cpuTicksUser: metrics.cpuTicksUser,
-                cpuTicksSystem: metrics.cpuTicksSystem
-            )
-            snapshot = Snapshot(
-                pid: pid,
-                name: name,
-                listedName: listedName,
-                executablePath: identity.executablePath,
-                commandLine: commandLine,
-                cpuPercent: cpuPercent(for: processSample),
-                physFootprintBytes: metrics.physFootprintBytes,
-                residentBytes: metrics.residentBytes,
-                threadCount: metrics.threadCount,
-                openFileCount: metrics.openFileCount
-            )
-            if pidChanged {
-                refreshDisclosuresForNewPid()
-            }
-        case .failure(.processNotFound):
-            // Deliberately does not touch `snapshot` — the last
-            // successful sample (if any) stays put, and `lastSampleAt`
-            // becomes the `lastSeenAt` that `.exited` displays (B5).
-            cpuTracker.reset()
-            if case .followingName(let name) = target {
-                logger.info("process-status: followed name=\(name, privacy: .public) pid=\(pid, privacy: .public) exited, looking for a successor")
-                followed = nil
-                if canReresolve, case .pid(let successor) = reresolve(name: name, lost: pid) {
-                    sample(pid: successor, canReresolve: false)
-                } else {
-                    enterStaleState(.waiting)
-                }
-                return
-            }
-            // #0507: a `.followingTab` target must not tombstone here.
-            // `resolveTarget()` reads `tab.terminalNSView?.foregroundPid`
-            // and `coreMetricsProvider(pid)` runs after it, so a foreground
-            // command that finishes in that window yields `ESRCH` against a
-            // Tab that is still very much alive. `Target.followingTab`'s own
-            // rule is that only the Tab disappearing tombstones the pane —
-            // which `performSample()`'s `.sourceTabGone` branch already
-            // handles. Tombstoning here was permanent: `startSampling()`
-            // refuses to restart from `.exited`, so hide/show could not
-            // recover and no later command in that Tab was ever followed.
-            // `.waiting` is the state Mode C already uses for "target known,
-            // nothing live to sample right now," and the sampling `Task` is
-            // left running so the next tick re-resolves.
-            if case .followingTab = target {
-                logger.info("process-status: followed tab's pid=\(pid, privacy: .public) exited, waiting for the next foreground process")
-                enterStaleState(.waiting)
-                return
-            }
-            logger.info("process-status: pid=\(pid, privacy: .public) exited")
-            enterStaleState(.exited)
-            samplingTask?.cancel()
-            samplingTask = nil
-        case .failure(.permissionDenied):
-            // §1.6: identity sits behind a looser permission tier than
-            // metrics — `proc_pidpath` can still resolve here even though
-            // `coreMetrics` just failed. `proc_name` shares metrics'
-            // tier, so the name falls back to the path's basename rather
-            // than a second guess, and `commandLine` (`KERN_PROCARGS2`,
-            // the same tier as metrics) is never populated in this branch.
-            let pidChanged = snapshot?.pid != pid
-            runState = .permissionDenied
-            cpuTracker.reset()
-            lastSampleAt = clock.now
-            let identity = ProcessInspector.identity(pid: pid)
-            snapshot = Snapshot(
-                pid: pid,
-                name: identity.name ?? basename(of: identity.executablePath) ?? "pid \(pid)",
-                listedName: pidChanged ? identityReader(pid)?.name : snapshot?.listedName,
-                executablePath: identity.executablePath,
-                commandLine: nil,
-                cpuPercent: nil,
-                physFootprintBytes: nil,
-                residentBytes: nil,
-                threadCount: nil,
-                openFileCount: nil
-            )
-            if pidChanged {
-                refreshDisclosuresForNewPid()
-            }
-        case .failure(.unexpected(let code)):
-            // #0356: an unrecognized errno is no longer log-only. It must
-            // not leave `runState`/`snapshot` untouched — that was exactly
-            // the bug (the chip kept claiming `.running` over a frozen
-            // sample with no evidence sampling was still working). The
-            // last-known `snapshot` is deliberately left in place (not
-            // cleared), matching `.exited` above: "what it was," not a
-            // blank space. `cpuTracker` is reset so a later recovery
-            // doesn't delta CPU time across an arbitrarily long gap of
-            // skipped samples. The periodic sampling `Task` is left
-            // running (no `cancel()` here, unlike the `.processNotFound`
-            // branch) so a transient errno self-heals to `.running` on its
-            // own next successful tick.
-            //
-            // Logged at `.error` only on the transition into `.unavailable`
-            // (or when a persistent failure's errno itself changes) —
-            // every tick of an already-`.unavailable` pane hitting the same
-            // errno logs at `.debug` instead, so a stuck pane doesn't spam
-            // Console.app once per second for as long as it stays broken.
-            if runState != .unavailable || lastUnavailableErrno != code {
-                logger.error("process-status: pid=\(pid, privacy: .public) unavailable — unexpected errno=\(code, privacy: .public)")
-            } else {
-                logger.debug("process-status: pid=\(pid, privacy: .public) still unavailable — errno=\(code, privacy: .public)")
-            }
-            lastUnavailableErrno = code
-            enterStaleState(.unavailable)
-            cpuTracker.reset()
-        }
-    }
-
-    /// `#0314` merge: delegates to the shared `ProcessCPUDeltaTracker`
-    /// instead of a hand-rolled per-pid baseline. `internal` (not
-    /// `private`) deliberately — `ProcessStatusPaneContentTests` feeds
-    /// synthetic `ProcessSample`s with different pids directly to prove
-    /// the cross-pid reset (review round 1, B2) through this exact
-    /// integration point, rather than only indirectly through mode B,
-    /// which needs a live AppKit `foregroundPid` this headless test
-    /// target can't produce.
-    func cpuPercent(for sample: ProcessSample) -> Double? {
-        cpuTracker.percentages(for: [sample], at: clock.now)[sample.pid]
-    }
-
-    private func enterStaleState(_ state: RunState) {
-        runState = state
-        lastSeenAt = lastSampleAt
-    }
-
-    private func basename(of path: String?) -> String? {
-        guard let path else { return nil }
-        return (path as NSString).lastPathComponent
     }
 
     // MARK: - On-demand disclosures (§1.7/§3.4 — never per-tick)
@@ -750,7 +383,7 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     /// pid) becomes `.unavailable`, never a silently-masked empty array.
     /// Called from ``setOpenFilesExpanded(_:)`` (a user event) and from
     /// ``refreshDisclosuresForNewPid()`` (sampling-origin, itself only ever
-    /// invoked from `sample(pid:)`) — never from `body`/layout.
+    /// invoked from `receive`) — never from `body`/layout.
     public func loadOpenFiles() {
         guard let pid = snapshot?.pid else {
             openFilesState = .unavailable
@@ -778,15 +411,15 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
 
     /// Resets both disclosure sections for a pid that just replaced a
     /// different one under an already-updated `snapshot` (review round 1,
-    /// B1) — called only from `sample(pid:)`'s `.success`/`.permissionDenied`
-    /// branches, after `snapshot` already reflects the new pid, so a
+    /// B1) — called only from `receive`, after `snapshot` already reflects
+    /// the new pid, so a
     /// reload below reads the right target. If a section is currently
     /// expanded, reloads it immediately instead of leaving its
     /// `DisclosureGroup` body stuck on "Loading…" until the user happens to
     /// collapse and re-expand it — `onChange(of:)` on a plain bool only
     /// fires on a flip, which a pid change underneath an already-expanded
-    /// section never produces. Sampling-origin (this method's only two
-    /// callers both run inside `sample(pid:)`), not a `body`/layout write —
+    /// section never produces. Sampling-origin (its only caller is
+    /// `receive`, a source delivery), not a `body`/layout write —
     /// the routine case `docs/swiftui-observation-rules.md` describes; no
     /// `Task` hop, so there is no ordering to lose.
     private func refreshDisclosuresForNewPid() {

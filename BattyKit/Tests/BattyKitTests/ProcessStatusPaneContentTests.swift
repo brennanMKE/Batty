@@ -924,6 +924,311 @@ struct ProcessStatusPaneContentTests {
         }
     }
 
+    // MARK: - Source seam (#0890)
+
+    @Test func initStartsTheSourcePausedWithTheTargetAndInterval() {
+        let fake = FakeProcessStatusSource()
+        _ = ProcessStatusPaneContent(target: .pinned(7), samplingInterval: .milliseconds(250), source: fake)
+        #expect(fake.starts.count == 1)
+        #expect(fake.starts.first?.target == .pinned(7))
+        #expect(fake.starts.first?.interval == .milliseconds(250))
+        #expect(fake.starts.first?.paused == true)
+        #expect(fake.pausedCalls.isEmpty)
+    }
+
+    @Test func setUpVisibleResumesTheSourceAndSetUpHiddenLeavesItPaused() {
+        let visibleFake = FakeProcessStatusSource()
+        let visible = ProcessStatusPaneContent(target: .pinned(7), source: visibleFake)
+        visible.setUp(visible: true)
+        #expect(visibleFake.pausedCalls == [false])
+
+        let hiddenFake = FakeProcessStatusSource()
+        let hidden = ProcessStatusPaneContent(target: .pinned(7), source: hiddenFake)
+        hidden.setUp(visible: false)
+        #expect(hiddenFake.pausedCalls == [])
+    }
+
+    @Test func aDeliveredSampleIsPublished() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .pinned(7), source: fake)
+        content.setUp(visible: true)
+        let delivered = ProcessStatusSample(
+            runState: .waiting,
+            snapshot: seamSnapshot(pid: 7, cpuPercent: 12),
+            lastSampleAt: Date(timeIntervalSince1970: 100),
+            lastSeenAt: Date(timeIntervalSince1970: 90),
+            hasNoSelection: false
+        )
+        fake.deliver(delivered)
+        #expect(content.runState == .waiting)
+        #expect(content.snapshot == delivered.snapshot)
+        #expect(content.lastSampleAt == Date(timeIntervalSince1970: 100))
+        #expect(content.lastSeenAt == Date(timeIntervalSince1970: 90))
+        #expect(content.hasNoSelection == false)
+    }
+
+    @Test func aPidChangeInTheDeliveredSnapshotRefreshesTheDisclosures() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .pinned(getpid()), source: fake)
+        content.setUp(visible: true)
+        fake.deliver(seamSample(pid: getpid()))
+        content.setOpenFilesExpanded(true)
+        content.loadChildProcesses()
+        guard case .loaded = content.openFilesState, case .loaded = content.childProcessesState else {
+            Issue.record("precondition failed: both disclosures must load for this test process")
+            return
+        }
+
+        fake.deliver(seamSample(pid: 1)) // launchd: EPERM for the open-files read
+
+        #expect(content.openFilesState == .unavailable, "an expanded section reloads for the new pid")
+        #expect(content.childProcessesState == .notLoaded, "a collapsed section resets for the new pid")
+    }
+
+    @Test func aSamePidDeliveryLeavesTheDisclosuresAlone() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .pinned(getpid()), source: fake)
+        content.setUp(visible: true)
+        fake.deliver(seamSample(pid: getpid()))
+        content.loadChildProcesses()
+        fake.deliver(seamSample(pid: getpid(), cpuPercent: 55))
+        guard case .loaded = content.childProcessesState else {
+            Issue.record("a delivery for the same pid must not reset the disclosures, got \(content.childProcessesState)")
+            return
+        }
+        #expect(content.snapshot?.cpuPercent == 55)
+    }
+
+    @Test func hidingPausesTheSourceAndShowingResumesIt() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .pinned(7), source: fake)
+        content.setUp(visible: true)
+        content.setVisible(false)
+        content.setVisible(true)
+        content.setVisible(true)
+        #expect(fake.pausedCalls == [false, true, false])
+    }
+
+    @Test func tearDownStopsTheSourceOnceAndLaterDeliveriesAreNotPublished() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .pinned(7), source: fake)
+        content.setUp(visible: true)
+        content.tearDown()
+        content.tearDown()
+        #expect(fake.stopCount == 1)
+        fake.deliver(seamSample(pid: 7))
+        #expect(content.snapshot == nil)
+    }
+
+    @Test func retargetReachesTheSourceAndResetsPublishedState() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .pinned(7), source: fake)
+        content.setUp(visible: true)
+        var running = seamSample(pid: 7)
+        running.lastSeenAt = Date(timeIntervalSince1970: 50)
+        running.runState = .unavailable
+        fake.deliver(running)
+
+        content.retarget(to: .followingName("x"), seedPid: 5)
+
+        #expect(fake.retargets.count == 1)
+        #expect(fake.retargets.first?.target == .followingName("x"))
+        #expect(fake.retargets.first?.seedPid == 5)
+        #expect(content.target == .followingName("x"))
+        #expect(content.snapshot == nil)
+        #expect(content.runState == .running)
+        #expect(content.lastSeenAt == nil)
+        #expect(content.hasNoSelection == false)
+    }
+
+    @Test func stopFollowingNamePinsTheSourcesFollowedPid() {
+        let fake = FakeProcessStatusSource()
+        fake.followedPid = 42
+        let content = ProcessStatusPaneContent(target: .followingName("x"), source: fake)
+        content.stopFollowingName()
+        #expect(fake.retargets.last?.target == .pinned(42))
+        #expect(fake.retargets.last?.seedPid == nil)
+    }
+
+    @Test func pauseAndResumeWriteNoObservedState() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .pinned(7), source: fake)
+        content.setUp(visible: true)
+        fake.deliver(seamSample(pid: 7))
+        let flag = ProcessStatusChangeFlag()
+        withObservationTracking {
+            _ = content.runState
+            _ = content.snapshot
+            _ = content.lastSeenAt
+            _ = content.hasNoSelection
+            _ = content.target
+            _ = content.openFilesState
+            _ = content.childProcessesState
+        } onChange: {
+            flag.fired = true
+        }
+        content.setVisible(false)
+        content.setVisible(true)
+        #expect(flag.fired == false)
+    }
+
+    // MARK: - LocalProcessStatusSource (#0890)
+
+    @Test func localSourceStartedPausedSamplesNothing() async {
+        let world = LocalSourceWorld()
+        let source = world.makeSource()
+        source.start(target: .pinned(getpid()), interval: .milliseconds(20), paused: true) { world.deliveries.append($0) }
+        #expect(world.metricsCalls.isEmpty)
+        #expect(world.deliveries.isEmpty)
+        await source.refresh()
+        #expect(world.metricsCalls.isEmpty)
+        #expect(world.deliveries.isEmpty)
+        #expect(world.clock.pendingCount == 0)
+    }
+
+    @Test func localSourceResumeDeliversOnceAtOnceThenOncePerTick() async {
+        let world = LocalSourceWorld()
+        let source = world.makeSource()
+        defer { source.stop() }
+        source.start(target: .pinned(getpid()), interval: .milliseconds(20), paused: true) { world.deliveries.append($0) }
+        source.setPaused(false)
+        #expect(world.deliveries.count == 1)
+        #expect(world.deliveries.last?.snapshot?.pid == getpid())
+
+        guard await world.clock.waitForSleepers(1) else {
+            Issue.record("the sampling loop never parked on the clock")
+            return
+        }
+        _ = await world.clock.advance(by: .milliseconds(20))
+        guard await world.clock.waitForSleepers(1) else {
+            Issue.record("the sampling loop never parked again after its tick")
+            return
+        }
+        #expect(world.deliveries.count == 2)
+    }
+
+    @Test func localSourcePauseCancelsTheTickAndDeliversNothing() async {
+        let world = LocalSourceWorld()
+        let source = world.makeSource()
+        defer { source.stop() }
+        source.start(target: .pinned(getpid()), interval: .milliseconds(20), paused: false) { world.deliveries.append($0) }
+        guard await world.clock.waitForSleepers(1) else {
+            Issue.record("the sampling loop never parked on the clock")
+            return
+        }
+        let delivered = world.deliveries.count
+        source.setPaused(true)
+        #expect(world.clock.pendingCount == 0)
+        _ = await world.clock.advance(by: .milliseconds(20 * 5))
+        #expect(world.deliveries.count == delivered)
+        source.setPaused(true)
+        #expect(world.deliveries.count == delivered)
+        #expect(source.isSamplingTaskAlive == false)
+    }
+
+    @Test func localSourceRetargetWhileRunningDeliversTheNewTargetAtOnce() {
+        let world = LocalSourceWorld()
+        let source = world.makeSource()
+        defer { source.stop() }
+        source.start(target: .pinned(501), interval: .seconds(60), paused: false) { world.deliveries.append($0) }
+        source.retarget(.pinned(502), seedPid: nil)
+        #expect(world.deliveries.last?.snapshot?.pid == 502)
+        #expect(world.metricsCalls.last == 502)
+    }
+
+    @Test func localSourceRetargetWhilePausedStoresAndDeliversNothing() {
+        let world = LocalSourceWorld()
+        let seed: pid_t = 777
+        world.identities[seed] = ProcessInspector.ListedIdentity(name: "app", startSeconds: 1, startMicroseconds: 0)
+        let source = world.makeSource()
+        defer { source.stop() }
+        source.start(target: nil, interval: .seconds(60), paused: true) { world.deliveries.append($0) }
+
+        source.retarget(.followingName("app"), seedPid: seed)
+
+        #expect(source.followedPid == seed)
+        #expect(world.deliveries.isEmpty)
+        source.setPaused(false)
+        #expect(world.deliveries.count == 1)
+        #expect(world.deliveries.last?.snapshot?.pid == seed)
+    }
+
+    @Test func localSourceTombstoneStopsSamplingAndResumeDoesNotResample() {
+        let world = LocalSourceWorld()
+        world.metrics = { _ in .failure(.processNotFound) }
+        let source = world.makeSource()
+        defer { source.stop() }
+        source.start(target: .pinned(501), interval: .seconds(60), paused: true) { world.deliveries.append($0) }
+        source.setPaused(false)
+        #expect(world.deliveries.count == 1)
+        #expect(world.deliveries.last?.runState == .exited)
+        #expect(source.isSamplingTaskAlive == false)
+        let calls = world.metricsCalls.count
+
+        source.setPaused(true)
+        source.setPaused(false)
+        #expect(world.deliveries.count == 1)
+        #expect(world.metricsCalls.count == calls)
+    }
+
+    @Test func localSourceStopIsFinal() async {
+        let world = LocalSourceWorld()
+        let source = world.makeSource()
+        source.start(target: .pinned(getpid()), interval: .milliseconds(20), paused: false) { world.deliveries.append($0) }
+        guard await world.clock.waitForSleepers(1) else {
+            Issue.record("the sampling loop never parked on the clock")
+            return
+        }
+        let delivered = world.deliveries.count
+        source.stop()
+        #expect(source.isSamplingTaskAlive == false)
+        #expect(world.clock.pendingCount == 0)
+
+        source.setPaused(false)
+        source.retarget(.pinned(502), seedPid: nil)
+        await source.refresh()
+        source.sampleNowForTesting()
+        source.stop()
+        #expect(world.deliveries.count == delivered)
+    }
+
+    @Test func localSourceRefreshDeliversOnceWhileRunning() async {
+        let world = LocalSourceWorld()
+        let source = world.makeSource()
+        defer { source.stop() }
+        source.start(target: .pinned(getpid()), interval: .seconds(60), paused: false) { world.deliveries.append($0) }
+        let delivered = world.deliveries.count
+        let calls = world.metricsCalls.count
+        await source.refresh()
+        #expect(world.deliveries.count == delivered + 1)
+        #expect(world.metricsCalls.count == calls + 1)
+    }
+
+    private func seamSnapshot(pid: pid_t, cpuPercent: Double? = 1) -> ProcessStatusPaneContent.Snapshot {
+        ProcessStatusPaneContent.Snapshot(
+            pid: pid,
+            name: "p\(pid)",
+            listedName: nil,
+            executablePath: nil,
+            commandLine: nil,
+            cpuPercent: cpuPercent,
+            physFootprintBytes: 1,
+            residentBytes: 1,
+            threadCount: 1,
+            openFileCount: 1
+        )
+    }
+
+    private func seamSample(pid: pid_t?, runState: ProcessStatusPaneContent.RunState = .running, cpuPercent: Double? = 1) -> ProcessStatusSample {
+        ProcessStatusSample(
+            runState: runState,
+            snapshot: pid.map { seamSnapshot(pid: $0, cpuPercent: cpuPercent) },
+            lastSampleAt: Date(timeIntervalSince1970: 10),
+            lastSeenAt: nil,
+            hasNoSelection: pid == nil
+        )
+    }
+
     // MARK: - Restored pins
 
     private static let restoredIdentity = ProcessInspector.ListedIdentity(name: "node", startSeconds: 1_700_000_123, startMicroseconds: 456)
@@ -1028,6 +1333,55 @@ private nonisolated final class ProcessStatusChangeFlag: @unchecked Sendable {
 
 private final class FailureSwitch {
     var on = false
+}
+
+@MainActor
+private final class FakeProcessStatusSource: ProcessStatusSource {
+    var starts: [(target: ProcessStatusPaneContent.Target?, interval: Duration, paused: Bool)] = []
+    var pausedCalls: [Bool] = []
+    var retargets: [(target: ProcessStatusPaneContent.Target?, seedPid: pid_t?)] = []
+    var refreshCount = 0
+    var stopCount = 0
+    var followedPid: pid_t?
+    var pinnedIdentity: ProcessInspector.ListedIdentity?
+    private var onSample: (@MainActor (ProcessStatusSample) -> Void)?
+
+    func start(target: ProcessStatusPaneContent.Target?, interval: Duration, paused: Bool, onSample: @escaping @MainActor (ProcessStatusSample) -> Void) {
+        starts.append((target, interval, paused))
+        self.onSample = onSample
+    }
+
+    func setPaused(_ paused: Bool) { pausedCalls.append(paused) }
+    func retarget(_ target: ProcessStatusPaneContent.Target?, seedPid: pid_t?) { retargets.append((target, seedPid)) }
+    func refresh() async { refreshCount += 1 }
+    func stop() { stopCount += 1 }
+
+    func deliver(_ sample: ProcessStatusSample) { onSample?(sample) }
+}
+
+/// Scripted closures and a delivery log for driving `LocalProcessStatusSource` directly.
+@MainActor
+private final class LocalSourceWorld {
+    let clock = TestClock()
+    var deliveries: [ProcessStatusSample] = []
+    var metricsCalls: [pid_t] = []
+    var identities: [pid_t: ProcessInspector.ListedIdentity] = [:]
+    var metrics: (pid_t) -> Result<ProcessInspector.CoreMetrics, ProcessInspector.SampleFailure> = { _ in
+        .success(ProcessInspector.CoreMetrics(residentBytes: 4096, physFootprintBytes: 8192, threadCount: 3, openFileCount: 5, cpuTicksUser: 100, cpuTicksSystem: 50))
+    }
+
+    func makeSource() -> LocalProcessStatusSource {
+        LocalProcessStatusSource(
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { [unowned self] pid in
+                self.metricsCalls.append(pid)
+                return self.metrics(pid)
+            },
+            clock: clock,
+            nameResolver: { _ in .notRunning },
+            identityReader: { [unowned self] pid in self.identities[pid] }
+        )
+    }
 }
 
 private final class SampleCounter {
