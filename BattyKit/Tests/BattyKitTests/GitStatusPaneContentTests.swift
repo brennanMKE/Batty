@@ -4,6 +4,20 @@ import Foundation
 import Testing
 @testable import BattyKit
 
+// The scan hooks live on the local source; these forward to it so the tests
+// below read them from the content as before.
+private extension GitStatusPaneContent {
+    var localSource: LocalGitStatusSource { source as! LocalGitStatusSource }
+    var handledScanResultCount: Int { localSource.handledScanResultCount }
+    var onScanResultHandledForTesting: ((Int) -> Void)? {
+        get { localSource.onScanResultHandledForTesting }
+        set { localSource.onScanResultHandledForTesting = newValue }
+    }
+    var hasNoScheduledOrAcquiredWorkForTesting: Bool { localSource.hasNoScheduledOrAcquiredWorkForTesting }
+    var hasPendingDebounceForTesting: Bool { localSource.hasPendingDebounceForTesting }
+    var generationForTesting: Int { localSource.generationForTesting }
+}
+
 // MARK: - Test doubles
 //
 // Mirrors `PaneContentLifecycleTests`'s `WatcherLedger`/`RecordingPaneContent`
@@ -835,5 +849,238 @@ struct GitStatusPaneContentTests {
         #expect(box.created.count == 2)
         #expect(box.created[0].stopCount == 1) // old watcher released
         #expect(box.created[1].startCount == 1) // new watcher acquired
+    }
+}
+
+// MARK: - Fake source
+
+@MainActor
+private final class FakeGitStatusSource: GitStatusSource {
+    private(set) var startCalls: [(path: String, paused: Bool)] = []
+    private(set) var pausedCalls: [Bool] = []
+    private(set) var retargetPaths: [String] = []
+    private(set) var refreshCount = 0
+    private(set) var stopCount = 0
+    private(set) var diffRequests: [(path: String, relativeFilePath: String, staged: Bool)] = []
+    var nextDiff: String?
+    var onRefreshCalled: (() -> Void)?
+    var onDiffCalled: (() -> Void)?
+    private var onState: (@MainActor (GitStatusPaneState) -> Void)?
+    private var onRefreshing: (@MainActor (Bool) -> Void)?
+
+    func start(
+        path: String,
+        paused: Bool,
+        onState: @escaping @MainActor (GitStatusPaneState) -> Void,
+        onRefreshing: @escaping @MainActor (Bool) -> Void
+    ) {
+        startCalls.append((path, paused))
+        self.onState = onState
+        self.onRefreshing = onRefreshing
+    }
+
+    func setPaused(_ paused: Bool) { pausedCalls.append(paused) }
+
+    func refresh() async {
+        refreshCount += 1
+        onRefreshCalled?()
+    }
+
+    func retarget(path: String) { retargetPaths.append(path) }
+
+    func stop() { stopCount += 1 }
+
+    func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String? {
+        diffRequests.append((path, relativeFilePath, staged))
+        onDiffCalled?()
+        return nextDiff
+    }
+
+    func deliver(_ state: GitStatusPaneState) { onState?(state) }
+    func deliverRefreshing(_ value: Bool) { onRefreshing?(value) }
+}
+
+private nonisolated final class GitStatusChangeFlag: @unchecked Sendable {
+    var fired = false
+}
+
+@MainActor
+private func makeFakeContent() -> (GitStatusPaneContent, FakeGitStatusSource) {
+    let source = FakeGitStatusSource()
+    return (GitStatusPaneContent(directoryPath: "/tmp/example-repo", source: source), source)
+}
+
+private let fakeSnapshot = GitStatusSnapshot(
+    repoName: "repo",
+    repositoryToplevel: "/repo",
+    branch: "main",
+    detachedSHA: nil,
+    ahead: 0,
+    behind: 0,
+    hasUpstream: false,
+    stashCount: 0,
+    submoduleParentName: nil,
+    isWorktree: false,
+    operationState: .none,
+    conflicted: [],
+    staged: [GitStatusFileEntry(path: "a.txt", statusKind: .modified)],
+    unstaged: [],
+    untracked: [],
+    worktrees: []
+)
+
+@MainActor
+struct GitStatusSourceContentTests {
+    @Test func setUpVisibleStartsTheSourceUnpausedAtTheDirectory() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        #expect(source.startCalls.count == 1)
+        #expect(source.startCalls.first?.path == "/tmp/example-repo")
+        #expect(source.startCalls.first?.paused == false)
+    }
+
+    @Test func setUpHiddenStartsTheSourcePaused() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: false)
+        #expect(source.startCalls.count == 1)
+        #expect(source.startCalls.first?.paused == true)
+    }
+
+    @Test func aDeliveredStateIsPublished() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        source.deliver(.notARepository(path: "/x"))
+        #expect(content.state == .notARepository(path: "/x"))
+    }
+
+    @Test func isRefreshingFollowsTheSource() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        source.deliverRefreshing(true)
+        #expect(content.isRefreshing)
+        source.deliverRefreshing(false)
+        #expect(!content.isRefreshing)
+    }
+
+    @Test func hidingPausesTheSourceAndShowingResumesIt() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        content.setVisible(false)
+        content.setVisible(true)
+        #expect(source.pausedCalls == [true, false])
+        content.setVisible(true)
+        #expect(source.pausedCalls == [true, false])
+    }
+
+    @Test func aDeliveryWhileHiddenIsNotPublished() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        content.setVisible(false)
+        source.deliver(.notARepository(path: "/x"))
+        #expect(content.state == .loading)
+    }
+
+    @Test func tearDownStopsTheSourceOnce() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        content.tearDown()
+        content.tearDown()
+        #expect(source.stopCount == 1)
+        source.deliver(.notARepository(path: "/x"))
+        #expect(content.state == .loading)
+    }
+
+    @Test func changeDirectoryRetargetsTheSource() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        source.deliver(.notARepository(path: "/x"))
+        content.changeDirectory(to: "/tmp/other")
+        #expect(source.retargetPaths == ["/tmp/other"])
+        #expect(content.directoryPath == "/tmp/other")
+        #expect(content.state == .loading)
+
+        let (hidden, hiddenSource) = makeFakeContent()
+        hidden.setUp(visible: false)
+        hidden.changeDirectory(to: "/tmp/other")
+        #expect(hiddenSource.retargetPaths == ["/tmp/other"])
+        #expect(hiddenSource.startCalls.count == 1)
+        #expect(hiddenSource.pausedCalls.isEmpty)
+    }
+
+    @Test func aDiffRequestReachesTheSource() async {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        source.deliver(.snapshot(fakeSnapshot))
+        source.nextDiff = "diff text"
+        let entry = fakeSnapshot.staged[0]
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            observeDiffText(content) { continuation.resume() }
+            content.selectEntry(entry, staged: true)
+        }
+        #expect(content.diffText == "diff text")
+        #expect(source.diffRequests.count == 1)
+        #expect(source.diffRequests.first?.path == "/repo")
+        #expect(source.diffRequests.first?.relativeFilePath == entry.path)
+        #expect(source.diffRequests.first?.staged == true)
+    }
+
+    /// Re-arms until `diffText` is non-nil, since `selectEntry` itself
+    /// writes `diffText = nil` first.
+    private func observeDiffText(_ content: GitStatusPaneContent, done: @escaping @MainActor () -> Void) {
+        withObservationTracking {
+            _ = content.diffText
+        } onChange: {
+            Task { @MainActor in
+                if content.diffText != nil {
+                    done()
+                } else {
+                    self.observeDiffText(content, done: done)
+                }
+            }
+        }
+    }
+
+    @Test func refreshNowAsksTheSourceOnlyWhileActive() async {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: false)
+        content.refreshNow()
+        #expect(source.refreshCount == 0)
+
+        content.setVisible(true)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            source.onRefreshCalled = { continuation.resume() }
+            content.refreshNow()
+        }
+        #expect(source.refreshCount == 1)
+    }
+
+    @Test func hideAndShowWriteNoObservedStateWhenNotRefreshing() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        source.deliver(.notARepository(path: "/x"))
+        #expect(!content.isRefreshing)
+
+        let changed = GitStatusChangeFlag()
+        withObservationTracking {
+            _ = content.state
+            _ = content.isRefreshing
+            _ = content.directoryPath
+            _ = content.selectedEntryID
+        } onChange: {
+            changed.fired = true
+        }
+        content.setVisible(false)
+        content.setVisible(true)
+
+        #expect(!changed.fired)
+    }
+
+    @Test func deferredTeardownWithANonWaitingSourceIsANoOp() {
+        let (content, source) = makeFakeContent()
+        content.setUp(visible: true)
+        content.tearDown()
+        content.waitForDeferredTeardown()
+        #expect(source.stopCount == 1)
+        #expect(source.pausedCalls.isEmpty)
     }
 }

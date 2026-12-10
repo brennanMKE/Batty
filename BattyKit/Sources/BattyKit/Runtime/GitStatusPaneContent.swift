@@ -645,13 +645,11 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
 /// from `WindowRuntime.hidePane`/`showPane`/`tearDownNonTerminalContent`
 /// without depending on any view's lifetime.
 ///
-/// Conforms to `PaneContentLifecycle` via a `PaneLifecycleController`
-/// exactly as `docs/pane-view-lifecycle.md` §6 prescribes: `setUp`
-/// resolves initial visibility without doing work it would immediately
-/// suspend; `setVisible(false)` releases the watcher and debounce timer to
-/// true zero, not merely pausing them; `setVisible(true)` re-acquires the
-/// watcher and forces exactly one refresh; `tearDown()` releases
-/// everything synchronously, idempotently, before returning.
+/// Publishes what an injected `GitStatusSource` delivers
+/// (`LocalGitStatusSource` by default). Conforms to `PaneContentLifecycle`
+/// via a `PaneLifecycleController` (`docs/pane-view-lifecycle.md` §6):
+/// `setUp` starts the source paused or unpaused, `setVisible` pauses and
+/// resumes it, and `tearDown()` stops it.
 @Observable
 public final class GitStatusPaneContent: PaneContentLifecycle {
     /// Frozen at creation (`docs/design/git-status-view.md` §1) — the only
@@ -673,55 +671,19 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
     private let controller = PaneLifecycleController()
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
 
-    private let scanner: any GitStatusScanning
-    private let watcherFactory: (String, @escaping @MainActor () -> Void) -> any GitStatusWatching
-    /// Debounce window (`docs/design/git-status-view.md` §4: 400ms).
-    /// Injectable so `GitStatusPaneContentTests` can exercise real
-    /// debounce-coalescing behavior without a real 400ms wait per test.
-    private let debounceNanoseconds: UInt64
-    /// `#0428`/`#0430`: where the debounce (and any future deferred or
-    /// periodic work this type starts) gets its notion of time, so a test
-    /// can drive it explicitly instead of waiting on real time to pass
-    /// (`AGENTS.md` "Asynchronous tests"). Defaults to the real clock, the
-    /// same defaulted-real-value shape `scanner`/`watcherFactory` already
-    /// use — no production construction site overrides it (`PaneRuntime.swift`,
-    /// `SplitTree.swift` both construct with only `directoryPath:`).
-    private let clock: SchedulingClock
-    @ObservationIgnored private var watcher: (any GitStatusWatching)?
-    @ObservationIgnored private var debounceTask: Task<Void, Never>?
-    @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored let source: any GitStatusSource
     @ObservationIgnored private var diffTask: Task<Void, Never>?
-    @ObservationIgnored private var isScanning = false
-    @ObservationIgnored private var pendingRescanRequested = false
 
-    /// Testability hook only (`internal`, reached via `@testable import` in
-    /// `BattyKitTests`) — counts every `handleScanResult` call, including
-    /// ones the generation/phase guard below discards. Read alongside
-    /// `onScanResultHandledForTesting` below: the count is what a test
-    /// reads, the callback is what tells it *when* to read it.
-    @ObservationIgnored private(set) var handledScanResultCount = 0
-
-    /// `#0430`: fired right at the top of `handleScanResult`, immediately
-    /// after `handledScanResultCount` increments and before the
-    /// generation/phase guard that can discard a stale result — the
-    /// production-side half of the scan-handled completion signal
-    /// (`docs/async-test-seams.md` §4's "callback / continuation" shape).
-    /// Production exposes only the event itself; the bounded wait for a
-    /// specific count lives entirely in `BattyKitTests` (a `ResumeOnce` +
-    /// cancellable `DispatchWorkItem`, mirroring `ChildProcessReadiness`),
-    /// not here — a production type has no business owning a `Task.sleep`
-    /// hang-guard for a test's own timeout. `internal`, not `private`, so
-    /// `GitStatusPaneContentTests` can install it via `@testable import`.
-    /// `nil` in production (nothing ever sets it there): reading a `nil`
-    /// callback changes no production behavior at all.
-    @ObservationIgnored var onScanResultHandledForTesting: ((Int) -> Void)?
-
-    /// Bumped on every `activate`/`suspend`/`changeDirectory` so a
-    /// debounce/scan `Task` scheduled before a phase change can recognize
-    /// it's stale and decline to act on a result nobody wants anymore.
+    /// Bumped on every activation, suspension and `changeDirectory` so a
+    /// diff requested before one of them is dropped when it resolves.
     @ObservationIgnored private var generation = 0
 
-    public init(
+    public init(directoryPath: String, source: any GitStatusSource) {
+        self.directoryPath = directoryPath
+        self.source = source
+    }
+
+    public convenience init(
         directoryPath: String,
         scanner: any GitStatusScanning = ProcessGitStatusScanner(),
         watcherFactory: @escaping (String, @escaping @MainActor () -> Void) -> any GitStatusWatching = { path, onEvent in
@@ -730,11 +692,15 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         debounceNanoseconds: UInt64 = 400_000_000,
         clock: SchedulingClock = SystemClock()
     ) {
-        self.directoryPath = directoryPath
-        self.scanner = scanner
-        self.watcherFactory = watcherFactory
-        self.debounceNanoseconds = debounceNanoseconds
-        self.clock = clock
+        self.init(
+            directoryPath: directoryPath,
+            source: LocalGitStatusSource(
+                scanner: scanner,
+                watcherFactory: watcherFactory,
+                debounceNanoseconds: debounceNanoseconds,
+                clock: clock
+            )
+        )
     }
 
     // MARK: PaneContentLifecycle
@@ -744,8 +710,14 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         guard case .applied(_, let to) = result else { return }
         logger.info("setUp path=\(self.directoryPath, privacy: .private) visible=\(visible, privacy: .public) phase=\(to.rawValue, privacy: .public)")
         if to == .active {
-            activate()
+            generation += 1
         }
+        source.start(
+            path: directoryPath,
+            paused: to != .active,
+            onState: { [weak self] in self?.receive($0) },
+            onRefreshing: { [weak self] in self?.receiveRefreshing($0) }
+        )
     }
 
     public func setVisible(_ visible: Bool) {
@@ -754,9 +726,12 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         case .applied(_, let to):
             logger.info("setVisible=\(visible, privacy: .public) phase=\(to.rawValue, privacy: .public)")
             if to == .active {
-                activate()
+                generation += 1
+                source.setPaused(false)
             } else if to == .suspended {
-                suspend(waitForInFlightScan: false)
+                generation += 1
+                isRefreshing = false
+                source.setPaused(true)
             }
         case .noOp, .rejected:
             break
@@ -767,194 +742,27 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         let result = controller.apply(.tearDown)
         guard case .applied = result else { return }
         logger.info("tearDown path=\(self.directoryPath, privacy: .private)")
-        suspend(waitForInFlightScan: true)
-    }
-
-    // MARK: Activation / suspension
-
-    private func activate() {
         generation += 1
-        if watcher == nil {
-            let acquired = watcherFactory(directoryPath) { [weak self] in
-                self?.scheduleDebouncedRefresh()
-            }
-            acquired.start()
-            watcher = acquired
-        }
-        requestScan()
-    }
-
-    private func suspend(waitForInFlightScan: Bool) {
-        generation += 1
-        watcher?.stop()
-        watcher = nil
-        debounceTask?.cancel()
-        debounceTask = nil
-        scanTask?.cancel()
-        scanTask = nil
-        pendingRescanRequested = false
-        isScanning = false
         isRefreshing = false
-        if waitForInFlightScan {
-            scanner.terminateAndWaitBriefly()
-        } else {
-            scanner.terminateIfRunning()
-        }
+        source.stop()
     }
 
-    private func scheduleDebouncedRefresh() {
-        guard lifecyclePhase == .active else { return }
-        let requestGeneration = generation
-        debounceTask?.cancel()
-        let duration = Duration.nanoseconds(Int64(debounceNanoseconds))
-        let clock = clock
-        debounceTask = Task { [weak self] in
-            await clock.sleep(for: duration)
-            guard !Task.isCancelled else { return }
-            self?.requestScanIfCurrent(generation: requestGeneration)
-        }
+    // The phase guard backs up the source's own generation guard.
+    private func receive(_ newState: GitStatusPaneState) {
+        guard controller.phase == .active else { return }
+        state = newState
     }
 
-    private func requestScanIfCurrent(generation requestGeneration: Int) {
-        guard generation == self.generation else { return }
-        requestScan()
+    private func receiveRefreshing(_ value: Bool) {
+        guard controller.phase == .active else { return }
+        isRefreshing = value
     }
-
-    private func requestScan() {
-        guard lifecyclePhase == .active else { return }
-        if isScanning {
-            pendingRescanRequested = true
-            return
-        }
-        isScanning = true
-        isRefreshing = true
-        let path = directoryPath
-        let requestGeneration = generation
-        scanTask = Task { [weak self] in
-            let result = await self?.scanner.scan(atPath: path)
-            self?.handleScanResult(result, generation: requestGeneration)
-        }
-    }
-
-    private func handleScanResult(_ result: GitStatusScanResult?, generation resultGeneration: Int) {
-        handledScanResultCount += 1
-        onScanResultHandledForTesting?(handledScanResultCount)
-        guard resultGeneration == generation, lifecyclePhase == .active else { return }
-        isScanning = false
-        isRefreshing = false
-        guard let result else { return }
-
-        switch result {
-        case .notARepository:
-            state = .notARepository(path: directoryPath)
-        case .scanFailed(let message):
-            state = .scanFailed(message)
-        case .snapshot(let raw):
-            let parsed = GitStatusPorcelainParser.parse(raw.statusOutput)
-            let operationState: GitRepositoryOperationState
-            switch raw.operationMarker {
-            case .none: operationState = .none
-            case .rebase: operationState = .rebase
-            case .cherryPick: operationState = .cherryPick
-            case .merge: operationState = .merge(conflictCount: parsed.conflicted.count)
-            }
-            let worktrees = GitWorktreeListParser.ordered(
-                GitWorktreeListParser.parse(raw.worktreeListOutput ?? ""),
-                currentPath: raw.repositoryToplevel
-            )
-            logger.info("scan: worktrees=\(worktrees.count, privacy: .public) current=\(worktrees.first(where: \.isCurrent)?.path ?? "none", privacy: .private)")
-            let snapshot = GitStatusSnapshot(
-                repoName: (raw.repositoryToplevel as NSString).lastPathComponent,
-                repositoryToplevel: raw.repositoryToplevel,
-                branch: parsed.branch,
-                detachedSHA: parsed.isDetached ? String((parsed.oid ?? "").prefix(7)) : nil,
-                ahead: parsed.ahead,
-                behind: parsed.behind,
-                hasUpstream: parsed.hasUpstream,
-                stashCount: parsed.stashCount,
-                submoduleParentName: raw.submoduleParentName,
-                isWorktree: raw.isWorktree,
-                operationState: operationState,
-                conflicted: parsed.conflicted,
-                staged: parsed.staged,
-                unstaged: parsed.unstaged,
-                untracked: parsed.untracked,
-                worktrees: worktrees
-            )
-            state = .snapshot(snapshot)
-        }
-
-        if pendingRescanRequested {
-            pendingRescanRequested = false
-            requestScan()
-        }
-    }
-
-    // MARK: - Test support
-
-    /// Test-only (`internal`, via `@testable import`): true only when
-    /// nothing is currently scheduled or acquired — no watcher, no pending
-    /// debounce `Task`, no in-flight scan `Task`. A synchronous, structural
-    /// "did this call kick anything off" check, meant to be asserted
-    /// immediately after a call expected to be a total no-op.
-    ///
-    /// Only meaningful when nothing has run yet (fresh content) or
-    /// everything was already released (`suspend()` nils all three): once a
-    /// scan has ever completed, `scanTask` holds a finished-but-non-nil
-    /// `Task` forever (nothing nils it back to `nil` on success — only a
-    /// fresh `suspend()` does), so this reads `true` regardless of a
-    /// no-op's correctness in that case. `generationForTesting` below is
-    /// the check that still works then.
-    ///
-    /// **Scope limit (round 1/2/3 review):** this — and
-    /// `generationForTesting` — only catch a regression whose extra work is
-    /// *assigned to one of this type's own tracked properties* (`watcher`,
-    /// `debounceTask`, `scanTask`), synchronously, at the point the
-    /// property is set — regardless of whether the `Task`'s body has
-    /// actually started running yet. A companion `clock.pendingCount == 0`
-    /// check some tests also make is narrower still, not a superset of
-    /// this one: `TestClock` only registers a sleeper once a `Task`'s body
-    /// actually reaches `await clock.sleep(for:)`, so a `Task` that hasn't
-    /// been scheduled to run yet — tracked or not — has registered nothing
-    /// yet, and `pendingCount == 0` can't distinguish "correctly did
-    /// nothing" from "scheduled something that hasn't started." A raw,
-    /// untracked `Task { self.activate() }` — assigned to none of
-    /// `watcher`/`debounceTask`/`scanTask` — bypasses every seam entirely
-    /// and cannot be observed without waiting on real time, which
-    /// `AGENTS.md` forbids; that gap is accepted, not closed regardless of
-    /// whether it happens to route through `clock`. See `issues/0430.md`'s
-    /// round 2 notes for the mutation this issue's tests actually exercise
-    /// instead.
-    var hasNoScheduledOrAcquiredWorkForTesting: Bool {
-        watcher == nil && debounceTask == nil && scanTask == nil
-    }
-
-    /// Test-only (`internal`, via `@testable import`): whether a debounce
-    /// `Task` is currently pending, checked independently of `watcher`/
-    /// `scanTask` — a legitimate prior scan leaves `scanTask` non-nil
-    /// forever (see `hasNoScheduledOrAcquiredWorkForTesting`'s own doc
-    /// comment), which makes that combined check useless for a test that
-    /// needs to confirm *no new debounce* was scheduled by a later,
-    /// expected-no-op call (round 2 review, B7:
-    /// `redundantShowDoesNotDoubleAcquireOrDoubleRefresh`).
-    var hasPendingDebounceForTesting: Bool {
-        debounceTask != nil
-    }
-
-    /// Test-only (`internal`, via `@testable import`): the current
-    /// activation generation, bumped by every `activate()`/`suspend()`/
-    /// `changeDirectory(to:)` call. Lets a test pin that a call expected to
-    /// be a no-op (a redundant `setVisible(true)`) truly didn't
-    /// re-activate, synchronously — even once a prior scan has already
-    /// left `scanTask` non-nil, which is what makes
-    /// `hasNoScheduledOrAcquiredWorkForTesting` alone insufficient there.
-    var generationForTesting: Int { generation }
 
     /// The rare-case "force a re-scan" button (`docs/design/git-status-view.md`
     /// §2.1) — same coalescing path a debounced refresh uses.
     public func refreshNow() {
         guard lifecyclePhase == .active else { return }
-        requestScan()
+        Task { [source] in await source.refresh() }
     }
 
     // MARK: Selection / diff peek
@@ -981,7 +789,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
         let relativePath = entry.path
         let requestGeneration = generation
         diffTask = Task { [weak self] in
-            let text = await self?.scanner.diff(atPath: path, relativeFilePath: relativePath, staged: staged)
+            let text = await self?.source.diff(atPath: path, relativeFilePath: relativePath, staged: staged)
             self?.handleDiffResult(text, forEntryID: entry.id, generation: requestGeneration)
         }
     }
@@ -1013,35 +821,25 @@ public final class GitStatusPaneContent: PaneContentLifecycle {
 
     // MARK: Retargeting ("Change Directory…")
 
-    /// `docs/design/git-status-view.md` §1: tears down the current watcher
-    /// and re-runs setup against the new path — the same "one-time
-    /// resolution, explicit re-trigger" shape as creation, just
-    /// user-initiated.
+    /// `docs/design/git-status-view.md` §1: points the source at the new
+    /// path — the same "one-time resolution, explicit re-trigger" shape as
+    /// creation, just user-initiated.
     public func changeDirectory(to newPath: String) {
-        let wasActive = lifecyclePhase == .active
-        suspend(waitForInFlightScan: false)
+        generation += 1
+        isRefreshing = false
         directoryPath = newPath
         state = .loading
         selectedEntryID = nil
         diffText = nil
         isDiffLoading = false
-        if wasActive {
-            activate()
-        }
+        source.retarget(path: newPath)
     }
 }
 
-/// `DeferredTeardownWaiting` is defined in `LMStudioDashboardPaneContent.swift`
-/// (#0354) — `GitStatusPaneContent` is its second adopter, for the
-/// identical reason: `tearDown()`'s SIGTERM is synchronous, but the bounded
-/// wait for it to take effect (and the SIGKILL escalation if it doesn't) is
-/// deferred to a background task (`ProcessGitStatusScanner`'s reap, #0422),
-/// so `tearDown()` returning is not, by itself, proof that wait has
-/// finished. That's fine for every ordinary caller — the whole point is not
-/// blocking them on it — except quitting the app, where the process can
-/// exit before a detached task ever runs; see that protocol's doc comment.
+/// Forwards to the source when it defers a subprocess reap
+/// (`LocalGitStatusSource`); `WindowRuntime` casts the Pane's content.
 extension GitStatusPaneContent: DeferredTeardownWaiting {
     func waitForDeferredTeardown() {
-        scanner.waitForPendingTeardownSynchronously()
+        (source as? DeferredTeardownWaiting)?.waitForDeferredTeardown()
     }
 }
