@@ -218,7 +218,7 @@ Plan: `docs/design/remote-data-services.md` (final, b8153d62). Batty 1.7.0 ships
 | Milestone | Batty issues | Belfry issues (its repo) | Notes |
 |---|---|---|---|
 | R0 Fixes for 1.6.0 | #0863, #0864 | none | #0864 also covers Shared Projects sync, which un-shares a Project with an unknown Pane kind |
-| R1 Foundations | #0865–#0870 | 0040–0045 | 0040–0043 ship with #0865; start first: #0866, #0868, #0870, Belfry 0040, 0045, 0049 |
+| R1 Foundations | #0865–#0870, #0890, #0891 | 0040–0045 | 0040–0043 ship with #0865; start first: #0866, #0868, #0870, Belfry 0040, 0045, 0049 |
 | R2 Host and processes | #0871–#0875 | 0046–0048 | #0872 is the shared view-source seam; R3 starts after it |
 | R3 Git and files | #0876–#0878 | 0049–0052 | parallel with R2 after #0872 |
 | R4 Remote Projects | #0879–#0883 | none | needs #0855 and #0847; #0883 is the user's two-Mac checklist |
