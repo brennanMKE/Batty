@@ -217,7 +217,7 @@ No Belfry piece. Exit: open a Project from the MacBook with every Pane on camero
 | B-R5.2 | Batty has no view of the system log (a Logs Pane kind, local source, predicate field and presets, menu, palette and `--view logs`) | Batty | B-R0.2 shipped, B-R1.2 | unit, VM UI | 1.7.0 |
 | B-R5.3 | The Logs Pane can't read a server's log | Batty | B-R5.1, B-R5.2, B-R2.2 | unit, two-Mac | 1.7.0 |
 
-B-R5.3 (#0886) streams a server's log through `logs/1 stream` (`RemoteLogsSource`); `logs/1 show` history, on open and for the gap after a resume, is deferred to #0906. The `--server` Logs split is gated like the other remote views.
+B-R5.3 (#0886) streams a server's log through `logs/1 stream` (`RemoteLogsSource`); `logs/1 show` history (#0906) is never automatic: the Pane's context menus offer Load Earlier Records and, on a gap or disconnected row, Load Records in Between. Each load pages back through `[since, until)` windows (Belfry 0085's `until`, offered only by a server listing `logs.showUntil`), follows up when older records were left out, and halves a window refused as too large or too slow. The `--server` Logs split is gated like the other remote views.
 
 Ships together: F-R5.1 to F-R5.4 with B-R5.3. Exit: stream cameron's `subsystem == "co.sstools.Belfry.beta"` logs on the MacBook. R5 is independent of R3 and R4 apart from F-R3.1, and is the first milestone to drop if 1.7.0 runs long.
 

@@ -255,6 +255,41 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    /// Load Earlier Records against Belfry's real `show`: a `history` open, `opened`, one `show`
+    /// with `until`, and a `LogBatch` cut to `[since, until)`.
+    @MainActor
+    @Test func logsShowRoundTripsOverAHistoryChannel() async throws {
+        let stamp = "2026-12-10 07:43:54.000001-0800"
+        let inWindow = ScriptedLogCommandRunner.line(message: "earlier on cameron")
+        let afterUntil = ScriptedLogCommandRunner.line(message: "too late").replacingOccurrences(of: stamp, with: "2026-12-10 07:45:54.000001-0800")
+        let runner = ScriptedLogCommandRunner(.show([inWindow, afterUntil]))
+        let harness = try await EndToEndHarness(dataHub: Self.logsHub(runner))
+        let data = GatewayRemoteData(client: harness.client, isEnabled: { true })
+        let server = RemoteServerRef(pin: harness.target.pin, name: "loopback")
+        let source = RemoteLogsSource(server: server, data: data,
+                                      capabilities: { _ in ["logs/1+macos", ServerCapability.logsShowUntil] })
+        source.start(settings: LogsStreamSettings(predicate: "subsystem == \"com.example.app\""), paused: true) { _ in }
+        source.setPaused(false)
+        let time = try #require(LogTime(stamp)).date
+        let results = AsyncMailbox<LogsHistoryResult>()
+        source.showHistory(LogsHistoryRequest(settings: LogsStreamSettings(predicate: "subsystem == \"com.example.app\""),
+                                              since: time.addingTimeInterval(-60), until: time.addingTimeInterval(60))) {
+            results.put($0)
+        }
+        guard case .records(let entries, let olderLeftOut)? = await results.next() else {
+            Issue.record("expected records")
+            source.stop()
+            await harness.shutdown()
+            return
+        }
+        #expect(entries.map(\.message) == ["earlier on cameron"])
+        #expect(olderLeftOut == 0)
+        let show = try #require(runner.arguments.first { $0.first == "show" })
+        #expect(show.contains("--end"))
+        source.stop()
+        await harness.shutdown()
+    }
+
     @MainActor
     @Test func remoteLogsSourceShowsLogsOwnRefusal() async throws {
         let runner = ScriptedLogCommandRunner(.refuse(status: 64, stderr: "log: Bad predicate (subsystem ==)"))
@@ -488,6 +523,8 @@ private nonisolated final class ScriptedLogCommandRunner: CommandRunner, @unchec
     enum Script {
         case stream([String])
         case refuse(status: Int32, stderr: String)
+        /// A `log show` that writes these lines and exits 0.
+        case show([String])
     }
 
     private let script: Script
@@ -501,6 +538,9 @@ private nonisolated final class ScriptedLogCommandRunner: CommandRunner, @unchec
 
     var streamCount: Int { lock.withLock { streams } }
 
+    private var commands: [[String]] = []
+    var arguments: [[String]] { lock.withLock { commands } }
+
     static func line(message: String) -> String {
         #"{"eventType":"logEvent","messageType":"Default","timestamp":"2026-12-10 07:43:54.000001-0800","subsystem":"com.example.app","category":"general","processImagePath":"/usr/bin/example","processID":42,"eventMessage":"\#(message)"}"#
     }
@@ -510,8 +550,14 @@ private nonisolated final class ScriptedLogCommandRunner: CommandRunner, @unchec
     }
 
     func stream(_ command: CommandSpec, onLine: @escaping @Sendable (CommandOutputLine) -> Void) async throws(CommandError) -> CommandResult {
-        lock.withLock { streams += 1 }
+        lock.withLock {
+            streams += 1
+            commands.append(command.arguments)
+        }
         switch script {
+        case .show(let lines):
+            for line in lines { onLine(CommandOutputLine(bytes: Data(line.utf8))) }
+            return CommandResult(outcome: .exited(0), stderr: Data())
         case .refuse(let status, let stderr):
             return CommandResult(outcome: .exited(status), stderr: Data(stderr.utf8))
         case .stream(let lines):

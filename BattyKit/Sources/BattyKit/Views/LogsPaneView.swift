@@ -5,9 +5,10 @@ import SwiftUI
 
 /// The Logs Pane: a predicate field, a level picker and presets over a list of the newest records.
 ///
-/// Every write to `LogsPaneContent` comes from a submit, a button or a picker change. Following the
-/// newest row reacts to `rowsVersion`, which only a source event bumps; nothing reads geometry or
-/// binds a scroll position (`docs/swiftui-observation-rules.md`).
+/// Every write to `LogsPaneContent` comes from a submit, a button, a context-menu item or a picker
+/// change. Following the newest row reacts to `rowsVersion`, which only a source event bumps, and
+/// scrolling to loaded history reacts to `historyScrollVersion`, which only a history answer bumps;
+/// nothing reads geometry or binds a scroll position (`docs/swiftui-observation-rules.md`).
 public struct LogsPaneView: View {
     let content: LogsPaneContent
     @State private var predicateDraft: String
@@ -141,6 +142,13 @@ public struct LogsPaneView: View {
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .accessibilityIdentifier("logs.status")
+            if let historyStatus = content.historyStatus {
+                Text(LogsHistoryText.text(for: historyStatus, server: content.server?.name))
+                    .foregroundStyle(historyStatusIsError(historyStatus) ? Color.red : Color.secondary)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("logs.history-status")
+            }
             Spacer(minLength: 0)
             if content.droppedTotal > 0 {
                 Text(String(localized: "\(content.droppedTotal) skipped", comment: "Logs Pane: total records dropped because the Pane couldn't keep up"))
@@ -167,6 +175,11 @@ public struct LogsPaneView: View {
         }
     }
 
+    private func historyStatusIsError(_ status: LogsHistoryStatus) -> Bool {
+        if case .refused = status { return true }
+        return false
+    }
+
     private var statusIsError: Bool {
         switch content.status {
         case .invalid, .refused: true
@@ -177,34 +190,116 @@ public struct LogsPaneView: View {
     // MARK: - Rows
 
     private var rowsList: some View {
-        ScrollViewReader { proxy in
+        let history = historyMenu
+        return ScrollViewReader { proxy in
             List(content.rows) { row in
-                LogsRowView(row: row).equatable()
+                LogsRowView(row: row, history: history).equatable()
             }
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 18)
+            .contextMenu {
+                LogsHistoryMenuItems(menu: history, markerID: nil)
+            }
             .accessibilityIdentifier("logs.rows")
             .onChange(of: content.rowsVersion) {
                 guard content.isFollowing, let last = content.rows.last else { return }
                 proxy.scrollTo(last.id, anchor: .bottom)
             }
+            .onChange(of: content.historyScrollVersion) {
+                guard let target = content.historyScrollTarget else { return }
+                proxy.scrollTo(target, anchor: .top)
+            }
         }
+    }
+
+    /// The Load Earlier Records items, hidden while there's no valid query to ask with.
+    private var historyMenu: LogsHistoryMenu {
+        let content = content
+        let state: LogsHistoryMenu.State
+        switch (content.status, content.remoteStatus) {
+        case (.idle, _), (.invalid, _), (_, .gateOff?), (_, .stopped?):
+            state = .hidden
+        default:
+            if let reason = content.historyUnavailableReason {
+                state = .unavailable(reason)
+            } else {
+                state = content.isLoadingHistory ? .loading : .ready
+            }
+        }
+        return LogsHistoryMenu(state: state) { content.loadHistory($0) }
+    }
+}
+
+/// What a row's context menu offers for history. Compared by `state` only: `load` always calls the
+/// same Pane's content.
+private struct LogsHistoryMenu: Equatable {
+    enum State: Equatable {
+        case hidden
+        case ready
+        case loading
+        /// Shown disabled, with the reason under it.
+        case unavailable(String)
+    }
+
+    let state: State
+    let load: @MainActor (LogsHistoryAnchor) -> Void
+
+    static func == (lhs: LogsHistoryMenu, rhs: LogsHistoryMenu) -> Bool {
+        lhs.state == rhs.state
+    }
+}
+
+private struct LogsHistoryMenuItems: View {
+    let menu: LogsHistoryMenu
+    /// A `.gap` or `.disconnected` row's id, which also offers Load Records in Between.
+    let markerID: UInt64?
+
+    var body: some View {
+        if case .unavailable(let reason) = menu.state {
+            Button(String(localized: "Load Earlier Records", comment: "Logs Pane: context menu, loads the records before the oldest row")) {}
+                .disabled(true)
+                .accessibilityIdentifier("logs.load-earlier")
+            Text(reason)
+        } else if menu.state != .hidden {
+            let loading = menu.state == .loading
+            if let markerID {
+                Button(loading ? Self.loadingTitle
+                    : String(localized: "Load Records in Between", comment: "Logs Pane: marker row context menu, loads the records the marker stands for")) {
+                    menu.load(.marker(id: markerID))
+                }
+                .disabled(loading)
+                .accessibilityIdentifier("logs.load-between")
+            }
+            Button(loading ? Self.loadingTitle
+                : String(localized: "Load Earlier Records", comment: "Logs Pane: context menu, loads the records before the oldest row")) {
+                menu.load(.top)
+            }
+            .disabled(loading)
+            .accessibilityIdentifier("logs.load-earlier")
+        }
+    }
+
+    private static var loadingTitle: String {
+        String(localized: "Loading Earlier Records…", comment: "Logs Pane: context menu item while a history load runs")
     }
 }
 
 private struct LogsRowView: View, Equatable {
     let row: LogsRow
+    let history: LogsHistoryMenu
 
     var body: some View {
         switch row.kind {
         case .record(let entry):
-            LogsEntryLine(entry: entry)
+            LogsEntryLine(entry: entry, history: history)
         case .skipped(let count):
             marker(String(localized: "\(count) skipped", comment: "Logs Pane: row standing for records dropped because the Pane couldn't keep up"))
         case .gap:
             marker(String(localized: "Paused while hidden; records in between aren't shown", comment: "Logs Pane: row marking the time the Pane was hidden"))
+                .contextMenu { LogsHistoryMenuItems(menu: history, markerID: row.id) }
         case .disconnected:
             marker(String(localized: "Disconnected from the server; records in between aren't shown", comment: "Logs Pane: row marking the time the connection to the server dropped"))
+                .contextMenu { LogsHistoryMenuItems(menu: history, markerID: row.id) }
         }
     }
 
@@ -218,6 +313,7 @@ private struct LogsRowView: View, Equatable {
 
 private struct LogsEntryLine: View {
     let entry: LogsEntry
+    let history: LogsHistoryMenu
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -250,6 +346,10 @@ private struct LogsEntryLine: View {
             }
             Button(String(localized: "Copy Row", comment: "Logs Pane: row context menu")) {
                 copy(rowText)
+            }
+            if history.state != .hidden {
+                Divider()
+                LogsHistoryMenuItems(menu: history, markerID: nil)
             }
         }
     }

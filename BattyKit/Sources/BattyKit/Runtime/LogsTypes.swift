@@ -72,6 +72,25 @@ nonisolated public struct LogsEntry: Equatable, Sendable {
     }
 }
 
+nonisolated extension LogsEntry {
+    /// What tells a history record apart from a streamed one already in the Pane: records carry no
+    /// id, so the time to the microsecond and every shown field.
+    var historyKey: LogsEntryKey {
+        LogsEntryKey(micros: LogTime(time).microsecondsSince1970, pid: pid, process: process, level: level,
+                     subsystem: subsystem, category: category, message: message)
+    }
+}
+
+nonisolated struct LogsEntryKey: Hashable, Sendable {
+    var micros: Int64
+    var pid: Int32
+    var process: String
+    var level: String
+    var subsystem: String?
+    var category: String?
+    var message: String
+}
+
 /// One row of a Logs Pane: a record, or a marker for records it doesn't show.
 nonisolated public struct LogsRow: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
@@ -84,7 +103,8 @@ nonisolated public struct LogsRow: Identifiable, Equatable, Sendable {
         case disconnected
     }
 
-    /// A monotonic sequence number, unique for the life of the Pane.
+    /// Unique for the life of the Pane; increasing in arrival order, not in position (history
+    /// loaded later is inserted above newer rows with fresh ids).
     public let id: UInt64
     public let kind: Kind
 }
@@ -132,4 +152,79 @@ public enum LogsQueryValidation {
         )
         return params.validationError(dialect: BelfryProtocol.LogDialect.macOS)?.message
     }
+}
+
+// MARK: - History
+
+public nonisolated enum LogsHistory {
+    /// How far back one Load Earlier Records reaches.
+    public static let window: Duration = .seconds(15 * 60)
+    /// A window refused as too large or too slow is halved and asked again, down to this.
+    public static let minimumWindow: Duration = .seconds(60)
+    /// The most records one request answers.
+    public static let limit = LogsService.maxShowLimit
+    /// The most requests one load makes, following up when older records in the window were left
+    /// out; three answers of `limit` more than fill a Pane.
+    public static let maxPagesPerLoad = 3
+
+    static var windowInterval: TimeInterval {
+        TimeInterval(window.components.seconds)
+    }
+
+    static var minimumWindowInterval: TimeInterval {
+        TimeInterval(minimumWindow.components.seconds)
+    }
+}
+
+/// Where loaded history goes: above the oldest record, or into a marker row's gap.
+public nonisolated enum LogsHistoryAnchor: Equatable, Sendable {
+    case top
+    /// A `.gap` or `.disconnected` row.
+    case marker(id: UInt64)
+}
+
+/// One history request: the records of `settings` in `[since, until)`, at most `limit` (the newest).
+public nonisolated struct LogsHistoryRequest: Equatable, Sendable {
+    public var settings: LogsStreamSettings
+    public var since: Date
+    public var until: Date
+    public var limit: Int
+
+    public init(settings: LogsStreamSettings, since: Date, until: Date, limit: Int = LogsHistory.limit) {
+        self.settings = settings
+        self.since = since
+        self.until = until
+        self.limit = limit
+    }
+}
+
+public nonisolated enum LogsHistoryRefusal: Equatable, Sendable {
+    /// Too many history loads are running already (on the server, or on this Mac).
+    case busy
+    /// The log for that time is more than `LogsService.maxShowOutputBytes`.
+    case tooLarge
+    case timedOut
+    /// `log` rejected the predicate, with its message.
+    case badQuery(String)
+    case failed(String)
+    /// A server limit other than the two above.
+    case otherLimit
+    /// Not connected, not offered or not permitted, with the text to show.
+    case unavailable(String)
+}
+
+public nonisolated enum LogsHistoryResult: Equatable, Sendable {
+    /// Oldest first; `olderLeftOut` counts older matching records not loaded.
+    case records([LogsEntry], olderLeftOut: UInt64)
+    case refused(LogsHistoryRefusal)
+}
+
+/// What the Logs Pane's status line says about the last history load.
+public nonisolated enum LogsHistoryStatus: Equatable, Sendable {
+    case loading
+    /// `markerFilled` is nil for a load above the oldest row.
+    case loaded(count: Int, olderLeftOut: UInt64, markerFilled: Bool?)
+    case nothingEarlier
+    case paneFull
+    case refused(LogsHistoryRefusal)
 }

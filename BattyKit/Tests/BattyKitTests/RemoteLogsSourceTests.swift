@@ -513,4 +513,234 @@ struct RemoteLogsSourceTests {
         #expect(data.subscribes.isEmpty)
         source.stop()
     }
+
+    // MARK: History
+
+    private static let historyCapabilities = ["host/1", "logs/1+macos", ServerCapability.logsShowUntil]
+    private static let since = Date(timeIntervalSince1970: 1_850_000_000)
+    private static let until = Date(timeIntervalSince1970: 1_850_000_900)
+
+    private func historyRequest(level: LogsQueryLevel = .info) -> LogsHistoryRequest {
+        LogsHistoryRequest(settings: LogsStreamSettings(predicate: settings.predicate, level: level), since: Self.since,
+                           until: Self.until)
+    }
+
+    /// A started, streaming source and a history load on it; returns the history subscription.
+    private func startHistory(_ source: RemoteLogsSource, _ recorder: Recorder, request: LogsHistoryRequest? = nil,
+                              into results: AsyncMailbox<LogsHistoryResult>) throws -> FakeRemoteSubscription {
+        start(source, recorder)
+        source.showHistory(request ?? historyRequest()) { results.put($0) }
+        let history = try #require(data.subscriptions.last)
+        try #require(history.open.topic == LogsService.Topic.history)
+        return history
+    }
+
+    private func requestError(_ code: DataErrorCode, _ message: String? = nil, reason: String? = nil) -> RemoteTerminalError {
+        RemoteTerminalError(dataEnded: .refused(DataError(code: code, message: message, reason: reason)), serverName: cameron)
+    }
+
+    /// Answers a held `show` with `result` and returns what the source delivered for it.
+    private func answer(_ history: FakeRemoteSubscription, _ result: Result<JSONValue, RemoteTerminalError>,
+                        results: AsyncMailbox<LogsHistoryResult>) async -> LogsHistoryResult? {
+        #expect(await history.waitForHeldRequests(1))
+        history.answerHeld(at: 0, with: result)
+        return await results.next()
+    }
+
+    private func refusalFor(_ error: RemoteTerminalError) async throws -> LogsHistoryResult? {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        let results = AsyncMailbox<LogsHistoryResult>()
+        let history = try startHistory(source, recorder, into: results)
+        history.holdsRequests = true
+        history.send(Self.opened)
+        let result = await answer(history, .failure(error), results: results)
+        source.stop()
+        return result
+    }
+
+    @Test func historyOpensAHistoryChannelAndSendsShowAfterOpened() async throws {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        let results = AsyncMailbox<LogsHistoryResult>()
+        let history = try startHistory(source, recorder, into: results)
+        #expect(history.open == RemoteLogsSource.historyOpen())
+        #expect(history.open.params == nil)
+        #expect(history.requests.isEmpty)
+        history.holdsRequests = true
+        history.send(Self.opened)
+        #expect(await history.waitForHeldRequests(1))
+        let sent = try #require(history.requests.first)
+        #expect(sent.name == LogsService.Request.show)
+        let params = try #require(sent.params).decode(LogShowParams.self)
+        #expect(params.query == .predicate(settings.predicate))
+        #expect(params.since == LogTime(Self.since))
+        #expect(params.until == LogTime(Self.until))
+        #expect(params.limit == LogsService.maxShowLimit)
+        #expect(params.level == .info)
+        let plain = RemoteLogsSource.showParams(historyRequest(level: .default))
+        #expect(plain.level == nil)
+        source.stop()
+    }
+
+    @Test func historyAnswerIsDeliveredAndTheChannelCancelled() async throws {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        let results = AsyncMailbox<LogsHistoryResult>()
+        let history = try startHistory(source, recorder, into: results)
+        history.holdsRequests = true
+        history.send(Self.opened)
+        let batch = try JSONValue(encoding: LogBatch(dropped: 4, records: [Self.record("old", micros: 1_850_000_100_000_000)]))
+        #expect(await answer(history, .success(batch), results: results) == .records([LogsEntry(Self.record("old", micros: 1_850_000_100_000_000))], olderLeftOut: 4))
+        #expect(history.cancelCount == 1)
+        source.stop()
+    }
+
+    @Test func historyShowBusyReasonIsBusy() async throws {
+        let error = requestError(.limit, "the server runs at most 2 log history requests at once; try again when one finishes",
+                                 reason: DataErrorReason.showBusy)
+        #expect(try await refusalFor(error) == .refused(.busy))
+    }
+
+    @Test func historyShowTooLargeReasonIsTooLarge() async throws {
+        let error = requestError(.limit, "x", reason: DataErrorReason.showTooLarge)
+        #expect(try await refusalFor(error) == .refused(.tooLarge))
+    }
+
+    @Test func historyLimitWithoutAReasonFallsBackToTheMessage() {
+        let busy = requestError(.limit, "the server runs at most 2 log history requests at once; try again when one finishes")
+        let large = requestError(.limit, "the log since then is more than 32 MiB; ask with a later since or a narrower query")
+        #expect(RemoteLogsSource.historyRefusal(busy) == .busy)
+        #expect(RemoteLogsSource.historyRefusal(large) == .tooLarge)
+        #expect(RemoteLogsSource.historyRefusal(requestError(.limit)) == .otherLimit)
+    }
+
+    @Test func historyOtherLimitReasonIsOtherLimit() {
+        let error = requestError(.limit, "at most 2 logs/1 subscriptions per device", reason: DataErrorReason.perDevice)
+        #expect(RemoteLogsSource.historyRefusal(error) == .otherLimit)
+    }
+
+    @Test func historyTimedOutBadParamsAndFailedMapToTheirRefusals() async throws {
+        #expect(try await refusalFor(requestError(.timedOut, "log took longer than 10 s")) == .refused(.timedOut))
+        #expect(RemoteLogsSource.historyRefusal(requestError(.badParams, "log: Bad predicate")) == .badQuery("log: Bad predicate"))
+        #expect(RemoteLogsSource.historyRefusal(requestError(.failed, "the server can't run log (errno 2)"))
+            == .failed("the server can't run log (errno 2)"))
+    }
+
+    @Test func historyCancelledErrorIsSilent() async throws {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        let results = AsyncMailbox<LogsHistoryResult>()
+        let history = try startHistory(source, recorder, into: results)
+        history.holdsRequests = true
+        history.send(Self.opened)
+        #expect(await history.waitForHeldRequests(1))
+        #expect(RemoteLogsSource.historyRefusal(RemoteDataFixtures.error(.cancelled)) == nil)
+        history.answerHeld(at: 0, with: .failure(RemoteDataFixtures.error(.cancelled)))
+        // The ended event that follows a closed channel is what reports it, once.
+        history.send(.ended(RemoteDataFixtures.error(.connectionFailed)))
+        #expect(await results.next() == .refused(.unavailable("connection-failed message")))
+        #expect(results.buffered.isEmpty)
+        source.stop()
+    }
+
+    @Test func historyNotOfferedAndOtherDialectSubscribeNothing() {
+        for capabilities in [["host/1"], ["host/1", "logs/1+journald", ServerCapability.logsShowUntil]] {
+            let (source, recorder) = make(capabilities: capabilities)
+            start(source, recorder)
+            let before = data.subscribes.count
+            let results = AsyncMailbox<LogsHistoryResult>()
+            source.showHistory(historyRequest()) { results.put($0) }
+            #expect(data.subscribes.count == before)
+            #expect(source.historyUnavailableReason != nil)
+            guard case .refused(.unavailable)? = results.buffered.first else {
+                Issue.record("expected unavailable")
+                return
+            }
+            source.stop()
+        }
+    }
+
+    @Test func historyWithoutShowUntilIsUnavailableAndSendsNothing() {
+        for capabilities: [String]? in [["host/1", "logs/1+macos"], nil] {
+            let (source, recorder) = make(capabilities: capabilities)
+            start(source, recorder)
+            let before = data.subscribes.count
+            let results = AsyncMailbox<LogsHistoryResult>()
+            source.showHistory(historyRequest()) { results.put($0) }
+            #expect(data.subscribes.count == before)
+            #expect(source.historyUnavailableReason == LogsHistoryText.needsNewerBelfry(server: cameron))
+            #expect(results.buffered == [.refused(.unavailable(LogsHistoryText.needsNewerBelfry(server: cameron)))])
+            source.stop()
+        }
+    }
+
+    @Test func historyWithShowUntilIsAvailable() {
+        let (source, _) = make(capabilities: Self.historyCapabilities)
+        #expect(source.historyUnavailableReason == nil)
+    }
+
+    @Test func historyWithTheGateClosedIsUnavailable() {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        start(source, recorder)
+        data.gateOpen = false
+        let results = AsyncMailbox<LogsHistoryResult>()
+        source.showHistory(historyRequest()) { results.put($0) }
+        #expect(results.buffered == [.refused(.unavailable(RemoteViewStatusText.gateOff(server: cameron)))])
+        source.stop()
+    }
+
+    @Test func historyInterruptedBeforeTheAnswerIsUnavailable() throws {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        let results = AsyncMailbox<LogsHistoryResult>()
+        let history = try startHistory(source, recorder, into: results)
+        let error = RemoteDataFixtures.error(.connectionFailed)
+        history.send(.interrupted(error, attempt: 1, retrying: true))
+        #expect(results.buffered == [.refused(.unavailable(error.message))])
+        #expect(history.cancelCount == 1)
+        source.stop()
+    }
+
+    @Test func hideRestartAndStopCancelTheHistoryChannelAndDropALateAnswer() async throws {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        let results = AsyncMailbox<LogsHistoryResult>()
+        let history = try startHistory(source, recorder, into: results)
+        history.holdsRequests = true
+        history.send(Self.opened)
+        #expect(await history.waitForHeldRequests(1))
+        source.setPaused(true)
+        #expect(history.cancelCount == 1)
+        history.answerHeld(at: 0, with: .success(try JSONValue(encoding: LogBatch(dropped: 0, records: [Self.record("late")]))))
+
+        source.setPaused(false)
+        source.showHistory(historyRequest()) { results.put($0) }
+        let second = try #require(data.subscriptions.last)
+        source.restart(settings: settings)
+        #expect(second.cancelCount == 1)
+
+        // A later load's answer is delivered after anything the cancelled ones queued.
+        source.showHistory(historyRequest()) { results.put($0) }
+        let third = try #require(data.subscriptions.last { $0.open.topic == LogsService.Topic.history })
+        third.holdsRequests = true
+        third.send(Self.opened)
+        let empty = try JSONValue(encoding: LogBatch(dropped: 0, records: []))
+        #expect(await answer(third, .success(empty), results: results) == .records([], olderLeftOut: 0))
+        #expect(results.buffered.isEmpty)
+
+        source.showHistory(historyRequest()) { results.put($0) }
+        let fourth = try #require(data.subscriptions.last)
+        source.stop()
+        #expect(fourth.cancelCount == 1)
+        #expect(results.buffered.isEmpty)
+    }
+
+    @Test func historyDoesNotUseTheStreamSubscription() async throws {
+        let (source, recorder) = make(capabilities: Self.historyCapabilities)
+        let results = AsyncMailbox<LogsHistoryResult>()
+        let history = try startHistory(source, recorder, into: results)
+        let stream = try #require(data.subscriptions.first { $0.open.topic == LogsService.Topic.stream })
+        stream.send(Self.opened)
+        history.holdsRequests = true
+        history.send(Self.opened)
+        #expect(await history.waitForHeldRequests(1))
+        #expect(stream.requests.isEmpty)
+        #expect(stream.cancelCount == 0)
+        source.stop()
+    }
 }

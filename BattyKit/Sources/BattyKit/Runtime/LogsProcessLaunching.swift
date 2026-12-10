@@ -6,17 +6,30 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "LogsProcessLaunching")
 
-/// Starts the `log stream` child for a local Logs source. Injected so tests never run `/usr/bin/log`.
+/// Starts the `log stream` and `log show` children for a local Logs source. Injected so tests
+/// never run `/usr/bin/log`.
 public protocol LogsProcessLaunching: Sendable {
     /// `onStdout` is called on a background queue for each read. `onExit` is called once, after
     /// the child has exited and both of its output pipes have reached end of file, with the exit
-    /// status and the start of its stderr.
+    /// status and the start of its stderr. `label` names the child in the reap registry and logs.
+    nonisolated func launch(
+        executable: URL,
+        arguments: [String],
+        label: String,
+        onStdout: @escaping @Sendable (Data) -> Void,
+        onExit: @escaping @Sendable (_ status: Int32, _ stderr: String) -> Void
+    ) throws -> any LogsChildProcess
+}
+
+extension LogsProcessLaunching {
     nonisolated func launch(
         executable: URL,
         arguments: [String],
         onStdout: @escaping @Sendable (Data) -> Void,
         onExit: @escaping @Sendable (_ status: Int32, _ stderr: String) -> Void
-    ) throws -> any LogsChildProcess
+    ) throws -> any LogsChildProcess {
+        try launch(executable: executable, arguments: arguments, label: "log-stream", onStdout: onStdout, onExit: onExit)
+    }
 }
 
 public protocol LogsChildProcess: AnyObject, Sendable {
@@ -52,6 +65,7 @@ public nonisolated final class FoundationLogsProcessLauncher: LogsProcessLaunchi
     public func launch(
         executable: URL,
         arguments: [String],
+        label: String,
         onStdout: @escaping @Sendable (Data) -> Void,
         onExit: @escaping @Sendable (Int32, String) -> Void
     ) throws -> any LogsChildProcess {
@@ -99,20 +113,23 @@ public nonisolated final class FoundationLogsProcessLauncher: LogsProcessLaunchi
         finished.notify(queue: .global(qos: .utility)) {
             onExit(process.terminationStatus, stderrText.text)
         }
-        return FoundationLogsChild(process: process, registry: reapRegistry, clock: reapClock, bound: reapBound)
+        return FoundationLogsChild(process: process, label: label, registry: reapRegistry, clock: reapClock, bound: reapBound)
     }
 }
 
 nonisolated final class FoundationLogsChild: LogsChildProcess, @unchecked Sendable {
     private let process: Process
+    let label: String
     private let registry: PendingTeardownReapRegistry
     private let clock: SchedulingClock
     private let bound: TimeInterval
     private let lock = NSLock()
     private var reapTask: Task<Void, Never>?
 
-    init(process: Process, registry: PendingTeardownReapRegistry, clock: SchedulingClock, bound: TimeInterval) {
+    init(process: Process, label: String = "log-stream", registry: PendingTeardownReapRegistry, clock: SchedulingClock,
+         bound: TimeInterval) {
         self.process = process
+        self.label = label
         self.registry = registry
         self.clock = clock
         self.bound = bound
@@ -132,9 +149,10 @@ nonisolated final class FoundationLogsChild: LogsChildProcess, @unchecked Sendab
         let registry = registry
         let clock = clock
         let bound = bound
-        let token = registry.register(process: process, label: "log-stream", bound: bound, clock: clock)
+        let label = label
+        let token = registry.register(process: process, label: label, bound: bound, clock: clock)
         reapTask = Task.detached(priority: .utility) {
-            await TeardownReaper.reap(process, bound: bound, label: "log-stream", clock: clock, logger: logger, logPrefix: "logs")
+            await TeardownReaper.reap(process, bound: bound, label: label, clock: clock, logger: logger, logPrefix: "logs")
             registry.deregister(token)
         }
     }

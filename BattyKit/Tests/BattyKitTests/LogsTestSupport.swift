@@ -46,11 +46,12 @@ nonisolated final class FakeLogsLauncher: LogsProcessLaunching, @unchecked Senda
     func launch(
         executable: URL,
         arguments: [String],
+        label: String,
         onStdout: @escaping @Sendable (Data) -> Void,
         onExit: @escaping @Sendable (Int32, String) -> Void
     ) throws -> any LogsChildProcess {
         if lock.withLock({ failsToLaunch }) { throw LaunchError() }
-        let child = FakeLogsChild(executable: executable, arguments: arguments, onStdout: onStdout, onExit: onExit)
+        let child = FakeLogsChild(executable: executable, arguments: arguments, label: label, onStdout: onStdout, onExit: onExit)
         lock.withLock { launched.append(child) }
         return child
     }
@@ -59,14 +60,17 @@ nonisolated final class FakeLogsLauncher: LogsProcessLaunching, @unchecked Senda
 nonisolated final class FakeLogsChild: LogsChildProcess, @unchecked Sendable {
     let executable: URL
     let arguments: [String]
+    let label: String
     private let onStdout: @Sendable (Data) -> Void
     private let onExit: @Sendable (Int32, String) -> Void
     private let lock = NSLock()
     private var stops = 0
 
-    init(executable: URL, arguments: [String], onStdout: @escaping @Sendable (Data) -> Void, onExit: @escaping @Sendable (Int32, String) -> Void) {
+    init(executable: URL, arguments: [String], label: String = "log-stream", onStdout: @escaping @Sendable (Data) -> Void,
+         onExit: @escaping @Sendable (Int32, String) -> Void) {
         self.executable = executable
         self.arguments = arguments
+        self.label = label
         self.onStdout = onStdout
         self.onExit = onExit
     }

@@ -38,6 +38,15 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
     /// Nil for this Mac. Written only from the source's status callback (gateway events and the
     /// source's own start, restart and resume), never from view code.
     public private(set) var remoteStatus: RemoteViewStatus?
+    /// The last Load Earlier Records: running, what it loaded, or why not. Nil until one is asked
+    /// for, and again after a hide, a predicate change or Clear.
+    public private(set) var historyStatus: LogsHistoryStatus?
+    /// The row a finished history load scrolls to, published with `historyScrollVersion` so the
+    /// view scrolls from an event-origin change.
+    public private(set) var historyScrollTarget: UInt64?
+    public private(set) var historyScrollVersion = 0
+
+    public var isLoadingHistory: Bool { historyStatus == .loading }
 
     @ObservationIgnored private var ring = LogsRing()
     @ObservationIgnored private let source: any LogsSource
@@ -48,14 +57,20 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
     @ObservationIgnored private var gapPending = false
     /// Set when a remote source reconnects, so the next `.started` adds a disconnected marker.
     @ObservationIgnored private var disconnectPending = false
+    /// The `since` of the last top load that reached all the way back, so the next one continues
+    /// further back instead of repeating it.
+    @ObservationIgnored private var topReach: Date?
+    @ObservationIgnored private var pendingHistory: HistoryLoad?
+    @ObservationIgnored private let now: () -> Date
 
     public var lifecyclePhase: PaneLifecyclePhase { controller.phase }
 
     public init(settings: LogsStreamSettings = LogsStreamSettings(predicate: ""), source: any LogsSource = LocalLogsSource(),
-                server: RemoteServerRef? = nil) {
+                server: RemoteServerRef? = nil, now: @escaping () -> Date = Date.init) {
         self.settings = settings
         self.source = source
         self.server = server
+        self.now = now
         self.status = Self.waitingStatus(for: settings) ?? .paused
         if let remote = source as? RemoteLogsSource {
             remote.onStatus = { [weak self] status in self?.receive(status: status) }
@@ -69,7 +84,7 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
                             now: @escaping () -> Date = Date.init) {
         self.init(settings: settings,
                   source: RemoteLogsSource(server: server, data: data, capabilities: capabilities, now: now),
-                  server: server)
+                  server: server, now: now)
     }
 
     /// A Logs Pane reading `source` with `settings` carried over from the Pane it replaces (Read
@@ -141,6 +156,7 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
         case .applied(_, .suspended):
             if !rows.isEmpty { gapPending = true }
             setSourceRunning(false)
+            endHistory()
             if Self.waitingStatus(for: settings) == nil { status = .paused }
         default:
             break
@@ -152,6 +168,7 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
         if case .applied = result {
             source.stop()
             isSourceRunning = false
+            pendingHistory = nil
         }
     }
 
@@ -160,6 +177,8 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
     /// Streams with `newSettings`: a blank predicate waits for one, one that fails Batty's checks
     /// shows why, and anything else replaces the running `log`.
     public func apply(_ newSettings: LogsStreamSettings) {
+        endHistory()
+        topReach = nil
         guard controller.phase != .tornDown, controller.phase != .notSetUp else {
             settings = newSettings
             status = Self.waitingStatus(for: newSettings) ?? .paused
@@ -190,6 +209,9 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
     }
 
     public func clear() {
+        source.cancelHistory()
+        endHistory()
+        topReach = nil
         ring.removeAll()
         rows = []
         rowsVersion += 1
@@ -203,7 +225,106 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
         isFollowing = following
     }
 
+    /// Why Load Earlier Records is disabled for this Pane (a server whose Belfry can't bound a
+    /// history request), or nil.
+    public var historyUnavailableReason: String? { source.historyUnavailableReason }
+
+    /// Loads the records before the oldest row (`.top`) or in a marker row's gap, from a context
+    /// menu. Never automatic. Turns Follow off so the next batch doesn't scroll away from them.
+    ///
+    /// One load may make up to `LogsHistory.maxPagesPerLoad` requests: when an answer left older
+    /// records of its window out, the next asks for `[since, oldest record)`, and a window refused
+    /// as too large or too slow is halved and asked again, down to `LogsHistory.minimumWindow`.
+    public func loadHistory(_ anchor: LogsHistoryAnchor) {
+        guard controller.phase == .active, isRunnable, !isLoadingHistory, historyUnavailableReason == nil else { return }
+        if anchor == .top, ring.isFull {
+            historyStatus = .paneFull
+            return
+        }
+        guard let window = ring.historyWindow(for: anchor, now: now(), topReach: topReach) else { return }
+        setFollowing(false)
+        historyStatus = .loading
+        let load = HistoryLoad(anchor: anchor, start: window.since, since: window.since, until: window.until)
+        pendingHistory = load
+        requestHistory(load)
+    }
+
+    private func requestHistory(_ load: HistoryLoad) {
+        source.showHistory(LogsHistoryRequest(settings: settings, since: load.since, until: load.until)) { [weak self] result in
+            self?.receive(history: result)
+        }
+    }
+
     // MARK: - Source events
+
+    private func receive(history result: LogsHistoryResult) {
+        guard controller.phase == .active, var load = pendingHistory else { return }
+        let entries: [LogsEntry]
+        let olderLeftOut: UInt64
+        switch result {
+        case .refused(let refusal):
+            if refusal == .tooLarge || refusal == .timedOut, let since = load.halvedSince {
+                load.since = since
+                pendingHistory = load
+                requestHistory(load)
+                return
+            }
+            pendingHistory = nil
+            historyStatus = .refused(refusal)
+            return
+        case .records(let records, let leftOut):
+            entries = records
+            olderLeftOut = leftOut
+        }
+        let merge = ring.insertHistory(entries, anchor: load.anchor, since: load.since, until: load.until,
+                                       olderLeftOut: olderLeftOut, reachedStart: load.since == load.start)
+        if merge.anchorGone {
+            pendingHistory = nil
+            historyStatus = nil
+            return
+        }
+        load.pages += 1
+        load.inserted += merge.inserted
+        if merge.inserted > 0 || merge.markerFilled {
+            publishRows()
+        }
+        let target: UInt64? = if let first = merge.firstInsertedID {
+            first
+        } else if case .marker(let id) = load.anchor, !merge.markerFilled {
+            id
+        } else {
+            nil
+        }
+        if let target {
+            historyScrollTarget = target
+            historyScrollVersion += 1
+        }
+        if olderLeftOut > 0, let oldest = entries.first?.time, oldest > load.since,
+           load.pages < LogsHistory.maxPagesPerLoad, !(load.anchor == .top && ring.isFull) {
+            load.until = oldest
+            pendingHistory = load
+            requestHistory(load)
+            return
+        }
+        pendingHistory = nil
+        switch load.anchor {
+        case .top:
+            if merge.leftOut == 0 { topReach = load.since }
+            if load.inserted == 0, merge.leftOut == 0 {
+                historyStatus = .nothingEarlier
+            } else {
+                historyStatus = .loaded(count: load.inserted, olderLeftOut: merge.leftOut, markerFilled: nil)
+            }
+        case .marker:
+            historyStatus = .loaded(count: load.inserted, olderLeftOut: merge.leftOut, markerFilled: merge.markerFilled)
+        }
+    }
+
+    /// Forgets a load the source has already cancelled (hide, restart) or is about to.
+    private func endHistory() {
+        pendingHistory = nil
+        if historyStatus != nil { historyStatus = nil }
+    }
 
     private func receive(_ event: LogsSourceEvent) {
         guard controller.phase == .active else { return }
@@ -275,5 +396,24 @@ public final class LogsPaneContent: PaneContentLifecycle, RemoteViewStatusReport
         if settings.isPredicateBlank { return .idle }
         if let message = LogsQueryValidation.error(for: settings) { return .invalid(message) }
         return nil
+    }
+}
+
+/// One Load Earlier Records in progress: where it goes, the span it started with, and the window
+/// of the request in flight.
+private struct HistoryLoad {
+    let anchor: LogsHistoryAnchor
+    /// The original window's start; a marker is filled only by an answer that reached it.
+    let start: Date
+    var since: Date
+    var until: Date
+    var pages = 0
+    var inserted = 0
+
+    /// The start of the window's later half, or nil past `LogsHistory.minimumWindow`.
+    var halvedSince: Date? {
+        let half = until.timeIntervalSince(since) / 2
+        guard half >= LogsHistory.minimumWindowInterval else { return nil }
+        return until.addingTimeInterval(-half)
     }
 }

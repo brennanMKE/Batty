@@ -15,6 +15,12 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// message, a limit, a timeout) are delivered as `.refused`, and the connection state goes to
 /// `onStatus`.
 ///
+/// **History** opens its own `logs/1 history` subscription per request, never the stream's (which
+/// may be paused, refused, or shared with other Panes), sends one `show` for `[since, until)` after
+/// `opened`, and cancels the subscription when the answer comes or the request is cancelled. Only
+/// a server listing `ServerCapability.logsShowUntil` is asked: an older one ignores `until` and
+/// would answer its newest records again.
+///
 /// No log line per batch or record: a Pane streaming Batty's own subsystem must not feed itself.
 @MainActor
 public final class RemoteLogsSource: LogsSource {
@@ -48,6 +54,12 @@ public final class RemoteLogsSource: LogsSource {
     /// Set by `interrupted`, so the next `opened` delivers `.reconnected` first.
     private var reconnectPending = false
     private var loggedDecodeFailure = false
+
+    private var historySubscription: (any RemoteDataSubscription)?
+    private var historyRequest: LogsHistoryRequest?
+    private var historyOnResult: (@MainActor (LogsHistoryResult) -> Void)?
+    private var historyTask: Task<Void, Never>?
+    private var historyGeneration = 0
 
     /// `capabilities` gives a server's own capability list by pin, nil while unknown.
     public init(server: RemoteServerRef,
@@ -92,6 +104,7 @@ public final class RemoteLogsSource: LogsSource {
     public func setPaused(_ paused: Bool) {
         guard !isStopped, paused != isPaused else { return }
         isPaused = paused
+        if paused { cancelHistory() }
         guard let subscription else {
             if !paused { begin() }
             return
@@ -107,6 +120,7 @@ public final class RemoteLogsSource: LogsSource {
     public func restart(settings: LogsStreamSettings) {
         guard !isStopped else { return }
         self.settings = settings
+        cancelHistory()
         endSubscription()
         guard !isPaused else { return }
         begin()
@@ -114,6 +128,7 @@ public final class RemoteLogsSource: LogsSource {
 
     public func stop() {
         guard !isStopped else { return }
+        cancelHistory()
         isStopped = true
         endSubscription()
         onEvent = nil
@@ -262,6 +277,167 @@ public final class RemoteLogsSource: LogsSource {
         }
     }
 
+    // MARK: History
+
+    /// The open every history load sends: no params, so the gateway may share it between Panes.
+    public static func historyOpen() -> DataOpen {
+        DataOpen(service: DataServiceName.logs, version: LogsService.version, topic: LogsService.Topic.history)
+    }
+
+    /// `show`'s params for `request`.
+    static func showParams(_ request: LogsHistoryRequest) -> LogShowParams {
+        LogShowParams(query: .predicate(request.settings.predicate), since: LogTime(request.since),
+                      until: LogTime(request.until), limit: request.limit,
+                      level: request.settings.level == .default ? nil : request.settings.level.belfryLevel)
+    }
+
+    /// Nil when the server's info lists `logs/1` for macOS and `logs.showUntil`; otherwise why
+    /// Load Earlier Records isn't offered. Unknown capabilities count as not offered.
+    public var historyUnavailableReason: String? {
+        let capabilities = capabilities(server.pin)
+        switch Self.offer(capabilities) {
+        case .notOffered:
+            return RemoteLogsText.notOffered(server: server.name)
+        case .otherDialect(let dialect):
+            return RemoteLogsText.otherDialect(server: server.name, dialect: dialect)
+        case .macOS, .unknown:
+            break
+        }
+        guard capabilities?.contains(ServerCapability.logsShowUntil) == true else {
+            return LogsHistoryText.needsNewerBelfry(server: server.name)
+        }
+        return nil
+    }
+
+    public func showHistory(_ request: LogsHistoryRequest, onResult: @escaping @MainActor (LogsHistoryResult) -> Void) {
+        guard !isStopped, !isPaused else { return }
+        cancelHistory()
+        if let message = LogsQueryValidation.error(for: request.settings) {
+            onResult(.refused(.badQuery(message)))
+            return
+        }
+        if let reason = historyUnavailableReason {
+            onResult(.refused(.unavailable(reason)))
+            return
+        }
+        historyGeneration += 1
+        let captured = historyGeneration
+        let subscription = data.subscribe(server: server, open: Self.historyOpen(), paused: false) { [weak self] event in
+            self?.handleHistory(event, generation: captured)
+        }
+        guard let subscription else {
+            onResult(.refused(.unavailable(RemoteViewStatusText.gateOff(server: server.name))))
+            return
+        }
+        logger.info("logs/1 history on \(self.server.logLabel, privacy: .public), level \(request.settings.level.rawValue, privacy: .public), predicate \(request.settings.predicate, privacy: .private)")
+        historySubscription = subscription
+        historyRequest = request
+        historyOnResult = onResult
+    }
+
+    public func cancelHistory() {
+        guard historySubscription != nil || historyOnResult != nil else { return }
+        historyGeneration += 1
+        endHistory()
+    }
+
+    private func endHistory() {
+        historyTask?.cancel()
+        historyTask = nil
+        historySubscription?.cancel()
+        historySubscription = nil
+        historyRequest = nil
+        historyOnResult = nil
+    }
+
+    private func finishHistory(_ result: LogsHistoryResult, generation captured: Int) {
+        guard captured == historyGeneration else { return }
+        let onResult = historyOnResult
+        historyGeneration += 1
+        endHistory()
+        onResult?(result)
+    }
+
+    private func handleHistory(_ event: RemoteDataEvent, generation captured: Int) {
+        guard captured == historyGeneration, !isStopped else { return }
+        switch event {
+        case .opened:
+            guard historyTask == nil, let subscription = historySubscription, let request = historyRequest else { return }
+            let params: JSONValue
+            do {
+                params = try JSONValue(encoding: Self.showParams(request))
+            } catch {
+                finishHistory(.refused(.failed(error.localizedDescription)), generation: captured)
+                return
+            }
+            let name = server.name
+            historyTask = Task { [weak self] in
+                let answer: JSONValue
+                do throws(RemoteTerminalError) {
+                    answer = try await subscription.request(DataRequest(name: LogsService.Request.show, params: params))
+                } catch {
+                    guard let self, let refusal = Self.historyRefusal(error, server: name) else { return }
+                    logger.info("logs/1 show on \(self.server.logLabel, privacy: .public) refused: \(error.kind.rawValue, privacy: .public)")
+                    self.finishHistory(.refused(refusal), generation: captured)
+                    return
+                }
+                guard let self else { return }
+                let batch: LogBatch
+                do {
+                    batch = try answer.decode(LogBatch.self)
+                } catch {
+                    logger.error("logs/1 show answer from \(self.server.logLabel, privacy: .public) didn't decode")
+                    self.finishHistory(.refused(.failed(RemoteLogsText.unreadableHistory(server: name))), generation: captured)
+                    return
+                }
+                logger.info("logs/1 show on \(self.server.logLabel, privacy: .public) answered \(batch.records.count, privacy: .public) records, \(batch.dropped, privacy: .public) older left out")
+                self.finishHistory(.records(batch.records.map(LogsEntry.init), olderLeftOut: batch.dropped), generation: captured)
+            }
+        case .snapshot, .events:
+            break
+        case .interrupted(let error, _, _):
+            finishHistory(.refused(.unavailable(error.message)), generation: captured)
+        case .notPermitted:
+            finishHistory(.refused(.unavailable(RemoteLogsText.notPermitted(server: server.name))), generation: captured)
+        case .ended(let error):
+            let refusal = Self.historyRefusal(error, server: server.name) ?? .unavailable(error.message)
+            finishHistory(.refused(refusal), generation: captured)
+        }
+    }
+
+    /// What a failed `show` (or a history open refused or ended) means to the Pane; nil for
+    /// `.cancelled`, which is silent.
+    static func historyRefusal(_ error: RemoteTerminalError,
+                               server: String = RemoteTerminalError.genericServerName) -> LogsHistoryRefusal? {
+        let serverMessage = error.serverMessage.flatMap { $0.isEmpty ? nil : $0 }
+        switch error.kind {
+        case .cancelled:
+            return nil
+        case .rateLimited:
+            switch error.serverReason {
+            case DataErrorReason.showBusy?: return .busy
+            case DataErrorReason.showTooLarge?: return .tooLarge
+            case .some: return .otherLimit
+            case nil: break
+            }
+            guard let serverMessage else { return .otherLimit }
+            if serverMessage.contains(LogsHistoryText.busyMarker) { return .busy }
+            if serverMessage.contains(LogsHistoryText.tooLargeMarker) { return .tooLarge }
+            return .otherLimit
+        case .timedOut:
+            return .timedOut
+        case .invalidRequest:
+            return .badQuery(serverMessage ?? error.message)
+        case .serverError:
+            return .failed(serverMessage ?? error.message)
+        case .notPermitted where error.serverCode == DataErrorCode.notPermitted.rawValue
+            || error.serverCode == DataEndReason.permissionRemoved.rawValue:
+            return .unavailable(RemoteLogsText.notPermitted(server: server))
+        default:
+            return .unavailable(error.message)
+        }
+    }
+
     // Deliberately no `deinit` cleanup: release happens synchronously in `stop()`
     // (`docs/pane-view-lifecycle.md` §5, the #0289 lesson).
 }
@@ -325,6 +501,11 @@ public nonisolated enum RemoteLogsText {
     public static func timedOut(server: String) -> String {
         String(localized: "\(server)'s log didn't start within 10 seconds.",
                comment: "Remote Logs Pane: the server's log process didn't start in time")
+    }
+
+    public static func unreadableHistory(server: String) -> String {
+        String(localized: "\(server)'s log history didn't arrive in a form Batty can read.",
+               comment: "Remote Logs Pane: a history answer from the server didn't decode; the server")
     }
 
     public static func onServer(_ message: String, server: String) -> String {

@@ -163,4 +163,192 @@ nonisolated struct LogsRingTests {
         #expect(ring.rows.last?.kind == .gap)
         #expect(ring.rows.last?.id == 1)
     }
+
+    // MARK: History
+
+    private static let t0: TimeInterval = 1_850_000_000
+
+    private static func at(_ seconds: TimeInterval, _ message: String? = nil) -> LogsEntry {
+        LogsEntry(time: Date(timeIntervalSince1970: t0 + seconds), level: "info", process: "example", pid: 1,
+                  message: message ?? "m\(seconds)")
+    }
+
+    private static func date(_ seconds: TimeInterval) -> Date {
+        Date(timeIntervalSince1970: t0 + seconds)
+    }
+
+    private static func messages(_ ring: LogsRing) -> [String] {
+        ring.rows.map { row in
+            switch row.kind {
+            case .record(let entry): entry.message
+            case .gap: "gap"
+            case .disconnected: "disconnected"
+            case .skipped(let count): "skipped \(count)"
+            }
+        }
+    }
+
+    @Test func topWindowEndsAtTheOldestRecordAndReachesBackFifteenMinutes() throws {
+        var ring = LogsRing()
+        ring.append([Self.at(1_000), Self.at(1_005)], dropped: 3)
+        let window = try #require(ring.historyWindow(for: .top, now: Self.date(2_000), topReach: nil))
+        #expect(window.until == Self.date(1_000))
+        #expect(window.since == Self.date(1_000 - 900))
+    }
+
+    @Test func topWindowOnAnEmptyRingEndsNow() throws {
+        let ring = LogsRing()
+        let window = try #require(ring.historyWindow(for: .top, now: Self.date(2_000), topReach: nil))
+        #expect(window.until == Self.date(2_000))
+        #expect(window.since == Self.date(1_100))
+    }
+
+    @Test func topWindowContinuesFromTheReach() throws {
+        var ring = LogsRing()
+        ring.append([Self.at(1_000)], dropped: 0)
+        let window = try #require(ring.historyWindow(for: .top, now: Self.date(2_000), topReach: Self.date(100)))
+        #expect(window.until == Self.date(100))
+        #expect(window.since == Self.date(-800))
+    }
+
+    @Test func markerWindowSpansTheRecordsAroundIt() throws {
+        var ring = LogsRing()
+        ring.append([Self.at(10)], dropped: 0)
+        ring.appendGap()
+        ring.append([Self.at(50)], dropped: 0)
+        let window = try #require(ring.historyWindow(for: .marker(id: 1), now: Self.date(2_000), topReach: nil))
+        #expect(window.since == Self.date(10))
+        #expect(window.until == Self.date(50))
+    }
+
+    @Test func markerWindowWithNothingBelowEndsNow() throws {
+        var ring = LogsRing()
+        ring.append([Self.at(10)], dropped: 0)
+        ring.appendDisconnected()
+        let window = try #require(ring.historyWindow(for: .marker(id: 1), now: Self.date(2_000), topReach: nil))
+        #expect(window.since == Self.date(10))
+        #expect(window.until == Self.date(2_000))
+    }
+
+    @Test func windowForAGoneMarkerIsNil() {
+        var ring = LogsRing()
+        ring.append([Self.at(10)], dropped: 0)
+        #expect(ring.historyWindow(for: .marker(id: 42), now: Self.date(2_000), topReach: nil) == nil)
+    }
+
+    @Test func historyAtTheTopKeepsOnlyRecordsBeforeTheOldestRowInOrder() {
+        var ring = LogsRing()
+        ring.append([Self.at(100, "live")], dropped: 0)
+        let merge = ring.insertHistory([Self.at(10, "a"), Self.at(20, "b"), Self.at(100, "at-until"), Self.at(150, "after")],
+                                       anchor: .top, since: Self.date(0), until: Self.date(100), olderLeftOut: 0)
+        #expect(Self.messages(ring) == ["a", "b", "live"])
+        #expect(merge.inserted == 2)
+        #expect(merge.leftOut == 0)
+    }
+
+    @Test func historyDropsRecordsAlreadyInTheRingByKey() {
+        var ring = LogsRing()
+        ring.append([Self.at(50, "same"), Self.at(60, "live")], dropped: 0)
+        ring.appendGap()
+        ring.append([Self.at(90, "later")], dropped: 0)
+        let merge = ring.insertHistory([Self.at(60, "live"), Self.at(60, "different"), Self.at(70, "new")],
+                                       anchor: .marker(id: 2), since: Self.date(60), until: Self.date(90), olderLeftOut: 0)
+        #expect(Self.messages(ring) == ["same", "live", "different", "new", "later"])
+        #expect(merge.inserted == 2)
+    }
+
+    @Test func historyOutsideTheWindowIsDropped() {
+        var ring = LogsRing()
+        ring.append([Self.at(100, "live")], dropped: 0)
+        let merge = ring.insertHistory([Self.at(5, "early"), Self.at(15, "in"), Self.at(100, "edge")],
+                                       anchor: .top, since: Self.date(10), until: Self.date(100), olderLeftOut: 0)
+        #expect(Self.messages(ring) == ["in", "live"])
+        #expect(merge.inserted == 1)
+    }
+
+    @Test func historyAtTheTopIsLimitedToTheRoomAndCountsTheRest() {
+        var ring = LogsRing(capacity: 4)
+        ring.append([Self.at(100, "live")], dropped: 0)
+        let merge = ring.insertHistory((0..<5).map { Self.at(Double($0), "h\($0)") }, anchor: .top,
+                                       since: Self.date(0), until: Self.date(100), olderLeftOut: 2)
+        #expect(Self.messages(ring) == ["h2", "h3", "h4", "live"])
+        #expect(merge.inserted == 3)
+        #expect(merge.leftOut == 4)
+    }
+
+    @Test func historyAtTheTopOfAFullRingInsertsNothing() {
+        var ring = LogsRing(capacity: 2)
+        ring.append([Self.at(100), Self.at(101)], dropped: 0)
+        #expect(ring.isFull)
+        let merge = ring.insertHistory([Self.at(1, "old")], anchor: .top, since: Self.date(0), until: Self.date(100),
+                                       olderLeftOut: 0)
+        #expect(merge.inserted == 0)
+        #expect(merge.leftOut == 1)
+        #expect(ring.rows.count == 2)
+    }
+
+    @Test func historyIntoAMarkerGoesRightAfterItAndRemovesItWhenComplete() {
+        var ring = LogsRing()
+        ring.append([Self.at(10, "before")], dropped: 0)
+        ring.appendGap()
+        ring.append([Self.at(50, "after")], dropped: 0)
+        let merge = ring.insertHistory([Self.at(20, "x"), Self.at(30, "y")], anchor: .marker(id: 1),
+                                       since: Self.date(10), until: Self.date(50), olderLeftOut: 0)
+        #expect(Self.messages(ring) == ["before", "x", "y", "after"])
+        #expect(merge.markerFilled)
+        #expect(merge.inserted == 2)
+    }
+
+    @Test func historyIntoAMarkerKeepsItWhenOlderRecordsWereLeftOut() {
+        var ring = LogsRing()
+        ring.append([Self.at(10, "before")], dropped: 0)
+        ring.appendGap()
+        ring.append([Self.at(50, "after")], dropped: 0)
+        let merge = ring.insertHistory([Self.at(40, "y")], anchor: .marker(id: 1),
+                                       since: Self.date(10), until: Self.date(50), olderLeftOut: 5)
+        #expect(Self.messages(ring) == ["before", "gap", "y", "after"])
+        #expect(!merge.markerFilled)
+    }
+
+    @Test func historyIntoAMarkerKeepsItWhenTheWindowWasNarrowed() {
+        var ring = LogsRing()
+        ring.append([Self.at(10, "before")], dropped: 0)
+        ring.appendGap()
+        ring.append([Self.at(50, "after")], dropped: 0)
+        let merge = ring.insertHistory([Self.at(40, "y")], anchor: .marker(id: 1),
+                                       since: Self.date(30), until: Self.date(50), olderLeftOut: 0, reachedStart: false)
+        #expect(Self.messages(ring) == ["before", "gap", "y", "after"])
+        #expect(!merge.markerFilled)
+    }
+
+    @Test func historyIntoATrimmedMarkerReportsAnchorGone() {
+        var ring = LogsRing(capacity: 2)
+        ring.appendGap()
+        ring.append([Self.at(10), Self.at(11)], dropped: 0)
+        let before = ring.rows
+        let merge = ring.insertHistory([Self.at(5)], anchor: .marker(id: 0), since: Self.date(0), until: Self.date(10),
+                                       olderLeftOut: 0)
+        #expect(merge.anchorGone)
+        #expect(ring.rows == before)
+    }
+
+    @Test func insertedRowsGetFreshUniqueIDs() {
+        var ring = LogsRing()
+        ring.append([Self.at(100), Self.at(101)], dropped: 0)
+        let merge = ring.insertHistory([Self.at(1), Self.at(2)], anchor: .top, since: Self.date(0), until: Self.date(100),
+                                       olderLeftOut: 0)
+        #expect(ring.rows.map(\.id) == [2, 3, 0, 1])
+        #expect(merge.firstInsertedID == 2)
+        #expect(Set(ring.rows.map(\.id)).count == ring.rows.count)
+    }
+
+    @Test func markerInsertTrimsTheOldestRowsPastCapacity() {
+        var ring = LogsRing(capacity: 4)
+        ring.append([Self.at(10, "a"), Self.at(11, "b")], dropped: 0)
+        ring.appendGap()
+        ring.append([Self.at(50, "c")], dropped: 0)
+        _ = ring.insertHistory([Self.at(20, "x"), Self.at(30, "y")], anchor: .marker(id: 2),
+                               since: Self.date(11), until: Self.date(50), olderLeftOut: 0)
+        #expect(Self.messages(ring) == ["b", "x", "y", "c"])
+    }
 }

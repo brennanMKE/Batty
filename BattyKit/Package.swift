@@ -46,8 +46,8 @@ let package = Package(
             revision: "5b06b811c0f5313b6b84bbef98c635a630638c38"
         ),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
-        // Belfry pin: logs/1 and the logs permission (#0884); close codes and grant reconnects (#0900, Belfry 0072 and 0074); symlink-safe protected-path walk (#0904, Belfry 0075); limit refusal reasons and the case-insensitive protected-folder check (#0886, Belfry 0076 and 0077); ifUncontrolled stream attach, its capability, `controlledBy` and the status key hash (#0912, Belfry 0078, 0079, 0081 and 0082); the pid start time (#0880, Belfry 0083). The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", revision: "76562f802f4691112851e599c9e16bdb07ae4b82"),
+        // Belfry pin: logs/1 and the logs permission (#0884); close codes and grant reconnects (#0900, Belfry 0072 and 0074); symlink-safe protected-path walk (#0904, Belfry 0075); limit refusal reasons and the case-insensitive protected-folder check (#0886, Belfry 0076 and 0077); ifUncontrolled stream attach, its capability, `controlledBy` and the status key hash (#0912, Belfry 0078, 0079, 0081 and 0082); the pid start time (#0880, Belfry 0083); the `until` bound on logs/1 show and its `logs.showUntil` capability (#0906, Belfry 0085). The app and BattyKit link BelfryProtocol only.
+        .package(url: "https://github.com/brennanMKE/Belfry", revision: "f28bc8047cea03049d6d2b51c2a0ea15fc854eb6"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)
