@@ -39,6 +39,9 @@ struct ProjectDraft: Equatable {
     /// Carried through; captured by Update Project, not edited here.
     var notificationsMuted = false
     var paneListExpanded = false
+    /// Edited by the Remote rows; nil opens on this Mac only.
+    var remote: ProjectRemote?
+    var opensOn: ProjectOpensOn = .thisMac
     /// Messages about parts of a captured Session that could not be kept as
     /// they were (a folder outside the root), shown as warnings until the
     /// field or the structure around it is edited. Not part of the Project.
@@ -69,6 +72,8 @@ struct ProjectDraft: Equatable {
         theme = project.theme
         notificationsMuted = project.notificationsMuted
         paneListExpanded = project.paneListExpanded
+        remote = project.remote
+        opensOn = project.opensOn
     }
 
     init(
@@ -181,8 +186,18 @@ struct ProjectDraft: Equatable {
             sharedImage: sharedImage,
             theme: theme?.normalized,
             notificationsMuted: notificationsMuted,
-            paneListExpanded: paneListExpanded
+            paneListExpanded: paneListExpanded,
+            remote: normalizedRemote,
+            opensOn: opensOn
         )
+    }
+
+    /// The server's pin empty means no remote; the folder is trimmed and
+    /// otherwise kept as typed, since it names a path on the server.
+    private var normalizedRemote: ProjectRemote? {
+        guard var remote, !remote.serverKeyHash.isEmpty else { return nil }
+        remote.rootPath = remote.rootPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return remote
     }
 }
 

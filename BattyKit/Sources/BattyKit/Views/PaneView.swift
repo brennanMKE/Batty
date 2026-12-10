@@ -742,6 +742,23 @@ public struct PaneView: View {
                     NSSound.beep()
                 }
             },
+        ] + newLocalTabItem(appStore: appStore, paneID: paneID)
+    }
+
+    /// Offered only in a Session whose Project opens on a server, where
+    /// New Tab makes a remote one.
+    private static func newLocalTabItem(appStore: AppStateStore, paneID: UUID) -> [SlidingTabBarAddMenuItem] {
+        guard let (window, session) = appStore.locate(paneID: paneID), session.remoteHome != nil else { return [] }
+        return [
+            SlidingTabBarAddMenuItem(
+                id: "newLocalTab",
+                title: String(localized: "New Local Tab", comment: "Tab bar + context menu: add a Tab on this Mac in a Session whose Project opens on a server"),
+                systemImage: "laptopcomputer",
+                accessibilityIdentifier: "tab-bar-plus.newLocalTab"
+            ) { [weak appStore, weak window] in
+                guard let window else { return }
+                appStore?.newLocalTab(in: window, paneID: paneID)
+            },
         ]
     }
 

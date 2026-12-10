@@ -167,3 +167,27 @@ struct RemoteCreateMemoryTests {
         #expect(RemoteCreateMemory.defaultServerPin(defaults) == "aa11")
     }
 }
+
+extension RemoteCreateRuleTests {
+    @Test func projectServerComesBetweenSourceAndDefault() {
+        let fromProject = RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source(), projectPin: "cc33", defaultPin: "bb22", lastUsedPin: "aa11")
+        #expect(fromProject == Self.kim)
+        let fromSource = RemoteCreateRule.server(creatable: Self.all, explicit: nil, source: source("aa11", "/x"), projectPin: "cc33", defaultPin: "bb22", lastUsedPin: nil)
+        #expect(fromSource == Self.gordon)
+        let projectCantCreate = RemoteCreateRule.server(creatable: [Self.gordon, Self.joe], explicit: nil, source: source(), projectPin: "cc33", defaultPin: "bb22", lastUsedPin: nil)
+        #expect(projectCantCreate == Self.joe)
+    }
+
+    @Test func projectFolderComesAfterSourceFolderAndBeforeLastFolder() {
+        let project = RemoteCreateRule.ProjectHome(pin: "bb22", folder: "~/Developer/Batty")
+        #expect(RemoteCreateRule.folder(serverPin: "bb22", source: source("bb22", "/srv/app"), project: project, lastFolder: "/var/last", home: home) == "/srv/app")
+        #expect(RemoteCreateRule.folder(serverPin: "bb22", source: source(), project: project, lastFolder: "/var/last", home: home) == "~/Developer/Batty")
+        #expect(RemoteCreateRule.folder(serverPin: "bb22", source: source(nil, home + "/local"), project: project, lastFolder: "/var/last", home: home) == "~/Developer/Batty",
+                "a local Tab's folder doesn't name a folder on the Project's server")
+    }
+
+    @Test func projectFolderIgnoredForAnotherServer() {
+        let project = RemoteCreateRule.ProjectHome(pin: "bb22", folder: "~/Developer/Batty")
+        #expect(RemoteCreateRule.folder(serverPin: "aa11", source: source(), project: project, lastFolder: "/var/last", home: home) == "/var/last")
+    }
+}

@@ -20,6 +20,7 @@ enum ProjectEditorField: Hashable {
     case tabBackground(slot: Int, tab: Int)
     case paneBackground(slot: Int)
     case theme
+    case remoteFolder
 }
 
 /// A move away from the current draft that the unsaved-changes question
@@ -132,6 +133,12 @@ final class ProjectEditorViewModel {
     /// A stored Project was loaded for editing: the user action that may fetch
     /// its Tabs' images.
     @ObservationIgnored var projectLoaded: @MainActor (Project) -> Void
+    /// The paired Belfry servers, for the Remote popup.
+    @ObservationIgnored private let remoteServers: @MainActor () -> [RemoteServerRef]
+    /// The Remote Terminals gate: the flag and the user's opt-in.
+    @ObservationIgnored private let remoteGateOpen: @MainActor () -> Bool
+    /// Folders used recently on a server (by pin), newest first.
+    @ObservationIgnored private let recentRemoteFolders: @MainActor (String) -> [String]
 
     private(set) var draft: ProjectDraft?
     private var baseline: Project?
@@ -177,9 +184,15 @@ final class ProjectEditorViewModel {
         sharedImagesAvailable: Bool = false,
         tabImageIdentity: TabImageIdentity? = nil,
         featureFlags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
-        projectLoaded: @escaping @MainActor (Project) -> Void = { _ in }
+        projectLoaded: @escaping @MainActor (Project) -> Void = { _ in },
+        remoteServers: @escaping @MainActor () -> [RemoteServerRef] = { [] },
+        remoteGateOpen: @escaping @MainActor () -> Bool = { false },
+        recentRemoteFolders: @escaping @MainActor (String) -> [String] = { _ in [] }
     ) {
         self.featureFlags = featureFlags
+        self.remoteServers = remoteServers
+        self.remoteGateOpen = remoteGateOpen
+        self.recentRemoteFolders = recentRemoteFolders
         self.tabImageIdentity = tabImageIdentity
         self.projectLoaded = projectLoaded
         self.sharedImagesMessage = sharedImagesMessage
@@ -393,6 +406,90 @@ final class ProjectEditorViewModel {
         draft?.theme = value
     }
 
+    // MARK: - Remote
+
+    /// One entry of the Remote popup.
+    struct RemoteServerChoice: Identifiable, Equatable {
+        let pin: String
+        let title: String
+        let isPaired: Bool
+        var id: String { pin }
+    }
+
+    /// Shown with the gate open and a paired server, or when the Project
+    /// already names a server, so a remote is never hidden from its owner.
+    var showsRemoteRows: Bool {
+        (remoteGateOpen() && !remoteServers().isEmpty) || (featureFlags.remoteTerminals && draft?.remote != nil)
+    }
+
+    /// Each paired server, then the draft's server when this Mac isn't
+    /// paired with it. None is the view's own first item.
+    var remoteServerChoices: [RemoteServerChoice] {
+        var choices = remoteServers().map { RemoteServerChoice(pin: $0.pin, title: $0.name, isPaired: true) }
+        if let remote = draft?.remote, !choices.contains(where: { $0.pin == remote.serverKeyHash }) {
+            let name = remote.serverName.isEmpty ? String(remote.serverKeyHash.prefix(8)) : remote.serverName
+            choices.append(RemoteServerChoice(
+                pin: remote.serverKeyHash,
+                title: String(localized: "\(name) (not paired on this Mac)", comment: "Project Editor: Remote popup entry for a server this Mac isn't paired with; the argument is its name"),
+                isPaired: false))
+        }
+        return choices
+    }
+
+    /// The draft's server as this Mac names it: the paired short name, else
+    /// the name the Project stored.
+    var remoteServerName: String? {
+        guard let remote = draft?.remote else { return nil }
+        return remoteServers().first { $0.pin == remote.serverKeyHash }?.name ?? remote.serverName
+    }
+
+    var remoteServerIsPaired: Bool {
+        guard let remote = draft?.remote else { return false }
+        return remoteServers().contains { $0.pin == remote.serverKeyHash }
+    }
+
+    var recentRemoteFolderChoices: [String] {
+        guard let pin = draft?.remote?.serverKeyHash else { return [] }
+        return recentRemoteFolders(pin)
+    }
+
+    /// Nil clears the remote. Choosing a server for a Shared Project
+    /// suggests opening it there; a local Project keeps opening on this Mac.
+    func setRemoteServer(pin: String?) {
+        guard var current = draft else { return }
+        guard let pin, !pin.isEmpty else {
+            guard current.remote != nil || current.opensOn != .thisMac else { return }
+            current.remote = nil
+            current.opensOn = .thisMac
+            draft = current
+            return
+        }
+        guard current.remote?.serverKeyHash != pin else { return }
+        let name = remoteServers().first { $0.pin == pin }?.name ?? current.remote?.serverName ?? ""
+        if var remote = current.remote {
+            remote.serverKeyHash = pin
+            remote.serverName = name
+            current.remote = remote
+        } else {
+            let root = ProjectDraft.normalizedRoot(current.rootPath)
+            let prefill = RemoteFolderPrefill.folder(forLocalPath: root.isEmpty ? nil : root)
+            let folder = prefill.isEmpty ? recentRemoteFolders(pin).first ?? "" : prefill
+            current.remote = ProjectRemote(serverKeyHash: pin, serverName: name, rootPath: folder)
+            if current.isShared { current.opensOn = .remote }
+        }
+        draft = current
+    }
+
+    func setRemoteRoot(_ path: String) {
+        guard draft?.remote != nil, draft?.remote?.rootPath != path else { return }
+        draft?.remote?.rootPath = path
+    }
+
+    func setOpensOn(_ value: ProjectOpensOn) {
+        guard draft?.remote != nil, draft?.opensOn != value else { return }
+        draft?.opensOn = value
+    }
+
     /// Set only while a Shared Project's image hasn't arrived on this Mac.
     var sharedImageCaption: String? {
         guard sharedImagesAvailable, draft?.isShared == true, case .named(let digest, let name)? = draft?.sharedImage,
@@ -426,7 +523,8 @@ final class ProjectEditorViewModel {
                 path == projectPath ? backgroundImageState : tabImageStates[path] ?? .none
             },
             captureNotes: draft.captureNotes,
-            flags: featureFlags)
+            flags: featureFlags,
+            remoteGateOpen: remoteGateOpen())
     }
 
     static func commandProblem(_ command: String) -> String? {
@@ -883,6 +981,11 @@ final class ProjectEditorViewModel {
             project.customSymbolName = stored.customSymbolName
         }
         if project.theme == baseline.theme, stored.theme != baseline.theme { project.theme = stored.theme }
+        if project.remote == baseline.remote, project.opensOn == baseline.opensOn,
+           stored.remote != baseline.remote || stored.opensOn != baseline.opensOn {
+            project.remote = stored.remote
+            project.opensOn = stored.opensOn
+        }
         if project.background == baseline.background, project.sharedImage == baseline.sharedImage,
            stored.background != baseline.background || stored.sharedImage != baseline.sharedImage {
             project.background = stored.background

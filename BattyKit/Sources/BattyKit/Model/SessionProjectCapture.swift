@@ -65,6 +65,7 @@ struct SessionProjectCapture: Equatable {
         session: SessionRuntime,
         root requestedRoot: String? = nil,
         homeDirectory: String = NSHomeDirectory(),
+        remote: ProjectRemote? = nil,
         gitDirectory: @MainActor (PaneRuntime) -> String? = { ($0.content as? GitStatusPaneContent)?.directoryPath }
     ) -> SessionProjectCapture {
         let tree = session.tree
@@ -109,7 +110,20 @@ struct SessionProjectCapture: Equatable {
                 tabIDs[slot] = pane.tabs.map(\.id)
                 let tabs = pane.tabs.enumerated().map { index, tab -> ProjectTab in
                     var directory = "."
-                    if let cwd = workingDirectory(of: tab) {
+                    // In a Session of a Project that opens on a server, a
+                    // remote Tab's folder is relative to the server folder.
+                    if let remote, tab.isRemote {
+                        let cwd = tab.workingDirectory ?? tab.remote?.metadata?.workingDirectory
+                        if tab.remote?.server.pin == remote.serverKeyHash, let cwd,
+                           let relative = remoteRelativePath(of: cwd, in: remote.rootPath) {
+                            directory = relative
+                        } else {
+                            notes[.tabDirectory(slot: slot, tab: index)] = String(
+                                localized: "This Tab was working on another server or outside the Project's folder there, so it is set to that folder.",
+                                comment: "Project Editor: a captured remote Tab whose folder is outside the Project's remote folder"
+                            )
+                        }
+                    } else if let cwd = workingDirectory(of: tab) {
                         if let relative = relativePath(of: cwd, in: root) {
                             directory = relative
                         } else {
@@ -285,6 +299,25 @@ struct SessionProjectCapture: Equatable {
         let resolvedCandidate = URL(fileURLWithPath: candidate).resolvingSymlinksInPath().path
         let resolvedBase = URL(fileURLWithPath: base).resolvingSymlinksInPath().path
         return lexicalRelativePath(resolvedCandidate, in: resolvedBase)
+    }
+
+    /// `path` relative to a folder on a server, lexically. A `~/…` root
+    /// also matches an absolute path under a `/Users/<name>` or
+    /// `/home/<name>` home, since a server reports absolute folders.
+    static func remoteRelativePath(of path: String, in root: String) -> String? {
+        func standardized(_ value: String) -> String {
+            guard value == "~" || value.hasPrefix("~/") else { return Project.standardizedRoot(value) }
+            let rest = Project.standardizedRoot("/" + value.dropFirst())
+            return rest == "/" ? "~" : "~" + rest
+        }
+        let base = standardized(root)
+        let candidate = standardized(path)
+        if let relative = lexicalRelativePath(candidate, in: base) { return relative }
+        guard base.hasPrefix("~"), candidate.hasPrefix("/") else { return nil }
+        let parts = candidate.split(separator: "/")
+        guard parts.count >= 2, parts[0] == "Users" || parts[0] == "home" else { return nil }
+        let rest = parts.dropFirst(2).joined(separator: "/")
+        return lexicalRelativePath(rest.isEmpty ? "~" : "~/" + rest, in: base)
     }
 
     private static func lexicalRelativePath(_ path: String, in root: String) -> String? {

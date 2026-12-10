@@ -37,6 +37,10 @@ struct ProjectPickerCard: Identifiable, Equatable {
     let lastOpenedAt: Date?
     let isShared: Bool
     let rootIsMissing: Bool
+    /// The server's name when the Project opens there and Remote Terminals
+    /// is on; nil otherwise.
+    var opensOnServer: String? = nil
+    var serverIsPaired = false
 
     var drawnColor: Color { ProjectAppearance.color(palette: color, customHex: customColorHex) }
     var systemName: String { ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName) }
@@ -85,6 +89,9 @@ struct ProjectPickerModel: Equatable {
     private let homeDirectory: String
     private let flags: FeatureFlags
     private let rootCache: RootExistenceCache
+    /// The Remote Terminals gate and the paired servers, read once when the
+    /// picker opens. Nil with the gate closed.
+    private let remoteServers: [RemoteServerRef]?
 
     /// Answers whether a root folder exists, once per root, and shares the
     /// answers across every copy of the model (`refreshed` returns copies),
@@ -113,8 +120,10 @@ struct ProjectPickerModel: Equatable {
         openProjectIDs: Set<UUID>,
         homeDirectory: String,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
-        rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) }
+        rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
+        remoteServers: [RemoteServerRef]? = nil
     ) {
+        self.remoteServers = remoteServers
         let ranked = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
         self.projects = ranked
         self.openProjectIDs = openProjectIDs
@@ -369,7 +378,15 @@ struct ProjectPickerModel: Equatable {
             slots: zip(frames, panes).map { ProjectPickerCard.Slot(frame: $0, kind: ProjectEditorViewModel.editorKind($1.kind, flags: flags)) },
             lastOpenedAt: project.lastOpenedAt,
             isShared: project.isShared,
-            rootIsMissing: rootCache.isMissing(project.rootPath)
+            rootIsMissing: rootCache.isMissing(project.rootPath),
+            opensOnServer: opensOnServer(project)?.name,
+            serverIsPaired: opensOnServer(project)?.paired ?? false
         )
+    }
+
+    private func opensOnServer(_ project: Project) -> (name: String, paired: Bool)? {
+        guard let remoteServers, project.opensRemotely, let remote = project.remote else { return nil }
+        if let paired = remoteServers.first(where: { $0.pin == remote.serverKeyHash }) { return (paired.name, true) }
+        return (remote.serverName, false)
     }
 }

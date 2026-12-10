@@ -550,7 +550,10 @@ private struct ProjectHeaderFields: View {
                     Button("Choose\u{2026}") { chooseRoot() }
                         .accessibilityIdentifier("project-editor.root.choose")
                 }
-                FieldMessages(error: validation.errors[.root], warning: nil, identifier: "project-editor.root")
+                FieldMessages(error: validation.errors[.root], warning: validation.warnings[.root], identifier: "project-editor.root")
+                if model.showsRemoteRows {
+                    ProjectRemoteRows(model: model, validation: validation)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -581,6 +584,88 @@ private struct ProjectHeaderFields: View {
 
     private func chooseRoot() {
         ProjectEditorPanels.chooseRoot(for: model)
+    }
+}
+
+/// The Remote popup, Remote folder and Open on rows. Shown only when the
+/// model's `showsRemoteRows` says so; every write is a user action.
+private struct ProjectRemoteRows: View {
+    let model: ProjectEditorViewModel
+    let validation: ProjectEditorValidation
+    @Environment(\.openSettings) private var openSettings
+
+    private var serverPin: Binding<String> {
+        Binding(get: { model.draft?.remote?.serverKeyHash ?? "" }, set: { model.setRemoteServer(pin: $0.isEmpty ? nil : $0) })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Remote").font(.caption).foregroundStyle(.secondary)
+                Picker("Remote", selection: serverPin) {
+                    Text("None", comment: "Project Editor: Remote popup entry for no server").tag("")
+                    ForEach(model.remoteServerChoices) { choice in
+                        Text(choice.title).tag(choice.pin)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("project-editor.remote.server")
+                if model.draft?.remote != nil, !model.remoteServerIsPaired {
+                    Button("Pair\u{2026}") { openSettings() }
+                        .accessibilityIdentifier("project-editor.remote.pair")
+                }
+            }
+            if let name = model.remoteServerName {
+                HStack(spacing: 8) {
+                    Text("Remote folder").font(.caption).foregroundStyle(.secondary)
+                    TextField("Remote folder", text: Binding(get: { model.draft?.remote?.rootPath ?? "" }, set: { model.setRemoteRoot($0) }), prompt: Text("~/Developer/Batty"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.body, design: .monospaced))
+                        .accessibilityIdentifier("project-editor.remote.folder")
+                    let recent = model.recentRemoteFolderChoices
+                    if !recent.isEmpty {
+                        Menu {
+                            ForEach(recent, id: \.self) { folder in
+                                Button(folder) { model.setRemoteRoot(folder) }
+                            }
+                        } label: {
+                            Image(systemName: "clock")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help(String(localized: "Recent folders on \(name)", comment: "Project Editor: help for the recent remote folders menu; the argument is the server's name"))
+                        .accessibilityIdentifier("project-editor.remote.folder.recent")
+                    }
+                }
+                FieldMessages(error: validation.errors[.remoteFolder], warning: nil, identifier: "project-editor.remote.folder")
+                HStack(spacing: 8) {
+                    Text("Open on").font(.caption).foregroundStyle(.secondary)
+                    Picker("Open on", selection: Binding(get: { model.draft?.opensOn ?? .thisMac }, set: { model.setOpensOn($0) })) {
+                        Text("This Mac", comment: "Project Editor: Open on choice").tag(ProjectOpensOn.thisMac)
+                        Text(name).tag(ProjectOpensOn.remote)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .accessibilityIdentifier("project-editor.remote.opensOn")
+                }
+                if model.draft?.opensOn == .remote {
+                    Text("Tabs open on \(name), and \u{2318}T makes new ones there.", comment: "Project Editor: caption when a Project opens on a server; the argument is its name")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if model.draft?.isShared == true {
+                    Text("Shared Projects work best opened on \(name): your other Macs then use the same folder and the same terminals.", comment: "Project Editor: caption for a Shared Project with a server; the argument is its name")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.top, 4)
     }
 }
 

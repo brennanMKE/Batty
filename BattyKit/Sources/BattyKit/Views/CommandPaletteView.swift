@@ -101,6 +101,18 @@ struct CommandPaletteView: View {
             ))
         }
 
+        // Gated, so not in the loop above: offered only where ⌘T makes
+        // remote Tabs.
+        if store.keyWindowOrFirstRegistered()?.selectedSession?.remoteHome != nil {
+            let hint = shortcuts.binding(for: .newLocalTab).displayString
+            cmds.append(PaletteCommand(
+                id: "action:\(ShortcutAction.newLocalTab.rawValue)",
+                title: ShortcutAction.newLocalTab.displayName,
+                keyHint: hint.isEmpty ? nil : hint,
+                action: { self.dispatch(.newLocalTab) }
+            ))
+        }
+
         cmds.append(PaletteCommand(
             id: "extra:duplicateSession",
             title: String(localized: "Duplicate Session"),
@@ -412,17 +424,11 @@ struct CommandPaletteView: View {
             // itself otherwise (#0334).
             window.requestCloseFocusedTab()
         case .newTab:
-            window.selectedSession?.focusedTerminalPane?.addTab(
-                inheritingCWDFrom: window.selectedSession?.focusedTerminalPane?.activeTab
-            )
+            store.newTabFollowingHome(in: window)
         case .splitHorizontal:
-            if let tree = window.selectedSession?.tree {
-                tree.splitFocusedPane(direction: .horizontal, inheritingFrom: tree.focusedPane)
-            }
+            store.splitFollowingHome(in: window, direction: .horizontal)
         case .splitVertical:
-            if let tree = window.selectedSession?.tree {
-                tree.splitFocusedPane(direction: .vertical, inheritingFrom: tree.focusedPane)
-            }
+            store.splitFollowingHome(in: window, direction: .vertical)
         case .splitFullHeightColumn:
             if let tree = window.selectedSession?.tree {
                 tree.splitFullDimension(direction: .horizontal, inheritingFrom: tree.focusedPane)
@@ -499,6 +505,8 @@ struct CommandPaletteView: View {
             runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil, in: window) }
         case .createRemoteTerminal:
             store.createRemoteTerminal(in: window)
+        case .newLocalTab:
+            store.newLocalTab(in: window)
         }
     }
 }

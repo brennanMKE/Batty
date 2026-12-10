@@ -30,6 +30,47 @@ public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
     /// attaches as controller only when `savedRole` is controller and no
     /// other client holds control.
     case restore(terminalID: String, savedRole: TerminalRole)
+    /// A Project's slot: reconnects to this Mac's running terminal with the
+    /// slot's labels, observes one another device made, else creates one.
+    case projectSlot(ProjectSlotRequest)
+}
+
+/// A Project Tab's terminal on its server, found again by labels.
+public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
+    public static let projectLabel = "batty.project"
+    public static let slotLabel = "batty.slot"
+
+    public var labels: [String: String]
+    public var workingDirectory: String?
+
+    public init(labels: [String: String], workingDirectory: String?) {
+        self.labels = labels
+        self.workingDirectory = workingDirectory
+    }
+
+    public init(projectID: UUID, paneIndex: Int, tabIndex: Int, workingDirectory: String?) {
+        self.init(
+            labels: [Self.projectLabel: projectID.uuidString.lowercased(), Self.slotLabel: "\(paneIndex).\(tabIndex)"],
+            workingDirectory: workingDirectory)
+    }
+}
+
+/// How a Project slot found its terminal.
+public nonisolated enum SlotResolution: Sendable, Equatable {
+    /// This Mac's own terminal, still running.
+    case reconnected
+    /// A terminal another client controls, or another device made.
+    case observing
+    case created
+}
+
+/// The one rule for which role an attach to an existing terminal takes:
+/// controller only when that is wanted and no other client holds control,
+/// so an attach never takes control from someone else.
+nonisolated enum RemoteAttachRole {
+    static func choose(preferred: TerminalRole, info: TerminalInfo) -> TerminalRole {
+        preferred == .controller && info.controller == nil ? .controller : .observer
+    }
 }
 
 public nonisolated enum RemoteStopReason: Sendable, Equatable {

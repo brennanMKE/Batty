@@ -2,8 +2,7 @@
 
 import Foundation
 
-/// Which server and folder a one-step remote create uses. The Project's
-/// remote folder step waits for Projects to name a server.
+/// Which server and folder a one-step remote create uses.
 nonisolated enum RemoteCreateRule {
     /// The Tab a create starts from: its server when remote, and its folder.
     struct Source: Equatable, Sendable {
@@ -20,26 +19,32 @@ nonisolated enum RemoteCreateRule {
         return Source(directory: tab.workingDirectory ?? tab.terminal.workingDirectory ?? tab.terminal.configuration.workingDirectory)
     }
 
+    /// The Session's Project server and its folder there.
+    struct ProjectHome: Equatable, Sendable {
+        var pin: String
+        var folder: String
+    }
+
     /// The explicit server if it can create, else the source Tab's server,
-    /// else the default server, else the last used, else the first that can
-    /// create. A default or last used server that can't create is skipped.
-    /// A Project's server (#0855) belongs between the source Tab's server and
-    /// the default.
-    static func server(creatable: [RemoteServerRef], explicit: RemoteServerRef?, source: Source, defaultPin: String?, lastUsedPin: String?) -> RemoteServerRef? {
+    /// else the Session's Project server, else the default server, else the
+    /// last used, else the first that can create. A Project, default or last
+    /// used server that can't create is skipped.
+    static func server(creatable: [RemoteServerRef], explicit: RemoteServerRef?, source: Source, projectPin: String? = nil, defaultPin: String?, lastUsedPin: String?) -> RemoteServerRef? {
         func pick(_ pin: String?) -> RemoteServerRef? {
             pin.flatMap { pin in creatable.first { $0.pin == pin } }
         }
         if let explicit { return pick(explicit.pin) }
-        return pick(source.remotePin) ?? pick(defaultPin) ?? pick(lastUsedPin) ?? creatable.first
+        return pick(source.remotePin) ?? pick(projectPin) ?? pick(defaultPin) ?? pick(lastUsedPin) ?? creatable.first
     }
 
-    /// The source remote Tab's folder on that server, else a local source's
-    /// folder written `~`-relative, else the last folder used on the server.
-    /// Nil sends no folder, so the server uses its home. `~` is never expanded.
-    static func folder(serverPin: String, source: Source, lastFolder: String?, home: String = NSHomeDirectory()) -> String? {
-        if let pin = source.remotePin {
-            if pin == serverPin, let folder = nonEmpty(source.directory) { return folder }
-        } else if let folder = nonEmpty(RemoteFolderPrefill.folder(forLocalPath: source.directory, home: home)) {
+    /// The source remote Tab's folder on that server, else the Project's
+    /// folder when the server is the Project's, else a local source's folder
+    /// written `~`-relative, else the last folder used on the server. Nil
+    /// sends no folder, so the server uses its home. `~` is never expanded.
+    static func folder(serverPin: String, source: Source, project: ProjectHome? = nil, lastFolder: String?, home: String = NSHomeDirectory()) -> String? {
+        if let pin = source.remotePin, pin == serverPin, let folder = nonEmpty(source.directory) { return folder }
+        if let project, project.pin == serverPin, let folder = nonEmpty(project.folder) { return folder }
+        if source.remotePin == nil, let folder = nonEmpty(RemoteFolderPrefill.folder(forLocalPath: source.directory, home: home)) {
             return folder
         }
         return nonEmpty(lastFolder)

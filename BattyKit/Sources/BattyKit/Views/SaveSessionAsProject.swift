@@ -29,14 +29,14 @@ enum SaveSessionAsProject {
         nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
     ) -> ProjectDraft {
         let projectStore = store.projectStore
-        func capture(root: String?) -> SessionProjectCapture {
+        func capture(root: String?, remote: ProjectRemote? = nil) -> SessionProjectCapture {
             if let gitDirectory {
-                return SessionProjectCapture.capture(session: session, root: root, gitDirectory: gitDirectory)
+                return SessionProjectCapture.capture(session: session, root: root, remote: remote, gitDirectory: gitDirectory)
             }
-            return SessionProjectCapture.capture(session: session, root: root)
+            return SessionProjectCapture.capture(session: session, root: root, remote: remote)
         }
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
-            let captured = capture(root: project.rootPath)
+            let captured = capture(root: project.rootPath, remote: project.opensRemotely ? project.remote : nil)
             var draft = captured.updateDraft(of: project)
             captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
             draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)

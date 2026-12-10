@@ -517,6 +517,60 @@ public enum ProjectSharedImage: Codable, Sendable, Hashable {
     }
 }
 
+/// Where a Project's terminals run when it opens remotely: a paired Belfry
+/// server and a folder on it. Definition, so it syncs with a Shared Project.
+public struct ProjectRemote: Codable, Sendable, Hashable {
+    /// The server's hex key pin, the same value as `RemoteServerRef.pin`.
+    public var serverKeyHash: String
+    /// Shown where this Mac isn't paired with the server.
+    public var serverName: String
+    /// The folder on the server as typed. `~/` is the server's home; never
+    /// expanded or resolved on this Mac.
+    public var rootPath: String
+
+    public init(serverKeyHash: String, serverName: String, rootPath: String) {
+        self.serverKeyHash = serverKeyHash
+        self.serverName = serverName
+        self.rootPath = rootPath
+    }
+
+    private enum CodingKeys: String, CodingKey { case serverKeyHash, serverName, rootPath }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let pin = try c.decode(String.self, forKey: .serverKeyHash)
+        guard !pin.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .serverKeyHash, in: c, debugDescription: "serverKeyHash is empty")
+        }
+        serverKeyHash = pin
+        serverName = try c.decodeIfPresent(String.self, forKey: .serverName) ?? ""
+        let root = try c.decodeIfPresent(String.self, forKey: .rootPath) ?? ""
+        rootPath = root.isEmpty ? "~" : root
+    }
+
+    public var label: RemoteServerRef { RemoteServerRef(pin: serverKeyHash, name: serverName) }
+
+    /// Lexical join of the root and a Tab's relative folder. `.` is the root
+    /// itself, and `..` never climbs above it.
+    public func directory(_ relative: String) -> String {
+        var parts: [Substring] = []
+        for part in relative.split(separator: "/", omittingEmptySubsequences: true) {
+            switch part {
+            case ".": continue
+            case "..": if !parts.isEmpty { parts.removeLast() }
+            default: parts.append(part)
+            }
+        }
+        guard !parts.isEmpty else { return rootPath }
+        let base = rootPath.hasSuffix("/") ? String(rootPath.dropLast()) : rootPath
+        return base + "/" + parts.joined(separator: "/")
+    }
+}
+
+public enum ProjectOpensOn: String, Codable, Sendable {
+    case thisMac, remote
+}
+
 public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var id: UUID
     public var name: String
@@ -564,6 +618,12 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var notificationsMuted: Bool
     /// Whether the Sidebar lists the Session's Panes, restored at open.
     public var paneListExpanded: Bool
+    /// The server and folder this Project's terminals use when it opens
+    /// remotely. Definition; older Batty never sees it (see
+    /// `ICloudKeyValueProjectSyncBackend.Envelope`).
+    public var remote: ProjectRemote?
+    /// `.remote` only with a `remote`; anything else is `.thisMac`.
+    public var opensOn: ProjectOpensOn
 
     public init(
         id: UUID = UUID(),
@@ -583,7 +643,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         sharedImage: ProjectSharedImage? = nil,
         theme: ThemePair? = nil,
         notificationsMuted: Bool = false,
-        paneListExpanded: Bool = false
+        paneListExpanded: Bool = false,
+        remote: ProjectRemote? = nil,
+        opensOn: ProjectOpensOn = .thisMac
     ) {
         let resolvedColor = ProjectAppearance.resolve(color: color, customHex: customColorHex)
         let resolvedSymbol = ProjectAppearance.resolve(symbol: symbol, customName: customSymbolName)
@@ -605,7 +667,12 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.theme = theme?.normalized
         self.notificationsMuted = notificationsMuted
         self.paneListExpanded = paneListExpanded
+        self.remote = remote
+        self.opensOn = remote == nil ? .thisMac : opensOn
     }
+
+    /// Opens with its terminals on `remote`'s server.
+    public var opensRemotely: Bool { opensOn == .remote && remote != nil }
 
     /// The image this Mac is still waiting for, if any.
     var pendingSharedImage: (digest: String, name: String)? {
@@ -690,7 +757,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded
+        case id, name, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded, remote, opensOn
     }
 
     /// `isShared` is written only when true, so a local Project's object is
@@ -715,6 +782,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         try c.encodeIfPresent(theme, forKey: .theme)
         if notificationsMuted { try c.encode(true, forKey: .notificationsMuted) }
         if paneListExpanded { try c.encode(true, forKey: .paneListExpanded) }
+        try c.encodeIfPresent(remote, forKey: .remote)
+        if opensRemotely { try c.encode(ProjectOpensOn.remote, forKey: .opensOn) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -780,5 +849,15 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         }
         notificationsMuted = (try? c.decodeIfPresent(Bool.self, forKey: .notificationsMuted)) ?? false
         paneListExpanded = (try? c.decodeIfPresent(Bool.self, forKey: .paneListExpanded)) ?? false
+        if let decoded = try? c.decodeIfPresent(ProjectRemote.self, forKey: .remote) {
+            remote = decoded
+        } else {
+            if c.contains(.remote), !((try? c.decodeNil(forKey: .remote)) ?? false) { logger.error("unreadable project remote; opening on this Mac") }
+            remote = nil
+        }
+        let rawOpensOn = (try? c.decodeIfPresent(String.self, forKey: .opensOn)) ?? nil
+        let decodedOpensOn = rawOpensOn.flatMap(ProjectOpensOn.init(rawValue:))
+        if rawOpensOn != nil, decodedOpensOn == nil { logger.error("unrecognized project opensOn; opening on this Mac") }
+        opensOn = remote == nil ? .thisMac : (decodedOpensOn ?? .thisMac)
     }
 }

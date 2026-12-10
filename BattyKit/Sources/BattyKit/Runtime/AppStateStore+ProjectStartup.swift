@@ -170,7 +170,31 @@ extension AppStateStore {
             }
             let tab = panes[entry.paneIndex].tabs[entry.tabIndex]
             let sink = startupInputSinkFactory?(tab) ?? TerminalViewStateInputSink(tab: tab)
-            tab.armStartupCommand(entry.command, sink: sink, clock: startupReadinessClock)
+            if let remote = tab.remote {
+                armRemoteStartupCommand(entry.command, on: tab, remote: remote, sink: sink)
+            } else {
+                tab.armStartupCommand(entry.command, sink: sink, clock: startupReadinessClock)
+            }
+        }
+    }
+
+    /// A Project slot types its command only into a terminal it created: a
+    /// reconnected one is still running its program, and an observer can't
+    /// type. The server's first reported folder is the readiness signal; the
+    /// surface's own report, or Run Now on the waiting state, also delivers,
+    /// and the delivery happens at most once.
+    private func armRemoteStartupCommand(_ command: String, on tab: TabRuntime, remote: RemoteTabModel, sink: any TerminalInputSink) {
+        let clock = startupReadinessClock
+        remote.whenSlotResolved { [weak tab, weak remote] resolution in
+            guard resolution == .created, let tab, let remote else {
+                logger.notice("armStartupCommands: remote slot not created (\(String(describing: resolution), privacy: .public)); not typing its command")
+                return
+            }
+            tab.armStartupCommand(command, sink: sink, clock: clock)
+            _ = remote.whenWorkingDirectoryKnown { [weak tab] folder in
+                guard folder != nil else { return }
+                tab?.runWaitingStartupCommand()
+            }
         }
     }
 }

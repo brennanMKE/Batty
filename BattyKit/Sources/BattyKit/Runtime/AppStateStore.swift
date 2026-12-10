@@ -208,7 +208,8 @@ public final class AppStateStore {
     @ObservationIgnored var remoteServerDirectory: RemoteServerDirectory = .shared {
         didSet { if followsRemoteServerNames { followRemoteServerNames() } }
     }
-    /// Set when the launch restored a remote Tab (#0847).
+    /// Set when the launch restored a remote Tab (#0847) or a Project
+    /// Session that opens on a server, or such a Project opened (#0855).
     @ObservationIgnored var followsRemoteServerNames = false
     /// The launch snapshot's remote copy, when the closed remote terminals
     /// gate kept its remote Tabs from being built. Every layout write puts
@@ -1792,9 +1793,9 @@ public final class AppStateStore {
             self?.serverRemoved(entry)
         }
         unlinkDeletedProjects(in: restoredWindows)
+        restoreRemoteHomes(in: restoredWindows)
         if restoredWindows.contains(where: { $0.sessions.contains { $0.tree.allPanes.contains { $0.tabs.contains(where: \.isRemote) } } }) {
-            followsRemoteServerNames = true
-            followRemoteServerNames()
+            startFollowingRemoteServers()
         }
     }
 
@@ -2020,6 +2021,7 @@ public final class AppStateStore {
         let opened = resolved.project
         let projectBackgrounds = self.projectBackgrounds
         var tabProblem: BackgroundImageState?
+        let openTarget = try projectOpenTarget(for: opened)
         let tree = try ProjectTreeBuilder.build(
             project: opened,
             contentFactory: contentFactory,
@@ -2029,10 +2031,19 @@ public final class AppStateStore {
                 let checked = projectBackgrounds.checked(value)
                 if tabProblem == nil { tabProblem = checked.problem }
                 return checked.settings
-            }
+            },
+            target: openTarget,
+            remoteTab: remoteTabSpecFactory
         )
         let background = opened.background.map(projectBackgrounds.checked)
         let session = target.addProjectSession(opened, tree: tree, background: background?.settings)
+        if case .remote(let server, let root, let localRoot) = openTarget {
+            session.remoteHome = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
+            for tab in session.tree.allPanes.flatMap(\.tabs) where tab.isRemote {
+                wireCreateRefusal(tab)
+            }
+        }
+        if opened.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
         if let problem = background?.problem ?? tabProblem { session.projectBackgroundImageProblem = problem }
         if opened.background != nil, background?.problem != nil || opened.pendingSharedImage != nil {
             session.pendingProjectImage = true
@@ -2048,6 +2059,31 @@ public final class AppStateStore {
         reconcileSharedImage(of: project)
         if !opened.tabImages.isEmpty { requestTabImages(for: opened, touching: resolved.cachedDigests) }
         return ProjectOpenResult(session: session, wasCreated: true)
+    }
+
+    /// Where `project` opens on this Mac now (`ProjectOpenTarget.resolve`).
+    func projectOpenTarget(for project: Project) throws(ProjectOpenError) -> ProjectOpenTarget {
+        try ProjectOpenTarget.resolve(
+            project: project,
+            remoteFlag: featureFlags.remoteTerminals,
+            gateOpen: remoteTerminalsEnabled,
+            pairedServers: remoteServerDirectory.servers,
+            directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
+            home: NSHomeDirectory())
+    }
+
+    /// A restored Session of a Project that opens on a server makes new
+    /// terminals there again. A Project that can't open remotely now leaves
+    /// the Session local, until the paired servers arrive.
+    func restoreRemoteHomes(in restored: [WindowRuntime]) {
+        var opensRemotely = false
+        for session in restored.flatMap(\.sessions) {
+            guard let id = session.projectID, let project = projectStore.project(id: id), project.opensRemotely else { continue }
+            opensRemotely = true
+            guard case .remote(let server, let root, let localRoot)? = try? projectOpenTarget(for: project) else { continue }
+            session.remoteHome = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
+        }
+        if opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
     }
 
     /// A failed write is logged, never thrown: the Session already exists and

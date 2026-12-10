@@ -124,6 +124,7 @@ final class TerminalDelegateProxy: NSObject,
     private(set) var hasReportedWorkingDirectory = false
 
     private var pendingStartupCommand: StartupCommandDelivery?
+    var hasPendingStartupCommandForTesting: Bool { pendingStartupCommand != nil }
     private var readinessClock: (any SchedulingClock)?
     /// The pending deadline, exposed so a test can await it after advancing
     /// its clock instead of guessing when the Task has run.

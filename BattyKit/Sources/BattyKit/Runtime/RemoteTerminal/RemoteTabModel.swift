@@ -23,6 +23,9 @@ public final class RemoteTabModel {
     public private(set) var metadata: TerminalMetadata?
     /// Kept for the remote terminals list; never shown in the Session row.
     public private(set) var status: TerminalStatusReport?
+    /// How a Project slot found its terminal; nil for other Tabs and until
+    /// the bridge resolves it.
+    public private(set) var slotResolution: SlotResolution?
     /// The Pane's one-line strip; nil while live.
     public private(set) var stripText: String?
 
@@ -36,6 +39,7 @@ public final class RemoteTabModel {
     @ObservationIgnored private var workingDirectoryWaiters: [UUID: @MainActor (String?) -> Void] = [:]
     /// One-shot callbacks waiting for `terminalID`, keyed by their token.
     @ObservationIgnored private var terminalIDWaiters: [UUID: @MainActor (String?) -> Void] = [:]
+    @ObservationIgnored private var slotResolutionWaiters: [@MainActor (SlotResolution?) -> Void] = []
 
     init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, clock: any SchedulingClock = SystemClock()) {
         self.server = server
@@ -151,13 +155,34 @@ public final class RemoteTabModel {
         for waiter in waiters { waiter(answer) }
     }
 
+    /// Calls `body` once with how a Project slot found its terminal, or with
+    /// nil if the Tab stops or ends first. Immediately when already known.
+    func whenSlotResolved(_ body: @escaping @MainActor (SlotResolution?) -> Void) {
+        if let slotResolution {
+            body(slotResolution)
+        } else if hasStoppedOrEnded {
+            body(nil)
+        } else {
+            slotResolutionWaiters.append(body)
+        }
+    }
+
+    private func notifySlotResolutionWaiters() {
+        guard !slotResolutionWaiters.isEmpty, slotResolution != nil || hasStoppedOrEnded else { return }
+        let waiters = slotResolutionWaiters
+        slotResolutionWaiters.removeAll()
+        for waiter in waiters { waiter(slotResolution) }
+    }
+
     func apply(_ snapshot: RemoteTerminalSnapshot) {
         defer { notifyWorkingDirectoryWaiters() }
+        defer { notifySlotResolutionWaiters() }
         defer { notifyTerminalIDWaiters() }
         if terminalID != snapshot.terminalID { terminalID = snapshot.terminalID }
         if lastGrid != snapshot.grid { lastGrid = snapshot.grid }
         if metadata != snapshot.metadata { metadata = snapshot.metadata }
         if status != snapshot.status { status = snapshot.status }
+        if slotResolution != snapshot.slotResolution { slotResolution = snapshot.slotResolution }
         guard connection != snapshot.connection else { return }
         connection = snapshot.connection
         updateStrip()

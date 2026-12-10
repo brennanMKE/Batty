@@ -559,8 +559,8 @@ public struct BattyCommands: Commands {
             // this menu's structure.
             Menu {
                 Button {
-                    guard let tree = actionWindow?.selectedSession?.tree else { return }
-                    tree.splitFocusedPane(direction: .horizontal, inheritingFrom: tree.focusedPane)
+                    guard let actionWindow else { return }
+                    store.splitFollowingHome(in: actionWindow, direction: .horizontal)
                 } label: {
                     Label(PaneContentKind.terminal.displayName, systemImage: "rectangle.split.2x1")
                 }
@@ -606,8 +606,8 @@ public struct BattyCommands: Commands {
 
             Menu {
                 Button {
-                    guard let tree = actionWindow?.selectedSession?.tree else { return }
-                    tree.splitFocusedPane(direction: .vertical, inheritingFrom: tree.focusedPane)
+                    guard let actionWindow else { return }
+                    store.splitFollowingHome(in: actionWindow, direction: .vertical)
                 } label: {
                     Label(PaneContentKind.terminal.displayName, systemImage: "rectangle.split.1x2")
                 }
@@ -785,12 +785,30 @@ public struct BattyCommands: Commands {
             // `focusedPane`/`closeFocusedItemTitle` and relabels itself
             // "Close Pane" rather than staying disabled.
             Button {
-                actionWindow?.selectedSession?.focusedTerminalPane?.addTab()
+                // A Session whose Project opens on a server creates there.
+                if let actionWindow, actionWindow.selectedSession?.remoteHome != nil {
+                    store.newTabFollowingHome(in: actionWindow)
+                } else {
+                    actionWindow?.selectedSession?.focusedTerminalPane?.addTab()
+                }
             } label: {
                 Label("New Tab", systemImage: "plus")
             }
             .keyboardShortcut(shortcuts.keyboardShortcut(for: .newTab))
             .disabled(focusedTerminalPane == nil)
+
+            if keyWindow?.selectedSession?.remoteHome != nil {
+                let localBinding = shortcuts.binding(for: .newLocalTab)
+                Button {
+                    guard let actionWindow else { return }
+                    store.newLocalTab(in: actionWindow)
+                } label: {
+                    Label("New Local Tab", systemImage: "laptopcomputer")
+                }
+                .keyboardShortcut(localBinding.isUnbound ? nil : localBinding.keyboardShortcut)
+                .disabled(focusedTerminalPane == nil)
+                .accessibilityIdentifier("menu.tab.newLocalTab")
+            }
 
             Button {
                 let title = keyWindow?.closeFocusedItemTitle ?? "Close Tab"

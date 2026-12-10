@@ -12,7 +12,8 @@ enum ProjectValidator {
         directoryExists: (String) -> Bool,
         imageState: (String) -> BackgroundImageState,
         captureNotes: [ProjectEditorField: String] = [:],
-        flags: FeatureFlags
+        flags: FeatureFlags,
+        remoteGateOpen: Bool = false
     ) -> ProjectEditorValidation {
         var result = ProjectEditorValidation()
 
@@ -24,6 +25,8 @@ enum ProjectValidator {
             result.errors[.name] = String(localized: "Another Project is already named \u{201C}\(clash.name)\u{201D}.", comment: "Project Editor validation; names are unique ignoring case")
         }
 
+        // With the gate closed a remote Project is checked as a local one.
+        let opensRemotely = remoteGateOpen && project.opensRemotely
         let rootIsUsable: Bool
         if rootNeedsChoosing {
             result.errors[.root] = String(localized: "Batty could not tell which folder this Session works in. Choose the Project's root folder.", comment: "Project Editor validation: a captured Session with no known folder")
@@ -35,21 +38,33 @@ enum ProjectValidator {
             result.errors[.root] = String(localized: "The root folder must be an absolute path.", comment: "Project Editor validation")
             rootIsUsable = false
         } else if !directoryExists(project.rootPath) {
-            result.errors[.root] = String(localized: "This folder does not exist.", comment: "Project Editor validation")
+            if opensRemotely, let remote = project.remote {
+                result.warnings[.root] = String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName); Git Status Panes need the folder here.", comment: "Project Editor warning: a Project that opens on a server has no local folder; the argument is the server's name")
+            } else {
+                result.errors[.root] = String(localized: "This folder does not exist.", comment: "Project Editor validation")
+            }
             rootIsUsable = false
         } else {
             rootIsUsable = true
+        }
+
+        if let remote = project.remote,
+           remote.rootPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result.errors[.remoteFolder] = String(localized: "Enter the folder on \(remote.serverName).", comment: "Project Editor validation: the remote folder is empty; the argument is the server's name")
         }
 
         for (slot, pane) in project.layout.panes.enumerated() {
             switch pane.kind {
             case .terminal:
                 for (index, tab) in pane.tabs.enumerated() {
-                    checkDirectory(
+                    // A remote Project's Tab folders are on the server.
+                    if !opensRemotely {
+                        checkDirectory(
                         tab.workingDirectory, field: .tabDirectory(slot: slot, tab: index), project: project, rootIsUsable: rootIsUsable,
                         directoryExists: directoryExists,
                         missingFolderWarning: String(localized: "This folder does not exist yet; the Tab opens in the root folder instead.", comment: "Project Editor warning"),
                         into: &result)
+                    }
                     if let command = tab.startupCommand, let problem = commandProblem(command) {
                         result.errors[.tabCommand(slot: slot, tab: index)] = problem
                     }
@@ -161,6 +176,7 @@ extension ProjectEditorField {
         case .tabBackground(let slot, let tab): "layout.panes[\(slot)].tabs[\(tab)].background"
         case .paneBackground(let slot): "layout.panes[\(slot)].background"
         case .theme: "theme"
+        case .remoteFolder: "remote.path"
         }
     }
 }

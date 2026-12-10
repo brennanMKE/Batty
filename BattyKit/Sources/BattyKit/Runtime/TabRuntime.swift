@@ -275,7 +275,11 @@ public final class TabRuntime: Identifiable {
         let hostCommand = command.flatMap { $0.isEmpty ? nil : CommandPaneLaunch.commandLine(for: $0, shell: SettingsPreference.resolvedShell(), exitReport: exitReport) }
         if let remote {
             // A remote Tab never takes the local path.
-            let requestedFolder: String? = if case .create(let folder, _, _) = remote.request { folder } else { nil }
+            let requestedFolder: String? = switch remote.request {
+            case .create(let folder, _, _): folder
+            case .projectSlot(let slot): slot.workingDirectory
+            case .attach, .restore: nil
+            }
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, clock: remote.clock)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock

@@ -87,6 +87,11 @@ public struct ProjectSyncRecord: Codable, Sendable, Hashable, Identifiable {
     /// one written before they existed.
     public var notificationsMuted: Bool?
     public var paneListExpanded: Bool?
+    /// Present only in records written by a Batty that knows remote
+    /// Projects; such a record is published in an envelope older builds skip.
+    public var remote: ProjectRemote?
+    /// Nil means This Mac.
+    public var opensOn: ProjectOpensOn?
 
     public init(
         id: UUID, name: String, rootPath: String, color: SessionColor, symbol: ProjectSymbol,
@@ -95,7 +100,9 @@ public struct ProjectSyncRecord: Codable, Sendable, Hashable, Identifiable {
         background: ProjectSyncBackground? = nil,
         theme: ThemePair? = nil,
         notificationsMuted: Bool = false,
-        paneListExpanded: Bool = false
+        paneListExpanded: Bool = false,
+        remote: ProjectRemote? = nil,
+        opensOn: ProjectOpensOn? = nil
     ) {
         self.id = id
         self.name = name
@@ -111,10 +118,16 @@ public struct ProjectSyncRecord: Codable, Sendable, Hashable, Identifiable {
         self.theme = theme
         self.notificationsMuted = notificationsMuted ? true : nil
         self.paneListExpanded = paneListExpanded ? true : nil
+        self.remote = remote
+        self.opensOn = remote != nil && opensOn == .remote ? .remote : nil
     }
 
+    /// Older Batty can't keep `remote` and `opensOn` through a save, so the
+    /// backend hides a record that has them from older readers.
+    public var needsRemoteAwareReader: Bool { remote != nil || opensOn == .remote }
+
     private enum CodingKeys: String, CodingKey {
-        case id, name, rootPath, color, symbol, layout, runStartupCommandsOnOpen, modifiedAt, customColor, symbolName, background, theme, notificationsMuted, paneListExpanded
+        case id, name, rootPath, color, symbol, layout, runStartupCommandsOnOpen, modifiedAt, customColor, symbolName, background, theme, notificationsMuted, paneListExpanded, remote, opensOn
     }
 
     /// `background` and `theme` can't fail the record, because the backend's `snapshot()`
@@ -135,6 +148,9 @@ public struct ProjectSyncRecord: Codable, Sendable, Hashable, Identifiable {
         theme = ((try? c.decodeIfPresent(ThemePair.self, forKey: .theme)) ?? nil)?.normalized
         notificationsMuted = ((try? c.decodeIfPresent(Bool.self, forKey: .notificationsMuted)) ?? nil) == true ? true : nil
         paneListExpanded = ((try? c.decodeIfPresent(Bool.self, forKey: .paneListExpanded)) ?? nil) == true ? true : nil
+        remote = (try? c.decodeIfPresent(ProjectRemote.self, forKey: .remote)) ?? nil
+        let decodedOpensOn = (try? c.decodeIfPresent(ProjectOpensOn.self, forKey: .opensOn)) ?? nil
+        opensOn = remote != nil && decodedOpensOn == .remote ? .remote : nil
     }
 }
 
@@ -168,7 +184,9 @@ extension Project {
             background: background.map { ProjectSyncBackground($0, image: image) },
             theme: theme,
             notificationsMuted: notificationsMuted,
-            paneListExpanded: paneListExpanded)
+            paneListExpanded: paneListExpanded,
+            remote: remote,
+            opensOn: opensRemotely ? .remote : nil)
     }
 
     /// A shared Project with no device state. A root that does not decode to
@@ -188,7 +206,9 @@ extension Project {
             sharedImage: honorsSharedImages ? record.background?.image.projectSharedImage : nil,
             theme: record.theme,
             notificationsMuted: record.notificationsMuted == true,
-            paneListExpanded: record.paneListExpanded == true)
+            paneListExpanded: record.paneListExpanded == true,
+            remote: record.remote,
+            opensOn: record.opensOn ?? .thisMac)
     }
 
     fileprivate func replacingDefinition(with record: ProjectSyncRecord, name: String, home: String, honorsSharedImages: Bool) -> Project {

@@ -139,15 +139,19 @@ public struct GitStatusPaneView: View {
             Image(systemName: "questionmark.folder")
                 .font(.system(size: 32))
                 .foregroundStyle(.secondary)
-            Text(GitStatusRemoteText.folderMissing(path: path, server: content.server?.name ?? ""))
+            Text(content.server.map { GitStatusRemoteText.folderMissing(path: path, server: $0.name) } ?? GitStatusRemoteText.neededOnThisMac(path: path))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .truncationMode(.middle)
                 .padding(.horizontal, 24)
-            Button("Change Folder…") { changeDirectory() }
-                .padding(.top, 4)
+            // A local Pane reports a missing folder only for a remote
+            // Project opened without it, whose source can't be retargeted.
+            if content.server != nil {
+                Button("Change Folder…") { changeDirectory() }
+                    .padding(.top, 4)
+            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

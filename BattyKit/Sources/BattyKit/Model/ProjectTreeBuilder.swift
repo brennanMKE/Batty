@@ -12,6 +12,8 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
     case rootMissing(String)
     case rootNotADirectory(String)
     case cancelled
+    /// The Project opens on this server and Remote Terminals is off.
+    case remoteOff(String)
 
     public var errorDescription: String? {
         switch self {
@@ -27,6 +29,8 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
             String(localized: "The Project folder \u{201C}\(path)\u{201D} is not a folder.")
         case .cancelled:
             String(localized: "Opening the Project was cancelled.")
+        case .remoteOff(let server):
+            String(localized: "This Project opens on \(server). Turn on Remote Terminals in Settings to open it here.", comment: "A Project that opens on a Belfry server can't open while Remote Terminals is off; the argument is the server's name")
         }
     }
 }
@@ -56,22 +60,44 @@ enum ProjectTreeBuilder {
         isSessionSelected: Bool,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         fileManager: FileManager = .default,
-        checkBackground: (TerminalBackgroundSettings) -> TerminalBackgroundSettings = { $0 }
+        checkBackground: (TerminalBackgroundSettings) -> TerminalBackgroundSettings = { $0 },
+        target: ProjectOpenTarget? = nil,
+        remoteTab: @escaping (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) }
     ) throws -> SplitTree {
-        guard let rootURL = project.resolve(".") else {
-            throw ProjectOpenError.invalidRoot(project.rootPath)
+        // The server Mac rule can root a remote Project at its remote folder
+        // here, so every local path resolves against the target's root.
+        var rooted = project
+        let remoteTarget: (server: RemoteServerRef, root: String, localRoot: String?)?
+        switch target {
+        case .thisMac(let root):
+            rooted.rootPath = root
+            remoteTarget = nil
+        case .remote(let server, let root, let localRoot):
+            remoteTarget = (server, root, localRoot)
+        case nil:
+            remoteTarget = nil
+        }
+        guard let rootURL = rooted.resolve(".") else {
+            throw ProjectOpenError.invalidRoot(rooted.rootPath)
         }
         let root = rootURL.path
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: root, isDirectory: &isDirectory) else {
-            throw ProjectOpenError.rootMissing(root)
-        }
-        guard isDirectory.boolValue else {
-            throw ProjectOpenError.rootNotADirectory(root)
+        // A remote Project builds without its local folder; only local views need it.
+        let hasLocalRoot: Bool
+        if let remoteTarget {
+            hasLocalRoot = remoteTarget.localRoot != nil
+        } else {
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: root, isDirectory: &isDirectory) else {
+                throw ProjectOpenError.rootMissing(root)
+            }
+            guard isDirectory.boolValue else {
+                throw ProjectOpenError.rootNotADirectory(root)
+            }
+            hasLocalRoot = true
         }
 
         func directory(_ relative: String) -> String {
-            guard let url = project.resolve(relative) else {
+            guard let url = rooted.resolve(relative) else {
                 logger.notice("project-open: path escapes root; using root relative=\(relative, privacy: .private)")
                 return root
             }
@@ -83,31 +109,41 @@ enum ProjectTreeBuilder {
             return url.path
         }
 
+        func terminalTab(_ tab: ProjectTab, paneIndex: Int, tabIndex: Int, title: String?, background: TerminalBackgroundSettings?) -> TabRuntime {
+            guard let remoteTarget, let remote = project.remote else {
+                return TabRuntime(titleOverride: title, workingDirectory: directory(tab.workingDirectory), backgroundOverride: background)
+            }
+            let request = ProjectSlotRequest(
+                projectID: project.id, paneIndex: paneIndex, tabIndex: tabIndex,
+                workingDirectory: remote.directory(tab.workingDirectory))
+            let spec = remoteTab(remoteTarget.server, .projectSlot(request))
+            return TabRuntime(titleOverride: title, backgroundOverride: background, remote: spec)
+        }
+
         struct Slot {
             var kind: PaneContentKind
             var tabs: [TabRuntime]?
             var path: String?
             var stored: ProjectPane?
+            var missingFolder = false
         }
 
-        func slot(for pane: ProjectPane) -> Slot {
+        func slot(for pane: ProjectPane, index paneIndex: Int) -> Slot {
             switch pane.kind {
             case .terminal:
-                let tabs = pane.tabs.map { tab in
+                let tabs = pane.tabs.enumerated().map { tabIndex, tab in
                     let title = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines)
                     let background = tab.background.map(checkBackground)
-                    let runtime = TabRuntime(
-                        titleOverride: (title?.isEmpty ?? true) ? nil : title,
-                        workingDirectory: directory(tab.workingDirectory),
-                        backgroundOverride: background
-                    )
+                    let runtime = terminalTab(
+                        tab, paneIndex: paneIndex, tabIndex: tabIndex,
+                        title: (title?.isEmpty ?? true) ? nil : title, background: background)
                     runtime.projectStartupCommand = tab.startupCommand
                     if background != nil, background?.imagePath == nil { runtime.pendingTabImage = tab.image }
                     return runtime
                 }
                 return Slot(kind: .terminal, tabs: tabs.isEmpty ? nil : tabs, path: nil)
             case .gitStatus:
-                return Slot(kind: .gitStatus, tabs: nil, path: directory(pane.repositoryPath ?? "."))
+                return gitStatusSlot(for: pane)
             case .processStatus, .systemMetrics, .lmStudioDashboard:
                 return Slot(kind: pane.kind, tabs: nil, path: nil)
             case .logs:
@@ -121,6 +157,15 @@ enum ProjectTreeBuilder {
             }
         }
 
+        // The one place a Git Status slot's source is chosen. Without the
+        // folder here, a remote Project's Git Status says it needs it.
+        func gitStatusSlot(for pane: ProjectPane) -> Slot {
+            guard hasLocalRoot else {
+                return Slot(kind: .gitStatus, tabs: nil, path: root, missingFolder: true)
+            }
+            return Slot(kind: .gitStatus, tabs: nil, path: directory(pane.repositoryPath ?? "."))
+        }
+
         // An `.unavailable` slot always gets its `UnavailableViewPaneContent`;
         // otherwise an explicit `contentFactory` wins. `gitStatusContent`
         // exists so a unit test can observe the resolved repository path
@@ -130,6 +175,10 @@ enum ProjectTreeBuilder {
                 return { _ in UnavailableViewPaneContent(storedPane: stored) }
             }
             if let contentFactory { return contentFactory }
+            if slot.missingFolder, let path = slot.path {
+                let shown = (path as NSString).abbreviatingWithTildeInPath
+                return { _ in GitStatusPaneContent(directoryPath: path, source: MissingFolderGitStatusSource(path: shown)) }
+            }
             if slot.kind == .logs, let stored = slot.stored {
                 let settings = LogsStreamSettings(
                     predicate: stored.logPredicate ?? "",
@@ -142,7 +191,7 @@ enum ProjectTreeBuilder {
         }
 
         let layoutRoot = project.layout.root
-        let first = slot(for: layoutRoot.firstPane)
+        let first = slot(for: layoutRoot.firstPane, index: 0)
         let tree = SplitTree.withFirstPane(
             kind: first.kind,
             path: first.path,
@@ -161,18 +210,25 @@ enum ProjectTreeBuilder {
         // `PaneLayout.apply(to:)` performs for the same arrangement. Each
         // split's anchors are recorded in pre-order, the order of
         // `ProjectLayout.splitFractions`.
-        func expand(_ node: ProjectLayoutNode, anchor: PaneRuntime) {
+        // `offset` is the slot index of `node`'s first Pane.
+        func expand(_ node: ProjectLayoutNode, anchor: PaneRuntime, offset: Int) {
             guard case .split(let direction, let children) = node else {
                 if case .pane(let pane) = node { slotPanes.append((pane, anchor)) }
                 return
+            }
+            var offsets: [Int] = []
+            var next = offset
+            for child in children {
+                offsets.append(next)
+                next += child.panes.count
             }
             let chainIndex = chains.count
             chains.append([])
             var anchors = [anchor]
             defer { chains[chainIndex] = anchors }
             var previous = anchor
-            for child in children.dropFirst() {
-                let spec = slot(for: child.firstPane)
+            for (childIndex, child) in children.enumerated().dropFirst() {
+                let spec = slot(for: child.firstPane, index: offsets[childIndex])
                 guard let created = tree.splitPane(
                     id: previous.id,
                     direction: direction,
@@ -188,11 +244,11 @@ enum ProjectTreeBuilder {
                 anchors.append(created)
                 previous = created
             }
-            for (child, childAnchor) in zip(children, anchors) {
-                expand(child, anchor: childAnchor)
+            for (childIndex, (child, childAnchor)) in zip(children, anchors).enumerated() {
+                expand(child, anchor: childAnchor, offset: offsets[childIndex])
             }
         }
-        expand(layoutRoot, anchor: firstPane)
+        expand(layoutRoot, anchor: firstPane, offset: 0)
 
         let stampsSeeds = slotPanes.count == project.layout.paneCount
         for (index, (stored, runtime)) in slotPanes.enumerated() where runtime.kind == .terminal {

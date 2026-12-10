@@ -73,6 +73,7 @@ struct ShortcutDocsSyncTests {
     /// `docs/shortcuts.md`'s Section 2 table before being trusted here.
     private static func proseDefault(for action: ShortcutAction) -> String {
         let binding = action.defaultBinding
+        if binding.isUnbound { return "none" }
         let mods = EventModifiers(rawValue: binding.modifiers)
         var parts: [String] = []
         if mods.contains(.command) { parts.append("Cmd") }

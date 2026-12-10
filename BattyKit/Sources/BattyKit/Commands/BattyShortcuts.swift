@@ -135,9 +135,8 @@ public enum BattyShortcuts {
             // placeholder PaneView never renders — Cmd-T on a focused
             // non-terminal pane must not silently add a second invisible
             // tab nobody can see or reach.
-            window.selectedSession?.focusedTerminalPane?.addTab(
-                inheritingCWDFrom: window.selectedSession?.focusedTerminalPane?.activeTab
-            )
+            // A Session whose Project opens on a server creates there.
+            appStore.newTabFollowingHome(in: window)
         case .newRemoteTerminal:
             switch appStore.presentNewRemoteTerminal(paneID: nil, in: window) {
             case .gateClosed:
@@ -151,14 +150,12 @@ public enum BattyShortcuts {
             if appStore.createRemoteTerminal(in: window) == .unavailable {
                 NSSound.beep()
             }
+        case .newLocalTab:
+            appStore.newLocalTab(in: window)
         case .splitHorizontal:
-            if let tree = window.selectedSession?.tree {
-                tree.splitFocusedPane(direction: .horizontal, inheritingFrom: tree.focusedPane)
-            }
+            appStore.splitFollowingHome(in: window, direction: .horizontal)
         case .splitVertical:
-            if let tree = window.selectedSession?.tree {
-                tree.splitFocusedPane(direction: .vertical, inheritingFrom: tree.focusedPane)
-            }
+            appStore.splitFollowingHome(in: window, direction: .vertical)
         case .splitFullHeightColumn:
             if let tree = window.selectedSession?.tree {
                 tree.splitFullDimension(direction: .horizontal, inheritingFrom: tree.focusedPane)

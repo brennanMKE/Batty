@@ -251,8 +251,9 @@ public nonisolated enum GitStatusPaneState: Sendable, Equatable {
     case notARepository(path: String)
     case snapshot(GitStatusSnapshot)
     case scanFailed(String)
-    /// A server folder that doesn't exist, as typed. Only a remote source
-    /// delivers it.
+    /// A folder that doesn't exist: a server folder as typed, or, from
+    /// `MissingFolderGitStatusSource`, a remote Project's folder missing on
+    /// this Mac.
     case folderMissing(path: String)
     /// A server folder macOS guards with a privacy prompt, waiting for the
     /// person to confirm before anything reads it. Only a remote source

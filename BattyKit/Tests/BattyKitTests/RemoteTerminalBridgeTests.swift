@@ -575,3 +575,124 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(harness.bridge.persistedRecord == nil)
     }
 }
+
+// MARK: - Project slots (#0855)
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static let myKey = "cc33"
+    static let slot = ProjectSlotRequest(projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src")
+
+    static func slotInfo(_ id: String, creatorKey: String? = myKey, controller: String? = nil, state: TerminalState = .running, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
+        TerminalInfo(
+            id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: created), columns: 80, rows: 24,
+            controller: controller, state: state,
+            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, labels: labels)
+    }
+
+    static func slotHarness(_ list: [TerminalInfo], created: TerminalInfo? = nil) -> Harness {
+        let harness = Harness(request: .projectSlot(slot))
+        harness.channel.reply { call in
+            switch call {
+            case .device: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: myKey, permissions: ["controlOwn", "observeOthers"])))
+            case .terminals: .success(.terminals(list))
+            case .create: created.map { .success(.created($0, usage: nil)) } ?? .success(.done)
+            default: .success(.done)
+            }
+        }
+        return harness
+    }
+
+    @Test func projectSlotLabelsNameTheProjectAndSlot() {
+        #expect(Self.slot.labels == ["batty.project": "11111111-2222-3333-4444-555555555555", "batty.slot": "1.0"])
+    }
+
+    @Test func projectSlotReconnectsToThisMacsRunningTerminal() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("old", created: 1), Self.slotInfo("mine", created: 5)])
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+        guard case .terminals(_, let labels)? = await harness.channel.calls.next(where: { if case .terminals = $0 { true } else { false } }) else {
+            Issue.record("expected a labeled terminal list")
+            return
+        }
+        #expect(labels == Self.slot.labels)
+    }
+
+    @Test func projectSlotObservesWhenAnotherClientControls() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine", controller: "MacBook Pro")])
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+    }
+
+    @Test func projectSlotObservesAnotherDevicesTerminal() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("theirs", creatorKey: "ffee")])
+        let open = try await harness.start()
+        #expect(open.terminalID == "theirs")
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+    }
+
+    @Test func projectSlotCreatesWithLabelsWhenNoneMatch() async throws {
+        let other = Self.slotInfo("elsewhere", labels: ["batty.project": "other", "batty.slot": "1.0"])
+        let harness = Self.slotHarness([other], created: Self.slotInfo("new1"))
+        let open = try await harness.start()
+        #expect(open.terminalID == "new1")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .created)
+        guard case .create(_, let body)? = await harness.channel.calls.next(where: { if case .create = $0 { true } else { false } }) else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(body.labels == Self.slot.labels)
+        #expect(body.workingDirectory == "~/Developer/Batty/src")
+    }
+
+    @Test func projectSlotIgnoresExitedTerminals() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("done", state: .exited(code: 0))], created: Self.slotInfo("new1"))
+        let open = try await harness.start()
+        #expect(open.terminalID == "new1")
+        #expect(harness.bridge.snapshot.slotResolution == .created)
+    }
+
+    @Test func projectSlotNotPairedStopsWithNotPaired() async throws {
+        let harness = Harness(request: .projectSlot(Self.slot))
+        harness.channel.reply { _ in .failure(.notPaired(pin: "aa11bb22cc33")) }
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        #expect(await harness.state { $0 == .stopped(.notPaired) } != nil)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func projectSlotLooksAgainWhenTheGatewayIsUnreachable() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine")])
+        harness.channel.setStatus(.unavailable("no helper"))
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        #expect(await harness.state { $0 == .reconnecting(attempt: 1) } != nil)
+        #expect(await harness.clock.waitForSleepers(1))
+        harness.channel.setStatus(.connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey)))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        #expect(try await harness.nextOpen().terminalID == "mine")
+    }
+}
+
+nonisolated struct RemoteAttachRoleTests {
+    private func info(controller: String?) -> TerminalInfo {
+        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller)
+    }
+
+    @Test func controllerWhenNoneHoldsControl() {
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: nil)) == .controller)
+    }
+
+    @Test func observerWhenAnotherHoldsControl() {
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: "MacBook Pro")) == .observer)
+    }
+
+    @Test func preferredObserverStaysObserver() {
+        #expect(RemoteAttachRole.choose(preferred: .observer, info: info(controller: nil)) == .observer)
+    }
+}

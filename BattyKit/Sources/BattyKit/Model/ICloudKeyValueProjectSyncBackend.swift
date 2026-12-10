@@ -23,7 +23,8 @@ extension NSUbiquitousKeyValueStore: KeyValueStoring {
 }
 
 /// Stores each shared Project as one key, `project.<uuid>`, holding compact
-/// JSON: a `ProjectSyncRecord`, or `{"deletedAt": ...}` for a tombstone.
+/// JSON: a `ProjectSyncRecord`, an `Envelope` around one with remote fields,
+/// or `{"deletedAt": ...}` for a tombstone.
 @MainActor
 public final class ICloudKeyValueProjectSyncBackend: ProjectSyncBackend {
     public static let keyPrefix = "project."
@@ -114,7 +115,9 @@ public final class ICloudKeyValueProjectSyncBackend: ProjectSyncBackend {
     // MARK: - Writing
 
     public func publish(_ record: ProjectSyncRecord) throws {
-        let data = try Self.encoder.encode(record)
+        let data = record.needsRemoteAwareReader
+            ? try Self.encoder.encode(Envelope(remoteAware: 1, record: record))
+            : try Self.encoder.encode(record)
         let key = Self.key(for: record.id)
         let stored = store.dictionaryRepresentation
         guard data.count <= Self.maxValueBytes else {
@@ -183,6 +186,16 @@ public final class ICloudKeyValueProjectSyncBackend: ProjectSyncBackend {
         var deletedAt: Date
     }
 
+    /// Wraps a record that has `remote` or `opensOn`. Batty 1.5.x decodes a
+    /// value only as a bare record or a tombstone, and this shape is
+    /// neither, so it skips the value and keeps its copy as a local Project
+    /// instead of publishing it back without those fields, which
+    /// last-writer-wins would spread to every Mac.
+    struct Envelope: Codable {
+        var remoteAware: Int
+        var record: ProjectSyncRecord
+    }
+
     static func key(for id: UUID) -> String { keyPrefix + id.uuidString }
 
     static func projectID(fromKey key: String) -> UUID? {
@@ -191,6 +204,9 @@ public final class ICloudKeyValueProjectSyncBackend: ProjectSyncBackend {
     }
 
     static func decode(_ data: Data, id: UUID) -> ProjectSyncEntry? {
+        if let envelope = try? decoder.decode(Envelope.self, from: data), envelope.remoteAware == 1, envelope.record.id == id {
+            return .record(envelope.record)
+        }
         if let record = try? decoder.decode(ProjectSyncRecord.self, from: data), record.id == id {
             return .record(record)
         }

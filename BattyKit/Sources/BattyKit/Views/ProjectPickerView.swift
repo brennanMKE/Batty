@@ -31,6 +31,7 @@ struct ProjectPickerView: View {
         homeDirectory: String = NSHomeDirectory(),
         flags: FeatureFlags,
         rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
+        remoteServers: [RemoteServerRef]? = nil,
         onAction: @escaping (ProjectPickerAction) -> Void,
         onSetShared: @escaping (UUID, Bool) -> Void,
         syncError: @escaping () -> String? = { nil },
@@ -38,7 +39,8 @@ struct ProjectPickerView: View {
         onCancel: @escaping () -> Void
     ) {
         _base = State(initialValue: ProjectPickerModel(
-            projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags, rootExists: rootExists))
+            projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags, rootExists: rootExists,
+            remoteServers: remoteServers))
         self.projects = projects
         self.openProjectIDs = openProjectIDs
         self.onAction = onAction
@@ -456,7 +458,18 @@ private struct ProjectPickerCardView: View {
 
     @ViewBuilder
     private var pathLabel: some View {
-        if card.rootIsMissing {
+        if let server = card.opensOnServer {
+            Label(
+                card.serverIsPaired
+                    ? String(localized: "Opens on \(server)", comment: "Open Project picker: caption on a card whose Project opens on a Belfry server; the argument is its name")
+                    : String(localized: "Opens on \(server) \u{00B7} not paired", comment: "Open Project picker: caption on a card whose Project opens on a server this Mac isn't paired with; the argument is its name"),
+                systemImage: "network")
+                .font(.caption)
+                .foregroundStyle(card.serverIsPaired ? Color.secondary : Color.orange)
+                .lineLimit(1)
+                .help(card.displayPath)
+                .accessibilityIdentifier("project-picker.opens-on.\(card.name)")
+        } else if card.rootIsMissing {
             Label(String(localized: "Folder not found", comment: "Open Project picker: caption on a card whose root folder does not exist on this Mac"), systemImage: "exclamationmark.triangle")
                 .font(.caption)
                 .foregroundStyle(.orange)

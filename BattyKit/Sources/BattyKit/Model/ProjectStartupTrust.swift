@@ -65,7 +65,9 @@ public enum ProjectStartupTrust {
 
 extension Project {
     /// SHA-256, as lowercase hex, over the ordered (Pane index, Tab index,
-    /// working directory, command) of every non-blank startup command. A
+    /// working directory, command) of every non-blank startup command, then,
+    /// for a Project with a remote, its server pin, remote folder and where
+    /// it opens, so approving on one server doesn't approve another. A
     /// Tab's title is deliberately not part of it. `hashValue` is seeded per
     /// process, so the digest has to be computed over an explicit encoding.
     public var startupCommandsHash: String {
@@ -84,6 +86,12 @@ extension Project {
                 append(field)
             }
             bytes.append(0x1E)
+        }
+        if let remote {
+            bytes.append(0x1D)
+            append(remote.serverKeyHash)
+            append(remote.rootPath)
+            append(opensOn.rawValue)
         }
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }

@@ -74,6 +74,10 @@ public final class SessionRuntime: Identifiable {
     /// back to the Project. Only the terminal layout snapshot persists it,
     /// and a restore drops it once the Project is gone.
     public internal(set) var projectID: UUID?
+    /// Set when the Session's Project opens on a server: ⌘T, ⌘D and the
+    /// Tab bar's + create there. Written when the Session is built or
+    /// restored, never from a view.
+    public internal(set) var remoteHome: SessionRemoteHome?
     /// The backing Project's symbol, copied at open and refreshed when the
     /// Project is saved. Persisted only with `projectID`; the Sidebar row
     /// reads this rather than looking the Project up from `body`.
@@ -280,6 +284,15 @@ public final class SessionRuntime: Identifiable {
     }
 }
 
+/// Where a remote-first Session's new terminals go.
+public struct SessionRemoteHome: Equatable, Sendable {
+    public var server: RemoteServerRef
+    /// The Project's folder on the server, as typed.
+    public var folder: String
+    /// The Project's folder on this Mac, when it exists.
+    public var localRoot: String?
+}
+
 extension SessionRuntime {
     /// Makes this the Session of Project `id`, the link Save as Project ›
     /// Update, Edit Project and the Sidebar go by, with the symbol its row
@@ -294,6 +307,7 @@ extension SessionRuntime {
     /// its look stays, and nothing it carried for the Project does.
     func unlinkProject() {
         projectID = nil
+        remoteHome = nil
         projectSymbol = nil
         projectSymbolName = nil
         pendingProjectImage = false

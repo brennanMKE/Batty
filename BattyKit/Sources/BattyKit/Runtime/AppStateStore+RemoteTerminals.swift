@@ -70,16 +70,24 @@ extension AppStateStore {
         guard let (_, pane) = remoteTargetPane(paneID: paneID, in: window), pane.kind == .terminal else { return .unavailable }
         let creatable = RemoteTerminalsMenu.createServers(state.servers, denied: state.denied)
         let src = RemoteCreateRule.source(for: source ?? pane.activeTab)
+        let session = locate(paneID: pane.id)?.1
+        let home = session?.remoteHome.map { RemoteCreateRule.ProjectHome(pin: $0.server.pin, folder: $0.folder) }
         guard let pick = RemoteCreateRule.server(
             creatable: creatable, explicit: server, source: src,
+            projectPin: home?.pin,
             defaultPin: RemoteCreateMemory.defaultServerPin(preferences),
             lastUsedPin: RemoteCreateMemory.lastServerPin(preferences)
         ) else { return .unavailable }
         let folder = RemoteCreateRule.folder(
-            serverPin: pick.pin, source: src,
+            serverPin: pick.pin, source: src, project: home,
             lastFolder: RemoteCreateMemory.lastFolder(forPin: pick.pin, defaults: preferences)
         )
-        let spec = remoteTabSpecFactory(pick, .create(workingDirectory: folder, command: nil, labels: [:]))
+        // A Tab made in a Project's Session carries the Project but no slot.
+        var labels: [String: String] = [:]
+        if let projectID = session?.projectID, home?.pin == pick.pin {
+            labels[ProjectSlotRequest.projectLabel] = projectID.uuidString.lowercased()
+        }
+        let spec = remoteTabSpecFactory(pick, .create(workingDirectory: folder, command: nil, labels: labels))
         let tab: TabRuntime?
         switch placement {
         case .tab:
@@ -91,6 +99,65 @@ extension AppStateStore {
         RemoteCreateMemory.record(pin: pick.pin, folder: folder, defaults: preferences)
         logger.notice("created remote tab in pane \(pane.id, privacy: .public) (\(String(describing: placement), privacy: .public)) on \(pick.logLabel, privacy: .public)")
         return .created(tabID: tab.id)
+    }
+
+    /// ⌘T, the Tab bar's + and Tab › New Tab. In a Session whose Project
+    /// opens on a server, a new terminal there; with Remote Terminals off, a
+    /// local Tab; when the server can't take one, a beep and nothing.
+    /// Elsewhere a local Tab, as always. `paneID` nil is the focused
+    /// terminal Pane. Call from user-event handlers.
+    @discardableResult
+    func newTabFollowingHome(in window: WindowRuntime, paneID: UUID? = nil) -> TabRuntime? {
+        guard let pane = paneID.flatMap({ locatePane(id: $0)?.1 }) ?? window.selectedSession?.focusedTerminalPane,
+              pane.kind == .terminal else { return nil }
+        if let home = locate(paneID: pane.id)?.1.remoteHome {
+            switch createRemoteTerminal(on: home.server, paneID: pane.id, in: window) {
+            case .created(let tabID):
+                return pane.tabs.first { $0.id == tabID }
+            case .unavailable:
+                NSSound.beep()
+                return nil
+            case .gateClosed:
+                break
+            }
+        }
+        // The Tab bar's + names its Pane, which may not have focus yet.
+        if paneID != nil { return addTab(toPaneID: pane.id, inheritingCWDFrom: pane.activeTab) }
+        return pane.addTab(inheritingCWDFrom: pane.activeTab)
+    }
+
+    /// ⌘D and ⌘⇧D: in a remote-first Session the new Pane's terminal is on
+    /// the server, as `newTabFollowingHome`; otherwise a local split of the
+    /// focused Pane. Call from user-event handlers.
+    func splitFollowingHome(in window: WindowRuntime, direction: SplitDirection) {
+        guard let session = window.selectedSession else { return }
+        if session.remoteHome != nil, case let pane = session.tree.focusedPane, pane.kind == .terminal {
+            switch createRemoteTerminal(on: session.remoteHome?.server, paneID: pane.id, placement: .split(direction), in: window) {
+            case .created:
+                return
+            case .unavailable:
+                NSSound.beep()
+                return
+            case .gateClosed:
+                break
+            }
+        }
+        session.tree.splitFocusedPane(direction: direction, inheritingFrom: session.tree.focusedPane)
+    }
+
+    /// Tab › New Local Tab: a Tab on this Mac in `paneID` (nil: the focused
+    /// terminal Pane of `window`), in the Project's folder here, else the
+    /// home folder. Call from user-event handlers.
+    @discardableResult
+    func newLocalTab(in window: WindowRuntime, paneID: UUID? = nil) -> TabRuntime? {
+        if let paneID {
+            guard let (_, session) = locate(paneID: paneID),
+                  let pane = session.tree.allPanes.first(where: { $0.id == paneID }), pane.kind == .terminal else { return nil }
+            window.focusPane(id: paneID)
+            return pane.addTab(workingDirectory: session.remoteHome?.localRoot ?? NSHomeDirectory())
+        }
+        guard let session = window.selectedSession, let pane = session.focusedTerminalPane else { return nil }
+        return pane.addTab(workingDirectory: session.remoteHome?.localRoot ?? NSHomeDirectory())
     }
 
     /// Duplicate Tab on a remote Tab: a new terminal on the same server, in
@@ -128,7 +195,7 @@ extension AppStateStore {
     /// A refusal for lack of create permission drops the server from every
     /// create entry until the next reload. Set before the bridge's first
     /// main-queue hop can deliver a state.
-    private func wireCreateRefusal(_ tab: TabRuntime) {
+    func wireCreateRefusal(_ tab: TabRuntime) {
         tab.remote?.onCreateRefused = { [weak self] server in
             self?.remoteServerDirectory.noteCreateRefused(pin: server.pin)
         }
@@ -174,8 +241,9 @@ extension AppStateStore {
                 break
             }
         }
-        let source = locatePane(id: paneID)?.1.activeTab
-        addTab(toPaneID: paneID, inheritingCWDFrom: source)
+        if let window = locatePane(id: paneID)?.0 {
+            newTabFollowingHome(in: window, paneID: paneID)
+        }
         return nil
     }
 
@@ -215,13 +283,38 @@ extension AppStateStore {
         }
     }
 
-    /// Restored remote Tabs follow the directory's names. Installed only
-    /// when the launch restored one.
+    /// Restored remote Tabs follow the directory's names, and Project
+    /// Sessions that open on a server re-decide their home from it. Installed
+    /// only once the launch restored either, or such a Project opened.
     func followRemoteServerNames() {
         remoteServerDirectory.onServersReplaced = { [weak self] servers in
             self?.refreshRemoteTabServerNames(servers)
+            self?.refreshRemoteHomes()
         }
         refreshRemoteTabServerNames(remoteServerDirectory.servers)
+        refreshRemoteHomes()
+    }
+
+    func startFollowingRemoteServers() {
+        guard !followsRemoteServerNames else { return }
+        followsRemoteServerNames = true
+        followRemoteServerNames()
+    }
+
+    /// The paired servers load after launch, so a home decided before they
+    /// arrive can be wrong (a paired Mac that also has the folder resolves as
+    /// the server Mac). Writes only a changed home.
+    func refreshRemoteHomes() {
+        for session in windows.flatMap(\.sessions) {
+            guard let id = session.projectID, let project = projectStore.project(id: id), project.opensRemotely else { continue }
+            let home: SessionRemoteHome?
+            if case .remote(let server, let root, let localRoot)? = try? projectOpenTarget(for: project) {
+                home = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
+            } else {
+                home = nil
+            }
+            if session.remoteHome != home { session.remoteHome = home }
+        }
     }
 
     /// Every open remote Tab, in every Window.

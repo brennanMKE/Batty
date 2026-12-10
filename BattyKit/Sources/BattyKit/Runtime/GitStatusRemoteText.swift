@@ -11,6 +11,12 @@ public nonisolated enum GitStatusRemoteText {
                comment: "Git Status on a server: the folder doesn't exist there; the path as typed")
     }
 
+    /// A Project that opens on a server, opened on a Mac without its folder.
+    public static func neededOnThisMac(path: String) -> String {
+        String(localized: "This needs \(path) on this Mac.",
+               comment: "Git Status in a Project that opens on a server: the Project's folder isn't on this Mac; the path abbreviated with ~")
+    }
+
     public static func awaitingFolder(server: String) -> String {
         String(localized: "Waiting for this Tab's folder on \(server). Choose a folder to open one now.",
                comment: "Git Status on a server: split from a remote Tab that hasn't reported its folder yet")

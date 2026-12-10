@@ -45,6 +45,8 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var grid: TerminalGrid?
     var metadata: TerminalMetadata?
     var status: TerminalStatusReport?
+    /// Set once for a Project slot, before its first attach.
+    var slotResolution: SlotResolution? = nil
 }
 
 /// Joins one remote Tab's `.inMemory` surface to a Belfry stream relayed by
@@ -90,6 +92,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// A restored Tab asks the server before every attach until its first
     /// replay completes.
     private var restoring = false
+    private var slotResolution: SlotResolution?
     /// Bumped on every attach; events from an older stream are ignored.
     private var generation = 0
     private var streamHandle: (any RemoteStreamHandle)?
@@ -116,6 +119,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             terminalID = id
             role = savedRole
             restoring = true
+        case .projectSlot:
+            role = .controller
         }
     }
 
@@ -143,7 +148,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     private func snapshotLocked() -> RemoteTerminalSnapshot {
-        RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status)
+        RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution)
     }
 
     private var logLabel: String {
@@ -168,6 +173,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             retryTask = Task { [self] in
                 if case .create(let workingDirectory, let command, let labels) = request, lock.withLock({ terminalID }) == nil {
                     guard await create(workingDirectory: workingDirectory, command: command, labels: labels) else { return }
+                }
+                if case .projectSlot(let slot) = request, lock.withLock({ terminalID }) == nil {
+                    guard await resolveSlot(slot) else { return }
                 }
                 await connect(role: lock.withLock { role })
             }
@@ -209,6 +217,93 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             stop(.createFailed(error))
             return false
         }
+    }
+
+    /// Finds the slot's terminal: this Mac's own running one (controller
+    /// unless another client holds control), else one another device made
+    /// (observer), else a new one. False when the Tab stopped instead.
+    private func resolveSlot(_ slot: ProjectSlotRequest) async -> Bool {
+        guard case .connected = await channel.awaitConnected() else {
+            scheduleSlotRetry(slot)
+            return false
+        }
+        let myKeyHash: String
+        let list: [TerminalInfo]
+        do throws(GatewayCallError) {
+            guard case .device(let device) = try await channel.call(.device(server.target)) else {
+                stop(.unavailable(.other("The server answered a device request with something else.")))
+                return false
+            }
+            myKeyHash = device.keyHash
+            guard case .terminals(let terminals) = try await channel.call(.terminals(server.target, labels: slot.labels)) else {
+                stop(.unavailable(.other("The server answered a terminal list with something else.")))
+                return false
+            }
+            list = terminals
+        } catch {
+            switch RemoteStopReason.classify(.failed(error)) {
+            case .stop(let reason): stop(reason)
+            case .retry: scheduleSlotRetry(slot)
+            }
+            return false
+        }
+        guard !Task.isCancelled else { return false }
+        let running = list
+            .filter { info in
+                guard case .running = info.state else { return false }
+                return slot.labels.allSatisfy { info.labels[$0.key] == $0.value }
+            }
+            .sorted { $0.createdAt > $1.createdAt }
+        let mine = running.first { info in
+            if case .device(_, let keyHash) = info.creator { return keyHash == myKeyHash }
+            return false
+        }
+        let outcome: (String, TerminalRole, SlotResolution)?
+        if let mine {
+            let role = RemoteAttachRole.choose(preferred: .controller, info: mine)
+            outcome = (mine.id, role, role == .controller ? .reconnected : .observing)
+        } else if let other = running.first {
+            outcome = (other.id, .observer, .observing)
+        } else {
+            outcome = nil
+        }
+        if let (id, role, resolution) = outcome {
+            let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+                guard !closed else { return nil }
+                terminalID = id
+                self.role = role
+                slotResolution = resolution
+                return snapshotLocked()
+            }
+            guard let snapshot else { return false }
+            logger.notice("\(self.logLabel, privacy: .public) project slot \(String(describing: resolution), privacy: .public)")
+            onStateChange(snapshot)
+            return true
+        }
+        lock.withLock { slotResolution = .created }
+        return await create(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels)
+    }
+
+    /// Looks for the slot's terminal again after the backoff.
+    private func scheduleSlotRetry(_ slot: ProjectSlotRequest) {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed else { return nil }
+            failures += 1
+            let delay = Self.backoff[min(failures, Self.backoff.count) - 1]
+            connection = .reconnecting(attempt: failures)
+            retryTask?.cancel()
+            let clock = clock
+            retryTask = Task { [weak self] in
+                await clock.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                guard await resolveSlot(slot) else { return }
+                await connect(role: lock.withLock { self.role })
+            }
+            return snapshotLocked()
+        }
+        guard let snapshot else { return }
+        logger.notice("\(self.logLabel, privacy: .public) project slot lookup failed; trying again")
+        onStateChange(snapshot)
     }
 
     /// What the terminal list says a restored Tab should do.
@@ -270,7 +365,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return .exited(code)
         case .running:
             logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(held ? "held" : "free", privacy: .public) state=running")
-            return .attach(wanted == .controller && !held ? .controller : .observer)
+            return .attach(RemoteAttachRole.choose(preferred: wanted, info: info))
         }
     }
 
@@ -511,7 +606,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Try Again: skips the wait, or restarts after a stop that a retry can fix.
     func retryNow() {
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
-            guard !closed, terminalID != nil else { return nil }
+            // A Project slot stopped before it found its terminal looks again.
+            let unresolvedSlot: ProjectSlotRequest? = if terminalID == nil, case .projectSlot(let slot) = request { slot } else { nil }
+            guard !closed, terminalID != nil || unresolvedSlot != nil else { return nil }
             switch connection {
             case .reconnecting, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused):
                 break
@@ -521,7 +618,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             retryTask?.cancel()
             if case .stopped = connection { connection = .reconnecting(attempt: failures) }
             let role = self.role
-            retryTask = Task { [self] in await connect(role: role) }
+            retryTask = Task { [self] in
+                if let unresolvedSlot {
+                    guard await resolveSlot(unresolvedSlot) else { return }
+                    await connect(role: lock.withLock { self.role })
+                } else {
+                    await connect(role: role)
+                }
+            }
             return snapshotLocked()
         }
         if let snapshot { onStateChange(snapshot) }

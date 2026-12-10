@@ -55,9 +55,9 @@ struct ShortcutSectionTests {
             "newWindow", "exitShell",
             "resizeSplitLeft", "resizeSplitRight", "resizeSplitUp", "resizeSplitDown",
             "remindMe", "toggleReminders", "toggleSidebarStyle", "jumpToLatestBell",
-            "newRemoteTerminal", "createRemoteTerminal",
+            "newRemoteTerminal", "createRemoteTerminal", "newLocalTab",
         ]
-        #expect(expected.count == 39)
+        #expect(expected.count == 40)
         #expect(Set(ShortcutAction.allCases.map(\.rawValue)) == expected)
     }
 
@@ -75,10 +75,18 @@ struct ShortcutSectionTests {
     }
 
     @Test func onlyTheRemoteActionsAreGated() {
-        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal]
+        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal, .newLocalTab]
         for action in ShortcutAction.allCases {
             #expect(action.gate == (remote.contains(action) ? .remoteTerminals : nil), "\(action.rawValue)")
         }
+    }
+
+    @Test func newLocalTabHasNoDefaultBindingAndTheRemoteGate() {
+        #expect(ShortcutAction.newLocalTab.defaultBinding.isUnbound)
+        #expect(ShortcutAction.newLocalTab.gate == .remoteTerminals)
+        #expect(ShortcutAction.newLocalTab.section == .tabs)
+        #expect(!ShortcutAction.dispatches(.newLocalTab, isOpen: { _ in false }))
+        #expect(ShortcutAction.allCases.last == .newLocalTab, "raw values are append-only")
     }
 
     @Test func onlyTheSheetActionDispatchesWhileGateClosed() {

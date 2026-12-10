@@ -62,6 +62,12 @@ public struct ShortcutBinding: Codable, Hashable, Sendable {
         }
     }
 
+    /// No key: the action has no shortcut until the user records one. No
+    /// key event ever matches it.
+    public static let unbound = ShortcutBinding(key: "", modifiers: 0)
+
+    public var isUnbound: Bool { key.isEmpty }
+
     /// `true` when this binding's `key` field is one of the `SpecialKey` rawValues.
     public var specialKey: SpecialKey? {
         SpecialKey(rawValue: key)

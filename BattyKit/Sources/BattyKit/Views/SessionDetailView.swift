@@ -118,6 +118,7 @@ public struct SessionDetailView: View {
                 projects: { store.projectStore.projects },
                 openProjectIDs: { store.openProjectIDs },
                 flags: store.featureFlags,
+                remoteServers: store.remoteTerminalsEnabled ? store.remoteServerDirectory.servers : nil,
                 onAction: { action in
                     afterProjectPicker = action
                     windowRuntime.projectPickerShown = false
