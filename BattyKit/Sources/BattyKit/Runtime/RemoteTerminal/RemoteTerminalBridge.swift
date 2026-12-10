@@ -139,7 +139,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// output that arrived meanwhile; nil when nothing is held.
     private var heldReplay: Data?
     private var heldOutput: [Data] = []
-    /// A release is feeding the surface; output keeps queueing behind it.
+    /// A release is feeding the surface; output keeps queueing behind it,
+    /// and counts into `outputOffset` once the release loop takes it.
     private var releasingHeld = false
     private var heldGeneration = 0
     private var heldBytes = 0
@@ -187,14 +188,18 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The current terminal was live in this Tab once: an automatic
     /// controller reconnect probes first, and a demotion found then is saved.
     private var wasLive = false
-    /// The terminal's output offset just past the last byte this Tab saw,
-    /// once a stream reported its `replayPosition`; the next attach's `since`.
+    /// The terminal's output offset just past the last byte drawn for this
+    /// Tab; the next attach's `since`. It takes a stream's replay offset only
+    /// at `replayEnd`, so a stream that fails mid-replay asks from the same
+    /// offset again, and it advances as live output is delivered.
     private var outputOffset: UInt64?
     /// The current stream's `since`, and whether it came from `outputOffset`.
     private var streamSince: UInt64?
-    /// `outputOffset` when the current stream opened, which a held replay
-    /// puts back until it is drawn.
-    private var offsetBeforeStream: UInt64?
+    /// The current stream's offset past the last replay byte received, once
+    /// it reported its `replayPosition`.
+    private var streamOffset: UInt64?
+    /// The current stream's `refusal` frame, read by the `ended` that follows.
+    private var streamRefusal: StreamRefusal?
     private var streamSentSavedOffset = false
     private var streamPositionKnown = false
     private var streamDroppedBytes: UInt64?
@@ -529,7 +534,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// this Mac's own device key counts as free unless another Tab here
     /// holds it. A controller attach uses `ifUncontrolled` when the server
     /// offers it.
-    func probeRole(wanted: TerminalRole) async -> ProbeOutcome {
+    private func probeRole(wanted: TerminalRole, restoring: Bool) async -> ProbeOutcome {
+        let label = restoring ? "restore probe" : "reconnect probe"
         lock.withLock { probeNetworkFailure = false }
         guard case .connected(let ack) = await channel.awaitConnected() else { return .retry }
         let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
@@ -539,7 +545,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             reply = try await channel.call(.terminals(server.target, labels: [:]))
         } catch {
             if case .belfry(.http(403, _)) = error {
-                logger.notice("\(self.logLabel, privacy: .public) restore probe: listing not permitted; attaching as observer")
+                logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): listing not permitted; attaching as observer")
                 return .attach(.observer)
             }
             switch RemoteStopReason.classify(.failed(error)) {
@@ -553,7 +559,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return .stop(.unavailable(.other("The server answered a terminal list with something else.")))
         }
         guard let info = list.first(where: { $0.id == terminalID }) else {
-            logger.notice("\(self.logLabel, privacy: .public) restore probe: state=gone")
+            logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): state=gone")
             return .gone
         }
         let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash)
@@ -561,21 +567,21 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock { self.control = controlInfo }
         switch info.state {
         case .exited(let code):
-            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) state=exited")
+            logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=exited")
             return .exited(code)
         case .running:
             guard RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
-                logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) state=running")
+                logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=running")
                 let observed = ObservedSlot.of(info, myKeyHash: myKeyHash)
                 lock.withLock { observedSlot = observed }
                 return .attach(.observer)
             }
             if controls?.deciding(pin: server.pin, terminalID: terminalID, for: self, { $0 }) == true {
-                logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) heldHere=yes")
+                logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) heldHere=yes")
                 return .observeHeldHere
             }
             let offered = await offersIfUncontrolled()
-            logger.notice("\(self.logLabel, privacy: .public) restore probe: controller=\(String(describing: control), privacy: .public) state=running ifUncontrolled=\(offered ? "offered" : "absent", privacy: .public)")
+            logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=running ifUncontrolled=\(offered ? "offered" : "absent", privacy: .public)")
             return offered ? .attachIfUncontrolled : .attach(.controller)
         }
     }
@@ -608,7 +614,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
             return
         }
-        let outcome = await probeRole(wanted: role)
+        let outcome = await probeRole(wanted: role, restoring: isRestoring)
         guard !Task.isCancelled else { return }
         switch outcome {
         case .attach(let decided):
@@ -670,11 +676,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             self.role = role
             lastIfUncontrolled = ifUncontrolled
             // A first attach asks from 0, so the next one has an offset to give.
-            offsetBeforeStream = outputOffset
             streamSince = sinceDisabled ? nil : (outputOffset ?? 0)
             streamSentSavedOffset = !sinceDisabled && outputOffset != nil
             streamPositionKnown = false
             streamDroppedBytes = nil
+            streamOffset = nil
+            streamRefusal = nil
             if role == .controller {
                 // Controlling the terminal: nothing is observed any more.
                 observedSlot = nil
@@ -782,6 +789,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     return nil
                 }
                 let next = heldOutput
+                if streamPositionKnown { outputOffset? += UInt64(heldBytes) }
                 heldOutput = []
                 heldBytes = 0
                 return next
@@ -836,7 +844,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             lock.withLock {
                 guard isCurrentLocked(generation) else { return }
                 streamPositionKnown = true
-                outputOffset = position.start
+                streamOffset = position.start
                 // Only an offset this Tab saw can be missed; a first attach's 0 can't.
                 streamDroppedBytes = streamSentSavedOffset && position.truncated ? position.droppedBytes : nil
             }
@@ -844,7 +852,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             lock.withLock {
                 guard isCurrentLocked(generation) else { return }
                 pendingReplay.append(data)
-                if streamPositionKnown { outputOffset? += UInt64(data.count) }
+                if streamPositionKnown { streamOffset? += UInt64(data.count) }
             }
         case .replayEnd:
             let ready = lock.withLock { () -> (Data?, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot)? in
@@ -871,13 +879,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 reconnectedNowSinceLive = false
                 sinceRefusals = 0
                 // A server that sent no position: the offset can't be followed.
-                if !streamPositionKnown { outputOffset = nil }
+                let replayOffset = streamPositionKnown ? streamOffset : nil
                 if holds {
                     // The replay isn't drawn yet: the surface still shows
                     // what this Tab saw before the stream opened.
-                    heldOffset = outputOffset
-                    outputOffset = offsetBeforeStream
+                    heldOffset = replayOffset
                     scheduleHeldFallbackLocked(generation: generation)
+                } else {
+                    outputOffset = replayOffset
                 }
                 if let dropped = streamDroppedBytes {
                     missedOutput = RemoteMissedOutput(sequence: (missedOutput?.sequence ?? 0) + 1, droppedBytes: dropped)
@@ -906,9 +915,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 guard holdsOutputLocked() else { return .deliver }
                 heldOutput.append(data)
                 heldBytes += data.count
-                if streamPositionKnown {
-                    if heldReplay != nil { heldOffset? += UInt64(data.count) } else { outputOffset? += UInt64(data.count) }
-                }
+                // Behind a release, the loop counts it once taken: a new
+                // stream can still drop it first.
+                if streamPositionKnown, heldReplay != nil { heldOffset? += UInt64(data.count) }
                 return heldReplay != nil && heldBytes >= Self.heldOutputLimit ? .releaseAndWait : .queued
             }
             switch held {
@@ -976,9 +985,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) server error: \(text, privacy: .private)")
         case .input, .resize, .sequencedInput, .inputAck, .closeInput:
             break
-        case .refusal:
-            // The `error` frame after it ends the attach, as before.
-            break
+        case .refusal(let refusal):
+            // Changes nothing on its own; the `ended` that follows reads its reason.
+            lock.withLock {
+                guard isCurrentLocked(generation) else { return }
+                streamRefusal = refusal
+            }
         }
     }
 
@@ -1027,16 +1039,47 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return !error.isServerRestarting
     }
 
+    /// How to attach again after the server refused a stream's `since`.
+    enum SinceRetry: Equatable {
+        case fromZero, withoutSince
+    }
+
+    /// Belfry's `refusal` frame decides, when the server sent one: only an
+    /// offset past the output or a server that can't count retries, and any
+    /// other reason stops. A server older than Belfry 0087 sends no frame,
+    /// so its `error` text decides.
+    static func sinceRetry(refusal: StreamRefusal?, text: String) -> SinceRetry? {
+        if let refusal {
+            switch refusal.reason {
+            case StreamRefusalReason.sincePastEnd: return .fromZero
+            case StreamRefusalReason.offsetsUnsupported: return .withoutSince
+            default: return nil
+            }
+        }
+        guard refusesSince(text) else { return nil }
+        return text.contains("past the terminal's output") ? .fromZero : .withoutSince
+    }
+
     /// The server refused the stream's `since` (an offset past its output,
     /// say after a restart that lost the count, or a server that can't
     /// count): attaches again at once, from 0 the first time, then without
     /// `since`. The attach is the same one, so it is not probed again.
     private func retriedWithoutSince(_ text: String, generation: Int) -> Bool {
-        guard Self.refusesSince(text) else { return false }
+        let decided = lock.withLock { () -> (SinceRetry?, StreamRefusal?)? in
+            guard isCurrentLocked(generation) else { return nil }
+            return (Self.sinceRetry(refusal: streamRefusal, text: text), streamRefusal)
+        }
+        guard let (decision, refusal) = decided else { return false }
+        guard let decision else {
+            if let refusal {
+                logger.notice("\(self.logLabel, privacy: .public) the server refused the attach (\(refusal.reason, privacy: .public)): \(refusal.message, privacy: .private)")
+            }
+            return false
+        }
         let retry = lock.withLock { () -> (TerminalRole, Bool)? in
             guard isCurrentLocked(generation), streamSince != nil, sinceRefusals < 2 else { return nil }
             sinceRefusals += 1
-            if sinceRefusals == 1, text.contains("past the terminal's output") {
+            if sinceRefusals == 1, decision == .fromZero {
                 outputOffset = nil
             } else {
                 sinceDisabled = true
@@ -1054,7 +1097,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return true
     }
 
-    /// Belfry's refusals of a `since` (issue 0086), as its `error` frame says.
+    /// Belfry's refusals of a `since` (issue 0086), as its `error` frame says,
+    /// for servers older than Belfry 0087, which send no `refusal` frame.
     static func refusesSince(_ text: String) -> Bool {
         text.contains("past the terminal's output") || text.contains("can't report output offsets") || text.hasPrefix("since must be")
     }

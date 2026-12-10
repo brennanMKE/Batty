@@ -322,6 +322,50 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.missedOutput == RemoteMissedOutput(sequence: 1, droppedBytes: 896))
     }
 
+    /// A stream that fails between a truncated `replayPosition` and
+    /// `replayEnd` leaves the offset where the Tab's drawing stopped, so the
+    /// next reply reports the whole gap.
+    @Test func failedReplayReportsTheMissedOutputOnTheNextReconnect() async throws {
+        let harness = Harness()
+        harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 4, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replay(Data("abcd".utf8))))
+        open.events(.frame(.replayEnd))
+        open.events(.ended(Self.restarting, terminal: nil))
+        let second = try await harness.nextOpen()
+        #expect(second.since == 4)
+        second.events(.frame(.replayPosition(ReplayPosition(start: 900, end: 1000, truncated: true, droppedBytes: 896))))
+        second.events(.frame(.replay(Data("x".utf8))))
+        second.events(.ended(Self.restarting, terminal: nil))
+        #expect(harness.bridge.snapshot.missedOutput == nil)
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let third = try await harness.nextOpen()
+        #expect(third.since == 4)
+        third.events(.frame(.replayPosition(ReplayPosition(start: 950, end: 1000, truncated: true, droppedBytes: 946))))
+        third.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.missedOutput == RemoteMissedOutput(sequence: 1, droppedBytes: 946))
+    }
+
+    @Test func failedReplayAsksFromTheSameOffsetAgain() async throws {
+        let harness = Harness()
+        harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 4, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replay(Data("abcd".utf8))))
+        open.events(.frame(.replayEnd))
+        open.events(.ended(Self.restarting, terminal: nil))
+        let second = try await harness.nextOpen()
+        #expect(second.since == 4)
+        second.events(.frame(.replayPosition(ReplayPosition(start: 4, end: 10, truncated: false, droppedBytes: 0))))
+        second.events(.frame(.replay(Data("efg".utf8))))
+        second.events(.ended(Self.restarting, terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        #expect(try await harness.nextOpen().since == 4)
+    }
+
     @Test func untruncatedReconnectReportsNothing() async throws {
         let harness = Harness()
         harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
@@ -351,6 +395,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(try await harness.nextOpen().since == 0)
     }
 
+    /// A server older than Belfry 0087: the `error` text decides.
     @Test func sincePastTheOutputReattachesFromZero() async throws {
         let harness = Harness()
         harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
@@ -367,6 +412,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.clock.pendingCount == 0)
     }
 
+    /// A server older than Belfry 0087: the `error` text decides.
     @Test func sinceNotSupportedReattachesWithoutIt() async throws {
         let harness = Harness()
         let open = try await harness.start()
@@ -379,11 +425,110 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(try await harness.nextOpen().since == nil)
     }
 
+    /// A server older than Belfry 0087: the `error` text decides.
     @Test func otherRefusalsStillStop() async throws {
         let harness = Harness()
         let open = try await harness.start()
         open.events(.ended(.refused("observe only"), terminal: nil))
         #expect(harness.bridge.snapshot.connection == .stopped(.refused("observe only")))
+    }
+
+    // MARK: Refusal reasons (Belfry 0087)
+
+    static func refuse(_ open: FakeRemoteChannel.Open, reason: String, text: String) {
+        open.events(.frame(.refusal(StreamRefusal(reason: reason, message: text))))
+        open.events(.ended(.refused(text), terminal: nil))
+    }
+
+    @Test func refusalReasonSincePastEndReattachesFromZero() async throws {
+        let harness = Harness()
+        harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 50, end: 50, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replayEnd))
+        open.events(.ended(Self.restarting, terminal: nil))
+        let second = try await harness.nextOpen()
+        #expect(second.since == 50)
+        // Text the pre-0087 match wouldn't recognise: the reason decides.
+        Self.refuse(second, reason: StreamRefusalReason.sincePastEnd, text: "offset gone")
+        let third = try await harness.nextOpen()
+        #expect(third.since == 0)
+        #expect(third.role == .controller)
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func refusalReasonOffsetsUnsupportedReattachesWithoutSince() async throws {
+        let harness = Harness()
+        harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 50, end: 50, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replayEnd))
+        open.events(.ended(Self.restarting, terminal: nil))
+        let second = try await harness.nextOpen()
+        Self.refuse(second, reason: StreamRefusalReason.offsetsUnsupported, text: "no offsets here")
+        let third = try await harness.nextOpen()
+        #expect(third.since == nil)
+        third.events(.frame(.replayEnd))
+        harness.bridge.reattach(role: .controller)
+        #expect(try await harness.nextOpen().since == nil)
+    }
+
+    /// Text the pre-0087 match would retry; the reason says it's a client bug.
+    @Test func refusalReasonBadReplayParamsStops() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        let text = "since must be a byte offset"
+        Self.refuse(open, reason: StreamRefusalReason.badReplayParams, text: text)
+        #expect(harness.bridge.snapshot.connection == .stopped(.refused(text)))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func unknownRefusalReasonStops() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        let text = "since 9 is past the terminal's output (3)"
+        Self.refuse(open, reason: "somethingNew", text: text)
+        #expect(harness.bridge.snapshot.connection == .stopped(.refused(text)))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    /// A stream's `refusal` frame is forgotten when the next one opens: a
+    /// frameless refusal after it falls back to the text.
+    @Test func refusalReasonDoesNotCarryToTheNextStream() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.refusal(StreamRefusal(reason: StreamRefusalReason.badReplayParams, message: "x"))))
+        open.events(.ended(Self.lost, terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: RemoteTerminalBridge.backoff[0]) == 1)
+        let second = try await harness.nextOpen()
+        second.events(.ended(.refused("since 0 is past the terminal's output (3)"), terminal: nil))
+        let third = try await harness.nextOpen()
+        #expect(third.since == 0)
+        #expect(third.role == .controller)
+    }
+}
+
+nonisolated struct RemoteSinceRetryTests {
+    typealias Retry = RemoteTerminalBridge.SinceRetry
+
+    static let cases: [(StreamRefusal?, String, Retry?)] = [
+        (StreamRefusal(reason: StreamRefusalReason.sincePastEnd, message: "m"), "m", .fromZero),
+        (StreamRefusal(reason: StreamRefusalReason.offsetsUnsupported, message: "m"), "m", .withoutSince),
+        (StreamRefusal(reason: StreamRefusalReason.badReplayParams, message: "m"), "m", nil),
+        (StreamRefusal(reason: "somethingNew", message: "m"), "m", nil),
+        // The reason wins over text the older match would read differently.
+        (StreamRefusal(reason: StreamRefusalReason.badReplayParams, message: "since 9 is past the terminal's output (3)"), "since 9 is past the terminal's output (3)", nil),
+        (StreamRefusal(reason: StreamRefusalReason.offsetsUnsupported, message: "since 9 is past the terminal's output (3)"), "since 9 is past the terminal's output (3)", .withoutSince),
+        (nil, "since 9 is past the terminal's output (3)", .fromZero),
+        (nil, "this server can't report output offsets", .withoutSince),
+        (nil, "since must be a byte offset", .withoutSince),
+        (nil, "observe only", nil),
+    ]
+
+    @Test(arguments: cases)
+    func sinceRetry(refusal: StreamRefusal?, text: String, expected: Retry?) {
+        #expect(RemoteTerminalBridge.sinceRetry(refusal: refusal, text: text) == expected)
     }
 }
 

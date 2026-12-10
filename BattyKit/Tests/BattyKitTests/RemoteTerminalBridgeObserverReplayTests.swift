@@ -196,6 +196,50 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
         #expect(try await harness.nextOpen().since == 0)
     }
 
+    /// An observer whose replay (`abcd`, then `ef` held behind it) is held
+    /// for the controller's grid, with the offset 6 once released.
+    static func heldObserver() async throws -> (Harness, FakeRemoteChannel.Open) {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        harness.channel.reply(RemoteTerminalBridgeTests.serving([RemoteTerminalBridgeTests.info()], capabilities: nil))
+        let first = try await harness.start()
+        first.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 4, truncated: false, droppedBytes: 0))))
+        first.events(.frame(.replay(Data("abcd".utf8))))
+        first.events(.frame(.replayEnd))
+        first.events(.frame(.output(Data("ef".utf8))))
+        return (harness, first)
+    }
+
+    /// Output queued behind a release that a reconnect drops before the
+    /// release takes it was never drawn, so it isn't counted.
+    @Test func releasedOutputDroppedByAReconnectStaysMissed() async throws {
+        let (harness, first) = try await Self.heldObserver()
+        let bridge = harness.bridge
+        harness.sink.onReplay = { [sink = harness.sink] _ in
+            sink.onReplay = nil
+            first.events(.frame(.output(Data("xyz".utf8))))
+            bridge.attachNowForTesting(role: .observer)
+        }
+        harness.bridge.observerLayoutSettled()
+        let second = try await harness.nextOpen()
+        #expect(second.since == 6)
+        #expect(!harness.sink.calls.contains(.receive(Data("xyz".utf8))))
+        second.events(.frame(.replayPosition(ReplayPosition(start: 20, end: 30, truncated: true, droppedBytes: 14))))
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.missedOutput == RemoteMissedOutput(sequence: 1, droppedBytes: 14))
+    }
+
+    @Test func outputQueuedBehindAReleaseCountsOnceFed() async throws {
+        let (harness, first) = try await Self.heldObserver()
+        harness.sink.onReplay = { [sink = harness.sink] _ in
+            sink.onReplay = nil
+            first.events(.frame(.output(Data("xyz".utf8))))
+        }
+        harness.bridge.observerLayoutSettled()
+        #expect(harness.sink.calls.contains(.receive(Data("xyz".utf8))))
+        first.events(.ended(RemoteTerminalBridgeTests.restarting, terminal: nil))
+        #expect(try await harness.nextOpen().since == 9)
+    }
+
     @Test func closeCancelsTheHeldFallback() async throws {
         let (harness, open) = try await Self.observer()
         open.events(.frame(.replay(Data("ab".utf8))))
@@ -272,7 +316,7 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
     }
 
     /// Belfry 0087's `refusal` frame comes before the refusal's `error`; it
-    /// changes nothing on its own.
+    /// changes nothing on its own, and the `ended` that follows reads its reason.
     @Test func refusalFrameIsIgnored() async throws {
         let harness = Harness()
         let open = try await harness.start()

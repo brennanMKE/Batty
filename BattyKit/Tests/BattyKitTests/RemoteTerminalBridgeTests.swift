@@ -67,7 +67,21 @@ nonisolated final class RecordingRemoteSink: RemoteSurfaceSink, @unchecked Senda
 
     func reset() { lock.withLock { recorded.removeAll() } }
     func receive(_ data: Data) { lock.withLock { recorded.append(.receive(data)) } }
-    func receiveReplay(_ data: Data) { lock.withLock { recorded.append(.replay(data)) } }
+    /// Called outside the lock after a replay is recorded, so a test can act
+    /// while the bridge is feeding it.
+    var onReplay: (@Sendable (Data) -> Void)? {
+        get { lock.withLock { replayHook } }
+        set { lock.withLock { replayHook = newValue } }
+    }
+    private var replayHook: (@Sendable (Data) -> Void)?
+
+    func receiveReplay(_ data: Data) {
+        let hook = lock.withLock { () -> (@Sendable (Data) -> Void)? in
+            recorded.append(.replay(data))
+            return replayHook
+        }
+        hook?(data)
+    }
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) { lock.withLock { recorded.append(.finish(exitCode)) } }
     func waitForPendingOutput() -> Bool { lock.withLock { recorded.append(.wait) }; return true }
     func discardPendingOutput() -> Int { lock.withLock { recorded.append(.discard) }; return 0 }
