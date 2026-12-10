@@ -67,6 +67,19 @@ struct MCPToolCatalogTests {
         #expect(timed.contains("--timeout=2.5"))
     }
 
+    @Test func paneSplitLogsArgumentsUseLongOptions() throws {
+        let beta = catalog(FeatureFlags(sharedProjectImages: true, remoteViews: true))
+        let argv = try beta.arguments(forToolName: "pane_split", callArguments: [
+            "view": .string("logs"), "predicate": .string("p"), "level": .string("info"),
+        ])
+        #expect(argv.starts(with: ["pane", "split"]))
+        #expect(argv.contains("--predicate=p"))
+        #expect(argv.contains("--level=info"))
+        #expect(throws: MCPArgumentError.unknownArgument("predicate")) {
+            try catalog().arguments(forToolName: "pane_split", callArguments: ["predicate": .string("p")])
+        }
+    }
+
     @Test func arrayArgumentRejectsNonStringElements() {
         #expect(throws: MCPArgumentError.wrongType("command", expected: "array of strings")) {
             try catalog().arguments(forToolName: "server_start", callArguments: [

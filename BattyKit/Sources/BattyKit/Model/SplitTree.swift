@@ -499,6 +499,7 @@ public final class SplitTree {
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
         path: String? = nil,
+        logsSettings: LogsStreamSettings? = nil,
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         source paneSource: PaneSource = .thisMac,
@@ -517,6 +518,7 @@ public final class SplitTree {
                 if kind == .processStatus, let processStatusPid {
                     return ProcessStatusPaneContent(server: server, target: .pinned(processStatusPid), tabLookup: tabLookup)
                 }
+                if kind == .logs, let logsSettings { return LogsPaneContent(settings: logsSettings, server: server) }
                 return PaneRuntime.makeContent(for: kind, source: paneSource, tabLookup: tabLookup)
             }
             return PaneRuntime(kind: kind, source: paneSource, isSessionSelected: isSessionSelected, contentFactory: contentFactory ?? serverFactory)
@@ -566,6 +568,9 @@ public final class SplitTree {
                     let resolvedPath = path ?? inherited.workingDirectory ?? NSHomeDirectory()
                     resolvedFactory = { _ in GitStatusPaneContent(directoryPath: resolvedPath) }
                 }
+            } else if kind == .logs, let logsSettings {
+                resolvedSource = viewSource
+                resolvedFactory = { _ in LogsPaneContent.switched(settings: logsSettings, to: viewSource) }
             } else if kind == .systemMetrics || kind == .logs, case .server = viewSource {
                 resolvedSource = viewSource
                 resolvedFactory = { kind in PaneRuntime.makeContent(for: kind, source: viewSource, tabLookup: tabLookup) }
@@ -937,6 +942,7 @@ public final class SplitTree {
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
         path: String? = nil,
+        logsSettings: LogsStreamSettings? = nil,
         tabs: [TabRuntime]? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         source paneSource: PaneSource = .thisMac,
@@ -954,6 +960,7 @@ public final class SplitTree {
             kind: kind,
             processStatusPid: processStatusPid,
             path: path,
+            logsSettings: logsSettings,
             tabs: tabs,
             contentFactory: contentFactory,
             source: paneSource,

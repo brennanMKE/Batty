@@ -205,7 +205,7 @@ struct CapabilitiesInputSchemaTests {
         let server = try #require(on.properties["server"])
         #expect(server.names == ["--server"])
         #expect(server.type == "string")
-        #expect(on.conflicts.count == off.conflicts.count + 1)
+        #expect(on.conflicts.count == PaneSplitCommand.baseInputSchema(flags: Self.remoteFlagsOn).conflicts.count + 1)
 
         let verb = try #require(CapabilitiesCommand.verbs(flags: flags).first { $0.name == "pane split" })
         #expect(verb.inputSchema.properties["server"] == nil)
@@ -384,6 +384,40 @@ struct CapabilitiesInputSchemaTests {
         #expect(!PaneSplitCommand.capabilitiesInputSchema.properties["view"]!.enumValues!.contains("logs"))
     }
 
+    @Test func paneSplitListsPredicateAndLevelOnlyWithTheFlag() throws {
+        let offFlags = FeatureFlags(sharedProjectImages: true)
+        let onFlags = FeatureFlags(sharedProjectImages: true, remoteViews: true)
+        let off = PaneSplitCommand.baseInputSchema(flags: offFlags)
+        #expect(off.properties["predicate"] == nil)
+        #expect(off.properties["level"] == nil)
+        #expect(!off.conflicts.contains { $0.parameter == "predicate" || $0.parameter == "level" || $0.requiresParameter == "predicate" })
+
+        let on = PaneSplitCommand.baseInputSchema(flags: onFlags)
+        let predicate = try #require(on.properties["predicate"])
+        #expect(predicate.names == ["--predicate"])
+        #expect(predicate.type == "string")
+        let level = try #require(on.properties["level"])
+        #expect(level.names == ["--level"])
+        #expect(level.enumValues == LogsQueryLevel.allCases.map(\.rawValue))
+        #expect(level.defaultValue == "default")
+        let predicateRule = try #require(on.conflicts.first { $0.parameter == "predicate" })
+        #expect(predicateRule.kind == .requires)
+        #expect(predicateRule.requiresParameter == "view")
+        #expect(predicateRule.allowedValues == ["logs"])
+        #expect(predicateRule.allowsOmission == false)
+        let levelRule = try #require(on.conflicts.first { $0.parameter == "level" })
+        #expect(levelRule.kind == .requires)
+        #expect(levelRule.requiresParameter == "predicate")
+        #expect(levelRule.allowedValues == nil)
+        #expect(levelRule.allowsOmission == false)
+
+        let offVerb = try #require(CapabilitiesCommand.verbs(flags: offFlags).first { $0.name == "pane split" })
+        #expect(offVerb.inputSchema.properties["predicate"] == nil)
+        let onVerb = try #require(CapabilitiesCommand.verbs(flags: onFlags).first { $0.name == "pane split" })
+        #expect(onVerb.inputSchema.properties["predicate"] != nil)
+        #expect(onVerb.inputSchema.properties["level"] != nil)
+    }
+
     @Test func viewParameterEnumMatchesPaneContentKindAllCases() throws {
         let view = try #require(PaneSplitCommand.capabilitiesInputSchema.properties["view"])
         #expect(view.enumValues == PaneContentKind.paneSplitKinds(flags: .current).map(\.rawValue))
@@ -436,7 +470,7 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func paneSplitServerConflictsWithBothFlags() throws {
         let conflicts = PaneSplitCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn).conflicts
-        #expect(conflicts.count == 9)
+        #expect(conflicts.count == 11)
         let server = try #require(conflicts.first { $0.parameter == "server" })
         #expect(server.kind == .requires)
         #expect(server.requiresParameter == "view")

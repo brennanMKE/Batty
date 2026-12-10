@@ -32,11 +32,20 @@ struct LogsViewGateTests {
         let testDefaults = TestDefaults()
         let store: AppStateStore
         let session: SessionRuntime
+        let others: [SessionRuntime]
 
-        init(flags: FeatureFlags) {
+        /// With `background`, `session` is a second Session the window doesn't select, so a Logs
+        /// Pane created there starts paused and never runs `log`.
+        init(flags: FeatureFlags, background: Bool = false) {
             let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
             session = SessionRuntime(tree: SplitTree(root: .leaf(pane)))
-            store = AppStateStore(sessions: [session], preferences: testDefaults.defaults, featureFlags: flags)
+            if background {
+                let selectedPane = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
+                others = [SessionRuntime(tree: SplitTree(root: .leaf(selectedPane)))]
+            } else {
+                others = []
+            }
+            store = AppStateStore(sessions: others + [session], preferences: testDefaults.defaults, featureFlags: flags)
         }
 
         var target: UUID { session.tree.allPanes[0].id }
@@ -53,7 +62,7 @@ struct LogsViewGateTests {
         }
 
         func tearDown() {
-            session.tree.allPanes.forEach { $0.content?.tearDown() }
+            (others + [session]).flatMap(\.tree.allPanes).forEach { $0.content?.tearDown() }
             testDefaults.tearDown()
         }
     }
@@ -77,5 +86,68 @@ struct LogsViewGateTests {
         let logs = try #require(panes.first { $0.kind == .logs })
         let content = try #require(logs.content as? LogsPaneContent)
         #expect(content.status == .idle)
+    }
+
+    private func logsRequest(_ rig: Rig, kind: PaneContentKind = .logs, options: [String: String]) -> PaneSplitRequest {
+        PaneSplitRequest(paneID: rig.target, direction: .horizontal, kind: kind, viewOptions: options)
+    }
+
+    @Test func xpcPaneSplitCreatesALogsPaneWithTheRequestedSettings() async throws {
+        let rig = Rig(flags: Self.on, background: true)
+        defer { rig.tearDown() }
+        #expect(rig.store.windows[0].selectedSessionID != rig.session.id)
+        let predicate = #"subsystem == "co.sstools.Batty.beta""#
+        let response = try await rig.perform(logsRequest(rig, options: ["predicate": predicate, "level": "info"]))
+        #expect(response.ok == true)
+        let logs = try #require(rig.session.tree.allPanes.first { $0.kind == .logs })
+        let content = try #require(logs.content as? LogsPaneContent)
+        #expect(content.settings == LogsStreamSettings(predicate: predicate, level: .info))
+        #expect(content.status == .paused)
+    }
+
+    @Test func xpcPaneSplitRefusesAnEmptyPredicateAndCreatesNothing() async throws {
+        let rig = Rig(flags: Self.on, background: true)
+        defer { rig.tearDown() }
+        let response = try await rig.perform(logsRequest(rig, options: ["predicate": ""]))
+        #expect(response.ok == false)
+        #expect(response.error == LogsPaneOptions.ruleError(predicate: "", level: .default))
+        #expect(response.error == "--predicate: the predicate is empty")
+        #expect(rig.session.tree.allPanes.count == 1)
+    }
+
+    @Test func xpcPaneSplitRefusesLogsOptionsWithAnotherView() async throws {
+        let rig = Rig(flags: Self.on, background: true)
+        defer { rig.tearDown() }
+        let response = try await rig.perform(logsRequest(rig, kind: .systemMetrics, options: ["predicate": "p"]))
+        #expect(response.ok == false)
+        #expect(response.error == "--predicate and --level are only valid with --view logs")
+        #expect(rig.session.tree.allPanes.count == 1)
+    }
+
+    @Test func xpcPaneSplitRefusesLevelWithoutPredicate() async throws {
+        let rig = Rig(flags: Self.on, background: true)
+        defer { rig.tearDown() }
+        let response = try await rig.perform(logsRequest(rig, options: ["level": "info"]))
+        #expect(response.ok == false)
+        #expect(response.error == "--level needs --predicate")
+        #expect(rig.session.tree.allPanes.count == 1)
+    }
+
+    @Test func xpcPaneSplitRefusesAnUnknownLevel() async throws {
+        let rig = Rig(flags: Self.on, background: true)
+        defer { rig.tearDown() }
+        let response = try await rig.perform(logsRequest(rig, options: ["predicate": "process == \"x\"", "level": "trace"]))
+        #expect(response.ok == false)
+        #expect(response.error == "--level must be one of default, info, debug")
+        #expect(rig.session.tree.allPanes.count == 1)
+    }
+
+    @Test func xpcPaneSplitRefusesLogsWithAPredicateWithTheFlagOff() async throws {
+        let rig = Rig(flags: Self.off, background: true)
+        defer { rig.tearDown() }
+        let response = try await rig.perform(logsRequest(rig, options: ["predicate": "process == \"x\""]))
+        #expect(response.ok == false)
+        #expect(response.error == #"unknown view kind "logs""#)
+        #expect(rig.session.tree.allPanes.count == 1)
     }
 }

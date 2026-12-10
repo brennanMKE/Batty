@@ -948,6 +948,7 @@ public final class AppStateStore {
         kind: PaneContentKind = .terminal,
         processStatusPid: Int32? = nil,
         path: String? = nil,
+        logsSettings: LogsStreamSettings? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         source: PaneSource = .thisMac,
         keepsFocus: Bool = false,
@@ -956,7 +957,7 @@ public final class AppStateStore {
         for window in windows {
             if let session = window.sessions.first(where: { $0.tree.root.contains(paneID: paneID) }) {
                 let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
-                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, contentFactory: contentFactory, source: source, remoteViewsGateOpen: remoteViewsGateOpen, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
+                if let newPane = session.tree.splitPane(id: paneID, direction: direction, command: command, notifyOnExit: notifyOnExit, workingDirectory: workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, logsSettings: logsSettings, contentFactory: contentFactory, source: source, remoteViewsGateOpen: remoteViewsGateOpen, movesFocus: !keepsFocus, isSessionSelected: isSessionSelected) {
                     let event = WatchEventPayload(type: "pane_split", sessionID: session.id, targetPaneID: newPane.id)
                     AppEventWatcher.shared.send(eventType: event.type, payload: event)
                     if openedByAgent, newPane.kind == .terminal {

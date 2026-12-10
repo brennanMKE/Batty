@@ -32,6 +32,8 @@ nonisolated enum MCPToolText {
             "path": "Directory a git-status pane monitors.",
             "server": "Paired server the view reads instead of this Mac (short name, hostname or 8+ hex of its pin); git-status path is on that server.",
             "view": "Pane content kind; a non-terminal `view` pane does not take focus.",
+            "predicate": "`log` predicate for a logs `view` (on `server` if set); refused if empty, over 2 KiB or holding a NUL.",
+            "level": "Least severe level: default, info or debug (debug needs a process or subsystem in `predicate`).",
             "direction": "",
         ],
         "tab_new": ["wait": commandWait, "timeout": commandTimeout, "notify": notify, "command": command("tab")],

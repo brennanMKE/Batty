@@ -52,10 +52,10 @@ struct SplitTreeRemoteSourceTests {
 
     private func split(
         _ tree: SplitTree, from pane: PaneRuntime, kind: PaneContentKind, pid: Int32? = nil, path: String? = nil,
-        source: PaneSource = .thisMac, gate: Bool = false, selected: Bool = false
+        logsSettings: LogsStreamSettings? = nil, source: PaneSource = .thisMac, gate: Bool = false, selected: Bool = false
     ) throws -> PaneRuntime {
         try #require(tree.splitPane(id: pane.id, direction: .horizontal, kind: kind, processStatusPid: pid, path: path,
-                                    source: source, remoteViewsGateOpen: gate, isSessionSelected: selected))
+                                    logsSettings: logsSettings, source: source, remoteViewsGateOpen: gate, isSessionSelected: selected))
     }
 
     /// The server Git Status a gate-open split built.
@@ -462,6 +462,39 @@ struct SplitTreeRemoteSourceTests {
         let content = try #require(made.content as? LogsPaneContent)
         #expect(content.server == Self.server)
         #expect(content.settings.isPredicateBlank)
+    }
+
+    static let logsSettings = LogsStreamSettings(predicate: #"subsystem == "co.sstools.Belfry""#, level: .info)
+
+    @Test func explicitServerLogsPaneTakesTheRequestedSettings() throws {
+        let (tree, pane, _) = localTree()
+        defer { tearDown(tree) }
+        let made = try split(tree, from: pane, kind: .logs, logsSettings: Self.logsSettings, source: .server(Self.server))
+        #expect(made.source == .server(Self.server))
+        let content = try #require(made.content as? LogsPaneContent)
+        #expect(content.server == Self.server)
+        #expect(content.settings == Self.logsSettings)
+    }
+
+    @Test func logsFromARemoteTabTakesTheRequestedSettings() throws {
+        let (tree, pane, _) = try remoteTree()
+        defer { tearDown(tree) }
+        let made = try split(tree, from: pane, kind: .logs, logsSettings: Self.logsSettings, gate: true)
+        expectServerView(made, kind: .logs)
+        let content = try #require(made.content as? LogsPaneContent)
+        #expect(content.server == Self.server)
+        #expect(content.settings == Self.logsSettings)
+    }
+
+    @Test func localLogsSplitTakesTheRequestedSettings() throws {
+        let (tree, pane, _) = localTree()
+        defer { tearDown(tree) }
+        let made = try split(tree, from: pane, kind: .logs, logsSettings: Self.logsSettings)
+        #expect(made.source == .thisMac)
+        let content = try #require(made.content as? LogsPaneContent)
+        #expect(content.server == nil)
+        #expect(content.settings == Self.logsSettings)
+        #expect(content.status == .paused)
     }
 
     @Test func logsFromARemoteTabWithTheGateClosedReadsThisMac() throws {

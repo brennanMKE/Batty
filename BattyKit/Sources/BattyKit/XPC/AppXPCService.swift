@@ -162,7 +162,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
                 let direction = SplitDirection(rawValue: request.direction.rawValue) ?? .horizontal
                 let kind = request.kind ?? .terminal
-                if let refusal = Self.unavailableKindRefusal(kind, flags: store.featureFlags) {
+                if let refusal = Self.unavailableKindRefusal(kind, flags: store.featureFlags)
+                    ?? Self.logsOptionsRefusal(kind: kind, viewOptions: request.viewOptions) {
                     logger.error("perform paneSplit: refused: \(refusal, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
                     return
@@ -216,7 +217,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
                     return
                 }
-                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, source: paneSource, keepsFocus: kind != .terminal, openedByAgent: true) else {
+                let logsSettings = Self.logsSettings(kind: kind, viewOptions: request.viewOptions)
+                guard let newPaneID = store.splitPane(id: targetPaneID, direction: direction, command: request.command, notifyOnExit: request.notify == true, workingDirectory: request.workingDirectory, kind: kind, processStatusPid: processStatusPid, path: path, logsSettings: logsSettings, source: paneSource, keepsFocus: kind != .terminal, openedByAgent: true) else {
                     logger.error("perform paneSplit: unknown pane id \(targetPaneID, privacy: .public)")
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "unknown pane id")))
                     return
@@ -720,6 +722,26 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         kind.isOffered(flags: flags) ? nil : "unknown view kind \"\(kind.rawValue)\""
     }
 
+    /// Why a request's Logs options (`predicate`, `level`) are refused before anything is
+    /// created, or nil. The CLI checks the same rules first; this covers an MCP client or a CLI
+    /// that skipped them.
+    static func logsOptionsRefusal(kind: PaneContentKind, viewOptions: [String: String]?) -> String? {
+        let predicate = viewOptions?[LogsPaneOptions.predicateKey]
+        let level = viewOptions?[LogsPaneOptions.levelKey]
+        if let refusal = LogsPaneOptions.optionsError(kind: kind, predicate: predicate, level: level) { return refusal }
+        guard let predicate else { return nil }
+        return LogsPaneOptions.ruleError(predicate: predicate, level: level.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default)
+    }
+
+    /// The settings a new Logs Pane starts with; nil for any other kind.
+    static func logsSettings(kind: PaneContentKind, viewOptions: [String: String]?) -> LogsStreamSettings? {
+        guard kind == .logs else { return nil }
+        return LogsStreamSettings(
+            predicate: viewOptions?[LogsPaneOptions.predicateKey] ?? "",
+            level: viewOptions?[LogsPaneOptions.levelKey].flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
+        )
+    }
+
     /// Why a `--server` request is refused before its name is resolved, or nil.
     static func serverRefusal(kind: PaneContentKind, viewOptions: [String: String]?) -> String? {
         guard ReadFromMenu.serverKinds.contains(kind) else { return "--server is not valid with --view \(kind.rawValue)" }
@@ -771,6 +793,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 return XPCResponse(ok: false, error: invalidWaitTimeoutError(request.waitTimeoutSeconds))
             }
             if let refusal = unavailableKindRefusal(request.kind ?? .terminal, flags: store.featureFlags)
+                ?? logsOptionsRefusal(kind: request.kind ?? .terminal, viewOptions: request.viewOptions)
                 ?? commandWaitRefusal(command: request.command, kind: request.kind ?? .terminal, unique: request.unique == true, shell: shell)
                 ?? (request.notify == true ? commandNotifyRefusal(command: request.command, kind: request.kind ?? .terminal) : nil) {
                 logger.error("perform paneSplit --wait: refused: \(refusal, privacy: .public)")

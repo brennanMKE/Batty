@@ -111,6 +111,13 @@ struct PaneSplitCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp(Self.serverDescription, visibility: Self.serverOptionVisibility))
     var server: String?
 
+    /// #0901. Listed only where `--view logs` is offered (Beta).
+    @Option(name: .long, help: ArgumentHelp(Self.predicateDescription, visibility: Self.logsOptionVisibility))
+    var predicate: String?
+
+    @Option(name: .long, help: ArgumentHelp(Self.levelDescription, visibility: Self.logsOptionVisibility))
+    var level: LogsQueryLevel?
+
     @Flag(name: .long, help: ArgumentHelp(stringLiteral: CommandNotifyCLI.notifyDescription))
     var notify: Bool = false
 
@@ -130,6 +137,24 @@ struct PaneSplitCommand: ParsableCommand {
     }
 
     nonisolated static let serverDescription = "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status, process-status or logs. --path is then a path on that server, sent as typed, and --pid a process on that server."
+
+    nonisolated static let predicateDescription = "The Logs Pane's `log` predicate, passed to `log` unparsed (only with --view logs; with --server, the server's `log`). Refused before the Pane opens if empty, over 2,048 bytes or holding a NUL. --unique ignores it."
+
+    nonisolated static let levelDescription = "The least severe level the Logs Pane shows: default, info or debug (only with --predicate). debug needs a predicate naming a process or subsystem."
+
+    nonisolated static var logsOptionVisibility: ArgumentVisibility {
+        PaneContentKind.logs.isOffered(flags: .current) ? .default : .hidden
+    }
+
+    /// Why `--predicate`/`--level` are refused before any XPC call (exit 1), or nil. The
+    /// predicate's own rule is checked separately, as a usage error.
+    nonisolated static func logsOptionsValidationError(predicate: String?, level: LogsQueryLevel?, view: PaneContentKind?, flags: FeatureFlags) -> String? {
+        guard predicate != nil || level != nil else { return nil }
+        guard PaneContentKind.logs.isOffered(flags: flags) else {
+            return "\(predicate != nil ? "--predicate" : "--level") isn't available in this build"
+        }
+        return LogsPaneOptions.optionsError(kind: view, predicate: predicate, level: level?.rawValue)
+    }
 
     nonisolated static func listsServer(flags: FeatureFlags) -> Bool {
         flags.remoteViews && flags.remoteTerminals
@@ -202,6 +227,14 @@ struct PaneSplitCommand: ParsableCommand {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
+        if let message = Self.logsOptionsValidationError(predicate: predicate, level: level, view: resolvedKind, flags: .current) {
+            fputs("batty: \(message)\n", stderr)
+            throw ExitCode.failure
+        }
+        if let predicate, let message = LogsPaneOptions.ruleError(predicate: predicate, level: level ?? .default) {
+            fputs("batty: \(message)\n", stderr)
+            throw ExitCode.validationFailure
+        }
         if let message = Self.cwdValidationError(cwd: cwd, view: resolvedKind) {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
@@ -252,6 +285,12 @@ struct PaneSplitCommand: ParsableCommand {
         }
         if let pid {
             viewOptions["pid"] = String(pid)
+        }
+        if let predicate {
+            viewOptions[LogsPaneOptions.predicateKey] = predicate
+        }
+        if let level {
+            viewOptions[LogsPaneOptions.levelKey] = level.rawValue
         }
         let wireViewOptions: [String: String]? = viewOptions.isEmpty ? nil : viewOptions
 
@@ -635,6 +674,15 @@ extension PaneSplitCommand: CapabilitiesDescribable {
     nonisolated static func baseInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
         let kinds = PaneContentKind.paneSplitKinds(flags: flags)
         let nonTerminalKinds = kinds.filter { $0 != .terminal }.map(\.rawValue)
+        let offersLogs = PaneContentKind.logs.isOffered(flags: flags)
+        let logsProperties: [String: CapabilitiesPropertyPayload] = offersLogs ? [
+            "predicate": CapabilitiesPropertyPayload(cliKind: .option, names: ["--predicate"], type: "string", description: predicateDescription, required: false),
+            "level": CapabilitiesPropertyPayload(cliKind: .option, names: ["--level"], type: "string", description: levelDescription, required: false, enumValues: LogsQueryLevel.allCases.map(\.rawValue), defaultValue: LogsQueryLevel.default.rawValue),
+        ] : [:]
+        let logsConflicts: [CapabilitiesConstraintPayload] = offersLogs ? [
+            .requires(parameter: "predicate", requiresParameter: "view", allowedValues: [PaneContentKind.logs.rawValue], allowsOmission: false, description: "--predicate is only valid with --view logs"),
+            .requires(parameter: "level", requiresParameter: "predicate", allowedValues: nil, allowsOmission: false, description: "--level needs --predicate"),
+        ] : []
         return CapabilitiesInputSchemaPayload(
             properties: [
                 // No `names`: there is no single `--direction` flag to name
@@ -652,7 +700,8 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 "path": CapabilitiesPropertyPayload(cliKind: .option, names: ["--path"], type: "string", description: "Directory for the new pane to monitor (only valid with --view git-status). Resolved to an absolute path.", required: false),
                 "unique": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--unique"], type: "boolean", description: "With --view <kind>, print the id of an existing visible pane of that kind instead of creating one. viewOptions differences (--path/--pid) do not defeat the match. Requires a non-terminal --view.", required: false, defaultValue: "false"),
             ].merging(CommandWaitCLI.waitProperties()) { current, _ in current }
-                .merging(CommandNotifyCLI.notifyProperty()) { current, _ in current },
+                .merging(CommandNotifyCLI.notifyProperty()) { current, _ in current }
+                .merging(logsProperties) { current, _ in current },
             conflicts: [
                 // `allowsOmission: false` — `unique`/`pid`/`path` each
                 // require `view` to be *present* and equal to a specific
@@ -674,7 +723,7 @@ extension PaneSplitCommand: CapabilitiesDescribable {
                 .requires(parameter: "cwd", requiresParameter: "view", allowedValues: [PaneContentKind.terminal.rawValue], allowsOmission: true, description: "--cwd needs a terminal --view"),
                 .requires(parameter: "pid", requiresParameter: "view", allowedValues: [PaneContentKind.processStatus.rawValue], allowsOmission: false, description: "--pid is only valid with --view process-status"),
                 .requires(parameter: "path", requiresParameter: "view", allowedValues: [PaneContentKind.gitStatus.rawValue], allowsOmission: false, description: "--path is only valid with --view git-status"),
-            ] + CommandWaitCLI.waitConflicts + CommandNotifyCLI.notifyConflicts
+            ] + CommandWaitCLI.waitConflicts + CommandNotifyCLI.notifyConflicts + logsConflicts
         )
     }
 

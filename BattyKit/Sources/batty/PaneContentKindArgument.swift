@@ -29,3 +29,6 @@ nonisolated extension PaneContentKind: ExpressibleByArgument {
         paneSplitKinds(flags: .current).map(\.rawValue)
     }
 }
+
+/// `pane split --level` (#0901). An unknown value is ArgumentParser's own parse error (exit 64).
+nonisolated extension LogsQueryLevel: ExpressibleByArgument {}

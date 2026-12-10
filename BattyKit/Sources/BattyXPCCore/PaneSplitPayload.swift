@@ -38,7 +38,10 @@ import Foundation
 /// first, else the target pane's own working directory, else `$HOME`),
 /// `["pid": "1234"]` for `.processStatus`'s mode-A pin
 /// (`docs/design/process-status-view.md` §2 — absent means mode B, follow
-/// the split-source pane's active Tab). Deliberately one generic field
+/// the split-source pane's active Tab), and `["predicate": …, "level": …]`
+/// for `.logs` (#0901, `LogsPaneOptions`'s keys): absent keys mean an empty
+/// predicate and `default`, and an app that predates them ignores both and
+/// opens the Pane waiting for a predicate. Deliberately one generic field
 /// rather than one bespoke optional per kind (`#0305` landed
 /// `processStatusPid: Int32?` as its own flat field before this bag
 /// existed; folded in here) — a future kind's own option is one more key,
