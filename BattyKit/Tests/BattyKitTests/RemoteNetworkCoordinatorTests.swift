@@ -5,24 +5,60 @@ import Foundation
 import Testing
 
 /// A scripted network: records starts and stops, and emits what a test says.
+/// Each hook runs once, with no lock held. `beforeStart`/`beforeStop` run as
+/// the call begins, before it takes effect: a test re-enters the coordinator
+/// there to stand in for another thread landing between the coordinator's
+/// decision and its source call. `afterStart` runs once the handler is set,
+/// to deliver an event synchronously from `start`.
 nonisolated final class FakeRemoteNetworkEvents: RemoteNetworkEventSource, @unchecked Sendable {
+    enum Op: Equatable, Sendable {
+        case start
+        case stop
+    }
+
     private let lock = NSLock()
     private var handler: (@Sendable (RemoteNetworkEvent) -> Void)?
+    private var recordedOps: [Op] = []
+    private var hooks: [Hook: @Sendable () -> Void] = [:]
     private(set) var starts = 0
     private(set) var stops = 0
 
     var isRunning: Bool { lock.withLock { handler != nil } }
+    var ops: [Op] { lock.withLock { recordedOps } }
+    private var latestHandler: (@Sendable (RemoteNetworkEvent) -> Void)?
+    /// The handler of the latest `start`, kept after a stop.
+    var lastHandler: (@Sendable (RemoteNetworkEvent) -> Void)? { lock.withLock { latestHandler } }
+
+    enum Hook: Hashable, Sendable {
+        case beforeStart
+        case afterStart
+        case beforeStop
+    }
+
+    func on(_ hook: Hook, _ body: @escaping @Sendable () -> Void) {
+        lock.withLock { hooks[hook] = body }
+    }
+
+    private func runHook(_ hook: Hook) {
+        lock.withLock { hooks.removeValue(forKey: hook) }?()
+    }
 
     func start(_ handler: @escaping @Sendable (RemoteNetworkEvent) -> Void) {
+        runHook(.beforeStart)
         lock.withLock {
             starts += 1
+            recordedOps.append(.start)
             self.handler = handler
+            latestHandler = handler
         }
+        runHook(.afterStart)
     }
 
     func stop() {
+        runHook(.beforeStop)
         lock.withLock {
             stops += 1
+            recordedOps.append(.stop)
             handler = nil
         }
     }
@@ -46,12 +82,83 @@ nonisolated final class RecordingNetworkFollower: RemoteNetworkFollower, @unchec
     func networkAvailable(trigger: RemoteNetworkTrigger) { lock.withLock { recorded.append(.available(trigger)) } }
 }
 
+/// `dropNext` loses the next notice, as `call` does while the helper isn't
+/// connected: it shows in `attempted` but not in `sent`.
 nonisolated final class RecordingGatewayNotifier: RemoteNetworkGatewayNotifying, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [Bool] = []
+    private var attempts: [Bool] = []
+    private var drop = false
+    private var connected: (@Sendable () -> Void)?
+    private var hold = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var heldWaiter: CheckedContinuation<Void, Never>?
     var sent: [Bool] { lock.withLock { recorded } }
+    var attempted: [Bool] { lock.withLock { attempts } }
 
-    func networkChanged(online: Bool) async { lock.withLock { recorded.append(online) } }
+    var dropNext: Bool {
+        get { lock.withLock { drop } }
+        set { lock.withLock { drop = newValue } }
+    }
+
+    /// The next call records its attempt, then waits for `releaseHeld()`: a
+    /// slow sink.
+    func holdNext() {
+        lock.withLock { hold = true }
+    }
+
+    /// Returns once a held call is waiting.
+    func waitUntilHeld() async {
+        await withCheckedContinuation { continuation in
+            let ready = lock.withLock { () -> Bool in
+                if held != nil { return true }
+                heldWaiter = continuation
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    func releaseHeld() {
+        lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            defer { held = nil }
+            return held
+        }?.resume()
+    }
+
+    func networkChanged(online: Bool) async {
+        let wait = lock.withLock { () -> Bool in
+            attempts.append(online)
+            guard hold else { return false }
+            hold = false
+            return true
+        }
+        if wait {
+            await withCheckedContinuation { continuation in
+                let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                    held = continuation
+                    defer { heldWaiter = nil }
+                    return heldWaiter
+                }
+                waiter?.resume()
+            }
+        }
+        lock.withLock {
+            if drop {
+                drop = false
+            } else {
+                recorded.append(online)
+            }
+        }
+    }
+
+    func observeConnected(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { connected = handler }
+    }
+
+    func simulateConnected() {
+        lock.withLock { connected }?()
+    }
 }
 
 nonisolated struct RemoteNetworkCoordinatorTests {
@@ -186,6 +293,105 @@ nonisolated struct RemoteNetworkCoordinatorTests {
         await harness.coordinator.pendingGatewayNotice?.value
         // Going offline twice says so once.
         #expect(harness.gateway.sent == [false, true])
+    }
+
+    @Test func registerDuringTheLastStopRestartsTheSource() {
+        let harness = Harness(register: false)
+        let second = RecordingNetworkFollower()
+        harness.coordinator.register(harness.follower)
+        let coordinator = harness.coordinator
+        harness.source.on(.beforeStop) { coordinator.register(second) }
+        harness.coordinator.unregister(harness.follower)
+        #expect(harness.source.isRunning)
+        #expect(harness.coordinator.isSourceRunning)
+        #expect(harness.coordinator.isRunning)
+        #expect(harness.source.ops == [.start, .stop, .start])
+    }
+
+    @Test func unregisterDuringTheFirstStartStopsTheSource() {
+        let harness = Harness(register: false)
+        let coordinator = harness.coordinator
+        let follower = harness.follower
+        harness.source.on(.beforeStart) { coordinator.unregister(follower) }
+        harness.coordinator.register(harness.follower)
+        #expect(!harness.source.isRunning)
+        #expect(!harness.coordinator.isSourceRunning)
+        #expect(!harness.coordinator.isRunning)
+        #expect(harness.source.ops == [.start, .stop])
+    }
+
+    @Test func synchronousEventFromStartDoesNotDeadlock() {
+        let harness = Harness(register: false)
+        let source = harness.source
+        source.on(.afterStart) { source.emit(.path(Self.none)) }
+        harness.coordinator.register(harness.follower)
+        #expect(harness.follower.calls == [.unavailable])
+        #expect(harness.coordinator.isSourceRunning)
+    }
+
+    @Test func eventsFromASupersededStartAreDropped() {
+        let harness = Harness(register: false)
+        let second = RecordingNetworkFollower()
+        harness.coordinator.register(harness.follower)
+        guard let stale = harness.source.lastHandler else {
+            Issue.record("the source never started")
+            return
+        }
+        let coordinator = harness.coordinator
+        harness.source.on(.beforeStop) { coordinator.register(second) }
+        harness.coordinator.unregister(harness.follower)
+        #expect(harness.source.ops == [.start, .stop, .start])
+        stale(.willSleep)
+        #expect(second.calls.isEmpty)
+        harness.source.emit(.willSleep)
+        #expect(second.calls == [.unavailable])
+    }
+
+    @Test func gatewayConnectResendsTheCurrentState() async {
+        let harness = Harness()
+        harness.source.emit(.path(Self.none))
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.sent == [false])
+
+        harness.gateway.dropNext = true
+        harness.source.emit(.path(Self.wifi))
+        await harness.settle()
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.attempted == [false, true])
+        #expect(harness.gateway.sent == [false])
+
+        harness.gateway.simulateConnected()
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.sent == [false, true])
+
+        harness.source.emit(.path(Self.none))
+        await harness.coordinator.pendingGatewayNotice?.value
+        harness.gateway.simulateConnected()
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.sent == [false, true, false, false])
+    }
+
+    @Test func lastFollowerLeavingWhileOfflineTellsTheGatewayOnline() async {
+        let harness = Harness()
+        harness.source.emit(.path(Self.none))
+        harness.coordinator.unregister(harness.follower)
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.sent == [false, true])
+    }
+
+    @Test func noticesArriveInTheOrderDecidedEvenWhenTheSinkIsSlow() async {
+        let harness = Harness()
+        harness.gateway.holdNext()
+        harness.source.emit(.path(Self.none))
+        await harness.gateway.waitUntilHeld()
+        harness.coordinator.unregister(harness.follower)
+        harness.gateway.simulateConnected()
+        // The later notices wait behind the held one.
+        #expect(harness.gateway.attempted == [false])
+        harness.gateway.releaseHeld()
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.attempted == [false, true, true])
+        #expect(harness.gateway.sent == [false, true, true])
     }
 
     @Test func eventsAfterTheLastFollowerLeavesAreDropped() {

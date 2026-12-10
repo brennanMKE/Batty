@@ -35,6 +35,18 @@ nonisolated final class GatewaySocketPairOpener: GatewayChannelOpening, @uncheck
     }
 }
 
+/// A fresh socket pair on every `open`, for tests that reconnect; each peer
+/// end arrives in `peers`.
+nonisolated final class GatewayReopeningSocketPairOpener: GatewayChannelOpening, @unchecked Sendable {
+    let peers = AsyncMailbox<Int32>()
+
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        let (peerFD, clientFD) = GatewaySocketPair.make()
+        peers.put(peerFD)
+        completion(clientFD, nil)
+    }
+}
+
 nonisolated struct FailingGatewayOpener: GatewayChannelOpening {
     func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
         completion(nil, "no gateway")
@@ -296,6 +308,49 @@ nonisolated struct GatewayChannelTests {
         let status = await box.next { $0 == .disabled }
         #expect(status == .disabled)
         #expect(await peer.closed.next() == true)
+    }
+
+    @Test func observeConnectedFiresOncePerConnection() async {
+        let opener = GatewayReopeningSocketPairOpener()
+        let client = GatewayClient(opener: opener, clock: TestClock())
+        let connections = AsyncMailbox<Bool>()
+        client.observeConnected { connections.put(true) }
+        let box = statuses(client)
+        let ack = GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: Self.readyKey)
+
+        client.start()
+        guard let firstFD = await opener.peers.next() else {
+            Issue.record("no first open")
+            return
+        }
+        let first = RawGatewayPeer(fd: firstFD)
+        guard case .hello? = await first.messages.next() else {
+            Issue.record("no first hello")
+            return
+        }
+        first.send(.helloAck(ack))
+        #expect(await connections.next() == true)
+        // A key update re-sets `.connected` on the same connection.
+        first.send(.status(.failed(reason: "changed")))
+        first.close()
+        _ = await box.next { if case .unavailable = $0 { true } else { false } }
+        #expect(connections.buffered.isEmpty)
+
+        client.start()
+        guard let secondFD = await opener.peers.next() else {
+            Issue.record("no second open")
+            return
+        }
+        let second = RawGatewayPeer(fd: secondFD)
+        guard case .hello? = await second.messages.next() else {
+            Issue.record("no second hello")
+            return
+        }
+        second.send(.helloAck(ack))
+        #expect(await connections.next() == true)
+        client.stop()
+        #expect(await second.closed.next() == true)
+        #expect(connections.buffered.isEmpty)
     }
 
     @Test func lastClientClosingCallsOnIdle() async {
