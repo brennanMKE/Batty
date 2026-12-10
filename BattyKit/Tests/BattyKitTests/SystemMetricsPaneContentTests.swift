@@ -156,6 +156,38 @@ private actor GatedSampler: SystemMetricsSampling {
 }
 
 @MainActor
+private final class FakeSystemMetricsSource: SystemMetricsSource {
+    private(set) var startCalls: [(interval: Duration, paused: Bool)] = []
+    private(set) var pausedCalls: [Bool] = []
+    private(set) var refreshCount = 0
+    private(set) var stopCount = 0
+    private var onSnapshot: (@MainActor (SystemMetricsSnapshot) -> Void)?
+
+    func start(interval: Duration, paused: Bool, onSnapshot: @escaping @MainActor (SystemMetricsSnapshot) -> Void) {
+        startCalls.append((interval, paused))
+        self.onSnapshot = onSnapshot
+    }
+
+    func setPaused(_ paused: Bool) { pausedCalls.append(paused) }
+    func refresh() async { refreshCount += 1 }
+    func stop() { stopCount += 1 }
+
+    func deliver(_ snapshot: SystemMetricsSnapshot) { onSnapshot?(snapshot) }
+}
+
+private func metricsSnapshot(processes: [ProcessRow] = unorderedProcesses(sample: 1)) -> SystemMetricsSnapshot {
+    SystemMetricsSnapshot(
+        thermalState: .fair,
+        smc: .unavailable,
+        cpu: .unavailable,
+        memory: .unavailable,
+        loadAverage: .zero,
+        processes: processes,
+        sampledAt: Date()
+    )
+}
+
+@MainActor
 struct SystemMetricsPaneContentTests {
 
     private func makeContent(
@@ -163,9 +195,10 @@ struct SystemMetricsPaneContentTests {
         processes: ((Int) -> [ProcessRow])? = nil,
         clock: SchedulingClock = TestClock()
     ) -> SystemMetricsPaneContent {
-        let content = SystemMetricsPaneContent(clock: clock)
-        content.samplerFactory = { FakeSystemMetricsSampler(ledger: ledger, processes: processes) }
-        return content
+        SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: clock,
+            samplerFactory: { FakeSystemMetricsSampler(ledger: ledger, processes: processes) }
+        ))
     }
 
     @Test func tickPublishesProcessesSortedByTheCurrentSort() async {
@@ -398,8 +431,10 @@ struct SystemMetricsPaneContentTests {
     @Test func samplingLoopTicksOnlyWhenItsClockAdvances() async {
         let ledger = SamplerLedger()
         let clock = TestClock()
-        let content = SystemMetricsPaneContent(clock: clock)
-        content.samplerFactory = { FakeSystemMetricsSampler(ledger: ledger) }
+        let content = SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: clock,
+            samplerFactory: { FakeSystemMetricsSampler(ledger: ledger) }
+        ))
         defer { content.tearDown() }
 
         content.setUp(visible: true)
@@ -415,8 +450,10 @@ struct SystemMetricsPaneContentTests {
 
     @Test func sweepRunsOffTheMainActor() async {
         let recorder = ThreadRecordingSampler()
-        let content = SystemMetricsPaneContent(clock: TestClock())
-        content.samplerFactory = { recorder }
+        let content = SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: TestClock(),
+            samplerFactory: { recorder }
+        ))
         defer { content.tearDown() }
 
         content.setUp(visible: true)
@@ -437,8 +474,10 @@ struct SystemMetricsPaneContentTests {
             sampledAt: Date()
         )
         let gated = GatedSampler(result: nonEmptySnapshot)
-        let content = SystemMetricsPaneContent(clock: TestClock())
-        content.samplerFactory = { gated }
+        let content = SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: TestClock(),
+            samplerFactory: { gated }
+        ))
         defer { content.tearDown() }
 
         content.setUp(visible: true)
@@ -467,8 +506,10 @@ struct SystemMetricsPaneContentTests {
             sampledAt: Date()
         )
         let gated = GatedSampler(result: nonEmptySnapshot)
-        let content = SystemMetricsPaneContent(clock: TestClock())
-        content.samplerFactory = { gated }
+        let content = SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: TestClock(),
+            samplerFactory: { gated }
+        ))
         defer { content.tearDown() }
 
         content.setUp(visible: true)
@@ -496,15 +537,17 @@ struct SystemMetricsPaneContentTests {
         let staleGated = GatedSampler(result: staleSnapshot)
         let freshLedger = SamplerLedger()
         var handedOutStale = false
-        let content = SystemMetricsPaneContent(clock: TestClock())
-        defer { content.tearDown() }
-        content.samplerFactory = {
-            if !handedOutStale {
-                handedOutStale = true
-                return staleGated
+        let content = SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: TestClock(),
+            samplerFactory: {
+                if !handedOutStale {
+                    handedOutStale = true
+                    return staleGated
+                }
+                return FakeSystemMetricsSampler(ledger: freshLedger)
             }
-            return FakeSystemMetricsSampler(ledger: freshLedger)
-        }
+        ))
+        defer { content.tearDown() }
 
         content.setUp(visible: true)
         let tickTask = Task { await content.performTick() }
@@ -522,5 +565,213 @@ struct SystemMetricsPaneContentTests {
         // pane is active again by the time it arrives.
         #expect(content.snapshot != staleSnapshot)
         #expect(content.lifecyclePhase == .active)
+    }
+
+    // MARK: - SystemMetricsSource seam
+
+    @Test func setUpVisibleStartsTheSourceUnpausedAtTheSampleInterval() {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+
+        #expect(source.startCalls.count == 1)
+        #expect(source.startCalls.first?.paused == false)
+        #expect(source.startCalls.first?.interval == SystemMetricsPaneContent.sampleInterval)
+    }
+
+    @Test func setUpHiddenStartsTheSourcePaused() {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        defer { content.tearDown() }
+        content.setUp(visible: false)
+
+        #expect(source.startCalls.count == 1)
+        #expect(source.startCalls.first?.paused == true)
+    }
+
+    @Test func aDeliveredSnapshotIsPublishedInSortOrder() {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let snapshot = metricsSnapshot()
+        source.deliver(snapshot)
+
+        #expect(content.snapshot == snapshot)
+        #expect(content.sortedProcesses == ProcessRowSort.default.sorted(snapshot.processes))
+    }
+
+    @Test func hidingPausesTheSourceAndShowingResumesIt() {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        content.setVisible(false)
+        content.setVisible(true)
+        content.setVisible(true)
+
+        #expect(source.pausedCalls == [true, false])
+    }
+
+    @Test func aDeliveryWhileSuspendedIsNotPublished() {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        content.setVisible(false)
+        source.deliver(metricsSnapshot())
+
+        #expect(content.snapshot == .empty)
+    }
+
+    @Test func tearDownStopsTheSourceOnce() {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        content.setUp(visible: true)
+        content.tearDown()
+        content.tearDown()
+        source.deliver(metricsSnapshot())
+
+        #expect(source.stopCount == 1)
+        #expect(content.snapshot == .empty)
+    }
+
+    @Test func refreshNowAsksTheSourceOnlyWhileActive() async {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        defer { content.tearDown() }
+        content.setUp(visible: false)
+        await content.refreshNow()
+        #expect(source.refreshCount == 0)
+
+        content.setVisible(true)
+        await content.refreshNow()
+        #expect(source.refreshCount == 1)
+    }
+
+    @Test func pauseAndResumeWriteNoObservedState() {
+        let source = FakeSystemMetricsSource()
+        let content = SystemMetricsPaneContent(source: source)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        source.deliver(metricsSnapshot())
+
+        let changed = ProcessSortChangeFlag()
+        withObservationTracking {
+            _ = content.snapshot
+            _ = content.sortedProcesses
+            _ = content.processSort
+        } onChange: {
+            changed.fired = true
+        }
+        content.setVisible(false)
+        content.setVisible(true)
+
+        #expect(!changed.fired)
+    }
+
+    // MARK: - LocalSystemMetricsSource
+
+    private final class DeliveryCounter {
+        var count = 0
+    }
+
+    @Test func localSourceStartedPausedBuildsNoSamplerAndDeliversNothing() async {
+        let ledger = SamplerLedger()
+        let deliveries = DeliveryCounter()
+        let source = LocalSystemMetricsSource(clock: TestClock(), samplerFactory: { FakeSystemMetricsSampler(ledger: ledger) })
+        defer { source.stop() }
+        source.start(interval: .seconds(1), paused: true) { _ in deliveries.count += 1 }
+        await source.refresh()
+
+        #expect(ledger.createCount == 0)
+        #expect(deliveries.count == 0)
+    }
+
+    @Test func localSourceResumesWithAFreshSamplerAndOneDelivery() async {
+        let ledger = SamplerLedger()
+        let deliveries = DeliveryCounter()
+        let clock = TestClock()
+        let source = LocalSystemMetricsSource(clock: clock, samplerFactory: { FakeSystemMetricsSampler(ledger: ledger) })
+        defer { source.stop() }
+        source.start(interval: .seconds(1), paused: false) { _ in deliveries.count += 1 }
+        #expect(await clock.waitForSleepers(1))
+        #expect(deliveries.count == 1)
+        #expect(ledger.createCount == 1)
+
+        source.setPaused(true)
+        source.setPaused(false)
+        #expect(await clock.waitForSleepers(1))
+        #expect(deliveries.count == 2)
+        #expect(ledger.createCount == 2)
+    }
+
+    @Test func localSourceDeliversOncePerClockTick() async {
+        let deliveries = DeliveryCounter()
+        let clock = TestClock()
+        let source = LocalSystemMetricsSource(clock: clock, samplerFactory: { FakeSystemMetricsSampler(ledger: SamplerLedger()) })
+        defer { source.stop() }
+        source.start(interval: .seconds(1), paused: false) { _ in deliveries.count += 1 }
+        #expect(await clock.waitForSleepers(1))
+
+        #expect(await clock.advance(by: .seconds(1)) == 1)
+        #expect(await clock.waitForSleepers(1))
+        #expect(deliveries.count == 2)
+    }
+
+    @Test func localSourceDropsAnInFlightSampleWhenPaused() async {
+        let deliveries = DeliveryCounter()
+        let gated = GatedSampler(result: metricsSnapshot())
+        let source = LocalSystemMetricsSource(clock: TestClock(), samplerFactory: { gated })
+        defer { source.stop() }
+        source.start(interval: .seconds(1), paused: false) { _ in deliveries.count += 1 }
+        let refreshTask = Task { await source.refresh() }
+        await gated.waitUntilStarted()
+
+        source.setPaused(true)
+        await gated.release()
+        await refreshTask.value
+
+        #expect(deliveries.count == 0)
+    }
+
+    @Test func localSourceDeliversNothingAfterStop() async {
+        let deliveries = DeliveryCounter()
+        let clock = TestClock()
+        var createCount = 0
+        let gated = GatedSampler(result: metricsSnapshot())
+        let source = LocalSystemMetricsSource(clock: clock, samplerFactory: {
+            createCount += 1
+            return gated
+        })
+        source.start(interval: .seconds(1), paused: false) { _ in deliveries.count += 1 }
+        let refreshTask = Task { await source.refresh() }
+        await gated.waitUntilStarted()
+
+        source.stop()
+        source.stop()
+        await gated.release()
+        await refreshTask.value
+        source.setPaused(false)
+
+        #expect(deliveries.count == 0)
+        #expect(createCount == 1)
+    }
+
+    @Test func localSourceStopCancelsAPendingTick() async {
+        let deliveries = DeliveryCounter()
+        let clock = TestClock()
+        let source = LocalSystemMetricsSource(clock: clock, samplerFactory: { FakeSystemMetricsSampler(ledger: SamplerLedger()) })
+        source.start(interval: .seconds(1), paused: false) { _ in deliveries.count += 1 }
+        #expect(await clock.waitForSleepers(1))
+        #expect(clock.pendingCount == 1)
+        #expect(deliveries.count == 1)
+
+        source.stop()
+
+        #expect(clock.pendingCount == 0)
+        #expect(await clock.advance(by: .seconds(1)) == 0)
+        #expect(deliveries.count == 1)
     }
 }

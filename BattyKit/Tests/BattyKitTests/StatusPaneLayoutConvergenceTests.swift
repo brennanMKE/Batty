@@ -103,8 +103,14 @@ struct StatusPaneLayoutConvergenceTests {
         }
     }
 
-    private func systemMetricsFixture(content: SystemMetricsPaneContent = SystemMetricsPaneContent(clock: TestClock()), processCount: Int = 40) -> StatusFixture {
-        content.samplerFactory = { TickingMetricsSampler(processCount: processCount) }
+    private static func makeTickingMetricsContent(processCount: Int = 40) -> SystemMetricsPaneContent {
+        SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: TestClock(),
+            samplerFactory: { TickingMetricsSampler(processCount: processCount) }
+        ))
+    }
+
+    private func systemMetricsFixture(content: SystemMetricsPaneContent = makeTickingMetricsContent()) -> StatusFixture {
         let pane = PaneRuntime(kind: .systemMetrics, contentFactory: { _ in content })
         let tree = SplitTree(root: .leaf(pane))
         return StatusFixture(
@@ -287,8 +293,8 @@ struct StatusPaneLayoutConvergenceTests {
 
     @Test(arguments: [470, 1100])
     func systemMetricsTickStaysUnderRequestCeiling(processCount: Int) async {
-        let content = SystemMetricsPaneContent(clock: TestClock())
-        let fixture = systemMetricsFixture(content: content, processCount: processCount)
+        let content = Self.makeTickingMetricsContent(processCount: processCount)
+        let fixture = systemMetricsFixture(content: content)
         let probe = LayoutConvergenceProbe(fixture.view, size: CGSize(width: 480, height: 600))
         defer {
             fixture.tearDown()
@@ -368,8 +374,7 @@ struct StatusPaneLayoutConvergenceTests {
     @Test func statusPanesConvergeInTheSessionDetailTree() async throws {
         let store = AppStateStore()
         let windowRuntime = store.windows[0]
-        let metrics = SystemMetricsPaneContent(clock: TestClock())
-        metrics.samplerFactory = { TickingMetricsSampler() }
+        let metrics = Self.makeTickingMetricsContent()
         var processSample = 0
         let process = ProcessStatusPaneContent(
             target: .pinned(getpid()),
