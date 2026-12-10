@@ -210,3 +210,19 @@ Superseded by M2, for the user to close or rewrite: #0695, #0727, #0728, #0729, 
   using an issue template for the preview.
 - **Where it lands:** the form posts to a small endpoint on the website's server that files or
   emails it to the user; nothing third-party. GitHub issues stay the public tracker.
+
+## Remote data services milestones (orchestrator, 2026-12-10)
+
+Plan: `docs/design/remote-data-services.md` (final, b8153d62). Batty 1.7.0 ships with Belfry 0.2.0; remote views stay behind the `remoteViews` flag (#0866) until then. Linux is lower priority (user, 2026-12-10) but nothing may box it out.
+
+| Milestone | Batty issues | Belfry issues (its repo) | Notes |
+|---|---|---|---|
+| R0 Fixes for 1.6.0 | #0863, #0864 | none | #0864 also covers Shared Projects sync, which un-shares a Project with an unknown Pane kind |
+| R1 Foundations | #0865–#0870 | 0040–0045 | 0040–0043 ship with #0865; start first: #0866, #0868, #0870, Belfry 0040, 0045, 0049 |
+| R2 Host and processes | #0871–#0875 | 0046–0048 | #0872 is the shared view-source seam; R3 starts after it |
+| R3 Git and files | #0876–#0878 | 0049–0052 | parallel with R2 after #0872 |
+| R4 Remote Projects | #0879–#0883 | none | needs #0855 and #0847; #0883 is the user's two-Mac checklist |
+| R5 Logs | #0884–#0886 | 0053–0056 | first to drop if 1.7.0 runs long; #0885 needs #0864 shipped |
+| R6 Escape hatch (run/repeat) | #0887 | 0057–0059 | unscheduled, until a view needs it |
+| R7 LM Studio | #0888 (1.7.0 hide), #0889 (1.8.0 delete) | none | |
+| Later: Linux | none filed | Track L, 0037 | yoyo end-to-end test |
