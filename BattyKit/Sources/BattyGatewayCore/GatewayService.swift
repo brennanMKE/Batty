@@ -38,6 +38,13 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let writerHighWater: Int
     private let writerLowWater: Int
     private let onStreamPaused: (@Sendable (UInt64) -> Void)?
+    private let dataClock: any GatewayClock
+    private let dataLinger: Duration
+    private let dataBudget: Int
+    private let maxEventBatches: Int
+    private let onDataPulled: (@Sendable (UInt64) -> Void)?
+    /// Made on the first data message.
+    private var dataHubStorage: GatewayDataHub?
     private let onIdle: @Sendable () -> Void
     private let pid: Int32
     private var cachedKey: GatewayLoadedKey?
@@ -55,21 +62,26 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         var greeted = false
         var calls: [UInt64: Task<Void, Never>] = [:]
         var streams: [UInt64: GatewayStreamRelay] = [:]
+        let outbox: GatewayDataOutbox
         /// Stream pumps paused until the writer drains; resumed with false
         /// when the client goes away.
         var roomWaiters: [(Bool) -> Void] = []
 
-        init(id: UInt64, fd: Int32, source: DispatchSourceRead, writer: GatewaySocketWriter) {
+        init(id: UInt64, fd: Int32, source: DispatchSourceRead, writer: GatewaySocketWriter, outbox: GatewayDataOutbox) {
             self.id = id
             self.fd = fd
             self.source = source
             self.writer = writer
+            self.outbox = outbox
         }
     }
 
     /// `maxResponseLength` bounds a response frame; tests lower it, and the
     /// writer marks. `onStreamPaused` reports a stream waiting for the app to
-    /// read, for tests.
+    /// read, for tests. `dataClock` runs data backoff and linger;
+    /// `dataBudget` and `maxEventBatches` size each client's data outbox;
+    /// `onDataPulled` reports a payload put in an outbox, with its
+    /// subscription id, for tests.
     public init(
         pid: Int32 = getpid(),
         loadKey: @escaping @Sendable () -> GatewayLoadedKey,
@@ -81,9 +93,19 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         writerHighWater: Int = 4 * 1024 * 1024,
         writerLowWater: Int = 1024 * 1024,
         onStreamPaused: (@Sendable (UInt64) -> Void)? = nil,
+        dataClock: any GatewayClock = ContinuousGatewayClock(),
+        dataLinger: Duration = .seconds(30),
+        dataBudget: Int = 256 * 1024,
+        maxEventBatches: Int = 64,
+        onDataPulled: (@Sendable (UInt64) -> Void)? = nil,
         onIdle: @escaping @Sendable () -> Void
     ) {
         self.onStreamPaused = onStreamPaused
+        self.dataClock = dataClock
+        self.dataLinger = dataLinger
+        self.dataBudget = dataBudget
+        self.maxEventBatches = maxEventBatches
+        self.onDataPulled = onDataPulled
         self.writerHighWater = writerHighWater
         self.writerLowWater = writerLowWater
         self.pid = pid
@@ -112,7 +134,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 logger.error("closing a client: it isn't reading")
                 remove(client)
             }
-            let client = Client(id: id, fd: fd, source: source, writer: writer)
+            let outbox = GatewayDataOutbox(sink: writer, budget: dataBudget, maxEventBatches: maxEventBatches)
+            let client = Client(id: id, fd: fd, source: source, writer: writer, outbox: outbox)
             writer.onBelowLowWater = { [weak client] in
                 guard let client else { return }
                 let waiters = client.roomWaiters
@@ -175,9 +198,29 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             }
         case .streamClose(let close) where client.greeted:
             client.streams.removeValue(forKey: close.streamID)?.close()
+        case .dataOpen(let open) where client.greeted:
+            switch makeRelay() {
+            case .failure(let error):
+                client.outbox.end(GatewayDataEnded(subscriptionID: open.subscriptionID, reason: .failed(error)))
+            case .success(let relay):
+                dataHub().open(open, clientID: client.id, relay: relay, outbox: client.outbox)
+            }
+        case .dataPause(let control) where client.greeted:
+            dataHubStorage?.pause(clientID: client.id, subscriptionID: control.subscriptionID)
+        case .dataResume(let control) where client.greeted:
+            dataHubStorage?.resume(clientID: client.id, subscriptionID: control.subscriptionID)
+        case .dataClose(let control) where client.greeted:
+            dataHubStorage?.close(clientID: client.id, subscriptionID: control.subscriptionID)
         default:
             if !client.greeted { reject(client, .helloRequired, "the first frame must be hello") }
         }
+    }
+
+    private func dataHub() -> GatewayDataHub {
+        if let dataHubStorage { return dataHubStorage }
+        let hub = GatewayDataHub(queue: queue, clock: dataClock, linger: dataLinger, onDataPulled: onDataPulled)
+        dataHubStorage = hub
+        return hub
     }
 
     private func makeRelay() -> Result<GatewayRelay, GatewayCallError> {
@@ -261,6 +304,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         let clientID = client.id
         let requestID = request.id
         let call = request.call
+        let hub: GatewayDataHub? = if case .dataRequest = call { dataHub() } else { nil }
         client.calls[requestID]?.cancel()
         client.calls[requestID] = Task { [weak self] in
             // A pairing spans several calls, so GatewayPairings holds it; the relay keeps no state.
@@ -274,6 +318,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 )
             case .pairCancel(let handle):
                 await pairings.cancel(handle: handle, clientID: clientID)
+            case .dataRequest(let subscriptionID, let request):
+                await hub?.request(clientID: clientID, subscriptionID: subscriptionID, request) ?? .failure(.dataSubscriptionNotLive)
             default:
                 await relay.perform(call)
             }
@@ -303,6 +349,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         for client in clients.values {
             client.streams.values.filter { $0.pin.lowercased() == pin.lowercased() }.forEach { $0.endNotPaired() }
         }
+        dataHubStorage?.endServer(pin: pin)
     }
 
     private func respond(_ id: UInt64, _ result: GatewayResult, to client: Client) {
@@ -352,6 +399,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         pairings.cancelAll(clientID: client.id)
         client.streams.values.forEach { $0.close() }
         client.streams.removeAll()
+        dataHubStorage?.removeClient(client.id)
+        client.outbox.cancel()
         let waiters = client.roomWaiters
         client.roomWaiters.removeAll()
         waiters.forEach { $0(false) }

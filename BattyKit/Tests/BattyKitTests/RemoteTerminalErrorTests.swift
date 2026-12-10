@@ -270,6 +270,7 @@ nonisolated struct RemoteTerminalErrorTests {
             (.invalidName(name: ""), .rename),
             (.responseTooLarge(bytes: 1), .list),
             (.gatewayUnavailable(reason: ""), .list),
+            (.dataRequestFailed(DataError(code: .unknownService)), .data),
             (.other("cancelled"), .list),
             (.other("x"), .list),
         ]
@@ -290,7 +291,7 @@ nonisolated struct RemoteTerminalErrorTests {
             "recent-sign-in-required", "terminal-limit", "agent-terminal-limit", "server-terminal-limit", "rate-limited",
             "at-capacity", "pairing-key-mismatch", "pairing-no-server-key", "pairing-signing-failed", "key-unavailable",
             "store-unreadable", "store-unwritable", "not-paired", "no-address", "name-taken", "invalid-name", "response-too-large", "gateway-unavailable",
-            "cancelled", "internal",
+            "unsupported-service", "cancelled", "internal",
         ])
     }
 

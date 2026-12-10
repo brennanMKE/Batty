@@ -1,0 +1,728 @@
+// GatewayDataHub.swift
+
+import BattyXPCCore
+import BelfryClient
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import os
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GatewayDataHub")
+
+/// The app's data subscriptions and the Belfry data connections behind them:
+/// one connection per server, kept `linger` after its last subscription ends;
+/// one Belfry subscription per server, service, topic and params, shared by
+/// every app subscription asking for the same thing. Belfry pauses a shared
+/// subscription only when every app subscriber is paused. A dropped
+/// connection is reconnected on the #0832 backoff while any subscriber is
+/// unpaused, and every live subscription is opened again.
+///
+/// Confined to `queue`: async Belfry work runs in tasks that hop back, and a
+/// generation on each link and share drops stale completions. Belfry calls on
+/// one connection (open, pause, resume, close) go out in order, one at a time.
+///
+/// Logs carry the service name, subscription ids, the pin prefix, codes,
+/// durations and byte counts: never params, paths, process names, predicates
+/// or payloads.
+public nonisolated final class GatewayDataHub: @unchecked Sendable {
+    struct SubscriberKey: Hashable {
+        var clientID: UInt64
+        var subscriptionID: UInt64
+    }
+
+    struct ShareKey: Hashable {
+        var service: String
+        var version: Int
+        var topic: String
+        /// `JSONValue`'s equality ignores key order, so equal params share.
+        var params: JSONValue?
+
+        init(_ open: DataOpen) {
+            service = open.service
+            version = open.version
+            topic = open.topic
+            params = open.params
+        }
+    }
+
+    private final class Subscriber {
+        let key: SubscriberKey
+        let pin: String
+        let share: ShareKey
+        let outbox: GatewayDataOutbox
+        var paused = false
+
+        init(key: SubscriberKey, pin: String, share: ShareKey, outbox: GatewayDataOutbox) {
+            self.key = key
+            self.pin = pin
+            self.share = share
+            self.outbox = outbox
+        }
+    }
+
+    private enum ShareState {
+        case dormant
+        case opening
+        case live(any BelfryDataSubscribing, pump: Task<Void, Never>)
+    }
+
+    private final class Share: @unchecked Sendable {
+        let key: ShareKey
+        let open: DataOpen
+        var subscribers: [SubscriberKey] = []
+        var state: ShareState = .dormant
+        var belfryPaused = false
+        var latestSnapshot: (seq: UInt64, json: Data)?
+        var generation = 0
+        var openStarted: ContinuousClock.Instant?
+
+        init(key: ShareKey, open: DataOpen) {
+            self.key = key
+            self.open = open
+        }
+
+        var subscription: (any BelfryDataSubscribing)? {
+            if case .live(let subscription, _) = state { subscription } else { nil }
+        }
+    }
+
+    private enum LinkState {
+        case idle
+        case connecting(Task<Void, Never>)
+        case live(any BelfryDataLinking, watch: Task<Void, Never>)
+        case waiting(Task<Void, Never>)
+        case lingering(any BelfryDataLinking, watch: Task<Void, Never>, timer: Task<Void, Never>)
+    }
+
+    private final class Link: @unchecked Sendable {
+        let pin: String
+        /// From the first subscriber; later ones with another address reuse it.
+        let target: GatewayServerTarget
+        var relay: GatewayRelay
+        var shares: [ShareKey: Share] = [:]
+        var epoch: String?
+        var attempt = 0
+        var lastError: GatewayCallError?
+        var generation = 0
+        /// Bumped by each linger, so a timer from an earlier one never closes the link.
+        var lingerToken = 0
+        var state: LinkState = .idle
+        /// The tail of the Belfry calls on this connection, so they go out in order.
+        var chain: Task<Void, Never>?
+
+        init(pin: String, target: GatewayServerTarget, relay: GatewayRelay) {
+            self.pin = pin
+            self.target = target
+            self.relay = relay
+        }
+
+        var prefix: String { String(pin.prefix(8)) }
+
+        var connection: (any BelfryDataLinking)? {
+            switch state {
+            case .live(let connection, _), .lingering(let connection, _, _): connection
+            default: nil
+            }
+        }
+
+        func enqueue(_ body: @escaping @Sendable () async -> Void) {
+            let previous = chain
+            chain = Task {
+                await previous?.value
+                await body()
+            }
+        }
+    }
+
+    private enum Outcome {
+        case retry(GatewayCallError)
+        case final(GatewayDataEnded.Reason)
+    }
+
+    private let queue: DispatchQueue
+    private let clock: any GatewayClock
+    private let linger: Duration
+    private let onDataPulled: (@Sendable (UInt64) -> Void)?
+    private var links: [String: Link] = [:]
+    private var subscribers: [SubscriberKey: Subscriber] = [:]
+
+    public init(queue: DispatchQueue, clock: any GatewayClock, linger: Duration = .seconds(30), onDataPulled: (@Sendable (UInt64) -> Void)? = nil) {
+        self.queue = queue
+        self.clock = clock
+        self.linger = linger
+        self.onDataPulled = onDataPulled
+    }
+
+    /// Runs `body` on `queue` with the hub, from a task.
+    private func hop(_ body: @escaping @Sendable (GatewayDataHub) -> Void) {
+        queue.async { [self] in body(self) }
+    }
+
+    // MARK: - App side
+
+    public func open(_ request: GatewayDataOpen, clientID: UInt64, relay: GatewayRelay, outbox: GatewayDataOutbox) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let key = SubscriberKey(clientID: clientID, subscriptionID: request.subscriptionID)
+        if subscribers[key] != nil { close(clientID: clientID, subscriptionID: request.subscriptionID) }
+        let pin: String
+        switch relay.resolve(request.target) {
+        case .failure(let error):
+            logger.notice("\(request.open.service, privacy: .public) subscription \(request.subscriptionID, privacy: .public) not opened: \(GatewayRelay.summary(error), privacy: .public)")
+            outbox.end(GatewayDataEnded(subscriptionID: request.subscriptionID, reason: .failed(error)))
+            return
+        case .success(let resolved):
+            pin = resolved.pin.hex.lowercased()
+        }
+        let link = links[pin] ?? {
+            let link = Link(pin: pin, target: request.target, relay: relay)
+            links[pin] = link
+            return link
+        }()
+        link.relay = relay
+        let shareKey = ShareKey(request.open)
+        let share: Share
+        let isNew: Bool
+        if let existing = link.shares[shareKey] {
+            share = existing
+            isNew = false
+        } else {
+            let cap = link.connection?.limits.subscriptionsPerConnection ?? DataLimits.standard.subscriptionsPerConnection
+            guard link.shares.count < cap else {
+                logger.notice("\(request.open.service, privacy: .public) subscription \(request.subscriptionID, privacy: .public) to \(link.prefix, privacy: .public) refused: \(cap, privacy: .public) subscriptions already")
+                outbox.end(GatewayDataEnded(subscriptionID: request.subscriptionID,
+                                            reason: .refused(DataError(code: .limit, message: "too many subscriptions to this server"))))
+                if link.shares.isEmpty { sharesChanged(link) }
+                return
+            }
+            share = Share(key: shareKey, open: request.open)
+            link.shares[shareKey] = share
+            isNew = true
+        }
+        let subscriber = Subscriber(key: key, pin: pin, share: shareKey, outbox: outbox)
+        subscriber.paused = request.paused
+        subscribers[key] = subscriber
+        share.subscribers.append(key)
+        logger.info("\(request.open.service, privacy: .public) subscription \(request.subscriptionID, privacy: .public) to \(link.prefix, privacy: .public): \(isNew ? "new" : "shared", privacy: .public)")
+        switch link.state {
+        case .idle:
+            if !subscriber.paused { connect(link) }
+        case .lingering(let connection, let watch, let timer):
+            timer.cancel()
+            link.lingerToken += 1
+            link.state = .live(connection, watch: watch)
+            openShare(share, on: link)
+        case .live:
+            switch share.state {
+            case .dormant: openShare(share, on: link)
+            case .opening: break
+            case .live(let subscription, _): join(subscriber, share: share, link: link, subscription: subscription)
+            }
+        case .connecting:
+            break
+        case .waiting:
+            if let error = link.lastError {
+                outbox.send(.dataInterrupted(GatewayDataInterrupted(subscriptionID: key.subscriptionID, error: error, attempt: link.attempt, retrying: true)))
+            }
+        }
+    }
+
+    public func pause(clientID: UInt64, subscriptionID: UInt64) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let subscriber = subscribers[SubscriberKey(clientID: clientID, subscriptionID: subscriptionID)], !subscriber.paused else { return }
+        subscriber.paused = true
+        subscriber.outbox.remove(subscriptionID)
+        guard let (link, share) = location(of: subscriber) else { return }
+        pauseBelfryIfIdle(share, on: link)
+        stopRetryIfIdle(link)
+    }
+
+    public func resume(clientID: UInt64, subscriptionID: UInt64) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let subscriber = subscribers[SubscriberKey(clientID: clientID, subscriptionID: subscriptionID)], subscriber.paused else { return }
+        subscriber.paused = false
+        guard let (link, share) = location(of: subscriber) else { return }
+        switch share.state {
+        case .live(let subscription, _):
+            if share.belfryPaused {
+                share.belfryPaused = false
+                link.enqueue { await subscription.resume() }
+            } else if let latest = share.latestSnapshot {
+                put(latest.seq, latest.json, kind: .snapshot, to: subscriber)
+            }
+        case .opening:
+            break
+        case .dormant:
+            switch link.state {
+            case .live: openShare(share, on: link)
+            case .idle: connect(link)
+            case .connecting, .waiting, .lingering: break
+            }
+        }
+    }
+
+    /// Ends one subscription; nothing is sent to the app.
+    public func close(clientID: UInt64, subscriptionID: UInt64) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let subscriber = subscribers.removeValue(forKey: SubscriberKey(clientID: clientID, subscriptionID: subscriptionID)) else { return }
+        subscriber.outbox.remove(subscriptionID)
+        detach(subscriber)
+    }
+
+    /// The app client went away: its subscriptions end without a message.
+    public func removeClient(_ clientID: UInt64) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        for key in subscribers.keys where key.clientID == clientID {
+            close(clientID: clientID, subscriptionID: key.subscriptionID)
+        }
+    }
+
+    /// The server was unpaired: its subscriptions end as not paired.
+    public func endServer(pin: String) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let link = links[pin.lowercased()] else { return }
+        finish(link, .failed(.notPaired(pin: pin)))
+    }
+
+    /// Runs a request on the subscription's Belfry subscription. Call from any task.
+    public func request(clientID: UInt64, subscriptionID: UInt64, _ request: DataRequest) async -> GatewayResult {
+        let key = SubscriberKey(clientID: clientID, subscriptionID: subscriptionID)
+        let subscription: (any BelfryDataSubscribing)? = await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                guard let subscriber = subscribers[key], let (_, share) = location(of: subscriber) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: share.subscription)
+            }
+        }
+        guard let subscription else { return .failure(.dataSubscriptionNotLive) }
+        do {
+            return .success(.dataResponse(try await subscription.request(request)))
+        } catch BelfryDataError.requestFailed(let error) {
+            logger.notice("request on subscription \(subscriptionID, privacy: .public) failed: \(error.code.rawValue, privacy: .public)")
+            return .failure(.dataRequestFailed(error))
+        } catch {
+            return .failure(GatewayCallError(error))
+        }
+    }
+
+    // MARK: - Subscribers
+
+    private func location(of subscriber: Subscriber) -> (Link, Share)? {
+        guard let link = links[subscriber.pin], let share = link.shares[subscriber.share] else { return nil }
+        return (link, share)
+    }
+
+    private func unpaused(_ share: Share) -> [Subscriber] {
+        share.subscribers.compactMap { subscribers[$0] }.filter { !$0.paused }
+    }
+
+    private func all(_ share: Share) -> [Subscriber] {
+        share.subscribers.compactMap { subscribers[$0] }
+    }
+
+    private func detach(_ subscriber: Subscriber) {
+        guard let (link, share) = location(of: subscriber) else { return }
+        share.subscribers.removeAll { $0 == subscriber.key }
+        if share.subscribers.isEmpty {
+            removeShare(share, from: link, closeBelfry: true)
+        } else {
+            pauseBelfryIfIdle(share, on: link)
+            stopRetryIfIdle(link)
+        }
+    }
+
+    private func join(_ subscriber: Subscriber, share: Share, link: Link, subscription: any BelfryDataSubscribing) {
+        subscriber.outbox.send(.dataOpened(GatewayDataOpened(subscriptionID: subscriber.key.subscriptionID, opened: subscription.opened, epoch: link.epoch ?? "")))
+        guard !subscriber.paused else { return }
+        if share.belfryPaused {
+            share.belfryPaused = false
+            link.enqueue { await subscription.resume() }
+        } else if let latest = share.latestSnapshot {
+            put(latest.seq, latest.json, kind: .snapshot, to: subscriber)
+        }
+    }
+
+    private func put(_ seq: UInt64, _ json: Data, kind: GatewayDataPayload.Kind, to subscriber: Subscriber) {
+        subscriber.outbox.put(subscriptionID: subscriber.key.subscriptionID, kind: kind, seq: seq, json: json)
+        onDataPulled?(subscriber.key.subscriptionID)
+    }
+
+    /// A snapshot kept while Belfry is paused would be stale when a
+    /// subscriber resumes, so it is dropped; the resume brings a fresh one.
+    private func pauseBelfryIfIdle(_ share: Share, on link: Link) {
+        guard case .live(let subscription, _) = share.state, !share.belfryPaused, unpaused(share).isEmpty else { return }
+        share.belfryPaused = true
+        share.latestSnapshot = nil
+        link.enqueue { await subscription.pause() }
+    }
+
+    /// With every subscriber paused, a waiting retry is cancelled; a resume connects.
+    private func stopRetryIfIdle(_ link: Link) {
+        guard case .waiting(let task) = link.state, !hasUnpaused(link) else { return }
+        task.cancel()
+        link.generation += 1
+        link.state = .idle
+        logger.info("data connection to \(link.prefix, privacy: .public): every subscriber is paused, so the retry waits for a resume")
+    }
+
+    private func hasUnpaused(_ link: Link) -> Bool {
+        link.shares.values.contains { !unpaused($0).isEmpty }
+    }
+
+    // MARK: - Shares
+
+    private func openShare(_ share: Share, on link: Link) {
+        guard let connection = link.connection, !unpaused(share).isEmpty else { return }
+        share.generation += 1
+        let generation = share.generation
+        let linkGeneration = link.generation
+        share.state = .opening
+        share.openStarted = .now
+        let open = share.open
+        link.enqueue { [weak self] in
+            do {
+                let subscription = try await connection.open(open)
+                self?.hop { $0.shareOpened(share, link: link, generation: generation, linkGeneration: linkGeneration, subscription: subscription) }
+            } catch {
+                self?.hop { $0.shareOpenFailed(share, link: link, generation: generation, error: error) }
+            }
+        }
+    }
+
+    private func isCurrent(_ share: Share, on link: Link, generation: Int) -> Bool {
+        links[link.pin] === link && link.shares[share.key] === share && share.generation == generation
+    }
+
+    private func shareOpened(_ share: Share, link: Link, generation: Int, linkGeneration: Int, subscription: any BelfryDataSubscribing) {
+        guard isCurrent(share, on: link, generation: generation), link.generation == linkGeneration else {
+            link.enqueue { await subscription.close() }
+            return
+        }
+        let milliseconds = share.openStarted.map { ($0.duration(to: .now)) / .milliseconds(1) } ?? 0
+        logger.info("\(share.open.service, privacy: .public) opened on \(link.prefix, privacy: .public) in \(Int(milliseconds), privacy: .public) ms for \(share.subscribers.count, privacy: .public) subscribers")
+        let pump = Task { [weak self] in
+            do {
+                for try await update in subscription.updates {
+                    self?.hop { $0.received(update, share: share, link: link, generation: generation) }
+                }
+                self?.hop { $0.pumpEnded(share, link: link, generation: generation, error: nil) }
+            } catch {
+                self?.hop { $0.pumpEnded(share, link: link, generation: generation, error: error) }
+            }
+        }
+        share.state = .live(subscription, pump: pump)
+        share.belfryPaused = false
+        share.latestSnapshot = nil
+        for subscriber in all(share) {
+            subscriber.outbox.send(.dataOpened(GatewayDataOpened(subscriptionID: subscriber.key.subscriptionID, opened: subscription.opened, epoch: link.epoch ?? "")))
+        }
+        pauseBelfryIfIdle(share, on: link)
+    }
+
+    private func shareOpenFailed(_ share: Share, link: Link, generation: Int, error: any Error) {
+        guard isCurrent(share, on: link, generation: generation) else { return }
+        switch error {
+        case BelfryDataError.refused(let refusal):
+            logger.notice("\(share.open.service, privacy: .public) refused on \(link.prefix, privacy: .public): \(refusal.code.rawValue, privacy: .public) \(refusal.message ?? "", privacy: .private)")
+            end(share, on: link, .refused(refusal))
+        case BelfryDataError.disconnected:
+            // The link's watch reconnects.
+            share.state = .dormant
+        default:
+            let mapped = GatewayCallError(error)
+            logger.notice("\(share.open.service, privacy: .public) open on \(link.prefix, privacy: .public) failed: \(GatewayRelay.summary(mapped), privacy: .public)")
+            end(share, on: link, .failed(mapped))
+        }
+    }
+
+    private func received(_ update: BelfryDataUpdate<Data>, share: Share, link: Link, generation: Int) {
+        guard isCurrent(share, on: link, generation: generation) else { return }
+        guard update.epoch == link.epoch else {
+            logger.debug("\(share.open.service, privacy: .public): a payload from an older epoch was dropped")
+            return
+        }
+        let kind: GatewayDataPayload.Kind = update.kind == .snapshot ? .snapshot : .events
+        // Sent before Belfry took the pause: never kept, as it is stale by the resume.
+        if kind == .snapshot, !share.belfryPaused { share.latestSnapshot = (update.seq, update.value) }
+        logger.debug("\(share.open.service, privacy: .public) seq \(update.seq, privacy: .public): \(update.value.count, privacy: .public) bytes")
+        for subscriber in unpaused(share) {
+            put(update.seq, update.value, kind: kind, to: subscriber)
+        }
+    }
+
+    private func pumpEnded(_ share: Share, link: Link, generation: Int, error: (any Error)?) {
+        guard isCurrent(share, on: link, generation: generation), let error else { return }
+        switch error {
+        case BelfryDataError.ended(let ended):
+            logger.notice("\(share.open.service, privacy: .public) on \(link.prefix, privacy: .public) ended by the server: \(ended.reason.rawValue, privacy: .public)")
+            end(share, on: link, .ended(ended))
+        case BelfryDataError.disconnected, BelfryDataError.closed:
+            break
+        default:
+            end(share, on: link, .failed(GatewayCallError(error)))
+        }
+    }
+
+    /// Ends every subscriber of `share` with `reason`.
+    private func end(_ share: Share, on link: Link, _ reason: GatewayDataEnded.Reason) {
+        for subscriber in all(share) {
+            subscribers[subscriber.key] = nil
+            subscriber.outbox.end(GatewayDataEnded(subscriptionID: subscriber.key.subscriptionID, reason: reason))
+        }
+        share.subscribers.removeAll()
+        removeShare(share, from: link, closeBelfry: true)
+    }
+
+    private func removeShare(_ share: Share, from link: Link, closeBelfry: Bool) {
+        link.shares[share.key] = nil
+        share.generation += 1
+        if case .live(let subscription, let pump) = share.state {
+            pump.cancel()
+            if closeBelfry { link.enqueue { await subscription.close() } }
+        }
+        share.state = .dormant
+        sharesChanged(link)
+    }
+
+    // MARK: - Links
+
+    private func sharesChanged(_ link: Link) {
+        guard link.shares.isEmpty, links[link.pin] === link else { return }
+        switch link.state {
+        case .live(let connection, let watch):
+            link.lingerToken += 1
+            let token = link.lingerToken
+            let clock = clock
+            let linger = linger
+            let timer = Task { [weak self] in
+                await clock.sleep(for: linger)
+                guard !Task.isCancelled else { return }
+                self?.hop { $0.lingerEnded(link, token: token) }
+            }
+            link.state = .lingering(connection, watch: watch, timer: timer)
+            logger.info("data connection to \(link.prefix, privacy: .public) idle; closing in \(self.linger.components.seconds, privacy: .public) s")
+        case .connecting(let task), .waiting(let task):
+            task.cancel()
+            remove(link)
+        case .idle:
+            remove(link)
+        case .lingering:
+            break
+        }
+    }
+
+    private func lingerEnded(_ link: Link, token: Int) {
+        guard links[link.pin] === link, link.lingerToken == token, link.shares.isEmpty,
+              case .lingering = link.state else { return }
+        logger.info("data connection to \(link.prefix, privacy: .public) closed after its linger")
+        remove(link)
+    }
+
+    /// Forgets `link`, closing its connection and cancelling what it waits on.
+    private func remove(_ link: Link) {
+        link.generation += 1
+        switch link.state {
+        case .live(let connection, let watch):
+            watch.cancel()
+            connection.close()
+        case .lingering(let connection, let watch, let timer):
+            timer.cancel()
+            watch.cancel()
+            connection.close()
+        case .connecting(let task), .waiting(let task):
+            task.cancel()
+        case .idle:
+            break
+        }
+        link.state = .idle
+        if links[link.pin] === link { links[link.pin] = nil }
+    }
+
+    private func connect(_ link: Link) {
+        let resolved: GatewayRelay.Resolved
+        switch link.relay.resolve(link.target) {
+        case .failure(let error):
+            finish(link, .failed(error))
+            return
+        case .success(let value):
+            resolved = value
+        }
+        link.generation += 1
+        let generation = link.generation
+        let client = resolved.client
+        let task = Task { [weak self] in
+            do {
+                let connection = try await client.openDataLink()
+                guard let self else {
+                    connection.close()
+                    return
+                }
+                hop { $0.connected(link, generation: generation, connection: connection, resolved: resolved) }
+            } catch {
+                self?.hop { $0.connectFailed(link, generation: generation, error: error) }
+            }
+        }
+        link.state = .connecting(task)
+        logger.info("connecting a data connection to \(link.prefix, privacy: .public) at \(resolved.address.host, privacy: .public), attempt \(link.attempt + 1, privacy: .public)")
+    }
+
+    private func connected(_ link: Link, generation: Int, connection: any BelfryDataLinking, resolved: GatewayRelay.Resolved) {
+        guard links[link.pin] === link, link.generation == generation, case .connecting = link.state else {
+            connection.close()
+            return
+        }
+        do {
+            try link.relay.store.recordSuccess(pin: resolved.pin, address: resolved.address, at: link.relay.now())
+        } catch {
+            logger.error("couldn't record a success for \(link.prefix, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
+        if let epoch = link.epoch, epoch != connection.epoch {
+            logger.notice("data connection to \(link.prefix, privacy: .public): the server restarted")
+        }
+        link.epoch = connection.epoch
+        link.attempt = 0
+        link.lastError = nil
+        let watch = Task { [weak self] in
+            let end = await connection.ended()
+            self?.hop { $0.connectionEnded(link, generation: generation, end: end) }
+        }
+        link.state = .live(connection, watch: watch)
+        logger.info("data connection to \(link.prefix, privacy: .public) open")
+        for share in Array(link.shares.values) where !unpaused(share).isEmpty {
+            openShare(share, on: link)
+        }
+        sharesChanged(link)
+    }
+
+    private func connectFailed(_ link: Link, generation: Int, error: any Error) {
+        guard links[link.pin] === link, link.generation == generation, case .connecting = link.state else { return }
+        link.state = .idle
+        handle(Self.classify(error), on: link)
+    }
+
+    private func connectionEnded(_ link: Link, generation: Int, end: BelfryDataConnectionEnd) {
+        guard links[link.pin] === link, link.generation == generation, end != .closed else { return }
+        let wasLingering = if case .lingering = link.state { true } else { false }
+        logger.notice("data connection to \(link.prefix, privacy: .public) ended: \(String(describing: end), privacy: .public)")
+        if case .lingering(_, _, let timer) = link.state { timer.cancel() }
+        link.state = .idle
+        for share in link.shares.values {
+            share.generation += 1
+            if case .live(_, let pump) = share.state { pump.cancel() }
+            share.state = .dormant
+            share.belfryPaused = false
+            share.latestSnapshot = nil
+            // A payload from this connection must not reach the app after the next `dataOpened`.
+            for subscriber in all(share) { subscriber.outbox.remove(subscriber.key.subscriptionID) }
+        }
+        if wasLingering || link.shares.isEmpty {
+            remove(link)
+            return
+        }
+        handle(Self.classify(end), on: link)
+    }
+
+    private func handle(_ outcome: Outcome, on link: Link) {
+        switch outcome {
+        case .final(let reason):
+            finish(link, reason)
+        case .retry(let error):
+            link.attempt += 1
+            link.lastError = error
+            let retrying = hasUnpaused(link)
+            if retrying {
+                link.generation += 1
+                let generation = link.generation
+                let delay = GatewayDataBackoff.delay(attempt: link.attempt)
+                let clock = clock
+                let task = Task { [weak self] in
+                    await clock.sleep(for: delay)
+                    guard !Task.isCancelled else { return }
+                    self?.hop { $0.backoffEnded(link, generation: generation) }
+                }
+                link.state = .waiting(task)
+                logger.notice("data connection to \(link.prefix, privacy: .public): attempt \(link.attempt, privacy: .public) failed (\(GatewayRelay.summary(error), privacy: .public)); retrying in \(delay.components.seconds, privacy: .public) s")
+            } else {
+                link.state = .idle
+                logger.notice("data connection to \(link.prefix, privacy: .public): attempt \(link.attempt, privacy: .public) failed; every subscriber is paused, so it waits for a resume")
+            }
+            for share in link.shares.values {
+                for subscriber in all(share) {
+                    subscriber.outbox.send(.dataInterrupted(GatewayDataInterrupted(subscriptionID: subscriber.key.subscriptionID, error: error,
+                                                                                    attempt: link.attempt, retrying: retrying)))
+                }
+            }
+        }
+    }
+
+    private func backoffEnded(_ link: Link, generation: Int) {
+        guard links[link.pin] === link, link.generation == generation, case .waiting = link.state else { return }
+        link.state = .idle
+        guard hasUnpaused(link) else { return }
+        connect(link)
+    }
+
+    /// Ends every subscriber on `link` with `reason` and forgets the link.
+    private func finish(_ link: Link, _ reason: GatewayDataEnded.Reason) {
+        logger.notice("data subscriptions to \(link.prefix, privacy: .public) ended: \(String(describing: reason), privacy: .public)")
+        let shares = Array(link.shares.values)
+        link.shares.removeAll()
+        for share in shares {
+            share.generation += 1
+            if case .live(let subscription, let pump) = share.state {
+                pump.cancel()
+                link.enqueue { await subscription.close() }
+            }
+            share.state = .dormant
+            for subscriber in all(share) {
+                subscribers[subscriber.key] = nil
+                subscriber.outbox.end(GatewayDataEnded(subscriptionID: subscriber.key.subscriptionID, reason: reason))
+            }
+        }
+        remove(link)
+    }
+
+    // MARK: - Classification
+
+    private static let endDomain = "BelfryDataConnection"
+
+    private static func classify(_ end: BelfryDataConnectionEnd) -> Outcome {
+        switch end {
+        case .restarting(let reason):
+            .retry(.transport(domain: endDomain, code: 1013, message: reason))
+        case .failed(let code, let reason):
+            .retry(.transport(domain: endDomain, code: code ?? 0, message: reason))
+        case .http(let status) where status >= 500:
+            .retry(.belfry(.http(status: status, message: "")))
+        case .http(let status):
+            .final(.disconnected(.http(status: status)))
+        case .policy(let reason):
+            .final(.disconnected(.policy(reason: reason)))
+        case .protocolError(let code, _):
+            .final(.disconnected(.protocolError(code: code)))
+        case .unauthorized(let challenge):
+            .final(.disconnected(.unauthorized(GatewayAuthChallenge(challenge))))
+        case .closed:
+            .final(.failed(.other("the data connection was closed")))
+        }
+    }
+
+    private static func classify(_ error: any Error) -> Outcome {
+        if case BelfryDataError.disconnected(let end) = error { return classify(end) }
+        if let error = error as? BelfryClientError, case .unauthorized(let challenge) = error {
+            return .final(.disconnected(.unauthorized(GatewayAuthChallenge(challenge))))
+        }
+        let mapped = GatewayCallError(error)
+        switch mapped {
+        case .transport:
+            return .retry(mapped)
+        case .belfry(.http(let status, _)) where status >= 500:
+            return .retry(mapped)
+        case .belfry(.http(let status, _)):
+            return .final(.disconnected(.http(status: status)))
+        default:
+            return .final(.failed(mapped))
+        }
+    }
+}

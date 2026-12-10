@@ -85,6 +85,14 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
     case streamData(streamID: UInt64, frame: Data)
     case streamClose(GatewayStreamClose)
     case streamEnded(GatewayStreamEnded)
+    case dataOpen(GatewayDataOpen)
+    case dataOpened(GatewayDataOpened)
+    case dataPause(GatewayDataControl)
+    case dataResume(GatewayDataControl)
+    case dataClose(GatewayDataControl)
+    case dataPayload(GatewayDataPayload)
+    case dataInterrupted(GatewayDataInterrupted)
+    case dataEnded(GatewayDataEnded)
 
     public var type: GatewayMessageType {
         switch self {
@@ -98,6 +106,14 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .streamData: .streamData
         case .streamClose: .streamClose
         case .streamEnded: .streamEnded
+        case .dataOpen: .dataOpen
+        case .dataOpened: .dataOpened
+        case .dataPause: .dataPause
+        case .dataResume: .dataResume
+        case .dataClose: .dataClose
+        case .dataPayload: .dataPayload
+        case .dataInterrupted: .dataInterrupted
+        case .dataEnded: .dataEnded
         }
     }
 
@@ -122,6 +138,12 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .streamData(let id, let frame): GatewayStreamData.encode(streamID: id, frame: frame)
         case .streamClose(let value): try encoder.encode(value)
         case .streamEnded(let value): try belfry.encode(value)
+        case .dataOpen(let value): try belfry.encode(value)
+        case .dataOpened(let value): try belfry.encode(value)
+        case .dataPause(let value), .dataResume(let value), .dataClose(let value): try encoder.encode(value)
+        case .dataPayload(let value): value.encoded()
+        case .dataInterrupted(let value): try belfry.encode(value)
+        case .dataEnded(let value): try belfry.encode(value)
         }
         return GatewayFrame(type: type, payload: payload)
     }
@@ -130,6 +152,10 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         if frame.type == .streamData {
             let (id, data) = try GatewayStreamData.decode(frame.payload)
             self = .streamData(streamID: id, frame: data)
+            return
+        }
+        if frame.type == .dataPayload {
+            self = .dataPayload(try GatewayDataPayload(decoding: frame.payload))
             return
         }
         let decoder = JSONDecoder()
@@ -146,6 +172,14 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
             case .streamData: throw GatewayFrameError.malformed(.streamData)
             case .streamClose: self = .streamClose(try decoder.decode(GatewayStreamClose.self, from: frame.payload))
             case .streamEnded: self = .streamEnded(try belfry.decode(GatewayStreamEnded.self, from: frame.payload))
+            case .dataOpen: self = .dataOpen(try belfry.decode(GatewayDataOpen.self, from: frame.payload))
+            case .dataOpened: self = .dataOpened(try belfry.decode(GatewayDataOpened.self, from: frame.payload))
+            case .dataPause: self = .dataPause(try decoder.decode(GatewayDataControl.self, from: frame.payload))
+            case .dataResume: self = .dataResume(try decoder.decode(GatewayDataControl.self, from: frame.payload))
+            case .dataClose: self = .dataClose(try decoder.decode(GatewayDataControl.self, from: frame.payload))
+            case .dataPayload: throw GatewayFrameError.malformed(.dataPayload)
+            case .dataInterrupted: self = .dataInterrupted(try belfry.decode(GatewayDataInterrupted.self, from: frame.payload))
+            case .dataEnded: self = .dataEnded(try belfry.decode(GatewayDataEnded.self, from: frame.payload))
             }
         } catch {
             throw .malformed(frame.type)

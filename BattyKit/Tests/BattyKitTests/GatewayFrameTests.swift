@@ -16,6 +16,8 @@ nonisolated struct GatewayFrameTests {
         .request(GatewayRequest(id: 3, call: .terminals(GatewayServerTarget(pin: "ef"), labels: ["batty.project": "p1"]))),
         .response(GatewayResponse(id: 3, result: .success(.done))),
         .response(GatewayResponse(id: 4, result: .failure(.belfry(.http(status: 409, message: "not permitted: x"))))),
+        .dataOpen(GatewayDataOpen(subscriptionID: 2, target: GatewayServerTarget(pin: "ef"), open: DataOpen(service: "host", version: 1, topic: "state"))),
+        .dataEnded(GatewayDataEnded(subscriptionID: 2, reason: .refused(DataError(code: .limit, message: "slow down")))),
     ]
 
     @Test func roundTripsEveryMessage() throws {

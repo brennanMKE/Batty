@@ -3,10 +3,10 @@
 import Foundation
 
 public nonisolated enum GatewayProtocolVersion {
-    public static let current = 7
+    public static let current = 8
     /// Bumped by hand when the gateway's behaviour changes; independent of
     /// the wire version.
-    public static let gatewayVersion = "0832.1"
+    public static let gatewayVersion = "0869.1"
 }
 
 /// Unknown types are a decoding error, so a new type needs a version bump.
@@ -28,6 +28,24 @@ public nonisolated enum GatewayMessageType: UInt8, Sendable, CaseIterable {
     case streamClose = 9
     /// Gateway to app: a stream ended (`GatewayStreamEnded`).
     case streamEnded = 10
+    /// App to gateway: subscribe to a Belfry data service (`GatewayDataOpen`).
+    case dataOpen = 11
+    /// Gateway to app: the server opened a subscription (`GatewayDataOpened`),
+    /// again after every re-open.
+    case dataOpened = 12
+    /// App to gateway: stop sending until `dataResume` (`GatewayDataControl`).
+    case dataPause = 13
+    /// App to gateway: send again, starting with a fresh snapshot.
+    case dataResume = 14
+    /// App to gateway: end a subscription; no `dataEnded` follows.
+    case dataClose = 15
+    /// Gateway to app: one snapshot or events batch, binary (`GatewayDataPayload`).
+    case dataPayload = 16
+    /// Gateway to app: the connection dropped and the subscription is still
+    /// alive (`GatewayDataInterrupted`).
+    case dataInterrupted = 17
+    /// Gateway to app: a subscription is over (`GatewayDataEnded`).
+    case dataEnded = 18
 }
 
 public nonisolated enum GatewayFrameError: Error, Equatable {

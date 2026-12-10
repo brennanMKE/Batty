@@ -1,0 +1,281 @@
+// RemoteDataSubscriptionsTests.swift
+
+@testable import BattyKit
+import BattyGatewayCore
+import BelfryClient
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// `GatewayRemoteData` over a real `GatewayService` and `GatewayClient`, with
+/// scripted Belfry data connections behind the gateway.
+@MainActor
+struct RemoteDataSubscriptionsTests {
+    static let server = RemoteServerRef(pin: RelayHarness.serverPin.hex, name: "mini")
+    static let opened = DataOpened(service: "counter", version: 1)
+
+    private struct Subscribed {
+        var subscription: any RemoteDataSubscription
+        var events: AsyncMailbox<RemoteDataEvent>
+        /// One entry per delivery: whether it ran on the main thread.
+        var onMain: AsyncMailbox<Bool>
+    }
+
+    private func subscribe(_ data: GatewayRemoteData, _ open: DataOpen = CounterDataService.open(source: "a"),
+                           paused: Bool = false) throws -> Subscribed {
+        let events = AsyncMailbox<RemoteDataEvent>()
+        let onMain = AsyncMailbox<Bool>()
+        let subscription = try #require(data.subscribe(server: Self.server, open: open, paused: paused) { event in
+            onMain.put(Thread.isMainThread)
+            events.put(event)
+        })
+        return Subscribed(subscription: subscription, events: events, onMain: onMain)
+    }
+
+    private func remoteData(_ harness: RelayHarness) -> GatewayRemoteData {
+        GatewayRemoteData(client: harness.client, isEnabled: { true })
+    }
+
+    /// Subscribes and returns once `opened` arrives.
+    private func openLive(_ harness: RelayHarness, _ data: GatewayRemoteData,
+                          _ open: DataOpen = CounterDataService.open(source: "a")) async throws -> (Subscribed, FakeBelfryDataLink, FakeBelfryDataSubscription) {
+        let subscribed = try subscribe(data, open)
+        let link = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await link.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened))
+        return (subscribed, link, belfry)
+    }
+
+    @Test func eventsArriveOnTheMainActorInOrder() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness, remoteData(harness))
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await subscribed.events.next() == .snapshot(seq: 1, json: Data("{\"n\":1}".utf8)))
+        belfry.finish(throwing: BelfryDataError.ended(DataEnded(reason: .targetEnded)))
+        guard case .ended(let error)? = await subscribed.events.next() else {
+            Issue.record("expected ended")
+            return
+        }
+        #expect(error.kind == .gone)
+        #expect(error.detail == "targetEnded")
+        #expect(subscribed.onMain.buffered == [true, true, true])
+        harness.client.stop()
+    }
+
+    @Test func cancelDeliversNothingAfterItReturns() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let data = remoteData(harness)
+        let (subscribed, link, belfry) = try await openLive(harness, data)
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        // The pump has taken the snapshot; it may still be on its way to the app.
+        #expect(await belfry.pulls.next(where: { $0 >= 2 }) != nil)
+        subscribed.subscription.cancel()
+        let deliveredAtCancel = subscribed.events.buffered.count
+        belfry.snapshot(seq: 2, "{\"n\":2}")
+        // Main-queue hops run in order, so the second subscription's `opened` comes after any hop for the first.
+        let second = try subscribe(data, CounterDataService.open(source: "b"))
+        _ = try #require(await link.opens.next())
+        #expect(await second.events.next() == .opened(Self.opened))
+        #expect(subscribed.events.buffered.count == deliveredAtCancel)
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    @Test func setPausedSendsOneMessagePerChange() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness, remoteData(harness))
+        subscribed.subscription.setPaused(true)
+        subscribed.subscription.setPaused(true)
+        #expect(await belfry.pauses.next() == 1)
+        subscribed.subscription.setPaused(false)
+        subscribed.subscription.setPaused(false)
+        // Belfry calls on a connection go out in order: a second pause would have come before this resume.
+        #expect(await belfry.resumes.next() == 1)
+        #expect(belfry.pauseCount == 1)
+        subscribed.subscription.cancel()
+        #expect(await belfry.closes.next() == 1)
+        #expect(belfry.resumeCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func pauseDropsPayloadsAndResumeDeliversOneFreshSnapshot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness, remoteData(harness))
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await subscribed.events.next() == .snapshot(seq: 1, json: Data("{\"n\":1}".utf8)))
+        subscribed.subscription.setPaused(true)
+        #expect(await belfry.pauses.next() == 1)
+        belfry.snapshot(seq: 2, "{\"n\":2}")
+        #expect(await belfry.pulls.next(where: { $0 >= 3 }) != nil)
+        subscribed.subscription.setPaused(false)
+        #expect(await belfry.resumes.next() == 1)
+        belfry.snapshot(seq: 3, "{\"n\":3}")
+        #expect(await subscribed.events.next() == .snapshot(seq: 3, json: Data("{\"n\":3}".utf8)))
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    /// The open carries `paused`, so the gateway asks nothing of the server
+    /// for it until a resume, even on a connection that is already live.
+    @Test func startingPausedOpensNothingUntilResumed() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let data = remoteData(harness)
+        let (live, link, _) = try await openLive(harness, data, CounterDataService.open(source: "b"))
+        let paused = try subscribe(data, paused: true)
+        // Opens on a link go out in order: once this one arrives, an open of the paused one would have too.
+        let other = try subscribe(data, CounterDataService.open(source: "c"))
+        let otherBelfry = try #require(await link.opens.next())
+        #expect(otherBelfry.open == CounterDataService.open(source: "c"))
+        #expect(await other.events.next() == .opened(Self.opened))
+        #expect(link.openedCount == 2)
+        #expect(paused.events.buffered.isEmpty)
+        paused.subscription.setPaused(false)
+        let belfry = try #require(await link.opens.next())
+        #expect(belfry.open == CounterDataService.open(source: "a"))
+        #expect(await paused.events.next() == .opened(Self.opened))
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await paused.events.next() == .snapshot(seq: 1, json: Data("{\"n\":1}".utf8)))
+        paused.subscription.cancel()
+        other.subscription.cancel()
+        live.subscription.cancel()
+        harness.client.stop()
+    }
+
+    @Test func requestMapsTheServersCodeToRemoteTerminalError() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness, remoteData(harness))
+        let echo = DataRequest(name: "echo", params: .object(["text": .string("hi")]))
+        #expect(try await subscribed.subscription.request(echo) == .object(["text": .string("hi")]))
+        belfry.answer { _ in throw BelfryDataError.requestFailed(DataError(code: .notFound, message: "no such file")) }
+        do {
+            _ = try await subscribed.subscription.request(DataRequest(name: "diff"))
+            Issue.record("expected a failure")
+        } catch {
+            #expect(error.kind == .gone)
+            #expect(error.detail == "notFound: no such file")
+        }
+        subscribed.subscription.cancel()
+        do {
+            _ = try await subscribed.subscription.request(echo)
+            Issue.record("expected a failure")
+        } catch {
+            #expect(error.kind == .cancelled)
+        }
+        harness.client.stop()
+    }
+
+    @Test func interruptedAndReopenedAreReported() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness, remoteData(harness))
+        link.end(.failed(code: nil, reason: "lost"))
+        guard case .interrupted(let error, let attempt, let retrying)? = await subscribed.events.next() else {
+            Issue.record("expected interrupted")
+            return
+        }
+        #expect(error.kind == .connectionFailed)
+        #expect(attempt == 1)
+        #expect(retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        let next = try #require(await harness.fake.dataLinks.next())
+        _ = try #require(await next.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened))
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    @Test func refusedOpenEndsWithTheMappedKind() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        link.refuse(next: DataError(code: .unknownService))
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let subscribed = try subscribe(remoteData(harness))
+        guard case .ended(let error)? = await subscribed.events.next() else {
+            Issue.record("expected ended")
+            return
+        }
+        #expect(error.kind == .unsupportedService)
+        #expect(error.message.contains("mini"))
+        // Ended is final: pausing afterwards sends nothing and delivers nothing.
+        subscribed.subscription.setPaused(true)
+        subscribed.subscription.cancel()
+        #expect(subscribed.events.buffered.isEmpty)
+        harness.client.stop()
+    }
+}
+
+/// `RemoteTerminalError(dataEnded:serverName:)` and the data request errors.
+nonisolated struct RemoteDataErrorMappingTests {
+    private func refused(_ code: DataErrorCode) -> RemoteTerminalError {
+        RemoteTerminalError(dataEnded: .refused(DataError(code: code, message: "m")), serverName: "mini")
+    }
+
+    @Test func everyRefusalCodeMapsToAKind() {
+        let rows: [(DataErrorCode, RemoteErrorKind)] = [
+            (.unknownService, .unsupportedService), (.unsupportedVersion, .unsupportedService), (.unsupportedDialect, .unsupportedService),
+            (.notPermitted, .notPermitted), (.notFound, .gone),
+            (.badParams, .invalidRequest), (.unknownRequest, .invalidRequest), (.badChannel, .invalidRequest),
+            (.limit, .rateLimited), (.failed, .serverError), (.other("tooBig"), .serverError),
+        ]
+        for (code, kind) in rows {
+            let error = refused(code)
+            #expect(error.kind == kind, "\(code)")
+            #expect(error.detail == "\(code.rawValue): m")
+            // A request failure maps like a refusal.
+            let request = RemoteTerminalError(.dataRequestFailed(DataError(code: code, message: "m")), operation: .data, serverName: "mini")
+            #expect(request == error)
+        }
+        #expect(refused(.limit).retry == .backoff)
+        #expect(refused(.notFound).category == .gone)
+    }
+
+    @Test func everyEndReasonMapsToAKind() {
+        let rows: [(DataEndReason, RemoteErrorKind)] = [
+            (.targetEnded, .gone), (.permissionRemoved, .notPermitted), (.tooSlow, .connectionFailed),
+            (.failed, .serverError), (.other("x"), .serverError),
+        ]
+        for (reason, kind) in rows {
+            let error = RemoteTerminalError(dataEnded: .ended(DataEnded(reason: reason)), serverName: "mini")
+            #expect(error.kind == kind, "\(reason)")
+            #expect(error.detail == reason.rawValue)
+        }
+        #expect(RemoteTerminalError(dataEnded: .ended(DataEnded(reason: .tooSlow)), serverName: "mini").retry == .backoff)
+    }
+
+    @Test func disconnectsMapToFinalKinds() {
+        func map(_ disconnect: GatewayDataDisconnect) -> RemoteTerminalError {
+            RemoteTerminalError(dataEnded: .disconnected(disconnect), serverName: "mini")
+        }
+        let policy = map(.policy(reason: "this device is not paired"))
+        #expect(policy.kind == .notPermitted)
+        #expect(policy.detail == "this device is not paired")
+        #expect(map(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil))).kind == .signInRequired)
+        #expect(map(.unauthorized(GatewayAuthChallenge(error: "invalid_token", description: nil, maxAge: nil))).kind == .signInRejected)
+        #expect(map(.http(status: 404)).kind == .unsupportedService)
+        #expect(map(.http(status: 500)).kind == .serverError)
+        #expect(map(.protocolError(code: 1002)).kind == .protocolMismatch)
+        #expect(RemoteTerminalError(dataEnded: .failed(.notPaired(pin: "aa")), serverName: "mini").kind == .notPaired)
+        #expect(RemoteTerminalError(dataEnded: .failed(.noAddress(pin: "aa")), serverName: "mini").kind == .noAddress)
+        #expect(RemoteTerminalError(dataEnded: .failed(.keyUnavailable(reason: "r")), serverName: "mini").kind == .keyUnavailable)
+        #expect(RemoteTerminalError(dataEnded: .failed(.transport(domain: NSURLErrorDomain, code: -1004, message: "")), serverName: "mini").kind == .unreachable)
+        #expect(RemoteTerminalError(.dataSubscriptionNotLive, operation: .data, serverName: "mini").kind == .connectionFailed)
+        #expect(RemoteTerminalError(.dataSubscriptionNotLive, operation: .data, serverName: "mini").retry == .backoff)
+    }
+
+    @Test func unsupportedServiceNamesTheServer() {
+        let error = refused(.unknownService)
+        #expect(error.message == "mini's Belfry doesn't serve this view. Update Belfry on mini.")
+        #expect(error.category == .serverProblem)
+        #expect(error.remedy == .none)
+        #expect(error.retry == .none)
+    }
+}

@@ -113,6 +113,49 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         openedStreams.put(OpenedStream(terminalID: id, role: role, stream: stream))
         return stream
     }
+
+    private enum ScriptedLink {
+        case link(FakeBelfryDataLink)
+        case fail(any Error)
+    }
+
+    private var scriptedLinks: [ScriptedLink] = []
+    private var linkOpenCount = 0
+    /// The running count of data connections opened, failures included.
+    let dataLinkOpens = AsyncMailbox<Int>()
+    /// Each data connection handed out, in order.
+    let dataLinks = AsyncMailbox<FakeBelfryDataLink>()
+
+    var dataLinkOpenCount: Int { lock.withLock { linkOpenCount } }
+
+    /// The next data connection is `link`; without one, each gets a new link
+    /// with epoch `e1`.
+    func queueLink(_ link: FakeBelfryDataLink) {
+        lock.withLock { scriptedLinks.append(.link(link)) }
+    }
+
+    func failNextLink(with error: any Error) {
+        lock.withLock { scriptedLinks.append(.fail(error)) }
+    }
+
+    func openDataLink() async throws -> any BelfryDataLinking {
+        let (count, next) = lock.withLock { () -> (Int, ScriptedLink?) in
+            linkOpenCount += 1
+            return (linkOpenCount, scriptedLinks.isEmpty ? nil : scriptedLinks.removeFirst())
+        }
+        dataLinkOpens.put(count)
+        switch next {
+        case .fail(let error)?:
+            throw error
+        case .link(let link)?:
+            dataLinks.put(link)
+            return link
+        case nil:
+            let link = FakeBelfryDataLink()
+            dataLinks.put(link)
+            return link
+        }
+    }
 }
 
 nonisolated struct OpenedStream: Sendable {
@@ -218,6 +261,8 @@ nonisolated final class RelayHarness: @unchecked Sendable {
     let client: GatewayClient
     let statuses = AsyncMailbox<GatewayClient.Status>()
     let opener = GatewaySocketPairOpener()
+    /// Runs the gateway's data backoff and linger.
+    let dataClock: TestClock
 
     init(
         keyFailure: String? = nil,
@@ -226,8 +271,13 @@ nonisolated final class RelayHarness: @unchecked Sendable {
         maxResponseLength: Int = Int(GatewayFrame.maxFrameLength),
         writerHighWater: Int = 4 * 1024 * 1024,
         writerLowWater: Int = 1024 * 1024,
-        onStreamPaused: (@Sendable (UInt64) -> Void)? = nil
+        onStreamPaused: (@Sendable (UInt64) -> Void)? = nil,
+        dataClock: TestClock = TestClock(),
+        dataBudget: Int = 256 * 1024,
+        maxEventBatches: Int = 64,
+        onDataPulled: (@Sendable (UInt64) -> Void)? = nil
     ) throws {
+        self.dataClock = dataClock
         let identity = try DeviceIdentity.ephemeral(name: "gateway")
         self.identity = identity
         if seed {
@@ -248,6 +298,10 @@ nonisolated final class RelayHarness: @unchecked Sendable {
             writerHighWater: writerHighWater,
             writerLowWater: writerLowWater,
             onStreamPaused: onStreamPaused,
+            dataClock: dataClock,
+            dataBudget: dataBudget,
+            maxEventBatches: maxEventBatches,
+            onDataPulled: onDataPulled,
             onIdle: {}
         )
         service.addClient(fd: opener.peerFD)

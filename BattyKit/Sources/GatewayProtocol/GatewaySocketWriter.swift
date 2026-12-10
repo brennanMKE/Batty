@@ -31,6 +31,7 @@ public nonisolated final class GatewaySocketWriter: @unchecked Sendable {
     private var source: DispatchSourceWrite?
     private var sourceRunning = false
     private var finished = false
+    private var roomWaiters: [(bytes: Int, body: () -> Void)] = []
 
     /// `limit` bounds the bytes waiting to be written; past it the peer isn't
     /// reading and the writer fails.
@@ -82,9 +83,23 @@ public nonisolated final class GatewaySocketWriter: @unchecked Sendable {
         if !sourceRunning { drain() }
     }
 
+    /// Runs `body` once, on `queue`: now if at most `bytes` are pending, else
+    /// the first time the pending bytes fall to `bytes`. Waiters run in the
+    /// order they were added; `cancel()` drops them without running them.
+    public func notifyWhenPending(atMost bytes: Int, _ body: @escaping () -> Void) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !finished else { return }
+        if pendingCount <= bytes {
+            body()
+        } else {
+            roomWaiters.append((bytes, body))
+        }
+    }
+
     public func cancel() {
         dispatchPrecondition(condition: .onQueue(queue))
         finished = true
+        roomWaiters.removeAll()
         pending = Data()
         offset = 0
         wasAboveHighWater = false
@@ -103,9 +118,20 @@ public nonisolated final class GatewaySocketWriter: @unchecked Sendable {
     }
 
     private func noteDrained() {
-        guard wasAboveHighWater, pendingCount <= lowWater else { return }
-        wasAboveHighWater = false
-        onBelowLowWater?()
+        if wasAboveHighWater, pendingCount <= lowWater {
+            wasAboveHighWater = false
+            onBelowLowWater?()
+        }
+        runRoomWaiters()
+    }
+
+    private func runRoomWaiters() {
+        guard !finished, !roomWaiters.isEmpty else { return }
+        let pending = pendingCount
+        let ready = roomWaiters.filter { pending <= $0.bytes }
+        guard !ready.isEmpty else { return }
+        roomWaiters.removeAll { pending <= $0.bytes }
+        ready.forEach { $0.body() }
     }
 
     private func drain() {

@@ -161,6 +161,9 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case pairConfirm(handle: String, shortName: String?)
     /// Ends the pairing on both sides; `.done` even for an unknown handle.
     case pairCancel(handle: String)
+    /// A request on one of this channel's data subscriptions; answered with
+    /// `.dataResponse`.
+    case dataRequest(subscriptionID: UInt64, DataRequest)
 
     /// For logs: never the arguments.
     public var kind: String {
@@ -177,12 +180,13 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .pairStart: "pairStart"
         case .pairConfirm: "pairConfirm"
         case .pairCancel: "pairCancel"
+        case .dataRequest: "dataRequest"
         }
     }
 
     public var target: GatewayServerTarget? {
         switch self {
-        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel: nil
+        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _): target
         }
@@ -200,6 +204,8 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case done
     case pairing(GatewayPairingOffer)
     case paired(GatewayPairedServer)
+    /// The server's answer to a `dataRequest`, as it sent it.
+    case dataResponse(JSONValue)
 }
 
 /// A Codable `BelfryAuthChallenge`.
@@ -259,6 +265,10 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     case responseTooLarge(bytes: Int)
     /// App side: not connected, or the channel closed while waiting.
     case gatewayUnavailable(reason: String)
+    /// The server answered a `dataRequest` with this error; its code, verbatim.
+    case dataRequestFailed(DataError)
+    /// A `dataRequest` named a subscription that isn't open, or is reconnecting.
+    case dataSubscriptionNotLive
     case other(String)
 }
 

@@ -1,0 +1,123 @@
+// GatewayDataEndToEndTests.swift
+
+@testable import BattyKit
+import BattyGatewayCore
+import BelfryProtocol
+import BelfryServer
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// The gateway's data hub on its real path (`BelfryClients.live`, mutual TLS)
+/// against a `BelfryServer` with an in-process `DataHub` on 127.0.0.1.
+nonisolated struct GatewayDataEndToEndTests {
+    /// No minimum interval and an hour between samples: a snapshot comes on
+    /// open and on resume, never on its own.
+    static let limits = DataLimits(connectionsPerDevice: 2, subscriptionsPerConnection: 32, operationsPerMinute: 600,
+                                   operationsBurst: 100, maxMessageBytes: 2 * 1024 * 1024, minimumSnapshotIntervalSeconds: 0)
+    static let opened = DataOpened(service: "counter", version: 1)
+
+    private func makeHub() -> DataHub {
+        DataHub(services: [CounterDataService()], limits: Self.limits, clock: TestDataClock(), epoch: "e1")
+    }
+
+    private struct Subscribed {
+        var handle: GatewayDataHandle
+        var events: AsyncMailbox<GatewayDataEvent>
+    }
+
+    private func subscribe(_ harness: EndToEndHarness, _ open: DataOpen) -> Subscribed {
+        let events = AsyncMailbox<GatewayDataEvent>()
+        let handle = harness.client.openData(target: harness.target, open: open) { events.put($0) }
+        return Subscribed(handle: handle, events: events)
+    }
+
+    private func snapshot(_ events: AsyncMailbox<GatewayDataEvent>) async -> String? {
+        guard case .payload(let payload)? = await events.next(where: { if case .payload = $0 { true } else { false } }),
+              payload.kind == .snapshot else { return nil }
+        return String(decoding: payload.json, as: UTF8.self)
+    }
+
+    @Test func subscriptionRoundTripsAgainstTheInProcessServer() async throws {
+        let hub = makeHub()
+        let harness = try await EndToEndHarness(dataHub: hub)
+        let first = subscribe(harness, CounterDataService.open(source: "a"))
+        #expect(await first.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await snapshot(first.events) == "{\"n\":1}")
+        first.handle.close()
+        // The server reads frames in order: once this open is answered, the close was handled.
+        let second = subscribe(harness, CounterDataService.open(source: "b"))
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await hub.producerCount == 1)
+        #expect(await hub.connectionCount == 1)
+        #expect(first.events.buffered.isEmpty)
+        await harness.shutdown()
+    }
+
+    @Test func pauseAndResumeAgainstTheInProcessServer() async throws {
+        let harness = try await EndToEndHarness(dataHub: makeHub())
+        let subscribed = subscribe(harness, CounterDataService.open(source: "a"))
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await snapshot(subscribed.events) == "{\"n\":1}")
+        subscribed.handle.pause()
+        subscribed.handle.resume()
+        #expect(await snapshot(subscribed.events) == "{\"n\":2}")
+        await harness.shutdown()
+    }
+
+    @Test func twoGatewaySubscribersAreOneHubSubscription() async throws {
+        let hub = makeHub()
+        let harness = try await EndToEndHarness(dataHub: hub)
+        let first = subscribe(harness, CounterDataService.open(source: "a"))
+        #expect(await first.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await snapshot(first.events) == "{\"n\":1}")
+        let second = subscribe(harness, CounterDataService.open(source: "a"))
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await snapshot(second.events) == "{\"n\":1}")
+        #expect(await hub.producerCount == 1)
+        #expect(await hub.connectionCount == 1)
+        await harness.shutdown()
+    }
+
+    @Test func handOffReconnectsAndResubscribes() async throws {
+        let hub = makeHub()
+        let harness = try await EndToEndHarness(dataHub: hub)
+        let subscribed = subscribe(harness, CounterDataService.open(source: "a"))
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await snapshot(subscribed.events) == "{\"n\":1}")
+        await hub.handOff()
+        guard case .interrupted(let interruption)? = await subscribed.events.next(where: { if case .interrupted = $0 { true } else { false } }) else {
+            Issue.record("expected an interruption")
+            await harness.shutdown()
+            return
+        }
+        #expect(interruption.retrying)
+        await hub.cancelHandOff()
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        #expect(await subscribed.events.next(where: { if case .opened = $0 { true } else { false } }) == .opened(Self.opened, epoch: "e1"))
+        #expect(await snapshot(subscribed.events) != nil)
+        await harness.shutdown()
+    }
+
+    @Test func unknownServiceIsRefusedWithItsCode() async throws {
+        let harness = try await EndToEndHarness(dataHub: makeHub())
+        let subscribed = subscribe(harness, DataOpen(service: "nope", version: 1, topic: "state"))
+        guard case .ended(.refused(let error))? = await subscribed.events.next() else {
+            Issue.record("expected a refusal")
+            await harness.shutdown()
+            return
+        }
+        #expect(error.code == .unknownService)
+        await harness.shutdown()
+    }
+
+    @Test func requestEchoesThroughTheGateway() async throws {
+        let harness = try await EndToEndHarness(dataHub: makeHub())
+        let subscribed = subscribe(harness, CounterDataService.open(source: "a"))
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        let value: JSONValue = .object(["text": .string("hi")])
+        #expect(try await subscribed.handle.request(DataRequest(name: "echo", params: value)) == value)
+        await harness.shutdown()
+    }
+}

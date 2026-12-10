@@ -16,7 +16,41 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func forget(_ id: String) async throws
     /// Opens a terminal stream; the WebSocket connects in the background.
     func openStream(_ id: String, role: TerminalRole) -> any BelfryStreaming
+    /// Opens a new `/v1/connect` data connection and waits for the server's
+    /// `hello`. Not Belfry's `openDataConnection()`: same job, another type.
+    func openDataLink() async throws -> any BelfryDataLinking
 }
+
+/// One data connection to a server: `BelfryDataConnection` in production.
+public nonisolated protocol BelfryDataLinking: Sendable {
+    var epoch: String { get }
+    var limits: DataLimits { get }
+    /// Throws `BelfryDataError.refused` when the server refuses, and
+    /// `.disconnected` when the connection ends first.
+    func open(_ open: DataOpen) async throws -> any BelfryDataSubscribing
+    /// Returns once the connection has ended, with why.
+    func ended() async -> BelfryDataConnectionEnd
+    func close()
+}
+
+/// One subscription on a data connection, with raw JSON payloads:
+/// `BelfryDataSubscription<Data>` in production.
+public nonisolated protocol BelfryDataSubscribing: Sendable {
+    var opened: DataOpened { get }
+    var updates: AsyncThrowingStream<BelfryDataUpdate<Data>, any Error> { get }
+    func pause() async
+    func resume() async
+    func close() async
+    func request(_ request: DataRequest) async throws -> JSONValue
+}
+
+nonisolated extension BelfryDataConnection: BelfryDataLinking {
+    public func open(_ open: DataOpen) async throws -> any BelfryDataSubscribing {
+        try await subscribe(open)
+    }
+}
+
+nonisolated extension BelfryDataSubscription: BelfryDataSubscribing where Value == Data {}
 
 /// A terminal stream: `BelfryStream` in production.
 public nonisolated protocol BelfryStreaming: Sendable {
@@ -31,6 +65,10 @@ nonisolated extension BelfryStream: BelfryStreaming {}
 nonisolated extension BelfryClient: BelfryServerCalling {
     public func openStream(_ id: String, role: TerminalRole) -> any BelfryStreaming {
         stream(id, role: role)
+    }
+
+    public func openDataLink() async throws -> any BelfryDataLinking {
+        try await openDataConnection()
     }
 }
 

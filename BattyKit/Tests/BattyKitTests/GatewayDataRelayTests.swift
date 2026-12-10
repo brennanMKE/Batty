@@ -1,0 +1,724 @@
+// GatewayDataRelayTests.swift
+
+@testable import BattyKit
+import BattyGatewayCore
+import BelfryClient
+import BelfryProtocol
+import Darwin
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// A real `GatewayService` and `GatewayClient` over a socket pair, with
+/// scripted Belfry data connections behind the gateway's data hub.
+nonisolated struct GatewayDataRelayTests {
+    private struct Subscribed {
+        var handle: GatewayDataHandle
+        var events: AsyncMailbox<GatewayDataEvent>
+        var id: UInt64 { handle.subscriptionID }
+    }
+
+    static func counter(_ source: String) -> DataOpen {
+        CounterDataService.open(source: source)
+    }
+
+    static let opened = DataOpened(service: "counter", version: 1)
+
+    private func subscribe(_ harness: RelayHarness, _ open: DataOpen = counter("a"), target: GatewayServerTarget = RelayHarness.target,
+                           paused: Bool = false) -> Subscribed {
+        let events = AsyncMailbox<GatewayDataEvent>()
+        let handle = harness.client.openData(target: target, open: open, paused: paused) { events.put($0) }
+        return Subscribed(handle: handle, events: events)
+    }
+
+    private func snapshot(_ subscribed: Subscribed, seq: UInt64, _ json: String) -> GatewayDataEvent {
+        .payload(GatewayDataPayload(subscriptionID: subscribed.id, kind: .snapshot, seq: seq, json: Data(json.utf8)))
+    }
+
+    /// Opens one subscription and returns it with its link and Belfry subscription, after `opened`.
+    private func openLive(_ harness: RelayHarness, _ open: DataOpen = counter("a")) async throws -> (Subscribed, FakeBelfryDataLink, FakeBelfryDataSubscription) {
+        let subscribed = subscribe(harness, open)
+        let link = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await link.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: link.epoch))
+        return (subscribed, link, belfry)
+    }
+
+    private func ended(_ events: AsyncMailbox<GatewayDataEvent>) async -> GatewayDataEnded.Reason? {
+        guard case .ended(let reason)? = await events.next(where: { if case .ended = $0 { true } else { false } }) else { return nil }
+        return reason
+    }
+
+    private func interrupted(_ events: AsyncMailbox<GatewayDataEvent>) async -> GatewayDataInterrupted? {
+        guard case .interrupted(let value)? = await events.next(where: { if case .interrupted = $0 { true } else { false } }) else { return nil }
+        return value
+    }
+
+    @Test func openDeliversOpenedThenTheSnapshot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, belfry) = try await openLive(harness)
+        #expect(belfry.open == Self.counter("a"))
+        #expect(link.epoch == "e1")
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await subscribed.events.next() == snapshot(subscribed, seq: 1, "{\"n\":1}"))
+        harness.client.stop()
+    }
+
+    @Test func pauseStopsDeliveryAndResumeDeliversOneFreshSnapshot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness)
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await subscribed.events.next() == snapshot(subscribed, seq: 1, "{\"n\":1}"))
+        subscribed.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        // A payload already on its way while paused is not delivered.
+        belfry.snapshot(seq: 2, "{\"n\":2}")
+        #expect(await belfry.pulls.next(where: { $0 >= 3 }) != nil)
+        subscribed.handle.resume()
+        #expect(await belfry.resumes.next() == 1)
+        belfry.snapshot(seq: 3, "{\"n\":3}")
+        #expect(await subscribed.events.next() == snapshot(subscribed, seq: 3, "{\"n\":3}"))
+        harness.client.stop()
+    }
+
+    @Test func closeClosesTheBelfrySubscription() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, belfry) = try await openLive(harness)
+        subscribed.handle.close()
+        #expect(await belfry.closes.next() == 1)
+        #expect(!link.isClosed)
+        #expect(subscribed.events.buffered.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func twoSubscribersShareOneBelfrySubscription() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, belfry) = try await openLive(harness)
+        let second = subscribe(harness)
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await first.events.next() == snapshot(first, seq: 1, "{\"n\":1}"))
+        #expect(await second.events.next() == snapshot(second, seq: 1, "{\"n\":1}"))
+        #expect(link.openedCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func sharedSubscriptionPausesBelfryOnlyWhenEverySubscriberIsPaused() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, belfry) = try await openLive(harness)
+        let second = subscribe(harness)
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        first.handle.pause()
+        // Belfry calls on a connection go out in order: once this open arrives, a pause would have too.
+        let other = subscribe(harness, Self.counter("b"))
+        _ = try #require(await link.opens.next())
+        #expect(await other.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(belfry.pauseCount == 0)
+        second.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        first.handle.resume()
+        #expect(await belfry.resumes.next() == 1)
+        harness.client.stop()
+    }
+
+    @Test func resumingOneOfTwoWhileTheOtherIsLiveGetsTheLatestSnapshot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, _, belfry) = try await openLive(harness)
+        let second = subscribe(harness)
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        first.handle.pause()
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await second.events.next() == snapshot(second, seq: 1, "{\"n\":1}"))
+        first.handle.resume()
+        #expect(await first.events.next() == snapshot(first, seq: 1, "{\"n\":1}"))
+        #expect(belfry.resumeCount == 0)
+        #expect(belfry.pauseCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func aJoiningSubscriberGetsOpenedAndTheLatestSnapshot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, belfry) = try await openLive(harness)
+        belfry.snapshot(seq: 4, "{\"n\":4}")
+        #expect(await first.events.next() == snapshot(first, seq: 4, "{\"n\":4}"))
+        let second = subscribe(harness)
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await second.events.next() == snapshot(second, seq: 4, "{\"n\":4}"))
+        #expect(link.openedCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func differentParamsOpenSeparateSubscriptions() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (_, link, first) = try await openLive(harness, Self.counter("a"))
+        let other = subscribe(harness, Self.counter("b"))
+        let second = try #require(await link.opens.next())
+        #expect(await other.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(first.open != second.open)
+        #expect(link.openedCount == 2)
+        harness.client.stop()
+    }
+
+    @Test func subscriptionsToOneServerShareOneConnection() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (_, link, _) = try await openLive(harness, Self.counter("a"))
+        let other = subscribe(harness, DataOpen(service: "git", version: 1, topic: "status"))
+        _ = try #require(await link.opens.next())
+        #expect(await other.events.next() == .opened(DataOpened(service: "git", version: 1), epoch: "e1"))
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func connectionLingersThirtySecondsAfterTheLastClose() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, belfry) = try await openLive(harness)
+        first.handle.close()
+        #expect(await belfry.closes.next() == 1)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(29)) == 0)
+        #expect(!link.isClosed)
+        // Reopened inside the window: the same connection.
+        let second = subscribe(harness)
+        _ = try #require(await link.opens.next())
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        #expect(harness.dataClock.pendingCount == 0)
+        second.handle.close()
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(30)) == 1)
+        #expect(await link.closed.next() == true)
+        harness.client.stop()
+    }
+
+    @Test func refusedOpenReachesTheAppWithItsCode() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        link.refuse(next: DataError(code: .notPermitted, message: "this device may not use counter/1"))
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let subscribed = subscribe(harness)
+        #expect(await ended(subscribed.events) == .refused(DataError(code: .notPermitted, message: "this device may not use counter/1")))
+        harness.client.stop()
+    }
+
+    @Test func localSubscriptionCapRefusesWithoutSendingTheOpen() async throws {
+        let harness = try RelayHarness()
+        var limits = DataLimits.standard
+        limits.subscriptionsPerConnection = 1
+        harness.fake.queueLink(FakeBelfryDataLink(limits: limits))
+        try await harness.connect()
+        let (_, link, _) = try await openLive(harness)
+        let second = subscribe(harness, Self.counter("b"))
+        guard case .refused(let error)? = await ended(second.events) else {
+            Issue.record("expected a refusal")
+            return
+        }
+        #expect(error.code == .limit)
+        #expect(link.openedCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func serverEndedSubscriptionReachesTheApp() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness)
+        belfry.finish(throwing: BelfryDataError.ended(DataEnded(reason: .targetEnded)))
+        #expect(await ended(subscribed.events) == .ended(DataEnded(reason: .targetEnded)))
+        harness.client.stop()
+    }
+
+    @Test func droppedConnectionBacksOffThenResubscribes() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.end(.failed(code: nil, reason: "lost"))
+        let interruption = try #require(await interrupted(subscribed.events))
+        #expect(interruption.attempt == 1)
+        #expect(interruption.retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .milliseconds(999)) == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        #expect(await harness.dataClock.advance(by: .milliseconds(1)) == 1)
+        let next = try #require(await harness.fake.dataLinks.next())
+        _ = try #require(await next.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        harness.client.stop()
+    }
+
+    @Test func handOffReconnectsAndDropsFramesFromTheOldEpoch() async throws {
+        let harness = try RelayHarness()
+        harness.fake.queueLink(FakeBelfryDataLink(epoch: "e1"))
+        harness.fake.queueLink(FakeBelfryDataLink(epoch: "e2"))
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.end(.restarting(reason: "server restarting"))
+        #expect(try #require(await interrupted(subscribed.events)).retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        await harness.dataClock.advance(by: .seconds(1))
+        let next = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await next.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e2"))
+        belfry.snapshot(seq: 1, "{\"n\":1}", epoch: "e1")
+        belfry.snapshot(seq: 2, "{\"n\":2}")
+        #expect(await subscribed.events.next() == snapshot(subscribed, seq: 2, "{\"n\":2}"))
+        harness.client.stop()
+    }
+
+    @Test func failedConnectsBackOffOnTheScheduleAndNeverLoop() async throws {
+        let harness = try RelayHarness()
+        for _ in 0..<8 { harness.fake.failNextLink(with: URLError(.cannotConnectToHost)) }
+        try await harness.connect()
+        let subscribed = subscribe(harness)
+        let delays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30)]
+        for (index, delay) in delays.enumerated() {
+            let attempt = index + 1
+            let interruption = try #require(await interrupted(subscribed.events))
+            #expect(interruption.attempt == attempt)
+            #expect(await harness.dataClock.waitForSleepers(1))
+            #expect(harness.dataClock.pendingCount == 1)
+            #expect(harness.fake.dataLinkOpenCount == attempt)
+            #expect(await harness.dataClock.advance(by: delay - .milliseconds(1)) == 0)
+            #expect(await harness.dataClock.advance(by: .milliseconds(1)) == 1)
+        }
+        #expect(try #require(await interrupted(subscribed.events)).attempt == 8)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(harness.fake.dataLinkOpenCount == 8)
+        harness.client.stop()
+    }
+
+    @Test func policyEndStopsWithoutRetry() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.end(.policy(reason: "this device is not paired"))
+        #expect(await ended(subscribed.events) == .disconnected(.policy(reason: "this device is not paired")))
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func notFoundHTTPEndsAsUnsupported() async throws {
+        let harness = try RelayHarness()
+        harness.fake.failNextLink(with: BelfryDataError.disconnected(.http(status: 404)))
+        try await harness.connect()
+        let subscribed = subscribe(harness)
+        #expect(await ended(subscribed.events) == .disconnected(.http(status: 404)))
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func unauthorizedEndsAsSignInRequired() async throws {
+        let harness = try RelayHarness()
+        let challenge = BelfryAuthChallenge(error: .invalidToken, description: "sign in", maxAge: 60)
+        harness.fake.failNextLink(with: BelfryClientError.unauthorized(challenge))
+        try await harness.connect()
+        let subscribed = subscribe(harness)
+        #expect(await ended(subscribed.events) == .disconnected(.unauthorized(GatewayAuthChallenge(challenge))))
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func noReconnectWhileEverySubscriberIsPaused() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, belfry) = try await openLive(harness)
+        subscribed.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        link.end(.failed(code: 1006, reason: "lost"))
+        let interruption = try #require(await interrupted(subscribed.events))
+        #expect(!interruption.retrying)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func resumeWhileDisconnectedConnectsOnceAndKeepsTheBackoff() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, belfry) = try await openLive(harness)
+        subscribed.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        link.end(.failed(code: 1006, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).retrying == false)
+        harness.fake.failNextLink(with: URLError(.cannotConnectToHost))
+        subscribed.handle.resume()
+        #expect(await harness.fake.dataLinkOpens.next(where: { $0 >= 2 }) == 2)
+        let interruption = try #require(await interrupted(subscribed.events))
+        #expect(interruption.attempt == 2)
+        #expect(interruption.retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 0)
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        let next = try #require(await harness.fake.dataLinks.next(where: { $0 !== link }))
+        _ = try #require(await next.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        harness.client.stop()
+    }
+
+    @Test func appDisconnectClosesItsSubscriptions() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness)
+        harness.client.stop()
+        #expect(await belfry.closes.next() == 1)
+        guard case .failed(.gatewayUnavailable)? = await ended(subscribed.events) else {
+            Issue.record("expected gatewayUnavailable")
+            return
+        }
+    }
+
+    @Test func unpairingEndsSubscriptionsAsNotPaired() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        _ = try await harness.call(.remove(pin: RelayHarness.target.pin)).get()
+        #expect(await ended(subscribed.events) == .failed(.notPaired(pin: RelayHarness.target.pin)))
+        #expect(await link.closed.next() == true)
+        harness.client.stop()
+    }
+
+    @Test func notPairedTargetEndsAtOnce() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let subscribed = subscribe(harness, target: GatewayServerTarget(pin: "ff00"))
+        guard case .failed(.notPaired)? = await ended(subscribed.events) else {
+            Issue.record("expected notPaired")
+            return
+        }
+        #expect(harness.fake.dataLinkOpenCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func dataRequestAnswersThroughTheSubscription() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness)
+        let request = DataRequest(name: "echo", params: .object(["text": .string("hi")]))
+        #expect(try await subscribed.handle.request(request) == .object(["text": .string("hi")]))
+        #expect(await belfry.requests.next() == request)
+        harness.client.stop()
+    }
+
+    @Test func dataRequestFailureCarriesTheServersCode() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, _, belfry) = try await openLive(harness)
+        belfry.answer { _ in throw BelfryDataError.requestFailed(DataError(code: .notFound, message: "no such file")) }
+        do {
+            _ = try await subscribed.handle.request(DataRequest(name: "diff"))
+            Issue.record("expected a failure")
+        } catch {
+            #expect(error == .dataRequestFailed(DataError(code: .notFound, message: "no such file")))
+        }
+        harness.client.stop()
+    }
+
+    @Test func dataRequestOnAnUnknownSubscriptionIsNotLive() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let result = await harness.call(.dataRequest(subscriptionID: 999, DataRequest(name: "echo")))
+        #expect(result == .failure(.dataSubscriptionNotLive))
+        harness.client.stop()
+    }
+
+    /// The app side here is a raw peer that doesn't read until every snapshot is queued.
+    @Test func newestWinsUnderASlowApp() async throws {
+        let pulled = AsyncMailbox<UInt64>()
+        let harness = try RelayHarness(dataBudget: 16 * 1024, onDataPulled: { pulled.put($0) })
+        let (serviceFD, peerFD) = GatewaySocketPair.make()
+        harness.service.addClient(fd: serviceFD)
+        func write(_ message: GatewayMessage) {
+            let data = message.encoded()
+            _ = data.withUnsafeBytes { Darwin.write(peerFD, $0.baseAddress, $0.count) }
+        }
+        write(.hello(GatewayHello(protocolVersion: GatewayProtocolVersion.current, clientKind: "test")))
+        write(.dataOpen(GatewayDataOpen(subscriptionID: 5, target: RelayHarness.target, open: Self.counter("a"))))
+        let link = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await link.opens.next())
+        // Far past the budget plus any socket buffer, so the writer backs up whatever the buffer size.
+        let body = Data(repeating: 0x41, count: 256 * 1024)
+        for seq in 1...50 { belfry.snapshot(seq: UInt64(seq), data: body) }
+        for _ in 0..<50 { #expect(await pulled.next() == 5) }
+        let peer = RawGatewayPeer(fd: peerFD)
+        var seqs: [UInt64] = []
+        while let message = await peer.messages.next() {
+            guard case .dataPayload(let payload) = message else { continue }
+            seqs.append(payload.seq)
+            if payload.seq == 50 { break }
+        }
+        #expect(seqs.count <= 3)
+        #expect(seqs.last == 50)
+        belfry.finish()
+        peer.close()
+        Darwin.close(peerFD)
+    }
+
+    /// Two Panes on one server becoming visible together: the second resume
+    /// lands while Belfry's resume is still on its way.
+    @Test func secondResumeDuringABelfryResumeGetsOnlyTheFreshSnapshot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, belfry) = try await openLive(harness)
+        let second = subscribe(harness)
+        #expect(await second.events.next() == .opened(Self.opened, epoch: "e1"))
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await first.events.next() == snapshot(first, seq: 1, "{\"n\":1}"))
+        #expect(await second.events.next() == snapshot(second, seq: 1, "{\"n\":1}"))
+        first.handle.pause()
+        second.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        // Sent by the server before it took the pause: never kept.
+        belfry.snapshot(seq: 2, "{\"n\":2}")
+        #expect(await belfry.pulls.next(where: { $0 >= 3 }) != nil)
+        first.handle.resume()
+        #expect(await belfry.resumes.next() == 1)
+        second.handle.resume()
+        // Messages are handled in order: once this open reaches the server, the second resume was handled.
+        let other = subscribe(harness, Self.counter("b"))
+        _ = try #require(await link.opens.next())
+        #expect(await other.events.next() == .opened(Self.opened, epoch: "e1"))
+        belfry.snapshot(seq: 3, "{\"n\":3}")
+        #expect(await first.events.next() == snapshot(first, seq: 3, "{\"n\":3}"))
+        #expect(await second.events.next() == snapshot(second, seq: 3, "{\"n\":3}"))
+        #expect(belfry.resumeCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func joinDuringABelfryResumeGetsOnlyTheFreshSnapshot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, belfry) = try await openLive(harness)
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await first.events.next() == snapshot(first, seq: 1, "{\"n\":1}"))
+        first.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        first.handle.resume()
+        #expect(await belfry.resumes.next() == 1)
+        let joiner = subscribe(harness)
+        #expect(await joiner.events.next() == .opened(Self.opened, epoch: "e1"))
+        let other = subscribe(harness, Self.counter("b"))
+        _ = try #require(await link.opens.next())
+        #expect(await other.events.next() == .opened(Self.opened, epoch: "e1"))
+        belfry.snapshot(seq: 2, "{\"n\":2}")
+        #expect(await joiner.events.next() == snapshot(joiner, seq: 2, "{\"n\":2}"))
+        #expect(await first.events.next() == snapshot(first, seq: 2, "{\"n\":2}"))
+        #expect(link.openedCount == 2)
+        harness.client.stop()
+    }
+
+    @Test func pausingDuringTheBackoffCancelsTheRetry() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.end(.failed(code: nil, reason: "lost"))
+        #expect(try #require(await interrupted(subscribed.events)).retrying)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        subscribed.handle.pause()
+        // Messages are handled in order and a data request answers from the hub's queue: once it answers, the pause was handled.
+        #expect(await harness.call(.dataRequest(subscriptionID: 999, DataRequest(name: "echo"))) == .failure(.dataSubscriptionNotLive))
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(await harness.dataClock.advance(by: .seconds(30)) == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        subscribed.handle.resume()
+        #expect(await harness.fake.dataLinkOpens.next(where: { $0 >= 2 }) == 2)
+        let next = try #require(await harness.fake.dataLinks.next(where: { $0 !== link }))
+        let belfry = try #require(await next.opens.next())
+        #expect(belfry.open == Self.counter("a"))
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        harness.client.stop()
+    }
+
+    @Test func pausedOpenOnALiveLinkSendsNothingToTheServer() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, belfry) = try await openLive(harness)
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await first.events.next() == snapshot(first, seq: 1, "{\"n\":1}"))
+        first.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        // A paused joiner of a Belfry-paused share gets `opened` only.
+        let joiner = subscribe(harness, paused: true)
+        #expect(await joiner.events.next() == .opened(Self.opened, epoch: "e1"))
+        // A paused open of a new share opens nothing on the server.
+        let fresh = subscribe(harness, Self.counter("c"), paused: true)
+        // Belfry calls on a connection go out in order: once this open arrives, a resume or an open of "c" would have too.
+        let other = subscribe(harness, Self.counter("b"))
+        let otherBelfry = try #require(await link.opens.next())
+        #expect(otherBelfry.open == Self.counter("b"))
+        #expect(await other.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(belfry.resumeCount == 0)
+        #expect(link.openedCount == 2)
+        #expect(joiner.events.buffered.isEmpty)
+        #expect(fresh.events.buffered.isEmpty)
+        fresh.handle.resume()
+        let freshBelfry = try #require(await link.opens.next())
+        #expect(freshBelfry.open == Self.counter("c"))
+        #expect(await fresh.events.next() == .opened(Self.opened, epoch: "e1"))
+        joiner.handle.resume()
+        #expect(await belfry.resumes.next() == 1)
+        belfry.snapshot(seq: 2, "{\"n\":2}")
+        #expect(await joiner.events.next() == snapshot(joiner, seq: 2, "{\"n\":2}"))
+        harness.client.stop()
+    }
+
+    /// The app side is a raw peer that reads only after the connection is back.
+    @Test func droppedConnectionDropsPayloadsWaitingFromIt() async throws {
+        let pulled = AsyncMailbox<UInt64>()
+        let harness = try RelayHarness(dataBudget: 16 * 1024, onDataPulled: { pulled.put($0) })
+        let (serviceFD, peerFD) = GatewaySocketPair.make()
+        harness.service.addClient(fd: serviceFD)
+        func write(_ message: GatewayMessage) {
+            let data = message.encoded()
+            _ = data.withUnsafeBytes { Darwin.write(peerFD, $0.baseAddress, $0.count) }
+        }
+        write(.hello(GatewayHello(protocolVersion: GatewayProtocolVersion.current, clientKind: "test")))
+        write(.dataOpen(GatewayDataOpen(subscriptionID: 5, target: RelayHarness.target, open: Self.counter("a"))))
+        let link = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await link.opens.next())
+        // The first fills the writer; the second waits in the outbox.
+        let body = Data(repeating: 0x41, count: 256 * 1024)
+        for seq in 1...2 { belfry.snapshot(seq: UInt64(seq), data: body) }
+        for _ in 0..<2 { #expect(await pulled.next() == 5) }
+        link.end(.failed(code: nil, reason: "lost"))
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        let next = try #require(await harness.fake.dataLinks.next(where: { $0 !== link }))
+        let fresh = try #require(await next.opens.next())
+        let peer = RawGatewayPeer(fd: peerFD)
+        var opens = 0
+        var after: [UInt64] = []
+        while let message = await peer.messages.next() {
+            switch message {
+            case .dataOpened:
+                opens += 1
+                // By the time the second `opened` is read, a payload left waiting would be in the writer behind it.
+                if opens == 2 { fresh.snapshot(seq: 100, "{\"n\":100}") }
+            case .dataPayload(let payload) where opens == 2:
+                after.append(payload.seq)
+            default:
+                break
+            }
+            if after.last == 100 { break }
+        }
+        #expect(after == [100])
+        fresh.finish()
+        peer.close()
+        Darwin.close(peerFD)
+    }
+
+    @Test func terminalStreamKeepsFlowingWhileASubscriptionIsBackedUp() async throws {
+        let paused = AsyncMailbox<UInt64>()
+        let pulled = AsyncMailbox<UInt64>()
+        let harness = try RelayHarness(writerHighWater: 256 * 1024, writerLowWater: 64 * 1024, onStreamPaused: { paused.put($0) },
+                                       dataBudget: 16 * 1024, onDataPulled: { pulled.put($0) })
+        let (serviceFD, peerFD) = GatewaySocketPair.make()
+        harness.service.addClient(fd: serviceFD)
+        func write(_ message: GatewayMessage) {
+            let data = message.encoded()
+            _ = data.withUnsafeBytes { Darwin.write(peerFD, $0.baseAddress, $0.count) }
+        }
+        write(.hello(GatewayHello(protocolVersion: GatewayProtocolVersion.current, clientKind: "test")))
+        write(.dataOpen(GatewayDataOpen(subscriptionID: 5, target: RelayHarness.target, open: Self.counter("a"))))
+        let link = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await link.opens.next())
+        let body = Data(repeating: 0x41, count: 32 * 1024)
+        for seq in 1...20 { belfry.snapshot(seq: UInt64(seq), data: body) }
+        for _ in 0..<20 { #expect(await pulled.next() == 5) }
+        write(.streamOpen(GatewayStreamOpen(streamID: 7, target: RelayHarness.target, terminalID: "t1", role: .controller)))
+        let opened = try #require(await harness.fake.openedStreams.next())
+        for index in 0..<8 { opened.stream.yield(.output(Data(repeating: UInt8(index), count: 4 * 1024))) }
+        // The pump asks for a ninth frame only once the eighth is in the writer.
+        #expect(await opened.stream.pulls.next(where: { $0 >= 9 }) == 9)
+        #expect(paused.buffered.isEmpty)
+        let peer = RawGatewayPeer(fd: peerFD)
+        var order: [String] = []
+        var outputs: [UInt8] = []
+        while let message = await peer.messages.next() {
+            switch message {
+            case .streamData(_, let data):
+                if case .output(let bytes) = try StreamFrame(decoding: data) { outputs.append(bytes.first ?? 0xFF) }
+                order.append("t")
+            case .dataPayload(let payload):
+                order.append("d\(payload.seq)")
+            default:
+                continue
+            }
+            if order.last == "d20" { break }
+        }
+        #expect(outputs == (0..<8).map { UInt8($0) })
+        let lastTerminal = try #require(order.lastIndex(of: "t"))
+        #expect(Array(order[(lastTerminal + 1)...]) == ["d20"])
+        #expect(paused.buffered.isEmpty)
+        opened.stream.close()
+        belfry.finish()
+        peer.close()
+        Darwin.close(peerFD)
+    }
+}
+
+/// `GatewayClient`'s data side against a raw peer playing the gateway.
+nonisolated struct GatewayClientDataTests {
+    private func connected(_ client: GatewayClient, _ peer: RawGatewayPeer) async -> Bool {
+        let statuses = AsyncMailbox<GatewayClient.Status>()
+        client.observeStatus { statuses.put($0) }
+        guard case .hello? = await peer.messages.next() else { return false }
+        peer.send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: .failed(reason: "test"))))
+        return await statuses.next { if case .connected = $0 { true } else { false } } != nil
+    }
+
+    @Test func gatewayClosingEndsOpenDataSubscriptions() async throws {
+        let opener = GatewaySocketPairOpener()
+        let peer = RawGatewayPeer(fd: opener.peerFD)
+        let client = GatewayClient(opener: opener, clock: TestClock())
+        client.start()
+        #expect(await connected(client, peer))
+        let events = AsyncMailbox<GatewayDataEvent>()
+        let handle = client.openData(target: RelayHarness.target, open: CounterDataService.open(source: "a")) { events.put($0) }
+        guard case .dataOpen(let open)? = await peer.messages.next() else {
+            Issue.record("expected dataOpen")
+            return
+        }
+        #expect(open.subscriptionID == handle.subscriptionID)
+        peer.send(.dataOpened(GatewayDataOpened(subscriptionID: open.subscriptionID, opened: GatewayDataRelayTests.opened, epoch: "e1")))
+        #expect(await events.next() == .opened(GatewayDataRelayTests.opened, epoch: "e1"))
+        peer.close()
+        guard case .ended(.failed(.gatewayUnavailable))? = await events.next() else {
+            Issue.record("expected gatewayUnavailable")
+            return
+        }
+        client.stop()
+    }
+
+    @Test func openWhileConnectingWaitsForHello() async throws {
+        let opener = GatewaySocketPairOpener()
+        let peer = RawGatewayPeer(fd: opener.peerFD)
+        let client = GatewayClient(opener: opener, clock: TestClock())
+        let events = AsyncMailbox<GatewayDataEvent>()
+        // Not started: the open starts the connection and waits for the hello exchange.
+        let handle = client.openData(target: RelayHarness.target, open: CounterDataService.open(source: "a"), paused: true) { events.put($0) }
+        #expect(await connected(client, peer))
+        #expect(await peer.messages.next() == .dataOpen(GatewayDataOpen(subscriptionID: handle.subscriptionID, target: RelayHarness.target,
+                                                                         open: CounterDataService.open(source: "a"), paused: true)))
+        // Paused in the open itself: no separate pause follows.
+        handle.close()
+        #expect(await peer.messages.next() == .dataClose(GatewayDataControl(subscriptionID: handle.subscriptionID)))
+        handle.pause()
+        handle.close()
+        // After close, pause and close send nothing: the next message is a new open.
+        let next = client.openData(target: RelayHarness.target, open: CounterDataService.open(source: "b")) { _ in }
+        #expect(await peer.messages.next() == .dataOpen(GatewayDataOpen(subscriptionID: next.subscriptionID, target: RelayHarness.target,
+                                                                         open: CounterDataService.open(source: "b"))))
+        #expect(events.buffered.isEmpty)
+        client.stop()
+    }
+}

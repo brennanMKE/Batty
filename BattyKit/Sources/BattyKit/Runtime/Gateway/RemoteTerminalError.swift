@@ -5,7 +5,7 @@ import Foundation
 import GatewayProtocol
 
 public nonisolated enum RemoteOperation: String, Sendable {
-    case info, device, list, create, terminate, forget, pair, rename, remove
+    case info, device, list, create, terminate, forget, pair, rename, remove, data
 
     public init(_ call: GatewayCall) {
         switch call {
@@ -18,6 +18,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .rename: self = .rename
         case .remove: self = .remove
         case .pairStart, .pairConfirm, .pairCancel: self = .pair
+        case .dataRequest: self = .data
         }
     }
 }
@@ -106,6 +107,7 @@ public nonisolated enum RemoteErrorKind: String, Sendable, CaseIterable {
     case invalidName = "invalid-name"
     case responseTooLarge = "response-too-large"
     case gatewayUnavailable = "gateway-unavailable"
+    case unsupportedService = "unsupported-service"
     case cancelled
     case `internal`
 }
@@ -191,6 +193,11 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             self.init(kind: .gatewayUnavailable, category: .retryable,
                       message: String(localized: "Batty's background helper isn't available: \(reason)."),
                       remedy: .tryAgain, retry: .backoff, detail: reason)
+        case .dataRequestFailed(let error):
+            self = Self.mapRefusal(error, server: server)
+        case .dataSubscriptionNotLive:
+            self.init(kind: .connectionFailed, category: .retryable,
+                      message: String(localized: "Batty isn't connected to \(server) right now."), remedy: .tryAgain, retry: .backoff)
         case .other(let text):
             if text == "cancelled" {
                 self.init(kind: .cancelled, category: .retryable,
@@ -199,6 +206,98 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                 self.init(kind: .internal, category: .battyBug,
                           message: String(localized: "Something went wrong in Batty: \(text)."), detail: text)
             }
+        }
+    }
+
+    /// How a data subscription ended, as Batty shows it. Belfry's code goes in `detail`, verbatim.
+    public init(dataEnded reason: GatewayDataEnded.Reason, serverName: String) {
+        let server = serverName
+        switch reason {
+        case .refused(let error):
+            self = Self.mapRefusal(error, server: server)
+        case .ended(let ended):
+            self = Self.mapEnded(ended, server: server)
+        case .disconnected(let disconnect):
+            self = Self.mapDisconnect(disconnect, server: server)
+        case .failed(let error):
+            self.init(error, operation: .data, serverName: server)
+        }
+    }
+
+    // MARK: - Data subscriptions
+
+    private static func dataDetail(_ code: String, _ message: String?) -> String {
+        guard let message, !message.isEmpty else { return code }
+        return "\(code): \(message)"
+    }
+
+    private static func unsupportedService(server: String, detail: String) -> RemoteTerminalError {
+        RemoteTerminalError(kind: .unsupportedService, category: .serverProblem,
+                            message: String(localized: "\(server)'s Belfry doesn't serve this view. Update Belfry on \(server)."), detail: detail)
+    }
+
+    private static func mapRefusal(_ error: DataError, server: String) -> RemoteTerminalError {
+        let detail = dataDetail(error.code.rawValue, error.message)
+        switch error.code {
+        case .unknownService, .unsupportedVersion, .unsupportedDialect:
+            return unsupportedService(server: server, detail: detail)
+        case .notPermitted:
+            return RemoteTerminalError(kind: .notPermitted, category: .notPermitted,
+                                       message: String(localized: "\(server) doesn't let this Mac read that."), detail: detail)
+        case .notFound:
+            return RemoteTerminalError(kind: .gone, category: .gone,
+                                       message: String(localized: "That is gone from \(server)."), detail: detail)
+        case .badParams, .unknownRequest, .badChannel:
+            return RemoteTerminalError(kind: .invalidRequest, category: .battyBug,
+                                       message: String(localized: "\(server) refused the request: \(error.code.rawValue)."), detail: detail)
+        case .limit:
+            return RemoteTerminalError(kind: .rateLimited, category: .limitReached,
+                                       message: String(localized: "Batty is asking \(server) for too much at once. It will try again."),
+                                       remedy: .tryAgain, retry: .backoff, detail: detail)
+        case .failed, .other:
+            return RemoteTerminalError(kind: .serverError, category: .serverProblem,
+                                       message: String(localized: "\(server) couldn't answer: \(error.code.rawValue)."), remedy: .tryAgain, detail: detail)
+        }
+    }
+
+    private static func mapEnded(_ ended: DataEnded, server: String) -> RemoteTerminalError {
+        let detail = dataDetail(ended.reason.rawValue, ended.message)
+        switch ended.reason {
+        case .targetEnded:
+            return RemoteTerminalError(kind: .gone, category: .gone,
+                                       message: String(localized: "What this view showed is gone from \(server)."), detail: detail)
+        case .permissionRemoved:
+            return RemoteTerminalError(kind: .notPermitted, category: .notPermitted,
+                                       message: String(localized: "\(server) no longer lets this Mac read that."), detail: detail)
+        case .tooSlow:
+            return RemoteTerminalError(kind: .connectionFailed, category: .retryable,
+                                       message: String(localized: "The connection to \(server) was too slow to keep up."),
+                                       remedy: .tryAgain, retry: .backoff, detail: detail)
+        case .failed, .other:
+            return RemoteTerminalError(kind: .serverError, category: .serverProblem,
+                                       message: String(localized: "\(server) stopped sending this view: \(ended.reason.rawValue)."),
+                                       remedy: .tryAgain, detail: detail)
+        }
+    }
+
+    private static func mapDisconnect(_ disconnect: GatewayDataDisconnect, server: String) -> RemoteTerminalError {
+        switch disconnect {
+        case .policy(let reason):
+            return RemoteTerminalError(kind: .notPermitted, category: .notPermitted,
+                                       message: String(localized: "\(server) closed the connection: \(reason)."), detail: reason)
+        case .unauthorized(let challenge):
+            return mapUnauthorized(challenge, operation: .data, server: server, signInAvailable: false)
+        case .http(let status):
+            if status == 404 {
+                return unsupportedService(server: server, detail: "HTTP 404")
+            }
+            return RemoteTerminalError(kind: .serverError, category: .serverProblem,
+                                       message: String(localized: "\(server) had a problem (HTTP \(status))."), remedy: .tryAgain,
+                                       detail: "HTTP \(status)")
+        case .protocolError(let code):
+            return RemoteTerminalError(kind: .protocolMismatch, category: .serverProblem,
+                                       message: String(localized: "\(server) sent data Batty couldn't read. Update the older of Batty and Belfry."),
+                                       detail: "close code \(code)")
         }
     }
 
@@ -275,7 +374,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                 return make(.alreadyForgotten, .gone, String(localized: "That terminal is already gone from \(server)."))
             case .pair:
                 return make(.pairingExpired, .gone, String(localized: "That pairing request is gone from \(server). Start pairing again."), remedy: .tryAgain)
-            case .info, .device, .list, .create, .terminate, .rename, .remove:
+            case .info, .device, .list, .create, .terminate, .rename, .remove, .data:
                 return make(.gone, .gone, String(localized: "That terminal is gone from \(server)."))
             }
         case 400:

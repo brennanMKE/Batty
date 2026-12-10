@@ -80,8 +80,51 @@ nonisolated final class GatewayStreamHandle: Sendable {
     }
 }
 
+/// What a data subscription reports, on the client's queue, in order.
+nonisolated enum GatewayDataEvent: Sendable, Equatable {
+    /// The server opened the subscription; again after every re-open.
+    case opened(DataOpened, epoch: String)
+    case payload(GatewayDataPayload)
+    /// The connection dropped; the subscription is still alive.
+    case interrupted(GatewayDataInterrupted)
+    /// Never delivered after the app's own `close()`.
+    case ended(GatewayDataEnded.Reason)
+}
+
+/// One data subscription on the gateway channel. Pause, resume and close
+/// after close do nothing.
+nonisolated final class GatewayDataHandle: Sendable {
+    let subscriptionID: UInt64
+    private let client: GatewayClient
+
+    init(subscriptionID: UInt64, client: GatewayClient) {
+        self.subscriptionID = subscriptionID
+        self.client = client
+    }
+
+    func pause() {
+        client.setDataPaused(true, subscriptionID: subscriptionID)
+    }
+
+    func resume() {
+        client.setDataPaused(false, subscriptionID: subscriptionID)
+    }
+
+    /// Ends the subscription; no `ended` event follows.
+    func close() {
+        client.closeData(subscriptionID)
+    }
+
+    func request(_ request: DataRequest) async throws(GatewayCallError) -> JSONValue {
+        guard case .dataResponse(let value) = try await client.call(.dataRequest(subscriptionID: subscriptionID, request)) else {
+            throw .other("The data request got an unexpected reply.")
+        }
+        return value
+    }
+}
+
 /// The app's connection to BattyGateway (#0827): hello/status, calls and
-/// terminal streams. All state lives on `queue`. A lost connection is not
+/// terminal streams and data subscriptions. All state lives on `queue`. A lost connection is not
 /// retried; `start()` or `awaitConnected()` reconnects.
 nonisolated final class GatewayClient: @unchecked Sendable {
     enum Status: Sendable, Equatable {
@@ -112,9 +155,20 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     private var pending: [UInt64: CheckedContinuation<GatewayResult, Never>] = [:]
     private var writer: GatewaySocketWriter?
     private var streams: [UInt64: @Sendable (GatewayStreamEvent) -> Void] = [:]
+    private var dataSubscriptions: [UInt64: DataSubscription] = [:]
+    /// Opens made while connecting, sent in order once connected.
+    private var pendingDataOpens: [UInt64] = []
     private var connectWaiters: [(Status) -> Void] = []
     private let callIDs = CallIDs()
     private let streamIDs = CallIDs()
+    private let dataIDs = CallIDs()
+
+    private struct DataSubscription {
+        var events: @Sendable (GatewayDataEvent) -> Void
+        var target: GatewayServerTarget
+        var open: DataOpen
+        var paused: Bool
+    }
 
     /// Shared by a call's queue block and its cancellation handler, so a
     /// cancel that arrives first is seen, and nothing outlives the call.
@@ -279,6 +333,72 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         }
     }
 
+    /// Subscribes to `open` on a paired server. `events` runs on `queue`, in
+    /// order. While connecting, or before the first connect, the open waits
+    /// for the hello; when the client can't connect it gets
+    /// `.ended(.failed(.gatewayUnavailable))`. `paused` opens it paused.
+    func openData(target: GatewayServerTarget, open: DataOpen, paused: Bool = false, events: @escaping @Sendable (GatewayDataEvent) -> Void) -> GatewayDataHandle {
+        let id = dataIDs.next()
+        queue.async { [self] in
+            let subscription = DataSubscription(events: events, target: target, open: open, paused: paused)
+            switch status {
+            case .connected where fd >= 0:
+                dataSubscriptions[id] = subscription
+                sendDataOpen(id, subscription)
+            case .connecting, .disabled:
+                dataSubscriptions[id] = subscription
+                pendingDataOpens.append(id)
+                beginConnecting()
+            default:
+                events(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected."))))
+            }
+        }
+        return GatewayDataHandle(subscriptionID: id, client: self)
+    }
+
+    private func sendDataOpen(_ id: UInt64, _ subscription: DataSubscription) {
+        write(.dataOpen(GatewayDataOpen(subscriptionID: id, target: subscription.target, open: subscription.open, paused: subscription.paused)))
+    }
+
+    fileprivate func setDataPaused(_ paused: Bool, subscriptionID: UInt64) {
+        queue.async { [self] in
+            guard var subscription = dataSubscriptions[subscriptionID], subscription.paused != paused else { return }
+            subscription.paused = paused
+            dataSubscriptions[subscriptionID] = subscription
+            guard !pendingDataOpens.contains(subscriptionID) else { return }
+            let control = GatewayDataControl(subscriptionID: subscriptionID)
+            write(paused ? .dataPause(control) : .dataResume(control))
+        }
+    }
+
+    fileprivate func closeData(_ subscriptionID: UInt64) {
+        queue.async { [self] in
+            guard dataSubscriptions.removeValue(forKey: subscriptionID) != nil else { return }
+            if let index = pendingDataOpens.firstIndex(of: subscriptionID) {
+                pendingDataOpens.remove(at: index)
+                return
+            }
+            write(.dataClose(GatewayDataControl(subscriptionID: subscriptionID)))
+        }
+    }
+
+    private func sendPendingDataOpens() {
+        let ids = pendingDataOpens
+        pendingDataOpens.removeAll()
+        for id in ids {
+            guard let subscription = dataSubscriptions[id] else { continue }
+            sendDataOpen(id, subscription)
+        }
+    }
+
+    private func failPendingDataOpens() {
+        let ids = pendingDataOpens
+        pendingDataOpens.removeAll()
+        for id in ids {
+            dataSubscriptions.removeValue(forKey: id)?.events(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected."))))
+        }
+    }
+
     private func adopt(fd: Int32) {
         self.fd = fd
         SIGPIPESuppression.apply(to: fd)
@@ -372,7 +492,15 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             }
         case .streamEnded(let ended):
             streams.removeValue(forKey: ended.streamID)?(.ended(ended.reason, terminal: ended.terminal))
-        case .hello, .request, .streamOpen, .streamClose:
+        case .dataOpened(let opened):
+            dataSubscriptions[opened.subscriptionID]?.events(.opened(opened.opened, epoch: opened.epoch))
+        case .dataPayload(let payload):
+            dataSubscriptions[payload.subscriptionID]?.events(.payload(payload))
+        case .dataInterrupted(let interrupted):
+            dataSubscriptions[interrupted.subscriptionID]?.events(.interrupted(interrupted))
+        case .dataEnded(let ended):
+            dataSubscriptions.removeValue(forKey: ended.subscriptionID)?.events(.ended(ended.reason))
+        case .hello, .request, .streamOpen, .streamClose, .dataOpen, .dataPause, .dataResume, .dataClose:
             break
         }
     }
@@ -399,6 +527,12 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         for events in open.values {
             events(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper connection closed.")), terminal: nil))
         }
+        let subscriptions = dataSubscriptions
+        dataSubscriptions.removeAll()
+        pendingDataOpens.removeAll()
+        for subscription in subscriptions.values {
+            subscription.events(.ended(.failed(.gatewayUnavailable(reason: "The Remote Terminals helper connection closed."))))
+        }
     }
 
     private func fail(_ newStatus: Status) {
@@ -410,6 +544,14 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     private func setStatus(_ newStatus: Status) {
         status = newStatus
         statusObservers.forEach { $0(newStatus) }
+        switch newStatus {
+        case .connected:
+            sendPendingDataOpens()
+        case .versionMismatch, .unavailable, .disabled:
+            failPendingDataOpens()
+        case .connecting:
+            break
+        }
         switch newStatus {
         case .connected, .versionMismatch, .unavailable, .disabled:
             let waiters = connectWaiters

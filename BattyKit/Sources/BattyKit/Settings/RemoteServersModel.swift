@@ -241,6 +241,8 @@ final class RemoteServersModel {
         case .nameTaken(let name): takenMessage(name)
         case .invalidName: invalidNameMessage
         case .responseTooLarge: "The server's reply was too large."
+        case .dataRequestFailed(let error): "The server couldn't answer: \(error.code.rawValue)"
+        case .dataSubscriptionNotLive: "The server isn't connected right now."
         case .other(let message): message
         }
     }

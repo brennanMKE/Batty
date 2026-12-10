@@ -131,4 +131,74 @@ nonisolated struct GatewaySocketWriterWaterMarkTests {
         close(writerFD)
         close(readerFD)
     }
+
+    @Test func notifyWhenPendingRunsAtOnceWhenAlreadyBelow() {
+        let queue = DispatchQueue(label: "GatewaySocketWriterWaterMarkTests.room")
+        let (writerFD, readerFD) = GatewaySocketPair.make()
+        _ = fcntl(writerFD, F_SETFL, fcntl(writerFD, F_GETFL) | O_NONBLOCK)
+        let ran = queue.sync { () -> Int in
+            let writer = GatewaySocketWriter(fd: writerFD, queue: queue) {}
+            var ran = 0
+            writer.notifyWhenPending(atMost: 0) { ran += 1 }
+            writer.cancel()
+            return ran
+        }
+        #expect(ran == 1)
+        close(writerFD)
+        close(readerFD)
+    }
+
+    @Test func notifyWhenPendingRunsOnceTheQueueDrains() async {
+        let queue = DispatchQueue(label: "GatewaySocketWriterWaterMarkTests.drain")
+        let (writerFD, readerFD) = GatewaySocketPair.make()
+        _ = fcntl(writerFD, F_SETFL, fcntl(writerFD, F_GETFL) | O_NONBLOCK)
+        let room = AsyncMailbox<Int>()
+        nonisolated(unsafe) var writer: GatewaySocketWriter!
+        let pendingAtRegistration = queue.sync { () -> Int in
+            writer = GatewaySocketWriter(fd: writerFD, queue: queue) {}
+            writer.enqueue(Data(repeating: 5, count: 1024 * 1024))
+            writer.notifyWhenPending(atMost: 64 * 1024) { room.put(writer.pendingCount) }
+            writer.notifyWhenPending(atMost: 0) { room.put(-1) }
+            return writer.pendingCount
+        }
+        #expect(pendingAtRegistration > 64 * 1024)
+        #expect(room.buffered.isEmpty)
+        let total = await Task.detached { () -> Int in
+            var total = 0
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            while total < 1024 * 1024 {
+                let count = buffer.withUnsafeMutableBytes { read(readerFD, $0.baseAddress, $0.count) }
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { break }
+                total += count
+            }
+            return total
+        }.value
+        #expect(total == 1024 * 1024)
+        let first = await room.next()
+        #expect(first.map { $0 >= 0 && $0 <= 64 * 1024 } == true)
+        #expect(await room.next() == -1)
+        queue.sync { writer.cancel() }
+        #expect(room.buffered.isEmpty)
+        close(writerFD)
+        close(readerFD)
+    }
+
+    @Test func cancelDropsPendingRoomWaiters() {
+        let queue = DispatchQueue(label: "GatewaySocketWriterWaterMarkTests.cancelRoom")
+        let (writerFD, readerFD) = GatewaySocketPair.make()
+        _ = fcntl(writerFD, F_SETFL, fcntl(writerFD, F_GETFL) | O_NONBLOCK)
+        let ran = queue.sync { () -> Int in
+            let writer = GatewaySocketWriter(fd: writerFD, queue: queue) {}
+            writer.enqueue(Data(repeating: 5, count: 1024 * 1024))
+            var ran = 0
+            writer.notifyWhenPending(atMost: 0) { ran += 1 }
+            writer.cancel()
+            writer.notifyWhenPending(atMost: .max) { ran += 1 }
+            return ran
+        }
+        #expect(ran == 0)
+        close(writerFD)
+        close(readerFD)
+    }
 }

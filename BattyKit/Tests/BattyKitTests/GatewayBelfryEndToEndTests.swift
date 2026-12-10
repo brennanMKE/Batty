@@ -93,6 +93,8 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     let pairingClock: NowBox
     let folder = PairedServerFolder()
     let opener = GatewaySocketPairOpener()
+    /// Runs the gateway's data backoff and linger.
+    let dataClock: TestClock
     let service: GatewayService
     let client: GatewayClient
     let port: UInt16
@@ -109,7 +111,9 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// With `pairing`, the server can pair (its window shut until `open()`).
     /// `prepaired: false` leaves both sides' stores without the other.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
-         pairing: PairingCoordinator.Limits? = nil, prepaired: Bool = true) async throws {
+         pairing: PairingCoordinator.Limits? = nil, prepaired: Bool = true, dataHub: DataHub? = nil,
+         dataClock: TestClock = TestClock()) async throws {
+        self.dataClock = dataClock
         let gateway = try DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try DeviceIdentity.ephemeral(name: "server")
         self.gateway = gateway
@@ -128,7 +132,8 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
                                                       platform: Self.platform, capabilities: Self.capabilities)),
-            provider: provider, devices: devices, pairing: coordinator, limiter: TerminalLimiter(limits: limits, now: { now })
+            provider: provider, devices: devices, pairing: coordinator, limiter: TerminalLimiter(limits: limits, now: { now }),
+            dataHub: dataHub
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()
         let (stopSignal, stop) = AsyncStream<Void>.makeStream()
@@ -160,7 +165,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         }
         let folder = folder
         let key = GatewayLoadedKey(status: .ready(GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: gateway.pin.hex)), identity: gateway)
-        service = GatewayService(loadKey: { key }, openStore: { folder.open() }, now: { Self.now }, onIdle: {})
+        service = GatewayService(loadKey: { key }, openStore: { folder.open() }, now: { Self.now }, dataClock: dataClock, onIdle: {})
         service.addClient(fd: opener.peerFD)
         client = GatewayClient(opener: opener, clock: TestClock())
         let statuses = AsyncMailbox<GatewayClient.Status>()
