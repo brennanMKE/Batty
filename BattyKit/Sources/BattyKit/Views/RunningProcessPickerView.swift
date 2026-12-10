@@ -16,7 +16,7 @@ struct RunningProcessPickerRequest: Identifiable {
     /// One open: fetches the list once from `source` and sorts it by
     /// `RunningProcess.listOrder`.
     static func open(
-        listing source: () -> [ProcessInspector.RunningProcess] = { ProcessInspector.allSameUserProcesses() }
+        listing source: () -> [ProcessInspector.RunningProcess]
     ) -> RunningProcessPickerRequest {
         RunningProcessPickerRequest(processes: source().sorted(by: ProcessInspector.RunningProcess.listOrder))
     }

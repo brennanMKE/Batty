@@ -59,4 +59,22 @@ struct RunningProcessPickerRequestTests {
         #expect(code.contains("pickerRequest = .open("),
                 "the open action must build its request through RunningProcessPickerRequest.open (#0626)")
     }
+
+    @Test func processStatusPaneFetchesThePickerListThroughItsContent() throws {
+        let views = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "Sources/BattyKit/Views")
+        func code(_ file: String) throws -> String {
+            try String(contentsOf: views.appending(path: file), encoding: .utf8)
+                .components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+        }
+        #expect(try code("ProcessStatusPaneView.swift").contains("await content.runningProcesses()"),
+                "the picker's list must be read through the pane's source (#0892)")
+        #expect(try !code("RunningProcessPickerView.swift").contains("allSameUserProcesses("),
+                "the request must not fall back to reading this Mac directly (#0892)")
+    }
 }

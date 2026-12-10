@@ -141,15 +141,15 @@ struct ProcessFollowByNameTests {
         #expect(content.isSamplingTaskAlive)
     }
 
-    @Test func aReplacementResetsLoadedDisclosures() {
+    @Test func aReplacementResetsLoadedDisclosures() async {
         let world = World()
         world.alive = [501: 10]
         world.resolves = 501
         let content = makeContent(world: world)
         content.setUp(visible: true)
         #expect(content.openFilesState == .notLoaded)
-        content.loadOpenFiles()
-        content.loadChildProcesses()
+        await content.loadOpenFiles()
+        await content.loadChildProcesses()
         #expect(content.openFilesState != .notLoaded)
         #expect(content.childProcessesState != .notLoaded)
 

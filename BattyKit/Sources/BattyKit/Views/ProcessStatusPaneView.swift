@@ -40,7 +40,8 @@ struct ProcessStatusPaneView: View {
     /// a separate list at its previous value, so the picker opened empty
     /// (#0626). `RunningProcessPickerRequestTests` pins this shape;
     /// `ProcessStatusPickerTests.testFirstOpenListsRunningProcesses` (VM only)
-    /// pins the first presentation.
+    /// pins the first presentation. The list comes from
+    /// `content.runningProcesses()`, read once per click.
     @State private var pickerRequest: RunningProcessPickerRequest?
 
     var body: some View {
@@ -262,9 +263,13 @@ struct ProcessStatusPaneView: View {
 
     /// Runs only from a `Button` action (see `pickerRequest`). The popover
     /// stays attached to `chooseProcessMenu` alone; every entry point sets the
-    /// same `pickerRequest`.
+    /// same `pickerRequest`. If the source can't list processes, nothing
+    /// opens, rather than an empty list that reads as "no processes".
     private func pickRunningProcess() {
-        pickerRequest = .open()
+        Task {
+            guard let processes = await content.runningProcesses() else { return }
+            pickerRequest = .open(listing: { processes })
+        }
     }
 
     /// A `.popover`, not a nested `Menu`, so the list is fetched once per open

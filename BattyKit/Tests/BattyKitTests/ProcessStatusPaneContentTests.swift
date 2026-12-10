@@ -761,11 +761,11 @@ struct ProcessStatusPaneContentTests {
         #expect(content.childProcessesState == .notLoaded)
     }
 
-    @Test func loadOpenFilesForARunningSameUserProcessYieldsLoadedNotUnavailable() {
+    @Test func loadOpenFilesForARunningSameUserProcessYieldsLoadedNotUnavailable() async {
         let content = ProcessStatusPaneContent(target: .pinned(getpid()), tabLookup: { _ in nil })
         content.setUp(visible: true)
 
-        content.loadOpenFiles()
+        await content.loadOpenFiles()
 
         guard case .loaded = content.openFilesState else {
             Issue.record("expected .loaded for a same-uid running process, got \(content.openFilesState)")
@@ -773,11 +773,11 @@ struct ProcessStatusPaneContentTests {
         }
     }
 
-    @Test func loadChildProcessesForARunningProcessYieldsLoaded() {
+    @Test func loadChildProcessesForARunningProcessYieldsLoaded() async {
         let content = ProcessStatusPaneContent(target: .pinned(getpid()), tabLookup: { _ in nil })
         content.setUp(visible: true)
 
-        content.loadChildProcesses()
+        await content.loadChildProcesses()
 
         guard case .loaded = content.childProcessesState else {
             Issue.record("expected .loaded (even if the list is empty), got \(content.childProcessesState)")
@@ -806,7 +806,7 @@ struct ProcessStatusPaneContentTests {
             return
         }
 
-        content.loadOpenFiles()
+        await content.loadOpenFiles()
 
         #expect(content.openFilesState == .unavailable, "a dead pid's fd listing must be .unavailable, never a fabricated .loaded([])")
     }
@@ -816,12 +816,12 @@ struct ProcessStatusPaneContentTests {
     /// still attempts the real call — which fails `EPERM` for a
     /// different-uid target, distinct from the exited case's `ESRCH`, but
     /// the same honest `.unavailable` outcome.
-    @Test func loadOpenFilesForAPermissionDeniedProcessIsUnavailable() {
+    @Test func loadOpenFilesForAPermissionDeniedProcessIsUnavailable() async {
         let content = ProcessStatusPaneContent(target: .pinned(1), tabLookup: { _ in nil }) // launchd
         content.setUp(visible: true)
         #expect(content.runState == .permissionDenied)
 
-        content.loadOpenFiles()
+        await content.loadOpenFiles()
 
         #expect(content.openFilesState == .unavailable)
     }
@@ -840,7 +840,7 @@ struct ProcessStatusPaneContentTests {
     /// directly (rather than the view gating whether the section is shown
     /// at all), this test would catch that regression at the content layer
     /// even though the view-level symptom would be invisible today.
-    @Test func loadOpenFilesStillWorksForALivePidWhoseCoreMetricsSampleIsUnavailable() {
+    @Test func loadOpenFilesStillWorksForALivePidWhoseCoreMetricsSampleIsUnavailable() async {
         let shouldFail = FailureSwitch()
         let content = ProcessStatusPaneContent(
             target: .pinned(getpid()),
@@ -857,7 +857,7 @@ struct ProcessStatusPaneContentTests {
         #expect(content.runState == .unavailable)
         #expect(content.snapshot?.pid == getpid(), "the last-known snapshot (and its pid) is kept, not cleared, on .unexpected")
 
-        content.loadOpenFiles()
+        await content.loadOpenFiles()
 
         guard case .loaded = content.openFilesState else {
             Issue.record("expected .loaded for this still-alive, still-readable pid, got \(content.openFilesState)")
@@ -865,11 +865,11 @@ struct ProcessStatusPaneContentTests {
         }
     }
 
-    @Test func retargetResetsDisclosureStateToNotLoaded() {
+    @Test func retargetResetsDisclosureStateToNotLoaded() async {
         let content = ProcessStatusPaneContent(target: .pinned(getpid()), tabLookup: { _ in nil })
         content.setUp(visible: true)
-        content.loadOpenFiles()
-        content.loadChildProcesses()
+        await content.loadOpenFiles()
+        await content.loadChildProcesses()
         guard case .loaded = content.openFilesState else {
             Issue.record("precondition failed: expected .loaded before retargeting")
             return
@@ -896,7 +896,7 @@ struct ProcessStatusPaneContentTests {
     /// `.running` — the only state `ProcessStatusPaneView` shows
     /// disclosures in, and the branch of `sample(pid:)` that resets and
     /// reloads them.
-    @Test func watchInsteadWhileChildProcessesIsExpandedReloadsForTheNewPidRatherThanStickingOnNotLoaded() {
+    @Test func watchInsteadWhileChildProcessesIsExpandedReloadsForTheNewPidRatherThanStickingOnNotLoaded() async {
         let watchedPid: pid_t = 424_242
         let content = ProcessStatusPaneContent(
             target: .pinned(getpid()),
@@ -909,12 +909,14 @@ struct ProcessStatusPaneContentTests {
         )
         content.setUp(visible: true)
         content.setChildProcessesExpanded(true)
+        await content.childProcessesLoad?.value
         guard case .loaded = content.childProcessesState else {
             Issue.record("precondition failed: expected .loaded before watching a different pid")
             return
         }
 
         content.watchInstead(pid: watchedPid)
+        await content.childProcessesLoad?.value
 
         #expect(content.runState == .running, "the injected provider must answer .success for the watched pid, landing sample(pid:) in the .success branch this test targets — not .permissionDenied/.exited")
         #expect(content.isChildrenExpanded, "the section's own expansion state must survive the retarget")
@@ -967,30 +969,35 @@ struct ProcessStatusPaneContentTests {
         #expect(content.hasNoSelection == false)
     }
 
-    @Test func aPidChangeInTheDeliveredSnapshotRefreshesTheDisclosures() {
+    @Test func aPidChangeInTheDeliveredSnapshotRefreshesTheDisclosures() async {
         let fake = FakeProcessStatusSource()
+        fake.openFilesByPid[getpid()] = []
+        fake.childrenByPid[getpid()] = []
         let content = ProcessStatusPaneContent(target: .pinned(getpid()), source: fake)
         content.setUp(visible: true)
         fake.deliver(seamSample(pid: getpid()))
         content.setOpenFilesExpanded(true)
-        content.loadChildProcesses()
+        await content.openFilesLoad?.value
+        await content.loadChildProcesses()
         guard case .loaded = content.openFilesState, case .loaded = content.childProcessesState else {
             Issue.record("precondition failed: both disclosures must load for this test process")
             return
         }
 
-        fake.deliver(seamSample(pid: 1)) // launchd: EPERM for the open-files read
+        fake.deliver(seamSample(pid: 1)) // no scripted answer: the source fails the read
+        await content.openFilesLoad?.value
 
         #expect(content.openFilesState == .unavailable, "an expanded section reloads for the new pid")
         #expect(content.childProcessesState == .notLoaded, "a collapsed section resets for the new pid")
     }
 
-    @Test func aSamePidDeliveryLeavesTheDisclosuresAlone() {
+    @Test func aSamePidDeliveryLeavesTheDisclosuresAlone() async {
         let fake = FakeProcessStatusSource()
+        fake.childrenByPid[getpid()] = []
         let content = ProcessStatusPaneContent(target: .pinned(getpid()), source: fake)
         content.setUp(visible: true)
         fake.deliver(seamSample(pid: getpid()))
-        content.loadChildProcesses()
+        await content.loadChildProcesses()
         fake.deliver(seamSample(pid: getpid(), cpuPercent: 55))
         guard case .loaded = content.childProcessesState else {
             Issue.record("a delivery for the same pid must not reset the disclosures, got \(content.childProcessesState)")
@@ -1072,7 +1079,145 @@ struct ProcessStatusPaneContentTests {
         #expect(flag.fired == false)
     }
 
+    // MARK: - On-demand reads through the source (#0892)
+
+    private func deliveredContent(pid: pid_t, fake: FakeProcessStatusSource) -> ProcessStatusPaneContent {
+        let content = ProcessStatusPaneContent(target: .pinned(pid), source: fake)
+        content.setUp(visible: true)
+        fake.deliver(seamSample(pid: pid))
+        return content
+    }
+
+    @Test func loadOpenFilesAsksTheSourceForTheSnapshotPid() async {
+        let fake = FakeProcessStatusSource()
+        let fd = ProcessInspector.OpenFileDescriptor(id: 3, isVnode: true, path: "/tmp/x")
+        fake.openFilesByPid[7] = [fd]
+        let content = deliveredContent(pid: 7, fake: fake)
+        await content.loadOpenFiles()
+        #expect(fake.openFilesCalls == [7])
+        #expect(content.openFilesState == .loaded([fd]))
+    }
+
+    @Test func loadChildProcessesAsksTheSourceForTheSnapshotPid() async {
+        let fake = FakeProcessStatusSource()
+        let child = ProcessInspector.ChildProcess(id: 70, name: "child")
+        fake.childrenByPid[7] = [child]
+        let content = deliveredContent(pid: 7, fake: fake)
+        await content.loadChildProcesses()
+        #expect(fake.childrenCalls == [7])
+        #expect(content.childProcessesState == .loaded([child]))
+    }
+
+    @Test func aNilAnswerFromTheSourceIsUnavailable() async {
+        let fake = FakeProcessStatusSource()
+        let content = deliveredContent(pid: 7, fake: fake)
+        await content.loadOpenFiles()
+        await content.loadChildProcesses()
+        #expect(content.openFilesState == .unavailable)
+        #expect(content.childProcessesState == .unavailable)
+    }
+
+    @Test func expandingOpenFilesLoadsThroughTheSource() async {
+        let fake = FakeProcessStatusSource()
+        fake.openFilesByPid[7] = []
+        let content = deliveredContent(pid: 7, fake: fake)
+        content.setOpenFilesExpanded(true)
+        await content.openFilesLoad?.value
+        #expect(fake.openFilesCalls == [7])
+        #expect(content.openFilesState == .loaded([]))
+    }
+
+    /// Starts `load`, waits until its read has reached the held source, runs
+    /// `interrupt`, then releases the read and waits for the load to finish.
+    private func runHeldLoad(
+        fake: FakeProcessStatusSource,
+        load: @escaping @MainActor () async -> Void,
+        interrupt: () -> Void
+    ) async {
+        fake.holdsReads = true
+        let requests = fake.readRequests
+        let task = Task { await load() }
+        let reached = await awaitBoundedValue {
+            var iterator = requests.makeAsyncIterator()
+            return await iterator.next()
+        }
+        #expect(reached == 7, "the held read must reach the source")
+        interrupt()
+        fake.releaseHeldReads()
+        let finished = await awaitBounded { await task.value }
+        #expect(finished, "the load must finish once the read is released")
+    }
+
+    @Test func anOpenFilesLoadAnsweredAfterThePidChangedIsNotPublished() async {
+        let fake = FakeProcessStatusSource()
+        fake.openFilesByPid[7] = []
+        let content = deliveredContent(pid: 7, fake: fake)
+        await runHeldLoad(fake: fake, load: { await content.loadOpenFiles() }) {
+            fake.deliver(seamSample(pid: 8))
+        }
+        #expect(content.openFilesState == .notLoaded)
+    }
+
+    @Test func aChildProcessesLoadAnsweredAfterThePidChangedIsNotPublished() async {
+        let fake = FakeProcessStatusSource()
+        fake.childrenByPid[7] = []
+        let content = deliveredContent(pid: 7, fake: fake)
+        await runHeldLoad(fake: fake, load: { await content.loadChildProcesses() }) {
+            fake.deliver(seamSample(pid: 8))
+        }
+        #expect(content.childProcessesState == .notLoaded)
+    }
+
+    @Test func aLoadAnsweredAfterRetargetIsNotPublished() async {
+        let fake = FakeProcessStatusSource()
+        fake.openFilesByPid[7] = []
+        let content = deliveredContent(pid: 7, fake: fake)
+        await runHeldLoad(fake: fake, load: { await content.loadOpenFiles() }) {
+            content.retarget(to: .pinned(9))
+        }
+        #expect(content.openFilesState == .notLoaded)
+    }
+
+    @Test func aLoadAnsweredAfterTearDownIsNotPublished() async {
+        let fake = FakeProcessStatusSource()
+        fake.openFilesByPid[7] = []
+        let content = deliveredContent(pid: 7, fake: fake)
+        await runHeldLoad(fake: fake, load: { await content.loadOpenFiles() }) {
+            content.tearDown()
+        }
+        #expect(content.openFilesState == .notLoaded)
+    }
+
+    @Test func runningProcessesComesFromTheSource() async {
+        let fake = FakeProcessStatusSource()
+        let listed = [ProcessInspector.RunningProcess(id: 11, name: "a"), ProcessInspector.RunningProcess(id: 12, name: "b")]
+        fake.runningProcessesAnswer = listed
+        let content = deliveredContent(pid: 7, fake: fake)
+        let flag = ProcessStatusChangeFlag()
+        withObservationTracking {
+            _ = content.runState
+            _ = content.snapshot
+            _ = content.target
+            _ = content.openFilesState
+            _ = content.childProcessesState
+        } onChange: {
+            flag.fired = true
+        }
+        let answer = await content.runningProcesses()
+        #expect(answer == listed)
+        #expect(fake.runningProcessesCount == 1)
+        #expect(flag.fired == false)
+    }
+
     // MARK: - LocalProcessStatusSource (#0890)
+
+    @Test func localSourceAnswersOnDemandReadsFromThisMac() async {
+        let source = LocalSourceWorld().makeSource()
+        #expect(await source.openFiles(pid: getpid()) != nil)
+        #expect(await source.children(pid: getpid()) != nil)
+        let processes = await source.runningProcesses()
+        #expect(processes?.contains { $0.id == getpid() } == true)
+    }
 
     @Test func localSourceStartedPausedSamplesNothing() async {
         let world = LocalSourceWorld()
@@ -1357,6 +1502,55 @@ private final class FakeProcessStatusSource: ProcessStatusSource {
     func stop() { stopCount += 1 }
 
     func deliver(_ sample: ProcessStatusSample) { onSample?(sample) }
+
+    var openFilesByPid: [pid_t: [ProcessInspector.OpenFileDescriptor]] = [:]
+    var childrenByPid: [pid_t: [ProcessInspector.ChildProcess]] = [:]
+    var runningProcessesAnswer: [ProcessInspector.RunningProcess]?
+    var openFilesCalls: [pid_t] = []
+    var childrenCalls: [pid_t] = []
+    var runningProcessesCount = 0
+
+    /// With `holdsReads`, each read yields its pid on `readRequests` and
+    /// parks until `releaseHeldReads()`.
+    var holdsReads = false
+    let readRequests: AsyncStream<pid_t>
+    private let readRequestsContinuation: AsyncStream<pid_t>.Continuation
+    private var heldReads: [CheckedContinuation<Void, Never>] = []
+
+    init() {
+        (readRequests, readRequestsContinuation) = AsyncStream<pid_t>.makeStream()
+    }
+
+    func releaseHeldReads() {
+        let held = heldReads
+        heldReads = []
+        held.forEach { $0.resume() }
+    }
+
+    private func holdIfNeeded(_ pid: pid_t) async {
+        guard holdsReads else { return }
+        await withCheckedContinuation { continuation in
+            heldReads.append(continuation)
+            readRequestsContinuation.yield(pid)
+        }
+    }
+
+    func openFiles(pid: pid_t) async -> [ProcessInspector.OpenFileDescriptor]? {
+        openFilesCalls.append(pid)
+        await holdIfNeeded(pid)
+        return openFilesByPid[pid]
+    }
+
+    func children(pid: pid_t) async -> [ProcessInspector.ChildProcess]? {
+        childrenCalls.append(pid)
+        await holdIfNeeded(pid)
+        return childrenByPid[pid]
+    }
+
+    func runningProcesses() async -> [ProcessInspector.RunningProcess]? {
+        runningProcessesCount += 1
+        return runningProcessesAnswer
+    }
 }
 
 /// Scripted closures and a delivery log for driving `LocalProcessStatusSource` directly.

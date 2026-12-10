@@ -77,6 +77,15 @@ public protocol ProcessStatusSource: AnyObject {
     /// (or given as a restored pin) and cleared on retarget. Synchronous for
     /// the same reason as ``followedPid``.
     var pinnedIdentity: ProcessInspector.ListedIdentity? { get }
+
+    // On-demand reads: one-shot, never periodic, and independent of
+    // pause/retarget/stop (a paused or stopped source still answers). `nil`
+    // means the read failed (a dead or unreadable pid, a failed table walk),
+    // never an empty answer. They return on the main actor; the caller, not
+    // the source, discards an answer for a pid it no longer shows.
+    func openFiles(pid: pid_t) async -> [ProcessInspector.OpenFileDescriptor]?
+    func children(pid: pid_t) async -> [ProcessInspector.ChildProcess]?
+    func runningProcesses() async -> [ProcessInspector.RunningProcess]?
 }
 
 /// Samples this Mac's process table through `ProcessInspector`.
@@ -274,6 +283,18 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     public func refresh() async {
         guard !isStopped, !isPaused else { return }
         performSample()
+    }
+
+    public func openFiles(pid: pid_t) async -> [ProcessInspector.OpenFileDescriptor]? {
+        ProcessInspector.listOpenFileDescriptors(pid: pid)
+    }
+
+    public func children(pid: pid_t) async -> [ProcessInspector.ChildProcess]? {
+        ProcessInspector.children(ofPid: pid)
+    }
+
+    public func runningProcesses() async -> [ProcessInspector.RunningProcess]? {
+        ProcessInspector.allSameUserProcesses()
     }
 
     public func stop() {

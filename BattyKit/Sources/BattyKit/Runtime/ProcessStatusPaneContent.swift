@@ -289,6 +289,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
     public func tearDown() {
         let result = controller.apply(.tearDown)
         guard case .applied = result else { return }
+        openFilesLoad?.cancel()
+        childProcessesLoad?.cancel()
         source.stop()
     }
 
@@ -336,6 +338,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         // section is expanded) happens once the source delivers a fresh
         // snapshot and `receive` sees the pid change. These writes come
         // before the source call so that delivery compares against `nil`.
+        // A load still in flight for the old pid is dropped when it answers,
+        // because `snapshot?.pid` no longer matches.
         openFilesState = .notLoaded
         childProcessesState = .notLoaded
         source.retarget(newTarget, seedPid: seedPid)
@@ -368,7 +372,7 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         guard isOpenFilesExpanded != expanded else { return }
         isOpenFilesExpanded = expanded
         guard expanded else { return }
-        loadOpenFiles()
+        startOpenFilesLoad()
     }
 
     /// Same shape as ``setOpenFilesExpanded(_:)``.
@@ -376,60 +380,80 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle {
         guard isChildrenExpanded != expanded else { return }
         isChildrenExpanded = expanded
         guard expanded else { return }
-        loadChildProcesses()
+        startChildProcessesLoad()
     }
 
-    /// `#0357`: `nil` from `listOpenFileDescriptors` (a dead or unreadable
-    /// pid) becomes `.unavailable`, never a silently-masked empty array.
-    /// Called from ``setOpenFilesExpanded(_:)`` (a user event) and from
-    /// ``refreshDisclosuresForNewPid()`` (sampling-origin, itself only ever
-    /// invoked from `receive`) — never from `body`/layout.
-    public func loadOpenFiles() {
+    /// The load started by the last expansion or pid change; tests await it.
+    @ObservationIgnored private(set) var openFilesLoad: Task<Void, Never>?
+    @ObservationIgnored private(set) var childProcessesLoad: Task<Void, Never>?
+
+    private func startOpenFilesLoad() {
+        openFilesLoad = Task { [weak self] in await self?.loadOpenFiles() }
+    }
+
+    private func startChildProcessesLoad() {
+        childProcessesLoad = Task { [weak self] in await self?.loadChildProcesses() }
+    }
+
+    /// `#0357`: a `nil` answer from the source (a dead or unreadable pid)
+    /// becomes `.unavailable`, never a silently-masked empty array. The
+    /// answer is published only if the content still shows the pid it asked
+    /// about and hasn't been torn down; otherwise it is dropped, so a slow
+    /// read never lands on a newer pid. Started from
+    /// ``setOpenFilesExpanded(_:)`` (a user event) and from
+    /// ``refreshDisclosuresForNewPid()`` (a source delivery) — never from
+    /// `body`/layout. The write happens when the awaited read completes.
+    public func loadOpenFiles() async {
         guard let pid = snapshot?.pid else {
             openFilesState = .unavailable
             return
         }
-        if let descriptors = ProcessInspector.listOpenFileDescriptors(pid: pid) {
-            openFilesState = .loaded(descriptors)
-        } else {
-            openFilesState = .unavailable
-        }
+        let descriptors = await source.openFiles(pid: pid)
+        guard controller.phase != .tornDown, snapshot?.pid == pid else { return }
+        openFilesState = descriptors.map { .loaded($0) } ?? .unavailable
     }
 
-    /// Same shape as ``loadOpenFiles()``. `children(ofPid:)` is a
-    /// whole-system scan, not a call gated on the target pid's own
-    /// permissions (§1.3), so it fails only when the process-table walk
-    /// itself fails; that and "no pid to scan for" are the `.unavailable`
-    /// cases here.
-    public func loadChildProcesses() {
-        guard let pid = snapshot?.pid, let children = ProcessInspector.children(ofPid: pid) else {
+    /// Same shape as ``loadOpenFiles()``. The local source's
+    /// `children(ofPid:)` is a whole-system scan, not a call gated on the
+    /// target pid's own permissions (§1.3), so it fails only when the
+    /// process-table walk itself fails; that and "no pid to scan for" are
+    /// the `.unavailable` cases here.
+    public func loadChildProcesses() async {
+        guard let pid = snapshot?.pid else {
             childProcessesState = .unavailable
             return
         }
-        childProcessesState = .loaded(children)
+        let children = await source.children(pid: pid)
+        guard controller.phase != .tornDown, snapshot?.pid == pid else { return }
+        childProcessesState = children.map { .loaded($0) } ?? .unavailable
+    }
+
+    /// The "Pick a Running Process…" list, read through the source once per
+    /// open. Writes no state.
+    public func runningProcesses() async -> [ProcessInspector.RunningProcess]? {
+        await source.runningProcesses()
     }
 
     /// Resets both disclosure sections for a pid that just replaced a
     /// different one under an already-updated `snapshot` (review round 1,
     /// B1) — called only from `receive`, after `snapshot` already reflects
-    /// the new pid, so a
-    /// reload below reads the right target. If a section is currently
-    /// expanded, reloads it immediately instead of leaving its
-    /// `DisclosureGroup` body stuck on "Loading…" until the user happens to
-    /// collapse and re-expand it — `onChange(of:)` on a plain bool only
-    /// fires on a flip, which a pid change underneath an already-expanded
-    /// section never produces. Sampling-origin (its only caller is
-    /// `receive`, a source delivery), not a `body`/layout write —
-    /// the routine case `docs/swiftui-observation-rules.md` describes; no
-    /// `Task` hop, so there is no ordering to lose.
+    /// the new pid. The reset is synchronous, so the previous pid's list is
+    /// gone at once. If a section is currently expanded, starts its reload
+    /// for the new pid instead of leaving its `DisclosureGroup` body stuck on
+    /// "Loading…" until the user collapses and re-expands it —
+    /// `onChange(of:)` on a plain bool only fires on a flip, which a pid
+    /// change underneath an already-expanded section never produces.
+    /// Delivery-origin, not a `body`/layout write
+    /// (`docs/swiftui-observation-rules.md`); the load's `Task` carries a
+    /// real async read, and its answer is dropped if the pid changes again.
     private func refreshDisclosuresForNewPid() {
         openFilesState = .notLoaded
         childProcessesState = .notLoaded
         if isOpenFilesExpanded {
-            loadOpenFiles()
+            startOpenFilesLoad()
         }
         if isChildrenExpanded {
-            loadChildProcesses()
+            startChildProcessesLoad()
         }
     }
 }
