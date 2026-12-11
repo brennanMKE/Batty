@@ -51,4 +51,27 @@ public enum SystemMetricsFormatting {
         guard let available = memory.availableBytes else { return total }
         return "\(total) \u{00B7} \(bytes(available)) available"
     }
+
+    /// The *CPU Temperature* tile's sub-label. A server's reading is the
+    /// hottest die sensor, so it claims no more than where it came from.
+    public static func temperatureSub(_ smc: SMCThermalReading, serverName: String?) -> String {
+        guard let serverName else {
+            return smc.cpuTemperatureDetail ?? (smc.unavailableReason?.copy ?? "Not available on this Mac")
+        }
+        return smc.cpuTemperatureCelsius == nil ? "Not reported by this server" : "on \(serverName)"
+    }
+
+    /// The *Fan* tile's sub-label. A server's fan count of 0 is a fanless
+    /// Mac, a real reading.
+    public static func fanSub(_ smc: SMCThermalReading, serverName: String?) -> String {
+        guard let serverName else {
+            return smc.fanCount.map { fans($0) } ?? (smc.fanUnavailableReason?.fanCopy ?? "Not available on this Mac")
+        }
+        guard let count = smc.fanCount else { return "No fan reported" }
+        return "\(fans(count)) on \(serverName)"
+    }
+
+    private static func fans(_ count: Int) -> String {
+        "\(count) fan\(count == 1 ? "" : "s")"
+    }
 }

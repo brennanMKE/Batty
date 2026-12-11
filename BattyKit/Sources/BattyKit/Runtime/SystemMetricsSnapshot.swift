@@ -148,6 +148,10 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
     public let swap: SwapReading?
     /// Seconds since boot, sleep included; nil when unknown.
     public let uptimeSeconds: Int?
+    /// Whether the source can report `smc` at all, so its tiles are shown
+    /// (with "—" for a value it couldn't read). A server says so by its
+    /// `host/1` groups or capabilities, never by the values that arrive.
+    public let showsThermalSensors: Bool
 
     public init(
         thermalState: ProcessInfo.ThermalState,
@@ -160,7 +164,8 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         hasThermalState: Bool = true,
         processTotalCount: Int? = nil,
         swap: SwapReading? = nil,
-        uptimeSeconds: Int? = nil
+        uptimeSeconds: Int? = nil,
+        showsThermalSensors: Bool = true
     ) {
         self.thermalState = thermalState
         self.smc = smc
@@ -173,6 +178,7 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         self.processTotalCount = processTotalCount
         self.swap = swap
         self.uptimeSeconds = uptimeSeconds
+        self.showsThermalSensors = showsThermalSensors
     }
 
     public var processCount: Int { max(processTotalCount ?? processes.count, processes.count) }
@@ -184,7 +190,8 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         SystemMetricsSnapshot(thermalState: thermalState, smc: smc, cpu: cpu, memory: memory,
                               loadAverage: loadAverage, processes: rows, sampledAt: sampledAt,
                               hasThermalState: hasThermalState, processTotalCount: totalCount,
-                              swap: swap, uptimeSeconds: uptimeSeconds)
+                              swap: swap, uptimeSeconds: uptimeSeconds,
+                              showsThermalSensors: showsThermalSensors)
     }
 
     /// The pre-first-sample state — `SystemMetricsPaneContent` starts here

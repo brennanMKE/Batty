@@ -28,6 +28,7 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
 
     private let data: any RemoteDataSubscribing
     private let now: () -> Date
+    private let capabilities: @MainActor (String) -> [String]?
     private var hostSubscription: (any RemoteDataSubscription)?
     private var processSubscription: (any RemoteDataSubscription)?
     private var onSnapshot: (@MainActor (SystemMetricsSnapshot) -> Void)?
@@ -35,16 +36,21 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
     /// Each subscription's last delivered `seq` since its latest `opened`. A
     /// resume right after a pause can bring the same data twice.
     private var hostLastSeq: UInt64?
+    /// The optional `host/1` groups from the latest `opened`.
+    private var hostGroups: [String] = []
     private var processLastSeq: UInt64?
     private var latestHost: SystemMetricsSnapshot?
     private var latestList: ProcessListMapping.List?
     private var isStopped = false
 
+    /// `capabilities` gives a server's own capability list by pin, nil while unknown.
     public init(server: RemoteServerRef, data: any RemoteDataSubscribing = GatewayRemoteData.shared,
-                now: @escaping () -> Date = Date.init) {
+                now: @escaping () -> Date = Date.init,
+                capabilities: @escaping @MainActor (String) -> [String]? = { RemoteServerDirectory.shared.capabilities[$0] }) {
         self.server = server
         self.data = data
         self.now = now
+        self.capabilities = capabilities
     }
 
     /// The open every Pane builds for `interval`, byte for byte, so the
@@ -117,8 +123,9 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
     func handle(_ event: RemoteDataEvent) {
         guard !isStopped else { return }
         switch event {
-        case .opened:
+        case .opened(let opened):
             hostLastSeq = nil
+            hostGroups = opened.groups ?? []
             onStatus?(.live)
         case .snapshot(let seq, let json):
             if let hostLastSeq, seq <= hostLastSeq { return }
@@ -131,7 +138,9 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
             }
             hostLastSeq = seq
             lastUpdated = now()
-            latestHost = HostSnapshotMapping.snapshot(from: decoded)
+            let sensors = HostSnapshotMapping.offersThermalSensors(groups: hostGroups,
+                                                                    capabilities: capabilities(server.pin))
+            latestHost = HostSnapshotMapping.snapshot(from: decoded, showsThermalSensors: sensors)
             deliver()
             onStatus?(.live)
         case .events:
@@ -199,10 +208,18 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
 /// figure the server doesn't report stays absent (nil, hidden), never a
 /// fabricated 0.
 public nonisolated enum HostSnapshotMapping {
-    public static func snapshot(from s: HostSnapshot) -> SystemMetricsSnapshot {
+    /// Whether a server reads CPU temperature and fans: its `host/1` open
+    /// lists the sensors group, or its capabilities list sensors. Either one
+    /// is the contract; a value that arrives without them is not shown.
+    public static func offersThermalSensors(groups: [String], capabilities: [String]?) -> Bool {
+        groups.contains(HostService.Group.thermalSensors)
+            || capabilities?.contains(ServerCapability.hostThermalSensors) == true
+    }
+
+    public static func snapshot(from s: HostSnapshot, showsThermalSensors: Bool = false) -> SystemMetricsSnapshot {
         SystemMetricsSnapshot(
             thermalState: thermalState(s.thermal?.state) ?? .nominal,
-            smc: .unavailable,
+            smc: showsThermalSensors ? sensors(s.thermal) : .unavailable,
             cpu: CPUReading(aggregatePercent: s.cpu.aggregatePercent, perCorePercent: s.cpu.perCorePercent,
                             coreCount: s.cpu.coreCount),
             memory: memory(s.memory, pressure: s.pressure),
@@ -211,8 +228,14 @@ public nonisolated enum HostSnapshotMapping {
             sampledAt: s.sampledAt,
             hasThermalState: thermalState(s.thermal?.state) != nil,
             swap: s.swap.map { SwapReading(usedBytes: $0.usedBytes, totalBytes: $0.totalBytes) },
-            uptimeSeconds: s.uptimeSeconds >= 0 ? s.uptimeSeconds : nil
+            uptimeSeconds: s.uptimeSeconds >= 0 ? s.uptimeSeconds : nil,
+            showsThermalSensors: showsThermalSensors
         )
+    }
+
+    static func sensors(_ t: HostSnapshot.Thermal?) -> SMCThermalReading {
+        SMCThermalReading(cpuTemperatureCelsius: t?.cpuTemperatureCelsius, cpuTemperatureKey: nil,
+                          fanCount: t?.fanCount, fanRPM: t?.fanRPM, fanKey: nil)
     }
 
     static func memory(_ m: HostSnapshot.Memory, pressure: HostMemoryPressure?) -> MemoryReading {

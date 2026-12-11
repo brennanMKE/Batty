@@ -58,4 +58,39 @@ struct SystemMetricsFormattingTests {
                                    availableBytes: 9_878_424_780)
         #expect(SystemMetricsFormatting.memoryUsedSub(memory) == "of 16.00 GB \u{00B7} 9.20 GB available")
     }
+
+    @Test func serverTemperatureSubNamesTheServer() {
+        let smc = SMCThermalReading(cpuTemperatureCelsius: 61.5, cpuTemperatureKey: nil, fanCount: nil, fanRPM: nil, fanKey: nil)
+        #expect(SystemMetricsFormatting.temperatureSub(smc, serverName: "cameron") == "on cameron")
+    }
+
+    @Test func serverTemperatureSubWhenAbsent() {
+        #expect(SystemMetricsFormatting.temperatureSub(.unavailable, serverName: "cameron") == "Not reported by this server")
+    }
+
+    @Test func serverFanSubWhenAbsent() {
+        #expect(SystemMetricsFormatting.fanSub(.unavailable, serverName: "cameron") == "No fan reported")
+    }
+
+    @Test func serverFanSubCountsFansIncludingAFanlessMac() {
+        let one = SMCThermalReading(cpuTemperatureCelsius: nil, cpuTemperatureKey: nil, fanCount: 1, fanRPM: 1_800, fanKey: nil)
+        #expect(SystemMetricsFormatting.fanSub(one, serverName: "cameron") == "1 fan on cameron")
+        let fanless = SMCThermalReading(cpuTemperatureCelsius: nil, cpuTemperatureKey: nil, fanCount: 0, fanRPM: nil, fanKey: nil)
+        #expect(SystemMetricsFormatting.fanSub(fanless, serverName: "cameron") == "0 fans on cameron")
+    }
+
+    @Test func localSubLabelsAreUnchanged() {
+        let read = SMCThermalReading(cpuTemperatureCelsius: 55, cpuTemperatureKey: SMCThermalReading.hidSource,
+                                     fanCount: 2, fanRPM: 2_000, fanKey: "F0Ac",
+                                     cpuTemperatureDetail: "max of 14 die sensors")
+        #expect(SystemMetricsFormatting.temperatureSub(read, serverName: nil) == "max of 14 die sensors")
+        #expect(SystemMetricsFormatting.fanSub(read, serverName: nil) == "2 fans")
+
+        let vm = SMCThermalReading(cpuTemperatureCelsius: nil, cpuTemperatureKey: nil, fanCount: nil, fanRPM: nil, fanKey: nil,
+                                   unavailableReason: .virtualMachine, fanUnavailableReason: .virtualMachine)
+        #expect(SystemMetricsFormatting.temperatureSub(vm, serverName: nil) == ThermalUnavailableReason.virtualMachine.copy)
+        #expect(SystemMetricsFormatting.fanSub(vm, serverName: nil) == ThermalUnavailableReason.virtualMachine.fanCopy)
+        #expect(SystemMetricsFormatting.temperatureSub(.unavailable, serverName: nil) == "Not available on this Mac")
+        #expect(SystemMetricsFormatting.fanSub(.unavailable, serverName: nil) == "Not available on this Mac")
+    }
 }

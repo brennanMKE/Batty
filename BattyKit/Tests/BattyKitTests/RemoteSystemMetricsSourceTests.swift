@@ -15,10 +15,11 @@ struct RemoteSystemMetricsSourceTests {
 
     private let server = RemoteDataFixtures.server
 
-    private func start(_ data: FakeRemoteData, paused: Bool = false, now: @escaping () -> Date = Date.init)
+    private func start(_ data: FakeRemoteData, paused: Bool = false, now: @escaping () -> Date = Date.init,
+                       capabilities: [String]? = nil)
         -> (RemoteSystemMetricsSource, Recorder) {
         let recorder = Recorder()
-        let source = RemoteSystemMetricsSource(server: server, data: data, now: now)
+        let source = RemoteSystemMetricsSource(server: server, data: data, now: now, capabilities: { _ in capabilities })
         source.onStatus = { recorder.statuses.append($0) }
         source.onProcessList = { recorder.listStatuses.append($0) }
         source.start(interval: .seconds(1), paused: paused) { recorder.snapshots.append($0) }
@@ -285,6 +286,78 @@ struct RemoteSystemMetricsSourceTests {
         #expect(merged.processes.count == 3)
         #expect(merged.swap == SwapReading(usedBytes: 1_000, totalBytes: 4_000))
         #expect(merged.uptimeSeconds == 3_725)
+    }
+
+    private static var sensorHost: HostSnapshot {
+        var host = RemoteDataFixtures.macSnapshot
+        host.thermal = .init(state: .nominal, cpuTemperatureCelsius: 58.3, fanCount: 1, fanRPM: 1_650)
+        return host
+    }
+
+    private func openHost(_ data: FakeRemoteData, groups: [String]?) throws {
+        try subscription(data).send(.opened(DataOpened(service: "host", version: HostService.version, groups: groups)))
+    }
+
+    @Test func openedGroupsDecideTheSensorTiles() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try openHost(data, groups: [HostService.Group.swap, HostService.Group.thermalSensors])
+        try sendSnapshot(data, Self.sensorHost)
+        let delivered = try #require(recorder.snapshots.last)
+        #expect(delivered.showsThermalSensors)
+        #expect(delivered.smc.cpuTemperatureCelsius == 58.3)
+        #expect(delivered.smc.fanCount == 1)
+        #expect(delivered.smc.fanRPM == 1_650)
+    }
+
+    @Test func sensorValuesWithoutTheGroupOrCapabilityStayHidden() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, capabilities: [ServerCapability.logsShowUntil])
+        defer { source.stop() }
+        try openHost(data, groups: [HostService.Group.swap])
+        try sendSnapshot(data, Self.sensorHost)
+        let delivered = try #require(recorder.snapshots.last)
+        #expect(!delivered.showsThermalSensors)
+        #expect(delivered.smc == .unavailable)
+    }
+
+    @Test func theCapabilityAloneShowsTheSensorTiles() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, capabilities: [ServerCapability.logsShowUntil, ServerCapability.hostThermalSensors])
+        defer { source.stop() }
+        try openHost(data, groups: nil)
+        try sendSnapshot(data, Self.sensorHost)
+        let delivered = try #require(recorder.snapshots.last)
+        #expect(delivered.showsThermalSensors)
+        #expect(delivered.smc.cpuTemperatureCelsius == 58.3)
+    }
+
+    @Test func reopenedWithoutTheSensorsGroupHidesTheTiles() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try openHost(data, groups: [HostService.Group.thermalSensors])
+        try sendSnapshot(data, seq: 1, Self.sensorHost)
+        #expect(recorder.snapshots.last?.showsThermalSensors == true)
+        try openHost(data, groups: [HostService.Group.swap])
+        try sendSnapshot(data, seq: 1, Self.sensorHost)
+        let delivered = try #require(recorder.snapshots.last)
+        #expect(!delivered.showsThermalSensors)
+        #expect(delivered.smc == .unavailable)
+    }
+
+    @Test func processListMergeKeepsShowsThermalSensors() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        try openHost(data, groups: [HostService.Group.thermalSensors])
+        try sendSnapshot(data, Self.sensorHost)
+        try sendList(data)
+        let merged = try #require(recorder.snapshots.last)
+        #expect(merged.processes.count == 3)
+        #expect(merged.showsThermalSensors)
+        #expect(merged.smc.cpuTemperatureCelsius == 58.3)
     }
 
     @Test func aRepeatedProcessSeqIsDeliveredOnce() throws {
@@ -568,6 +641,66 @@ nonisolated struct HostSnapshotMappingTests {
     @Test func smcIsUnavailableAndProcessesAreEmpty() {
         let mapped = HostSnapshotMapping.snapshot(from: RemoteDataFixtures.macSnapshot)
         #expect(mapped.smc == .unavailable)
+        #expect(!mapped.showsThermalSensors)
         #expect(mapped.processes.isEmpty)
+    }
+
+    private static let sensorThermal = HostSnapshot.Thermal(state: .fair, cpuTemperatureCelsius: 72.4, fanCount: 2, fanRPM: 2_400)
+
+    @Test func offersThermalSensorsByGroupOrCapability() {
+        #expect(HostSnapshotMapping.offersThermalSensors(groups: [HostService.Group.thermalSensors], capabilities: nil))
+        #expect(HostSnapshotMapping.offersThermalSensors(groups: [], capabilities: [ServerCapability.hostThermalSensors]))
+        #expect(!HostSnapshotMapping.offersThermalSensors(groups: [HostService.Group.thermal, HostService.Group.swap],
+                                                          capabilities: [ServerCapability.logsShowUntil]))
+        #expect(!HostSnapshotMapping.offersThermalSensors(groups: [], capabilities: nil))
+    }
+
+    @Test func sensorsGroupMapsTemperatureAndFansOntoTheSMCReading() {
+        let mapped = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5), thermal: Self.sensorThermal),
+                                                  showsThermalSensors: true)
+        #expect(mapped.showsThermalSensors)
+        #expect(mapped.smc == SMCThermalReading(cpuTemperatureCelsius: 72.4, cpuTemperatureKey: nil, fanCount: 2, fanRPM: 2_400,
+                                                fanKey: nil))
+        #expect(mapped.thermalState == .fair)
+    }
+
+    @Test func withoutTheSensorsGroupTheTilesAreHidden() {
+        let mapped = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5), thermal: Self.sensorThermal))
+        #expect(!mapped.showsThermalSensors)
+        #expect(mapped.smc == .unavailable)
+    }
+
+    @Test func sensorsGroupWithAbsentValuesShowsTilesWithNoValues() {
+        let mapped = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5), thermal: nil),
+                                                  showsThermalSensors: true)
+        #expect(mapped.showsThermalSensors)
+        #expect(mapped.smc == .unavailable)
+
+        let fanless = HostSnapshotMapping.snapshot(
+            from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5), thermal: .init(cpuTemperatureCelsius: 48, fanCount: 0)),
+            showsThermalSensors: true)
+        #expect(fanless.smc.fanCount == 0)
+        #expect(fanless.smc.fanRPM == nil)
+    }
+
+    @Test func thermalWithSensorsButNoStateHidesTheThermalChip() {
+        let mapped = HostSnapshotMapping.snapshot(
+            from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5), thermal: .init(cpuTemperatureCelsius: 50)),
+            showsThermalSensors: true)
+        #expect(!mapped.hasThermalState)
+        #expect(mapped.smc.cpuTemperatureCelsius == 50)
+    }
+
+    @Test func decodesAnOlderSnapshotWithoutSensors() throws {
+        let older = snapshot(memory: .init(totalBytes: 10, usedBytes: 5), thermal: .init(state: .nominal))
+        let json = try RemoteDataFixtures.json(older)
+        let text = try #require(String(data: json, encoding: .utf8))
+        #expect(!text.contains("cpuTemperatureCelsius") && !text.contains("fanCount"))
+        let decoded = try BelfryJSON.decoder().decode(HostSnapshot.self, from: json)
+        #expect(decoded.thermal?.cpuTemperatureCelsius == nil)
+        let mapped = HostSnapshotMapping.snapshot(from: decoded,
+                                                  showsThermalSensors: HostSnapshotMapping.offersThermalSensors(groups: [HostService.Group.thermal],
+                                                                                                                capabilities: nil))
+        #expect(!mapped.showsThermalSensors)
     }
 }

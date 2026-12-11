@@ -10,7 +10,7 @@ A view that reads a server says so in its header, for example *on gordon*. Nothi
 - `batty pane split --view <kind> --server <name>` opens a Git Status, Process Status, System Metrics or Logs Pane that reads a server. `<name>` is a short name, a full host name, or at least 8 characters of the server's key pin. In Batty Beta the command is `batty-beta`.
 - A split from a remote Tab reads that Tab's server: Git Status shows the Tab's folder there, Process Status follows the Tab's terminal, and System Metrics shows the server. A view split from a view that reads a server reads the same server.
 
-System Metrics for a server shows no temperatures or fans.
+System Metrics shows a server's CPU temperature and fans when its Belfry reports them; a server on an older Belfry shows neither tile.
 
 ## Views in a remote Project
 
