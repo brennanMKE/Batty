@@ -25,6 +25,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     private let remoteTab: @MainActor (UUID) -> RemoteTabModel?
     private let data: any RemoteDataSubscribing
     private let now: () -> Date
+    private let capabilities: @MainActor (String) -> [String]?
 
     private var target: ProcessStatusPaneContent.Target?
     private var interval: Duration = .seconds(1)
@@ -52,6 +53,8 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     private var expectedPin: RemotePinnedProcess?
     /// The start time of the pinned process, from the latest reading of it.
     private var readStartedAt: Date?
+    /// The optional `process` groups from the latest `opened`.
+    private var openedGroups: [String] = []
 
     private struct Picker {
         var continuation: CheckedContinuation<[ProcessInspector.RunningProcess]?, Never>
@@ -60,15 +63,18 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
 
     /// `remoteTab` finds a Tab's remote model by id (`tabLookup($0)?.remote`).
     /// `restoredPin`, with a `.pinned` start target, is the process as the
-    /// layout saved it.
+    /// layout saved it. `capabilities` gives a server's own capability list
+    /// by pin, nil while unknown.
     public init(server: RemoteServerRef, remoteTab: @escaping @MainActor (UUID) -> RemoteTabModel?,
                 restoredPin: RemotePinnedProcess? = nil,
-                data: any RemoteDataSubscribing = GatewayRemoteData.shared, now: @escaping () -> Date = Date.init) {
+                data: any RemoteDataSubscribing = GatewayRemoteData.shared, now: @escaping () -> Date = Date.init,
+                capabilities: @escaping @MainActor (String) -> [String]? = { RemoteServerDirectory.shared.capabilities[$0] }) {
         self.server = server
         self.remoteTab = remoteTab
         self.expectedPin = restoredPin
         self.data = data
         self.now = now
+        self.capabilities = capabilities
     }
 
     /// The open every Pane builds for `target`, byte for byte, so the gateway
@@ -307,8 +313,9 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     func handle(_ event: RemoteDataEvent) {
         guard !isStopped else { return }
         switch event {
-        case .opened:
+        case .opened(let opened):
             lastSeq = nil
+            openedGroups = opened.groups ?? []
             onStatus?(.live)
         case .snapshot(let seq, let json):
             if let lastSeq, seq <= lastSeq { return }
@@ -336,7 +343,12 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
                 logger.notice("processes/1 run state \(decoded.runState.rawValue, privacy: .public) is new to this build; shown as unavailable")
             }
             var sample = ProcessSnapshotMapping.sample(from: decoded, previous: latest)
-            if sample.runState == .running, let pid = sample.snapshot?.pid {
+            // A server that reads the folder sends it for every target, and
+            // leaves it out when it can't read it. An older server never sends
+            // it, so a followed terminal's own folder stands in.
+            let offersFolder = ProcessSnapshotMapping.offersWorkingDirectory(groups: openedGroups,
+                                                                             capabilities: capabilities(server.pin))
+            if !offersFolder, sample.runState == .running, let pid = sample.snapshot?.pid {
                 sample.snapshot?.workingDirectory = followedTerminalFolder(pid: pid)
             }
             record(sample)
@@ -447,6 +459,13 @@ public nonisolated struct RemotePinnedProcess: Equatable, Sendable {
 public enum ProcessSnapshotMapping {
     static let knownRunStates: Set<ProcessRunState> = [.running, .exited, .noForeground, .waiting, .permissionDenied]
 
+    /// Whether a server reads each followed process's folder.
+    public static func offersWorkingDirectory(groups: [String], capabilities: [String]?) -> Bool {
+        RemoteOptionalGroup.isOffered(ProcessesService.Group.workingDirectory,
+                                      capability: ServerCapability.processesWorkingDirectory,
+                                      groups: groups, capabilities: capabilities)
+    }
+
     /// One delivery from a snapshot and the state before it. A stale state
     /// (exited, no foreground process, waiting, unknown) keeps the last
     /// reading and dates it with when it was read, as the local source does.
@@ -492,7 +511,8 @@ public enum ProcessSnapshotMapping {
             threadCount: d.threadCount,
             openFileCount: d.openFileCount,
             commandLineTruncated: d.commandLineTruncated ?? false,
-            memoryMetric: memoryMetric(d.memoryMetric)
+            memoryMetric: memoryMetric(d.memoryMetric),
+            workingDirectory: d.workingDirectory
         )
     }
 

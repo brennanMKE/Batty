@@ -198,10 +198,12 @@ nonisolated enum RemoteDataFixtures {
     static let processSampledAt = Date(timeIntervalSince1970: 1_850_000_100)
 
     static func processDetail(pid: Int32 = 42, name: String = "node", memoryMetric: ProcessMemoryMetric = .physFootprint,
-                              commandLine: String? = "node server.js", commandLineTruncated: Bool? = nil) -> ProcessDetail {
+                              commandLine: String? = "node server.js", commandLineTruncated: Bool? = nil,
+                              workingDirectory: String? = nil) -> ProcessDetail {
         ProcessDetail(pid: pid, name: name, path: "/usr/local/bin/\(name)", cpuPercent: 12.5, memoryBytes: 4_000,
                       startedAt: startedAt, commandLine: commandLine, commandLineTruncated: commandLineTruncated,
-                      memoryMetric: memoryMetric, residentBytes: 8_000, threadCount: 7, openFileCount: 21)
+                      memoryMetric: memoryMetric, residentBytes: 8_000, threadCount: 7, openFileCount: 21,
+                      workingDirectory: workingDirectory)
     }
 
     /// A Linux server's reading: PSS, no path, threads or open-file count.

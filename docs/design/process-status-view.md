@@ -533,8 +533,12 @@ Bounded by §1.7. Layout (see the HTML mockup for the concrete visual):
    - **Folder** (`#0935`, a row above the disclosures, not one of them) — a running process's working directory, between
      the metrics row and the command line, shown only when known: locally
      for any process the user owns (`proc_pidinfo(PROC_PIDVNODEPATHINFO)`),
-     and on a server for a followed terminal, from its terminal metadata,
-     while that terminal's foreground pid is the process shown. `~` stands
+     and on a server from each `processes/1` snapshot's `workingDirectory`
+     for any target, when the server offers it (the `workingDirectory` group
+     in `opened.groups`, or the `processes.workingDirectory` capability); an
+     absent value then hides the row. A server that doesn't offer it falls
+     back, for a followed terminal only, to its terminal metadata, while that
+     terminal's foreground pid is the process shown. `~` stands
      for the home folder on this Mac only. Its context menu has *Copy Path*
      and, on this Mac, *Reveal in Finder*.
 5. **Permission-unavailable banner** — replaces the metrics row (not the

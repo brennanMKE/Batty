@@ -212,8 +212,8 @@ public nonisolated enum HostSnapshotMapping {
     /// lists the sensors group, or its capabilities list sensors. Either one
     /// is the contract; a value that arrives without them is not shown.
     public static func offersThermalSensors(groups: [String], capabilities: [String]?) -> Bool {
-        groups.contains(HostService.Group.thermalSensors)
-            || capabilities?.contains(ServerCapability.hostThermalSensors) == true
+        RemoteOptionalGroup.isOffered(HostService.Group.thermalSensors, capability: ServerCapability.hostThermalSensors,
+                                      groups: groups, capabilities: capabilities)
     }
 
     public static func snapshot(from s: HostSnapshot, showsThermalSensors: Bool = false) -> SystemMetricsSnapshot {

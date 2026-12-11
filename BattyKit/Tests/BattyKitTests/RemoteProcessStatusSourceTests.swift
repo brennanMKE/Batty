@@ -25,9 +25,11 @@ struct RemoteProcessStatusSourceTests {
     }
 
     private func start(_ data: FakeRemoteData, target: ProcessStatusPaneContent.Target?, paused: Bool = false,
-                       remoteTab: @escaping @MainActor (UUID) -> RemoteTabModel? = { _ in nil }) -> (RemoteProcessStatusSource, Recorder) {
+                       remoteTab: @escaping @MainActor (UUID) -> RemoteTabModel? = { _ in nil },
+                       capabilities: [String]? = nil) -> (RemoteProcessStatusSource, Recorder) {
         let recorder = Recorder()
-        let source = RemoteProcessStatusSource(server: server, remoteTab: remoteTab, data: data)
+        let source = RemoteProcessStatusSource(server: server, remoteTab: remoteTab, data: data,
+                                               capabilities: { _ in capabilities })
         source.onStatus = { recorder.statuses.append($0) }
         source.start(target: target, interval: .seconds(1), paused: paused) { recorder.samples.append($0) }
         return (source, recorder)
@@ -46,8 +48,14 @@ struct RemoteProcessStatusSourceTests {
         try process(data).send(.snapshot(seq: seq, json: try RemoteDataFixtures.json(encoding: snapshot)))
     }
 
-    private func running(pid: Int32 = 42, name: String = "node") -> BelfryProtocol.ProcessSnapshot {
-        RemoteDataFixtures.processSnapshot(.running, pid: pid, process: RemoteDataFixtures.processDetail(pid: pid, name: name))
+    private func running(pid: Int32 = 42, name: String = "node", folder: String? = nil) -> BelfryProtocol.ProcessSnapshot {
+        RemoteDataFixtures.processSnapshot(.running, pid: pid,
+                                           process: RemoteDataFixtures.processDetail(pid: pid, name: name, workingDirectory: folder))
+    }
+
+    private func openedWithFolder(_ data: FakeRemoteData) throws {
+        try process(data).send(.opened(DataOpened(service: "processes", version: 1,
+                                                  groups: [ProcessesService.Group.workingDirectory])))
     }
 
     // MARK: Opens
@@ -452,16 +460,94 @@ struct RemoteProcessStatusSourceTests {
         #expect(recorder.last?.snapshot?.workingDirectory == nil)
     }
 
-    @Test func pinnedAndNameTargetsHaveNoWorkingDirectoryYet() throws {
+    @Test func olderServerShowsNoFolderForPinnedAndNameTargets() throws {
         let model = terminalModel(folder: "/srv/app", foregroundPid: 42)
         for target in [ProcessStatusPaneContent.Target.pinned(42), .followingName("node")] {
             let data = FakeRemoteData()
             let (source, recorder) = start(data, target: target, remoteTab: { _ in model })
             defer { source.stop() }
-            try send(data, running())
+            try process(data).send(.opened(DataOpened(service: "processes", version: 1)))
+            try send(data, running(folder: "/srv/unoffered"))
             #expect(recorder.last?.snapshot?.pid == 42)
             #expect(recorder.last?.snapshot?.workingDirectory == nil)
         }
+    }
+
+    @Test func snapshotMapsTheWorkingDirectory() {
+        let detail = RemoteDataFixtures.processDetail(workingDirectory: "/private/var/app")
+        #expect(ProcessSnapshotMapping.snapshot(from: detail).workingDirectory == "/private/var/app")
+        #expect(ProcessSnapshotMapping.snapshot(from: RemoteDataFixtures.processDetail()).workingDirectory == nil)
+    }
+
+    @Test func workingDirectoryIsOfferedByGroupOrCapability() {
+        #expect(ProcessSnapshotMapping.offersWorkingDirectory(groups: [ProcessesService.Group.workingDirectory], capabilities: nil))
+        #expect(ProcessSnapshotMapping.offersWorkingDirectory(groups: [], capabilities: [ServerCapability.processesWorkingDirectory]))
+        #expect(!ProcessSnapshotMapping.offersWorkingDirectory(groups: [], capabilities: nil))
+        #expect(!ProcessSnapshotMapping.offersWorkingDirectory(groups: ["other"], capabilities: ["processes/1"]))
+    }
+
+    @Test func pinnedTargetShowsTheServersWorkingDirectory() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try openedWithFolder(data)
+        try send(data, running(folder: "/srv/app"))
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/app")
+        try send(data, seq: 2, running(folder: "/srv/app/sub"))
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/app/sub")
+    }
+
+    @Test func nameTargetShowsTheServersWorkingDirectoryFromItsCapability() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .followingName("node"),
+                                       capabilities: [ServerCapability.processesWorkingDirectory])
+        defer { source.stop() }
+        try process(data).send(.opened(DataOpened(service: "processes", version: 1)))
+        try send(data, running(folder: "/srv/app"))
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/app")
+    }
+
+    @Test func followedTerminalPrefersTheProcessDetailFolderWhenTheGroupIsOffered() throws {
+        let data = FakeRemoteData()
+        let model = terminalModel(folder: "/srv/metadata", foregroundPid: 42)
+        let (source, recorder) = start(data, target: .followingTab(tabID), remoteTab: { _ in model })
+        defer { source.stop() }
+        try openedWithFolder(data)
+        try send(data, running(folder: "/srv/detail"))
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/detail")
+    }
+
+    @Test func olderServerFallsBackToTerminalMetadataForAFollowedTerminal() throws {
+        let data = FakeRemoteData()
+        let model = terminalModel(folder: "/srv/metadata", foregroundPid: 42)
+        let (source, recorder) = start(data, target: .followingTab(tabID), remoteTab: { _ in model })
+        defer { source.stop() }
+        try process(data).send(.opened(DataOpened(service: "processes", version: 1)))
+        try send(data, running())
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/metadata")
+    }
+
+    @Test func offeredGroupWithAnAbsentFolderShowsNoFolder() throws {
+        let data = FakeRemoteData()
+        let model = terminalModel(folder: "/srv/metadata", foregroundPid: 42)
+        let (source, recorder) = start(data, target: .followingTab(tabID), remoteTab: { _ in model })
+        defer { source.stop() }
+        try openedWithFolder(data)
+        try send(data, running())
+        #expect(recorder.last?.snapshot?.pid == 42)
+        #expect(recorder.last?.snapshot?.workingDirectory == nil)
+    }
+
+    @Test func folderGroupIsReadFromEachOpened() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try openedWithFolder(data)
+        try send(data, running(folder: "/srv/app"))
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/app")
+        try process(data).send(.opened(DataOpened(service: "processes", version: 1)))
+        try send(data, seq: 1, running(folder: "/srv/app"))
+        #expect(recorder.last?.snapshot?.workingDirectory == nil)
     }
 
     @Test func observerRefusalIsStoppedNotPermitted() throws {
