@@ -583,40 +583,52 @@ struct ProjectPaletteEntryTests {
     }
 
     @Test func opensWaitForTheSheetToFinishDismissing() throws {
-        let fixture = StoreFixture()
-        let a = project("Alpha")
-        let store = try fixture.store(seeding: [a])
-        let recorder = OpenRecorder()
-        var deferred: [@MainActor () -> Void] = []
-        let view = CommandPaletteView(
-            isPresented: .constant(true), store: store,
-            afterDismiss: { deferred.append($0) },
-            openProject: { recorder.record($0, $1) })
+        weak var weakStore: AppStateStore?
+        do {
+            let fixture = StoreFixture()
+            let a = project("Alpha")
+            let store = try fixture.store(seeding: [a])
+            weakStore = store
+            let recorder = OpenRecorder()
+            var deferred: [@MainActor () -> Void] = []
+            defer { deferred.removeAll() }
+            let view = CommandPaletteView(
+                isPresented: .constant(true), store: store,
+                afterDismiss: { deferred.append($0) },
+                openProject: { recorder.record($0, $1) })
 
-        view.allCommands.first { $0.id == "project:\(a.id.uuidString)" }?.action()
-        #expect(recorder.calls.isEmpty)
-        #expect(deferred.count == 1)
+            view.allCommands.first { $0.id == "project:\(a.id.uuidString)" }?.action()
+            #expect(recorder.calls.isEmpty)
+            #expect(deferred.count == 1)
 
-        deferred.forEach { $0() }
-        #expect(recorder.calls.map(\.0) == [a.id])
+            deferred.forEach { $0() }
+            #expect(recorder.calls.map(\.0) == [a.id])
+        }
+        #expect(weakStore == nil, "the store must not outlive the test (#0795)")
     }
 
     @Test func thePickerEntryHandsTheHostADirectPresentAfterDismiss() throws {
-        let fixture = StoreFixture()
-        let store = try fixture.store()
-        var deferred: [@MainActor () -> Void] = []
-        var presented = 0
-        let view = CommandPaletteView(
-            isPresented: .constant(true), store: store,
-            afterDismiss: { deferred.append($0) },
-            presentProjectPicker: { presented += 1 })
+        weak var weakStore: AppStateStore?
+        do {
+            let fixture = StoreFixture()
+            let store = try fixture.store()
+            weakStore = store
+            var deferred: [@MainActor () -> Void] = []
+            defer { deferred.removeAll() }
+            var presented = 0
+            let view = CommandPaletteView(
+                isPresented: .constant(true), store: store,
+                afterDismiss: { deferred.append($0) },
+                presentProjectPicker: { presented += 1 })
 
-        view.allCommands.first { $0.id == "extra:openProjectPicker" }?.action()
-        #expect(presented == 0)
-        #expect(deferred.count == 1)
+            view.allCommands.first { $0.id == "extra:openProjectPicker" }?.action()
+            #expect(presented == 0)
+            #expect(deferred.count == 1)
 
-        deferred.forEach { $0() }
-        #expect(presented == 1)
+            deferred.forEach { $0() }
+            #expect(presented == 1)
+        }
+        #expect(weakStore == nil, "the store must not outlive the test (#0795)")
     }
 
     @Test func withNoProjectsStillOffersThePicker() throws {

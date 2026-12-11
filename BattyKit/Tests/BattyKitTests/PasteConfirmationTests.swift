@@ -51,7 +51,7 @@ struct PasteConfirmationTests {
 
         let pending = PendingPaste(text: "echo hi")
         // Must return cleanly rather than trapping on an empty windows array.
-        PasteDispatcher.confirm(pending, in: nil)
+        PasteDispatcher.confirm(pending, in: nil, store: store)
 
         #expect(store.windows.isEmpty, "confirm must not create a phantom window")
         #expect(sent.isEmpty, "nothing is sent when there is no target Window")

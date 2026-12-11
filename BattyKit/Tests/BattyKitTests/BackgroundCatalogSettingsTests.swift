@@ -260,7 +260,8 @@ struct BackgroundCatalogSettingsTests {
         let refresh = Task { await hosted.refresh(userURL) }
         #expect(await fetcher.waitForRequests(before + 1))
         let fetcher = fetcher
-        hosted.onCatalogForgotten = { _ in fetcher.release(self.userURL) }
+        let userURL = userURL
+        hosted.onCatalogForgotten = { _ in fetcher.release(userURL) }
         await hosted.removeCatalog(userURL)
         await refresh.value
         #expect(!cacheFolderExists(userURL))

@@ -496,19 +496,25 @@ struct SaveSessionAsProjectPaletteTests {
     }
 
     @Test func invokingItCapturesTheKeyWindowsSelectedSessionAfterTheSheetDismisses() throws {
-        let fixture = try Fixture()
-        let store = fixture.store()
-        var calls: [(UUID?, SaveSessionAsProject.Destination)] = []
-        var deferred: [@MainActor () -> Void] = []
-        let view = palette(store, record: { calls.append(($0?.id, $1)) }, afterDismiss: { deferred.append($0) })
+        weak var weakStore: AppStateStore?
+        do {
+            let fixture = try Fixture()
+            let store = fixture.store()
+            weakStore = store
+            var calls: [(UUID?, SaveSessionAsProject.Destination)] = []
+            var deferred: [@MainActor () -> Void] = []
+            defer { deferred.removeAll() }
+            let view = palette(store, record: { calls.append(($0?.id, $1)) }, afterDismiss: { deferred.append($0) })
 
-        view.allCommands.first { $0.id == "extra:saveSessionAsProject" }?.action()
-        #expect(calls.isEmpty)
-        deferred.forEach { $0() }
+            view.allCommands.first { $0.id == "extra:saveSessionAsProject" }?.action()
+            #expect(calls.isEmpty)
+            deferred.forEach { $0() }
 
-        #expect(calls.count == 1)
-        #expect(calls.first?.0 == store.windows[0].selectedSession?.id)
-        #expect(calls.first?.1 == .newProject)
+            #expect(calls.count == 1)
+            #expect(calls.first?.0 == store.windows[0].selectedSession?.id)
+            #expect(calls.first?.1 == .newProject)
+        }
+        #expect(weakStore == nil, "the store must not outlive the test (#0795)")
     }
 
     @Test func aProjectBackedSessionAlsoOffersTheUpdateEntry() throws {

@@ -600,15 +600,20 @@ final class SessionAppearanceSettleTests {
     }
 
     @Test func closedSessionDropsResult() async throws {
-        let fake = FakeAppearanceSuggester(answer(.teal, .package))
-        let (store, clock, _) = makeStore(fake)
-        let session = store.windows[0].addSession()
-        session.colorIndex = SessionColor.pink.rawValue
-        fake.onRequest = { store.removeSession(id: session.id) }
-        move(session, to: try spmFolder(), in: store)
-        try await settle(store, clock, session)
-        expectDropped(session, color: .pink)
-        #expect(session.sessionSymbolName == nil)
+        weak var weakStore: AppStateStore?
+        do {
+            let fake = FakeAppearanceSuggester(answer(.teal, .package))
+            let (store, clock, _) = makeStore(fake)
+            weakStore = store
+            let session = store.windows[0].addSession()
+            session.colorIndex = SessionColor.pink.rawValue
+            fake.onRequest = { [weak store] in store?.removeSession(id: session.id) }
+            move(session, to: try spmFolder(), in: store)
+            try await settle(store, clock, session)
+            expectDropped(session, color: .pink)
+            #expect(session.sessionSymbolName == nil)
+        }
+        #expect(weakStore == nil, "the store must not outlive the test (#0795)")
     }
 
     @Test func splitDuringRequestDropsResult() async throws {
@@ -635,14 +640,19 @@ final class SessionAppearanceSettleTests {
     }
 
     @Test func toggleOffDuringRequestDropsResult() async throws {
-        let fake = FakeAppearanceSuggester(answer(.teal, .package))
-        let (store, clock, _) = makeStore(fake)
-        let session = store.sessions[0]
-        session.colorIndex = SessionColor.pink.rawValue
-        fake.onRequest = { store.preferences.set(false, forKey: SettingsPreference.autoAppearanceWithAIKey) }
-        move(session, to: try spmFolder(), in: store)
-        try await settle(store, clock, session)
-        expectDropped(session, color: .pink)
+        weak var weakStore: AppStateStore?
+        do {
+            let fake = FakeAppearanceSuggester(answer(.teal, .package))
+            let (store, clock, _) = makeStore(fake)
+            weakStore = store
+            let session = store.sessions[0]
+            session.colorIndex = SessionColor.pink.rawValue
+            fake.onRequest = { [weak store] in store?.preferences.set(false, forKey: SettingsPreference.autoAppearanceWithAIKey) }
+            move(session, to: try spmFolder(), in: store)
+            try await settle(store, clock, session)
+            expectDropped(session, color: .pink)
+        }
+        #expect(weakStore == nil, "the store must not outlive the test (#0795)")
     }
 
     @Test func userColorDuringRequestDropsResult() async throws {

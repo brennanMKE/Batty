@@ -352,7 +352,7 @@ struct AuxiliaryWindowGateTests {
         var sent: [(UUID, String)] = []
         PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
 
-        PasteDispatcher.confirm(PendingPaste(text: "a\nb\n"), in: store.windows[0])
+        PasteDispatcher.confirm(PendingPaste(text: "a\nb\n"), in: store.windows[0], store: store)
         #expect(sent.count == 1)
         #expect(sent.first?.0 == expected?.id)
         #expect(sent.first?.1 == "a\nb\n")

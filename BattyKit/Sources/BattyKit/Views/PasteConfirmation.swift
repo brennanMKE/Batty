@@ -101,7 +101,7 @@ public enum PasteDispatcher {
     /// Sends a confirmed paste to `window`, the Window that presented the
     /// confirmation sheet. Not resolved through `store.focusedTerminalTab`,
     /// which is nil while that sheet is still attached.
-    public static func confirm(_ paste: PendingPaste, in window: WindowRuntime?, store: AppStateStore = .shared) {
+    public static func confirm(_ paste: PendingPaste, in window: WindowRuntime?, store: AppStateStore) {
         guard let tab = AppStateStore.focusedTerminalTab(in: window) else { return }
         deliver(tab, paste.text, store: store)
     }
