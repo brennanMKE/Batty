@@ -353,6 +353,79 @@ struct SaveSessionAsProjectEntryTests {
         #expect(projectStore.projects.count == 1)
     }
 
+    /// A Shared stored Project in a synced store, and an Update draft from a
+    /// Session titled and colored like it, loaded into the editor.
+    private func syncedUpdate(_ fixture: Fixture) throws -> (ProjectStore, LocalOnlyProjectSyncBackend, Project, ProjectEditorViewModel) {
+        let store = fixture.store()
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        store.projectSyncBackendFactory = { backend }
+        let projectStore = store.projectStore
+        var seed = fixture.storedProject()
+        seed.isShared = true
+        seed.symbol = .terminal
+        try projectStore.upsert(seed)
+        let stored = try #require(projectStore.project(id: seed.id))
+        let openedTab = fixture.tab("src")
+        openedTab.projectStartupCommand = "make"
+        let session = fixture.session(title: "Stored", .leaf(fixture.pane([openedTab])))
+        session.colorIndex = SessionColor.teal.rawValue
+        session.projectID = stored.id
+        let opened = Opened()
+        SaveSessionAsProject.begin(session: session, destination: .update(stored.id), store: store, open: { opened.record($1) })
+        let model = ProjectEditorViewModel(store: projectStore, initialSelection: stored.id)
+        model.requestNavigation(.newDraft(try #require(opened.drafts.first)))
+        return (projectStore, backend, stored, model)
+    }
+
+    private func receive(_ store: ProjectStore, _ backend: LocalOnlyProjectSyncBackend, _ stored: Project, _ change: (inout ProjectSyncRecord) -> Void) {
+        var record = stored.syncRecord(home: NSHomeDirectory())
+        record.modifiedAt = Date().addingTimeInterval(3600)
+        change(&record)
+        backend.receive([record.id: .record(record)])
+        store.mergeRemote()
+    }
+
+    @Test func anUpdateOverARemoteChangeKeepsTheFieldsTheUpdateDidNotCapture() throws {
+        let fixture = try Fixture()
+        let (projectStore, backend, stored, model) = try syncedUpdate(fixture)
+        receive(projectStore, backend, stored) {
+            $0.symbol = .hammer
+            $0.runStartupCommandsOnOpen = false
+            $0.name = "Renamed There"
+            $0.color = .orange
+        }
+        #expect(projectStore.project(id: stored.id)?.symbol == .hammer, "the remote change merged")
+
+        let saved = try #require(model.save())
+
+        #expect(saved.symbol == .hammer)
+        #expect(saved.runStartupCommandsOnOpen == false)
+        #expect(saved.name == "Renamed There")
+        #expect(saved.color == .orange)
+        #expect(saved.layout.paneCount == 1)
+        #expect(saved.layout.panes[0].tabs.map(\.workingDirectory) == ["src"])
+        #expect(saved.layout.panes[0].tabs.map(\.startupCommand) == ["make"])
+    }
+
+    @Test func anUpdateOverARemoteLayoutChangeKeepsTheSessionsLayout() throws {
+        let fixture = try Fixture()
+        let (projectStore, backend, stored, model) = try syncedUpdate(fixture)
+        receive(projectStore, backend, stored) {
+            $0.layout = ProjectLayout(root: .split(direction: .horizontal, children: [
+                .pane(.terminal(tabs: [ProjectTab(title: "remote", workingDirectory: "docs", startupCommand: "npm start")])),
+                .pane(.terminal(tabs: [ProjectTab(workingDirectory: "src")])),
+                .pane(ProjectPane(kind: .gitStatus, repositoryPath: "src")),
+            ]))
+        }
+        #expect(projectStore.project(id: stored.id)?.layout.paneCount == 3, "the remote change merged")
+
+        let saved = try #require(model.save())
+
+        #expect(saved.layout.paneCount == 1)
+        #expect(saved.layout.panes[0].tabs.map(\.workingDirectory) == ["src"])
+        #expect(saved.layout.panes[0].tabs.map(\.startupCommand) == ["make"])
+    }
+
     @Test func anUpdateIsHonoredOnlyForASessionOpenedFromThatProject() throws {
         let fixture = try Fixture()
         let store = fixture.store()

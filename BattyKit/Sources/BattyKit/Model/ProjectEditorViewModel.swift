@@ -166,6 +166,10 @@ final class ProjectEditorViewModel {
     /// store, so closing or switching away from it asks first even before it
     /// is edited.
     private var isHandedInDraft = false
+    /// The stored Project as it was when a handed-in draft loaded. That
+    /// draft's `baseline` is the draft itself, so `save()` rebases against
+    /// this instead, and fields the draft captured differently still win.
+    @ObservationIgnored private var handInStored: Project?
     @ObservationIgnored private var nameIsAutoSuggested = false
 
     init(
@@ -543,6 +547,7 @@ final class ProjectEditorViewModel {
         stash = [:]
         tabIdentities = [:]
         isHandedInDraft = false
+        handInStored = nil
         nameIsAutoSuggested = false
         saveError = nil
         if !project.tabImages.isEmpty { projectLoaded(project) }
@@ -557,6 +562,7 @@ final class ProjectEditorViewModel {
         stash = [:]
         tabIdentities = [:]
         isHandedInDraft = handedIn
+        handInStored = handedIn ? store.project(id: newDraft.id) : nil
         nameIsAutoSuggested = autoSuggestedName
         saveError = nil
     }
@@ -967,7 +973,10 @@ final class ProjectEditorViewModel {
     /// A synced change may have replaced the stored Project after the draft
     /// was loaded. Each definition group the draft left at its loaded value
     /// takes the stored value, so a Save doesn't revert another Mac's change.
-    /// Only the groups a Shared Project syncs and a Session shows are rebased.
+    /// Every synced field is rebased: name, color, symbol, theme, remote and
+    /// where it opens, background, root, layout, the startup toggle, muting
+    /// and the Pane list. The layout is one group, compared with this Mac's
+    /// image paths, which the stored layout already carries.
     static func keepSyncedFields(of stored: Project, notEditedFrom baseline: Project, in project: inout Project) {
         if project.name == baseline.name, stored.name != baseline.name { project.name = stored.name }
         if project.color == baseline.color, project.customColorHex == baseline.customColorHex,
@@ -991,6 +1000,18 @@ final class ProjectEditorViewModel {
             project.background = stored.background
             project.sharedImage = stored.sharedImage
         }
+        if project.rootPath == baseline.rootPath, stored.rootPath != baseline.rootPath { project.rootPath = stored.rootPath }
+        if project.layout == baseline.layout, stored.layout != baseline.layout { project.layout = stored.layout }
+        if project.runStartupCommandsOnOpen == baseline.runStartupCommandsOnOpen,
+           stored.runStartupCommandsOnOpen != baseline.runStartupCommandsOnOpen {
+            project.runStartupCommandsOnOpen = stored.runStartupCommandsOnOpen
+        }
+        if project.notificationsMuted == baseline.notificationsMuted, stored.notificationsMuted != baseline.notificationsMuted {
+            project.notificationsMuted = stored.notificationsMuted
+        }
+        if project.paneListExpanded == baseline.paneListExpanded, stored.paneListExpanded != baseline.paneListExpanded {
+            project.paneListExpanded = stored.paneListExpanded
+        }
     }
 
     /// Writes exactly the edited Project to the store. Nil, with
@@ -1013,7 +1034,9 @@ final class ProjectEditorViewModel {
             project.approvedCommandsHash = current.approvedCommandsHash
             project.lastOpenedAt = current.lastOpenedAt
             if draft.isShared == baseline?.isShared { project.isShared = current.isShared }
-            if let baseline { Self.keepSyncedFields(of: current, notEditedFrom: baseline, in: &project) }
+            if let rebaseBase = isHandedInDraft ? handInStored : baseline {
+                Self.keepSyncedFields(of: current, notEditedFrom: rebaseBase, in: &project)
+            }
         }
         do {
             try store.upsert(project)
@@ -1081,12 +1104,14 @@ final class ProjectEditorViewModel {
         } else {
             draft = nil
             baseline = nil
+            handInStored = nil
         }
     }
 
     private func discardNewDraft() {
         draft = nil
         baseline = nil
+        handInStored = nil
     }
 
     func moveProjects(from source: IndexSet, to destination: Int) {

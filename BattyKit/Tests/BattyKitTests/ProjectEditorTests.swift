@@ -1775,6 +1775,120 @@ struct ProjectEditorRemoteChangeTests {
         #expect(saved.symbol == .chip)
     }
 
+    private static let tabImage = ProjectTabImage.custom(digest: "d1g3st", name: "Waves")
+
+    /// Non-default everywhere a rebase could pass on defaults: two Panes,
+    /// commands, a Tab image with this Mac's path, startup toggle on, muted.
+    private func setUpLayout(_ fixture: EditorFixture, imagePath: String? = "/local/waves.png") throws -> (ProjectStore, LocalOnlyProjectSyncBackend, Project) {
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = ProjectStore(fileURL: fixture.projectsFile, clock: { EditorFixture.stamp }, backend: backend, home: NSHomeDirectory())
+        var project = fixture.richProject(name: "Site")
+        project.isShared = true
+        project.runStartupCommandsOnOpen = true
+        project.notificationsMuted = true
+        project.layout = project.layout.mappingTabs { tab in
+            guard tab.title == "shell" else { return tab }
+            var tab = tab
+            tab.background = TerminalBackgroundSettings(imagePath: imagePath, fit: .contain, position: .topRight, imageOpacity: 0.2, terminalOpacity: 0.4)
+            tab.image = Self.tabImage
+            return tab
+        }
+        project.approvedCommandsHash = project.startupCommandsHash
+        try store.upsert(project)
+        return (store, backend, try #require(store.project(id: project.id)))
+    }
+
+    private func remoteLayoutChange(_ record: inout ProjectSyncRecord) {
+        record.layout = record.layout.mappingTabs { tab in
+            var tab = tab
+            if tab.title == "build" { tab.startupCommand = "make" }
+            if tab.title == "shell", let background = tab.background {
+                tab.background = TerminalBackgroundSettings(imagePath: nil, fit: background.fit, position: background.position, imageOpacity: 0.6, terminalOpacity: 0.7)
+            }
+            return tab
+        }
+    }
+
+    @Test func aSaveOverARemoteLayoutChangeKeepsTheRemoteLayoutAndFields() throws {
+        let fixture = try EditorFixture()
+        let (store, backend, project) = try setUpLayout(fixture)
+        let otherRoot = fixture.base.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: otherRoot, withIntermediateDirectories: true)
+        let model = fixture.model(store: store, selecting: project.id)
+        var saves: [(Project?, Project)] = []
+        model.projectSaved = { saves.append(($0, $1)) }
+        receive(store, backend, project) {
+            self.remoteLayoutChange(&$0)
+            $0.runStartupCommandsOnOpen = false
+            $0.notificationsMuted = nil
+            $0.paneListExpanded = true
+            $0.rootPath = otherRoot.path
+        }
+        let stored = try #require(store.project(id: project.id))
+        #expect(stored.layout != project.layout)
+        model.setName("Edited Here")
+
+        let saved = try #require(model.save())
+
+        #expect(saved.name == "Edited Here")
+        #expect(saved.layout == stored.layout)
+        #expect(saved.layout.panes.first?.tabs.first?.startupCommand == "make")
+        #expect(saved.layout.panes.first?.tabs.last?.background?.imageOpacity == 0.6)
+        #expect(saved.layout.panes.first?.tabs.last?.background?.imagePath == "/local/waves.png")
+        #expect(saved.runStartupCommandsOnOpen == false)
+        #expect(saved.notificationsMuted == false)
+        #expect(saved.paneListExpanded == true)
+        #expect(saved.rootPath == stored.rootPath)
+        #expect(saved.rootPath != project.rootPath)
+        let (previous, _) = try #require(saves.first)
+        #expect(previous?.layout == stored.layout)
+    }
+
+    @Test func aSaveOverARemoteLayoutChangeKeepsTheDraftsOwnLayoutEdit() throws {
+        let fixture = try EditorFixture()
+        let (store, backend, project) = try setUpLayout(fixture)
+        let model = fixture.model(store: store, selecting: project.id)
+        receive(store, backend, project) { self.remoteLayoutChange(&$0) }
+        model.setTabCommand(1, "zsh -l")
+        let draftLayout = try #require(model.draft?.makeProject().layout)
+
+        let saved = try #require(model.save())
+
+        #expect(saved.layout == draftLayout)
+        #expect(saved.layout.panes.first?.tabs.first?.startupCommand == "./build.sh")
+        #expect(saved.layout.panes.first?.tabs.last?.startupCommand == "zsh -l")
+    }
+
+    @Test func aTabImageArrivingAfterLoadDoesNotCountAsALayoutEdit() throws {
+        let fixture = try EditorFixture()
+        let (store, backend, project) = try setUpLayout(fixture, imagePath: nil)
+        let model = fixture.model(store: store, selecting: project.id)
+        _ = try store.setResolvedTabImage(projectID: project.id, identity: Self.tabImage, path: "/arrived/waves.png")
+        model.tabImageArrived(projectID: project.id, identity: Self.tabImage, path: "/arrived/waves.png")
+        receive(store, backend, try #require(store.project(id: project.id))) { self.remoteLayoutChange(&$0) }
+        model.setName("Edited Here")
+
+        let saved = try #require(model.save())
+
+        #expect(saved.layout.panes.first?.tabs.first?.startupCommand == "make")
+        #expect(saved.layout.panes.first?.tabs.last?.background?.imageOpacity == 0.6)
+        #expect(saved.layout.panes.first?.tabs.last?.background?.imagePath == "/arrived/waves.png")
+    }
+
+    @Test func aRebasedStartupCommandStillNeedsApproval() throws {
+        let fixture = try EditorFixture()
+        let (store, backend, project) = try setUpLayout(fixture)
+        #expect(ProjectStartupTrust.decide(project) == .runWithoutPrompt)
+        let model = fixture.model(store: store, selecting: project.id)
+        receive(store, backend, project) { self.remoteLayoutChange(&$0) }
+        model.setName("Edited Here")
+
+        let saved = try #require(model.save())
+
+        #expect(saved.layout.panes.first?.tabs.first?.startupCommand == "make")
+        #expect(ProjectStartupTrust.decide(saved) == .prompt)
+    }
+
     @Test func aRemoteChangeLeavesAnOpenDraftUnchanged() throws {
         let fixture = try EditorFixture()
         let (store, backend, project) = try setUp(fixture)
