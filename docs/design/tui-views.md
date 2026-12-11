@@ -219,6 +219,58 @@ Today a link printed in a terminal opens only `http`, `https`, `file`, `mailto` 
 - No toolbar button, no Sidebar row content, no launch prompt. Help, the website and the changelog document it.
 - The Project-view trust prompt and the Command Line Tools message appear only after the user opens a view.
 
+### 2.11 Command-backed views
+
+User note (2026-12-10, verbatim): "Also note we can create useful terminal viewers from existing commands. Like with markdown I use this alias. `which markdown` / `markdown: aliased to glow -p`. Batty could provide docs covering what to install to support these viewers."
+
+Many good viewers already exist as terminal programs (glow, lnav, lazygit, btop, visidata). A view can be **a manifest that wraps an existing tool, with no script**: Batty writes nothing but the header, and the header names the command to run.
+
+```sh
+# batty-view: markdown
+# title: Markdown
+# summary: Read a Markdown file, rendered.
+# command: glow -p {file}
+# requires: glow
+# install-macos: brew install glow
+# install-linux: apt install glow | dnf install glow
+# opens: file *.md *.markdown
+# remote: installed
+```
+
+| Field | Meaning | Default |
+|---|---|---|
+| `command` | The command line to run, in place of a script body. A manifest with `command` has no script and is a command-backed view. `{file}` is replaced by the file or folder the view was opened on, shell-quoted; `{cwd}` by the working directory | none (a script view) |
+| `opens` | The view takes a file or folder argument: `file <globs>`, `folder`, or both. Without `opens` it is a plain command view | none |
+| `install-macos`, `install-linux` | The install command shown when the tool is missing. Text only; Batty never runs it | none |
+
+A command-backed manifest is stored as a `.view` text file (the header without a shebang) in the same folders as script views (§2.2), with the same precedence and the same Project trust rule, keyed on the file's hash. It is always `remote: installed`: there is nothing to copy, and the tool must be installed where the view runs.
+
+**Two shapes.**
+
+- **Plain command views** run a fixed command: `lnav` with no argument follows the system logs, `btop`, `lazygit` in the Project root (`cwd: project`), `gh dash`. They open like any view: `--view lnav`, the Terminal Views submenu, a Project slot.
+- **File-argument views** run on a file or folder: `glow -p {file}`, `bat --paging=always {file}`, `vd {file}`, `jless {file}`, `lnav {file}`, `ncdu {file}` (a folder). They open from `batty pane split --view markdown -- README.md` (the argument after `--` fills `{file}`, resolved against the source Tab's folder), from a Project slot that names the file, and later from Finder-style actions where Batty already has a file in hand (a drop on a Pane, a path in a native view's menu). Batty offers only views whose `opens` glob matches the file. A file-argument view opened with no file is refused with *markdown needs a file*, not run with an empty argument.
+
+**Is the tool available?** Batty decides by running `command -v <tool>` **inside the user's login shell**, because the user's aliases, functions and PATH (Homebrew, `~/.cargo/bin`, `~/go/bin`, mise and asdf shims) live there and not in Batty's own environment. Locally that is the same wrapper command Panes use, `$SHELL -l -i -c` (`CommandPaneLaunch.commandLine(for:shell:)`), so the probe and the view see the same shell.
+
+- **Locally**, `batty view list` and the Terminal Views submenu run one batched probe in the login shell (`for t in glow lnav …; do command -v "$t"; done`) and cache it until Settings is reopened or the user picks *Refresh*. The probe runs only when the user opens a list of views, never at launch. A missing tool's view is listed dimmed with *not installed*, not hidden, so the user learns it exists from the place they looked.
+- **On a server**, the bootstrap that starts the view (§2.4) runs `command -v` in Belfry's `$SHELL -l -c` before `exec`, so the server user's PATH applies. `batty view list --server cameron` asks the same question through a short-lived probe terminal and caches the answer per server for the session.
+- An alias counts locally. `command -v markdown` prints `alias markdown='glow -p'` in zsh and bash, and a local view runs through the alias, because the command line is evaluated in that interactive login shell, which reads `.zshrc`. On a server it doesn't: Belfry's `$SHELL -l -c` is a login shell but not an interactive one, so `.zshrc` aliases and functions are absent and only the PATH set in the profile applies. A manifest therefore names the real tool in `command` and `requires` (`glow`), never an alias. Whether the remote probe should add `-i` is a Belfry question, not assumed here.
+
+**When the tool is missing**, the Pane shows a quiet, centered message inside itself instead of running anything:
+
+> **glow isn't installed on this Mac.**
+> Install it with `brew install glow`, then press Return to try again. ⌘W closes.
+
+On a server the message names the server and the Linux command for its package manager (*glow isn't installed on cameron · `sudo apt install glow`*), chosen from `install-linux` by what the bootstrap finds (`apt`, `dnf`). When the manifest gives no install command, the message says only that the tool is missing and links to the Help page. **Batty never installs anything itself**: no `brew install` on the user's behalf, no download, no prompt to install. The text is selectable so the user can copy the command into a terminal of their own.
+
+**Relation to the native Markdown viewer and the Python built-ins.**
+
+- **Native Markdown viewer** (#0527, #0801, both open): a native Pane that finds and renders Markdown files under a folder, with links, search and Finder actions. It stays the default for Markdown on this Mac when it ships. The `markdown` command-backed view is the counterpart for a remote Session (it runs `glow` on the server, so no file has to cross the wire) and for people who prefer glow's rendering. It follows the same rule as §2.9 path A: native where it exists, a terminal view for servers and for choice. Until #0527 ships, `markdown` is the only Markdown view.
+- **Python built-ins** (§2.8, the catalog's ten): Batty's own scripts, shipped in the bundle and copied to a server, needing only Python. They cover what no common tool covers the same way on macOS and Linux (the Batty issue tracker, memtop's memory screen, CI with local `CHECK` results). Command-backed views cover what a mature tool already does better (logs with lnav, data with visidata). Where both exist for one job (`systop` and `btop`, `gitstat` and `lazygit`), the built-in is the one that works with nothing installed, and the command-backed view is an alternative the user picks. A built-in may itself prefer a tool when present (the catalog's `top` runs `btop` when it is installed).
+- **Precedence.** A command-backed view is a view like any other: a user or Project `.view` named `markdown` overrides a built-in of that name (§2.2).
+
+The tools worth wrapping and how to install them are in §3.1. Which of them get built-in manifests is open question 14.
+
 ## 3. View catalog
 
 ★ marks the top 8. **Remote** means it runs on a server through a remote terminal: *yes*, *Mac server* (yes when the server is a Mac), or *local* (runs on this Mac only). **Linux** means it works on a Linux server: *yes*, *port* (needs a Linux data source written) or *no*.
@@ -286,6 +338,39 @@ Today a link printed in a terminal opens only `http`, `https`, `file`, `mailto` 
 
 **Why these eight.** They cover the developer's loop: what changed (`git-graph`), what others need from me (`pull-requests`), what I'm working on (`issues`), whether it works (`test-watch`), what is running (`ports`), why it broke (`logs`), whether the machine is struggling (`memory`), and what the agents are doing (`agents`). Six of the eight run on a Linux server unchanged. None needs a Belfry change.
 
+### 3.1 Existing tools as command-backed views
+
+Tools that make good viewers as command-backed views (§2.11), grouped by use. **Remote** says whether the tool works as a view in a remote terminal on a server; all of them are ordinary terminal programs, so the caveat is what the server needs.
+
+**How the names were checked (2026-12-10).** macOS: `brew info --json=v2 --formula <name>` on this Mac; every formula below exists under the name given. Linux: the Repology API (`repology.org/api/v1/project/<name>`) for Debian 13, Ubuntu 24.04 and Fedora 43, and `packages.debian.org/trixie/<name>` for Debian binary package names. Repology reports *source* package names for Fedora; where the Fedora source is `rust-<name>` the binary package is assumed to be `<name>` and is marked *unverified*. Ubuntu 24.04 binary names were checked only where noted. Recheck before the Help page ships.
+
+| Use | Tool (command) | Views | macOS | Linux | Remote |
+|---|---|---|---|---|---|
+| Reading | glow (`glow -p {file}`) | Markdown, rendered | `brew install glow` | `apt install glow` (Debian 13; not in Ubuntu 24.04, which needs Charm's own apt repository); `dnf install glow` | yes |
+| Reading | bat (`bat --paging=always {file}`) | Any text file with syntax highlighting | `brew install bat` | `apt install bat` (Debian 13, Ubuntu 24.04; the command is `batcat` there); `dnf install bat` (Fedora source `rust-bat`; binary name unverified) | yes; the manifest must try `bat` then `batcat` |
+| Data | visidata (`vd {file}`) | CSV, TSV, JSON, SQLite, Excel | `brew install visidata` | `apt install visidata`; `dnf install visidata` | yes |
+| Data | jless (`jless {file}`) | JSON and YAML, collapsible | `brew install jless` | Not packaged in Debian 13, Ubuntu 24.04 or Fedora 43; `cargo install jless` | yes |
+| Git | delta (`git -c core.pager='delta --paging=always' diff`) | Diffs, side by side | `brew install git-delta` | `apt install git-delta` (Debian 13, Ubuntu 24.04); `dnf install git-delta` (Fedora source `rust-git-delta`; binary name unverified) | yes |
+| Git | lazygit (`lazygit`, `cwd: project`) | A repository: status, log, branches, staging | `brew install lazygit` | `apt install lazygit` (Debian 13; not in Ubuntu 24.04); `dnf install lazygit` | yes |
+| Git | gh dash (`gh dash`) | Pull requests and issues across repositories | `brew install gh`, then `gh extension install dlvhdr/gh-dash` | `apt install gh` / `dnf install gh`, then the same extension | yes; needs `gh auth login` on the server |
+| System | btop (`btop`) | CPU, memory, disks, network, processes | `brew install btop` | `apt install btop`; `dnf install btop` | yes |
+| System | htop (`htop`) | Processes | `brew install htop` | `apt install htop`; `dnf install htop` | yes |
+| System | bottom (`btm`) | CPU, memory, network, processes, temperatures | `brew install bottom` | `apt install btm` (Debian 13, Ubuntu 24.04); not in Fedora 43, `cargo install bottom` | yes |
+| System | procs (`procs --watch`) | Processes with ports and Docker names | `brew install procs` | `apt install procs` (Debian 13; not in Ubuntu 24.04); `dnf install procs` (Fedora source `rust-procs`; binary name unverified) | yes |
+| Containers | lazydocker (`lazydocker`) | Docker containers, images, logs | `brew install lazydocker` | Not packaged in Debian 13, Ubuntu 24.04 or Fedora 43; upstream release binary or `go install github.com/jesseduffield/lazydocker@latest` | yes; the server user needs Docker socket access |
+| Containers | k9s (`k9s`) | Kubernetes clusters | `brew install k9s` | Not in Debian 13 or Ubuntu 24.04 (upstream release binary); `dnf install k9s` (Fedora 43) | yes; needs a kubeconfig on the server |
+| Disks | duf (`duf`) | Mounted volumes and free space | `brew install duf` | `apt install duf`; `dnf install duf` | yes; prints once, so `on-exit: hold` |
+| Disks | ncdu (`ncdu {file}`, a folder) | Folder sizes, interactive | `brew install ncdu` | `apt install ncdu`; `dnf install ncdu` | yes |
+| Disks | gdu (`gdu {file}`, a folder) | Folder sizes, fast on SSDs | `brew install gdu` (the command is `gdu-go` on macOS, to avoid coreutils) | `apt install gdu`; `dnf install gdu` | yes; the manifest must try `gdu-go` then `gdu` |
+| Network | bandwhich (`sudo bandwhich`) | Bandwidth by process and connection | `brew install bandwhich` | Not in Debian 13, Ubuntu 24.04 or Fedora 43 per Repology; `cargo install bandwhich` | yes, but needs root: the user types the `sudo` password in the Pane. Not a built-in candidate |
+| Logs | lnav (`lnav`, or `lnav {file}`) | Log files and the system log, merged, with filters and SQL | `brew install lnav` | `apt install lnav`; `dnf install lnav` | yes |
+| Files | yazi (`yazi {file}`, a folder) | Files with previews | `brew install yazi` | Not in Debian 13, Ubuntu 24.04 or Fedora 43; upstream release binary or `cargo install --locked yazi-fm yazi-cli` (crate names unverified) | yes |
+| Wrapper | watch (`watch -n 2 <command>`) | Any print-once command, refreshed | `brew install watch` | Preinstalled (Debian/Ubuntu `procps`, Fedora `procps-ng`) | yes |
+
+**Also considered, left out of the list:** tig (packaged everywhere and a lighter alternative to lazygit; a fine user `.view`), dust (prints once; duf and ncdu cover it), iftop (needs root, like bandwhich), ctop (Docker only; lazydocker covers it), fx (Fedora-only packaging; jless covers JSON), ranger (yazi covers it), hx and less (editors and pagers rather than viewers; `bat` covers reading).
+
+**Help page.** This table, grouped by use, becomes the Help page *Terminal views: what to install* (open question 14 and milestone T1 V1.6).
+
 ## 4. Effect on the remote data-services plan
 
 **What is already built.** Of the issues filed from `remote-data-services.md`, these are resolved: #0863, #0864, #0865, #0866, #0867, #0868, #0869, #0870, #0871, #0872, #0873, #0874, #0875, #0876, #0877, #0878, #0879, #0880, #0881, #0884, #0885, #0886, #0890, #0891, #0892, #0893, #0894, #0895, #0897, #0899, #0900, #0901, #0903, #0904, #0906, #0907. The services `host/1`, `processes/1`, `git/1`, `files/1` and `logs/1` exist in Belfry. TUI views can't recover that cost, and replacing those views would only spend more.
@@ -318,7 +403,7 @@ Today a link printed in a terminal opens only `http`, `https`, `file`, `mailto` 
 
 Sizes: S is one small issue, M is two or three, L is four or more. Verification follows AGENTS.md: build and unit tests for each issue, new UI tests compiled with `ui-typecheck`, two-Mac checks run by the user.
 
-### T1 View mechanism, three built-ins, remote (L, about 6 issues)
+### T1 View mechanism, three built-ins, command-backed views, remote (L, about 7 issues)
 
 | Piece | Problem | Size |
 |---|---|---|
@@ -328,8 +413,9 @@ Sizes: S is one small issue, M is two or three, L is four or more. Verification 
 | V1.4 | A view can't run on a server (Belfry create with bootstrap and labels, end on close, orphan sweep, source rules, restore by restart) | M |
 | V1.5 | No built-in views: `memory`, `issues`, `git-graph`, with `--once` and `--json`, idle-cheap redraws and the authoring rules | M |
 | V1.6 | No `tuiViews` flag, Settings › Views section, Help page or Concepts entry | S |
+| V1.7 | No command-backed views (§2.11): `command`, `opens`, `install-macos`/`install-linux` fields and `.view` files; the login-shell `command -v` probe, locally and in the remote bootstrap; the in-Pane *not installed* message naming the install command; the built-in command-backed manifests from open question 14; and the Help page *Terminal views: what to install* (§3.1's tools grouped by use, with macOS and Linux install commands), linked from Settings › Views. Docs and Settings only: no prompt, no banner, no install offer, and Batty never installs anything | M |
 
-Exit: on the MacBook, `batty pane split --view memory` beside a local Tab, and `--view git-graph --server cameron` in a remote Project, both following a Theme change. Closing ends the server terminal.
+Exit: on the MacBook, `batty pane split --view memory` beside a local Tab, and `--view git-graph --server cameron` in a remote Project, both following a Theme change. Closing ends the server terminal. `batty pane split --view markdown -- README.md` renders with glow when it is installed, and shows *glow isn't installed on this Mac · `brew install glow`* when it isn't.
 
 ### T2 Catalog (L, about 6 to 8 issues)
 
@@ -371,3 +457,4 @@ Each has a recommended default that the plan assumes.
 11. **Release target.** *Recommended:* T1 on `main` behind `tuiViews` once 1.6.0 ships, released in 1.8.0, since 1.7.0 already carries remote native views and Logs.
 12. **Run/repeat and the Linux service back ends.** *Recommended:* drop them (close #0887 and the Belfry R6 issues as superseded, after the user confirms). Linux servers get Terminal Views.
 13. **Belfry asks** (display title, signal route, create burst). *Recommended:* file all three in Belfry when T1 is planned. Only the burst affects T1's remote-Project exit check.
+14. **Which tools get built-in command-backed manifests?** *Recommended:* two, `markdown` (glow, `glow -p {file}`) and `logs-lnav` (lnav, `lnav` or `lnav {file}`), each shown dimmed as *not installed* in Batty's lists when the login-shell probe doesn't find its tool (§2.11), and opening it then shows the install command in the Pane. Every other tool in §3.1 is documented only, on the Help page *Terminal views: what to install*, with a copyable `.view` example the user can drop into their views folder. Settings › Views links to that page. No prompts, no banners, and Batty never installs anything.
