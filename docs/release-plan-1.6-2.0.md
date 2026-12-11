@@ -126,6 +126,7 @@ must first remove the hand-installed `co.sstools.belfry-host` agent on the minis
 | M3 Prod preview and docs | #0838, #0840 | #0838 also needs the `scripts/` change for BattyGateway |
 | User requests | #0924 (pick a Session's color and symbol once it settles in a project folder, with Foundation Models and a deterministic fallback; Settings opt-in, off by default), #0928 (the pick silently does nothing in a plain folder, a repository subfolder or a split Session, and logs no skip reason; the user decided 2026-12-10 it is on by default, 1.6.0) | off the critical path; moves to 1.6.x if it slips; #0928 lands with or right after #0924 |
 | Later | #0835 (OIDC, once a server requires it), #0841 (Scripting docs, 1.6.x), #0926 (a shell that exits before `PaneView` wires `onClose` leaves a dead Tab open, from #0749's plan, low, 1.6.x) | |
+| Test reliability | #0929 (the CPU-time plausibility test in `ProcessInspectorTests` fails full `./build.sh unit` runs under load; compare with a same-process CPU clock instead of a fixed 60 s budget, 1.6.0) | blocks a clean release preflight run; fast tier only |
 | Belfry (its repo) | 0021, 0022, 0023, 0024, 0025, 0026, then 0027 tag with the user | |
 
 Superseded by M2, for the user to close or rewrite: #0695, #0727, #0728, #0729, #0730, #0731, #0732.
