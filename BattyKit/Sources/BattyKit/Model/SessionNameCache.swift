@@ -97,7 +97,7 @@ public final class SessionNameCache {
     private let fileManager: FileManager
     private let debounce: Duration
     private let clock: () -> Date
-    private let homeDirectory: String
+    let homeDirectory: String
     private let temporaryDirectory: String
     @ObservationIgnored private var pendingSaveTask: Task<Void, Never>?
 

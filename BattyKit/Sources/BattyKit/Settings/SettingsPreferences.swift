@@ -101,7 +101,7 @@ public enum SettingsPreference {
     public static let defaultAutoNameFromFiles: Bool = true
     public static let defaultAutoNameWithAI: Bool = true
     public static let defaultAutoSymbolWithAI: Bool = false
-    public static let defaultAutoAppearanceWithAI: Bool = false
+    public static let defaultAutoAppearanceWithAI: Bool = true
     public static let defaultSummarizeNotificationsWithAI: Bool = true
     public static let defaultCaptureBellFeedData: Bool = false
     public static let defaultBackgroundImageFit: String = BackgroundImageFit.cover.rawValue

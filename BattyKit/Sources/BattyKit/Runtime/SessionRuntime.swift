@@ -108,6 +108,10 @@ public final class SessionRuntime: Identifiable {
     /// `true` once the settle pick (#0924) chose this Session's color and
     /// symbol, so it never picks again. Set only by that pick and by restore.
     @ObservationIgnored var appearancePicked = false
+    /// Folders and project roots the settle pick already asked the model
+    /// about, so each costs at most one call per Session whatever the
+    /// answer. Not saved; a relaunch may try once more.
+    @ObservationIgnored var appearanceTriedFolders: Set<String> = []
     /// The symbol the settle pick chose, kept so a later `cd` doesn't return
     /// the Session to the dot. Set only by that pick, by restore, and
     /// cleared by Reset Symbol.

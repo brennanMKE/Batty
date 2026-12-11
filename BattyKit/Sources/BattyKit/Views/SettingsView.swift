@@ -116,7 +116,7 @@ private struct GeneralSettingsView: View {
                     .disabled(!aiNamingSupported || autoAppearanceWithAI)
                 if aiNamingSupported {
                     Text(autoAppearanceWithAI
-                        ? "Included in the color and symbol choice below."
+                        ? "Included in the color and symbol choice below. Turn that off to choose symbols on every directory change."
                         : "Applies when the shell changes directory. Manual renames and chosen symbols always win.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -124,7 +124,7 @@ private struct GeneralSettingsView: View {
                 Toggle("Use Apple Intelligence to pick a color and symbol for each session", isOn: $autoAppearanceWithAI)
                     .disabled(!aiNamingSupported)
                 if aiNamingSupported {
-                    Text("Once a session stays in a project folder for 10 seconds, picks a color no other open session uses and a symbol that fits the project. Happens once per session. Colors and symbols you choose always win.")
+                    Text("Once a session stays in a project folder (a git repository or a folder with a project file) for 10 seconds, picks a color no other open session uses and a symbol that fits the project. Happens once per session. Colors and symbols you choose always win.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -120,7 +120,7 @@ public final class FoundationModelsAppearanceSuggester: SessionAppearanceSuggest
         }
         let elapsed = Date().timeIntervalSince(start)
         let confidence = SymbolConfidence(rawValue: answer.confidence.rawValue) ?? .low
-        logger.info("appearance for \(path, privacy: .public): color \(answer.color.rawValue, privacy: .public), symbol \(answer.symbol.rawValue, privacy: .public) (\(confidence.rawValue, privacy: .public)) (\(elapsed, format: .fixed(precision: 1))s)")
+        logger.info("appearance: color \(answer.color.rawValue, privacy: .public), symbol \(answer.symbol.rawValue, privacy: .public) (\(confidence.rawValue, privacy: .public)) (\(elapsed, format: .fixed(precision: 1))s)")
         return SessionAppearanceSuggestion(
             color: Self.color(named: answer.color.rawValue),
             symbol: SessionSymbolSuggestion.make(choiceName: answer.symbol.rawValue, confidence: confidence)

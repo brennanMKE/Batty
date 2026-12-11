@@ -81,6 +81,10 @@ public final class AppStateStore {
     /// One settle timer, then model request, per Session, tagged with the
     /// cwd it waits on.
     @ObservationIgnored var appearanceSettleTasks: [UUID: (path: String, task: Task<Void, Never>)] = [:]
+    /// The last settle-pick decision logged per Session, so a repeat
+    /// report of the same folder doesn't log again. The folder is only a
+    /// dedupe key; it is never logged.
+    @ObservationIgnored var appearanceLastLog: [UUID: (cwd: String, reason: String)] = [:]
     /// AI notification summarizer (#0246). Nil disables summarization. The
     /// app delegate wires `FoundationModelsNotificationSummarizer.makeIfAvailable()`.
     @ObservationIgnored public var notificationSummarizer: NotificationSummarizing?
@@ -3338,6 +3342,7 @@ public final class AppStateStore {
             self?.cancelNameSuggestion(forSessionID: id)
             self?.cancelSymbolSuggestion(forSessionID: id)
             self?.cancelAppearanceSettle(forSessionID: id)
+            self?.appearanceLastLog[id] = nil
         }
         window.selectionThemeHandler = { [weak self] window in
             self?.applySelectionTheme(for: window)

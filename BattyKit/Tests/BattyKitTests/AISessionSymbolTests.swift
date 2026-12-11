@@ -37,6 +37,7 @@ final class AISessionSymbolTests {
         let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
         store.nameSuggester = nil
         store.preferences.set(false, forKey: SettingsPreference.autoNameWithAIKey)
+        store.preferences.set(false, forKey: SettingsPreference.autoAppearanceWithAIKey)
         if enable {
             store.preferences.set(true, forKey: SettingsPreference.autoSymbolWithAIKey)
         }
@@ -90,6 +91,16 @@ final class AISessionSymbolTests {
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths.isEmpty)
         #expect(session.sessionSymbolName == nil)
+    }
+
+    @Test func appearanceDefaultOnSuppressesOldToggle() throws {
+        let fake = pick(.package, .high)
+        let (store, _) = makeStore(fake)
+        store.preferences.removeObject(forKey: SettingsPreference.autoAppearanceWithAIKey)
+        let session = store.sessions[0]
+        move(session, to: try spmFolder(), in: store)
+        #expect(store.symbolSuggestionTasks[session.id] == nil)
+        #expect(fake.requestedPaths.isEmpty)
     }
 
     @Test func highConfidenceAgreeingPickIsApplied() async throws {

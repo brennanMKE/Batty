@@ -48,10 +48,13 @@ so availability is checked in layers:
      choose session symbols" (`autoSymbolWithAIKey`). Defaults to **off**.
    - Settings → General → Session Naming → "Use Apple Intelligence to pick
      a color and symbol for each session" (`autoAppearanceWithAIKey`).
-     Defaults to **off**. While it is on, the symbols toggle above is shown
-     disabled with "Included in the color and symbol choice below."
+     Defaults to **on** (the user's decision, #0928; an exception to
+     progressive disclosure). While it is on, the symbols toggle above is
+     shown disabled with "Included in the color and symbol choice below.
+     Turn that off to choose symbols on every directory change."
 
-   The first two default to **on**. Their `resolved…()` accessors return the default
+   Names, summaries and the color-and-symbol pick default to **on**; the
+   symbols toggle defaults to **off**. Their `resolved…()` accessors return the default
    when the key has never been written. Before macOS 26 the toggles are
    disabled and show "Requires macOS 26". They check only the OS version,
    not whether the model is actually available.
@@ -184,20 +187,33 @@ detects it (`ProjectNameResolver.Resolver.matchedRuleID`), or it holds
 ## Session colors and symbols on settle
 
 With "Use Apple Intelligence to pick a color and symbol for each session"
-on (#0924), a plain Session that **settles** gets one pick of a color and a
+on (#0924, on by default since #0928), a plain Session that **settles** gets one pick of a color and a
 symbol.
 
 - **Settle.** Every anchor-cwd report calls
-  `AppStateStore.scheduleAppearanceSettle`. When the folder has a project
-  signal (the same rule as Session symbols), a timer of
+  `AppStateStore.scheduleAppearanceSettle`. When the folder counts as a
+  project (`ProjectFolderSignal`, below), a timer of
   `appearanceSettleInterval` (10 s) starts on the injected
   `appearanceClock`. A report for the same folder keeps the timer; a
   different folder restarts it; closing the Session or making it
   ineligible cancels it.
+- **Project folders** (`ProjectFolderSignal.resolve`). A folder counts
+  when it has a project-file rule match, is a git root (a `.git`
+  directory or file, so a worktree counts), or is inside a git work tree.
+  Broader than #0725's `hasProjectSignal`, which is unchanged. The walk up
+  lists nothing: it reads each ancestor's volume identifier and checks for
+  `<ancestor>/.git`. The git root it finds is then listed, for its rule and
+  as the folder shown to the model. The walk stops before
+  the home folder (a dotfiles repository at `~` doesn't make everything a
+  project), at `/`, at a volume boundary, and doesn't run on a non-local
+  volume. The model is shown the project root: the cwd when it has a
+  project file, otherwise the git root, whose rule (if any) feeds the
+  symbol gate. The repository name comes from the git root.
 - **Hands off.** The whole Session is skipped when it has a pinned color
   or symbol, came from a Project, its folder has a remembered color or
-  symbol, it declined the AI symbol (Reset Symbol), or it has more than
-  one Pane. This is checked when the timer starts, when it fires, and
+  symbol, or it has more than one Pane. Reset Symbol declines the pick
+  only in the folder where it was pressed (`declinedAISymbolCWD == cwd`),
+  as #0725 does. This is checked when the timer starts, when it fires, and
   again when the answer arrives.
 - **Inputs.** The folder path, the top-level listing, `readFile`
   excerpts, the git remote's repository name only
@@ -215,8 +231,16 @@ symbol.
   `SessionNameCache`, so a new Session in the same folder gets its own
   pick. A `cd` keeps it (`applySessionSymbol` ranks the picked symbol
   below a remembered one and above the AI symbol). Reset Symbol returns the
-  dot for good. A `nil` answer (model unavailable or failed) leaves the
-  Session unpicked, so a later settle can try again. Turning the toggle
+  dot for good.
+- **One model call per folder per Session.** The cwd and the project root
+  go into `SessionRuntime.appearanceTriedFolders` just before the model is
+  called, whatever the answer, and a recorded folder or root never starts
+  another timer in that Session, so subfolders of one repository share one
+  call and an unavailable model isn't asked again on every prompt. A `nil`
+  answer (model unavailable or failed), or one that changes neither the
+  color nor the symbol (the color resolves to the Session's own and the
+  gate drops the symbol), leaves the Session unpicked, so a settle in
+  another project can still try. Turning the toggle
   off stops new picks but keeps the ones shown. The BattyHost layout
   snapshot keeps both fields, so a restored Session is not re-picked.
   Save as Project starts from the picked color and symbol, like any
@@ -224,6 +248,14 @@ symbol.
 - **Two toggles.** With only the symbols toggle on, #0725 runs as before.
   With the new one on, `aiSymbolName` returns `nil` without a request, so
   a folder gets one model call, not two.
+- **Logging.** Every decision logs one `notice` line, `settle pick <reason>
+  session=<id>`, with no folder path or repository name, once per change of
+  folder or reason in a Session. Reasons: `toggle-off`, `no-suggester`,
+  `picked`, `multi-pane`, `project-session`, `pinned`, `declined`,
+  `not-project`, `remembered`, `tried`, `moved`, `model-unavailable`,
+  `no-change` (with the model's color, symbol, confidence and rule id) and
+  `applied` (with the color and symbol). See them with
+  `log show --last 5m --predicate 'category == "AppStateStore+SessionAppearance"'`.
 
 ## Bell summaries
 

@@ -48,9 +48,7 @@ enum GitRepositoryName {
         guard let data = try? handle.read(upToCount: maxConfigBytes),
               let text = String(data: data, encoding: .utf8) else { return nil }
         let name = parse(config: text)
-        if let name {
-            logger.debug("repository name \(name, privacy: .public) for \(path, privacy: .public)")
-        }
+        logger.debug("repository name \(name == nil ? "not found" : "found", privacy: .public)")
         return name
     }
 

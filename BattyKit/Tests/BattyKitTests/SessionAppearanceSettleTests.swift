@@ -45,7 +45,7 @@ final class SessionAppearanceSettleTests {
 
     private func makeStore(
         _ fake: FakeAppearanceSuggester?,
-        enable: Bool = true
+        enable: Bool? = true
     ) -> (AppStateStore, TestClock, URL) {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("batty-appearance-\(UUID().uuidString)")
@@ -56,8 +56,8 @@ final class SessionAppearanceSettleTests {
         store.nameSuggester = nil
         store.symbolSuggester = nil
         store.preferences.set(false, forKey: SettingsPreference.autoNameWithAIKey)
-        if enable {
-            store.preferences.set(true, forKey: SettingsPreference.autoAppearanceWithAIKey)
+        if let enable {
+            store.preferences.set(enable, forKey: SettingsPreference.autoAppearanceWithAIKey)
         }
         store.appearanceSuggester = fake
         let clock = TestClock()
@@ -80,6 +80,12 @@ final class SessionAppearanceSettleTests {
     }
 
     private func spmFolder() throws -> String { try folder(["Package.swift"]) }
+
+    /// A repository root at the returned path, with `subfolder` made inside it.
+    private func repository(_ entries: [String] = [], subfolder: String) throws -> (repo: String, cwd: String) {
+        let repo = try folder(entries, directories: [".git", subfolder])
+        return ((repo as NSString).standardizingPath, (repo as NSString).appendingPathComponent(subfolder))
+    }
     private func cargoFolder() throws -> String { try folder(["Cargo.toml"]) }
 
     private func move(_ session: SessionRuntime, to cwd: String, in store: AppStateStore) {
@@ -98,8 +104,25 @@ final class SessionAppearanceSettleTests {
 
     // MARK: - Toggle
 
-    @Test func autoAppearanceWithAIDefaultsOff() {
+    @Test func autoAppearanceWithAIDefaultsOn() {
+        #expect(SettingsPreference.resolvedAutoAppearanceWithAI(defaults: testDefaults.defaults) == true)
+    }
+
+    @Test func storedFalseTurnsAppearanceOff() {
+        testDefaults.defaults.set(false, forKey: SettingsPreference.autoAppearanceWithAIKey)
         #expect(SettingsPreference.resolvedAutoAppearanceWithAI(defaults: testDefaults.defaults) == false)
+    }
+
+    @Test func unsetKeyStartsSettle() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .package))
+        let (store, clock, _) = makeStore(fake, enable: nil)
+        #expect(store.preferences.object(forKey: SettingsPreference.autoAppearanceWithAIKey) == nil)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.pink.rawValue
+        move(session, to: try spmFolder(), in: store)
+        try await settle(store, clock, session)
+        #expect(session.colorIndex == SessionColor.teal.rawValue)
+        #expect(session.appearancePicked)
     }
 
     @Test func toggleOffMakesNoRequest() throws {
@@ -308,24 +331,155 @@ final class SessionAppearanceSettleTests {
         let (store, clock, _) = makeStore(fake)
         let session = store.sessions[0]
         session.colorIndex = SessionColor.pink.rawValue
-        move(session, to: try spmFolder(), in: store)
+        let dir = try spmFolder()
+        move(session, to: dir, in: store)
         try await settle(store, clock, session)
         #expect(fake.requests.count == 1)
         #expect(session.colorIndex == SessionColor.pink.rawValue)
         #expect(session.sessionSymbolName == nil)
         #expect(!session.appearancePicked)
+        move(session, to: dir, in: store)
+        #expect(store.appearanceSettleTasks[session.id] == nil)
+        #expect(clock.pendingCount == 0)
+        #expect(fake.requests.count == 1)
     }
 
     @Test func disagreeingSymbolKeepsDotButAppliesColor() async throws {
         let fake = FakeAppearanceSuggester(answer(.teal, .game))
         let (store, clock, _) = makeStore(fake)
         let session = store.sessions[0]
+        session.colorIndex = SessionColor.pink.rawValue
         move(session, to: try spmFolder(), in: store)
         try await settle(store, clock, session)
         #expect(session.colorIndex == SessionColor.teal.rawValue)
         #expect(session.sessionSymbolName == nil)
         #expect(session.pickedSymbolName == nil)
         #expect(session.appearancePicked)
+    }
+
+    // MARK: - Project folders
+
+    @Test func subfolderOfRepositorySettles() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .package))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.pink.rawValue
+        let (repo, cwd) = try repository(subfolder: "docs")
+        move(session, to: cwd, in: store)
+        try await settle(store, clock, session)
+        #expect(fake.requests.map(\.path) == [repo])
+        #expect(session.colorIndex == SessionColor.teal.rawValue)
+        #expect(session.appearancePicked)
+    }
+
+    @Test func gitRootWithoutReadmeSettles() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .package))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.pink.rawValue
+        let dir = try folder([], directories: [".git"])
+        move(session, to: dir, in: store)
+        try await settle(store, clock, session)
+        #expect(fake.requests.map(\.path) == [dir])
+        #expect(session.colorIndex == SessionColor.teal.rawValue)
+        #expect(session.sessionSymbolName == ProjectSymbol.package.systemName)
+        #expect(session.appearancePicked)
+    }
+
+    @Test func requestCarriesRepositoryNameFromGitRoot() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .package))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        let (repo, cwd) = try repository(subfolder: "Sources")
+        let config = """
+            [remote "origin"]
+            \turl = git@github.com:owner/gadget.git
+            """
+        try Data(config.utf8).write(to: URL(fileURLWithPath: repo).appendingPathComponent(".git/config"))
+        move(session, to: cwd, in: store)
+        try await settle(store, clock, session)
+        #expect(fake.requests.first?.repositoryName == "gadget")
+    }
+
+    @Test func plainFolderMakesNoRequest() throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .package))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        move(session, to: try folder(["notes.txt"]), in: store)
+        expectNoSettle(store, clock, fake, session)
+    }
+
+    // MARK: - No-change picks
+
+    @Test func noChangePickDoesNotConsumeThePick() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .game))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.teal.rawValue
+        move(session, to: try spmFolder(), in: store)
+        try await settle(store, clock, session)
+        #expect(fake.requests.count == 1)
+        #expect(!session.appearancePicked)
+        #expect(session.colorIndex == SessionColor.teal.rawValue)
+        #expect(session.sessionSymbolName == nil)
+
+        fake.result = answer(.violet, .hammer)
+        move(session, to: try cargoFolder(), in: store)
+        try await settle(store, clock, session)
+        #expect(fake.requests.count == 2)
+        #expect(session.colorIndex == SessionColor.violet.rawValue)
+        #expect(session.sessionSymbolName == ProjectSymbol.hammer.systemName)
+        #expect(session.appearancePicked)
+    }
+
+    @Test func unchangedSymbolAndColorIsNoChange() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .package))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.teal.rawValue
+        move(session, to: try spmFolder(), in: store)
+        // Set after the move: a cd recomputes the shown symbol.
+        session.sessionSymbolName = ProjectSymbol.package.systemName
+        try await settle(store, clock, session)
+        #expect(fake.requests.count == 1)
+        #expect(!session.appearancePicked)
+        #expect(session.colorIndex == SessionColor.teal.rawValue)
+        #expect(session.sessionSymbolName == ProjectSymbol.package.systemName)
+    }
+
+    @Test func noChangeFolderIsNotRetried() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .game))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.teal.rawValue
+        let dir = try spmFolder()
+        move(session, to: dir, in: store)
+        try await settle(store, clock, session)
+        #expect(!session.appearancePicked)
+        move(session, to: dir, in: store)
+        #expect(store.appearanceSettleTasks[session.id] == nil)
+        move(session, to: try folder(["notes.txt"]), in: store)
+        move(session, to: dir, in: store)
+        #expect(store.appearanceSettleTasks[session.id] == nil)
+        #expect(clock.pendingCount == 0)
+        #expect(fake.requests.count == 1)
+    }
+
+    @Test func subfoldersOfOneRepositoryShareOneCall() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .game))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.teal.rawValue
+        let (repo, docs) = try repository(["Package.swift"], subfolder: "docs")
+        let sources = (repo as NSString).appendingPathComponent("Sources")
+        try FileManager.default.createDirectory(atPath: sources, withIntermediateDirectories: true)
+        move(session, to: docs, in: store)
+        try await settle(store, clock, session)
+        #expect(!session.appearancePicked)
+        move(session, to: sources, in: store)
+        #expect(store.appearanceSettleTasks[session.id] == nil)
+        #expect(clock.pendingCount == 0)
+        #expect(fake.requests.count == 1)
     }
 
     // MARK: - Hands off
@@ -412,6 +566,18 @@ final class SessionAppearanceSettleTests {
         move(session, to: dir, in: store)
         expectNoSettle(store, clock, fake, session)
         #expect(session.colorIndex == SessionColor.pink.rawValue)
+    }
+
+    @Test func declinedInOtherFolderStillPicks() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, .package))
+        let (store, clock, _) = makeStore(fake)
+        let session = store.sessions[0]
+        session.colorIndex = SessionColor.pink.rawValue
+        session.declinedAISymbolCWD = try spmFolder()
+        move(session, to: try spmFolder(), in: store)
+        try await settle(store, clock, session)
+        #expect(session.colorIndex == SessionColor.teal.rawValue)
+        #expect(session.appearancePicked)
     }
 
     @Test func multiPaneSessionUntouched() throws {
