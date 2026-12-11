@@ -30,4 +30,20 @@ struct PTYHostGateTests {
         testDefaults.defaults.set(true, forKey: SettingsPreference.keepTerminalsRunningKey)
         #expect(SettingsPreference.ptyHostEnabled(flags: on, defaults: testDefaults.defaults))
     }
+
+    @Test func prodGateOffWithOptInUnset() {
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:])
+        #expect(prod.ptyHost)
+        #expect(!SettingsPreference.ptyHostEnabled(flags: prod, defaults: testDefaults.defaults))
+    }
+
+    @Test func prodGateOnWithOptIn() {
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        testDefaults.defaults.set(true, forKey: SettingsPreference.keepTerminalsRunningKey)
+        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:])
+        #expect(SettingsPreference.ptyHostEnabled(flags: prod, defaults: testDefaults.defaults))
+    }
 }

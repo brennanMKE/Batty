@@ -26,10 +26,10 @@ struct FeatureFlagsTests {
         #expect(!FeatureFlags.current.sharedProjectImages)
     }
 
-    @Test func ptyHostOnInBetaOffInProd() {
+    @Test func ptyHostOnInBothVariants() {
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).ptyHost)
-        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).ptyHost)
-        #expect(!FeatureFlags.current.ptyHost)
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).ptyHost)
+        #expect(FeatureFlags.current.ptyHost)
     }
 
     @Test func ptyHostOffForUnknownBundle() {
@@ -45,9 +45,18 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [FeatureFlags.uiTestForcePTYHostOffVar: "1"]).ptyHost)
     }
 
+    @Test func uiTestOverrideForcesPTYHostOffInProd() {
+        let forceOff = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForcePTYHostOffVar: "1"]
+        let prod = ServiceNames.Variant.prod.appBundleIdentifier
+        #expect(!FeatureFlags.resolved(bundleIdentifier: prod, environment: forceOff).ptyHost)
+        #expect(FeatureFlags.resolved(bundleIdentifier: prod, environment: [FeatureFlags.uiTestForcePTYHostOffVar: "1"]).ptyHost)
+    }
+
     @Test func uiTestOverrideCannotForcePTYHostOn() {
-        let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForcePTYHostOffVar: "0"]
-        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: env).ptyHost)
+        for value in ["0", "1"] {
+            let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForcePTYHostOffVar: value]
+            #expect(!FeatureFlags.resolved(bundleIdentifier: "com.example.other", environment: env).ptyHost)
+        }
     }
 
     @Test func remoteTerminalsOnInBetaOffInProd() {

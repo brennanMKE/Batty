@@ -20,12 +20,14 @@ final class HostSettingsModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let connect: @MainActor () -> Void
     @ObservationIgnored private let quitGuard: HostQuitGuard
+    @ObservationIgnored let variant: ServiceNames.Variant
 
     init(
         agent: any HostAgentControlling,
         statusModel: HostClientStatusModel,
         defaults: UserDefaults = .standard,
         quitGuard: HostQuitGuard = .shared,
+        variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod,
         connect: @escaping @MainActor () -> Void = {
             HostClient.shared.start()
             HostSessionPersistence.shared.startPersisting(store: .shared)
@@ -36,6 +38,7 @@ final class HostSettingsModel {
         self.defaults = defaults
         self.connect = connect
         self.quitGuard = quitGuard
+        self.variant = variant
         self.isOn = defaults.bool(forKey: SettingsPreference.keepTerminalsRunningKey)
         self.agentState = agent.state
         self.pretendNextProtocol = defaults.integer(forKey: HostClient.protocolOverrideKey) > HostProtocolVersion.current
@@ -46,6 +49,12 @@ final class HostSettingsModel {
     }
 
     var isEmbedded: Bool { agent.isEmbedded }
+
+    /// The running app's name, for the Login Items approval line.
+    var appName: String { variant.appProductName }
+
+    /// The "Pretend protocol" toggle is a testing aid, shown in Beta only.
+    var showsProtocolTestingAid: Bool { variant == .beta }
 
     var showsApprovalGuidance: Bool {
         isOn && agentState == .requiresApproval

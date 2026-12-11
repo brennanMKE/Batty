@@ -14,8 +14,7 @@ struct HostTerminalSettings: View {
     }
 }
 
-/// Settings › Advanced › Terminals (#0696, Beta only, behind
-/// `FeatureFlags.ptyHost`).
+/// Settings › Advanced › Terminals (#0696, behind `FeatureFlags.ptyHost`).
 struct HostTerminalSettingsSection: View {
     let model: HostSettingsModel
     @State private var confirmingKill = false
@@ -32,7 +31,7 @@ struct HostTerminalSettingsSection: View {
                     .foregroundStyle(.secondary)
                 if model.showsApprovalGuidance {
                     HStack {
-                        Text("Allow Batty Beta in System Settings › General › Login Items.")
+                        Text("Allow \(model.appName) in System Settings › General › Login Items.")
                             .font(.caption)
                         Spacer()
                         Button("Open Login Items") { model.openLoginItems() }
@@ -81,10 +80,12 @@ struct HostTerminalSettingsSection: View {
             Button("Re-register Helper") { model.reRegister() }
             Button("Kill Helper…") { confirmingKill = true }
         }
-        Toggle("Pretend protocol v\(HostProtocolVersion.current + 1) (next launch)", isOn: Binding(
-            get: { model.pretendNextProtocol },
-            set: { model.setPretendNextProtocol($0) }
-        ))
+        if model.showsProtocolTestingAid {
+            Toggle("Pretend protocol v\(HostProtocolVersion.current + 1) (next launch)", isOn: Binding(
+                get: { model.pretendNextProtocol },
+                set: { model.setPretendNextProtocol($0) }
+            ))
+        }
     }
 
     static func describe(_ status: HostClient.Status) -> String {

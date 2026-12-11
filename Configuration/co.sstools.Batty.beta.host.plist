@@ -3,8 +3,9 @@
 <plist version="1.0">
 <dict>
 	<!--
-	#0696 experiment: Beta's PTY host LaunchAgent (BattyHost). Prod ships
-	none. Registered only from Settings when the user opts in.
+	Beta's PTY host LaunchAgent (BattyHost). Prod's is
+	co.sstools.Batty.host.plist. Registered only when the user opts in from
+	Settings.
 
 	Four strings must stay byte-identical (the broker's "four-string rule"):
 	this filename (minus .plist), the Label, the MachServices key minus

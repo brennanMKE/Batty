@@ -16,29 +16,47 @@ nonisolated struct HostAgentPlistTests {
         return try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     }
 
-    @Test func betaHostPlistMatchesServiceNames() throws {
-        let plist = try Self.plist(ServiceNames.hostAgentPlistName(for: .beta))
-        #expect(plist["Label"] as? String == ServiceNames.hostLabel(for: .beta))
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func hostPlistMatchesServiceNames(variant: ServiceNames.Variant) throws {
+        let plist = try Self.plist(ServiceNames.hostAgentPlistName(for: variant))
+        #expect(plist["Label"] as? String == ServiceNames.hostLabel(for: variant))
         let machServices = try #require(plist["MachServices"] as? [String: Any])
-        #expect(Array(machServices.keys) == [ServiceNames.hostMachService(for: .beta)])
+        #expect(Array(machServices.keys) == [ServiceNames.hostMachService(for: variant)])
         #expect(plist["BundleProgram"] as? String == ServiceNames.hostBundleProgram)
     }
 
-    @Test func hostPlistHasNoKeepAliveOrRunAtLoad() throws {
-        let plist = try Self.plist(ServiceNames.hostAgentPlistName(for: .beta))
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func hostPlistHasNoKeepAliveOrRunAtLoad(variant: ServiceNames.Variant) throws {
+        let plist = try Self.plist(ServiceNames.hostAgentPlistName(for: variant))
         #expect(plist["KeepAlive"] == nil)
         #expect(plist["RunAtLoad"] == nil)
     }
 
-    @Test func hostPlistIsInteractiveAndAbandonsItsGroup() throws {
-        let plist = try Self.plist(ServiceNames.hostAgentPlistName(for: .beta))
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func hostPlistIsInteractiveAndAbandonsItsGroup(variant: ServiceNames.Variant) throws {
+        let plist = try Self.plist(ServiceNames.hostAgentPlistName(for: variant))
         #expect(plist["ProcessType"] as? String == "Interactive")
         #expect(plist["AbandonProcessGroup"] as? Bool == true)
     }
 
-    @Test func noProdHostPlistExists() {
-        let path = Self.configuration.appending(path: ServiceNames.hostAgentPlistName(for: .prod)).path(percentEncoded: false)
-        #expect(!FileManager.default.fileExists(atPath: path))
+    @Test func prodAndBetaHostPlistsDoNotShareALabelOrMachServicesKey() throws {
+        let prod = try Self.plist(ServiceNames.hostAgentPlistName(for: .prod))
+        let beta = try Self.plist(ServiceNames.hostAgentPlistName(for: .beta))
+        let prodLabel = try #require(prod["Label"] as? String)
+        let betaLabel = try #require(beta["Label"] as? String)
+        #expect(prodLabel != betaLabel)
+        let prodKeys = Set(try #require(prod["MachServices"] as? [String: Any]).keys)
+        let betaKeys = Set(try #require(beta["MachServices"] as? [String: Any]).keys)
+        #expect(prodKeys.isDisjoint(with: betaKeys))
+    }
+
+    @Test func embedHostPhaseListsBothHostPlists() throws {
+        let pbxproj = Self.configuration.deletingLastPathComponent()
+            .appending(path: "Batty.xcodeproj/project.pbxproj", directoryHint: .notDirectory)
+        let text = try String(contentsOf: pbxproj, encoding: .utf8)
+        for variant in ServiceNames.Variant.allCases {
+            #expect(text.contains("Configuration/\(ServiceNames.hostAgentPlistName(for: variant))"))
+        }
     }
 }
 

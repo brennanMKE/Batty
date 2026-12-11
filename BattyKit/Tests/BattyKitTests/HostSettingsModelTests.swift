@@ -37,8 +37,8 @@ struct HostSettingsModelTests {
     private let testDefaults = TestDefaults()
     private var defaults: UserDefaults { testDefaults.defaults }
 
-    private func model(agent: FakeHostAgent, client: HostClient = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard), connects: (() -> Void)? = nil) -> HostSettingsModel {
-        HostSettingsModel(agent: agent, statusModel: HostClientStatusModel(client: client), defaults: defaults, quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), connect: { connects?() })
+    private func model(agent: FakeHostAgent, client: HostClient = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard), variant: ServiceNames.Variant = .beta, connects: (() -> Void)? = nil) -> HostSettingsModel {
+        HostSettingsModel(agent: agent, statusModel: HostClientStatusModel(client: client), defaults: defaults, quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), variant: variant, connect: { connects?() })
     }
 
     @Test func turningOnRegistersAndConnects() {
@@ -117,5 +117,15 @@ struct HostSettingsModelTests {
     @Test func sectionHiddenWithFlagOff() {
         #expect(!HostSettingsModel.sectionVisible(flags: FeatureFlags(sharedProjectImages: false, ptyHost: false)))
         #expect(HostSettingsModel.sectionVisible(flags: FeatureFlags(sharedProjectImages: false, ptyHost: true)))
+    }
+
+    @Test func approvalLineNamesTheRunningApp() {
+        #expect(model(agent: FakeHostAgent(), variant: .prod).appName == "Batty")
+        #expect(model(agent: FakeHostAgent(), variant: .beta).appName == "Batty Beta")
+    }
+
+    @Test func protocolTestingAidIsBetaOnly() {
+        #expect(model(agent: FakeHostAgent(), variant: .beta).showsProtocolTestingAid)
+        #expect(!model(agent: FakeHostAgent(), variant: .prod).showsProtocolTestingAid)
     }
 }

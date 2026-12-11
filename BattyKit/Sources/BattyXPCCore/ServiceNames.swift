@@ -132,12 +132,12 @@ public nonisolated enum ServiceNames {
     /// relative path inside their own bundle.
     public static let agentBundleProgram = "Contents/Resources/bin/BattyBroker"
 
-    // MARK: - BattyHost (#0696 experiment, Beta only)
+    // MARK: - BattyHost (#0696)
     //
     // The same four-string rule as the broker: the plist's filename, its
     // `Label`, its `MachServices` key and the name the app connects to.
-    // Only Beta embeds a host plist; Prod's names exist so the two can be
-    // checked never to collide.
+    // Each variant embeds its own host plist, so Prod and Beta never share a
+    // helper.
 
     /// `variant`'s host launch agent `Label`.
     public static func hostLabel(for variant: Variant) -> String {

@@ -88,7 +88,7 @@
 #   Sparkle's nested code -- so --notarize archives the Release
 #   configuration and runs -exportArchive (method developer-id), which
 #   re-signs nested code with a timestamp, then re-signs the embedded
-#   bin/BattyBroker and bin/batty and the app (#0273), exactly as
+#   bin/BattyBroker, bin/BattyHost and bin/batty and the app (#0273), exactly as
 #   scripts/release.sh does. It checks every Mach-O for a secure timestamp,
 #   hardened runtime and no get-task-allow, runs scripts/verify-profile.sh,
 #   builds and signs the DMG, and only then submits to Apple.
@@ -442,11 +442,11 @@ PLIST
 
     # Same reason as release.sh (#0273): bin/* are sealed as resources, so
     # -exportArchive does not necessarily re-sign them.
-    print "==> Re-signing embedded agent + CLI with the Developer ID identity (#0273)"
+    print "==> Re-signing embedded agents + CLI with the Developer ID identity (#0273)"
     local ENTITLEMENTS_PLIST="$WORK_ROOT/app-entitlements.plist"
     codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null > "$ENTITLEMENTS_PLIST" || true
     local rel_path bin_path
-    for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/batty"; do
+    for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/BattyHost" "Contents/Resources/bin/batty"; do
         bin_path="$APP_PATH/$rel_path"
         if [[ ! -f "$bin_path" ]]; then
             print -u2 "error: $rel_path missing from exported app"

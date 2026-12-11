@@ -5,12 +5,14 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "FeatureFlags")
 
-/// One `Bool` per unfinished feature: on in Batty Beta, off in Prod, with no
-/// other way to set it. See `docs/feature-flags.md`.
+/// One `Bool` per unfinished feature: on in Batty Beta, off in Prod unless
+/// noted, with no other way to set it. See `docs/feature-flags.md`.
 public nonisolated struct FeatureFlags: Sendable, Equatable {
     public var sharedProjectImages: Bool
-    /// #0696 experiment: Tabs run on a PTY Batty owns outside libghostty. Also
-    /// needs the user's opt-in, see `SettingsPreference.ptyHostEnabled`.
+    /// #0696: Tabs run on a PTY Batty owns outside libghostty. On in both
+    /// variants since #0837; still needs the user's opt-in, see
+    /// `SettingsPreference.ptyHostEnabled`. Deleted in the release that ships
+    /// 1.6.0.
     public var ptyHost: Bool
     /// #0825: the remote terminals client. Also needs the user's opt-in, see
     /// `SettingsPreference.remoteTerminalsEnabled`.
@@ -58,18 +60,18 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
         }
         let isBeta = variant == .beta
         return applyingUITestOverride(
-            FeatureFlags(sharedProjectImages: isBeta, ptyHost: isBeta, remoteTerminals: isBeta, remoteViews: isBeta),
+            FeatureFlags(sharedProjectImages: isBeta, ptyHost: true, remoteTerminals: isBeta, remoteViews: isBeta),
             environment: environment
         )
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from
-    /// the compile-time `ServiceNames.current`. Always off under `swift test`,
-    /// so code branching on it takes the flags as a parameter. The app never
+    /// the compile-time `ServiceNames.current`. Off under `swift test` (except
+    /// `ptyHost`, on in both variants), so code branching on it takes the flags as a parameter. The app never
     /// reads this; it uses `resolved(bundleIdentifier:)`.
     public static var current: FeatureFlags {
         let isBeta = ServiceNames.current == .beta
-        return FeatureFlags(sharedProjectImages: isBeta, ptyHost: isBeta, remoteTerminals: isBeta, remoteViews: isBeta)
+        return FeatureFlags(sharedProjectImages: isBeta, ptyHost: true, remoteTerminals: isBeta, remoteViews: isBeta)
     }
 
     public static func applyingUITestOverride(_ flags: FeatureFlags, environment: [String: String]) -> FeatureFlags {

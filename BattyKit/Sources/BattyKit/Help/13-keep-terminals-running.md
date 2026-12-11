@@ -10,7 +10,7 @@ Only Tabs you open after that run in the helper. Tabs that were already open sti
 
 ## The macOS notification and Login Items
 
-When you turn it on, macOS shows a notification that a background item was added for Batty. If macOS needs your approval, Settings shows "Allow Batty Beta in System Settings › General › Login Items." with an **Open Login Items** button (in a Beta build the item is named Batty Beta). Turn Batty on there. Until it is approved, new Tabs run inside Batty as usual.
+When you turn it on, macOS shows a notification that a background item was added for Batty. If macOS needs your approval, Settings shows "Allow Batty in System Settings › General › Login Items." (Batty Beta in a Beta build) with an **Open Login Items** button. Turn Batty on there. Until it is approved, new Tabs run inside Batty as usual.
 
 ## What keeps running
 

@@ -200,7 +200,7 @@ if [[ ! -d "$APP_PATH" ]]; then
     exit 1
 fi
 
-# #0273: Contents/Resources/bin/{BattyBroker,batty} are sealed as
+# #0273: Contents/Resources/bin/{BattyBroker,BattyHost,batty} are sealed as
 # *resources*, not nested code. -exportArchive's re-signing pass reaches
 # nested code (Contents/Frameworks/*, the main executable); a loose Mach-O
 # sitting under Resources/ is not that, and Archive-time signing (confirmed
@@ -208,7 +208,7 @@ fi
 # archive`) stamps them with whatever identity Automatic signing resolved
 # for that build -- Apple Development on a machine with no Developer ID
 # certificate, and unverified either way on one that has one, since export
-# behavior on loose resource binaries could not be tested here. Re-sign both
+# behavior on loose resource binaries could not be tested here. Re-sign each
 # explicitly with the same Developer ID identity/options the app itself was
 # just exported with, then re-sign the app bundle so its resource seal
 # (Contents/_CodeSignature/CodeResources) reflects the now-modified file
@@ -216,9 +216,9 @@ fi
 # against files it no longer recognizes. Re-signing something that turns out
 # to already be correctly signed is harmless and produces the same end
 # state, so this is safe regardless of what -exportArchive actually does.
-print "==> Re-signing embedded agent + CLI with the Developer ID identity (#0273)"
+print "==> Re-signing embedded agents + CLI with the Developer ID identity (#0273)"
 codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null > "$ENTITLEMENTS_PLIST" || true
-for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/batty"; do
+for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/BattyHost" "Contents/Resources/bin/batty"; do
     bin_path="$APP_PATH/$rel_path"
     if [[ ! -f "$bin_path" ]]; then
         print -u2 "error: $rel_path missing from exported app"
@@ -251,7 +251,7 @@ if ! "$SCRIPT_DIR/verify-profile.sh" "$APP_PATH"; then
 fi
 
 # Contents/Resources/bin is sealed as a *resource*, not nested code, so
-# --deep --strict above never inspects either binary dropped there — an
+# --deep --strict above never inspects any binary dropped there — an
 # ad-hoc-signed or timestamp-less CLI/agent would pass it silently and only
 # surface as a notarization rejection several minutes later, after the slow
 # submit-and-wait round trip below. Fail fast, before that cost, by
@@ -261,7 +261,7 @@ fi
 # unconditionally, but it stays as a genuine assertion rather than a
 # tautology — a future edit that removes or reorders the re-sign step would
 # still be caught here.
-print "==> Verifying embedded agent + CLI signatures directly (not covered by --deep --strict)"
+print "==> Verifying embedded agents + CLI signatures directly (not covered by --deep --strict)"
 APP_CS_OUT=$(codesign -dv "$APP_PATH" 2>&1)
 APP_TEAM=$(print -r -- "$APP_CS_OUT" | awk -F= '/^TeamIdentifier=/ { print $2 }')
 # `exit` inside the awk action would close the pipe while codesign is still
@@ -276,7 +276,7 @@ if [[ "$APP_AUTHORITY" != "$SIGN_IDENTITY" ]]; then
     print -u2 "       -exportArchive did not sign with the Developer ID identity requested above."
     exit 1
 fi
-for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/batty"; do
+for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/BattyHost" "Contents/Resources/bin/batty"; do
     bin_path="$APP_PATH/$rel_path"
     if [[ ! -f "$bin_path" ]]; then
         print -u2 "error: $rel_path missing from exported app"
