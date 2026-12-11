@@ -40,6 +40,9 @@ public nonisolated struct MemoryReading: Equatable, Sendable {
     /// False when the source doesn't report active, wired and compressed
     /// (a Linux server); those three are then 0 and not shown.
     public let hasBreakdown: Bool
+    /// Memory the kernel says is available for new work (Linux
+    /// `MemAvailable`); nil on macOS, which has no such figure.
+    public let availableBytes: UInt64?
 
     public init(
         totalBytes: UInt64,
@@ -49,7 +52,8 @@ public nonisolated struct MemoryReading: Equatable, Sendable {
         wiredBytes: UInt64,
         compressedBytes: UInt64,
         pressureLevel: PressureLevel,
-        hasBreakdown: Bool = true
+        hasBreakdown: Bool = true,
+        availableBytes: UInt64? = nil
     ) {
         self.totalBytes = totalBytes
         self.usedBytes = usedBytes
@@ -59,6 +63,7 @@ public nonisolated struct MemoryReading: Equatable, Sendable {
         self.compressedBytes = compressedBytes
         self.pressureLevel = pressureLevel
         self.hasBreakdown = hasBreakdown
+        self.availableBytes = availableBytes
     }
 
     public static let unavailable = MemoryReading(

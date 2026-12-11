@@ -17,6 +17,13 @@ struct SystemMemoryReaderTests {
         #expect(reading.usedBytes <= reading.totalBytes + reading.freeBytes)
     }
 
+    @Test func localReadingHasNoAvailable() throws {
+        var failureGate = FailureLogGate<MemoryReadFailure>()
+        let reading = try #require(SystemMemoryReader.current(failureGate: &failureGate))
+        #expect(reading.availableBytes == nil)
+        #expect(MemoryReading.unavailable.availableBytes == nil)
+    }
+
     @Test func pressureLevelMapsKnownKernelValuesAndFallsBackToUnknown() {
         #expect(MemoryReading.PressureLevel(rawValue: 1) == .normal)
         #expect(MemoryReading.PressureLevel(rawValue: 2) == .warn)

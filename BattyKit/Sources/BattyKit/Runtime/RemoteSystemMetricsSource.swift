@@ -209,7 +209,9 @@ public nonisolated enum HostSnapshotMapping {
             loadAverage: LoadAverage(oneMinute: s.load.one, fiveMinute: s.load.five, fifteenMinute: s.load.fifteen),
             processes: [],
             sampledAt: s.sampledAt,
-            hasThermalState: thermalState(s.thermal?.state) != nil
+            hasThermalState: thermalState(s.thermal?.state) != nil,
+            swap: s.swap.map { SwapReading(usedBytes: $0.usedBytes, totalBytes: $0.totalBytes) },
+            uptimeSeconds: s.uptimeSeconds >= 0 ? s.uptimeSeconds : nil
         )
     }
 
@@ -229,7 +231,8 @@ public nonisolated enum HostSnapshotMapping {
             wiredBytes: m.wiredBytes ?? 0,
             compressedBytes: m.compressedBytes ?? 0,
             pressureLevel: level,
-            hasBreakdown: m.activeBytes != nil && m.wiredBytes != nil && m.compressedBytes != nil
+            hasBreakdown: m.activeBytes != nil && m.wiredBytes != nil && m.compressedBytes != nil,
+            availableBytes: m.availableBytes
         )
     }
 

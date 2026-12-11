@@ -130,8 +130,28 @@ public struct SystemMetricsPaneView: View {
         .buttonStyle(.borderless)
         .help("Refresh now")
         .accessibilityIdentifier("system-metrics-refresh-button")
+        let uptimeSeconds = content.snapshot.uptimeSeconds
 
         return ViewThatFits(in: .horizontal) {
+            if let uptimeSeconds {
+                HStack(spacing: 8) {
+                    thermalChip
+                    pressureChip
+                    Spacer(minLength: 8)
+                    Text(SystemMetricsFormatting.uptime(uptimeSeconds))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityIdentifier("system-metrics-uptime")
+                    Text("Refreshing every 1s")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .fixedSize()
+                    if !isRemote { refresh }
+                }
+            }
             HStack(spacing: 8) {
                 thermalChip
                 pressureChip
@@ -224,9 +244,13 @@ public struct SystemMetricsPaneView: View {
                 value: content.snapshot.cpu.aggregatePercent.map { SystemMetricsFormatting.percent($0) } ?? "\u{2014}",
                 sub: "\(content.snapshot.cpu.coreCount) cores"
             )
-            metricTile(label: "Memory used", value: SystemMetricsFormatting.bytes(content.snapshot.memory.usedBytes), sub: "of \(SystemMetricsFormatting.bytes(content.snapshot.memory.totalBytes))")
+            metricTile(label: "Memory used", value: SystemMetricsFormatting.bytes(content.snapshot.memory.usedBytes), sub: SystemMetricsFormatting.memoryUsedSub(content.snapshot.memory))
             if content.snapshot.memory.hasBreakdown {
                 metricTile(label: "Compressed", value: SystemMetricsFormatting.bytes(content.snapshot.memory.compressedBytes), sub: "never counted as \u{201C}free\u{201D}")
+            }
+            if let swap = content.snapshot.visibleSwap {
+                metricTile(label: "Swap used", value: SystemMetricsFormatting.bytes(swap.usedBytes), sub: "of \(SystemMetricsFormatting.bytes(swap.totalBytes))")
+                    .accessibilityIdentifier("system-metrics-swap-tile")
             }
             // A server reports no temperatures or fans.
             if !isRemote {

@@ -29,4 +29,33 @@ struct SystemMetricsFormattingTests {
     @Test func loadAverageFormatsWithTwoDecimals() {
         #expect(SystemMetricsFormatting.loadAverage(3.5) == "3.50")
     }
+
+    @Test func uptimeUnderAMinuteShowsZeroMinutes() {
+        #expect(SystemMetricsFormatting.uptime(59) == "Up 0 min")
+    }
+
+    @Test func uptimeUnderAnHourShowsMinutes() {
+        #expect(SystemMetricsFormatting.uptime(42 * 60 + 30) == "Up 42 min")
+    }
+
+    @Test func uptimeUnderADayShowsHoursAndMinutes() {
+        #expect(SystemMetricsFormatting.uptime(5 * 3_600 + 12 * 60 + 9) == "Up 5 h 12 min")
+    }
+
+    @Test func uptimeOfDaysShowsDaysAndHours() {
+        #expect(SystemMetricsFormatting.uptime(3 * 86_400 + 4 * 3_600 + 59 * 60) == "Up 3 d 4 h")
+    }
+
+    @Test func memoryUsedSubWithoutAvailableIsTotalOnly() {
+        let memory = MemoryReading(totalBytes: 17_179_869_184, usedBytes: 1, freeBytes: 1, activeBytes: 0,
+                                   wiredBytes: 0, compressedBytes: 0, pressureLevel: .normal)
+        #expect(SystemMetricsFormatting.memoryUsedSub(memory) == "of 16.00 GB")
+    }
+
+    @Test func memoryUsedSubAddsAvailableWhenReported() {
+        let memory = MemoryReading(totalBytes: 17_179_869_184, usedBytes: 1, freeBytes: 1, activeBytes: 0,
+                                   wiredBytes: 0, compressedBytes: 0, pressureLevel: .normal, hasBreakdown: false,
+                                   availableBytes: 9_878_424_780)
+        #expect(SystemMetricsFormatting.memoryUsedSub(memory) == "of 16.00 GB \u{00B7} 9.20 GB available")
+    }
 }

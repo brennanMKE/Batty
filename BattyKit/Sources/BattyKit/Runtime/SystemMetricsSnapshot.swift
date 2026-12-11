@@ -110,6 +110,18 @@ public nonisolated struct ProcessRowSort: Equatable, Sendable {
     }
 }
 
+/// Swap in use and swap configured. A total of 0 means swap is off, or
+/// macOS hasn't made its first swap file yet.
+public nonisolated struct SwapReading: Equatable, Sendable {
+    public let usedBytes: UInt64
+    public let totalBytes: UInt64
+
+    public init(usedBytes: UInt64, totalBytes: UInt64) {
+        self.usedBytes = usedBytes
+        self.totalBytes = totalBytes
+    }
+}
+
 /// Everything one sampling tick produces
 /// (`docs/design/system-metrics-view.md` §3: thermal state, the five
 /// system-wide numbers, the process sweep, and the SMC read, all taken
@@ -132,6 +144,10 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
     /// How many processes the source counted, when that differs from
     /// `processes` (a server caps its list); nil means `processes.count`.
     public let processTotalCount: Int?
+    /// nil when the source doesn't report swap.
+    public let swap: SwapReading?
+    /// Seconds since boot, sleep included; nil when unknown.
+    public let uptimeSeconds: Int?
 
     public init(
         thermalState: ProcessInfo.ThermalState,
@@ -142,7 +158,9 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         processes: [ProcessRow],
         sampledAt: Date?,
         hasThermalState: Bool = true,
-        processTotalCount: Int? = nil
+        processTotalCount: Int? = nil,
+        swap: SwapReading? = nil,
+        uptimeSeconds: Int? = nil
     ) {
         self.thermalState = thermalState
         self.smc = smc
@@ -153,14 +171,20 @@ public nonisolated struct SystemMetricsSnapshot: Equatable, Sendable {
         self.sampledAt = sampledAt
         self.hasThermalState = hasThermalState
         self.processTotalCount = processTotalCount
+        self.swap = swap
+        self.uptimeSeconds = uptimeSeconds
     }
 
     public var processCount: Int { max(processTotalCount ?? processes.count, processes.count) }
 
+    /// The swap to show: nil when there is none, or when none is configured.
+    public var visibleSwap: SwapReading? { swap.flatMap { $0.totalBytes > 0 ? $0 : nil } }
+
     func replacingProcesses(_ rows: [ProcessRow], totalCount: Int?) -> SystemMetricsSnapshot {
         SystemMetricsSnapshot(thermalState: thermalState, smc: smc, cpu: cpu, memory: memory,
                               loadAverage: loadAverage, processes: rows, sampledAt: sampledAt,
-                              hasThermalState: hasThermalState, processTotalCount: totalCount)
+                              hasThermalState: hasThermalState, processTotalCount: totalCount,
+                              swap: swap, uptimeSeconds: uptimeSeconds)
     }
 
     /// The pre-first-sample state — `SystemMetricsPaneContent` starts here

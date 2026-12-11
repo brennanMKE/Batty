@@ -37,4 +37,12 @@ struct SystemMetricsSamplerCPUAvailabilityTests {
         let snapshot = await sampler.sampleOnce()
         #expect(snapshot.sampledAt != nil)
     }
+
+    @Test func sampleReportsUptimeAndSampledAtFromOneClockRead() async throws {
+        let sampler = SystemMetricsSampler()
+        let snapshot = await sampler.sampleOnce()
+        let uptime = try #require(snapshot.uptimeSeconds)
+        #expect(uptime > 0)
+        #expect(snapshot.sampledAt != nil)
+    }
 }

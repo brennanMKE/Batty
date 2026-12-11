@@ -33,4 +33,22 @@ public enum SystemMetricsFormatting {
     public static func loadAverage(_ value: Double) -> String {
         String(format: "%.2f", value)
     }
+
+    /// `Up 42 min`, `Up 5 h 12 min`, or `Up 3 d 4 h`.
+    public static func uptime(_ seconds: Int) -> String {
+        let minutes = max(seconds, 0) / 60
+        let hours = minutes / 60
+        let days = hours / 24
+        if hours == 0 { return "Up \(minutes) min" }
+        if days == 0 { return "Up \(hours) h \(minutes % 60) min" }
+        return "Up \(days) d \(hours % 24) h"
+    }
+
+    /// The *Memory used* tile's sub-label: the total, plus what the server
+    /// reports as available when it does (a Linux server).
+    public static func memoryUsedSub(_ memory: MemoryReading) -> String {
+        let total = "of \(bytes(memory.totalBytes))"
+        guard let available = memory.availableBytes else { return total }
+        return "\(total) \u{00B7} \(bytes(available)) available"
+    }
 }

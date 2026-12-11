@@ -68,6 +68,8 @@ public actor SystemMetricsSampler: SystemMetricsSampling {
     private var memoryFailureGate = FailureLogGate<MemoryReadFailure>()
     private var loadFailureGate = FailureLogGate<LoadReadFailure>()
     private var processListFailureGate = FailureLogGate<ProcessListFailure>()
+    private var swapFailureGate = FailureLogGate<SwapReadFailure>()
+    private var uptimeFailureGate = FailureLogGate<UptimeReadFailure>()
 
     public init() {}
 
@@ -96,6 +98,9 @@ public actor SystemMetricsSampler: SystemMetricsSampling {
 
         let memory = SystemMemoryReader.current(failureGate: &memoryFailureGate) ?? .unavailable
         let loadAverage = SystemLoadReader.current(failureGate: &loadFailureGate)
+        let swap = SystemSwapReader.current(failureGate: &swapFailureGate)
+        let now = Date()
+        let uptimeSeconds = SystemUptimeReader.current(now: now, failureGate: &uptimeFailureGate)
 
         let samples = ProcessMetricsReader.sampleAll(failureGate: &processListFailureGate)
         let cpuPercentages = processCPUTracker.percentages(for: samples)
@@ -116,7 +121,9 @@ public actor SystemMetricsSampler: SystemMetricsSampling {
             memory: memory,
             loadAverage: loadAverage,
             processes: processes,
-            sampledAt: Date()
+            sampledAt: now,
+            swap: swap,
+            uptimeSeconds: uptimeSeconds
         )
     }
 }

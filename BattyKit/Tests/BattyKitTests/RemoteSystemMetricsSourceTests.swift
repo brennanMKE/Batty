@@ -272,6 +272,21 @@ struct RemoteSystemMetricsSourceTests {
         #expect(recorder.snapshots.last?.processes.map(\.pid) == [300, 12, 77])
     }
 
+    @Test func processListMergeKeepsSwapAndUptime() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        var host = RemoteDataFixtures.macSnapshot
+        host.swap = .init(totalBytes: 4_000, usedBytes: 1_000)
+        host.uptimeSeconds = 3_725
+        try sendSnapshot(data, host)
+        try sendList(data)
+        let merged = try #require(recorder.snapshots.last)
+        #expect(merged.processes.count == 3)
+        #expect(merged.swap == SwapReading(usedBytes: 1_000, totalBytes: 4_000))
+        #expect(merged.uptimeSeconds == 3_725)
+    }
+
     @Test func aRepeatedProcessSeqIsDeliveredOnce() throws {
         let data = FakeRemoteData()
         let (source, recorder) = start(data)
@@ -466,9 +481,10 @@ nonisolated struct HostSnapshotMappingTests {
 
     private func snapshot(cpu: HostSnapshot.CPU = .init(coreCount: 2, aggregatePercent: 50, perCorePercent: [40, 60]),
                           memory: HostSnapshot.Memory, pressure: HostMemoryPressure? = .normal,
-                          thermal: HostSnapshot.Thermal? = .init(state: .nominal)) -> HostSnapshot {
-        HostSnapshot(cpu: cpu, memory: memory, pressure: pressure, load: .init(one: 1, five: 2, fifteen: 3),
-                     thermal: thermal, uptimeSeconds: 10, sampledAt: Self.sampledAt)
+                          thermal: HostSnapshot.Thermal? = .init(state: .nominal),
+                          swap: HostSnapshot.Swap? = nil, uptimeSeconds: Int = 10) -> HostSnapshot {
+        HostSnapshot(cpu: cpu, memory: memory, swap: swap, pressure: pressure, load: .init(one: 1, five: 2, fifteen: 3),
+                     thermal: thermal, uptimeSeconds: uptimeSeconds, sampledAt: Self.sampledAt)
     }
 
     @Test func macServerMapsEveryField() {
@@ -481,6 +497,39 @@ nonisolated struct HostSnapshotMappingTests {
         #expect(mapped.hasThermalState)
         #expect(mapped.loadAverage == LoadAverage(oneMinute: 1.5, fiveMinute: 1.25, fifteenMinute: 1))
         #expect(mapped.sampledAt == RemoteDataFixtures.macSnapshot.sampledAt)
+        #expect(mapped.uptimeSeconds == 3_600)
+
+        var withSwap = RemoteDataFixtures.macSnapshot
+        withSwap.swap = .init(totalBytes: 2_048, usedBytes: 512)
+        #expect(HostSnapshotMapping.snapshot(from: withSwap).swap == SwapReading(usedBytes: 512, totalBytes: 2_048))
+    }
+
+    @Test func absentSwapStaysNil() {
+        let mapped = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5)))
+        #expect(mapped.swap == nil)
+        #expect(mapped.visibleSwap == nil)
+    }
+
+    @Test func uptimeMaps() {
+        let mapped = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5), uptimeSeconds: 90_061))
+        #expect(mapped.uptimeSeconds == 90_061)
+        let negative = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 10, usedBytes: 5), uptimeSeconds: -1))
+        #expect(negative.uptimeSeconds == nil)
+    }
+
+    @Test func linuxAvailableMapsIntoItsOwnField() {
+        let mapped = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 100, usedBytes: 40, availableBytes: 55)))
+        #expect(mapped.memory.availableBytes == 55)
+        #expect(mapped.memory.freeBytes == 55)
+
+        let withFree = HostSnapshotMapping.snapshot(from: snapshot(memory: .init(totalBytes: 100, usedBytes: 40, availableBytes: 55,
+                                                                                  freeBytes: 20)))
+        #expect(withFree.memory.availableBytes == 55)
+        #expect(withFree.memory.freeBytes == 20)
+    }
+
+    @Test func macServerHasNoAvailable() {
+        #expect(HostSnapshotMapping.snapshot(from: RemoteDataFixtures.macSnapshot).memory.availableBytes == nil)
     }
 
     @Test func firstSnapshotWithoutCPUPercentagesStaysNil() {
