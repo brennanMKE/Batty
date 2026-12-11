@@ -822,9 +822,10 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
                             data: any RemoteDataSubscribing = GatewayRemoteData.shared,
                             now: @escaping () -> Date = Date.init,
                             clock: any SchedulingClock = SystemClock(),
-                            defaults: UserDefaults = .standard) {
+                            defaults: UserDefaults = .standard,
+                            capabilities: @escaping @MainActor (String) -> [String]? = { RemoteServerDirectory.shared.capabilities[$0] }) {
         self.init(directoryPath: directoryPath,
-                  source: RemoteGitStatusSource(server: server, data: data, now: now),
+                  source: RemoteGitStatusSource(server: server, data: data, now: now, capabilities: capabilities),
                   server: server, suggestionData: data, clock: clock, defaults: defaults)
     }
 
@@ -925,6 +926,12 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     private func receiveRefreshing(_ value: Bool) {
         guard controller.phase == .active else { return }
         isRefreshing = value
+    }
+
+    /// *Refresh now* and *Try Again* show: always on this Mac, and on a server
+    /// only when it offers `git.rescan`. A read-through, not stored state.
+    public var offersRefresh: Bool {
+        (source as? RemoteGitStatusSource)?.offersRescan ?? true
     }
 
     /// The rare-case "force a re-scan" button (`docs/design/git-status-view.md`

@@ -1046,6 +1046,12 @@ struct GitStatusSourceContentTests {
         }
     }
 
+    @Test func offersRefreshIsTrueForThisMac() {
+        let (content, _) = makeFakeContent()
+        #expect(content.offersRefresh)
+        #expect(GitStatusPaneContent(directoryPath: "/tmp").offersRefresh)
+    }
+
     @Test func refreshNowAsksTheSourceOnlyWhileActive() async {
         let (content, source) = makeFakeContent()
         content.setUp(visible: false)

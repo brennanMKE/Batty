@@ -12,6 +12,8 @@ A view that reads a server says so in its header, for example *on gordon*. Nothi
 
 System Metrics shows a server's CPU temperature and fans when its Belfry reports them; a server on an older Belfry shows neither tile.
 
+A server's Git Status rescans on its own when the folder changes. When its Belfry can also rescan on request, the header's refresh button and **Try Again** after a failed scan ask it to rescan now; a server on an older Belfry shows neither.
+
 ## Views in a remote Project
 
 When a Project opens on a server, its Git Status, Process Status, System Metrics and Logs Panes read that server, and Git Status shows the Project's folder there. Right-click a view's header › **Read from** to switch one to this Mac.

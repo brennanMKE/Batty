@@ -56,7 +56,7 @@ public final class RemoteViewRestoringPaneContent: PaneContentLifecycle {
     ) -> any PaneContentLifecycle {
         switch restored.spec {
         case .gitStatus(let path):
-            return GitStatusPaneContent(directoryPath: path, server: server, data: data)
+            return GitStatusPaneContent(directoryPath: path, server: server, data: data, capabilities: capabilities)
         case .processStatus(let target, _):
             return ProcessStatusPaneContent(server: server, target: target, tabLookup: tabLookup,
                                             restoredPin: restored.pinned, data: data)

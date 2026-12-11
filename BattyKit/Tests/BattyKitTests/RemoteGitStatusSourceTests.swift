@@ -11,13 +11,16 @@ private final class GitSourceRecorder {
     var statuses: [RemoteViewStatus] = []
 }
 
+private let offersRescan: @MainActor (String) -> [String]? = { _ in ["git/1", ServerCapability.gitRescan] }
+
 @MainActor
 private func makeSource(gateOpen: Bool = true, path: String = "~/Developer/Batty", paused: Bool = false,
-                        now: @escaping () -> Date = { RemoteDataFixtures.scannedAt })
+                        now: @escaping () -> Date = { RemoteDataFixtures.scannedAt },
+                        capabilities: @escaping @MainActor (String) -> [String]? = { _ in nil })
     -> (RemoteGitStatusSource, FakeRemoteData, GitSourceRecorder) {
     let data = FakeRemoteData(gateOpen: gateOpen)
     let recorder = GitSourceRecorder()
-    let source = RemoteGitStatusSource(server: RemoteDataFixtures.server, data: data, now: now)
+    let source = RemoteGitStatusSource(server: RemoteDataFixtures.server, data: data, now: now, capabilities: capabilities)
     source.onStatus = { recorder.statuses.append($0) }
     source.start(path: path, paused: paused, onState: { recorder.states.append($0) }, onRefreshing: { _ in
         Issue.record("a remote source never reports refreshing")
@@ -350,11 +353,98 @@ struct RemoteGitStatusSourceTests {
         #expect(data.subscribes.count == 1)
     }
 
-    @Test func refreshReturnsWithoutAnyRequest() async throws {
-        let (source, data, _) = makeSource()
+    @Test(arguments: [["git/1"], nil] as [[String]?])
+    func refreshSendsNothingWithoutTheRescanCapability(_ offered: [String]?) async throws {
+        let (source, data, _) = makeSource(capabilities: { _ in offered })
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
         await source.refresh()
-        #expect(data.subscriptions.first?.requests.isEmpty == true)
+        #expect(git.requests.isEmpty)
         #expect(data.subscribes.count == 1)
+    }
+
+    @Test func refreshSendsRescanWhenTheServerOffersIt() async throws {
+        let (source, data, recorder) = makeSource(capabilities: offersRescan)
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.respond = { _ in .object([:]) }
+        await source.refresh()
+        #expect(git.requests.count == 1)
+        let request = try #require(git.requests.first)
+        #expect(request.name == GitService.Request.rescan)
+        #expect(request.params == nil)
+        #expect(recorder.states.isEmpty)
+        #expect(data.subscribes.count == 1)
+    }
+
+    @Test func refreshReturnsOnlyOnceTheServerAnswers() async throws {
+        let (source, data, _) = makeSource(capabilities: offersRescan)
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.holdsRequests = true
+        let refresh = Task { await source.refresh() }
+        #expect(await git.waitForHeldRequests(1))
+        git.answerHeld(at: 0, with: .success(.object([:])))
+        await refresh.value
+        #expect(git.requests.map(\.name) == [GitService.Request.rescan])
+    }
+
+    @Test func refreshSendsNothingWhilePausedStoppedOrBeforeSubscribing() async throws {
+        let (paused, pausedData, _) = makeSource(paused: true, capabilities: offersRescan)
+        await paused.refresh()
+        #expect(pausedData.subscribes.isEmpty)
+
+        let (hidden, hiddenData, _) = makeSource(capabilities: offersRescan)
+        let hiddenGit = try #require(hiddenData.subscriptions.first)
+        hiddenGit.send(opened)
+        hidden.setPaused(true)
+        await hidden.refresh()
+        #expect(hiddenGit.requests.isEmpty)
+
+        let (stopped, stoppedData, _) = makeSource(capabilities: offersRescan)
+        let stoppedGit = try #require(stoppedData.subscriptions.first)
+        stoppedGit.send(opened)
+        stopped.stop()
+        await stopped.refresh()
+        #expect(stoppedGit.requests.isEmpty)
+
+        let (gateOff, gateOffData, _) = makeSource(gateOpen: false, capabilities: offersRescan)
+        await gateOff.refresh()
+        #expect(gateOffData.subscriptions.isEmpty)
+
+        let (waiting, waitingData, _) = makeSource(path: "", capabilities: offersRescan)
+        await waiting.refresh()
+        #expect(waitingData.subscribes.isEmpty)
+    }
+
+    @Test func aRescanErrorKeepsTheStateAndDeliversNothing() async throws {
+        let (source, data, recorder) = makeSource(capabilities: offersRescan)
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(snapshotUpdate, seq: 1))
+        let states = recorder.states
+        let statuses = recorder.statuses
+        for kind in [RemoteErrorKind.invalidRequest, .notPermitted, .serverError, .timedOut, .gone] {
+            git.respond = { _ throws(RemoteTerminalError) in throw RemoteDataFixtures.error(kind) }
+            await source.refresh()
+        }
+        #expect(git.requests.count == 5)
+        #expect(recorder.states == states)
+        #expect(recorder.statuses == statuses)
+        #expect(git.cancelCount == 0)
+    }
+
+    @Test func offersRescanFollowsTheCapability() {
+        var offered: [String]?
+        let (source, _, _) = makeSource(capabilities: { pin in
+            #expect(pin == RemoteDataFixtures.server.pin)
+            return offered
+        })
+        #expect(!source.offersRescan)
+        offered = ["git/1"]
+        #expect(!source.offersRescan)
+        offered = ["git/1", ServerCapability.gitRescan]
+        #expect(source.offersRescan)
     }
 
     @Test func retargetCancelsTheOldSubscriptionAndSubscribesTheNewPath() throws {
@@ -866,10 +956,12 @@ struct RemoteGitStatusPaneContentTests {
     private let bag = TestDefaultsBag()
 
     private func makeContent(path: String = "~/r", gateOpen: Bool = true, defaults: UserDefaults? = nil,
-                             clock: TestClock = TestClock()) -> (GitStatusPaneContent, FakeRemoteData) {
+                             clock: TestClock = TestClock(),
+                             capabilities: @escaping @MainActor (String) -> [String]? = { _ in nil })
+        -> (GitStatusPaneContent, FakeRemoteData) {
         let data = FakeRemoteData(gateOpen: gateOpen)
         let content = GitStatusPaneContent(directoryPath: path, server: server, data: data, now: { RemoteDataFixtures.scannedAt },
-                                           clock: clock, defaults: defaults ?? bag.make())
+                                           clock: clock, defaults: defaults ?? bag.make(), capabilities: capabilities)
         return (content, data)
     }
 
@@ -880,6 +972,31 @@ struct RemoteGitStatusPaneContentTests {
     /// The git subscription for the folder the content reads now.
     private func currentGit(_ data: FakeRemoteData) throws -> FakeRemoteSubscription {
         try #require(data.subscription(service: "git"))
+    }
+
+    @Test func offersRefreshFollowsTheServerCapability() {
+        var offered: [String]? = nil
+        let (content, _) = makeContent(capabilities: { _ in offered })
+        defer { content.tearDown() }
+        #expect(!content.offersRefresh)
+        offered = ["git/1"]
+        #expect(!content.offersRefresh)
+        offered = ["git/1", ServerCapability.gitRescan]
+        #expect(content.offersRefresh)
+    }
+
+    @Test func refreshNowOnAServerPaneSendsRescan() async throws {
+        let (content, data) = makeContent(capabilities: { _ in [ServerCapability.gitRescan] })
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let git = try currentGit(data)
+        git.send(opened)
+        git.holdsRequests = true
+        content.refreshNow()
+        #expect(await git.waitForHeldRequests(1))
+        #expect(git.requests.map(\.name) == [GitService.Request.rescan])
+        #expect(!content.isRefreshing)
+        git.answerHeld(at: 0, with: .success(.object([:])))
     }
 
     @Test func changeFollowedBySnapshotRecordsTheFolderForThatServer() throws {

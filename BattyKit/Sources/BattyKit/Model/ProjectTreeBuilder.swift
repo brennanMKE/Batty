@@ -242,7 +242,7 @@ enum ProjectTreeBuilder {
                     }
                     switch spec {
                     case .gitStatus(let path):
-                        return GitStatusPaneContent(directoryPath: path, server: server, data: remoteViews.data)
+                        return GitStatusPaneContent(directoryPath: path, server: server, data: remoteViews.data, capabilities: remoteViews.capabilities)
                     case .processStatus(let target, _):
                         return ProcessStatusPaneContent(server: server, target: target, tabLookup: tabLookup, data: remoteViews.data)
                     case .systemMetrics:

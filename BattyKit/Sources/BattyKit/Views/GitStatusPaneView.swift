@@ -320,8 +320,8 @@ public struct GitStatusPaneView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
-            // A server rescans on its own when the folder changes.
-            if content.server == nil {
+            // An older server can't be asked to rescan; it rescans on its own when the folder changes.
+            if content.offersRefresh {
                 Button("Try Again") { content.refreshNow() }
                     .padding(.top, 4)
             }
@@ -490,8 +490,8 @@ public struct GitStatusPaneView: View {
 
     private func headerActions(showsChangeDirectoryTitle: Bool) -> some View {
         HStack(spacing: 8) {
-            // A server pushes every change; there is nothing to refresh.
-            if content.server == nil {
+            // Hidden for a server that can't be asked to rescan. A server never sets `isRefreshing`.
+            if content.offersRefresh {
                 if content.isRefreshing {
                     ProgressView()
                         .controlSize(.small)

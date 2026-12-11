@@ -8,8 +8,10 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 /// Reads a repository on a paired server through Belfry's `git/1 status`
 /// subscription. The server watches and scans and pushes state, so there is
-/// no watcher, timer or rescan here. It never falls back to this Mac: with the
-/// remote views gate closed it reports `.gateOff` and holds nothing.
+/// no watcher or timer here. A server that offers `git.rescan` takes a
+/// `rescan` request for *Refresh now* and *Try Again*; its result arrives as a
+/// normal status update. It never falls back to this Mac: with the remote
+/// views gate closed it reports `.gateOff` and holds nothing.
 ///
 /// The path is the server's, sent as typed: no `~` expansion, standardizing or
 /// symlink resolution on this Mac. A folder macOS guards on the server is
@@ -28,6 +30,7 @@ public final class RemoteGitStatusSource: GitStatusSource {
 
     private let data: any RemoteDataSubscribing
     private let now: () -> Date
+    private let capabilities: @MainActor (String) -> [String]?
 
     private var path = ""
     private var onState: (@MainActor (GitStatusPaneState) -> Void)?
@@ -52,11 +55,19 @@ public final class RemoteGitStatusSource: GitStatusSource {
     /// Bumped on every pause, retarget and stop, so a late stat answer is dropped.
     private var generation = 0
 
+    /// `capabilities` gives a server's own capability list by pin, nil while unknown.
     public init(server: RemoteServerRef, data: any RemoteDataSubscribing = GatewayRemoteData.shared,
-                now: @escaping () -> Date = Date.init) {
+                now: @escaping () -> Date = Date.init,
+                capabilities: @escaping @MainActor (String) -> [String]? = { RemoteServerDirectory.shared.capabilities[$0] }) {
         self.server = server
         self.data = data
         self.now = now
+        self.capabilities = capabilities
+    }
+
+    /// The server takes a `rescan` request. Unknown capabilities count as not offered.
+    public var offersRescan: Bool {
+        capabilities(server.pin)?.contains(ServerCapability.gitRescan) == true
     }
 
     /// The open every Pane builds for `path`, byte for byte, so the gateway
@@ -103,8 +114,16 @@ public final class RemoteGitStatusSource: GitStatusSource {
         }
     }
 
-    /// The server rescans on its own; there is nothing to ask for.
-    public func refresh() async {}
+    /// Asks the server to rescan, and returns once it answers. The result, if
+    /// any, arrives as a normal status update; an error changes nothing here.
+    public func refresh() async {
+        guard !isStopped, !isPaused, offersRescan, let git else { return }
+        do throws(RemoteTerminalError) {
+            _ = try await git.request(DataRequest(name: GitService.Request.rescan, params: nil))
+        } catch {
+            logger.notice("rescan on \(self.server.logLabel, privacy: .public) failed: \(error.kind.rawValue, privacy: .public)")
+        }
+    }
 
     public func retarget(path: String) {
         guard !isStopped else { return }
