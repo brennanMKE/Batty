@@ -148,6 +148,8 @@ struct RemoteServersList: View {
                 row: row,
                 hint: discovery.hint(pin: row.pin),
                 accessLine: servers.accessLine(pin: row.pin),
+                signInLine: servers.signInLine(pin: row.pin),
+                signInControls: servers.signInControls(pin: row.pin),
                 usageLine: servers.usage[row.pin].map { RemoteServersModel.usageLine(name: row.shortName, usage: $0) },
                 check: servers.checkResults[row.pin],
                 defaultControls: RemoteServersModel.defaultControls(rowPin: row.pin, defaultPin: servers.defaultPin, serverCount: servers.servers.count),
@@ -155,6 +157,8 @@ struct RemoteServersList: View {
                 onClearDefault: { servers.setDefault(pin: nil) },
                 onRename: { sheet = .rename(row) },
                 onCheck: { Task { await servers.check(pin: row.pin) } },
+                onSignIn: { Task { await servers.signIn(pin: row.pin) } },
+                onSignOut: { Task { await servers.signOut(pin: row.pin) } },
                 onRemove: { removing = row }
             )
         }
@@ -289,6 +293,8 @@ private struct RemoteServerRow: View {
     let row: RemoteServersModel.Row
     let hint: String?
     let accessLine: String?
+    let signInLine: String?
+    let signInControls: RemoteServersModel.SignInControls
     let usageLine: String?
     let check: RemoteServersModel.CheckResult?
     let defaultControls: RemoteServersModel.DefaultControls
@@ -296,6 +302,8 @@ private struct RemoteServerRow: View {
     let onClearDefault: () -> Void
     let onRename: () -> Void
     let onCheck: () -> Void
+    let onSignIn: () -> Void
+    let onSignOut: () -> Void
     let onRemove: () -> Void
 
     var body: some View {
@@ -314,6 +322,7 @@ private struct RemoteServerRow: View {
                     if let hostLine = row.hostLine { Text(hostLine) }
                     if let hint { Text(hint) }
                     if let accessLine { Text(accessLine) }
+                    if let signInLine { Text(signInLine) }
                     if let usageLine { Text(usageLine) }
                     if let platformLine = RemoteServerDetailsText.platformLine(row.details) { Text(platformLine) }
                     if let servicesLine = RemoteServerDetailsText.servicesLine(row.details) { Text(servicesLine) }
@@ -351,6 +360,18 @@ private struct RemoteServerRow: View {
         case .clearDefault:
             Button("Clear Default", action: onClearDefault)
                 .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).clearDefault")
+            Divider()
+        case .none:
+            EmptyView()
+        }
+        switch signInControls {
+        case .signIn:
+            Button("Sign In\u{2026}", action: onSignIn)
+                .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).signIn")
+            Divider()
+        case .signedIn:
+            Button("Sign Out", action: onSignOut)
+                .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).signOut")
             Divider()
         case .none:
             EmptyView()

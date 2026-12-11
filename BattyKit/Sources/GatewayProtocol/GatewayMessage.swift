@@ -6,10 +6,24 @@ import Foundation
 public nonisolated struct GatewayHello: Codable, Sendable, Equatable {
     public var protocolVersion: Int
     public var clientKind: String
+    /// The client answers `tokenRequest`s for bound servers.
+    public var providesTokens: Bool
 
-    public init(protocolVersion: Int, clientKind: String) {
+    public init(protocolVersion: Int, clientKind: String, providesTokens: Bool = false) {
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
+        self.providesTokens = providesTokens
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case protocolVersion, clientKind, providesTokens
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        protocolVersion = try container.decode(Int.self, forKey: .protocolVersion)
+        clientKind = try container.decode(String.self, forKey: .clientKind)
+        providesTokens = try container.decodeIfPresent(Bool.self, forKey: .providesTokens) ?? false
     }
 }
 
@@ -95,6 +109,8 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
     case dataEnded(GatewayDataEnded)
     /// Gateway to app, while the app asked for discovery.
     case discovery(GatewayDiscoveryEvent)
+    case tokenRequest(GatewayTokenRequest)
+    case tokenResponse(GatewayTokenResponse)
 
     public var type: GatewayMessageType {
         switch self {
@@ -117,6 +133,8 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .dataInterrupted: .dataInterrupted
         case .dataEnded: .dataEnded
         case .discovery: .discovery
+        case .tokenRequest: .tokenRequest
+        case .tokenResponse: .tokenResponse
         }
     }
 
@@ -148,6 +166,8 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .dataInterrupted(let value): try belfry.encode(value)
         case .dataEnded(let value): try belfry.encode(value)
         case .discovery(let value): try encoder.encode(value)
+        case .tokenRequest(let value): try encoder.encode(value)
+        case .tokenResponse(let value): try encoder.encode(value)
         }
         return GatewayFrame(type: type, payload: payload)
     }
@@ -185,6 +205,8 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
             case .dataInterrupted: self = .dataInterrupted(try belfry.decode(GatewayDataInterrupted.self, from: frame.payload))
             case .dataEnded: self = .dataEnded(try belfry.decode(GatewayDataEnded.self, from: frame.payload))
             case .discovery: self = .discovery(try decoder.decode(GatewayDiscoveryEvent.self, from: frame.payload))
+            case .tokenRequest: self = .tokenRequest(try decoder.decode(GatewayTokenRequest.self, from: frame.payload))
+            case .tokenResponse: self = .tokenResponse(try decoder.decode(GatewayTokenResponse.self, from: frame.payload))
             }
         } catch {
             throw .malformed(frame.type)

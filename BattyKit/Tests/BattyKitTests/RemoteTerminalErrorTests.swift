@@ -9,9 +9,8 @@ import Testing
 nonisolated struct RemoteTerminalErrorTests {
     static let usage = GatewayRelayTests.usage
 
-    private func map(_ error: GatewayCallError, _ operation: RemoteOperation = .list, folder: String? = nil,
-                     signIn: Bool = false) -> RemoteTerminalError {
-        RemoteTerminalError(error, operation: operation, serverName: "gordon", workingDirectory: folder, signInAvailable: signIn)
+    private func map(_ error: GatewayCallError, _ operation: RemoteOperation = .list, folder: String? = nil) -> RemoteTerminalError {
+        RemoteTerminalError(error, operation: operation, serverName: "gordon", workingDirectory: folder)
     }
 
     private func http(_ status: Int, _ message: String, _ operation: RemoteOperation = .list) -> RemoteTerminalError {
@@ -136,7 +135,7 @@ nonisolated struct RemoteTerminalErrorTests {
         }
     }
 
-    @Test func unauthorizedMapsEachChallenge() {
+    @Test func unauthorizedAlwaysOffersSignIn() {
         let cases: [(GatewayAuthChallenge, RemoteErrorKind)] = [
             (GatewayAuthChallenge(error: nil, description: nil, maxAge: nil), .signInRequired),
             (GatewayAuthChallenge(error: "invalid_token", description: "expired", maxAge: nil), .signInRejected),
@@ -144,18 +143,45 @@ nonisolated struct RemoteTerminalErrorTests {
             (GatewayAuthChallenge(error: "something_new", description: nil, maxAge: nil), .signInRejected),
         ]
         for (challenge, kind) in cases {
-            let unsupported = map(.belfry(.unauthorized(challenge)), .create)
-            #expect(unsupported.kind == kind)
-            #expect(unsupported.category == .needsSignIn)
-            #expect(unsupported.remedy == .none)
-            #expect(unsupported.message == "gordon requires signing in, which this version of Batty doesn't support yet.")
-            let supported = map(.belfry(.unauthorized(challenge)), .create, signIn: true)
-            #expect(supported.kind == kind)
-            #expect(supported.category == .needsSignIn)
-            #expect(supported.remedy == .signIn)
-            #expect(supported.message != unsupported.message)
+            let mapped = map(.belfry(.unauthorized(challenge)), .create)
+            #expect(mapped.kind == kind)
+            #expect(mapped.category == .needsSignIn)
+            #expect(mapped.remedy == .signIn)
+            #expect(!mapped.message.contains("doesn't support"))
         }
-        #expect(map(.belfry(.unauthorized(cases[2].0)), .create, signIn: true).message == "gordon needs a recent sign-in to create a terminal.")
+        #expect(map(.belfry(.unauthorized(cases[0].0))).message == "Sign in to use gordon.")
+        #expect(map(.belfry(.unauthorized(cases[1].0))).message == "gordon didn't accept your sign-in. Sign in again.")
+        #expect(map(.belfry(.unauthorized(cases[2].0)), .create).message == "gordon needs a recent sign-in to create a terminal.")
+        #expect(map(.belfry(.unauthorized(cases[2].0)), .terminate).message == "gordon needs a recent sign-in to do that.")
+    }
+
+    static let account = AccountRequirements(issuer: "https://id.example.test", audience: "belfry-test", recentSignInSeconds: 600)
+
+    @Test func gatewaySignInRequiredMapsToSignInRemedy() {
+        let mapped = map(.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: "gordon", recent: false, appUnavailable: false)))
+        #expect(mapped.kind == .signInRequired)
+        #expect(mapped.category == .needsSignIn)
+        #expect(mapped.remedy == .signIn)
+        #expect(mapped.message == "Sign in to use gordon.")
+        let away = map(.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: "gordon", recent: false, appUnavailable: true)))
+        #expect(away.message == "Batty needs to be running to sign in to gordon.")
+        #expect(away.remedy == .signIn)
+    }
+
+    @Test func gatewayRecentSignInRequiredMaps() {
+        let needed = GatewaySignInNeeded(account: Self.account, serverName: "gordon", recent: true, appUnavailable: false)
+        let mapped = map(.signInRequired(needed), .create)
+        #expect(mapped.kind == .recentSignInRequired)
+        #expect(mapped.remedy == .signIn)
+        #expect(mapped.message == "gordon needs a recent sign-in to create a terminal.")
+    }
+
+    @Test func dataSignInRequiredDisconnectMaps() {
+        let needed = GatewaySignInNeeded(account: Self.account, serverName: "gordon", recent: false, appUnavailable: false)
+        let mapped = RemoteTerminalError(dataEnded: .disconnected(.signInRequired(needed)), serverName: "gordon")
+        #expect(mapped.kind == .signInRequired)
+        #expect(mapped.category == .needsSignIn)
+        #expect(mapped.remedy == .signIn)
     }
 
     @Test func protocolMismatchShowsBothRanges() {
@@ -211,6 +237,9 @@ nonisolated struct RemoteTerminalErrorTests {
         let signing = map(.pairing(.signingFailed), .pair)
         #expect(signing.kind == .pairingSigningFailed)
         #expect(signing.category == .localProblem)
+        let bound = map(.pairing(.boundToAccount), .pair)
+        #expect(bound.kind == .pairingBoundServer)
+        #expect(bound.remedy == .none)
     }
 
     @Test func gatewaySideErrorsMap() {
@@ -269,6 +298,7 @@ nonisolated struct RemoteTerminalErrorTests {
             (.pairing(.serverKeyMismatch), .pair),
             (.pairing(.noServerKey), .pair),
             (.pairing(.signingFailed), .pair),
+            (.pairing(.boundToAccount), .pair),
             (.keyUnavailable(reason: ""), .list),
             (.storeUnreadable(reason: ""), .list),
             (.storeUnwritable(reason: ""), .list),
@@ -354,7 +384,7 @@ nonisolated struct RemoteTerminalErrorTests {
             "pairing-expired", "gone", "folder-missing", "invalid-request", "too-many-pairing-attempts", "server-store-failed",
             "sign-in-unavailable", "server-error", "invalid-response", "protocol-mismatch", "sign-in-required", "sign-in-rejected",
             "recent-sign-in-required", "terminal-limit", "agent-terminal-limit", "server-terminal-limit", "rate-limited",
-            "at-capacity", "pairing-key-mismatch", "pairing-no-server-key", "pairing-signing-failed", "key-unavailable",
+            "at-capacity", "pairing-key-mismatch", "pairing-no-server-key", "pairing-signing-failed", "pairing-bound-server", "key-unavailable",
             "store-unreadable", "store-unwritable", "not-paired", "no-address", "name-taken", "invalid-name", "response-too-large", "gateway-unavailable",
             "unsupported-service", "timed-out", "cancelled", "internal",
         ])

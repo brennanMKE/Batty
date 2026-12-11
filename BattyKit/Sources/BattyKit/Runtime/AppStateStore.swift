@@ -231,6 +231,8 @@ public final class AppStateStore {
     /// End Remote Terminal's lookup or terminate still running, per Tab, so
     /// a second press doesn't start another.
     @ObservationIgnored var remoteEndsInFlight: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// The last sign-in a remote action started, for tests to await.
+    @ObservationIgnored var remoteSignInTask: Task<Bool, Never>?
     /// End Remote Terminal on a listed terminal with no Tab, per "pin/id".
     @ObservationIgnored var remoteListEndsInFlight: [String: (token: UUID, task: Task<Result<Void, GatewayCallError>?, Never>)] = [:]
     /// The first ask for this Mac's own Belfry key hashes; tests await it.
@@ -248,6 +250,8 @@ public final class AppStateStore {
     }
     /// The gateway the `batty remote` verbs call; tests pass a fake.
     @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
+    /// Sign-ins to bound servers' accounts; tests pass one with a fake presenter.
+    @ObservationIgnored var accountSignIn: AccountSignInStore = .shared
     /// The Remote Terminals toolbar item's registry; built on first use.
     @ObservationIgnored lazy var remoteTerminalRegistry: RemoteTerminalRegistry = makeRemoteTerminalRegistry()
     /// Paces `remote terminate`'s forget retries while the ended terminal

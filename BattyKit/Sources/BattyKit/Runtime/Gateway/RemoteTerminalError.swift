@@ -21,6 +21,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .pairStart, .pairConfirm, .pairCancel: self = .pair
         case .dataRequest, .networkChanged: self = .data
         case .discoveryStart, .discoveryStop, .tailnetCandidates: self = .list
+        case .signOut: self = .info
         }
     }
 }
@@ -100,6 +101,7 @@ public nonisolated enum RemoteErrorKind: String, Sendable, CaseIterable {
     case pairingKeyMismatch = "pairing-key-mismatch"
     case pairingNoServerKey = "pairing-no-server-key"
     case pairingSigningFailed = "pairing-signing-failed"
+    case pairingBoundServer = "pairing-bound-server"
     case keyUnavailable = "key-unavailable"
     case storeUnreadable = "store-unreadable"
     case storeUnwritable = "store-unwritable"
@@ -166,13 +168,12 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                             detail: detail, usage: usage, serverMessage: text, serverReason: reason, serverCode: code)
     }
 
-    /// `signInAvailable` stays false until Batty can sign in to a bound server.
     public init(_ error: GatewayCallError, operation: RemoteOperation, serverName: String,
-                workingDirectory: String? = nil, signInAvailable: Bool = false) {
+                workingDirectory: String? = nil) {
         let server = serverName
         switch error {
         case .belfry(let belfry):
-            self = Self.map(belfry, operation: operation, server: server, workingDirectory: workingDirectory, signInAvailable: signInAvailable)
+            self = Self.map(belfry, operation: operation, server: server, workingDirectory: workingDirectory)
         case .pairing(let pairing):
             switch pairing {
             case .serverKeyMismatch:
@@ -184,6 +185,9 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             case .signingFailed:
                 self.init(kind: .pairingSigningFailed, category: .localProblem,
                           message: String(localized: "This Mac's key couldn't sign the pairing request."))
+            case .boundToAccount:
+                self.init(kind: .pairingBoundServer, category: .notPermitted,
+                          message: String(localized: "\(server) requires its owner's account, and Batty can't pair with a server that does yet. Pair this Mac before the server is set up to require its owner's account."))
             }
         case .transport(let domain, let code, let message):
             self = Self.mapTransport(domain: domain, code: code, message: message, server: server)
@@ -219,6 +223,8 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                       remedy: .tryAgain, retry: .backoff, detail: reason)
         case .dataRequestFailed(let error):
             self = Self.mapRefusal(error, server: server)
+        case .signInRequired(let needed):
+            self = Self.mapSignInNeeded(needed, operation: operation, server: server)
         case .dataSubscriptionNotLive:
             self.init(kind: .connectionFailed, category: .retryable,
                       message: String(localized: "Batty isn't connected to \(server) right now."), remedy: .tryAgain, retry: .backoff)
@@ -326,7 +332,9 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             return RemoteTerminalError(kind: .notPermitted, category: .notPermitted,
                                        message: String(localized: "\(server) closed the connection: \(reason)."), detail: reason)
         case .unauthorized(let challenge):
-            return mapUnauthorized(challenge, operation: .data, server: server, signInAvailable: false)
+            return mapUnauthorized(challenge, operation: .data, server: server)
+        case .signInRequired(let needed):
+            return mapSignInNeeded(needed, operation: .data, server: server)
         case .http(let status):
             if status == 404 {
                 return unsupportedService(server: server, detail: "HTTP 404")
@@ -361,7 +369,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     }
 
     private static func map(_ error: GatewayBelfryError, operation: RemoteOperation, server: String,
-                            workingDirectory: String?, signInAvailable: Bool) -> RemoteTerminalError {
+                            workingDirectory: String?) -> RemoteTerminalError {
         switch error {
         case .http(let status, let message):
             return mapHTTP(status: status, message: message, operation: operation, server: server, workingDirectory: workingDirectory)
@@ -375,7 +383,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                                        message: String(localized: "\(server) speaks Belfry protocol \(theirs); this version of Batty speaks \(ours). Update the older one."),
                                        detail: "server \(low)...\(high), client \(BelfryProtocolVersion.supported.lowerBound)...\(BelfryProtocolVersion.supported.upperBound)")
         case .unauthorized(let challenge):
-            return mapUnauthorized(challenge, operation: operation, server: server, signInAvailable: signInAvailable)
+            return mapUnauthorized(challenge, operation: operation, server: server)
         case .limit(let refusal):
             return mapLimit(refusal, server: server)
         }
@@ -440,20 +448,28 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
         }
     }
 
-    private static func mapUnauthorized(_ challenge: GatewayAuthChallenge, operation: RemoteOperation, server: String,
-                                        signInAvailable: Bool) -> RemoteTerminalError {
+    private static func mapUnauthorized(_ challenge: GatewayAuthChallenge, operation: RemoteOperation, server: String) -> RemoteTerminalError {
         let kind: RemoteErrorKind = switch challenge.error.flatMap(BelfryAuthChallenge.Code.init(rawValue:)) {
         case nil: challenge.error == nil ? .signInRequired : .signInRejected
         case .invalidToken: .signInRejected
         case .insufficientUserAuthentication: .recentSignInRequired
         }
         let detail = [challenge.error, challenge.description, challenge.maxAge.map { "max_age=\($0)" }].compactMap { $0 }.joined(separator: " ")
-        guard signInAvailable else {
-            return RemoteTerminalError(kind: kind, category: .needsSignIn,
-                                       message: String(localized: "\(server) requires signing in, which this version of Batty doesn't support yet."),
-                                       detail: detail.isEmpty ? nil : detail)
-        }
-        let message = switch kind {
+        return RemoteTerminalError(kind: kind, category: .needsSignIn, message: signInMessage(kind, operation: operation, server: server),
+                                   remedy: .signIn, detail: detail.isEmpty ? nil : detail)
+    }
+
+    /// The gateway had no token for a bound server. Never carries a token: there is none.
+    private static func mapSignInNeeded(_ needed: GatewaySignInNeeded, operation: RemoteOperation, server: String) -> RemoteTerminalError {
+        let kind: RemoteErrorKind = needed.recent ? .recentSignInRequired : .signInRequired
+        let message = needed.appUnavailable
+            ? String(localized: "Batty needs to be running to sign in to \(server).")
+            : signInMessage(kind, operation: operation, server: server)
+        return RemoteTerminalError(kind: kind, category: .needsSignIn, message: message, remedy: .signIn)
+    }
+
+    private static func signInMessage(_ kind: RemoteErrorKind, operation: RemoteOperation, server: String) -> String {
+        switch kind {
         case .signInRejected: String(localized: "\(server) didn't accept your sign-in. Sign in again.")
         case .recentSignInRequired:
             operation == .create
@@ -461,7 +477,6 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                 : String(localized: "\(server) needs a recent sign-in to do that.")
         default: String(localized: "Sign in to use \(server).")
         }
-        return RemoteTerminalError(kind: kind, category: .needsSignIn, message: message, remedy: .signIn, detail: detail.isEmpty ? nil : detail)
     }
 
     private static func mapLimit(_ refusal: BelfryLimitRefusal, server: String) -> RemoteTerminalError {

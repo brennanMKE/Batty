@@ -13,7 +13,6 @@ struct RemoteTerminalsPopover: View {
     @State private var model: RemoteTerminalListModel
     @State private var showAll = false
     @State private var selection: String?
-    @Environment(\.openSettings) private var openSettings
 
     /// About twelve rows before the list scrolls.
     private static let listMaxHeight: CGFloat = 12 * 50
@@ -75,8 +74,12 @@ struct RemoteTerminalsPopover: View {
                         .controlSize(.small)
                 case .signInRequired:
                     Button(RemoteTabRemedy.signIn.title) {
+                        let server = section.server
                         onDismiss()
-                        openSettings()
+                        Task {
+                            guard await store.signInToRemoteServer(server, recent: false) else { return }
+                            await model.registry.refresh(pins: [server.pin])
+                        }
                     }
                     .controlSize(.small)
                 case .connected, .checking:

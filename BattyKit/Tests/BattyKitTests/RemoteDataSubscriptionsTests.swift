@@ -300,6 +300,7 @@ nonisolated struct RemoteDataErrorMappingTests {
         #expect(policy.detail == "this device is not paired")
         #expect(map(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil))).kind == .signInRequired)
         #expect(map(.unauthorized(GatewayAuthChallenge(error: "invalid_token", description: nil, maxAge: nil))).kind == .signInRejected)
+        #expect(map(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil))).remedy == .signIn)
         #expect(map(.http(status: 404)).kind == .unsupportedService)
         #expect(map(.http(status: 500)).kind == .serverError)
         #expect(map(.protocolError(code: 1002)).kind == .protocolMismatch)

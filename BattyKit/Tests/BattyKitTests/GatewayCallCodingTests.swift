@@ -121,7 +121,7 @@ nonisolated struct GatewayCallCodingTests {
     }
 
     @Test func pairingErrorsSurviveEncoding() throws {
-        for error in [GatewayPairingError.serverKeyMismatch, .noServerKey, .signingFailed] {
+        for error in [GatewayPairingError.serverKeyMismatch, .noServerKey, .signingFailed, .boundToAccount] {
             let response = GatewayResponse(id: 4, result: .failure(.pairing(error)))
             #expect(try roundTrip(response) == response)
         }
@@ -148,6 +148,70 @@ nonisolated struct GatewayCallCodingTests {
         let server = try BelfryJSON.decoder().decode(GatewayPairedServer.self, from: Data(json.utf8))
         #expect(server.shortName == nil)
         #expect(server.name == "mini")
+    }
+
+    static let account = AccountRequirements(issuer: "https://id.example.test/tenant", audience: "belfry-test", recentSignInSeconds: 600)
+
+    @Test func tokenRequestRoundTrips() throws {
+        for need in [GatewayTokenNeed.signedIn, .recentSignIn(maxAge: nil), .recentSignIn(maxAge: 120)] {
+            let request = GatewayTokenRequest(id: 9, account: Self.account, serverName: "mini", need: need)
+            #expect(try roundTrip(request) == request)
+            guard case .tokenRequest(let decoded) = try GatewayMessage(frame: GatewayMessage.tokenRequest(request).frame()) else {
+                Issue.record("not a token request")
+                return
+            }
+            #expect(decoded == request)
+        }
+    }
+
+    @Test func tokenResponseRoundTrips() throws {
+        let token = GatewayBearerToken(value: "abc.def.ghi", expiresAt: Self.date, authTime: Self.date.addingTimeInterval(-60))
+        for result in [GatewayTokenResponse.Result.token(token), .signInRequired(recent: false), .signInRequired(recent: true)] {
+            let response = GatewayTokenResponse(id: 4, result: result)
+            #expect(try roundTrip(response) == response)
+            #expect(try GatewayMessage(frame: GatewayMessage.tokenResponse(response).frame()) == .tokenResponse(response))
+        }
+        let noAuthTime = GatewayTokenResponse(id: 5, result: .token(GatewayBearerToken(value: "x", expiresAt: Self.date, authTime: nil)))
+        #expect(try roundTrip(noAuthTime) == noAuthTime)
+    }
+
+    @Test func signInRequiredErrorRoundTrips() throws {
+        let error = GatewayCallError.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: nil, recent: true, appUnavailable: false))
+        #expect(try roundTrip(GatewayResult.failure(error)) == .failure(error))
+        let ended = GatewayDataEnded(subscriptionID: 3, reason: .disconnected(.signInRequired(
+            GatewaySignInNeeded(account: Self.account, serverName: "mini", recent: false, appUnavailable: true))))
+        #expect(try roundTrip(ended) == ended)
+    }
+
+    @Test func serverDetailsWithoutAccountStillDecode() throws {
+        let json = #"{"pin":"aa11","name":"mini","pairedAt":"2027-01-15T08:00:00Z","addresses":[],"details":{"serverVersion":"0.9","learnedAt":"2027-01-15T08:00:00Z"}}"#
+        let server = try BelfryJSON.decoder().decode(GatewayPairedServer.self, from: Data(json.utf8))
+        #expect(server.details?.serverVersion == "0.9")
+        #expect(server.details?.account == nil)
+    }
+
+    @Test func serverDetailsCarryAccountFromInfo() throws {
+        var info = ServerInfo(name: "mini", serverVersion: "1.0", keyHash: "aa11")
+        #expect(GatewayServerDetails(info: info, at: Self.date).account == nil)
+        info.account = Self.account
+        let details = GatewayServerDetails(info: info, at: Self.date)
+        #expect(details.account == Self.account)
+        #expect(try roundTrip(details) == details)
+    }
+
+    @Test func helloWithoutProvidesTokensDecodesFalse() throws {
+        let hello = try JSONDecoder().decode(GatewayHello.self, from: Data(#"{"protocolVersion":11,"clientKind":"app"}"#.utf8))
+        #expect(hello.providesTokens == false)
+        let providing = GatewayHello(protocolVersion: 11, clientKind: "app", providesTokens: true)
+        #expect(try JSONDecoder().decode(GatewayHello.self, from: JSONEncoder().encode(providing)) == providing)
+    }
+
+    @Test func signOutCallKindHasNoArguments() throws {
+        let call = GatewayCall.signOut(issuer: Self.account.issuer, audience: Self.account.audience)
+        #expect(call.kind == "signOut")
+        #expect(call.target == nil)
+        #expect(!call.kind.contains("example"))
+        #expect(try roundTrip(call) == call)
     }
 
     @Test func pairedServerWithoutDetailsDecodes() throws {
@@ -191,7 +255,7 @@ nonisolated struct GatewayCallCodingTests {
         let store = try folder.store()
         try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: Self.date), address: RelayHarness.address)
         let fake = FakeBelfryServer()
-        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _ in fake })
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _, _ in fake })
         let result = await relay.perform(.create(RelayHarness.target, CreateTerminalRequest()))
         #expect(result == .success(.created(fake.created.terminal, usage: GatewayRelayTests.usage)))
         let encoded = String(decoding: GatewayMessage.response(GatewayResponse(id: 1, result: result)).encoded(), as: UTF8.self)

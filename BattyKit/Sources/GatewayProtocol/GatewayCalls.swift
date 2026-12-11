@@ -95,16 +95,21 @@ public nonisolated struct GatewayServerDetails: Codable, Sendable, Equatable {
     public var platform: ServerPlatform?
     public var capabilities: [String]?
     public var learnedAt: Date
+    /// The account the server is bound to; nil for a server that isn't.
+    public var account: AccountRequirements?
 
-    public init(serverVersion: String, platform: ServerPlatform?, capabilities: [String]?, learnedAt: Date) {
+    public init(serverVersion: String, platform: ServerPlatform?, capabilities: [String]?, learnedAt: Date,
+                account: AccountRequirements? = nil) {
         self.serverVersion = serverVersion
         self.platform = platform
         self.capabilities = capabilities
         self.learnedAt = learnedAt
+        self.account = account
     }
 
     public init(info: ServerInfo, at date: Date) {
-        self.init(serverVersion: info.serverVersion, platform: info.platform, capabilities: info.capabilities, learnedAt: date)
+        self.init(serverVersion: info.serverVersion, platform: info.platform, capabilities: info.capabilities, learnedAt: date,
+                  account: info.account)
     }
 }
 
@@ -178,6 +183,8 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case discoveryStop
     /// Parses `tailscale status --json` the app ran; answered with `.tailnet`.
     case tailnetCandidates(statusJSON: Data, port: UInt16)
+    /// Gateway-only: drops the gateway's cached token for the account. Answered with `.done`.
+    case signOut(issuer: String, audience: String)
 
     /// For logs: never the arguments.
     public var kind: String {
@@ -200,13 +207,14 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .discoveryStart: "discoveryStart"
         case .discoveryStop: "discoveryStop"
         case .tailnetCandidates: "tailnetCandidates"
+        case .signOut: "signOut"
         }
     }
 
     public var target: GatewayServerTarget? {
         switch self {
         case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged,
-             .discoveryStart, .discoveryStop, .tailnetCandidates: nil
+             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .output(let target, _, _): target
         }
@@ -266,6 +274,9 @@ public nonisolated enum GatewayPairingError: Codable, Sendable, Equatable {
     case serverKeyMismatch
     case noServerKey
     case signingFailed
+    /// The server is bound to an account and refused a pairing start without a token. Batty
+    /// never sends a token while pairing: the server's key isn't verified until the code is.
+    case boundToAccount
 }
 
 public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
@@ -292,6 +303,8 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     case dataRequestFailed(DataError)
     /// A `dataRequest` named a subscription that isn't open, or is reconnecting.
     case dataSubscriptionNotLive
+    /// A bound server needs a sign-in the app doesn't have.
+    case signInRequired(GatewaySignInNeeded)
     case other(String)
 
     /// The `transport` domain of a Belfry stream's close code.

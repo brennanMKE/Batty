@@ -48,6 +48,8 @@ extension GatewayCallError {
     public nonisolated init(_ error: any Error) {
         if let error = error as? GatewayCallError {
             self = error
+        } else if let error = error as? GatewaySignInError {
+            self = .signInRequired(error.needed)
         } else if let error = error as? BelfryClientError {
             self = .belfry(GatewayBelfryError(error))
         } else if let error = error as? BelfryPairingError {

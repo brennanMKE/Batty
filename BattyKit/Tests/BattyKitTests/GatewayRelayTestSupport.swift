@@ -240,6 +240,7 @@ nonisolated struct FactoryCall: Equatable, Sendable {
     var baseURL: URL
     var serverPin: KeyPin
     var identityPin: KeyPin
+    var hasToken = false
 }
 
 nonisolated final class FactoryRecorder: @unchecked Sendable {
@@ -248,8 +249,8 @@ nonisolated final class FactoryRecorder: @unchecked Sendable {
     var calls: [FactoryCall] { lock.withLock { recorded } }
 
     func factory(_ server: FakeBelfryServer) -> BelfryClientFactory {
-        { baseURL, pin, identity in
-            self.lock.withLock { self.recorded.append(FactoryCall(baseURL: baseURL, serverPin: pin, identityPin: identity.pin)) }
+        { baseURL, pin, identity, token in
+            self.lock.withLock { self.recorded.append(FactoryCall(baseURL: baseURL, serverPin: pin, identityPin: identity.pin, hasToken: token != nil)) }
             return server
         }
     }

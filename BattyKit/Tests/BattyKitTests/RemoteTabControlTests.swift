@@ -64,11 +64,11 @@ nonisolated struct RemoteTabControlTests {
 
     private func offers(
         _ connection: RemoteConnectionState, terminalID: String? = "t1", control: RemoteControlInfo? = mine,
-        gateOpen: Bool = true, signInAvailable: Bool = false
+        gateOpen: Bool = true
     ) -> RemoteTabOffers {
         RemoteTabControl.offers(
             connection: connection, terminalID: terminalID, observedSlot: nil, control: control, serverName: "gordon",
-            gateOpen: gateOpen, canControlOnServer: true, signInAvailable: signInAvailable)
+            gateOpen: gateOpen, canControlOnServer: true)
     }
 
     static let challenge = GatewayCallError.belfry(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil)))
@@ -87,12 +87,10 @@ nonisolated struct RemoteTabControlTests {
         #expect(offers(.stopped(.unavailable(.noAddress(pin: "aa")))).remedy == .openSettings)
     }
 
-    @Test func signInFailureOffersTryAgainWithSignIn() {
-        let offered = offers(.stopped(.unavailable(Self.challenge)), signInAvailable: true)
+    @Test func stoppedOnUnauthorizedOffersSignIn() {
+        let offered = offers(.stopped(.unavailable(Self.challenge)))
         #expect(offered.tryAgain)
         #expect(offered.remedy == .signIn)
-        // Until Batty can sign in, the failure names no fix.
-        #expect(offers(.stopped(.unavailable(Self.challenge))).remedy == nil)
     }
 
     @Test(arguments: [RemoteConnectionState.connecting, .live(.controller), .live(.observer), .stopped(.gone), .ended(exitCode: 0)])

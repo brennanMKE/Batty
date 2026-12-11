@@ -353,7 +353,7 @@ public struct SessionDetailView: View {
                     folder: folder
                 ),
                 paneID: paneID ?? focused?.id,
-                opener: { server, request, paneID in store.openRemoteTerminal(on: server, request, inPaneID: paneID) },
+                opener: { server, request, paneID in store.openRemoteTerminalAfterSignIn(on: server, request, inPaneID: paneID) },
                 dismiss: close
             )
         }

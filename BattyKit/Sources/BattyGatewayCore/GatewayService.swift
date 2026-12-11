@@ -3,6 +3,7 @@
 import BattyXPCCore
 import BelfryClient
 import BelfryIdentity
+import BelfryProtocol
 import Darwin
 import Foundation
 import GatewayProtocol
@@ -56,6 +57,30 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private var store: PairedServerStore?
     private var clients: [UInt64: Client] = [:]
     private var nextClientID: UInt64 = 0
+    /// Tokens for servers bound to an account, asked of the app.
+    public let tokenBroker: GatewayTokenBroker
+    /// Clients that said they provide tokens, in the order they greeted.
+    private var tokenProviders: [UInt64] = []
+    private struct TokenAsk {
+        let clientID: UInt64
+        let continuation: CheckedContinuation<GatewayTokenResponse.Result, any Error>
+        let deadline: Task<Void, Never>
+    }
+
+    private var tokenAsks: [UInt64: TokenAsk] = [:]
+    private var nextTokenAskID: UInt64 = 0
+    /// Runs each token ask's deadline.
+    private let tokenAskClock: any GatewayClock
+    /// How long a token ask may go unanswered. The app answers from memory or one refresh, so
+    /// an ask this old means it is stuck; failing it frees every request waiting on it.
+    private let tokenAskBound: Duration
+
+    /// Why a token ask got no answer.
+    enum TokenAskError: Error {
+        case noProvider
+        case providerClosed
+        case timedOut
+    }
 
     private final class Client {
         // Keyed by this, not the fd: a reused fd must never get another client's responses.
@@ -65,6 +90,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         let writer: GatewaySocketWriter
         var decoder = GatewayFrameDecoder()
         var greeted = false
+        var providesTokens = false
         var calls: [UInt64: Task<Void, Never>] = [:]
         var streams: [UInt64: GatewayStreamRelay] = [:]
         let outbox: GatewayDataOutbox
@@ -103,6 +129,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         dataBudget: Int = 256 * 1024,
         maxEventBatches: Int = 64,
         onDataPulled: (@Sendable (UInt64) -> Void)? = nil,
+        tokenAskClock: any GatewayClock = ContinuousGatewayClock(),
+        tokenAskBound: Duration = .seconds(30),
         browse: @escaping GatewayDiscovery.Browse = { BelfryBrowser.browse() },
         onIdle: @escaping @Sendable () -> Void
     ) {
@@ -111,6 +139,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         discovery = GatewayDiscovery(browse: browse, pairedPins: { openedStore.value?.servers().map(\.pin) ?? [] })
         self.onStreamPaused = onStreamPaused
         self.dataClock = dataClock
+        self.tokenAskClock = tokenAskClock
+        self.tokenAskBound = tokenAskBound
         self.dataLinger = dataLinger
         self.dataBudget = dataBudget
         self.maxEventBatches = maxEventBatches
@@ -121,10 +151,45 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         self.loadKey = loadKey
         self.openStore = openStore
         self.makeClient = makeClient
+        let broker = GatewayTokenBroker(now: now)
+        tokenBroker = broker
         pairings = GatewayPairings(startPairing: startPairing, now: now)
         self.now = now
         self.maxResponseLength = maxResponseLength
         self.onIdle = onIdle
+        broker.setAsk { [weak self] account, serverName, need in
+            guard let self else { throw TokenAskError.noProvider }
+            return try await self.askForToken(account: account, serverName: serverName, need: need)
+        }
+    }
+
+    /// Sends a `tokenRequest` to the providing client that greeted last and waits for its
+    /// answer. Throws when there is none, when it closes first, or after `tokenAskBound`.
+    private func askForToken(account: AccountRequirements, serverName: String?, need: GatewayTokenNeed) async throws -> GatewayTokenResponse.Result {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                guard let clientID = tokenProviders.last(where: { clients[$0] != nil }), let client = clients[clientID] else {
+                    continuation.resume(throwing: TokenAskError.noProvider)
+                    return
+                }
+                nextTokenAskID += 1
+                let id = nextTokenAskID
+                let deadline = Task { [weak self, tokenAskClock, tokenAskBound] in
+                    await tokenAskClock.sleep(for: tokenAskBound)
+                    guard !Task.isCancelled, let self else { return }
+                    queue.async { self.expireTokenAsk(id) }
+                }
+                tokenAsks[id] = TokenAsk(clientID: clientID, continuation: continuation, deadline: deadline)
+                send(.tokenRequest(GatewayTokenRequest(id: id, account: account, serverName: serverName, need: need)), to: client)
+            }
+        }
+    }
+
+    /// On `queue`. A late `tokenResponse` to it is then ignored as unknown.
+    private func expireTokenAsk(_ id: UInt64) {
+        guard let ask = tokenAsks.removeValue(forKey: id) else { return }
+        logger.notice("token ask \(id, privacy: .public) went unanswered for \(self.tokenAskBound, privacy: .public)")
+        ask.continuation.resume(throwing: TokenAskError.timedOut)
     }
 
     /// Takes ownership of `fd`.
@@ -192,8 +257,12 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 return
             }
             client.greeted = true
+            if hello.providesTokens, !client.providesTokens {
+                client.providesTokens = true
+                tokenProviders.append(client.id)
+            }
             let key = currentKey().status
-            logger.info("hello from \(hello.clientKind, privacy: .public); key ready=\(key.isReady, privacy: .public)")
+            logger.info("hello from \(hello.clientKind, privacy: .public); key ready=\(key.isReady, privacy: .public), provides tokens=\(hello.providesTokens, privacy: .public)")
             send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key)), to: client)
         case .request(let request) where client.greeted:
             switch request.call {
@@ -214,6 +283,9 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 respond(request.id, .success(.done), to: client)
             case .discoveryStop:
                 discovery.removeInterest(clientID: client.id)
+                respond(request.id, .success(.done), to: client)
+            case .signOut(let issuer, let audience):
+                tokenBroker.evict(GatewayAccountKey(issuer: issuer, audience: audience))
                 respond(request.id, .success(.done), to: client)
             case .tailnetCandidates(let json, let port):
                 let servers = (try? currentStore().get())?.servers() ?? []
@@ -244,6 +316,14 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             dataHubStorage?.resume(clientID: client.id, subscriptionID: control.subscriptionID)
         case .dataClose(let control) where client.greeted:
             dataHubStorage?.close(clientID: client.id, subscriptionID: control.subscriptionID)
+        case .tokenResponse(let response) where client.greeted:
+            guard let ask = tokenAsks[response.id], ask.clientID == client.id else {
+                logger.notice("token response to an unknown ask ignored")
+                return
+            }
+            tokenAsks[response.id] = nil
+            ask.deadline.cancel()
+            ask.continuation.resume(returning: response.result)
         default:
             if !client.greeted { reject(client, .helloRequired, "the first frame must be hello") }
         }
@@ -268,7 +348,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         let discovery = discovery
         return currentStore().map {
             GatewayRelay(identity: identity, store: $0, makeClient: makeClient, now: now,
-                         liveAddresses: { discovery.liveAddresses(pin: $0) })
+                         liveAddresses: { discovery.liveAddresses(pin: $0) }, broker: tokenBroker)
         }
     }
 
@@ -436,6 +516,13 @@ public nonisolated final class GatewayService: @unchecked Sendable {
 
     private func remove(_ client: Client) {
         guard clients.removeValue(forKey: client.id) != nil else { return }
+        tokenProviders.removeAll { $0 == client.id }
+        let asks = tokenAsks.filter { $0.value.clientID == client.id }
+        for id in asks.keys { tokenAsks[id] = nil }
+        asks.values.forEach {
+            $0.deadline.cancel()
+            $0.continuation.resume(throwing: TokenAskError.providerClosed)
+        }
         pairings.cancelAll(clientID: client.id)
         discovery.removeInterest(clientID: client.id)
         client.streams.values.forEach { $0.close() }

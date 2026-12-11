@@ -160,6 +160,9 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     /// Opens made while connecting, sent in order once connected.
     private var pendingDataOpens: [UInt64] = []
     private var connectWaiters: [(Status) -> Void] = []
+    /// Answers the gateway's token requests for bound servers; set once by the app. Never
+    /// presents UI. Unset, every request is answered `signInRequired`.
+    private var tokenAnswerer: (@Sendable (GatewayTokenRequest) async -> GatewayTokenResponse.Result)?
     private let callIDs = CallIDs()
     private let streamIDs = CallIDs()
     private let dataIDs = CallIDs()
@@ -204,6 +207,11 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     /// Called on the client's queue with each discovery event the gateway pushes.
     func observeDiscovery(_ observer: @escaping @Sendable (GatewayDiscoveryEvent) -> Void) {
         queue.async { [self] in discoveryObservers.append(observer) }
+    }
+
+    /// Sets who answers the gateway's `tokenRequest`s.
+    func answerTokenRequests(_ answer: @escaping @Sendable (GatewayTokenRequest) async -> GatewayTokenResponse.Result) {
+        queue.async { [self] in tokenAnswerer = answer }
     }
 
     /// Connects unless already connecting or connected.
@@ -423,7 +431,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         source.setCancelHandler { closer.release() }
         readSource = source
         source.resume()
-        write(.hello(GatewayHello(protocolVersion: protocolVersion, clientKind: "app")))
+        write(.hello(GatewayHello(protocolVersion: protocolVersion, clientKind: "app", providesTokens: true)))
         let clock = clock
         let timeout = helloTimeout
         timeoutTask = Task { [weak self] in
@@ -508,8 +516,25 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             dataSubscriptions.removeValue(forKey: ended.subscriptionID)?.events(.ended(ended.reason))
         case .discovery(let event):
             discoveryObservers.forEach { $0(event) }
-        case .hello, .request, .streamOpen, .streamClose, .dataOpen, .dataPause, .dataResume, .dataClose:
+        case .tokenRequest(let request):
+            answerToken(request)
+        case .hello, .request, .streamOpen, .streamClose, .dataOpen, .dataPause, .dataResume, .dataClose, .tokenResponse:
             break
+        }
+    }
+
+    /// Logs the need only, never the answer's token.
+    private func answerToken(_ request: GatewayTokenRequest) {
+        let answerer = tokenAnswerer
+        let current = generation
+        logger.info("token request \(request.id, privacy: .public): \(request.need.kind, privacy: .public)")
+        Task { [weak self] in
+            let result = await answerer?(request) ?? .signInRequired(recent: request.need.isRecent)
+            guard let self else { return }
+            queue.async {
+                guard current == self.generation, self.fd >= 0 else { return }
+                self.write(.tokenResponse(GatewayTokenResponse(id: request.id, result: result)))
+            }
         }
     }
 

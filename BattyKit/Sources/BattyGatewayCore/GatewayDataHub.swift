@@ -835,6 +835,9 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
     private static func classify(_ error: any Error) -> Outcome {
         if case BelfryDataError.disconnected(let end) = error { return classify(end) }
+        if let error = error as? GatewaySignInError {
+            return .final(.disconnected(.signInRequired(error.needed)))
+        }
         if let error = error as? BelfryClientError, case .unauthorized(let challenge) = error {
             return .final(.disconnected(.unauthorized(GatewayAuthChallenge(challenge))))
         }

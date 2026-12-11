@@ -177,7 +177,7 @@ nonisolated struct GatewayRelayTests {
         try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: RelayHarness.now), address: RelayHarness.address)
         let fake = FakeBelfryServer()
         fake.fail(with: URLError(.cannotConnectToHost))
-        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _ in fake }, now: { RelayHarness.now })
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _, _ in fake }, now: { RelayHarness.now })
         await relay.refreshInfo(pinHex: RelayHarness.serverPin.hex)
         #expect(fake.calls == [.info])
         #expect(store.servers().first?.details == nil)
@@ -437,5 +437,175 @@ nonisolated struct GatewayRelayTests {
         }
         #expect(error.code == .helloRequired)
         #expect(await peer.closed.next() == true)
+    }
+}
+
+/// A server that may be bound to an account: without a token every call but `info` is refused
+/// for a missing token, and with one each call asks the provider first.
+nonisolated final class BoundFakeServer: @unchecked Sendable {
+    static let account = AccountRequirements(issuer: "https://id.example.test", audience: "belfry-test", recentSignInSeconds: 600)
+
+    private let lock = NSLock()
+    private var tokens: [Bool] = []
+    private var infos = 0
+    let bound: Bool
+    let infoRefuses: Bool
+
+    init(bound: Bool, infoRefuses: Bool = false) {
+        self.bound = bound
+        self.infoRefuses = infoRefuses
+    }
+
+    /// Whether each client the relay built had a token provider.
+    var clientsWithToken: [Bool] { lock.withLock { tokens } }
+    var infoCount: Int { lock.withLock { infos } }
+
+    var factory: BelfryClientFactory {
+        { [self] _, _, _, token in
+            lock.withLock { tokens.append(token != nil) }
+            return Client(server: self, token: token)
+        }
+    }
+
+    fileprivate func countInfo() { lock.withLock { infos += 1 } }
+
+    struct Client: BelfryServerCalling {
+        let server: BoundFakeServer
+        let token: BelfryTokenProvider?
+
+        private func authorize(_ need: BelfryTokenNeed) async throws {
+            guard server.bound else { return }
+            guard let token else { throw BelfryClientError.unauthorized(BelfryAuthChallenge()) }
+            _ = try await token(need)
+        }
+
+        func info() async throws -> ServerInfo {
+            server.countInfo()
+            if server.infoRefuses { throw BelfryClientError.unauthorized(BelfryAuthChallenge()) }
+            var info = ServerInfo(name: "mini", serverVersion: "test", keyHash: "aa11")
+            info.account = server.bound ? BoundFakeServer.account : nil
+            return info
+        }
+
+        func device() async throws -> DeviceInfo {
+            try await authorize(.signedIn)
+            return DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])
+        }
+
+        func terminals(labels: [String: String]) async throws -> [TerminalInfo] {
+            try await authorize(.signedIn)
+            return []
+        }
+
+        func create(_ request: CreateTerminalRequest) async throws -> CreatedTerminal {
+            try await authorize(.recentSignIn(maxAge: nil))
+            throw BelfryClientError.invalidResponse
+        }
+
+        func terminate(_ id: String) async throws { try await authorize(.recentSignIn(maxAge: nil)) }
+        func forget(_ id: String) async throws { try await authorize(.recentSignIn(maxAge: nil)) }
+
+        func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
+            try await authorize(.signedIn)
+            return TerminalOutput(id: id, state: .running, truncated: false, text: "")
+        }
+
+        func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?) -> any BelfryStreaming {
+            FakeBelfryStream()
+        }
+
+        func openDataLink() async throws -> any BelfryDataLinking {
+            throw BelfryClientError.invalidResponse
+        }
+    }
+}
+
+/// Which calls carry a token: only those to a server whose stored details name an account.
+nonisolated extension GatewayRelayTests {
+    private func boundRelay(_ server: BoundFakeServer, details: GatewayServerDetails?, asker: FakeTokenAsker) throws -> (GatewayRelay, PairedServerStore, PairedServerFolder) {
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: RelayHarness.now), address: RelayHarness.address)
+        if let details {
+            var info = ServerInfo(name: "mini", serverVersion: details.serverVersion, keyHash: "aa11")
+            info.account = details.account
+            try store.recordInfo(info, pin: RelayHarness.serverPin, at: RelayHarness.now)
+        }
+        let broker = GatewayTokenBroker(now: { RelayHarness.now }, ask: asker.ask)
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: server.factory,
+                                 now: { RelayHarness.now }, broker: broker)
+        return (relay, store, folder)
+    }
+
+    private static func issued() -> GatewayTokenResponse.Result {
+        .token(GatewayBearerToken(value: "t", expiresAt: RelayHarness.now.addingTimeInterval(3600), authTime: RelayHarness.now))
+    }
+
+    @Test func unboundServerGetsNilProvider() async throws {
+        let server = BoundFakeServer(bound: false)
+        let asker = FakeTokenAsker { _, _ in Self.issued() }
+        let (relay, _, folder) = try boundRelay(server, details: GatewayServerDetails(serverVersion: "1", platform: nil, capabilities: nil, learnedAt: RelayHarness.now), asker: asker)
+        #expect(relay.tokenProvider(pin: RelayHarness.serverPin) == nil)
+        #expect(await relay.perform(.terminals(RelayHarness.target, labels: [:])) == .success(.terminals([])))
+        #expect(await relay.perform(.terminate(RelayHarness.target, id: "t1")) == .success(.done))
+        #expect(server.clientsWithToken == [false, false])
+        #expect(server.infoCount == 0)
+        #expect(asker.count == 0)
+        _ = folder
+    }
+
+    @Test func boundServerGetsProvider() async throws {
+        let server = BoundFakeServer(bound: true)
+        let asker = FakeTokenAsker { _, _ in Self.issued() }
+        let details = GatewayServerDetails(serverVersion: "1", platform: nil, capabilities: nil, learnedAt: RelayHarness.now, account: BoundFakeServer.account)
+        let (relay, _, folder) = try boundRelay(server, details: details, asker: asker)
+        #expect(await relay.perform(.terminals(RelayHarness.target, labels: [:])) == .success(.terminals([])))
+        guard case .success(.device) = await relay.perform(.device(RelayHarness.target)) else {
+            Issue.record("expected the device")
+            return
+        }
+        #expect(server.clientsWithToken == [true, true])
+        // Cached: one ask for both calls.
+        #expect(asker.count == 1)
+        _ = folder
+    }
+
+    @Test func missingTokenRefusalLearnsAccountAndRetriesOnce() async throws {
+        let server = BoundFakeServer(bound: true)
+        let asker = FakeTokenAsker { _, _ in Self.issued() }
+        let (relay, store, folder) = try boundRelay(server, details: nil, asker: asker)
+        #expect(await relay.perform(.terminals(RelayHarness.target, labels: [:])) == .success(.terminals([])))
+        #expect(server.clientsWithToken == [false, true])
+        #expect(server.infoCount == 1)
+        #expect(store.server(pinHex: RelayHarness.serverPin.hex)?.details?.account == BoundFakeServer.account)
+        // Learned once: the next call goes out with the provider straight away.
+        _ = await relay.perform(.terminals(RelayHarness.target, labels: [:]))
+        #expect(server.clientsWithToken == [false, true, true])
+        #expect(server.infoCount == 1)
+        _ = folder
+    }
+
+    @Test func learnedAccountWithoutSignInIsSignInRequired() async throws {
+        let server = BoundFakeServer(bound: true)
+        let asker = FakeTokenAsker { _, _ in .signInRequired(recent: false) }
+        let (relay, _, folder) = try boundRelay(server, details: nil, asker: asker)
+        let result = await relay.perform(.terminals(RelayHarness.target, labels: [:]))
+        #expect(result == .failure(.signInRequired(GatewaySignInNeeded(account: BoundFakeServer.account, serverName: "mini", recent: false, appUnavailable: false))))
+        #expect(server.clientsWithToken == [false, true])
+        _ = folder
+    }
+
+    @Test func infoNeverRetriesForToken() async throws {
+        let server = BoundFakeServer(bound: true, infoRefuses: true)
+        let asker = FakeTokenAsker { _, _ in Self.issued() }
+        let (relay, _, folder) = try boundRelay(server, details: nil, asker: asker)
+        guard case .failure(.belfry(.unauthorized)) = await relay.perform(.info(RelayHarness.target)) else {
+            Issue.record("expected the refusal")
+            return
+        }
+        #expect(server.clientsWithToken == [false])
+        #expect(server.infoCount == 1)
+        #expect(asker.count == 0)
+        _ = folder
     }
 }

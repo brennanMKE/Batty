@@ -7,6 +7,7 @@ import Darwin
 import Foundation
 import GatewayProtocol
 import HostProtocol
+import os
 import Testing
 
 nonisolated enum GatewaySocketPair {
@@ -487,5 +488,168 @@ nonisolated struct GatewayChannelStreamTests {
         #expect(await client.pendingCallCount() == 0)
         client.stop()
         Darwin.close(opener.peerFD)
+    }
+}
+
+/// The gateway asking the app for a bound server's token over the channel.
+nonisolated struct GatewayTokenChannelTests {
+    static let account = AccountRequirements(issuer: "https://id.example.test", audience: "belfry-test", recentSignInSeconds: 600)
+    static let token = GatewayBearerToken(value: "signed.jwt.value", expiresAt: Date().addingTimeInterval(3600), authTime: Date())
+
+    /// A raw peer that greeted a real service, with or without offering tokens.
+    private func greeted(providesTokens: Bool, tokenAskClock: TestClock = TestClock()) async throws -> (GatewayService, RawGatewayPeer) {
+        let opener = GatewaySocketPairOpener()
+        let service = GatewayService(
+            loadKey: { GatewayLoadedKey(status: GatewayChannelTests.readyKey, identity: nil) },
+            openStore: { .failure(.storeUnreadable(reason: "no store in this test")) },
+            tokenAskClock: tokenAskClock,
+            onIdle: {}
+        )
+        service.addClient(fd: opener.peerFD)
+        let peer = RawGatewayPeer(fd: try openedClientFD(opener))
+        peer.send(.hello(GatewayHello(protocolVersion: GatewayProtocolVersion.current, clientKind: "test", providesTokens: providesTokens)))
+        guard case .helloAck? = await peer.messages.next() else { throw CancellationError() }
+        return (service, peer)
+    }
+
+    private func openedClientFD(_ opener: GatewaySocketPairOpener) throws -> Int32 {
+        let box = OSAllocatedUnfairLock<Int32?>(initialState: nil)
+        opener.open { fd, _ in box.withLock { $0 = fd } }
+        guard let fd = box.withLock({ $0 }) else { throw CancellationError() }
+        return fd
+    }
+
+    @Test func tokenRequestReachesProvidingClient() async throws {
+        let (service, peer) = try await greeted(providesTokens: true)
+        let asked = Task { try await service.tokenBroker.token(account: Self.account, serverName: "mini", need: .recentSignIn(maxAge: 60)) }
+        guard case .tokenRequest(let request)? = await peer.messages.next() else {
+            Issue.record("no token request")
+            peer.close()
+            return
+        }
+        #expect(request.account == Self.account)
+        #expect(request.serverName == "mini")
+        #expect(request.need == .recentSignIn(maxAge: 60))
+        peer.send(.tokenResponse(GatewayTokenResponse(id: request.id, result: .token(Self.token))))
+        #expect(try await asked.value == "signed.jwt.value")
+        peer.close()
+    }
+
+    @Test func tokenResponseResolvesAsk() async throws {
+        let (service, peer) = try await greeted(providesTokens: true)
+        let asked = Task { () -> GatewaySignInError? in
+            do {
+                _ = try await service.tokenBroker.token(account: Self.account, serverName: nil, need: .signedIn)
+                return nil
+            } catch {
+                return error as? GatewaySignInError
+            }
+        }
+        guard case .tokenRequest(let request)? = await peer.messages.next() else {
+            Issue.record("no token request")
+            peer.close()
+            return
+        }
+        // An answer to another id is ignored; the right one resolves the ask.
+        peer.send(.tokenResponse(GatewayTokenResponse(id: request.id + 100, result: .token(Self.token))))
+        peer.send(.tokenResponse(GatewayTokenResponse(id: request.id, result: .signInRequired(recent: false))))
+        #expect(await asked.value == .signInRequired(GatewaySignInNeeded(account: Self.account, serverName: nil, recent: false, appUnavailable: false)))
+        peer.close()
+    }
+
+    @Test func closingChannelFailsPendingAsk() async throws {
+        let (service, peer) = try await greeted(providesTokens: true)
+        let asked = Task { () -> GatewaySignInError? in
+            do {
+                _ = try await service.tokenBroker.token(account: Self.account, serverName: nil, need: .signedIn)
+                return nil
+            } catch {
+                return error as? GatewaySignInError
+            }
+        }
+        guard case .tokenRequest? = await peer.messages.next() else {
+            Issue.record("no token request")
+            peer.close()
+            return
+        }
+        peer.close()
+        #expect(await asked.value?.needed.appUnavailable == true)
+    }
+
+    /// A providing app that never answers: after 30 s on the ask's clock the ask fails as
+    /// `appUnavailable`, the broker's shared ask is gone (the next request asks again), and a
+    /// late answer is ignored.
+    @Test func unansweredTokenAskFailsAfterItsBound() async throws {
+        let clock = TestClock()
+        let (service, peer) = try await greeted(providesTokens: true, tokenAskClock: clock)
+        let outcomes = AsyncMailbox<Result<String, GatewaySignInError>>()
+        let ask = { @Sendable in
+            _ = Task {
+                do {
+                    outcomes.put(.success(try await service.tokenBroker.token(account: Self.account, serverName: nil, need: .signedIn)))
+                } catch {
+                    outcomes.put(.failure(error as? GatewaySignInError ?? .signInRequired(GatewaySignInNeeded(account: Self.account, serverName: "unexpected", recent: false, appUnavailable: false))))
+                }
+            }
+        }
+        ask()
+        guard case .tokenRequest(let unanswered)? = await peer.messages.next() else {
+            Issue.record("no token request")
+            peer.close()
+            return
+        }
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(29)) == 0)
+        #expect(await clock.advance(by: .seconds(1)) == 1)
+        #expect(await outcomes.next() == .failure(.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: nil, recent: false, appUnavailable: true))))
+
+        peer.send(.tokenResponse(GatewayTokenResponse(id: unanswered.id, result: .token(Self.token))))
+        ask()
+        guard case .tokenRequest(let asked)? = await peer.messages.next() else {
+            Issue.record("the broker didn't ask again after the bound")
+            peer.close()
+            return
+        }
+        #expect(asked.id != unanswered.id)
+        peer.send(.tokenResponse(GatewayTokenResponse(id: asked.id, result: .token(Self.token))))
+        #expect(await outcomes.next() == .success(Self.token.value))
+        #expect(clock.pendingCount == 0)
+        peer.close()
+    }
+
+    @Test func clientWithoutProvidesTokensIsNeverAsked() async throws {
+        let (service, peer) = try await greeted(providesTokens: false)
+        await #expect(throws: GatewaySignInError.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: nil, recent: false, appUnavailable: true))) {
+            try await service.tokenBroker.token(account: Self.account, serverName: nil, need: .signedIn)
+        }
+        // The next frame the peer sees is the answer to its own call, not a token request.
+        peer.send(.request(GatewayRequest(id: 1, call: .servers)))
+        guard case .response? = await peer.messages.next() else {
+            Issue.record("expected the call's response first")
+            peer.close()
+            return
+        }
+        peer.close()
+    }
+
+    @Test func appClientSaysItProvidesTokensAndAnswers() async throws {
+        let opener = GatewaySocketPairOpener()
+        let peer = RawGatewayPeer(fd: opener.peerFD)
+        let client = GatewayClient(opener: opener, clock: TestClock())
+        let token = Self.token
+        client.answerTokenRequests { request in
+            request.need.isRecent ? .signInRequired(recent: true) : .token(token)
+        }
+        client.start()
+        guard case .hello(let hello)? = await peer.messages.next() else { throw CancellationError() }
+        #expect(hello.providesTokens)
+        peer.send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey)))
+        guard case .connected = await client.awaitConnected() else { throw CancellationError() }
+        peer.send(.tokenRequest(GatewayTokenRequest(id: 5, account: Self.account, serverName: nil, need: .signedIn)))
+        #expect(await peer.messages.next() == .tokenResponse(GatewayTokenResponse(id: 5, result: .token(token))))
+        peer.send(.tokenRequest(GatewayTokenRequest(id: 6, account: Self.account, serverName: nil, need: .recentSignIn(maxAge: nil))))
+        #expect(await peer.messages.next() == .tokenResponse(GatewayTokenResponse(id: 6, result: .signInRequired(recent: true))))
+        client.stop()
+        peer.close()
     }
 }

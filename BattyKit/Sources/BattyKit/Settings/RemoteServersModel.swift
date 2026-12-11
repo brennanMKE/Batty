@@ -65,6 +65,13 @@ final class RemoteServersModel {
         case none, makeDefault, clearDefault
     }
 
+    /// What a row offers for its server's account: nothing for a server that isn't bound.
+    enum SignInControls: Equatable {
+        case none
+        case signIn
+        case signedIn(displayName: String?)
+    }
+
     private(set) var servers: [Row] = []
     private(set) var loadError: String?
     private(set) var isLoading = false
@@ -84,6 +91,7 @@ final class RemoteServersModel {
     @ObservationIgnored let localHostName: String
     @ObservationIgnored private let directory: RemoteServerDirectory
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let signIn: AccountSignInStore
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
@@ -91,8 +99,10 @@ final class RemoteServersModel {
         variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod,
         localHostName: String? = nil,
         directory: RemoteServerDirectory = .shared,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        signIn: AccountSignInStore = .shared
     ) {
+        self.signIn = signIn
         self.directory = directory
         self.defaults = defaults
         self.defaultPin = RemoteCreateMemory.defaultServerPin(defaults)
@@ -179,6 +189,50 @@ final class RemoteServersModel {
         if let error = accessErrors[pin] { return error }
         guard let lines = access[pin]?.settingsLines, !lines.isEmpty else { return nil }
         return lines.joined(separator: " · ")
+    }
+
+    /// The account the row's server is bound to, from its stored details.
+    func account(pin: String) -> AccountRequirements? {
+        servers.first { $0.pin == pin }?.details?.account
+    }
+
+    func signInControls(pin: String) -> SignInControls {
+        guard let account = account(pin: pin) else { return .none }
+        switch signIn.state(for: account) {
+        case .signedIn(let name, _): return .signedIn(displayName: name)
+        case .signedOut, .signingIn, .failed: return .signIn
+        }
+    }
+
+    /// "Sign-in required" while signed out, "Signed in as …" while signed in, or why the last
+    /// sign-in failed; nil for a server that isn't bound.
+    func signInLine(pin: String) -> String? {
+        guard let account = account(pin: pin) else { return nil }
+        switch signIn.state(for: account) {
+        case .signedOut:
+            return String(localized: "Sign-in required", comment: "Settings: a paired server is bound to an account and needs a sign-in")
+        case .signingIn:
+            return String(localized: "Signing in\u{2026}", comment: "Settings: a sign-in to a paired server's account is in progress")
+        case .signedIn(let name?, _):
+            return String(localized: "Signed in as \(name)", comment: "Settings: the account this Mac signed in to for a paired server")
+        case .signedIn(nil, _):
+            return String(localized: "Signed in", comment: "Settings: this Mac signed in to a paired server's account")
+        case .failed(let message):
+            return message
+        }
+    }
+
+    /// Sign In… on a row: shows the issuer's sign-in page. Call from the button's action.
+    func signIn(pin: String) async {
+        guard let account = account(pin: pin) else { return }
+        if await signIn.signIn(account: account, serverName: shortName(pin: pin), recent: false) {
+            await loadAccess()
+        }
+    }
+
+    func signOut(pin: String) async {
+        guard let account = account(pin: pin) else { return }
+        await signIn.signOut(account: account)
     }
 
     /// "gordon: 3 of 16 agent terminals, 5 of 32 total"

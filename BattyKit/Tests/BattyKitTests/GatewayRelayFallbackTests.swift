@@ -28,7 +28,7 @@ nonisolated final class AddressedServers: @unchecked Sendable {
     }
 
     var factory: BelfryClientFactory {
-        { baseURL, _, _ in
+        { baseURL, _, _, _ in
             let host = baseURL.host() ?? ""
             self.lock.withLock { self.tried.append(host) }
             return self.server(host)

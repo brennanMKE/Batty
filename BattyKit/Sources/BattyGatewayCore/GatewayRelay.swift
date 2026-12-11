@@ -1,6 +1,7 @@
 // GatewayRelay.swift
 
 import BattyXPCCore
+import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
 import Foundation
@@ -27,14 +28,28 @@ public nonisolated struct GatewayRelay: Sendable {
     public let now: @Sendable () -> Date
     /// Addresses discovery sees for a pin now, tried after the recorded ones.
     public let liveAddresses: @Sendable (KeyPin) -> [GatewayServerAddress]
+    /// Tokens for servers bound to an account; nil sends every request without one.
+    public let broker: GatewayTokenBroker?
 
     public init(identity: DeviceIdentity, store: PairedServerStore, makeClient: @escaping BelfryClientFactory, now: @escaping @Sendable () -> Date = Date.init,
-                liveAddresses: @escaping @Sendable (KeyPin) -> [GatewayServerAddress] = { _ in [] }) {
+                liveAddresses: @escaping @Sendable (KeyPin) -> [GatewayServerAddress] = { _ in [] }, broker: GatewayTokenBroker? = nil) {
         self.identity = identity
         self.store = store
         self.makeClient = makeClient
         self.now = now
         self.liveAddresses = liveAddresses
+        self.broker = broker
+    }
+
+    /// The token provider for a server whose stored details name an account; nil for one that
+    /// isn't bound, or whose details were never learned.
+    public func tokenProvider(pin: KeyPin) -> BelfryTokenProvider? {
+        guard let broker, let server = store.server(pinHex: pin.hex), let account = server.details?.account else { return nil }
+        return broker.provider(account: account, serverName: server.shortName ?? server.name)
+    }
+
+    private func client(_ baseURL: URL, _ pin: KeyPin) -> any BelfryServerCalling {
+        makeClient(baseURL, pin, identity, tokenProvider(pin: pin))
     }
 
     /// A resolved paired server: the client to reach it and what to log and
@@ -52,7 +67,7 @@ public nonisolated struct GatewayRelay: Sendable {
             return .failure(error)
         case .success(let (pin, address)):
             guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
-            return .success(Resolved(client: makeClient(baseURL, pin, identity), pin: pin, address: address))
+            return .success(Resolved(client: client(baseURL, pin), pin: pin, address: address))
         }
     }
 
@@ -65,7 +80,7 @@ public nonisolated struct GatewayRelay: Sendable {
         case .success(let (pin, list)):
             let address = list[max(attempt, 0) % list.count]
             guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
-            return .success(Resolved(client: makeClient(baseURL, pin, identity), pin: pin, address: address))
+            return .success(Resolved(client: client(baseURL, pin), pin: pin, address: address))
         }
     }
 
@@ -100,7 +115,7 @@ public nonisolated struct GatewayRelay: Sendable {
         case .create, .terminate, .forget:
             .onlyIfNothingWasSent
         case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged,
-             .discoveryStart, .discoveryStop, .tailnetCandidates:
+             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut:
             .notRelayed
         }
     }
@@ -158,6 +173,8 @@ public nonisolated struct GatewayRelay: Sendable {
             return .failure(.other("data requests and network changes are handled by the data hub"))
         case .discoveryStart, .discoveryStop, .tailnetCandidates:
             return .failure(.other("discovery calls are handled by the gateway service"))
+        case .signOut:
+            return .failure(.other("sign-out is handled by the gateway service"))
         default:
             break
         }
@@ -181,10 +198,19 @@ public nonisolated struct GatewayRelay: Sendable {
 
     private func perform(_ call: GatewayCall, pin: KeyPin, address: GatewayServerAddress) async -> GatewayResult {
         guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
-        let client = makeClient(baseURL, pin, identity)
+        let token = tokenProvider(pin: pin)
+        var client = makeClient(baseURL, pin, identity, token)
         let prefix = String(pin.hex.prefix(8))
         do {
-            let reply = try await run(call, on: client)
+            let reply: GatewayReply
+            do {
+                reply = try await run(call, on: client)
+            } catch let error as BelfryClientError {
+                guard token == nil, let learned = await learnAccount(after: error, call: call, client: client, pin: pin) else { throw error }
+                logger.notice("\(call.kind, privacy: .public) \(prefix, privacy: .public): the server is bound to an account; retrying with a token")
+                client = makeClient(baseURL, pin, identity, learned)
+                reply = try await run(call, on: client)
+            }
             do {
                 try store.recordSuccess(pin: pin, address: address, at: now())
             } catch {
@@ -205,6 +231,22 @@ public nonisolated struct GatewayRelay: Sendable {
             logger.notice("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public) failed: \(Self.summary(mapped), privacy: .public)")
             return .failure(mapped)
         }
+    }
+
+    /// A REST call sent without a token and refused for want of one: reads the server's
+    /// `ServerInfo` on the same client, records it, and returns a provider when the server
+    /// turns out to be bound. `info` itself never needs a token, so it never retries.
+    private func learnAccount(after error: BelfryClientError, call: GatewayCall, client: any BelfryServerCalling, pin: KeyPin) async -> BelfryTokenProvider? {
+        guard broker != nil, case .unauthorized(let challenge) = error, challenge.error == nil else { return nil }
+        if case .info = call { return nil }
+        guard let info = try? await client.info(), info.account != nil else { return nil }
+        do {
+            try store.recordInfo(info, pin: pin, at: now())
+        } catch {
+            logger.error("couldn't record the info for \(String(pin.hex.prefix(8)), privacy: .public): \(String(describing: error), privacy: .public)")
+            return nil
+        }
+        return tokenProvider(pin: pin)
     }
 
     /// Fetches the server's `ServerInfo` so its details are stored. A failure is
@@ -229,7 +271,7 @@ public nonisolated struct GatewayRelay: Sendable {
     private func run(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
         switch call {
         case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged,
-             .discoveryStart, .discoveryStop, .tailnetCandidates:
+             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut:
             return .servers(store.servers())
         case .info:
             return .info(try await client.info())
@@ -260,6 +302,7 @@ public nonisolated struct GatewayRelay: Sendable {
         case .transport(let domain, let code, _): "\(domain) \(code)"
         case .nameTaken: "name taken"
         case .invalidName: "invalid name"
+        case .signInRequired(let needed): "sign-in required (recent: \(needed.recent), app unavailable: \(needed.appUnavailable))"
         default: "\(error)"
         }
     }

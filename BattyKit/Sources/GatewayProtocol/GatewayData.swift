@@ -76,6 +76,8 @@ public nonisolated enum GatewayDataDisconnect: Codable, Sendable, Equatable {
     case unauthorized(GatewayAuthChallenge)
     /// The handshake got this status; 404 means the server has no `/v1/connect`.
     case http(status: Int)
+    /// The server is bound and the app has no token for it.
+    case signInRequired(GatewaySignInNeeded)
 }
 
 /// Gateway to app: the subscription is over. Sent once, never after the app's

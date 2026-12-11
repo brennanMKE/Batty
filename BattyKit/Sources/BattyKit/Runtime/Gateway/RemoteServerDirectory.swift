@@ -1,6 +1,7 @@
 // RemoteServerDirectory.swift
 
 import BattyXPCCore
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Observation
@@ -32,6 +33,8 @@ public final class RemoteServerDirectory {
     /// is paired rather than not known yet. Set by `replace(with:)`, cleared
     /// by `clear()`.
     @ObservationIgnored public private(set) var hasLoaded = false
+    /// Pin → the account a bound server names, from its stored details or the last `ServerInfo`.
+    @ObservationIgnored public private(set) var accounts: [String: AccountRequirements] = [:]
 
     /// Called after every `replace(with:)`, so restored remote Tabs can take
     /// their server's short name.
@@ -110,6 +113,8 @@ public final class RemoteServerDirectory {
         hostnames = Dictionary(list.map { ($0.pin, Self.hosts(of: $0)) }, uniquingKeysWith: { first, _ in first })
         capabilities = Dictionary(list.compactMap { server in server.details?.capabilities.map { (server.pin, $0) } },
                                   uniquingKeysWith: { first, _ in first })
+        accounts = Dictionary(list.compactMap { server in server.details?.account.map { (server.pin, $0) } },
+                              uniquingKeysWith: { first, _ in first })
         if servers != refs { servers = refs }
         let pins = Set(refs.map(\.pin))
         if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
@@ -142,12 +147,19 @@ public final class RemoteServerDirectory {
         setLocalServerKeyHashes([])
         hostnames = [:]
         capabilities = [:]
+        accounts = [:]
         if !servers.isEmpty { servers = [] }
         setDenied([])
         onCleared?()
     }
 
+    /// The account a bound server names; nil for one that isn't bound, or not known yet.
+    func account(pin: String) -> AccountRequirements? {
+        accounts[pin]
+    }
+
     func noteAccess(pin: String, access: RemoteServerAccess) {
+        if let account = access.account { accounts[pin] = account }
         var denied = createDenied
         if access.deviceKeyHash != nil, !access.offeredActions.contains(.create) {
             denied.insert(pin)

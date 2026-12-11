@@ -207,12 +207,13 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         case notConnected
     }
 
-    /// `limits` run on a fixed clock at `now`, so retry seconds are exact.
+    /// `limits` run on a fixed clock at `now`, so retry seconds are exact. With `account`, the
+    /// server is bound to its owner's account.
     /// With `pairing`, the server can pair (its window shut until `open()`).
     /// `prepaired: false` leaves both sides' stores without the other.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, prepaired: Bool = true, dataHub: DataHub? = nil,
-         dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false) async throws {
+         dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, account: AccountBinding? = nil) async throws {
         self.dataClock = dataClock
         let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets)
         self.provider = provider
@@ -234,7 +235,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
                                                       platform: Self.platform, capabilities: Self.capabilities)),
-            provider: provider, devices: devices, pairing: coordinator, limiter: TerminalLimiter(limits: limits, now: { now }),
+            provider: provider, devices: devices, pairing: coordinator, account: account, limiter: TerminalLimiter(limits: limits, now: { now }),
             dataHub: dataHub
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()

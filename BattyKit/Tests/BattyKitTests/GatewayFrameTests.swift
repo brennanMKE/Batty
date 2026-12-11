@@ -58,6 +58,24 @@ nonisolated struct GatewayFrameTests {
         #expect(try decoder.append(frame.encoded()) == [frame])
     }
 
+    @Test func tokenMessageTypesAreKnown() throws {
+        #expect(GatewayMessageType(rawValue: 20) == .tokenRequest)
+        #expect(GatewayMessageType(rawValue: 21) == .tokenResponse)
+        let account = AccountRequirements(issuer: "https://id.example.test", audience: "a", recentSignInSeconds: 600)
+        let messages: [GatewayMessage] = [
+            .tokenRequest(GatewayTokenRequest(id: 1, account: account, serverName: "mini", need: .recentSignIn(maxAge: 60))),
+            .tokenResponse(GatewayTokenResponse(id: 1, result: .signInRequired(recent: true))),
+        ]
+        var decoder = GatewayFrameDecoder()
+        let frames = try decoder.append(messages.reduce(Data()) { $0 + $1.encoded() })
+        #expect(frames.map(\.type) == [.tokenRequest, .tokenResponse])
+        #expect(try frames.map { try GatewayMessage(frame: $0) } == messages)
+    }
+
+    @Test func protocolVersionIsEleven() {
+        #expect(GatewayProtocolVersion.current == 11)
+    }
+
     @Test func rejectsUnknownType() {
         var decoder = GatewayFrameDecoder()
         #expect(throws: GatewayFrameError.unknownType(99)) { try decoder.append(Data([0, 0, 0, 1, 99])) }

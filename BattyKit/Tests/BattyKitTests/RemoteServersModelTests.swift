@@ -286,4 +286,58 @@ struct RemoteServersModelTests {
         await model().reload()
         #expect(directory.servers == [RemoteServerRef(pin: "bb22", name: "cameron-beta"), RemoteServerRef(pin: "aa11", name: "gordon")])
     }
+
+    // MARK: - Bound servers (#0835)
+
+    private func boundModel(_ kit: SignInKit) -> RemoteServersModel {
+        var bound = Self.gordon
+        bound.details = GatewayServerDetails(serverVersion: "1.0", platform: nil, capabilities: nil, learnedAt: Self.date, account: FakeOIDCServer.account)
+        calls.answer("servers", with: .success(.servers([bound, Self.joe])))
+        return RemoteServersModel(calls: calls, pairing: pairing, variant: .beta, localHostName: "Cameron", directory: directory,
+                                  defaults: testDefaults.defaults, signIn: kit.store)
+    }
+
+    @Test func boundServerRowOffersSignIn() async {
+        let kit = SignInKit()
+        let model = boundModel(kit)
+        await model.reload()
+        #expect(model.signInControls(pin: "aa11") == .signIn)
+        #expect(model.signInLine(pin: "aa11") == "Sign-in required")
+        await model.signIn(pin: "aa11")
+        #expect(kit.presenter.urls.count == 1)
+        #expect(kit.presenter.query("client_id") == FakeOIDCServer.audience)
+    }
+
+    @Test func unboundServerRowHasNoSignInControls() async {
+        let kit = SignInKit()
+        let model = boundModel(kit)
+        await model.reload()
+        #expect(model.signInControls(pin: "bb22") == .none)
+        #expect(model.signInLine(pin: "bb22") == nil)
+        await model.signIn(pin: "bb22")
+        await model.signOut(pin: "bb22")
+        #expect(kit.presenter.urls.isEmpty)
+        #expect(kit.gateway.calls.isEmpty)
+    }
+
+    @Test func signedInRowShowsAccountAndSignOut() async {
+        let kit = SignInKit()
+        let model = boundModel(kit)
+        await model.reload()
+        await model.signIn(pin: "aa11")
+        #expect(model.signInControls(pin: "aa11") == .signedIn(displayName: "Owner Name"))
+        #expect(model.signInLine(pin: "aa11") == "Signed in as Owner Name")
+        await model.signOut(pin: "aa11")
+        #expect(model.signInControls(pin: "aa11") == .signIn)
+        #expect(kit.gateway.calls.last == .signOut(issuer: FakeOIDCServer.issuer, audience: FakeOIDCServer.audience))
+    }
+
+    @Test func signInRequiredLineHiddenWhileSignedIn() async {
+        let kit = SignInKit()
+        let model = boundModel(kit)
+        await model.reload()
+        await model.signIn(pin: "aa11")
+        #expect(model.signInLine(pin: "aa11") != "Sign-in required")
+        #expect(model.accessLine(pin: "aa11")?.contains("Sign-in required") != true)
+    }
 }

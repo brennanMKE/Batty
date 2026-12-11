@@ -29,6 +29,9 @@ public struct ClosedRemoteTab: Equatable, Sendable {
 
 enum RemoteCreateOutcome: Equatable {
     case created(tabID: UUID)
+    /// The server needs a recent sign-in first: the sign-in sheet shows, and the create runs
+    /// once the user has signed in.
+    case signingIn
     /// The gate is open but there is no terminal Pane or no server allows creates.
     case unavailable
     case gateClosed
@@ -96,6 +99,12 @@ extension AppStateStore {
             defaultPin: RemoteCreateMemory.defaultServerPin(preferences),
             lastUsedPin: RemoteCreateMemory.lastServerPin(preferences)
         ) else { return .unavailable }
+        if remoteSignInNeeded(pin: pick.pin) != nil {
+            signInThen(server: pick) { store in
+                _ = store.createRemoteTerminal(on: pick, paneID: pane.id, source: source, placement: placement, in: window)
+            }
+            return .signingIn
+        }
         let folder = RemoteCreateRule.folder(
             serverPin: pick.pin, source: src, project: home,
             lastFolder: RemoteCreateMemory.lastFolder(forPin: pick.pin, defaults: preferences)
@@ -132,6 +141,8 @@ extension AppStateStore {
             switch createRemoteTerminal(on: home.server, paneID: pane.id, in: window) {
             case .created(let tabID):
                 return pane.tabs.first { $0.id == tabID }
+            case .signingIn:
+                return nil
             case .unavailable:
                 NSSound.beep()
                 return nil
@@ -151,7 +162,7 @@ extension AppStateStore {
         guard let session = window.selectedSession else { return }
         if session.remoteHome != nil, case let pane = session.tree.focusedPane, pane.kind == .terminal {
             switch createRemoteTerminal(on: session.remoteHome?.server, paneID: pane.id, placement: .split(direction), in: window) {
-            case .created:
+            case .created, .signingIn:
                 return
             case .unavailable:
                 NSSound.beep()
@@ -546,6 +557,7 @@ extension AppStateStore {
         let agent = remote.agent?.agent
         logger.notice("end remote terminal requested: tab \(tabID, privacy: .public)")
         return runRemoteEnd(tabID: tabID) { [weak window] store in
+            guard await store.ensureRecentSignIn(server: remote.server) else { return }
             let others = await bridge.attachedClients()
             guard let window, window.locate(tabID: tabID) != nil,
                   let current = store.remoteTabs().first(where: { $0.id == tabID }), current.remoteBridge === bridge,
@@ -581,7 +593,11 @@ extension AppStateStore {
             logger.notice("end remote terminal confirm dropped: tab \(tabID, privacy: .public) changed while the sheet showed")
             return
         }
-        runRemoteEnd(tabID: tabID) { store in await store.endRemoteTerminal(tabID: tabID) }
+        let server = tab.remote?.server
+        runRemoteEnd(tabID: tabID) { store in
+            if let server { guard await store.ensureRecentSignIn(server: server) else { return } }
+            await store.endRemoteTerminal(tabID: tabID)
+        }
     }
 
     /// Runs one End step for `tabID`, kept in `remoteEndsInFlight` until it
@@ -764,6 +780,7 @@ extension AppStateStore {
     func forgetRemoteTab(tabID: UUID) async -> Result<Void, GatewayCallError> {
         guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteTabOffers(for: tab).forget,
               let bridge = tab.remoteBridge else { return .failure(.other("Forget doesn't apply to this Tab.")) }
+        guard await ensureRecentSignIn(server: bridge.server) else { return .failure(.other("cancelled")) }
         logger.notice("forget: tab \(tabID, privacy: .public)")
         let result = await bridge.forgetOnServer()
         if case .success = result { closeTabUnrecorded(id: tabID) }
@@ -780,14 +797,33 @@ extension AppStateStore {
         return Task { await self.forgetRemoteTab(tabID: tabID) }
     }
 
-    /// Open Settings… or Sign In… beside Try Again: opens Settings, where
-    /// the server's pairing lives, only when the rule offers a remedy. Sign
-    /// In… opens Settings too until Batty can sign in.
+    /// Open Settings… or Sign In… beside Try Again, only when the rule offers
+    /// a remedy. Open Settings… opens Settings, where the server's pairing
+    /// lives. Sign In… signs in to the server's account (again, when the stop
+    /// needs a recent sign-in) and then tries again. Call from user-event
+    /// handlers: the sign-in sheet shows.
     @discardableResult
     func performRemoteRemedy(tabID: UUID, openSettings: @MainActor () -> Void) -> Bool {
-        guard let tab = remoteTabs().first(where: { $0.id == tabID }), let remedy = remoteTabOffers(for: tab).remedy else { return false }
+        guard let tab = remoteTabs().first(where: { $0.id == tabID }), let remote = tab.remote,
+              let remedy = remoteTabOffers(for: tab).remedy else { return false }
         logger.notice("remedy \(String(describing: remedy), privacy: .public): tab \(tabID, privacy: .public)")
-        openSettings()
+        switch remedy {
+        case .openSettings:
+            openSettings()
+        case .signIn:
+            var recent = false
+            var account: AccountRequirements?
+            if case .stopped(.unavailable(let error)) = remote.connection {
+                if case .signInRequired(let needed) = error { account = needed.account }
+                recent = RemoteTerminalError(error, operation: .info, serverName: remote.server.name).kind == .recentSignInRequired
+            }
+            remoteSignInTask = Task { [weak self] in
+                guard let self else { return false }
+                guard await signInToRemoteServer(remote.server, account: account, recent: recent) else { return false }
+                retryRemoteTab(tabID: tabID)
+                return true
+            }
+        }
         return true
     }
 
@@ -811,6 +847,10 @@ extension AppStateStore {
                 tabID: tabID, terminalTitle: TabTitleFormatter.chipTitle(for: tab), agent: agent.agent, bridge: bridge)
             return true
         }
+        if action == .takeControl, remoteSignInNeeded(pin: bridge.server.pin) != nil {
+            signInThen(server: bridge.server) { store in _ = store.performRemoteControl(.takeControl, tabID: tabID) }
+            return true
+        }
         logger.notice("\(String(describing: action), privacy: .public): tab \(tabID, privacy: .public)")
         switch action {
         case .takeControl: bridge.takeControl()
@@ -825,6 +865,13 @@ extension AppStateStore {
         guard let tab = remoteTabs().first(where: { $0.id == request.tabID }), let bridge = tab.remoteBridge,
               bridge === request.bridge, remoteControlAction(for: tab) == .takeControl else {
             logger.notice("take over confirm dropped: tab \(request.tabID, privacy: .public) changed while the dialog showed")
+            return
+        }
+        if remoteSignInNeeded(pin: bridge.server.pin) != nil {
+            signInThen(server: bridge.server) { [weak bridge] store in
+                guard let bridge, store.remoteTabs().contains(where: { $0.remoteBridge === bridge }) else { return }
+                bridge.takeControl()
+            }
             return
         }
         logger.notice("take over confirmed: tab \(request.tabID, privacy: .public)")
@@ -945,6 +992,7 @@ extension AppStateStore {
     /// and stops when the list is cleared. Nothing runs with the gate closed.
     public func startRemoteTerminalRegistry() {
         guard featureFlags.remoteTerminals else { return }
+        answerGatewayTokenRequests()
         let directory = remoteServerDirectory
         directory.onLoaded = { [weak self] in
             self?.remoteTerminalRegistry.start()
@@ -956,5 +1004,74 @@ extension AppStateStore {
             NotificationCenter.default.post(name: .battyRemoteTerminalsGateClosed, object: nil)
         }
         if directory.hasLoaded { remoteTerminalRegistry.start() }
+    }
+}
+
+// MARK: - Signing in to bound servers (#0835)
+
+extension AppStateStore {
+    /// The account `pin`'s server is bound to, when this Mac has no sign-in to it recent enough
+    /// to create, control, end or forget a terminal; nil for a server that isn't bound (or not
+    /// known to be), which never shows a sign-in.
+    func remoteSignInNeeded(pin: String) -> AccountRequirements? {
+        guard let account = remoteServerDirectory.account(pin: pin), !accountSignIn.hasRecentSignIn(account) else { return nil }
+        return account
+    }
+
+    /// Before a create, control, end or forget the user asked for: signs in again when the
+    /// server needs a recent sign-in this Mac doesn't have. True when the action may go ahead.
+    /// Only for user actions; the CLI, restore and Project paths never call it.
+    func ensureRecentSignIn(server: RemoteServerRef) async -> Bool {
+        guard let account = remoteSignInNeeded(pin: server.pin) else { return true }
+        logger.notice("recent sign-in needed for \(server.logLabel, privacy: .public)")
+        return await accountSignIn.signIn(account: account, serverName: server.name, recent: true)
+    }
+
+    /// Signs in first, then runs `action` if the user did. Kept in `remoteSignInTask` for tests.
+    @discardableResult
+    func signInThen(server: RemoteServerRef, _ action: @escaping @MainActor (AppStateStore) -> Void) -> Task<Bool, Never> {
+        let task = Task { [weak self] () -> Bool in
+            guard let self, await ensureRecentSignIn(server: server) else { return false }
+            action(self)
+            return true
+        }
+        remoteSignInTask = task
+        return task
+    }
+
+    /// Signs in to `server`'s account: `account` when the caller knows it, else the one the
+    /// directory knows, else the one the server's `ServerInfo` names. False when the server
+    /// isn't bound, or the user didn't sign in. Call from user-event handlers.
+    @discardableResult
+    func signInToRemoteServer(_ server: RemoteServerRef, account known: AccountRequirements? = nil, recent: Bool) async -> Bool {
+        var account = known ?? remoteServerDirectory.account(pin: server.pin)
+        if account == nil, case .info(let info)? = try? await remoteCalls.call(.info(server.target)) {
+            account = info.account
+        }
+        guard let account else {
+            logger.notice("sign in: \(server.logLabel, privacy: .public) isn't bound to an account")
+            return false
+        }
+        let signedIn = await accountSignIn.signIn(account: account, serverName: server.name, recent: recent)
+        if signedIn { remoteTerminalRegistry.noteChanged(pin: server.pin) }
+        return signedIn
+    }
+
+    /// The New Remote Terminal sheet's Open: signs in first when the server needs a recent
+    /// sign-in, then opens. Nil while the sign-in shows.
+    @discardableResult
+    func openRemoteTerminalAfterSignIn(on server: RemoteServerRef, _ request: RemoteTerminalRequest, inPaneID paneID: UUID?) -> TabRuntime? {
+        guard remoteSignInNeeded(pin: server.pin) != nil else { return openRemoteTerminal(on: server, request, inPaneID: paneID) }
+        signInThen(server: server) { store in _ = store.openRemoteTerminal(on: server, request, inPaneID: paneID) }
+        return nil
+    }
+
+    /// Lets the gateway ask this app for bound servers' tokens. Never shows UI.
+    func answerGatewayTokenRequests() {
+        guard let client = remoteCalls as? GatewayClient else { return }
+        let signIn = accountSignIn
+        client.answerTokenRequests { request in
+            await signIn.answer(request)
+        }
     }
 }

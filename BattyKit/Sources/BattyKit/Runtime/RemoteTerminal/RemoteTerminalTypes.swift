@@ -148,11 +148,11 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
     case unavailable(GatewayCallError)
 
     /// The fix the stop's error names; `.none` when there isn't one.
-    public func remedy(serverName: String, signInAvailable: Bool = false) -> RemoteErrorRemedy {
+    public func remedy(serverName: String) -> RemoteErrorRemedy {
         switch self {
         case .notPaired: .openSettings
         case .unavailable(let error):
-            RemoteTerminalError(error, operation: .info, serverName: serverName, signInAvailable: signInAvailable).remedy
+            RemoteTerminalError(error, operation: .info, serverName: serverName).remedy
         case .refused, .gone, .createFailed: .none
         }
     }
@@ -223,7 +223,7 @@ extension RemoteStopReason {
             case .belfry(.http(let status, let message)) where status == 403 || status == 409:
                 return .stop(.refused(message))
             case .belfry(.unauthorized), .belfry(.protocolMismatch), .keyUnavailable, .storeUnreadable, .noAddress,
-                 .pairing, .nameTaken, .invalidName, .dataRequestFailed, .dataSubscriptionNotLive:
+                 .pairing, .nameTaken, .invalidName, .dataRequestFailed, .dataSubscriptionNotLive, .signInRequired:
                 return .stop(.unavailable(error))
             case .belfry, .transport, .storeUnwritable, .responseTooLarge, .gatewayUnavailable, .other:
                 return .retry

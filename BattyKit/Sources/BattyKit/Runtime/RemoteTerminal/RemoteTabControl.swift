@@ -165,14 +165,13 @@ public nonisolated enum RemoteTabControl {
         control: RemoteControlInfo?,
         serverName: String,
         gateOpen: Bool,
-        canControlOnServer: Bool,
-        signInAvailable: Bool = false
+        canControlOnServer: Bool
     ) -> RemoteTabOffers {
         guard gateOpen else { return .none }
         let tryAgain = canRetry(connection)
         var remedy: RemoteTabRemedy?
         if tryAgain, case .stopped(let reason) = connection {
-            switch reason.remedy(serverName: serverName, signInAvailable: signInAvailable) {
+            switch reason.remedy(serverName: serverName) {
             case .openSettings: remedy = .openSettings
             case .signIn: remedy = .signIn
             case .tryAgain, .none: remedy = nil

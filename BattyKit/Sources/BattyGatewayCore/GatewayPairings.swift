@@ -1,6 +1,7 @@
 // GatewayPairings.swift
 
 import BattyXPCCore
+import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
 import Foundation
@@ -47,7 +48,7 @@ public nonisolated final class GatewayPairings: @unchecked Sendable {
         logger.notice("pairing started with \(address.host, privacy: .public):\(address.port, privacy: .public)")
         let session: any GatewayPairingSession
         do {
-            session = try await startPairing(baseURL, identity, deviceName)
+            session = try await startWithoutToken(baseURL, identity: identity, deviceName: deviceName)
         } catch {
             let mapped = GatewayCallError(error)
             logger.notice("pairing with \(address.host, privacy: .public) failed: \(Self.summary(mapped), privacy: .public)")
@@ -66,6 +67,17 @@ public nonisolated final class GatewayPairings: @unchecked Sendable {
             handle: handle, serverName: session.serverName, serverPin: session.serverPin.hex, code: session.code,
             expiresAt: session.expiresAt, alreadyPaired: store.server(pin: session.serverPin) != nil
         )))
+    }
+
+    /// Pairing never sends a token, even to a server bound to an account: the server's key is
+    /// only verified once the user compares the code, so a token sent earlier could go to anyone
+    /// answering at the address. A bound server's refusal for a missing token fails the pairing.
+    private func startWithoutToken(_ baseURL: URL, identity: DeviceIdentity, deviceName: String) async throws -> any GatewayPairingSession {
+        do {
+            return try await startPairing(baseURL, identity, deviceName)
+        } catch BelfryClientError.unauthorized(let challenge) where challenge.error == nil {
+            throw GatewayCallError.pairing(.boundToAccount)
+        }
     }
 
     public func confirm(handle: String, shortName: String?, clientID: UInt64, store: PairedServerStore) async -> GatewayResult {

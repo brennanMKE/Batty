@@ -3,10 +3,10 @@
 import Foundation
 
 public nonisolated enum GatewayProtocolVersion {
-    public static let current = 10
+    public static let current = 11
     /// Bumped by hand when the gateway's behaviour changes; independent of
     /// the wire version.
-    public static let gatewayVersion = "0843.1"
+    public static let gatewayVersion = "0835.1"
 }
 
 /// Unknown types are a decoding error, so a new type needs a version bump.
@@ -48,6 +48,10 @@ public nonisolated enum GatewayMessageType: UInt8, Sendable, CaseIterable {
     case dataEnded = 18
     /// Gateway to app: a Bonjour discovery event (`GatewayDiscoveryEvent`).
     case discovery = 19
+    /// Gateway to app: a bound server needs a token (`GatewayTokenRequest`).
+    case tokenRequest = 20
+    /// App to gateway: the answer (`GatewayTokenResponse`).
+    case tokenResponse = 21
 }
 
 public nonisolated enum GatewayFrameError: Error, Equatable {
