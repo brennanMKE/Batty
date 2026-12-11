@@ -556,7 +556,7 @@ Hints: read-only, idempotent
 
 Set the background of a live session, pane or tab.
 
-A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project.
+A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project. `list`/`session_info` show each level's background.
 
 Hints: idempotent
 

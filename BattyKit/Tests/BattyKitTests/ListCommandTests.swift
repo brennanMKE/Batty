@@ -21,11 +21,23 @@ struct ListCommandTests {
     nonisolated static let tab4 = UUID()
     nonisolated static let tab5 = UUID()
 
-    private static func pane(_ id: UUID, tabs: [UUID], hidden: Bool = false) -> TopologyPanePayload {
+    nonisolated static let sessionBackground = TopologyBackgroundPayload(
+        effectiveSource: "session", ownImagePath: "/lib/abc/harbor.png", ownImageID: "abc", ownImageName: "harbor", ownOpacity: 30, ownTerminalOpacity: 90)
+    nonisolated static let inherited = TopologyBackgroundPayload(effectiveSource: "session")
+
+    private static func pane(_ id: UUID, tabs: [UUID], hidden: Bool = false, background: TopologyBackgroundPayload? = nil) -> TopologyPanePayload {
         TopologyPanePayload(
             id: id, isHidden: hidden, isFocused: !hidden, activeTabID: tabs[0],
-            tabs: tabs.enumerated().map { TopologyTabPayload(id: $1, title: "tab \($0)", workingDirectory: "/tmp", isActive: $0 == 0) },
-            kind: .terminal
+            tabs: tabs.enumerated().map {
+                TopologyTabPayload(id: $1, title: "tab \($0)", workingDirectory: "/tmp", isActive: $0 == 0,
+                                   background: background.map {
+                                       TopologyBackgroundPayload(
+                                           effectiveSource: $0.effectiveSource, effectiveImagePath: sessionBackground.ownImagePath, effectiveImageID: sessionBackground.ownImageID,
+                                           effectiveImageName: sessionBackground.ownImageName, effectiveOpacity: sessionBackground.ownOpacity, effectiveTerminalOpacity: sessionBackground.ownTerminalOpacity)
+                                   })
+            },
+            kind: .terminal,
+            background: background
         )
     }
 
@@ -33,9 +45,10 @@ struct ListCommandTests {
         let split = TopologySessionPayload(
             id: splitSession, name: "split", path: "/work", isActive: true, focusedPaneID: leftPane,
             root: .split(id: UUID(), direction: .horizontal, ratio: 0.5,
-                         left: .leaf(pane: pane(leftPane, tabs: [tab1, tab2])),
-                         right: .leaf(pane: pane(hiddenPane, tabs: [tab3], hidden: true))),
-            reminder: TopologyReminderPayload(id: UUID(), dueAt: "2026-11-29T09:00:00Z", note: "check", kind: .tomorrow, createdAt: "2026-11-28T09:00:00Z")
+                         left: .leaf(pane: pane(leftPane, tabs: [tab1, tab2], background: inherited)),
+                         right: .leaf(pane: pane(hiddenPane, tabs: [tab3], hidden: true, background: inherited))),
+            reminder: TopologyReminderPayload(id: UUID(), dueAt: "2026-11-29T09:00:00Z", note: "check", kind: .tomorrow, createdAt: "2026-11-28T09:00:00Z"),
+            background: sessionBackground
         )
         let muted = TopologySessionPayload(
             id: mutedSession, name: "muted", path: nil, isActive: false, focusedPaneID: mutedPane,
@@ -112,6 +125,46 @@ struct ListCommandTests {
         }
         #expect(tabs[1]["id"] as? String == Self.tab2.uuidString)
         #expect(tabs[1]["paneID"] as? String == Self.leftPane.uuidString)
+    }
+
+    @Test func jsonSessionsScopeCarriesBackground() throws {
+        let sessions = try entries(try ListCommand.jsonData(Self.fixture, scope: .sessions), key: "sessions")
+        let byID = Dictionary(uniqueKeysWithValues: sessions.map { ($0["id"] as! String, $0) })
+        let background = try #require(byID[Self.splitSession.uuidString]?["background"] as? [String: Any])
+        #expect(background["effectiveSource"] as? String == "session")
+        #expect(background["ownImageID"] as? String == "abc")
+        #expect(background["ownOpacity"] as? Int == 30)
+        #expect(byID[Self.mutedSession.uuidString]?["background"] == nil)
+        #expect(byID[Self.otherSession.uuidString]?["background"] == nil)
+    }
+
+    @Test func jsonPanesAndTabsScopesCarryBackground() throws {
+        let panes = try entries(try ListCommand.jsonData(Self.fixture, scope: .panes), key: "panes")
+        #expect((panes[0]["background"] as? [String: Any])?["effectiveSource"] as? String == "session")
+        #expect((panes[0]["background"] as? [String: Any])?["ownTerminalOpacity"] == nil)
+        #expect(panes[2]["background"] == nil)
+        let tabs = try entries(try ListCommand.jsonData(Self.fixture, scope: .tabs), key: "tabs")
+        let effective = tabs[0]["background"] as? [String: Any]
+        #expect(effective?["effectiveImageName"] as? String == "harbor")
+        #expect(effective?["effectiveOpacity"] as? Int == 30)
+        #expect(tabs[4]["background"] == nil)
+    }
+
+    @Test func sessionBackgroundTextShowsOnlyOwnValue() throws {
+        let sessions = Self.fixture.windows.flatMap(\.sessions)
+        let split = try #require(sessions.first { $0.id == Self.splitSession })
+        #expect(ListCommand.backgroundText(split) == " background=\"harbor\"")
+        let lines = ListCommand.plainTextLines(Self.fixture, scope: .sessions, includeDimensions: false)
+        #expect(lines.contains { $0.hasPrefix("session \(Self.splitSession.uuidString)") && $0.hasSuffix(" background=\"harbor\"") })
+        let noImage = TopologySessionPayload(
+            id: UUID(), name: "plain", path: nil, isActive: false, focusedPaneID: split.focusedPaneID, root: split.root,
+            background: TopologyBackgroundPayload(effectiveSource: "session", ownTerminalOpacity: 60))
+        #expect(ListCommand.backgroundText(noImage) == " background=none")
+        let following = TopologySessionPayload(
+            id: UUID(), name: "f", path: nil, isActive: false, focusedPaneID: split.focusedPaneID, root: split.root,
+            background: Self.inherited)
+        #expect(ListCommand.backgroundText(following) == "")
+        #expect(ListCommand.backgroundText(try #require(sessions.first { $0.id == Self.mutedSession })) == "")
     }
 
     @Test func sessionFilterKeepsOnlyThatSessionAndItsWindow() throws {

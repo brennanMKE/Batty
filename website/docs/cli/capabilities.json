@@ -2780,7 +2780,7 @@
     },
     {
       "abstract" : "Set the background of a live session, pane or tab.",
-      "agentNotes" : "A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project.",
+      "agentNotes" : "A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project. `list`/`session_info` show each level's background.",
       "aliases" : [
 
       ],

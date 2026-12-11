@@ -289,6 +289,58 @@ struct TopologyPayloadTests {
         #expect(decoded.name == "S")
     }
 
+    // MARK: - background (#0799)
+
+    @Test func backgroundRoundTripsOnEveryLevel() throws {
+        let sessionBackground = TopologyBackgroundPayload(
+            effectiveSource: "session", ownImagePath: "/lib/abc/harbor.png", ownImageID: "abc", ownImageName: "harbor", ownOpacity: 40, ownTerminalOpacity: 70)
+        let tabBackground = TopologyBackgroundPayload(
+            effectiveSource: "session", effectiveImagePath: "/lib/abc/harbor.png", effectiveImageID: "abc", effectiveImageName: "harbor", effectiveOpacity: 40, effectiveTerminalOpacity: 70)
+        let tab = TopologyTabPayload(id: UUID(), title: "zsh", workingDirectory: nil, isActive: true, background: tabBackground)
+        let pane = TopologyPanePayload(id: UUID(), isHidden: false, isFocused: true, activeTabID: tab.id, tabs: [tab], kind: .terminal,
+                                       background: TopologyBackgroundPayload(effectiveSource: "session"))
+        let session = TopologySessionPayload(id: UUID(), name: "S", path: nil, isActive: true, focusedPaneID: pane.id, root: .leaf(pane: pane), background: sessionBackground)
+        let decoded = try JSONDecoder().decode(TopologySessionPayload.self, from: JSONEncoder().encode(session))
+        #expect(decoded == session)
+        #expect(decoded.background == sessionBackground)
+        #expect(decoded.allTabs[0].background == tabBackground)
+        #expect(decoded.allTabs[0].background?.effective == sessionBackground.own)
+        #expect(decoded.allTabs[0].background?.hasOwnValue == false)
+        let offActor = try roundTripOffActor(session)
+        #expect(offActor == session)
+    }
+
+    @Test func payloadWithoutBackgroundStillDecodes() throws {
+        let paneID = UUID()
+        let tabID = UUID()
+        let json = """
+        {
+            "id": "\(UUID().uuidString)", "name": "S", "isActive": true, "focusedPaneID": "\(paneID.uuidString)",
+            "root": {"leaf": {"pane": {"id": "\(paneID.uuidString)", "isHidden": false, "isFocused": true, "activeTabID": "\(tabID.uuidString)", "kind": "terminal",
+                "tabs": [{"id": "\(tabID.uuidString)", "title": "zsh", "isActive": true}]}}}
+        }
+        """
+        let decoded = try JSONDecoder().decode(TopologySessionPayload.self, from: Data(json.utf8))
+        #expect(decoded.background == nil)
+        #expect(decoded.allPanes[0].background == nil)
+        #expect(decoded.allTabs[0].background == nil)
+    }
+
+    @Test func unknownEffectiveSourceStillDecodes() throws {
+        let tabID = UUID()
+        let json = """
+        {
+            "id": "\(UUID().uuidString)", "isHidden": false, "isFocused": true, "activeTabID": "\(tabID.uuidString)", "tabs": [],
+            "background": {"effectiveSource": "some-future-level", "ownTerminalOpacity": 80}
+        }
+        """
+        let decoded = try JSONDecoder().decode(TopologyPanePayload.self, from: Data(json.utf8))
+        #expect(decoded.background?.effectiveSource == "some-future-level")
+        #expect(decoded.background?.ownTerminalOpacity == 80)
+        #expect(decoded.background?.hasOwnValue == true)
+        #expect(decoded.background?.ownImagePath == nil)
+    }
+
     // MARK: - TopologyWindowPayload / TopologyPayload
 
     @Test func windowPayloadRoundTripsOffActor() throws {

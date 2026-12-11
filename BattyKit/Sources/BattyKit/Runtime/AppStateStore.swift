@@ -820,9 +820,10 @@ public final class AppStateStore {
 
 
     public func topologyPayload(includeDimensions: Bool = false) -> TopologyPayload {
-        TopologyPayload(
+        let backgrounds = TopologyBackgroundReader(identity: tabImageIdentity)
+        return TopologyPayload(
             pid: ProcessInfo.processInfo.processIdentifier,
-            windows: windows.map { $0.topologyPayload(includeDimensions: includeDimensions, reminderCalendar: reminderScheduler.calendar) }
+            windows: windows.map { $0.topologyPayload(includeDimensions: includeDimensions, reminderCalendar: reminderScheduler.calendar, backgrounds: backgrounds) }
         )
     }
 
@@ -858,7 +859,7 @@ public final class AppStateStore {
         if let sessionID {
             for window in windows {
                 if let session = window.sessions.first(where: { $0.id == sessionID }) {
-                    return session.topologyPayload(isActive: window.selectedSessionID == session.id, includeDimensions: includeDimensions, reminderCalendar: reminderScheduler.calendar)
+                    return session.topologyPayload(isActive: window.selectedSessionID == session.id, includeDimensions: includeDimensions, reminderCalendar: reminderScheduler.calendar, backgrounds: TopologyBackgroundReader(identity: tabImageIdentity))
                 }
             }
             return nil
@@ -868,7 +869,7 @@ public final class AppStateStore {
         else {
             return nil
         }
-        return session.topologyPayload(isActive: window.selectedSessionID == session.id, includeDimensions: includeDimensions, reminderCalendar: reminderScheduler.calendar)
+        return session.topologyPayload(isActive: window.selectedSessionID == session.id, includeDimensions: includeDimensions, reminderCalendar: reminderScheduler.calendar, backgrounds: TopologyBackgroundReader(identity: tabImageIdentity))
     }
 
 

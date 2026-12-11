@@ -25,6 +25,7 @@ import Foundation
 /// `PaneContentKind`'s doc comment reserved it as the third leg of "one
 /// string, three call sites." Unlike `zoom`/pty-path above, this was never
 /// a deliberate #0257 omission — it was an unfiled gap that #0379 closed.
+/// Sessions, Panes and Tabs also carry an optional `background` (#0799).
 ///
 /// `nonisolated` at every type's declaration for the same reason as
 /// `StatusPayload`: under this package's `SWIFT_DEFAULT_ACTOR_ISOLATION =
@@ -59,12 +60,14 @@ public nonisolated struct TopologyTabPayload: Codable, Sendable, Equatable {
     public let workingDirectory: String?
     /// `true` when this tab is its pane's `activeTabID`.
     public let isActive: Bool
+    public let background: TopologyBackgroundPayload?
 
-    public init(id: UUID, title: String, workingDirectory: String?, isActive: Bool) {
+    public init(id: UUID, title: String, workingDirectory: String?, isActive: Bool, background: TopologyBackgroundPayload? = nil) {
         self.id = id
         self.title = title
         self.workingDirectory = workingDirectory
         self.isActive = isActive
+        self.background = background
     }
 }
 
@@ -98,8 +101,9 @@ public nonisolated struct TopologyPanePayload: Codable, Sendable, Equatable {
     public let frame: Rectangle?
     /// Optional visible rectangle (frame minus window chrome). Only populated when `--include-dimensions` is set.
     public let visibleRect: Rectangle?
+    public let background: TopologyBackgroundPayload?
 
-    public init(id: UUID, isHidden: Bool, isFocused: Bool, activeTabID: UUID, tabs: [TopologyTabPayload], kind: PaneContentKind?, frame: Rectangle? = nil, visibleRect: Rectangle? = nil) {
+    public init(id: UUID, isHidden: Bool, isFocused: Bool, activeTabID: UUID, tabs: [TopologyTabPayload], kind: PaneContentKind?, frame: Rectangle? = nil, visibleRect: Rectangle? = nil, background: TopologyBackgroundPayload? = nil) {
         self.id = id
         self.isHidden = isHidden
         self.isFocused = isFocused
@@ -108,10 +112,11 @@ public nonisolated struct TopologyPanePayload: Codable, Sendable, Equatable {
         self.kind = kind
         self.frame = frame
         self.visibleRect = visibleRect
+        self.background = background
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, isHidden, isFocused, activeTabID, tabs, kind, frame, visibleRect
+        case id, isHidden, isFocused, activeTabID, tabs, kind, frame, visibleRect, background
     }
 
     /// `kind` decodes leniently on two independent axes, both resolving to
@@ -141,6 +146,7 @@ public nonisolated struct TopologyPanePayload: Codable, Sendable, Equatable {
         kind = try container.decodeIfPresent(String.self, forKey: .kind).flatMap(PaneContentKind.init(rawValue:))
         frame = try container.decodeIfPresent(Rectangle.self, forKey: .frame)
         visibleRect = try container.decodeIfPresent(Rectangle.self, forKey: .visibleRect)
+        background = try container.decodeIfPresent(TopologyBackgroundPayload.self, forKey: .background)
     }
     // Synthesized encode(to:) is fine — Codable's default memberwise
     // encoding always writes `kind` whenever it's non-nil (Optional
@@ -210,8 +216,9 @@ public nonisolated struct TopologySessionPayload: Codable, Sendable, Equatable {
     public let reminder: TopologyReminderPayload?
     /// `true` when the Session's notifications are muted; omitted otherwise.
     public let muted: Bool?
+    public let background: TopologyBackgroundPayload?
 
-    public init(id: UUID, name: String, path: String?, isActive: Bool, focusedPaneID: UUID, root: TopologySplitNodePayload, reminder: TopologyReminderPayload? = nil, muted: Bool? = nil) {
+    public init(id: UUID, name: String, path: String?, isActive: Bool, focusedPaneID: UUID, root: TopologySplitNodePayload, reminder: TopologyReminderPayload? = nil, muted: Bool? = nil, background: TopologyBackgroundPayload? = nil) {
         self.id = id
         self.name = name
         self.path = path
@@ -220,7 +227,54 @@ public nonisolated struct TopologySessionPayload: Codable, Sendable, Equatable {
         self.root = root
         self.reminder = reminder
         self.muted = muted
+        self.background = background
     }
+}
+
+/// A level's background, omitted when neither the level nor a broader Batty
+/// level has its own value (the terminal then shows Settings' background).
+/// One flat struct with plain fields, because each nested `Codable` type costs
+/// the CLI binary tens of KB (#0799, #0911).
+public nonisolated struct TopologyBackgroundPayload: Codable, Sendable, Equatable {
+    /// `"tab"`, `"pane"` or `"session"`: the level the shown value comes from.
+    /// A `String`, so a value a newer app adds never fails an older CLI's decode.
+    public let effectiveSource: String
+    /// This level's own value. Every `own` field is absent when the level
+    /// follows; `ownTerminalOpacity` is present whenever it has its own value.
+    /// `ownImagePath` nil with an own value: the level shows no image.
+    public let ownImagePath: String?
+    /// The `id` `background list` prints: a Background Sets URL or a My Images digest.
+    public let ownImageID: String?
+    public let ownImageName: String?
+    /// Percent; only with an image.
+    public let ownOpacity: Int?
+    public let ownTerminalOpacity: Int?
+    /// Tabs only: the value the terminal shows, in the same units.
+    public let effectiveImagePath: String?
+    public let effectiveImageID: String?
+    public let effectiveImageName: String?
+    public let effectiveOpacity: Int?
+    public let effectiveTerminalOpacity: Int?
+
+    public init(
+        effectiveSource: String,
+        ownImagePath: String? = nil, ownImageID: String? = nil, ownImageName: String? = nil, ownOpacity: Int? = nil, ownTerminalOpacity: Int? = nil,
+        effectiveImagePath: String? = nil, effectiveImageID: String? = nil, effectiveImageName: String? = nil, effectiveOpacity: Int? = nil, effectiveTerminalOpacity: Int? = nil
+    ) {
+        self.effectiveSource = effectiveSource
+        self.ownImagePath = ownImagePath
+        self.ownImageID = ownImageID
+        self.ownImageName = ownImageName
+        self.ownOpacity = ownOpacity
+        self.ownTerminalOpacity = ownTerminalOpacity
+        self.effectiveImagePath = effectiveImagePath
+        self.effectiveImageID = effectiveImageID
+        self.effectiveImageName = effectiveImageName
+        self.effectiveOpacity = effectiveOpacity
+        self.effectiveTerminalOpacity = effectiveTerminalOpacity
+    }
+
+    public var hasOwnValue: Bool { ownTerminalOpacity != nil }
 }
 
 /// A Session's pending Reminder. Dates are ISO 8601 UTC strings, since the

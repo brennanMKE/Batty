@@ -21,11 +21,11 @@ extension WindowRuntime {
 
 
 
-    func topologyPayload(includeDimensions: Bool = false, reminderCalendar: Calendar = .current) -> TopologyWindowPayload {
+    func topologyPayload(includeDimensions: Bool = false, reminderCalendar: Calendar = .current, backgrounds: TopologyBackgroundReader) -> TopologyWindowPayload {
         TopologyWindowPayload(
             id: id.value,
             selectedSessionID: selectedSessionID,
-            sessions: sessions.map { $0.topologyPayload(isActive: $0.id == selectedSessionID, includeDimensions: includeDimensions, reminderCalendar: reminderCalendar) }
+            sessions: sessions.map { $0.topologyPayload(isActive: $0.id == selectedSessionID, includeDimensions: includeDimensions, reminderCalendar: reminderCalendar, backgrounds: backgrounds) }
         )
     }
 
@@ -50,7 +50,7 @@ extension SessionRuntime {
 
 
 
-    func topologyPayload(isActive: Bool, includeDimensions: Bool = false, reminderCalendar: Calendar = .current) -> TopologySessionPayload {
+    func topologyPayload(isActive: Bool, includeDimensions: Bool = false, reminderCalendar: Calendar = .current, backgrounds: TopologyBackgroundReader) -> TopologySessionPayload {
         let anchorTab = tree.root.firstLeafPane.tabs.first
         return TopologySessionPayload(
             id: id,
@@ -58,9 +58,13 @@ extension SessionRuntime {
             path: anchorTab?.workingDirectory,
             isActive: isActive,
             focusedPaneID: tree.focusedPaneID,
-            root: tree.root.topologyPayload(focusedPaneID: tree.focusedPaneID, includeDimensions: includeDimensions),
+            root: tree.root.topologyPayload(focusedPaneID: tree.focusedPaneID, includeDimensions: includeDimensions, backgrounds: backgrounds),
             reminder: reminder?.topologyPayload(calendar: reminderCalendar),
-            muted: notificationsMuted ? true : nil
+            muted: notificationsMuted ? true : nil,
+            background: backgrounds.payload(
+                own: backgroundOverride,
+                effective: backgroundOverride.map { EffectiveBackground(value: $0, source: .session) },
+                includeEffective: false)
         )
     }
 
@@ -92,10 +96,10 @@ extension SplitTreeNode {
 
 
 
-    func topologyPayload(focusedPaneID: UUID, includeDimensions: Bool = false) -> TopologySplitNodePayload {
+    func topologyPayload(focusedPaneID: UUID, includeDimensions: Bool = false, backgrounds: TopologyBackgroundReader) -> TopologySplitNodePayload {
         switch self {
         case .leaf(let pane):
-            return .leaf(pane: pane.topologyPayload(isFocused: pane.id == focusedPaneID, includeDimensions: includeDimensions))
+            return .leaf(pane: pane.topologyPayload(isFocused: pane.id == focusedPaneID, includeDimensions: includeDimensions, backgrounds: backgrounds))
         case .split(let id, let direction, let ratio, let left, let right):
             // Exhaustive, not a ternary — a future third SplitDirection case
             // must fail this build rather than silently mapping to .vertical.
@@ -108,8 +112,8 @@ extension SplitTreeNode {
                 id: id,
                 direction: mappedDirection,
                 ratio: ratio.value,
-                left: left.topologyPayload(focusedPaneID: focusedPaneID, includeDimensions: includeDimensions),
-                right: right.topologyPayload(focusedPaneID: focusedPaneID, includeDimensions: includeDimensions)
+                left: left.topologyPayload(focusedPaneID: focusedPaneID, includeDimensions: includeDimensions, backgrounds: backgrounds),
+                right: right.topologyPayload(focusedPaneID: focusedPaneID, includeDimensions: includeDimensions, backgrounds: backgrounds)
             )
         }
     }
@@ -144,7 +148,9 @@ extension PaneRuntime {
     
 
 
-    func topologyPayload(isFocused: Bool, includeDimensions: Bool = false) -> TopologyPanePayload {
+    /// The Pane's own chain (Pane, then Session), not `effectiveBackground`,
+    /// which reports the active Tab's: this is what a Tab following the Pane shows.
+    func topologyPayload(isFocused: Bool, includeDimensions: Bool = false, backgrounds: TopologyBackgroundReader) -> TopologyPanePayload {
         let visibleTabs = kind == .terminal ? tabs : []
         var frame: Rectangle?
         // A hidden Pane's retained surface keeps its last laid-out frame, which
@@ -188,10 +194,16 @@ extension PaneRuntime {
             isHidden: isHidden,
             isFocused: isFocused,
             activeTabID: activeTabID,
-            tabs: visibleTabs.map { $0.topologyPayload(isActive: $0.id == activeTabID) },
+            tabs: visibleTabs.map { $0.topologyPayload(isActive: $0.id == activeTabID, backgrounds: backgrounds) },
             kind: kind,
             frame: frame,
-            visibleRect: nil
+            visibleRect: nil,
+            background: kind == .terminal
+                ? backgrounds.payload(
+                    own: backgroundOverride,
+                    effective: .first([(backgroundOverride, .pane), (sessionBackgroundOverride, .session)], appWide: .off),
+                    includeEffective: false)
+                : nil
         )
     }
 
@@ -201,12 +213,13 @@ extension PaneRuntime {
 }
 
 extension TabRuntime {
-    func topologyPayload(isActive: Bool) -> TopologyTabPayload {
+    func topologyPayload(isActive: Bool, backgrounds: TopologyBackgroundReader) -> TopologyTabPayload {
         TopologyTabPayload(
             id: id,
             title: TabTitleFormatter.chipTitle(for: self),
             workingDirectory: workingDirectory,
-            isActive: isActive
+            isActive: isActive,
+            background: backgrounds.payload(own: backgroundOverride, effective: effectiveBackground(appWide: .off), includeEffective: true)
         )
     }
 }

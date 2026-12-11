@@ -245,8 +245,8 @@ extension AppStateStore {
         let applied = holder.backgroundOverride
         return .success(BackgroundApplyReply(
             level: levelName, id: id, imagePath: applied?.imagePath,
-            imageOpacityPercent: applied.flatMap { $0.imagePath == nil ? nil : Int(($0.imageOpacity * 100).rounded()) },
-            terminalOpacityPercent: applied.map { Int(($0.terminalOpacity * 100).rounded()) },
+            imageOpacityPercent: applied.flatMap { $0.imagePath == nil ? nil : TerminalBackgroundSettings.percent($0.imageOpacity) },
+            terminalOpacityPercent: applied.map { TerminalBackgroundSettings.percent($0.terminalOpacity) },
             followsNextLevel: applied == nil))
     }
 }

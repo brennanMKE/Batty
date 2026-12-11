@@ -88,6 +88,11 @@ nonisolated public struct TerminalBackgroundSettings: Equatable, Sendable {
     /// (see `cliFirstImageTintReadability`).
     static let cliFirstImageOpacity = 0.3
 
+    /// A 0-1 opacity as the whole percent the CLI reports and takes.
+    static func percent(_ opacity: Double) -> Int {
+        Int((opacity * 100).rounded())
+    }
+
     /// The resolution chain. A non-nil override is complete, and `nil` follows
     /// the broader level. No level has a default so that no caller can leave
     /// a tier out by accident.

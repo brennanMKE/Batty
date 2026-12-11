@@ -121,7 +121,7 @@ struct SessionInfoCommand: ParsableCommand {
         let flags = (payload.isActive ? " active" : "") + (payload.muted == true ? " muted" : "")
         let path = payload.path.map { " path=\($0)" } ?? ""
         let reminder = payload.reminder?.dueAt.map { " reminder=\($0)" } ?? ""
-        print("session \(payload.id) \"\(payload.name)\"\(flags)\(path)\(reminder)")
+        print("session \(payload.id) \"\(payload.name)\"\(flags)\(path)\(reminder)\(ListCommand.backgroundText(payload))")
         for pane in payload.allPanes {
             var paneFlags: [String] = []
             if pane.isHidden { paneFlags.append("hidden") }

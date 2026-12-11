@@ -106,7 +106,9 @@ struct BackgroundApplyCommand: ParsableCommand {
         given; replacing an image keeps its opacity. Setting a pane replaces \
         its tabs' own backgrounds, as the sheet does. A Background Sets image \
         may be downloaded first. An image that can't be fetched or copied \
-        changes nothing and exits 4. Never changes a Project.
+        changes nothing and exits 4. Never changes a Project. \
+        `batty list --json` and `session info --json` show each level's \
+        `background`.
         """
     )
 
@@ -198,7 +200,7 @@ struct BackgroundApplyCommand: ParsableCommand {
 }
 
 extension BackgroundApplyCommand: CapabilitiesDescribable {
-    nonisolated static var agentNotes: String? { "A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project." }
+    nonisolated static var agentNotes: String? { "A new image starts at 30% opacity unless opacity is given; a replacement keeps the old opacity. Setting a Pane replaces its Tabs' backgrounds. Never changes a Project. `list`/`session_info` show each level's background." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         func option(_ key: String, _ description: String, type: String = "string", minimum: Int? = nil, maximum: Int? = nil) -> CapabilitiesPropertyPayload {

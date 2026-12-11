@@ -174,7 +174,14 @@ struct ListCommand: ParsableCommand {
         let path = session.path.map { " path=\($0)" } ?? ""
         let paneCount = session.allPanes.count
         let reminder = session.reminder?.dueAt.map { " reminder=\($0)" } ?? ""
-        return "session \(session.id) \"\(session.name)\"\(flags) panes=\(paneCount)\(path)\(reminder)"
+        return "session \(session.id) \"\(session.name)\"\(flags) panes=\(paneCount)\(path)\(reminder)\(backgroundText(session))"
+    }
+
+    /// Only a Session's own value; a following Session prints nothing.
+    nonisolated static func backgroundText(_ session: TopologySessionPayload) -> String {
+        guard let background = session.background, background.hasOwnValue else { return "" }
+        guard background.ownImagePath != nil else { return " background=none" }
+        return " background=\"\(background.ownImageName ?? "")\""
     }
 
     nonisolated private static func paneLine(_ pane: TopologyPanePayload, session: TopologySessionPayload, includeDimensions: Bool) -> String {
@@ -206,7 +213,7 @@ nonisolated struct ListSessionEntry: Encodable {
     let windowID: UUID
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, path, isActive, focusedPaneID, paneCount, windowID, reminder, muted
+        case id, name, path, isActive, focusedPaneID, paneCount, windowID, reminder, muted, background
     }
 
     func encode(to encoder: Encoder) throws {
@@ -220,6 +227,7 @@ nonisolated struct ListSessionEntry: Encodable {
         try container.encode(windowID, forKey: .windowID)
         try container.encodeIfPresent(session.reminder, forKey: .reminder)
         try container.encodeIfPresent(session.muted, forKey: .muted)
+        try container.encodeIfPresent(session.background, forKey: .background)
     }
 }
 

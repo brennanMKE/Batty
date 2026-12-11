@@ -521,6 +521,11 @@ batty project create --name Web --path ~/Developer/web --from-session \
   apply --background-id "<id>"`, `--tab "$TAB" --background-file pic.png`,
   `--opacity 40` alone to change the current image, `--none` to follow the
   next level again. A failed download changes nothing.
+- `list --json` and `session info --json` show each level's current
+  `background` (`own…` fields, absent when the level follows;
+  `effectiveSource`; a Tab's `effective…` fields), absent when the terminal
+  shows Settings' background:
+  `batty session info --json | jq '.background, [.. | .tabs? // empty | .[] | .background]'`.
 - `background list` never makes Batty fetch the built-in catalog before the
   user has opened Background Sets once. Until then it lists only a saved
   copy, or exits `4` asking the user to open Background Sets.
