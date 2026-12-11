@@ -171,10 +171,8 @@ public final class LocalGitStatusSource: GitStatusSource {
     }
 
     public func diff(atPath path: String, entry: GitStatusFileEntry, staged: Bool) async -> GitDiffPeek {
-        guard let text = await scanner.diff(atPath: path, relativeFilePath: entry.path, staged: staged) else {
-            return .unavailable(nil)
-        }
-        return .text(text, truncated: false)
+        await scanner.diff(atPath: path, file: entry.path, origPath: entry.origPath,
+                           untracked: entry.statusKind == .untracked, staged: staged)
     }
 
     // MARK: Activation / suspension

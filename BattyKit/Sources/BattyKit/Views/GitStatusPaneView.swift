@@ -789,7 +789,7 @@ public struct GitStatusPaneView: View {
                 diffNote(GitStatusRemoteText.binaryDiff)
             } else if case .unavailable(let message?)? = content.diffPeek {
                 diffNote(message)
-            } else if case .text(let diffText, let serverTruncated)? = content.diffPeek, !diffText.isEmpty {
+            } else if case .text(let diffText, let cutShort)? = content.diffPeek, !diffText.isEmpty {
                 let allLines = diffText.split(separator: "\n", omittingEmptySubsequences: false)
                 let shownLines = allLines.prefix(Self.diffPeekMaxLines)
                 let wasTruncated = allLines.count > Self.diffPeekMaxLines
@@ -806,8 +806,8 @@ public struct GitStatusPaneView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 4)
                         }
-                        if serverTruncated {
-                            Text(GitStatusRemoteText.serverTruncated(server: content.server?.name ?? ""))
+                        if cutShort {
+                            Text(content.server.map { GitStatusRemoteText.serverTruncated(server: $0.name) } ?? GitStatusRemoteText.localTruncated)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 4)

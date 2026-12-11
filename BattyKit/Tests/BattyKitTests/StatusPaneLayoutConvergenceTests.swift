@@ -32,9 +32,9 @@ private nonisolated final class TickingGitScanner: GitStatusScanning, @unchecked
         ))
     }
 
-    func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String? {
-        (0..<30).map { "+added line \($0) for \(relativeFilePath), long enough to need sideways scrolling in a narrow Pane" }
-            .joined(separator: "\n")
+    func diff(atPath path: String, file: String, origPath: String?, untracked: Bool, staged: Bool) async -> GitDiffPeek {
+        .text((0..<30).map { "+added line \($0) for \(file), long enough to need sideways scrolling in a narrow Pane" }
+            .joined(separator: "\n"), truncated: false)
     }
 
     func terminateIfRunning() {}

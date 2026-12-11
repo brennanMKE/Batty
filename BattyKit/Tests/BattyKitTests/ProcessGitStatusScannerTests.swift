@@ -1,5 +1,6 @@
 // ProcessGitStatusScannerTests.swift
 
+import BelfryProtocol
 import Darwin
 import Foundation
 import Testing
@@ -226,8 +227,8 @@ struct ProcessGitStatusScannerTests {
         // `entry.path` is relative to `raw.repositoryToplevel`, not
         // `srcDir` — the scan's own base directory is irrelevant to how
         // porcelain paths are expressed.
-        let diff = await ProcessGitStatusScanner().diff(atPath: raw.repositoryToplevel, relativeFilePath: entry.path, staged: false)
-        #expect(diff?.isEmpty == false, "expected a non-empty diff using the resolved toplevel as the base; got \(String(describing: diff))")
+        let diff = await ProcessGitStatusScanner().diff(atPath: raw.repositoryToplevel, file: entry.path, origPath: nil, untracked: false, staged: false)
+        #expect(Self.text(diff)?.isEmpty == false, "expected a non-empty diff using the resolved toplevel as the base; got \(diff)")
 
         let composedURL = URL(fileURLWithPath: raw.repositoryToplevel).appendingPathComponent(entry.path)
         #expect(FileManager.default.fileExists(atPath: composedURL.path), "composed absolute file URL must exist: \(composedURL.path)")
@@ -328,21 +329,219 @@ struct ProcessGitStatusScannerTests {
 
     // MARK: - diff()
 
+    nonisolated private static func text(_ peek: GitDiffPeek) -> String? {
+        if case .text(let text, _) = peek { return text }
+        return nil
+    }
+
+    nonisolated private static func diff(_ dir: String, _ file: String, origPath: String? = nil, untracked: Bool = false, staged: Bool = false) async -> GitDiffPeek {
+        await ProcessGitStatusScanner().diff(atPath: dir, file: file, origPath: origPath, untracked: untracked, staged: staged)
+    }
+
+    /// A temp folder holding an executable `git` script with `body`, for a
+    /// scanner whose `PATH` is only that folder.
+    nonisolated private static func makeFakeGit(_ body: String) -> String {
+        let dir = makeTempDirectory()
+        let script = dir + "/git"
+        FileManager.default.createFile(atPath: script, contents: Data("#!/bin/sh\n\(body)\n".utf8))
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        return dir
+    }
+
     @Test nonisolated func diffReturnsTheUnstagedDiffForAModifiedFile() async {
         let dir = Self.makeRepoWithOneCommit()
         defer { Self.removeTempDirectory(dir) }
         try? "hello\nworld\n".write(toFile: dir + "/README.txt", atomically: true, encoding: .utf8)
 
-        let diff = await ProcessGitStatusScanner().diff(atPath: dir, relativeFilePath: "README.txt", staged: false)
-        #expect(diff?.contains("+world") == true)
+        let diff = await Self.diff(dir, "README.txt")
+        guard case .text(let text, let truncated) = diff else {
+            Issue.record("expected .text, got \(diff)")
+            return
+        }
+        #expect(text.contains("+world"))
+        #expect(!truncated)
     }
 
-    @Test nonisolated func diffReturnsNilForAPathNotInTheRepo() async {
+    @Test nonisolated func diffOfAPathWithNoChangeIsEmptyText() async {
         let dir = Self.makeRepoWithOneCommit()
         defer { Self.removeTempDirectory(dir) }
 
-        let diff = await ProcessGitStatusScanner().diff(atPath: dir, relativeFilePath: "does-not-exist.txt", staged: false)
-        #expect(diff == "" || diff == nil) // git diff on a nonexistent path exits 0 with empty output
+        #expect(await Self.diff(dir, "does-not-exist.txt") == .text("", truncated: false))
+    }
+
+    @Test nonisolated func diffOfAStagedRenamePairsItWithItsOrigPath() async {
+        let dir = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(dir) }
+        let lines = (1...20).map { "line \($0)" }
+        try? (lines.joined(separator: "\n") + "\n").write(toFile: dir + "/old.txt", atomically: true, encoding: .utf8)
+        Self.runGit(["add", "."], in: dir)
+        Self.runGit(["commit", "-q", "-m", "old"], in: dir)
+        Self.runGit(["mv", "old.txt", "new.txt"], in: dir)
+        var edited = lines
+        edited[9] = "line ten, edited"
+        try? (edited.joined(separator: "\n") + "\n").write(toFile: dir + "/new.txt", atomically: true, encoding: .utf8)
+        Self.runGit(["add", "."], in: dir)
+
+        let text = Self.text(await Self.diff(dir, "new.txt", origPath: "old.txt", staged: true)) ?? ""
+        #expect(text.contains("rename from old.txt"), "\(text)")
+        #expect(text.contains("rename to new.txt"), "\(text)")
+        #expect(text.contains("+line ten, edited"), "\(text)")
+    }
+
+    @Test nonisolated func diffOfAnUntrackedFileShowsItAgainstNothing() async {
+        let dir = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(dir) }
+        try? "line\n".write(toFile: dir + "/new.txt", atomically: true, encoding: .utf8)
+
+        let text = Self.text(await Self.diff(dir, "new.txt", untracked: true)) ?? ""
+        #expect(text.contains("new file mode"), "\(text)")
+        #expect(text.contains("+line"), "\(text)")
+    }
+
+    @Test nonisolated func diffOfAnUntrackedFolderRunsNoGit() async {
+        let marker = Self.makeTempDirectory() + "/ran"
+        let fakeDir = Self.makeFakeGit("touch '\(marker)'")
+        defer {
+            Self.removeTempDirectory(fakeDir)
+            Self.removeTempDirectory((marker as NSString).deletingLastPathComponent)
+        }
+        let scanner = ProcessGitStatusScanner(environment: ["PATH": fakeDir], toolDirectories: [])
+
+        let peek = await scanner.diff(atPath: fakeDir, file: "build/", origPath: nil, untracked: true, staged: false)
+        #expect(peek == .unavailable(nil))
+        #expect(!FileManager.default.fileExists(atPath: marker))
+    }
+
+    @Test nonisolated func diffOfABinaryFileIsBinary() async {
+        let dir = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(dir) }
+        FileManager.default.createFile(atPath: dir + "/blob.bin", contents: Data([0, 1, 2, 0, 3]))
+        Self.runGit(["add", "."], in: dir)
+        Self.runGit(["commit", "-q", "-m", "blob"], in: dir)
+        FileManager.default.createFile(atPath: dir + "/blob.bin", contents: Data([0, 9, 9, 0, 3]))
+        FileManager.default.createFile(atPath: dir + "/loose.bin", contents: Data([0, 7, 0]))
+
+        #expect(await Self.diff(dir, "blob.bin") == .binary)
+        #expect(await Self.diff(dir, "loose.bin", untracked: true) == .binary)
+    }
+
+    @Test nonisolated func diffOverTheCapIsCutAtALineEnd() async {
+        let dir = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(dir) }
+        let big = (0..<20_000).map { "numbered line \($0) of a long rewrite" }.joined(separator: "\n") + "\n"
+        #expect(big.utf8.count > 300 << 10)
+        try? big.write(toFile: dir + "/README.txt", atomically: true, encoding: .utf8)
+
+        let diff = await Self.diff(dir, "README.txt")
+        guard case .text(let text, let truncated) = diff else {
+            Issue.record("expected .text, got \(diff)")
+            return
+        }
+        #expect(truncated)
+        #expect(text.utf8.count <= GitService.maxDiffBytes)
+        #expect(text.utf8.count > GitService.maxDiffBytes - 200)
+        #expect(text.hasSuffix("\n"))
+    }
+
+    /// A git that never stops writing ends only because the drain sends
+    /// SIGTERM at the cap and keeps reading. The real-clock deadline is only
+    /// the failure guard: without the cap this fails as a timeout.
+    @Test nonisolated func diffOfAnEndlessGitStopsAtTheCap() async {
+        let fakeDir = Self.makeFakeGit("exec /usr/bin/yes 'endless line'")
+        defer { Self.removeTempDirectory(fakeDir) }
+        let scanner = ProcessGitStatusScanner(environment: ["PATH": fakeDir], toolDirectories: [])
+
+        let diff = await scanner.diff(atPath: fakeDir, file: "a.txt", origPath: nil, untracked: false, staged: false)
+        guard case .text(let text, let truncated) = diff else {
+            Issue.record("expected .text, got \(diff)")
+            return
+        }
+        #expect(truncated)
+        #expect(text.utf8.count <= GitService.maxDiffBytes)
+        #expect(text.hasSuffix("endless line\n"))
+    }
+
+    @Test nonisolated func diffPeekKeepsAtMostTheCapWhenTheExtraByteEndsALine() {
+        var data = Data(repeating: UInt8(ascii: "a"), count: GitService.maxDiffBytes)
+        data[100] = UInt8(ascii: "\n")
+        data.append(UInt8(ascii: "\n"))
+
+        let peek = ProcessGitStatusScanner.diffPeek(data, capped: true)
+        guard case .text(let text, let truncated) = peek else {
+            Issue.record("expected .text, got \(peek)")
+            return
+        }
+        #expect(truncated)
+        #expect(text.utf8.count == 101)
+    }
+
+    @Test nonisolated func diffIgnoresExternalDiffAndTextconv() async {
+        let dir = Self.makeRepoWithOneCommit()
+        let tools = Self.makeTempDirectory()
+        defer {
+            Self.removeTempDirectory(dir)
+            Self.removeTempDirectory(tools)
+        }
+        for name in ["external", "textconv"] {
+            let script = tools + "/" + name
+            FileManager.default.createFile(atPath: script, contents: Data("#!/bin/sh\necho EXTERNAL\n".utf8))
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        }
+        Self.runGit(["config", "diff.external", tools + "/external"], in: dir)
+        Self.runGit(["config", "diff.battytest.textconv", tools + "/textconv"], in: dir)
+        FileManager.default.createFile(atPath: dir + "/.gitattributes", contents: Data("*.txt diff=battytest\n".utf8))
+        Self.runGit(["add", ".gitattributes"], in: dir)
+        Self.runGit(["commit", "-q", "-m", "attributes"], in: dir)
+        try? "hello\nworld\n".write(toFile: dir + "/README.txt", atomically: true, encoding: .utf8)
+
+        let text = Self.text(await Self.diff(dir, "README.txt")) ?? ""
+        #expect(!text.contains("EXTERNAL"), "\(text)")
+        #expect(text.contains("+world"), "\(text)")
+    }
+
+    @Test nonisolated func diffOfAHungGitIsKilledAtTheDeadline() async {
+        // A git that never finishes, with no timer: `cat` blocks opening a
+        // FIFO nobody writes to. `exec`, so the pid `Process` holds is `cat`
+        // itself and SIGKILL closes the pipes.
+        let fifoDir = Self.makeTempDirectory()
+        let fifo = fifoDir + "/never-written"
+        #expect(mkfifo(fifo, 0o600) == 0)
+        let fakeDir = Self.makeFakeGit("exec /bin/cat '\(fifo)'")
+        defer {
+            // Releases a `cat` that a failed run left blocked on the FIFO.
+            let writer = open(fifo, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+            Self.removeTempDirectory(fakeDir)
+            Self.removeTempDirectory(fifoDir)
+        }
+        let clock = TestClock()
+        let registry = PendingTeardownReapRegistry()
+        let scanner = ProcessGitStatusScanner(teardownReapRegistry: registry, environment: ["PATH": fakeDir], toolDirectories: [], diffClock: clock)
+
+        let task = Task.detached {
+            await scanner.diff(atPath: fakeDir, file: "a.txt", origPath: nil, untracked: false, staged: false)
+        }
+        // The deadline sleep registers only once git has launched.
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(GitService.scanTimeoutSeconds)) == 1)
+        #expect(await task.value == .unavailable(GitStatusRemoteText.localDiffTimedOut))
+
+        // Nothing left to reap: the killed git left `activeProcesses`.
+        scanner.terminateAndWaitBriefly()
+        #expect(registry.pendingCountForTesting == 0)
+    }
+
+    @Test nonisolated func diffDeadlineIsCancelledWhenGitFinishes() async {
+        let dir = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(dir) }
+        try? "hello\nworld\n".write(toFile: dir + "/README.txt", atomically: true, encoding: .utf8)
+        let clock = TestClock()
+        let scanner = ProcessGitStatusScanner(diffClock: clock)
+
+        let diff = await scanner.diff(atPath: dir, file: "README.txt", origPath: nil, untracked: false, staged: false)
+        #expect(Self.text(diff)?.contains("+world") == true)
+        #expect(clock.pendingCount == 0)
+        #expect(await clock.advance(by: .seconds(GitService.scanTimeoutSeconds)) == 0)
     }
 
     // MARK: - terminate*() are safe no-ops when nothing is running

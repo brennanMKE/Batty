@@ -1,9 +1,11 @@
 // GitStatusPaneContent.swift
 
+import BelfryProtocol
 import CoreServices
 import Darwin
 import Foundation
 import Observation
+import os
 import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GitStatusPaneContent")
@@ -80,10 +82,14 @@ public nonisolated struct GitStatusRawScan: Sendable, Equatable {
 /// `BattyKitTests`) returns canned results with no subprocess.
 public protocol GitStatusScanning: Sendable {
     nonisolated func scan(atPath path: String) async -> GitStatusScanResult
-    /// Fetches a diff for one file (`git diff` for unstaged, `git diff
-    /// --cached` for staged) — the inline diff peek
-    /// (`docs/design/git-status-view.md` §2.4). `nil` on any failure.
-    nonisolated func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String?
+    /// Fetches one file's diff for the inline diff peek
+    /// (`docs/design/git-status-view.md` §2.4), with the contract a server's
+    /// `git/1` `diff` has: a rename pairs `file` with its `origPath`, an
+    /// untracked file shows against nothing, a binary file is `.binary`, and
+    /// the text stops at `GitService.maxDiffBytes`, at a line end. An
+    /// untracked folder (`file` ends in `/`) has no diff. Every failure is
+    /// `.unavailable`, never nil.
+    nonisolated func diff(atPath path: String, file: String, origPath: String?, untracked: Bool, staged: Bool) async -> GitDiffPeek
     /// Sends `SIGTERM` to every subprocess currently in flight (a scan, a
     /// diff, or both at once — `diff(atPath:)` can run alongside a scan),
     /// without waiting for any of them to exit. Used by `setVisible(false)`
@@ -216,6 +222,10 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         var exitCode: Int32
         var stdoutData: Data
         var stderr: String
+        /// git wrote more than the `stdoutLimit` `run` was given.
+        var stdoutCapped = false
+        /// The `deadline` `run` was given passed and git was killed.
+        var timedOut = false
     }
 
     /// Keyed by identity, not a single slot: `changeDirectory(to:)` can
@@ -283,12 +293,19 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
 
     private let childEnvironment: [String: String]
 
-    public init(teardownWaitBound: TimeInterval = 0.3, teardownReapRegistry: PendingTeardownReapRegistry = .shared, reapGate: TeardownReapGate = OpenTeardownReapGate(), teardownClock: SchedulingClock = SystemClock(), environment: [String: String] = ProcessInfo.processInfo.environment, toolDirectories: [String] = UserToolPath.standardDirectories) {
+    /// The clock a diff's deadline runs on, and the deadline itself
+    /// (`GitService.scanTimeoutSeconds`, the server's figure).
+    private let diffClock: SchedulingClock
+    private let diffTimeout: Duration
+
+    public init(teardownWaitBound: TimeInterval = 0.3, teardownReapRegistry: PendingTeardownReapRegistry = .shared, reapGate: TeardownReapGate = OpenTeardownReapGate(), teardownClock: SchedulingClock = SystemClock(), environment: [String: String] = ProcessInfo.processInfo.environment, toolDirectories: [String] = UserToolPath.standardDirectories, diffClock: SchedulingClock = SystemClock(), diffTimeout: Duration = .seconds(GitService.scanTimeoutSeconds)) {
         self.childEnvironment = UserToolPath.environment(base: environment, appending: toolDirectories)
         self.teardownWaitBound = teardownWaitBound
         self.teardownReapRegistry = teardownReapRegistry
         self.reapGate = reapGate
         self.teardownClock = teardownClock
+        self.diffClock = diffClock
+        self.diffTimeout = diffTimeout
     }
 
     public func scan(atPath path: String) async -> GitStatusScanResult {
@@ -299,22 +316,59 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         }
     }
 
-    public func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String? {
-        await withCheckedContinuation { continuation in
+    public func diff(atPath path: String, file: String, origPath: String?, untracked: Bool, staged: Bool) async -> GitDiffPeek {
+        if file.hasSuffix("/") { return .unavailable(nil) }
+        return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async { [self] in
-                // `--literal-pathspecs` (a one-liner while in here, per
-                // review round 3's follow-up list): without it, `--
-                // relativeFilePath` is still parsed as a pathspec, not a
-                // literal path, so a filename containing `*` or `?` globs
-                // instead of naming exactly that file.
-                var arguments = ["--literal-pathspecs", "-C", path, "diff", "--no-color"]
-                if staged { arguments.append("--cached") }
-                arguments.append(contentsOf: ["--", relativeFilePath])
-                let outcome = self.run(arguments)
-                let text = outcome.exitCode == 0 ? String(data: outcome.stdoutData, encoding: .utf8) : nil
-                continuation.resume(returning: text)
+                continuation.resume(returning: self.performDiff(atPath: path, file: file, origPath: origPath, untracked: untracked, staged: staged))
             }
         }
+    }
+
+    /// Mirrors Belfry's `GitScanner.diff`, except that an untracked file is
+    /// taken from the scan's own status rather than asked of `ls-files`.
+    private func performDiff(atPath path: String, file: String, origPath: String?, untracked: Bool, staged: Bool) -> GitDiffPeek {
+        // `--literal-pathspecs`: without it a file name containing `*` or
+        // `?` globs instead of naming exactly that file.
+        var arguments = ["--no-optional-locks", "--literal-pathspecs", "-C", path, "diff"]
+        let options = ["--no-ext-diff", "--no-textconv", "--no-color"]
+        let againstNothing = untracked && !staged
+        if againstNothing {
+            arguments += ["--no-index"] + options + ["--", "/dev/null", file]
+        } else {
+            arguments += options
+            if staged { arguments.append("--cached") }
+            if origPath != nil { arguments.append("-M") }
+            arguments += ["--", file]
+            if let origPath { arguments.append(origPath) }
+        }
+        let outcome = run(arguments, stdoutLimit: GitService.maxDiffBytes, deadline: diffTimeout)
+        if outcome.timedOut {
+            return .unavailable(GitStatusRemoteText.localDiffTimedOut)
+        }
+        // `--no-index` exits 1 when the files differ; on an error it exits 1
+        // too, but prints nothing.
+        let differs = againstNothing && outcome.exitCode == 1 && !outcome.stdoutData.isEmpty
+        guard outcome.exitCode == 0 || differs || outcome.stdoutCapped else {
+            return .unavailable(nil)
+        }
+        return Self.diffPeek(outcome.stdoutData, capped: outcome.stdoutCapped)
+    }
+
+    /// Belfry's `answer` rule: at most `GitService.maxDiffBytes`, cut at the
+    /// last line end when git wrote more; binary when git printed a
+    /// "Binary files … differ" line (content lines always start with a marker).
+    static func diffPeek(_ data: Data, capped: Bool) -> GitDiffPeek {
+        var kept = data.prefix(GitService.maxDiffBytes)
+        let truncated = capped || data.count > kept.count
+        if truncated, let end = kept.lastIndex(of: UInt8(ascii: "\n")) {
+            kept = kept[...end]
+        }
+        guard let text = String(data: kept, encoding: .utf8) else { return .unavailable(nil) }
+        if text.split(separator: "\n").contains(where: { $0.hasPrefix("Binary files ") && $0.hasSuffix(" differ") }) {
+            return .binary
+        }
+        return .text(text, truncated: truncated)
     }
 
     public func terminateIfRunning() {
@@ -554,7 +608,9 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         return .none
     }
 
-    private func run(_ arguments: [String]) -> ProcessOutcome {
+    /// `stdoutLimit` keeps at most that many bytes, plus one to tell that git
+    /// wrote more. `deadline`, on `diffClock`, kills git once it passes.
+    private func run(_ arguments: [String], stdoutLimit: Int? = nil, deadline: Duration? = nil) -> ProcessOutcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git"] + arguments
@@ -574,6 +630,21 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
             return ProcessOutcome(exitCode: -1, stdoutData: Data(), stderr: "\(error)")
         }
 
+        let killedAtDeadline = OSAllocatedUnfairLock(initialState: false)
+        var deadlineTask: Task<Void, Never>?
+        if let deadline {
+            let clock = diffClock
+            deadlineTask = Task.detached(priority: .utility) {
+                await clock.sleep(for: deadline)
+                guard !Task.isCancelled, process.isRunning else { return }
+                // SIGKILL, not SIGTERM: a git that is stuck (on a lock, a
+                // network filesystem, a permission prompt) may never act on
+                // a polite signal, and the peek must not wait on it.
+                killedAtDeadline.withLock { $0 = true }
+                ProcessSignal.send(SIGKILL, to: process)
+            }
+        }
+
         // Read fully before waiting: a pipe's buffer can fill while the
         // child blocks on a full write and the parent blocks on
         // waitUntilExit(), a classic Process deadlock. Reading to EOF first
@@ -589,22 +660,45 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         let group = DispatchGroup()
         nonisolated(unsafe) var outData = Data()
         nonisolated(unsafe) var errData = Data()
+        nonisolated(unsafe) var capped = false
         let drainQueue = DispatchQueue(label: "co.sstools.Batty.git-status-drain", attributes: .concurrent)
         drainQueue.async(group: group) {
-            outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            let handle = stdoutPipe.fileHandleForReading
+            guard let stdoutLimit else {
+                outData = handle.readDataToEndOfFile()
+                return
+            }
+            // Past the cap git is asked to stop, but the pipe is still read
+            // to EOF and the rest thrown away: a child blocked on a full
+            // pipe would never see the signal's effect, and never exit.
+            while let chunk = try? handle.read(upToCount: 64 << 10), !chunk.isEmpty {
+                guard !capped else { continue }
+                outData.append(chunk.prefix(stdoutLimit + 1 - outData.count))
+                if outData.count > stdoutLimit {
+                    capped = true
+                    ProcessSignal.send(SIGTERM, to: process)
+                }
+            }
         }
         drainQueue.async(group: group) {
             errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
         }
         group.wait()
         process.waitUntilExit()
+        deadlineTask?.cancel()
 
+        // The flag alone could be set by a deadline that fired just as git
+        // exited on its own; only a git that actually died of the signal
+        // timed out.
+        let timedOut = killedAtDeadline.withLock { $0 } && process.terminationReason == .uncaughtSignal
         return ProcessOutcome(
             exitCode: process.terminationStatus,
             stdoutData: outData,
             // Diagnostic-only — logged, never shown to the user or parsed
             // — so a lossy decode here (unlike stdout's) is acceptable.
-            stderr: String(data: errData, encoding: .utf8) ?? ""
+            stderr: String(data: errData, encoding: .utf8) ?? "",
+            stdoutCapped: capped,
+            timedOut: timedOut
         )
     }
 

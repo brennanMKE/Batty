@@ -74,6 +74,20 @@ public nonisolated enum GitStatusRemoteText {
         String(localized: "Binary file; no diff to show.", comment: "Git Status diff peek: the file is binary")
     }
 
+    /// A diff of this Mac's own folder; the figure is `GitService.scanTimeoutSeconds`.
+    public static var localDiffTimedOut: String {
+        let seconds = GitService.scanTimeoutSeconds
+        return String(localized: "git took longer than \(seconds) seconds to show this diff.",
+                      comment: "Git Status diff peek on this Mac: git was stopped after the number of seconds")
+    }
+
+    /// A diff of this Mac's own folder; the figure is `GitService.maxDiffBytes` in KB.
+    public static var localTruncated: String {
+        let kilobytes = GitService.maxDiffBytes >> 10
+        return String(localized: "Showing the first \(kilobytes) KB of this diff.",
+                      comment: "Git Status diff peek on this Mac: a long diff was cut short at the number of KB")
+    }
+
     public static func serverTruncated(server: String) -> String {
         String(localized: "\(server) sent the first 256 KB of this diff.",
                comment: "Git Status diff peek: the server cut a long diff short")

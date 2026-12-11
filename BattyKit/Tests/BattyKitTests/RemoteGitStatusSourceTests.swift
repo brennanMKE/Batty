@@ -851,6 +851,13 @@ nonisolated struct GitStatusRemoteTextTests {
         #expect(!GitStatusRemoteText.diffUnreadableName.isEmpty)
         #expect(!GitStatusRemoteText.binaryDiff.isEmpty)
     }
+
+    @Test func localDiffTextsNameNoServerAndMatchTheLimits() {
+        #expect(GitService.scanTimeoutSeconds == 10)
+        #expect(GitService.maxDiffBytes == 256 << 10)
+        #expect(GitStatusRemoteText.localDiffTimedOut == "git took longer than 10 seconds to show this diff.")
+        #expect(GitStatusRemoteText.localTruncated == "Showing the first 256 KB of this diff.")
+    }
 }
 
 @MainActor

@@ -209,11 +209,14 @@ private nonisolated final class RecordingScanner: GitStatusScanning, @unchecked 
         return nextResult
     }
 
-    /// When true, `diff` fails (nil), as the real scanner does on any error.
+    /// When true, `diff` fails (`.unavailable(nil)`), as the real scanner
+    /// does on any error.
     var diffFails = false
+    private(set) var diffCalls: [(file: String, origPath: String?, untracked: Bool, staged: Bool)] = []
 
-    func diff(atPath path: String, relativeFilePath: String, staged: Bool) async -> String? {
-        diffFails ? nil : "diff for \(relativeFilePath)"
+    func diff(atPath path: String, file: String, origPath: String?, untracked: Bool, staged: Bool) async -> GitDiffPeek {
+        diffCalls.append((file, origPath, untracked, staged))
+        return diffFails ? .unavailable(nil) : .text("diff for \(file)", truncated: false)
     }
 
     func terminateIfRunning() { terminateIfRunningCount += 1 }
@@ -1078,13 +1081,28 @@ struct GitStatusSourceContentTests {
         #expect(!changed.fired)
     }
 
-    @Test func localNilDiffIsUnavailable() async {
+    @Test func localDiffPassesTheScannerPeekThrough() async {
         let scanner = RecordingScanner()
         let source = LocalGitStatusSource(scanner: scanner)
         let entry = GitStatusFileEntry(path: "a.txt", statusKind: .modified)
         #expect(await source.diff(atPath: "/repo", entry: entry, staged: false) == .text("diff for a.txt", truncated: false))
         scanner.diffFails = true
         #expect(await source.diff(atPath: "/repo", entry: entry, staged: false) == .unavailable(nil))
+    }
+
+    @Test func localDiffPassesOrigPathAndUntrackedToTheScanner() async {
+        let scanner = RecordingScanner()
+        let source = LocalGitStatusSource(scanner: scanner)
+        _ = await source.diff(atPath: "/repo", entry: GitStatusFileEntry(path: "new", origPath: "old", statusKind: .renamed), staged: true)
+        _ = await source.diff(atPath: "/repo", entry: GitStatusFileEntry(path: "fresh.txt", statusKind: .untracked), staged: false)
+        _ = await source.diff(atPath: "/repo", entry: GitStatusFileEntry(path: "a.txt", statusKind: .modified), staged: false)
+
+        let calls = scanner.diffCalls
+        #expect(calls.count == 3)
+        guard calls.count == 3 else { return }
+        #expect(calls[0].file == "new" && calls[0].origPath == "old" && !calls[0].untracked && calls[0].staged)
+        #expect(calls[1].file == "fresh.txt" && calls[1].origPath == nil && calls[1].untracked && !calls[1].staged)
+        #expect(calls[2].file == "a.txt" && calls[2].origPath == nil && !calls[2].untracked && !calls[2].staged)
     }
 
     @Test func deferredTeardownWithANonWaitingSourceIsANoOp() {

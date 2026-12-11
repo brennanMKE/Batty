@@ -192,7 +192,7 @@ public nonisolated struct GitStatusOmittedCounts: Sendable, Equatable {
 /// The inline diff peek's content.
 public nonisolated enum GitDiffPeek: Sendable, Equatable {
     /// `""` means the file has no change in that view. `truncated` means the
-    /// server cut the text short.
+    /// text stopped at `GitService.maxDiffBytes`, on this Mac or the server.
     case text(String, truncated: Bool)
     case binary
     /// Nil shows the generic "No diff available."
