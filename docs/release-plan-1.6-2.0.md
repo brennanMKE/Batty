@@ -227,6 +227,7 @@ Plan: `docs/design/remote-data-services.md` (final, b8153d62). Batty 1.7.0 ships
 | R5 Logs | #0884–#0886, #0901, #0902, #0906 | 0053–0056 | first to drop if 1.7.0 runs long; #0885 needs #0864 shipped |
 | R6 Escape hatch (run/repeat) | #0887 | 0057–0059 | unscheduled, until a view needs it |
 | R7 LM Studio | #0888 (1.7.0 hide), #0889 (1.8.0 delete) | none | |
+| R8 Views on Belfry's general data | #0933 (Git Status: local diff contract, server retry), #0934 (System Metrics: swap, uptime, server temperatures and fans), #0935 (Process Status: open-file kinds, child start times, working directory) | asks in each issue's "Needs from Belfry", not yet filed: `git/1` `rescan`, `host/1` sensors group, `processes/1` `workingDirectory` | after R2 and R3; each issue's Belfry-independent part lands first; no re-pin for Belfry 0086, 0087 and 0089 (already in the `5b11ba3` pin, #0846, #0845) |
 | Later: Linux | none filed | Track L, 0037 | yoyo end-to-end test |
 
 ## TUI views (orchestrator, 2026-12-10)
