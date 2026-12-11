@@ -228,3 +228,16 @@ Plan: `docs/design/remote-data-services.md` (final, b8153d62). Batty 1.7.0 ships
 | R6 Escape hatch (run/repeat) | #0887 | 0057–0059 | unscheduled, until a view needs it |
 | R7 LM Studio | #0888 (1.7.0 hide), #0889 (1.8.0 delete) | none | |
 | Later: Linux | none filed | Track L, 0037 | yoyo end-to-end test |
+
+## TUI views (orchestrator, 2026-12-10)
+
+Design: `docs/design/tui-views.md` (a0949e19ea) and the catalog of ten TUIs, `docs/design/tui-catalog.md`. Umbrella issue #0931; target 1.8.0 behind a `tuiViews` flag (on in Beta, off in Prod), worked on `main` once 1.6.0 ships. Native remote views (R0 to R5) still ship in 1.7.0 as planned.
+
+| Milestone | Issues | Notes |
+|---|---|---|
+| T1 View mechanism, first built-ins, remote | #0931 (split into V1.1 to V1.6 when planned) | built-ins in the catalog's order: `issues`, `systop`, `gitstat`; Belfry asks (display title, signal route, create burst) filed when T1 is planned |
+| T2 Catalog | filed when T1 lands | `proctop`, `logtail`, `nettop`, `svc`, `disks`, `vms`, `ci`; Linux collectors; Project views with the trust prompt |
+| T3 Deep links | filed when T2 lands | clicked `batty:` OSC 8 links in view Panes; #0915 `--screen` |
+| T4 Native retirement decision | user | a release after T1 ships |
+
+If the user agrees (#0931 open question 4), R6 run/repeat (#0887, Belfry 0057–0059) is superseded by TUI views; only the user closes those issues.
