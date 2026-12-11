@@ -2080,7 +2080,9 @@ public final class AppStateStore {
         }
         let effective = onServer.map(project.opening(on:)) ?? project
         let resolved = effective.tabImages.isEmpty ? (project: effective, cachedDigests: Set<String>()) : resolveTabImages(of: effective)
-        let opened = resolved.project
+        // `resolveTabImages` returns the stored Project, which drops the
+        // one-off server, so it is put back on here.
+        let opened = onServer.map(resolved.project.opening(on:)) ?? resolved.project
         let projectBackgrounds = self.projectBackgrounds
         var tabProblem: BackgroundImageState?
         let openTarget = try projectOpenTarget(for: opened)
@@ -2104,8 +2106,10 @@ public final class AppStateStore {
         )
         let background = opened.background.map(projectBackgrounds.checked)
         let session = target.addProjectSession(opened, tree: tree, background: background?.settings)
-        session.remoteOverride = onServer
         if case .remote(let server, let root, let localRoot) = openTarget {
+            // Only a remote landing records the override, so it always
+            // describes where the Tabs are: restore and refresh re-apply it.
+            session.remoteOverride = onServer
             session.remoteHome = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
             for tab in session.tree.allPanes.flatMap(\.tabs) where tab.isRemote {
                 wireCreateRefusal(tab)

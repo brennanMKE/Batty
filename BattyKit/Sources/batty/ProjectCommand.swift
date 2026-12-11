@@ -214,6 +214,7 @@ struct ProjectOpenCommand: ParsableCommand {
 
     static func sentence(for reply: ProjectOpenReply) -> String {
         let verb = reply.created ? "Opened" : "Focused"
+        if reply.onThisMac == true { return "\(verb) Session \"\(reply.name)\" on this Mac" }
         return reply.server.map { "\(verb) Session \"\(reply.name)\" on \($0)" } ?? "\(verb) Session \"\(reply.name)\""
     }
 
@@ -223,9 +224,9 @@ struct ProjectOpenCommand: ParsableCommand {
     }
 
     /// An app older than `server` opens the Project on this Mac and answers
-    /// without it.
+    /// without it, or without `onThisMac`.
     nonisolated static func ignoredServerError(server: String?, reply: ProjectOpenReply) -> String? {
-        guard server != nil, reply.server == nil else { return nil }
+        guard server != nil, reply.server == nil, reply.onThisMac != true else { return nil }
         return "this Batty ignored --server and opened the Project on this Mac; update Batty"
     }
 
@@ -235,6 +236,7 @@ struct ProjectOpenCommand: ParsableCommand {
         let paneID: UUID?
         let created: Bool
         let server: String?
+        let onThisMac: Bool?
 
         init(_ reply: ProjectOpenReply) {
             name = reply.name
@@ -242,6 +244,7 @@ struct ProjectOpenCommand: ParsableCommand {
             paneID = reply.paneID
             created = reply.created
             server = reply.server
+            onThisMac = reply.onThisMac
         }
     }
 }

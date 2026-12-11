@@ -76,7 +76,8 @@ extension AppStateStore {
                         sessionID: opened.session.id,
                         paneID: opened.session.tree.focusedPaneID,
                         created: opened.wasCreated,
-                        server: server?.name)))
+                        server: server == nil ? nil : opened.session.remoteHome?.server.name,
+                        onThisMac: server != nil && opened.session.remoteHome == nil ? true : nil)))
                 case .failure(ProjectOpenError.cancelled):
                     completion(.failed("the startup-commands prompt for \"\(project.name)\" was dismissed in Batty; nothing was opened"))
                 case .failure(let error):

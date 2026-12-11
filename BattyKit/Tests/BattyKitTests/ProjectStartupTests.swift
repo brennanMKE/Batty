@@ -1103,6 +1103,6 @@ struct ProjectStartupOneOffServerTests {
         let session = try #require(try result?.get().session)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == approved)
         #expect(session.startupCommandsHashRun == project.opening(on: server).startupCommandsHash)
-        #expect(session.remoteOverride == server)
+        #expect(session.remoteOverride == nil, "the open landed on this Mac, so no one-off server is recorded")
     }
 }

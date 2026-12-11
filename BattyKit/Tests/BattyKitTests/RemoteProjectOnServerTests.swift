@@ -320,5 +320,236 @@ extension RemoteProjectOpenTests {
             return
         }
         #expect(reply.server == nil)
+        #expect(reply.onThisMac == nil)
+    }
+
+    // MARK: - A Project with a Tab and a Pane image (#0932)
+
+    /// The `savedOnThisMac` Project with an image on the "build" Tab and on
+    /// the "docs" Pane. Each is a real copy whose stored path is nil, so an
+    /// open resolves it and re-reads the stored Project.
+    private struct Imaged {
+        let saved: Project
+        let tabPath: String
+        let panePath: String
+    }
+
+    private func savedWithImages(_ f: RemoteProjectFixture) async throws -> Imaged {
+        func copy(width: Int) async throws -> (path: String, image: ProjectTabImage) {
+            let source = f.base.appendingPathComponent("source-\(UUID().uuidString).png")
+            try BackgroundTestImage.encoded(width: width).write(to: source)
+            let importer = TerminalBackgroundImageImporter(directory: f.store.projectBackgrounds.directory, cleanup: .unreferenced)
+            let path = try await importer.importImage(from: source)
+            let digest = try #require(TerminalBackgroundImageImporter.digest(ofPath: path))
+            return (path, .custom(digest: digest, name: "Photo \(width)"))
+        }
+        let tab = try await copy(width: 256)
+        let pane = try await copy(width: 128)
+        var project = f.project
+        var panes = project.layout.panes
+        panes[0].tabs[0].background = projectBackgroundValue(path: nil)
+        panes[0].tabs[0].image = tab.image
+        panes[2].background = projectBackgroundValue(path: nil)
+        panes[2].image = pane.image
+        project.layout.root = project.layout.root.withPanes(panes)
+        project.remote = ProjectRemote(serverKeyHash: "cc33", serverName: "elsewhere", rootPath: "~/elsewhere")
+        project.opensOn = .thisMac
+        try f.store.projectStore.upsert(project)
+        let saved = try #require(f.store.projectStore.project(id: project.id))
+        #expect(!saved.tabImages.isEmpty)
+        return Imaged(saved: saved, tabPath: tab.path, panePath: pane.path)
+    }
+
+    /// The open ran `resolveTabImages`: the stored Project now has both paths.
+    private func expectResolved(_ f: RemoteProjectFixture, _ imaged: Imaged) {
+        let panes = f.store.projectStore.project(id: imaged.saved.id)?.layout.panes
+        #expect(panes?[0].tabs[0].background?.imagePath == imaged.tabPath)
+        #expect(panes?[2].background?.imagePath == imaged.panePath)
+    }
+
+    private func terminalTabs(_ session: SessionRuntime) -> [TabRuntime] {
+        session.tree.allPanes.filter { $0.kind == .terminal }.flatMap(\.tabs)
+    }
+
+    @Test func openOnServerWithImagesBuildsRemoteSlotsOnTheChosenServer() async throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        let remote = try oneOff(f, on: Self.gordonRef)
+        let session = try f.store.openProject(id: imaged.saved.id, mode: .openNew, onServer: remote).session
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(!terminalTabs(session).isEmpty && terminalTabs(session).allSatisfy { $0.isRemote })
+        #expect(!f.requests.isEmpty && f.requests.allSatisfy { $0.0.pin == "aa11" })
+        #expect(session.remoteHome == SessionRemoteHome(server: Self.gordonRef, folder: imaged.saved.rootPath, localRoot: nil))
+        #expect(session.remoteOverride == remote)
+    }
+
+    @Test func openOnServerWithImagesFocusExistingOrOpenOpensRemotely() async throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        let first = try f.store.openProject(id: imaged.saved.id, mode: .focusExistingOrOpen, onServer: oneOff(f, on: Self.gordonRef))
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(first.wasCreated)
+        #expect(terminalTabs(first.session).allSatisfy { $0.isRemote })
+        #expect(first.session.remoteHome?.server.pin == "aa11")
+        let again = try f.store.openProject(id: imaged.saved.id, mode: .focusExistingOrOpen, onServer: oneOff(f, on: Self.gordonRef))
+        await f.store.tabImageRequest?.value
+        #expect(!again.wasCreated)
+        #expect(again.session.id == first.session.id)
+    }
+
+    @Test func openOnServerWithImagesLeavesTheSavedProjectUnchanged() async throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        _ = try f.store.openProject(id: imaged.saved.id, onServer: oneOff(f, on: Self.gordonRef))
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        var after = try #require(f.store.projectStore.project(id: imaged.saved.id))
+        #expect(after.opensOn == .thisMac)
+        #expect(after.remote?.serverKeyHash == "cc33")
+        after.lastOpenedAt = imaged.saved.lastOpenedAt
+        var expected = imaged.saved
+        var panes = expected.layout.panes
+        panes[0].tabs[0].background = projectBackgroundValue(path: imaged.tabPath)
+        panes[2].background = projectBackgroundValue(path: imaged.panePath)
+        expected.layout.root = expected.layout.root.withPanes(panes)
+        #expect(after == expected, "only the resolved image paths and lastOpenedAt change")
+    }
+
+    @Test func requestOpenOnServerWithImagesAnsweredTrustOpensOnTheServer() async throws {
+        let f = try RemoteProjectFixture(startupCommand: "make")
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        var result: Result<AppStateStore.ProjectOpenResult, Error>?
+        let requestID = f.store.requestOpenProject(id: imaged.saved.id, onServer: try oneOff(f, on: Self.gordonRef), completion: { result = $0 })
+        #expect(result == nil)
+        let request = try #require(f.store.windows.flatMap(\.pendingStartupTrusts).first)
+        #expect(request.id == requestID)
+        f.store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
+        let opened = try #require(try result?.get())
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(opened.wasCreated)
+        #expect(terminalTabs(opened.session).allSatisfy { $0.isRemote })
+        #expect(opened.session.remoteHome?.server.pin == "aa11")
+        let oneOffHash = imaged.saved.opening(on: try oneOff(f, on: Self.gordonRef)).startupCommandsHash
+        #expect(opened.session.startupCommandsHashRun == oneOffHash)
+    }
+
+    /// A one-off approval is never remembered by the sheet, but `decide`
+    /// accepts a stored approval of the one-off's own hash.
+    @Test func requestOpenOnServerWithImagesPreApprovedOpensOnTheServer() async throws {
+        let f = try RemoteProjectFixture(startupCommand: "make")
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        let remote = try oneOff(f, on: Self.gordonRef)
+        let hash = imaged.saved.opening(on: remote).startupCommandsHash
+        try f.store.projectStore.recordApproval(id: imaged.saved.id, hash: hash)
+        let approved = try #require(f.store.projectStore.project(id: imaged.saved.id))
+        #expect(ProjectStartupTrust.decide(approved.opening(on: remote)) == .runWithoutPrompt)
+        var result: Result<AppStateStore.ProjectOpenResult, Error>?
+        let requestID = f.store.requestOpenProject(id: imaged.saved.id, onServer: remote, completion: { result = $0 })
+        #expect(requestID == nil, "no sheet")
+        let opened = try #require(try result?.get())
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(opened.wasCreated)
+        #expect(terminalTabs(opened.session).allSatisfy { $0.isRemote })
+        #expect(opened.session.remoteHome?.server.pin == "aa11")
+        #expect(opened.session.startupCommandsHashRun == hash)
+    }
+
+    @Test func projectOpenWithServerAndImagesOpensOnIt() async throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        let (outcome, refusal) = await openForXPC(f, server: "gordon")
+        #expect(refusal == nil)
+        guard case .opened(let reply)? = outcome else {
+            Issue.record("expected opened, got \(String(describing: outcome))")
+            return
+        }
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(reply.server == "gordon")
+        #expect(reply.onThisMac == nil)
+        let session = try #require(f.store.windows.flatMap(\.sessions).first { $0.id == reply.sessionID })
+        #expect(terminalTabs(session).allSatisfy { $0.isRemote })
+        #expect(session.remoteHome?.server.pin == "aa11")
+    }
+
+    /// gordon is this Mac's own server: rule 3 of `ProjectOpenTarget.resolve`.
+    private func localServerFixture() async throws -> RemoteProjectFixture {
+        let f = try RemoteProjectFixture(localRootExists: true, localKeyHashes: { ["aa11"] })
+        await f.directory.refreshLocalServerKeys()
+        #expect(f.directory.localServerKeyHashes == ["aa11"])
+        return f
+    }
+
+    @Test func projectOpenOnThisMacsOwnServerRepliesOnThisMac() async throws {
+        let f = try await localServerFixture()
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        var outcome: AppStateStore.ProjectOpenXPCOutcome?
+        f.store.openProjectForXPC(name: f.project.name, openNew: false, server: Self.gordonRef) { outcome = $0 }
+        guard case .opened(let reply)? = outcome else {
+            Issue.record("expected opened, got \(String(describing: outcome))")
+            return
+        }
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(reply.server == nil)
+        #expect(reply.onThisMac == true)
+        let session = try #require(f.store.windows.flatMap(\.sessions).first { $0.id == reply.sessionID })
+        #expect(!terminalTabs(session).contains { $0.isRemote })
+        #expect(session.remoteHome == nil)
+        #expect(session.remoteOverride == nil)
+    }
+
+    @Test func localLandingGainsNoRemoteHomeOnRestoreOrRefresh() async throws {
+        let f = try await localServerFixture()
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        let session = try f.store.openProject(id: imaged.saved.id, onServer: oneOff(f, on: Self.gordonRef)).session
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(session.remoteHome == nil)
+        #expect(session.remoteOverride == nil)
+        f.store.restoreRemoteHomes(in: f.store.windows)
+        #expect(session.remoteHome == nil)
+        f.store.refreshRemoteHomes()
+        #expect(session.remoteHome == nil)
+        #expect(!terminalTabs(session).contains { $0.isRemote })
+    }
+
+    @Test func restoredOneOffSessionWithImagesKeepsItsServer() async throws {
+        let f = try RemoteProjectFixture(servers: [RemoteProjectFixture.gordon, Self.rimu])
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        let session = try f.store.openProject(id: imaged.saved.id, onServer: oneOff(f, on: Self.rimuRef)).session
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        session.remoteHome = nil
+        f.store.restoreRemoteHomes(in: f.store.windows)
+        #expect(session.remoteHome?.server.pin == "bb22")
+        #expect(!terminalTabs(session).isEmpty && terminalTabs(session).allSatisfy { $0.isRemote })
+        #expect(f.requests.allSatisfy { $0.0.pin == "bb22" })
+    }
+
+    @Test func refreshRemoteHomesWithImagesKeepsTheOneOffServer() async throws {
+        let f = try RemoteProjectFixture(servers: [RemoteProjectFixture.gordon, Self.rimu])
+        defer { f.tearDown() }
+        let imaged = try await savedWithImages(f)
+        let session = try f.store.openProject(id: imaged.saved.id, onServer: oneOff(f, on: Self.rimuRef)).session
+        await f.store.tabImageRequest?.value
+        expectResolved(f, imaged)
+        #expect(session.remoteHome?.server.pin == "bb22")
+        f.store.refreshRemoteHomes()
+        #expect(session.remoteHome?.server.pin == "bb22")
+        #expect(terminalTabs(session).allSatisfy { $0.isRemote })
     }
 }

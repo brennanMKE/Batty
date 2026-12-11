@@ -173,16 +173,22 @@ public nonisolated struct ProjectOpenReply: Codable, Sendable, Equatable {
     public let paneID: UUID?
     /// `false` when an existing Session was focused instead.
     public let created: Bool
-    /// The server's short name, set only when the request named one.
+    /// The short name of the server the Session's terminals run on; set
+    /// only when the request named one.
     public let server: String?
+    /// `true` when the request named a server but the Session's terminals
+    /// run on this Mac (the server is this Mac's own). Nil from an app that
+    /// predates it.
+    public let onThisMac: Bool?
 
-    public init(status: Status, name: String, sessionID: UUID?, paneID: UUID?, created: Bool, server: String? = nil) {
+    public init(status: Status, name: String, sessionID: UUID?, paneID: UUID?, created: Bool, server: String? = nil, onThisMac: Bool? = nil) {
         self.status = status
         self.name = name
         self.sessionID = sessionID
         self.paneID = paneID
         self.created = created
         self.server = server
+        self.onThisMac = onThisMac
     }
 }
 
