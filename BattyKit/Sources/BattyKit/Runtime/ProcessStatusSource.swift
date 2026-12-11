@@ -67,6 +67,10 @@ public protocol ProcessStatusSource: AnyObject {
     )
     func setPaused(_ paused: Bool)
     func retarget(_ target: ProcessStatusPaneContent.Target?, seedPid: pid_t?)
+    /// Retargets to `.pinned(child.id)`, expecting that child's identity: if
+    /// the pid now names another process, the target ends as `.exited`
+    /// without sampling it. Paused and running behave as in `retarget`.
+    func pin(child: ProcessInspector.ChildProcess)
     func refresh() async
     func stop()
     /// The pid a `.followingName` target currently follows; nil otherwise.
@@ -140,7 +144,7 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
         case waitingForName
         /// The process-table walk failed, so nothing is known and the tick changes nothing.
         case lookupFailed
-        /// A restored pin's pid is gone or now names another process.
+        /// A pin's expected process is gone, or its pid now names another process.
         case pinnedProcessReplaced
     }
 
@@ -178,6 +182,9 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     /// Reads a pid's enumerator name and start time. Injectable so tests can
     /// script PID reuse; defaults to the real `bsdInfo` read.
     private let identityReader: @MainActor (pid_t) -> ProcessInspector.ListedIdentity?
+    /// Read once per successful sample. Injectable so tests can script a
+    /// change of folder; defaults to the real `proc_pidinfo` read.
+    private let workingDirectoryReader: @MainActor (pid_t) -> String?
 
     private var target: ProcessStatusPaneContent.Target?
     private var state = ProcessStatusSample(runState: .running, snapshot: nil, lastSampleAt: nil, lastSeenAt: nil, hasNoSelection: true)
@@ -196,10 +203,10 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     }
     private var followed: FollowedProcess?
     /// A `.pinned` target's identity, read the first time the pin resolves,
-    /// or given as a restored pin. Cleared by ``retarget(_:seedPid:)``.
+    /// or given as a restored pin or by `pin(child:)`. Cleared by ``retarget(_:seedPid:)``.
     public private(set) var pinnedIdentity: ProcessInspector.ListedIdentity?
     private var pinnedIdentityRead = false
-    /// Set for a restored pin: the first resolve checks the pid still names
+    /// Set for a restored pin and by `pin(child:)`: the first resolve checks the pid still names
     /// the stored process.
     private var verifiesPinnedIdentity = false
     /// Applied by ``start(target:interval:paused:onSample:)`` when its target
@@ -246,9 +253,11 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
         coreMetricsProvider: @escaping @MainActor (pid_t) -> Result<ProcessInspector.CoreMetrics, ProcessInspector.SampleFailure> = ProcessInspector.coreMetrics,
         clock: SchedulingClock = SystemClock(),
         nameResolver: @escaping @MainActor (String) -> ProcessInspector.NameLookup = ProcessInspector.firstSameUserProcess(named:),
-        identityReader: @escaping @MainActor (pid_t) -> ProcessInspector.ListedIdentity? = ProcessInspector.listedIdentity(pid:)
+        identityReader: @escaping @MainActor (pid_t) -> ProcessInspector.ListedIdentity? = ProcessInspector.listedIdentity(pid:),
+        workingDirectoryReader: @escaping @MainActor (pid_t) -> String? = ProcessInspector.workingDirectory(pid:)
     ) {
         self.tabLookup = tabLookup
+        self.workingDirectoryReader = workingDirectoryReader
         self.coreMetricsProvider = coreMetricsProvider
         self.clock = clock
         self.nameResolver = nameResolver
@@ -295,13 +304,27 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     /// listed under the followed name, it is followed first, ahead of the
     /// enumerator's first match.
     public func retarget(_ newTarget: ProcessStatusPaneContent.Target?, seedPid: pid_t?) {
+        retarget(newTarget, seedPid: seedPid, expecting: nil)
+    }
+
+    public func pin(child: ProcessInspector.ChildProcess) {
+        retarget(.pinned(child.id), seedPid: nil, expecting: child.listedIdentity)
+    }
+
+    /// `expecting` makes the first resolve of a `.pinned` target check the
+    /// pid still names that process, as a restored pin's does.
+    private func retarget(
+        _ newTarget: ProcessStatusPaneContent.Target?,
+        seedPid: pid_t?,
+        expecting identity: ProcessInspector.ListedIdentity?
+    ) {
         guard !isStopped else { return }
         stopSampling()
         target = newTarget
         followed = nil
-        pinnedIdentity = nil
-        pinnedIdentityRead = false
-        verifiesPinnedIdentity = false
+        pinnedIdentity = identity
+        pinnedIdentityRead = identity != nil
+        verifiesPinnedIdentity = identity != nil
         if case .followingName(let name) = newTarget, let seedPid,
            let identity = identityReader(seedPid), identity.name == name {
             followed = FollowedProcess(pid: seedPid, identity: identity)
@@ -463,7 +486,7 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
             samplingTask?.cancel()
             samplingTask = nil
         case .pinnedProcessReplaced:
-            logger.info("process-status: restored pin's process is gone or its pid was reused, tombstoning")
+            logger.info("process-status: pinned process is gone or its pid was reused, tombstoning")
             enterStaleState(.exited)
             state.hasNoSelection = false
             samplingTask?.cancel()
@@ -525,7 +548,8 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
                 physFootprintBytes: metrics.physFootprintBytes,
                 residentBytes: metrics.residentBytes,
                 threadCount: metrics.threadCount,
-                openFileCount: metrics.openFileCount
+                openFileCount: metrics.openFileCount,
+                workingDirectory: workingDirectoryReader(pid)
             )
         case .failure(.processNotFound):
             // Deliberately does not touch `snapshot` — the last

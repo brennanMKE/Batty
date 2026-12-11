@@ -468,12 +468,19 @@ struct ProcessStatusPaneContentTests {
         #expect(content.snapshot == nil)
     }
 
-    @Test func watchInsteadPinsToTheGivenChildPid() {
+    /// A child as the Child Processes list would show `pid` now.
+    private static func child(of pid: pid_t) -> ProcessInspector.ChildProcess? {
+        ProcessInspector.listedIdentity(pid: pid).map {
+            ProcessInspector.ChildProcess(id: pid, name: $0.name, startSeconds: $0.startSeconds, startMicroseconds: $0.startMicroseconds)
+        }
+    }
+
+    @Test func watchInsteadPinsToTheGivenChildPid() throws {
         let content = ProcessStatusPaneContent(target: .pinned(1), tabLookup: { _ in nil })
         content.setUp(visible: true)
         #expect(content.runState == .permissionDenied)
 
-        content.watchInstead(pid: getpid())
+        content.watchInstead(child: try #require(Self.child(of: getpid())))
         #expect(content.target == .pinned(getpid()))
         #expect(content.snapshot?.pid == getpid())
         #expect(content.runState == .running)
@@ -883,7 +890,7 @@ struct ProcessStatusPaneContentTests {
     }
 
     /// The direct regression test for review round 1's B1: retargeting (or
-    /// its `watchInstead(pid:)` special case) while Child Processes is
+    /// its `watchInstead(child:)` special case) while Child Processes is
     /// still expanded must not leave the section stuck on `.notLoaded`
     /// ("Loading…" forever, since nothing re-expands it to trigger another
     /// load) — the content object must reload it immediately for the new
@@ -899,6 +906,7 @@ struct ProcessStatusPaneContentTests {
     /// reloads them.
     @Test func watchInsteadWhileChildProcessesIsExpandedReloadsForTheNewPidRatherThanStickingOnNotLoaded() async {
         let watchedPid: pid_t = 424_242
+        let watched = ProcessInspector.ChildProcess(id: watchedPid, name: "watched", startSeconds: 1_700_000_000, startMicroseconds: 7)
         let content = ProcessStatusPaneContent(
             target: .pinned(getpid()),
             tabLookup: { _ in nil },
@@ -906,6 +914,9 @@ struct ProcessStatusPaneContentTests {
                 pid == watchedPid
                     ? .success(ProcessInspector.CoreMetrics(residentBytes: 0, physFootprintBytes: 0, threadCount: 1, openFileCount: 0, cpuTicksUser: 0, cpuTicksSystem: 0))
                     : ProcessInspector.coreMetrics(pid: pid)
+            },
+            identityReader: { pid in
+                pid == watchedPid ? watched.listedIdentity : ProcessInspector.listedIdentity(pid: pid)
             }
         )
         content.setUp(visible: true)
@@ -916,7 +927,7 @@ struct ProcessStatusPaneContentTests {
             return
         }
 
-        content.watchInstead(pid: watchedPid)
+        content.watchInstead(child: watched)
         await content.childProcessesLoad?.value
 
         #expect(content.runState == .running, "the injected provider must answer .success for the watched pid, landing sample(pid:) in the .success branch this test targets — not .permissionDenied/.exited")
@@ -1091,7 +1102,7 @@ struct ProcessStatusPaneContentTests {
 
     @Test func loadOpenFilesAsksTheSourceForTheSnapshotPid() async {
         let fake = FakeProcessStatusSource()
-        let fd = ProcessInspector.OpenFileDescriptor(id: 3, isVnode: true, path: "/tmp/x")
+        let fd = ProcessInspector.OpenFileDescriptor(id: 3, kind: .file, path: "/tmp/x")
         fake.openFilesByPid[7] = [fd]
         let content = deliveredContent(pid: 7, fake: fake)
         await content.loadOpenFiles()
@@ -1101,7 +1112,7 @@ struct ProcessStatusPaneContentTests {
 
     @Test func loadChildProcessesAsksTheSourceForTheSnapshotPid() async {
         let fake = FakeProcessStatusSource()
-        let child = ProcessInspector.ChildProcess(id: 70, name: "child")
+        let child = ProcessInspector.ChildProcess(id: 70, name: "child", startSeconds: 1, startMicroseconds: 0)
         fake.childrenByPid[7] = [child]
         let content = deliveredContent(pid: 7, fake: fake)
         await content.loadChildProcesses()
@@ -1471,6 +1482,154 @@ struct ProcessStatusPaneContentTests {
         content.retarget(to: .pinned(5))
         #expect(content.pinnedIdentity == nil)
     }
+
+    // MARK: - Watch this instead (#0935)
+
+    private static let listedChild = ProcessInspector.ChildProcess(id: 4343, name: "node", startSeconds: 1_700_000_500, startMicroseconds: 250)
+
+    private func watchingContent(reader: ProcessInspector.ListedIdentity?, metricsCalls: SampleCounter, reads: SampleCounter = SampleCounter()) -> ProcessStatusPaneContent {
+        ProcessStatusPaneContent(
+            target: nil,
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { _ in
+                metricsCalls.count += 1
+                return .success(Self.fixedMetrics)
+            },
+            clock: TestClock(),
+            identityReader: { _ in
+                reads.count += 1
+                return reader
+            }
+        )
+    }
+
+    @Test func watchInsteadAfterPidReuseShowsExitedWithoutSampling() {
+        let calls = SampleCounter()
+        var reused = Self.listedChild.listedIdentity
+        reused.startSeconds += 60
+        let content = watchingContent(reader: reused, metricsCalls: calls)
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+
+        content.watchInstead(child: Self.listedChild)
+        #expect(content.target == .pinned(Self.listedChild.id))
+        #expect(content.runState == .exited)
+        #expect(calls.count == 0)
+        #expect(!content.isSamplingTaskAlive)
+        #expect(content.snapshot == nil)
+    }
+
+    @Test func watchInsteadWithAMatchingChildSamplesAndRecordsItsIdentity() {
+        let calls = SampleCounter()
+        let content = watchingContent(reader: Self.listedChild.listedIdentity, metricsCalls: calls)
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+
+        content.watchInstead(child: Self.listedChild)
+        #expect(content.runState == .running)
+        #expect(content.snapshot?.pid == Self.listedChild.id)
+        #expect(calls.count == 1)
+        #expect(content.pinnedIdentity == Self.listedChild.listedIdentity)
+    }
+
+    @Test func watchInsteadWhilePausedChecksTheChildOnResume() {
+        let calls = SampleCounter()
+        let reads = SampleCounter()
+        var reused = Self.listedChild.listedIdentity
+        reused.startMicroseconds += 1
+        let content = watchingContent(reader: reused, metricsCalls: calls, reads: reads)
+        content.setUp(visible: false)
+        defer { content.tearDown() }
+
+        content.watchInstead(child: Self.listedChild)
+        #expect(reads.count == 0, "a paused source reads nothing")
+        #expect(content.runState == .running)
+        content.setVisible(true)
+        #expect(content.runState == .exited)
+        #expect(calls.count == 0)
+    }
+
+    @Test func watchInsteadHandsTheChildToTheSource() {
+        let fake = FakeProcessStatusSource()
+        let content = deliveredContent(pid: 7, fake: fake)
+        content.watchInstead(child: Self.listedChild)
+        #expect(fake.pins == [Self.listedChild])
+        #expect(fake.retargets.isEmpty)
+        #expect(content.target == .pinned(Self.listedChild.id))
+        #expect(content.snapshot == nil)
+        #expect(content.runState == .running)
+        #expect(content.lastSampleAt == nil)
+        #expect(content.openFilesState == .notLoaded)
+        #expect(content.childProcessesState == .notLoaded)
+    }
+
+    // MARK: - Folder (#0935)
+
+    private func folderContent(metrics: Result<ProcessInspector.CoreMetrics, ProcessInspector.SampleFailure> = .success(fixedMetrics),
+                               folder: @escaping () -> String?) -> ProcessStatusPaneContent {
+        ProcessStatusPaneContent(
+            target: .pinned(4242),
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { _ in metrics },
+            clock: TestClock(),
+            identityReader: { _ in Self.restoredIdentity },
+            workingDirectoryReader: { _ in folder() }
+        )
+    }
+
+    @Test func workingDirectoryIsSampledWithEachTick() {
+        var folder: String? = "/Users/me/one"
+        let content = folderContent { folder }
+        content.sampleNowForTesting()
+        #expect(content.snapshot?.workingDirectory == "/Users/me/one")
+        folder = "/Users/me/two"
+        content.sampleNowForTesting()
+        #expect(content.snapshot?.workingDirectory == "/Users/me/two")
+    }
+
+    @Test func unreadableWorkingDirectoryIsNil() {
+        let content = folderContent { nil }
+        content.sampleNowForTesting()
+        #expect(content.runState == .running)
+        #expect(content.snapshot != nil)
+        #expect(content.snapshot?.workingDirectory == nil)
+    }
+
+    @Test func permissionDeniedSnapshotHasNoWorkingDirectory() {
+        let content = folderContent(metrics: .failure(.permissionDenied)) { "/Users/me/one" }
+        content.sampleNowForTesting()
+        #expect(content.runState == .permissionDenied)
+        #expect(content.snapshot != nil)
+        #expect(content.snapshot?.workingDirectory == nil)
+    }
+
+    @Test func displayedFolderAbbreviatesHomeOnlyOnThisMac() {
+        let home = "/Users/me"
+        #expect(ProcessStatusPaneContent.displayedFolder("/Users/me/src/app", isThisMac: true, home: home) == "~/src/app")
+        #expect(ProcessStatusPaneContent.displayedFolder("/Users/me", isThisMac: true, home: home) == "~")
+        #expect(ProcessStatusPaneContent.displayedFolder("/Users/meg/app", isThisMac: true, home: home) == "/Users/meg/app")
+        #expect(ProcessStatusPaneContent.displayedFolder("/tmp", isThisMac: true, home: home) == "/tmp")
+        #expect(ProcessStatusPaneContent.displayedFolder("/Users/me/src/app", isThisMac: false, home: home) == "/Users/me/src/app")
+    }
+
+    @Test func canRevealFolderOnlyOnThisMac() {
+        var sample = seamSample(pid: 7)
+        sample.snapshot?.workingDirectory = "/srv/app"
+
+        let localFake = FakeProcessStatusSource()
+        let local = ProcessStatusPaneContent(target: .pinned(7), source: localFake)
+        local.setUp(visible: true)
+        #expect(!local.canRevealFolder)
+        localFake.deliver(sample)
+        #expect(local.canRevealFolder)
+
+        let remoteFake = FakeProcessStatusSource()
+        let remote = ProcessStatusPaneContent(target: .pinned(7), source: remoteFake, server: RemoteDataFixtures.server)
+        remote.setUp(visible: true)
+        remoteFake.deliver(sample)
+        #expect(remote.snapshot?.workingDirectory == "/srv/app")
+        #expect(!remote.canRevealFolder)
+    }
 }
 
 private nonisolated final class ProcessStatusChangeFlag: @unchecked Sendable {
@@ -1486,6 +1645,7 @@ private final class FakeProcessStatusSource: ProcessStatusSource {
     var starts: [(target: ProcessStatusPaneContent.Target?, interval: Duration, paused: Bool)] = []
     var pausedCalls: [Bool] = []
     var retargets: [(target: ProcessStatusPaneContent.Target?, seedPid: pid_t?)] = []
+    var pins: [ProcessInspector.ChildProcess] = []
     var refreshCount = 0
     var stopCount = 0
     var followedPid: pid_t?
@@ -1499,6 +1659,7 @@ private final class FakeProcessStatusSource: ProcessStatusSource {
 
     func setPaused(_ paused: Bool) { pausedCalls.append(paused) }
     func retarget(_ target: ProcessStatusPaneContent.Target?, seedPid: pid_t?) { retargets.append((target, seedPid)) }
+    func pin(child: ProcessInspector.ChildProcess) { pins.append(child) }
     func refresh() async { refreshCount += 1 }
     func stop() { stopCount += 1 }
 
@@ -1675,6 +1836,23 @@ struct RemoteProcessStatusPaneContentTests {
         content.retarget(to: .pinned(7))
         #expect(content.openFilesMoreCount == 0)
         #expect(content.openFilesState == .notLoaded)
+    }
+
+    @Test func watchInsteadOnAServerAfterPidReuseShowsExited() throws {
+        let data = FakeRemoteData()
+        let content = content(data)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        try sendRunning(data)
+        let child = ProcessInspector.ChildProcess(id: 50, name: "npm", startSeconds: 1_849_000_000, startMicroseconds: 0)
+        content.watchInstead(child: child)
+        #expect(content.target == .pinned(50))
+        #expect(try process(data).open.params?.decode(ProcessParams.self).startedAt == Date(timeIntervalSince1970: 1_849_000_000))
+        try process(data).send(.snapshot(seq: 1, json: try RemoteDataFixtures.json(
+            encoding: RemoteDataFixtures.processSnapshot(.exited, pid: 50, process: nil))))
+        #expect(content.runState == .exited)
+        #expect(content.snapshot == nil)
+        #expect(try process(data).cancelCount == 1)
     }
 
     @Test func revealExecutableOnlyForThisMac() throws {

@@ -2,6 +2,7 @@
 
 import Darwin
 import Foundation
+import HostProtocol
 import Testing
 @testable import BattyKit
 
@@ -128,6 +129,68 @@ struct ProcessInspectorTests {
         }
         let children = ProcessInspector.children(ofPid: getpid())
         #expect(children?.contains { $0.id == process.processIdentifier } == true)
+    }
+
+    @Test func childrenOfPidCarriesEachChildsStartTime() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/cat")
+        ChildLifetime.hold(process)
+        try process.run()
+        defer {
+            ProcessSignal.send(SIGTERM, to: process)
+            await ChildProcessFixture.killAndAwaitExit(process)
+        }
+        let child = try #require(ProcessInspector.children(ofPid: getpid())?.first { $0.id == process.processIdentifier })
+        #expect(child.startSeconds > 0)
+        #expect(child.listedIdentity == ProcessInspector.listedIdentity(pid: process.processIdentifier))
+    }
+
+    // MARK: - Open-file kinds and working directory (#0935)
+
+    private func ownDescriptor(_ fd: Int32) -> ProcessInspector.OpenFileDescriptor? {
+        ProcessInspector.listOpenFileDescriptors(pid: getpid())?.first { $0.id == fd }
+    }
+
+    @Test func listOpenFileDescriptorsReportsPipeKinds() throws {
+        var fds: [Int32] = [0, 0]
+        try #require(pipe(&fds) == 0)
+        defer { close(fds[0]); close(fds[1]) }
+        SIGPIPESuppression.apply(to: fds[1])
+        #expect(ownDescriptor(fds[0])?.kind == .pipe)
+        #expect(ownDescriptor(fds[1])?.kind == .pipe)
+    }
+
+    @Test func listOpenFileDescriptorsReportsSocketKind() throws {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        #expect(ownDescriptor(fd)?.kind == .socket)
+    }
+
+    @Test func listOpenFileDescriptorsReportsFileKindWithItsPath() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("process-inspector-\(UUID().uuidString)")
+        try Data("x".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let fd = open(url.path, O_RDONLY)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        let descriptor = try #require(ownDescriptor(fd))
+        #expect(descriptor.kind == .file)
+        let resolved = try #require(realpath(url.path, nil))
+        defer { free(resolved) }
+        #expect(descriptor.path == String(cString: resolved))
+    }
+
+    @Test func workingDirectoryOfSelfIsTheCurrentDirectory() throws {
+        let cwd = try #require(getcwd(nil, 0))
+        defer { free(cwd) }
+        let resolved = try #require(realpath(cwd, nil))
+        defer { free(resolved) }
+        #expect(ProcessInspector.workingDirectory(pid: getpid()) == String(cString: resolved))
+    }
+
+    @Test func workingDirectoryOfARootOwnedProcessIsNil() {
+        #expect(ProcessInspector.workingDirectory(pid: 1) == nil)
     }
 
     @Test func allSameUserProcessesIncludesSelf() {

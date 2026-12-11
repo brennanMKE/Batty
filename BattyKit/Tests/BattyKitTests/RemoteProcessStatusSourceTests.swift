@@ -373,6 +373,97 @@ struct RemoteProcessStatusSourceTests {
         #expect(source.pinnedProcess == nil)
     }
 
+    // MARK: Watch this instead (#0935)
+
+    private static let child = ProcessInspector.ChildProcess(id: 42, name: "node", startSeconds: 1_849_000_000, startMicroseconds: 0)
+
+    private func startPinningChild(_ data: FakeRemoteData) -> (RemoteProcessStatusSource, Recorder) {
+        let (source, recorder) = start(data, target: .pinned(7))
+        source.pin(child: Self.child)
+        return (source, recorder)
+    }
+
+    @Test func pinChildOpensWithTheChildsStartTime() throws {
+        let data = FakeRemoteData()
+        let (source, _) = startPinningChild(data)
+        defer { source.stop() }
+        #expect(data.subscribes.count == 2)
+        #expect(try params(data) == ProcessParams(target: .pid(42), interval: 1, startedAt: Self.pinnedStart))
+    }
+
+    @Test func pinChildWhosePidWasReusedShowsExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = startPinningChild(data)
+        defer { source.stop() }
+        try send(data, RemoteDataFixtures.processSnapshot(.exited, pid: 42, process: nil))
+        try expectGone(data, recorder)
+    }
+
+    @Test func pinChildOnAnOlderServerRunningAnotherProcessShowsExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = startPinningChild(data)
+        defer { source.stop() }
+        try send(data, running(name: "node", startedAt: Self.pinnedStart.addingTimeInterval(60)))
+        try expectGone(data, recorder)
+        #expect(recorder.samples.allSatisfy { $0.snapshot == nil })
+    }
+
+    @Test func pinChildWhoseStartTimeMatchesKeepsFollowing() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = startPinningChild(data)
+        defer { source.stop() }
+        #expect(source.pinnedProcess == RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart),
+                "a layout saved before the first reading still carries the child's start time")
+        try send(data, running(startedAt: Self.pinnedStart))
+        #expect(recorder.last?.runState == .running)
+        #expect(try process(data).cancelCount == 0)
+        #expect(source.pinnedProcess == RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
+    }
+
+    // MARK: Followed terminal folder (#0935)
+
+    private func terminalModel(folder: String?, foregroundPid: Int32?) -> RemoteTabModel {
+        let model = RemoteTabModel(server: server, clock: TestClock())
+        model.apply(RemoteTerminalSnapshot(terminalID: "term-1", connection: .live(.controller),
+                                           metadata: TerminalMetadata(workingDirectory: folder, foregroundPid: foregroundPid)))
+        return model
+    }
+
+    @Test func followedTerminalShowsItsWorkingDirectory() throws {
+        let data = FakeRemoteData()
+        let model = terminalModel(folder: "/srv/app", foregroundPid: 42)
+        let (source, recorder) = start(data, target: .followingTab(tabID), remoteTab: { _ in model })
+        defer { source.stop() }
+        try send(data, running())
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/app")
+        model.apply(RemoteTerminalSnapshot(terminalID: "term-1", connection: .live(.controller),
+                                           metadata: TerminalMetadata(workingDirectory: "/srv/other", foregroundPid: 42)))
+        try send(data, seq: 2, running())
+        #expect(recorder.last?.snapshot?.workingDirectory == "/srv/other")
+    }
+
+    @Test func followedTerminalFolderIsDroppedForAnotherForegroundPid() throws {
+        let data = FakeRemoteData()
+        let model = terminalModel(folder: "/srv/app", foregroundPid: 50)
+        let (source, recorder) = start(data, target: .followingTab(tabID), remoteTab: { _ in model })
+        defer { source.stop() }
+        try send(data, running())
+        #expect(recorder.last?.snapshot?.pid == 42)
+        #expect(recorder.last?.snapshot?.workingDirectory == nil)
+    }
+
+    @Test func pinnedAndNameTargetsHaveNoWorkingDirectoryYet() throws {
+        let model = terminalModel(folder: "/srv/app", foregroundPid: 42)
+        for target in [ProcessStatusPaneContent.Target.pinned(42), .followingName("node")] {
+            let data = FakeRemoteData()
+            let (source, recorder) = start(data, target: target, remoteTab: { _ in model })
+            defer { source.stop() }
+            try send(data, running())
+            #expect(recorder.last?.snapshot?.pid == 42)
+            #expect(recorder.last?.snapshot?.workingDirectory == nil)
+        }
+    }
+
     @Test func observerRefusalIsStoppedNotPermitted() throws {
         let data = FakeRemoteData()
         let (source, recorder) = start(data, target: .followingName("node"))
@@ -525,8 +616,8 @@ struct RemoteProcessStatusSourceTests {
         #expect(listing.items.count == 1_000)
         #expect(listing.totalCount == 1_500)
         #expect(listing.moreCount == 500)
-        #expect(listing.items[0] == ProcessInspector.OpenFileDescriptor(id: 0, isVnode: true, path: "/tmp/a"))
-        #expect(listing.items[1].isVnode == false)
+        #expect(listing.items[0] == ProcessInspector.OpenFileDescriptor(id: 0, kind: .file, path: "/tmp/a"))
+        #expect(listing.items[1] == ProcessInspector.OpenFileDescriptor(id: 1, kind: .socket))
         #expect(await source.openFiles(pid: 42)?.count == 1_000)
     }
 
@@ -540,7 +631,7 @@ struct RemoteProcessStatusSourceTests {
             try! JSONValue(encoding: ProcessChildren(children: [ProcessChild(pid: 50, name: "npm", startedAt: started)], totalCount: 1))
         }
         let listing = try #require(await source.childListing(pid: 42))
-        #expect(listing.items == [ProcessInspector.ChildProcess(id: 50, name: "npm")])
+        #expect(listing.items == [ProcessInspector.ChildProcess(id: 50, name: "npm", startSeconds: 1_849_000_000, startMicroseconds: 0)])
         #expect(listing.moreCount == 0)
         #expect(try process(data).requests.map(\.name) == [ProcessesService.Request.children])
     }
@@ -699,6 +790,27 @@ struct ProcessSnapshotMappingTests {
         let sample = ProcessSnapshotMapping.sample(from: snapshot, previous: nil)
         #expect(sample.runState == expected)
         #expect(sample.hasNoSelection == false)
+    }
+
+    @Test func openFileKindsMapIncludingAnUnknownKind() {
+        let answer = ProcessOpenFiles(files: [
+            ProcessOpenFile(fd: 0, kind: .file, path: "/tmp/a"),
+            ProcessOpenFile(fd: 1, kind: .socket),
+            ProcessOpenFile(fd: 2, kind: .pipe),
+            ProcessOpenFile(fd: 3, kind: .other),
+            ProcessOpenFile(fd: 4, kind: ProcessOpenFileKind(rawValue: "eventfd"), path: "anon_inode:[eventfd]"),
+        ], totalCount: 5)
+        let items = ProcessSnapshotMapping.listing(from: answer).items
+        #expect(items.map(\.kind) == [.file, .socket, .pipe, .other, .other])
+        #expect(items[4].path == "anon_inode:[eventfd]")
+    }
+
+    @Test func childStartTimeRoundTripsThroughItsComponents() {
+        let date = Date(timeIntervalSince1970: 1_849_000_000.5)
+        let start = ProcessSnapshotMapping.startComponents(date)
+        #expect(start.seconds == 1_849_000_000)
+        #expect(start.microseconds == 500_000)
+        #expect(ProcessSnapshotMapping.startDate(seconds: start.seconds, microseconds: start.microseconds) == date)
     }
 
     @Test func listRowStartTimeOrdersThePicker() {

@@ -1,5 +1,6 @@
 // ProcessInspector.swift
 
+import BelfryProtocol
 import Darwin
 import Foundation
 import os
@@ -227,9 +228,32 @@ public enum ProcessInspector {
     }
 
     public struct OpenFileDescriptor: Identifiable, Equatable, Sendable {
+        /// The same set as Belfry's `ProcessOpenFileKind`, so both paths label a descriptor alike.
+        public enum Kind: Equatable, Sendable {
+            case file, socket, pipe, other
+        }
+
         public var id: Int32
-        public var isVnode: Bool
+        public var kind: Kind
         public var path: String?
+
+        public init(id: Int32, kind: Kind, path: String? = nil) {
+            self.id = id
+            self.kind = kind
+            self.path = path
+        }
+
+        public var displayText: String {
+            let word: String
+            switch kind {
+            case .file: return path ?? "(unresolved)"
+            case .socket: word = "socket"
+            case .pipe: word = "pipe"
+            case .other: word = "other"
+            }
+            guard let path else { return word }
+            return "\(word) \(path)"
+        }
     }
 
     /// On-demand only (§1.7/§3.4) — O(fd count), not O(1) against the
@@ -242,8 +266,11 @@ public enum ProcessInspector {
         guard let descriptors = fetchFileDescriptors(pid: pid) else { return nil }
 
         return descriptors.map { entry in
-            guard entry.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) else {
-                return OpenFileDescriptor(id: entry.proc_fd, isVnode: false, path: nil)
+            switch entry.proc_fdtype {
+            case UInt32(PROX_FDTYPE_VNODE): break
+            case UInt32(PROX_FDTYPE_SOCKET): return OpenFileDescriptor(id: entry.proc_fd, kind: .socket)
+            case UInt32(PROX_FDTYPE_PIPE): return OpenFileDescriptor(id: entry.proc_fd, kind: .pipe)
+            default: return OpenFileDescriptor(id: entry.proc_fd, kind: .other)
             }
             var vnodeInfo = vnode_fdinfowithpath()
             let vnodeSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
@@ -252,12 +279,12 @@ public enum ProcessInspector {
                 proc_pidfdinfo(pid, entry.proc_fd, PROC_PIDFDVNODEPATHINFO, $0, vnodeSize)
             }
             guard vnodeRC == vnodeSize else {
-                return OpenFileDescriptor(id: entry.proc_fd, isVnode: true, path: nil)
+                return OpenFileDescriptor(id: entry.proc_fd, kind: .file)
             }
             let path = withUnsafeBytes(of: vnodeInfo.pvip.vip_path) { raw -> String in
                 String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
             }
-            return OpenFileDescriptor(id: entry.proc_fd, isVnode: true, path: path)
+            return OpenFileDescriptor(id: entry.proc_fd, kind: .file, path: path)
         }
     }
 
@@ -316,6 +343,21 @@ public enum ProcessInspector {
     public struct ChildProcess: Identifiable, Equatable, Sendable {
         public var id: pid_t
         public var name: String
+        /// The kernel start time, so pinning a listed child can tell it from a later process that
+        /// reuses its pid.
+        public var startSeconds: UInt64
+        public var startMicroseconds: UInt64
+
+        public init(id: pid_t, name: String, startSeconds: UInt64, startMicroseconds: UInt64) {
+            self.id = id
+            self.name = name
+            self.startSeconds = startSeconds
+            self.startMicroseconds = startMicroseconds
+        }
+
+        public var listedIdentity: ListedIdentity {
+            ListedIdentity(name: name, startSeconds: startSeconds, startMicroseconds: startMicroseconds)
+        }
     }
 
     /// O(system process count), not O(target's children) — there is no
@@ -325,7 +367,12 @@ public enum ProcessInspector {
     public static func children(ofPid targetPid: pid_t) -> [ChildProcess]? {
         allPids()?.compactMap { pid -> ChildProcess? in
             guard let info = bsdInfo(pid: pid), info.pbi_ppid == UInt32(targetPid) else { return nil }
-            return ChildProcess(id: pid, name: bsdName(info))
+            return ChildProcess(
+                id: pid,
+                name: bsdName(info),
+                startSeconds: info.pbi_start_tvsec,
+                startMicroseconds: info.pbi_start_tvusec
+            )
         }
     }
 
@@ -454,6 +501,12 @@ public enum ProcessInspector {
         bsdInfo(pid: pid).map {
             ListedIdentity(name: bsdName($0), startSeconds: $0.pbi_start_tvsec, startMicroseconds: $0.pbi_start_tvusec)
         }
+    }
+
+    /// The process's current working directory; `nil` when unreadable, such as for another
+    /// user's process.
+    public static func workingDirectory(pid: pid_t) -> String? {
+        ForegroundProcess.workingDirectory(of: pid)
     }
 
     // MARK: - Shared low-level helpers

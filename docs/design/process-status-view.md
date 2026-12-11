@@ -514,6 +514,10 @@ Bounded by §1.7. Layout (see the HTML mockup for the concrete visual):
    - **Open Files** — full path list via `PROC_PIDFDVNODEPATHINFO`
      (§1.3/§1.6), one row per fd: type (file/socket/pipe), resolved path
      or a synthetic label for non-vnode fds.
+     `#0935`: each row reads its kind as Belfry's `processes/1` does
+     (`file`, `socket`, `pipe`, `other`); a file shows its path, or
+     *(unresolved)* when it can't be read, and the other kinds show the
+     plain word, followed by a path when the server sends one.
    - **Child Processes** — immediate children only (not a recursive tree —
      nothing in the issue's framing asks for one, and each additional
      depth level would multiply the O(system pid count) scan by that
@@ -521,6 +525,18 @@ Bounded by §1.7. Layout (see the HTML mockup for the concrete visual):
      same pane to mode A pinned to the child (a process tree is
      out of scope, but pivoting the view to a specific child is a small,
      high-value affordance the flat list already supports for free).
+     `#0935`: *Watch this instead* pins the child together with its start
+     time. If the child has exited and its pid now names another process,
+     the Pane shows *Process exited* instead of following the new process
+     (locally through the pinned-identity check a restored pin uses; on a
+     server through `ProcessParams.startedAt`).
+   - **Folder** (`#0935`, a row above the disclosures, not one of them) — a running process's working directory, between
+     the metrics row and the command line, shown only when known: locally
+     for any process the user owns (`proc_pidinfo(PROC_PIDVNODEPATHINFO)`),
+     and on a server for a followed terminal, from its terminal metadata,
+     while that terminal's foreground pid is the process shown. `~` stands
+     for the home folder on this Mac only. Its context menu has *Copy Path*
+     and, on this Mac, *Reveal in Finder*.
 5. **Permission-unavailable banner** — replaces the metrics row (not the
    whole pane) when a sample returns `EPERM` (§1.5): "Permission
    unavailable — not owned by you," styled like Git Status's state banner

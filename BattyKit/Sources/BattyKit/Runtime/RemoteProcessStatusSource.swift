@@ -43,12 +43,13 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     private var loggedRunStates: Set<String> = []
     /// The terminal a `.followingTab` target resolved to.
     private(set) var followedTerminalID: String?
-    /// The pinned process as saved before Batty quit, until the first
+    /// The pinned process expected under the pid (as saved before Batty
+    /// quit, or the child *Watch this instead* pinned), until the first
     /// reading confirms it. Its start time goes with the open, so a server
     /// sends `exited` for a pid now held by another process; a server that
     /// ignores it is checked here against the reading's start time. A record
     /// saved with only a name is checked by name.
-    private var restoredPin: RemotePinnedProcess?
+    private var expectedPin: RemotePinnedProcess?
     /// The start time of the pinned process, from the latest reading of it.
     private var readStartedAt: Date?
 
@@ -65,7 +66,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
                 data: any RemoteDataSubscribing = GatewayRemoteData.shared, now: @escaping () -> Date = Date.init) {
         self.server = server
         self.remoteTab = remoteTab
-        self.restoredPin = restoredPin
+        self.expectedPin = restoredPin
         self.data = data
         self.now = now
     }
@@ -100,7 +101,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         if let snapshot = latest?.snapshot, snapshot.pid == pid, latest?.runState != .permissionDenied {
             return RemotePinnedProcess(name: snapshot.name, startedAt: readStartedAt)
         }
-        return restoredPin
+        return expectedPin
     }
 
     public func start(target: ProcessStatusPaneContent.Target?, interval: Duration, paused: Bool,
@@ -125,10 +126,19 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
 
     /// `seedPid` is ignored: the server picks a name's oldest process itself.
     public func retarget(_ newTarget: ProcessStatusPaneContent.Target?, seedPid: pid_t?) {
+        retarget(newTarget, expecting: nil)
+    }
+
+    public func pin(child: ProcessInspector.ChildProcess) {
+        let startedAt = ProcessSnapshotMapping.startDate(seconds: child.startSeconds, microseconds: child.startMicroseconds)
+        retarget(.pinned(child.id), expecting: RemotePinnedProcess(name: child.name, startedAt: startedAt))
+    }
+
+    private func retarget(_ newTarget: ProcessStatusPaneContent.Target?, expecting pin: RemotePinnedProcess?) {
         guard !isStopped else { return }
         endSubscription()
         target = newTarget
-        restoredPin = nil
+        expectedPin = pin
         readStartedAt = nil
         lastSeq = nil
         latest = nil
@@ -202,7 +212,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         case nil:
             settle(ProcessStatusSample(runState: .running, snapshot: nil, lastSampleAt: nil, lastSeenAt: nil, hasNoSelection: true))
         case .pinned(let pid):
-            subscribe(.pid(Int32(pid)), startedAt: restoredPin?.startedAt)
+            subscribe(.pid(Int32(pid)), startedAt: expectedPin?.startedAt)
         case .followingName(let name):
             subscribe(.name(name))
         case .followingTab(let tabID):
@@ -271,11 +281,12 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
                                    lastSeenAt: last?.lastSeenAt ?? last?.lastSampleAt, hasNoSelection: false))
     }
 
-    /// The restored pin's pid is gone or names another process: the exited
-    /// banner, with nothing of the other process shown, and no more reads.
+    /// The expected pinned process is gone or its pid names another process:
+    /// the exited banner, with nothing of the other process shown, and no
+    /// more reads.
     private func pinnedProcessReplaced() {
-        logger.info("process-status: restored pin on \(self.server.logLabel, privacy: .public) is gone or its pid was reused, tombstoning")
-        restoredPin = nil
+        logger.info("process-status: pinned process on \(self.server.logLabel, privacy: .public) is gone or its pid was reused, tombstoning")
+        expectedPin = nil
         subscription?.cancel()
         subscription = nil
         settle(ProcessStatusSample(runState: .exited, snapshot: nil, lastSampleAt: nil, lastSeenAt: nil, hasNoSelection: false))
@@ -310,12 +321,12 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
             }
             lastSeq = seq
             lastUpdated = now()
-            if case .pinned = target, let restoredPin {
-                guard restoredPin.isSameProcess(as: decoded) else {
+            if case .pinned = target, let expectedPin {
+                guard expectedPin.isSameProcess(as: decoded) else {
                     pinnedProcessReplaced()
                     return
                 }
-                if decoded.runState == .running { self.restoredPin = nil }
+                if decoded.runState == .running { self.expectedPin = nil }
             }
             if case .pinned(let pid) = target, decoded.runState == .running, let process = decoded.process, process.pid == Int32(pid) {
                 readStartedAt = process.startedAt
@@ -324,7 +335,10 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
                loggedRunStates.insert(decoded.runState.rawValue).inserted {
                 logger.notice("processes/1 run state \(decoded.runState.rawValue, privacy: .public) is new to this build; shown as unavailable")
             }
-            let sample = ProcessSnapshotMapping.sample(from: decoded, previous: latest)
+            var sample = ProcessSnapshotMapping.sample(from: decoded, previous: latest)
+            if sample.runState == .running, let pid = sample.snapshot?.pid {
+                sample.snapshot?.workingDirectory = followedTerminalFolder(pid: pid)
+            }
             record(sample)
             onStatus?(.live)
             // A pinned pid that exited stays exited; nothing is left to read.
@@ -343,13 +357,25 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
             subscription = nil
             if error.kind == .gone, case .followingTab = target {
                 tombstone()
-            } else if error.kind == .gone, case .pinned = target, restoredPin != nil {
+            } else if error.kind == .gone, case .pinned = target, expectedPin != nil {
                 pinnedProcessReplaced()
             } else {
                 logger.info("processes/1 process on \(self.server.logLabel, privacy: .public) ended: \(error.kind.rawValue, privacy: .public)")
                 onStatus?(.stopped(error))
             }
         }
+    }
+
+    /// A followed terminal's folder from its metadata, only while that
+    /// terminal is still the one followed and its foreground process is
+    /// `pid` (or unknown), so one process's folder never shows on another.
+    private func followedTerminalFolder(pid: pid_t) -> String? {
+        guard case .followingTab(let tabID) = target, let followedTerminalID,
+              let model = remoteTab(tabID), model.terminalID == followedTerminalID,
+              let metadata = model.metadata,
+              let folder = metadata.workingDirectory, !folder.isEmpty else { return nil }
+        if let foreground = metadata.foregroundPid, foreground != Int32(pid) { return nil }
+        return folder
     }
 
     private func request(_ name: String, pid: pid_t) async -> JSONValue? {
@@ -480,20 +506,42 @@ public enum ProcessSnapshotMapping {
     }
 
     public static func listing(from answer: ProcessOpenFiles) -> ProcessStatusListing<ProcessInspector.OpenFileDescriptor> {
-        let items = answer.files.map { ProcessInspector.OpenFileDescriptor(id: $0.fd, isVnode: $0.kind == .file, path: $0.path) }
+        let items = answer.files.map { ProcessInspector.OpenFileDescriptor(id: $0.fd, kind: openFileKind($0.kind), path: $0.path) }
         return ProcessStatusListing(items: items, totalCount: max(answer.totalCount, items.count))
     }
 
     public static func listing(from answer: ProcessChildren) -> ProcessStatusListing<ProcessInspector.ChildProcess> {
-        let items = answer.children.map { ProcessInspector.ChildProcess(id: pid_t($0.pid), name: $0.name) }
+        let items = answer.children.map { child in
+            let start = startComponents(child.startedAt)
+            return ProcessInspector.ChildProcess(id: pid_t(child.pid), name: child.name,
+                                                 startSeconds: start.seconds, startMicroseconds: start.microseconds)
+        }
         return ProcessStatusListing(items: items, totalCount: max(answer.totalCount, items.count))
     }
 
+    /// A kind this build doesn't know reads as `.other`.
+    static func openFileKind(_ kind: ProcessOpenFileKind) -> ProcessInspector.OpenFileDescriptor.Kind {
+        switch kind {
+        case .file: .file
+        case .socket: .socket
+        case .pipe: .pipe
+        default: .other
+        }
+    }
+
     public static func runningProcess(from row: ProcessListRow) -> ProcessInspector.RunningProcess {
-        let interval = max(0, row.startedAt.timeIntervalSince1970)
-        let seconds = interval.rounded(.down)
+        let start = startComponents(row.startedAt)
         return ProcessInspector.RunningProcess(id: pid_t(row.pid), name: row.name, executablePath: row.path,
-                                               startSeconds: UInt64(seconds),
-                                               startMicroseconds: min(999_999, UInt64(((interval - seconds) * 1_000_000).rounded())))
+                                               startSeconds: start.seconds, startMicroseconds: start.microseconds)
+    }
+
+    static func startComponents(_ date: Date) -> (seconds: UInt64, microseconds: UInt64) {
+        let interval = max(0, date.timeIntervalSince1970)
+        let seconds = interval.rounded(.down)
+        return (UInt64(seconds), min(999_999, UInt64(((interval - seconds) * 1_000_000).rounded())))
+    }
+
+    static func startDate(seconds: UInt64, microseconds: UInt64) -> Date {
+        Date(timeIntervalSince1970: Double(seconds) + Double(microseconds) / 1_000_000)
     }
 }

@@ -74,6 +74,7 @@ struct ProcessStatusPaneView: View {
             switch content.runState {
             case .running:
                 metricsRow
+                folderRow
                 commandLineRow
                 disclosures
             case .exited:
@@ -477,6 +478,36 @@ struct ProcessStatusPaneView: View {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
     }
 
+    // MARK: - Folder (§3.3)
+
+    @ViewBuilder
+    private var folderRow: some View {
+        if let path = content.snapshot?.workingDirectory {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Folder")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(ProcessStatusPaneContent.displayedFolder(path, isThisMac: content.server == nil))
+                    .font(.system(.callout, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(path)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("process-status.folder")
+            .contextMenu {
+                Button("Copy Path") { copyToPasteboard(path) }
+                if content.canRevealFolder {
+                    Button("Reveal in Finder") {
+                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Command line (§3.3)
 
     @ViewBuilder
@@ -732,8 +763,9 @@ struct ProcessStatusPaneView: View {
                     Text(verbatim: "fd " + ProcessIdentifierFormatting.identifier(fd.id))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Text(fd.path ?? (fd.isVnode ? "(unresolved)" : "(non-file descriptor)"))
+                    Text(fd.displayText)
                         .font(.caption.monospaced())
+                        .foregroundStyle(fd.path == nil ? .secondary : .primary)
                         .lineLimit(1)
                         .textSelection(.enabled)
                     Spacer(minLength: 0)
@@ -774,7 +806,7 @@ struct ProcessStatusPaneView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Watch this instead") {
-                        content.watchInstead(pid: child.id)
+                        content.watchInstead(child: child)
                     }
                     .font(.caption)
                 }

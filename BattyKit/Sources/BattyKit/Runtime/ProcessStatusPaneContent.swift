@@ -94,6 +94,9 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
         public var commandLineTruncated = false
         /// What `physFootprintBytes` measures; a server may send another figure.
         public var memoryMetric: MemoryMetric = .physFootprint
+        /// The process's working directory, read with each sample; nil when
+        /// unknown or unreadable.
+        public var workingDirectory: String? = nil
     }
 
     public enum MemoryMetric: Equatable, Sendable {
@@ -301,7 +304,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
         coreMetricsProvider: @escaping @MainActor (pid_t) -> Result<ProcessInspector.CoreMetrics, ProcessInspector.SampleFailure> = ProcessInspector.coreMetrics,
         clock: SchedulingClock = SystemClock(),
         nameResolver: @escaping @MainActor (String) -> ProcessInspector.NameLookup = ProcessInspector.firstSameUserProcess(named:),
-        identityReader: @escaping @MainActor (pid_t) -> ProcessInspector.ListedIdentity? = ProcessInspector.listedIdentity(pid:)
+        identityReader: @escaping @MainActor (pid_t) -> ProcessInspector.ListedIdentity? = ProcessInspector.listedIdentity(pid:),
+        workingDirectoryReader: @escaping @MainActor (pid_t) -> String? = ProcessInspector.workingDirectory(pid:)
     ) {
         self.init(
             target: target,
@@ -312,7 +316,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
                 coreMetricsProvider: coreMetricsProvider,
                 clock: clock,
                 nameResolver: nameResolver,
-                identityReader: identityReader
+                identityReader: identityReader,
+                workingDirectoryReader: workingDirectoryReader
             )
         )
     }
@@ -347,6 +352,19 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
 
     /// *Reveal Executable in Finder* applies: the path is on this Mac.
     public var canRevealExecutable: Bool { server == nil && snapshot?.executablePath != nil }
+
+    /// *Reveal in Finder* on the *Folder* row applies: the folder is on this Mac.
+    public var canRevealFolder: Bool { server == nil && snapshot?.workingDirectory != nil }
+
+    /// The *Folder* row's text: `home` abbreviated to `~` on this Mac only,
+    /// since a server's home is not this Mac's.
+    public static func displayedFolder(_ path: String, isThisMac: Bool, home: String = NSHomeDirectory()) -> String {
+        guard isThisMac, !home.isEmpty else { return path }
+        if path == home { return "~" }
+        let prefix = home.hasSuffix("/") ? home : home + "/"
+        guard path.hasPrefix(prefix) else { return path }
+        return "~/" + path.dropFirst(prefix.count)
+    }
 
     /// The terminal Panes a Process Status Pane reading `server` can follow:
     /// every terminal Pane for this Mac, and only those whose active Tab is a
@@ -393,6 +411,11 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
     /// listed under the followed name, it is followed first, ahead of the
     /// enumerator's first match.
     public func retarget(to newTarget: Target?, seedPid: pid_t? = nil) {
+        resetForRetarget(newTarget)
+        source.retarget(newTarget, seedPid: seedPid)
+    }
+
+    private func resetForRetarget(_ newTarget: Target?) {
         target = newTarget
         hasNoSelection = newTarget == nil
         runState = .running
@@ -412,7 +435,6 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
         childProcessesState = .notLoaded
         openFilesMoreCount = 0
         childProcessesMoreCount = 0
-        source.retarget(newTarget, seedPid: seedPid)
     }
 
     /// Leaves mode C: pins the currently resolved pid, or clears the target
@@ -423,9 +445,12 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
     }
 
     /// §3.4's "Watch this instead" affordance on a child-process row —
-    /// pivots straight to mode A pinned on that pid.
-    public func watchInstead(pid: pid_t) {
-        retarget(to: .pinned(pid))
+    /// pivots straight to mode A pinned on that child. The source checks the
+    /// pid still names the listed child, so a reused pid ends as exited.
+    public func watchInstead(child: ProcessInspector.ChildProcess) {
+        let newTarget = Target.pinned(child.id)
+        resetForRetarget(newTarget)
+        source.pin(child: child)
     }
 
     // MARK: - On-demand disclosures (§1.7/§3.4 — never per-tick)

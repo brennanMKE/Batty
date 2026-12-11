@@ -231,6 +231,19 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
     }
 
     @MainActor
+    func testPinnedProcessShowsItsFolderRow() throws {
+        let (app, terminal) = try launchWithProcessStatusPane()
+        defer { app.terminate() }
+        try startFixture(from: terminal)
+
+        let pid = try openPickerOnFixture(app)
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitFor({ self.value("process-status.pid", in: app) == String(pid) }, timeout: 15))
+        XCTAssertTrue(waitFor({ BattyScreen.element("process-status.folder", in: app).exists }, timeout: 15),
+                      "a pinned process the user owns shows its working folder")
+    }
+
+    @MainActor
     func testFilterByPidListsItFirstAndEscapeClearsThenDismisses() throws {
         let (app, terminal) = try launchWithProcessStatusPane()
         defer { app.terminate() }
