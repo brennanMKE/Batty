@@ -93,6 +93,9 @@ public protocol ServerTerminalSink: AnyObject {
     func removeCommandFinishedObserver(_ id: UUID)
     /// True once the terminal reported that its shell exited.
     var shellExited: Bool { get }
+    /// The Tab's shell pid as BattyHost reported it; nil for libghostty-exec
+    /// Tabs, the in-process PTY, and before BattyHost has reported one.
+    var reportedShellPID: pid_t? { get }
 }
 
 @MainActor
@@ -121,6 +124,10 @@ public final class TabRuntimeServerTerminalSink: ServerTerminalSink {
 
     public var shellExited: Bool {
         tab?.shellExited ?? true
+    }
+
+    public var reportedShellPID: pid_t? {
+        tab?.hostBridge?.shellPID
     }
 }
 
@@ -195,7 +202,8 @@ public final class TerminalTabServerBackend: ServerBackend {
     /// pick a newer Tab's shell that also started after the baseline. Only a
     /// shell found by this Tab's `BATTY_TAB_ID`, or a hidden-environment shell
     /// the listener descends from, is kept here. `planGroupStop` still checks
-    /// that the listener descends from it.
+    /// that the listener descends from it. The shell BattyHost reports for
+    /// this Tab is exact, so it is kept here too.
     private var shellStamp: ProcessStamp?
 
     /// A hint from `pinShell`, kept only once the first listener that
@@ -207,7 +215,8 @@ public final class TerminalTabServerBackend: ServerBackend {
     public func pinShell(table: ProcessTableReading) {
         guard shellStamp == nil, tentativeShell == nil else { return }
         let snapshot = table.snapshot()
-        if let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, snapshot: snapshot, table: table) {
+        let reported = lookup(tabID)?.reportedShellPID
+        if let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, snapshot: snapshot, table: table, reportedShellPID: reported) {
             tentativeShell = found.stamp
         }
     }
@@ -215,21 +224,27 @@ public final class TerminalTabServerBackend: ServerBackend {
     /// The listener's job group, only when the listener descends from this
     /// Tab's own shell and its group is not the shell's. Refuses once the
     /// Tab's terminal reports its shell exited or the Tab is gone, before
-    /// any lookup, so a newer Tab's shell is never taken for this one.
+    /// any lookup, so a newer Tab's shell is never taken for this one. Also
+    /// refuses when BattyHost reports a different shell than the one kept:
+    /// the server's command ran in the kept shell, not the new one.
     public func stopDecision(listenerPid: pid_t?, table: ProcessTableReading) -> ServerStopDecision {
         guard let listenerPid else { return .nothing }
         guard let sink = lookup(tabID), !sink.shellExited else {
             return .refused("the shell of this server's terminal has exited")
         }
+        let reported = sink.reportedShellPID
         let snapshot = table.snapshot()
         let shell: ProcessRecord
         if let shellStamp {
+            if let reported, reported != shellStamp.pid {
+                return .refused("the shell of this server's terminal has exited")
+            }
             guard let record = snapshot.records[shellStamp.pid], record.stamp == shellStamp, !record.isZombie else {
                 return .refused("the shell of this server's terminal has exited")
             }
             shell = record
         } else {
-            guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, listener: listenerPid, tentative: tentativeShell, snapshot: snapshot, table: table) else {
+            guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, listener: listenerPid, tentative: tentativeShell, snapshot: snapshot, table: table, reportedShellPID: reported) else {
                 return .refused("the shell of this server's terminal was not found")
             }
             shellStamp = found.stamp

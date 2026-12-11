@@ -76,6 +76,7 @@ final class FakeServerTerminalSink: ServerTerminalSink {
     var ran: [String] = []
     var observers: [UUID: (Int?) -> Void] = [:]
     var shellExited = false
+    var reportedShellPID: pid_t?
 
     func armStartupCommand(_ line: String, onWillType: @escaping () -> Void) {
         armed.append(line)
@@ -609,6 +610,137 @@ struct ServerEntryTests {
         #expect(content.stopRefusal == nil)
         await content.performStop()
         #expect(signaller.sent.first?.0 == .processGroup(FakeProcessTable.jobLeader))
+    }
+
+    /// BattyHost (100_300) with two hidden-environment shells started after
+    /// a 40 s baseline: the Tab's own `100_620`, serving through `100_720` /
+    /// `100_920`, and a newer Tab's `100_630`.
+    func hostShellsStartedAfterBaseline(includeNewer: Bool = true) -> TerminalTabServerBackend {
+        table.environments[FakeProcessTable.shell] = []
+        table.hostPid = 100_300
+        table.add(ProcessRecord(pid: 100_300, ppid: 1, pgid: 100_300))
+        table.add(ProcessRecord(pid: 100_620, ppid: 100_300, pgid: 100_620, startSeconds: 50))
+        table.environments[100_620] = []
+        table.add(ProcessRecord(pid: 100_720, ppid: 100_620, pgid: 100_720, startSeconds: 51))
+        table.add(ProcessRecord(pid: 100_920, ppid: 100_720, pgid: 100_720, startSeconds: 52))
+        if includeNewer { addNewerHostShell() }
+        return terminalBackend(spawnBaseline: ShellSpawnBaseline(seconds: 40, microseconds: 0))
+    }
+
+    func addNewerHostShell() {
+        table.add(ProcessRecord(pid: 100_630, ppid: 100_300, pgid: 100_630, startSeconds: 60))
+        table.environments[100_630] = []
+    }
+
+    func heuristicShell(listener: pid_t, reported: pid_t? = nil) -> pid_t? {
+        ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: ShellSpawnBaseline(seconds: 40, microseconds: 0), listener: listener, snapshot: table.snapshot(), table: table, reportedShellPID: reported)?.pid
+    }
+
+    @Test func reportedShellPidStopsTheJobWhenTwoFreshHostShellsExist() async {
+        let content = content(backend: hostShellsStartedAfterBaseline())
+        #expect(heuristicShell(listener: 100_920) == nil)
+        sink.reportedShellPID = 100_620
+        scanner.listener = 100_920
+        await active(content)
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        _ = await content.performStop()
+        #expect(signaller.sent.isEmpty == false)
+        #expect(signaller.sent.allSatisfy { $0.0 == .processGroup(100_720) })
+    }
+
+    @Test func withoutAReportedShellPidTwoFreshHostShellsAreAmbiguous() async {
+        let content = content(backend: hostShellsStartedAfterBaseline())
+        scanner.listener = 100_920
+        await active(content)
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("not found") == true)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+    }
+
+    @Test func aShellPidReportedAfterShellReadyIsReadAtStop() async {
+        let content = content(backend: hostShellsStartedAfterBaseline())
+        await active(content)
+        sink.fireWillType()
+        scanner.listener = 100_920
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("not found") == true)
+        sink.reportedShellPID = 100_620
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        _ = await content.performStop()
+        #expect(signaller.sent.first?.0 == .processGroup(100_720))
+    }
+
+    @Test func shellReadyPinsTheReportedShell() async {
+        let content = content(backend: hostShellsStartedAfterBaseline())
+        await active(content)
+        sink.reportedShellPID = 100_620
+        sink.fireWillType()
+        sink.reportedShellPID = nil
+        scanner.listener = 100_920
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        _ = await content.performStop()
+        #expect(signaller.sent.first?.0 == .processGroup(100_720))
+    }
+
+    @Test func aReportedPidNoLongerUnderBattyHostFallsBackToTheHeuristic() async {
+        let content = content(backend: hostShellsStartedAfterBaseline(includeNewer: false))
+        table.add(ProcessRecord(pid: 100_640, ppid: 1, pgid: 100_640, startSeconds: 55))
+        sink.reportedShellPID = 100_640
+        scanner.listener = 100_920
+        await active(content)
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        addNewerHostShell()
+        let fresh = terminalBackend(spawnBaseline: ShellSpawnBaseline(seconds: 40, microseconds: 0))
+        guard case .refused(let reason) = fresh.stopDecision(listenerPid: 100_920, table: table) else {
+            Issue.record("expected a refusal")
+            return
+        }
+        #expect(reason.contains("not found"))
+    }
+
+    @Test func aReportedShellThatReplacedTheConfirmedShellRefusesStop() async {
+        let content = content(backend: hostShellsStartedAfterBaseline())
+        sink.reportedShellPID = 100_620
+        scanner.listener = 100_920
+        await active(content)
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        table.add(ProcessRecord(pid: 100_730, ppid: 100_630, pgid: 100_730, startSeconds: 61))
+        table.add(ProcessRecord(pid: 100_930, ppid: 100_730, pgid: 100_730, startSeconds: 62))
+        #expect(heuristicShell(listener: 100_930, reported: 100_630) == 100_630)
+        sink.reportedShellPID = 100_630
+        scanner.listener = 100_930
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+    }
+
+    @Test func aReportedPidMatchingTheConfirmedShellKeepsStopping() async {
+        let content = content(backend: hostShellsStartedAfterBaseline())
+        sink.reportedShellPID = 100_620
+        scanner.listener = 100_920
+        await active(content)
+        await content.performTick()
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        _ = await content.performStop()
+        #expect(signaller.sent.first?.0 == .processGroup(100_720))
+    }
+
+    @Test func tabRuntimeSinkReportsNoShellPidWithoutBattyHost() {
+        #expect(TabRuntimeServerTerminalSink(tab: TabRuntime(hostBridgeFactory: .disabled)).reportedShellPID == nil)
+        let factory = HostBridgeFactory { tabID, inputs in
+            HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs, transport: FakeTransport())
+        }
+        let tab = TabRuntime(hostBridgeFactory: factory)
+        #expect(tab.hostBridge != nil)
+        #expect(TabRuntimeServerTerminalSink(tab: tab).reportedShellPID == nil)
     }
 
     @Test func tabRuntimeReportsShellExitedAfterTheTerminalCloses() {
