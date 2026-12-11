@@ -18,6 +18,7 @@ struct HostTerminalSettings: View {
 struct HostTerminalSettingsSection: View {
     let model: HostSettingsModel
     @State private var confirmingKill = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Section("Terminals") {
@@ -26,7 +27,18 @@ struct HostTerminalSettingsSection: View {
                     get: { model.isOn },
                     set: { model.setEnabled($0) }
                 ))
-                Text("New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. macOS shows a background item notification when you turn this on.")
+                HStack(alignment: .top) {
+                    Text("New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. Turning this on adds a background item: macOS shows a notification and may ask for your approval in System Settings › General › Login Items.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Learn More") {
+                        HelpRequest.shared.open(HelpCatalog.keepTerminalsRunningSectionID)
+                        openWindow(id: "help")
+                    }
+                    .accessibilityIdentifier("settings.keepTerminals.help")
+                }
+                Text("Turning this off makes new tabs run inside Batty again. Terminals already in the helper keep running until you close them. To end them all at once, use Kill Helper… in Helper details before you turn this off.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if model.showsApprovalGuidance {

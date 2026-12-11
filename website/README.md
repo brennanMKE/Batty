@@ -62,7 +62,7 @@ touched a `.html` page run `python3 -I tools/build-site-index.py --check` on
 
 Later generators add their `--check` here.
 
-**Held files.** `website/.deploy-hold` lists files that are on `main` but must not reach the server until the release that ships them. It is in rsync `--exclude-from` format: one entry per line, each anchored with a leading `/` relative to `website/` (`/docs/` means `website/docs/` only), a trailing `/` for a directory, no wildcards. It was empty after 1.5.0 shipped the agent docs (#0680, #0688), and now holds the Remote Terminals (Preview) page, `docs/remote-terminals.md` and `.html`, until 1.6.0 (#0840); the release that ships a held file removes its entry once the DMG exists ("Per-release workflow" step 4). A file on `main` under a held path never reaches the server, and no deployable page (`website/*.html`, `sitemap.xml`, `robots.txt`) may link a held path; `tools/check-website-hold.py` enforces that.
+**Held files.** `website/.deploy-hold` lists files that are on `main` but must not reach the server until the release that ships them. It is in rsync `--exclude-from` format: one entry per line, each anchored with a leading `/` relative to `website/` (`/docs/` means `website/docs/` only), a trailing `/` for a directory, no wildcards. It was empty after 1.5.0 shipped the agent docs (#0680, #0688), and now holds the Remote Terminals (Preview) page, `docs/remote-terminals.md` and `.html`, until 1.6.0 (#0840), and the `drafts/` folder, where the next release's changelog article waits (`drafts/changelog-<version>.html`, #0839); the release that ships a held file removes its entry once the DMG exists ("Per-release workflow" step 4). A file on `main` under a held path never reaches the server, and no deployable page (`website/*.html`, `sitemap.xml`, `robots.txt`) may link a held path; `tools/check-website-hold.py` enforces that.
 
 **Deploy**, from the repo root:
 
@@ -100,7 +100,10 @@ When `scripts/release.sh` produces `dist/Batty-<sha>.dmg` and
    first item in `appcast.xml`; never hand-type it (`scripts/SPARKLE.md`).
 3. Add an `<article id="vX-Y-Z">` to the top of `changelog.html`
    summarising user-visible changes. The id is the one the appcast's
-   `<sparkle:releaseNotesLink>` references.
+   `<sparkle:releaseNotesLink>` references. If
+   `website/drafts/changelog-<version>.html` exists, paste its article at
+   the top of `changelog.html`, set the date in its `<h2>`, and delete the
+   draft.
 4. If this release ships pages that `.deploy-hold` holds, remove their
    entries now, not earlier: the DMG exists, so nothing goes live before
    the app it documents. Add the links to them in the same change.

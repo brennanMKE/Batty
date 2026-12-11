@@ -29,18 +29,39 @@ struct HelpCatalogTests {
         #expect(HelpCatalog.sections.contains { $0.id == "15-remote-views" })
     }
 
-    @Test func keepTerminalsRunningPageNeedsThePTYHostFlag() throws {
-        let off = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, ptyHost: false)).map(\.id)
-        #expect(off == [
+    @Test func keepTerminalsRunningPageIsListedWithEveryFlagOff() {
+        let expected = [
             "01-overview", "02-sessions", "03-panes", "04-tabs", "05-shortcuts", "06-notifications",
             "07-themes", "11-backgrounds", "08-drag-and-drop", "10-projects", "12-ai-agents",
-            "09-third-party-licenses",
-        ])
+            "13-keep-terminals-running", "09-third-party-licenses",
+        ]
+        let off = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, ptyHost: false)).map(\.id)
+        #expect(off == expected)
 
         let on = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, ptyHost: true)).map(\.id)
-        let agents = try #require(on.firstIndex(of: "12-ai-agents"))
-        #expect(on[agents + 1] == "13-keep-terminals-running")
-        #expect(on.last == "09-third-party-licenses")
+        #expect(on == expected)
+    }
+
+    @Test func keepTerminalsRunningSectionIDNamesItsPage() throws {
+        let section = try #require(HelpCatalog.sections.first { $0.id == HelpCatalog.keepTerminalsRunningSectionID })
+        #expect(section.resourceName == HelpCatalog.keepTerminalsRunningSectionID)
+        #expect(section.requiredFlag == nil)
+    }
+
+    @Test func overviewAndNotificationsLinkTheKeepTerminalsRunningPage() throws {
+        for name in ["01-overview", "06-notifications"] {
+            let file = Self.helpFolder().appending(path: "\(name).md", directoryHint: .notDirectory)
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(text.contains("(13-keep-terminals-running.md)"), "\(name)")
+        }
+    }
+
+    @Test func keepTerminalsRunningPageNamesNoTestingAidAndOnlyNamesBetaOnPurpose() throws {
+        let file = Self.helpFolder().appending(path: "13-keep-terminals-running.md", directoryHint: .notDirectory)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(!text.contains("Pretend protocol"))
+        #expect(text.contains("(Batty Beta in a Beta build)"))
+        #expect(!text.replacingOccurrences(of: "(Batty Beta in a Beta build)", with: "").contains("Batty Beta"))
     }
 
     @Test func noHelpPageLinksToAFlagGatedPage() throws {

@@ -88,9 +88,11 @@ out, err = io.StringIO(), io.StringIO()
 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
     code = cwh.main(["--site", str(REAL_SITE)])
 assert code == 0, f"real_repo_passes: exit {code}\n{err.getvalue()}"
-# Empty since 1.5.0 (#0688); a release that holds a file adds it here too.
+# A change that holds a file adds it here too, and the release that ships it
+# removes it: the Remote Terminals preview page (#0840) and release drafts (#0839).
 real = {e.raw for e in cwh.parse_hold((REAL_SITE / ".deploy-hold").read_text())}
-assert real == set(), f"real_repo_passes: hold entries {real}"
+expected = {"/docs/remote-terminals.md", "/docs/remote-terminals.html", "/drafts/"}
+assert real == expected, f"real_repo_passes: hold entries {real}"
 cases += 1
 
 print(f"OK: {cases} cases")

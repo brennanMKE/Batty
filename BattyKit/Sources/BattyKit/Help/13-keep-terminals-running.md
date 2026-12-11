@@ -55,4 +55,4 @@ While the setting is on, **Helper details** shows:
 - **Connection**: whether Batty is connected to the helper, and its version.
 - The terminals running in the helper, or "No terminals in the helper."
 
-**Refresh** updates the list, **Re-register Helper** registers the helper with macOS again, and **Kill Helper…** stops it and closes every terminal running in it. The "Pretend protocol" switch is a testing aid; leave it off.
+**Refresh** updates the list, **Re-register Helper** registers the helper with macOS again, and **Kill Helper…** stops it and closes every terminal running in it.
