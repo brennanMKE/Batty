@@ -155,46 +155,40 @@ struct ProcessInspectorTests {
         #expect(abs(Int64(converted) - 1_000_000_000) < 1_000_000)
     }
 
-    /// `#0314` merge note: `CoreMetrics` now carries raw mach ticks
-    /// (`cpuTicksUser`/`cpuTicksSystem`), not pre-converted nanoseconds —
-    /// this test's own bounds are unchanged (round 2 review: this test's
-    /// looseness doesn't catch a unit-conversion regression and a
-    /// follow-up is filed separately for it; this is a mechanical field
-    /// rename only, not a strengthening).
-    @Test func coreMetricsCpuTimeIsPlausibleAfterConversionNotOffByAMachTimebaseFactor() {
-        // #0290's own "never trust a self-reported number without an
-        // independent second source" pattern, applied to this reading:
-        // the test process has been running for at least the duration of
-        // this test suite so far, so its cumulative CPU time must be a
-        // real, small-but-nonzero number of nanoseconds — not the ~42x
-        // smaller value B1's raw-ticks-as-nanoseconds bug would have
-        // produced for the same underlying counter, and not something
-        // absurdly large either (which an inverse mistake, e.g.
-        // multiplying instead of the raw value, would produce).
+    /// `coreMetrics` reports raw mach ticks; multiplied by
+    /// `MachTimebase.nanosecondsPerTick` they must equal this process's CPU
+    /// time as `CLOCK_PROCESS_CPUTIME_ID` reports it, already in nanoseconds.
+    /// Process CPU time only grows, so the converted total must fall between
+    /// a clock reading taken just before `coreMetrics` and one just after.
+    /// The check compares absolute values of one counter rather than a
+    /// budget, so it holds however much CPU the suite used before this test.
+    /// On Apple silicon (`125/3`) a dropped conversion is ~41.67x too small
+    /// and an inverted one ~1736x too small, far outside the band. On Intel
+    /// (`1/1`) a dropped conversion can't be detected.
+    @Test func coreMetricsCpuTimeAfterConversionFallsBetweenBracketingProcessCPUClockReadings() {
+        let before = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         guard case .success(let metrics) = ProcessInspector.coreMetrics(pid: getpid()) else {
             Issue.record("expected coreMetrics to succeed for self")
             return
         }
-        let totalTicks = metrics.cpuTicksUser &+ metrics.cpuTicksSystem
-        let totalNanoseconds = Double(totalTicks) * MachTimebase.nanosecondsPerTick
-        #expect(totalNanoseconds > 0)
-        // Looser upper bound than a tight timing assertion would need —
-        // this only needs to rule out a gross unit error, not pin an
-        // exact value under parallel-test-suite scheduling variance.
-        #expect(totalNanoseconds < 60_000_000_000) // 60s of cumulative CPU
+        let after = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+        let converted = Double(metrics.cpuTicksUser &+ metrics.cpuTicksSystem) * MachTimebase.nanosecondsPerTick
+        // Covers the clock's microsecond truncation and per-thread rounding.
+        let slack = 1_000_000.0
+        let detail = "before=\(before) converted=\(converted) after=\(after) ratio=\(converted / Double(before)) nanosecondsPerTick=\(MachTimebase.nanosecondsPerTick)"
+
+        #expect(before > 0)
+        #expect(converted > 0)
+        #expect(converted >= Double(before) * 0.99 - slack, "below the lower reading: \(detail)")
+        #expect(converted <= Double(after) * 1.01 + slack, "above the upper reading: \(detail)")
     }
 
-    /// Review round 3, B1: neither test above catches a corrupted
-    /// `MachTimebase.nanosecondsPerTick`. The ratio test above is
-    /// `x / y * y ≈ x`, tautological for any non-zero `y` — it cancels
-    /// out an error *in* the constant it multiplies by. The plausibility
-    /// bound above is 60s, wide enough that a ~42x under-report (this
-    /// issue's own B1: `nanosecondsPerTick` collapsed to `1.0`, the
-    /// original ticks-as-nanoseconds bug) sails through undetected —
-    /// proven: forcing it to `1.0` left `main`'s full suite at 1 failure
-    /// (only `ProcessStatusPaneContentTests`'s live CPU% test, which
-    /// re-derives its expectation using this same constant and is
-    /// therefore just as circular against a bug *in* it).
+    /// Pins `MachTimebase.nanosecondsPerTick` itself. The ratio test above
+    /// is `x / y * y ≈ x`, tautological for any non-zero `y`, so it can't
+    /// see an error in the constant. The bracket test above checks
+    /// `coreMetrics` ticks times the constant against
+    /// `CLOCK_PROCESS_CPUTIME_ID`; this one checks `mach_absolute_time()`
+    /// times the constant against `CLOCK_UPTIME_RAW`.
     ///
     /// This is the non-circular pin: `mach_absolute_time()` is exactly
     /// the counter `mach_timebase_info` (and so `nanosecondsPerTick`)
