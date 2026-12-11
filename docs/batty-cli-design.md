@@ -305,9 +305,24 @@ every paired server (an id on two servers is an error naming them).
   `listsRemoteCLI`; any remote field, `--no-remote` included, goes through
   `remoteCLIRefusal()` (exit `4`), and `--remote` also needs a paired server.
   A request without remote fields never touches the gate, so a plain edit of
-  a remote Project works with the opt-in off. `project open` has no
-  `--opens-on` override: `project edit --opens-on` plus New Local Tab covers
-  it. MCP: the same parameters on `project_create` and `project_edit`.
+  a remote Project works with the opt-in off. MCP: the same parameters on
+  `project_create` and `project_edit`.
+- **`project open --server <name>` (#0930).** Opens the Project on a paired
+  server for this open only; the saved Project, its `opensOn` and its
+  approval are never written. The folder is the Project's remote folder when
+  the server is its own, else its root written `~`-relative (absolute outside
+  home). An existing Session is focused only when it is already on that
+  server; `--new` always opens another. Startup commands are checked against
+  the Project as it opens there, and that approval isn't remembered. The CLI
+  doesn't sign in: a server that needs it fails each Tab's create. Gate: hidden
+  and refused (`--server isn't available in this build`, exit `1`) without
+  `listsRemoteCLI`; the app refuses through `remoteCLIRefusal()`, an unknown or
+  create-denied server (exit `4`). The reply carries `server` (its short name)
+  only when the request did, so an app older than the option, which opens the
+  Project on this Mac, makes the CLI exit `1` with `this Batty ignored --server
+  and opened the Project on this Mac; update Batty`. MCP: `server` on
+  `project_open`. This reverses #0911's "no `project open` override", at the
+  user's request for a one-step remote open.
 - **Creates.** `remote open` creates with `purpose: agent`, so Belfry's agent
   sub-limit applies, then opens a controller Tab marked as opened by an agent
   (`pane output --tab` reads it). `open` and `attach` without `--observe` need

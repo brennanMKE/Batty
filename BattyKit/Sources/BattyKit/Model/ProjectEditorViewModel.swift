@@ -100,6 +100,10 @@ final class ProjectEditorViewModel {
     @ObservationIgnored private let suggestName: @MainActor (String) -> String?
     /// Open: starts the open of a stored Project; the editor stays open.
     @ObservationIgnored var openProject: @MainActor (UUID) -> Void
+    /// Open on Server for a stored Project; nil while that isn't offered.
+    @ObservationIgnored var openOnServer: (@MainActor (UUID) -> Void)?
+    /// The Remote Terminals gate with a paired server: Open on Server is offered.
+    @ObservationIgnored var onServerOffered: @MainActor () -> Bool = { false }
     /// Reads the content window's selected Session as a capture, made
     /// relative to the given root (nil derives one). Nil when there is no
     /// Session. Called only from a button action.
@@ -1065,6 +1069,20 @@ final class ProjectEditorViewModel {
     func openSelected() {
         guard canOpen, let id = draft?.id else { return }
         openProject(id)
+    }
+
+    var offersOnServer: Bool { openOnServer != nil && onServerOffered() }
+
+    /// A stored Project the list's Open on Server can open: not one whose
+    /// draft has unsaved changes, since the open uses what is stored.
+    func canOpenOnServer(_ id: UUID) -> Bool {
+        guard store.project(id: id) != nil else { return false }
+        return id != draft?.id || !isDirty
+    }
+
+    func openOnServer(_ id: UUID) {
+        guard offersOnServer, canOpenOnServer(id) else { return }
+        openOnServer?(id)
     }
 
     /// Throws away the draft's edits by reloading the stored Project.

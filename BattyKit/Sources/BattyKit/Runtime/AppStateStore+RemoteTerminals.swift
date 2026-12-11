@@ -697,7 +697,8 @@ extension AppStateStore {
                 guard let observed = tab.remote?.observedSlot,
                       let projectID = session.projectID,
                       projectID.uuidString.lowercased() == observed.projectID.lowercased(),
-                      let project = projectStore.project(id: projectID),
+                      let saved = projectStore.project(id: projectID),
+                      case let project = effectiveProject(saved, for: session),
                       project.opensRemotely, let remote = project.remote,
                       let (paneIndex, tabIndex) = ProjectSlotRequest.parseSlot(observed.slot),
                       project.layout.panes.indices.contains(paneIndex),
@@ -951,7 +952,9 @@ extension AppStateStore {
     /// remote Tabs do, until Read from or reopening the Project moves them.
     func refreshRemoteHomes() {
         for session in windows.flatMap(\.sessions) {
-            guard let id = session.projectID, let project = projectStore.project(id: id), project.opensRemotely else { continue }
+            guard let id = session.projectID, let saved = projectStore.project(id: id) else { continue }
+            let project = effectiveProject(saved, for: session)
+            guard project.opensRemotely else { continue }
             let home: SessionRemoteHome?
             if case .remote(let server, let root, let localRoot)? = try? projectOpenTarget(for: project) {
                 home = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)

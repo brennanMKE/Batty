@@ -147,6 +147,59 @@ public struct BattyCommands: Commands {
         }
     }
 
+    /// File › Open Project on Server: each Project opens at once on the one
+    /// server that can create, or is a submenu of servers with the Project's
+    /// own first and the default marked.
+    @ViewBuilder
+    private func openProjectOnServerMenu(creatable: [RemoteServerRef], defaultPin: String?) -> some View {
+        let items = ProjectFileMenuModel.onServerItems(projects: store.projectStore.projects, openProjectIDs: store.openProjectIDs)
+        if creatable.isEmpty {
+            Button {} label: {
+                Text("Open Project on Server")
+                Text("No server lets this Mac create terminals")
+            }
+            .accessibilityIdentifier("menu.file.openProjectOnServer")
+            .disabled(true)
+        } else {
+            Menu {
+                ForEach(items) { item in
+                    if case .project(let id, let name, let symbol, _, let customSymbolName) = item {
+                        let label = Label(name, systemImage: ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName))
+                        if creatable.count == 1 {
+                            Button {
+                                logger.notice("File → Open Project on Server")
+                                store.openProjectOnServer(id: id, server: creatable[0])
+                            } label: { label }
+                        } else {
+                            Menu {
+                                ForEach(ProjectServerChoice.menuServers(
+                                    creatable: creatable,
+                                    projectPin: store.projectStore.project(id: id)?.remote?.serverKeyHash,
+                                    defaultPin: defaultPin,
+                                    lastUsedPin: lastRemoteServerPin
+                                ), id: \.pin) { server in
+                                    Button {
+                                        logger.notice("File → Open Project on Server")
+                                        store.openProjectOnServer(id: id, server: server)
+                                    } label: {
+                                        Text(server.name)
+                                        if server.pin == defaultPin {
+                                            Text("Default", comment: "File › Open Project on Server submenu: subtitle on the default server")
+                                        }
+                                    }
+                                }
+                            } label: { label }
+                        }
+                    }
+                }
+            } label: {
+                Label("Open Project on Server", systemImage: "network")
+            }
+            .accessibilityIdentifier("menu.file.openProjectOnServer")
+            .disabled(items.isEmpty || keyWindow == nil)
+        }
+    }
+
     @ViewBuilder
     private func projectMenuItem(_ item: ProjectFileMenuModel.Item) -> some View {
         switch item {
@@ -284,6 +337,8 @@ public struct BattyCommands: Commands {
                     .accessibilityIdentifier("menu.file.newRemoteTerminal")
                     .disabled(keyWindow?.selectedSession?.focusedTerminalPane == nil
                         || RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied).isEmpty)
+
+                    openProjectOnServerMenu(creatable: creatable, defaultPin: defaultPin)
 
                     Button(store.endRemoteTerminalTitle(for: remoteTab)) {
                         guard let actionWindow else { return }

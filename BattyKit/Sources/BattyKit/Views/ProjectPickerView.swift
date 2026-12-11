@@ -33,6 +33,8 @@ struct ProjectPickerView: View {
         rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
         remoteServers: [RemoteServerRef]? = nil,
         localServerKeyHashes: Set<String> = [],
+        offersOnServer: Bool = false,
+        onServerMode: Bool = false,
         onAction: @escaping (ProjectPickerAction) -> Void,
         onSetShared: @escaping (UUID, Bool) -> Void,
         syncError: @escaping () -> String? = { nil },
@@ -41,7 +43,8 @@ struct ProjectPickerView: View {
     ) {
         _base = State(initialValue: ProjectPickerModel(
             projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags, rootExists: rootExists,
-            remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes))
+            remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes,
+            offersOnServer: offersOnServer, onServerMode: onServerMode))
         self.projects = projects
         self.openProjectIDs = openProjectIDs
         self.onAction = onAction
@@ -60,7 +63,7 @@ struct ProjectPickerView: View {
         let current = model
         VStack(spacing: 0) {
             HStack {
-                Text("Open a Project").font(.headline)
+                Text(current.title).font(.headline)
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -117,7 +120,7 @@ struct ProjectPickerView: View {
             .onKeyPress(.upArrow) { model.move(.up); return .handled }
             .onKeyPress(.downArrow) { model.move(.down); return .handled }
             .onKeyPress(keys: [.return], phases: .down) { press in
-                if let action = model.openAction(optionHeld: press.modifiers.contains(.option)) {
+                if let action = model.openAction(optionHeld: press.modifiers.contains(.option), controlHeld: press.modifiers.contains(.control)) {
                     onAction(action)
                 }
                 return .handled
@@ -312,6 +315,9 @@ struct ProjectPickerView: View {
             keys: {
                 if current.selectedID != nil {
                     Text("\u{2325}\u{21A9} Open another copy")
+                    if let onServer = current.onServerKeyHint {
+                        Text(onServer).accessibilityIdentifier("project-picker.key.on-server")
+                    }
                     Text("\u{2318}E Edit")
                 }
                 if current.offersNewProject {

@@ -136,6 +136,8 @@ public nonisolated struct ProjectListReply: Codable, Sendable, Equatable {
 public nonisolated struct ProjectOpenRequest: Codable, Sendable, Equatable {
     public let name: String
     public let openNew: Bool
+    /// A paired server's short name: open there this one time (#0930).
+    public let server: String?
 
     /// How long the app holds a `projectOpen` reply for the user to answer
     /// the startup-command trust sheet before it withdraws the sheet and
@@ -143,9 +145,10 @@ public nonisolated struct ProjectOpenRequest: Codable, Sendable, Equatable {
     /// this so the app's reply, not a client timeout, ends the call.
     public static let confirmationBoundSeconds = 120
 
-    public init(name: String, openNew: Bool = false) {
+    public init(name: String, openNew: Bool = false, server: String? = nil) {
         self.name = name
         self.openNew = openNew
+        self.server = server
     }
 }
 
@@ -170,13 +173,16 @@ public nonisolated struct ProjectOpenReply: Codable, Sendable, Equatable {
     public let paneID: UUID?
     /// `false` when an existing Session was focused instead.
     public let created: Bool
+    /// The server's short name, set only when the request named one.
+    public let server: String?
 
-    public init(status: Status, name: String, sessionID: UUID?, paneID: UUID?, created: Bool) {
+    public init(status: Status, name: String, sessionID: UUID?, paneID: UUID?, created: Bool, server: String? = nil) {
         self.status = status
         self.name = name
         self.sessionID = sessionID
         self.paneID = paneID
         self.created = created
+        self.server = server
     }
 }
 

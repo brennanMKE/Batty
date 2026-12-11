@@ -745,3 +745,55 @@ struct ProjectRecencyRelativeTextTests {
         #expect(ProjectRecency.relativeOpenedText(nil, now: now) == nil)
     }
 }
+
+/// Open on Server (#0930) in the picker and the File menu.
+extension ProjectPickerModelTests {
+    private func onServerModel(_ projects: [Project], offered: Bool, mode: Bool = false) -> ProjectPickerModel {
+        ProjectPickerModel(projects: projects, openProjectIDs: [], homeDirectory: "/Users/test", offersOnServer: offered, onServerMode: mode)
+    }
+
+    @Test func controlReturnOpensOnServerWhenOffered() {
+        let a = project("Alpha")
+        #expect(onServerModel([a], offered: true).openAction(optionHeld: false, controlHeld: true) == .openOnServer(a.id))
+        #expect(onServerModel([a], offered: true).openAction(optionHeld: false) == .open(a.id, .focusExistingOrOpen))
+    }
+
+    @Test func controlReturnIsPlainOpenWhenNotOffered() {
+        let a = project("Alpha")
+        #expect(onServerModel([a], offered: false).openAction(optionHeld: false, controlHeld: true) == .open(a.id, .focusExistingOrOpen))
+        #expect(onServerModel([a], offered: false, mode: true).openAction(optionHeld: false) == .open(a.id, .focusExistingOrOpen),
+                "on-server mode needs the gate")
+    }
+
+    @Test func onServerModeReturnOpensOnServer() {
+        let a = project("Alpha")
+        let m = onServerModel([a], offered: true, mode: true)
+        #expect(m.openAction(optionHeld: false) == .openOnServer(a.id))
+        #expect(m.title == "Open a Project on a Server")
+        #expect(m.hint == "\u{21A9} Open Alpha on a server")
+    }
+
+    @Test func optionReturnStillOpensAnotherCopy() {
+        let a = project("Alpha")
+        #expect(onServerModel([a], offered: true).openAction(optionHeld: true) == .open(a.id, .openNew))
+    }
+
+    @Test func onServerHintShownOnlyWhenOffered() {
+        let a = project("Alpha")
+        #expect(onServerModel([a], offered: true).onServerKeyHint == "\u{2303}\u{21A9} Open on a server")
+        #expect(onServerModel([a], offered: false).onServerKeyHint == nil)
+        #expect(onServerModel([a], offered: true, mode: true).onServerKeyHint == nil)
+        #expect(onServerModel([a], offered: false).title == "Open a Project")
+    }
+}
+
+extension ProjectFileMenuModelTests {
+    @Test func onServerItemsListProjectsByRecencyWithoutEditorItems() {
+        let a = project("Zulu"), b = project("Alpha", lastOpenedAt: 50)
+        #expect(ProjectFileMenuModel.onServerItems(projects: [a, b], openProjectIDs: [a.id]) == [
+            .project(id: b.id, name: "Alpha", symbol: .folder, isOpen: false),
+            .project(id: a.id, name: "Zulu", symbol: .folder, isOpen: true),
+        ])
+        #expect(ProjectFileMenuModel.onServerItems(projects: [], openProjectIDs: []).isEmpty)
+    }
+}

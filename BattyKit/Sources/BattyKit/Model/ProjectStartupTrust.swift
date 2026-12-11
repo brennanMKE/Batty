@@ -39,12 +39,14 @@ public enum ProjectStartupTrust {
         return project.approvedCommandsHash == project.startupCommandsHash ? .runWithoutPrompt : .prompt
     }
 
-    public static func outcome(for choice: ProjectStartupChoice, project: Project) -> ProjectStartupOutcome {
+    /// `canRemember` is false for an Open on Server: a one-off approval
+    /// never replaces the one stored for the Project's usual target.
+    public static func outcome(for choice: ProjectStartupChoice, project: Project, canRemember: Bool = true) -> ProjectStartupOutcome {
         switch choice {
         case .openWithoutRunning:
             ProjectStartupOutcome(runCommands: false, hashToStore: nil)
         case .run(let remember):
-            ProjectStartupOutcome(runCommands: true, hashToStore: remember ? project.startupCommandsHash : nil)
+            ProjectStartupOutcome(runCommands: true, hashToStore: remember && canRemember ? project.startupCommandsHash : nil)
         }
     }
 

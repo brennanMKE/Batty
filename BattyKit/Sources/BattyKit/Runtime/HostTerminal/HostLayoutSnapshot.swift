@@ -90,6 +90,11 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// decode and unpicked Sessions encode as before.
         var appearancePicked: Bool?
         var pickedSymbolName: String?
+        /// A one-off Open on Server's server and folder. Written only for
+        /// such a Session, so older files decode and others encode as before.
+        var remoteServerPin: String?
+        var remoteServerName: String?
+        var remoteRoot: String?
     }
 
     /// A Session's pending Reminder. Every field decodes on its own, so a
@@ -548,7 +553,10 @@ extension HostLayoutSnapshot {
             background: session.backgroundOverride,
             reminder: session.reminder.map(Reminder.init),
             appearancePicked: session.appearancePicked ? true : nil,
-            pickedSymbolName: session.pickedSymbolName
+            pickedSymbolName: session.pickedSymbolName,
+            remoteServerPin: session.remoteOverride?.serverKeyHash,
+            remoteServerName: session.remoteOverride?.serverName,
+            remoteRoot: session.remoteOverride?.rootPath
         )
     }
 
@@ -1194,6 +1202,9 @@ enum HostLayoutRestorer {
         }
         if let projectID = session.projectID {
             runtime.linkProject(id: projectID, symbol: session.projectSymbol.flatMap(ProjectSymbol.init(rawValue:)), symbolName: session.projectSymbolName)
+            if let pin = session.remoteServerPin, !pin.isEmpty {
+                runtime.remoteOverride = ProjectRemote(serverKeyHash: pin, serverName: session.remoteServerName ?? "", rootPath: RemoteCreateRule.nonEmpty(session.remoteRoot) ?? "~")
+            }
         }
         if let theme = session.themeOverride {
             runtime.themeOverride = theme

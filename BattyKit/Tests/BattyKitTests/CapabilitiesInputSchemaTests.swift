@@ -281,7 +281,8 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func projectOpenCommandSchemaMatchesStoredProperties() throws {
         let instance = try ProjectOpenCommand.parse(["Batty"])
-        assertSchemaMatchesStoredProperties(instance, schema: ProjectOpenCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(instance, schema: ProjectOpenCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
+        assertNamesAreInvocable(ProjectOpenCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn), helpMessage: ProjectOpenCommand.helpMessage(includeHidden: true))
         assertNamesAreInvocable(ProjectOpenCommand.capabilitiesInputSchema, helpMessage: ProjectOpenCommand.helpMessage())
         #expect(ProjectOpenCommand.capabilitiesInputSchema.properties["name"]?.required == true)
     }
@@ -341,8 +342,13 @@ struct CapabilitiesInputSchemaTests {
         }
     }
 
-    @Test func projectOpenSchemaIsUnchangedWithTheRemoteFlag() {
-        #expect(ProjectOpenCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn) == ProjectOpenCommand.capabilitiesInputSchema)
+    /// #0930 reversed #0911's decision 8: `project open` gains `server`, and nothing else.
+    @Test func projectOpenSchemaAddsOnlyServerWithTheRemoteFlag() {
+        let on = ProjectOpenCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        let off = ProjectOpenCommand.capabilitiesInputSchema
+        #expect(Set(on.properties.keys).subtracting(off.properties.keys) == ["server"])
+        #expect(on.required == off.required && on.conflicts == off.conflicts)
+        #expect(off.properties["server"] == nil)
         #expect(ProjectListCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn) == ProjectListCommand.capabilitiesInputSchema)
     }
 

@@ -285,6 +285,11 @@ private struct ProjectListColumn: View {
                     ProjectListRow(entry: entry)
                         .tag(entry.id)
                         .contextMenu {
+                            if model.offersOnServer {
+                                Button("Open on Server\u{2026}") { model.openOnServer(entry.id) }
+                                    .disabled(!model.canOpenOnServer(entry.id))
+                                Divider()
+                            }
                             Button("Move Up") { model.moveProject(entry.id, by: -1) }
                                 .disabled(!model.canMoveProject(entry.id, by: -1))
                             Button("Move Down") { model.moveProject(entry.id, by: 1) }

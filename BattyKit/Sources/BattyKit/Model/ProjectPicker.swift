@@ -10,6 +10,8 @@ import SwiftUI
 /// which presents from the same view, is not competing with a closing sheet.
 enum ProjectPickerAction: Equatable {
     case open(UUID, AppStateStore.ProjectOpenMode)
+    /// Open on Server, this one time.
+    case openOnServer(UUID)
     case edit(UUID)
     case newProject
 }
@@ -95,6 +97,10 @@ struct ProjectPickerModel: Equatable {
     /// This Mac's own Belfry key hashes: a Project whose server is this Mac
     /// opens here, so its card names no server.
     private let localServerKeyHashes: Set<String>
+    /// Open on Server's gate is open: ⌃Return opens on a server.
+    let offersOnServer: Bool
+    /// Presented by Open Project on Server…: Return opens on a server.
+    let onServerMode: Bool
 
     /// Answers whether a root folder exists, once per root, and shares the
     /// answers across every copy of the model (`refreshed` returns copies),
@@ -125,8 +131,12 @@ struct ProjectPickerModel: Equatable {
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
         rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
         remoteServers: [RemoteServerRef]? = nil,
-        localServerKeyHashes: Set<String> = []
+        localServerKeyHashes: Set<String> = [],
+        offersOnServer: Bool = false,
+        onServerMode: Bool = false
     ) {
+        self.offersOnServer = offersOnServer
+        self.onServerMode = offersOnServer && onServerMode
         self.remoteServers = remoteServers
         self.localServerKeyHashes = localServerKeyHashes
         let ranked = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
@@ -297,9 +307,11 @@ struct ProjectPickerModel: Equatable {
     }
 
     /// Return opens, focusing the open Session if there is one; Option-Return
-    /// always opens another.
-    func openAction(optionHeld: Bool) -> ProjectPickerAction? {
+    /// always opens another. Control-Return, or Return in on-server mode,
+    /// opens on a server while that is offered.
+    func openAction(optionHeld: Bool, controlHeld: Bool = false) -> ProjectPickerAction? {
         guard let selectedID else { return nil }
+        if offersOnServer, controlHeld || onServerMode { return .openOnServer(selectedID) }
         return .open(selectedID, optionHeld ? .openNew : .focusExistingOrOpen)
     }
 
@@ -316,7 +328,23 @@ struct ProjectPickerModel: Equatable {
 
     var hint: String {
         guard let card = selectedCard else { return "" }
+        if onServerMode {
+            return String(localized: "\u{21A9} Open \(card.name) on a server", comment: "Open Project picker: hint in Open Project on Server mode")
+        }
         return Self.hint(name: card.name, isOpen: card.isOpen)
+    }
+
+    var title: String {
+        onServerMode
+            ? String(localized: "Open a Project on a Server", comment: "Open Project picker: title in Open Project on Server mode")
+            : String(localized: "Open a Project", comment: "Open Project picker: title")
+    }
+
+    /// The footer's ⌃Return key hint, only while Open on Server is offered.
+    var onServerKeyHint: String? {
+        offersOnServer && !onServerMode
+            ? String(localized: "\u{2303}\u{21A9} Open on a server", comment: "Open Project picker: Control-Return key hint")
+            : nil
     }
 
     static func hint(name: String, isOpen: Bool) -> String {

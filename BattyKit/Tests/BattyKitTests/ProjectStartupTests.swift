@@ -1015,3 +1015,94 @@ struct ProjectStartupReadinessOpenTests {
         #expect(tab.startupCommandWaiting == nil)
     }
 }
+
+/// Open on Server (#0930): the commands are checked against the Project as it
+/// opens on the one-off server, and that approval is never remembered.
+@MainActor
+struct ProjectStartupOneOffServerTests {
+    private let server = ProjectRemote(serverKeyHash: "bb22", serverName: "rimu", rootPath: "~/work/Demo")
+
+    @Test func oneOffServerHashesTheEffectiveProject() throws {
+        let fixture = try Fixture()
+        let project = fixture.project()
+        let effective = project.opening(on: server)
+        #expect(effective.startupCommandsHash != project.startupCommandsHash)
+        var elsewhere = project.opening(on: server)
+        elsewhere.remote?.serverKeyHash = "cc33"
+        #expect(elsewhere.startupCommandsHash != effective.startupCommandsHash, "the server is part of the hash")
+    }
+
+    @Test func oneOffServerPromptsEvenWhenThisMacIsApproved() throws {
+        let fixture = try Fixture()
+        var project = fixture.project()
+        project.approvedCommandsHash = project.startupCommandsHash
+        #expect(ProjectStartupTrust.decide(project) == .runWithoutPrompt)
+        #expect(ProjectStartupTrust.decide(project.opening(on: server)) == .prompt)
+    }
+
+    @Test func oneOffRunNeverStoresTheApproval() throws {
+        let fixture = try Fixture()
+        let effective = fixture.project().opening(on: server)
+        #expect(ProjectStartupTrust.outcome(for: .run(rememberApproval: true), project: effective, canRemember: false)
+            == ProjectStartupOutcome(runCommands: true, hashToStore: nil))
+        #expect(ProjectStartupTrust.outcome(for: .run(rememberApproval: true), project: effective)
+            == ProjectStartupOutcome(runCommands: true, hashToStore: effective.startupCommandsHash))
+    }
+
+    @Test func oneOffOnTheSavedServerUsesTheStoredApproval() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        var project = fixture.project()
+        project.remote = server
+        project.opensOn = .remote
+        project.approvedCommandsHash = project.startupCommandsHash
+        try store.projectStore.upsert(project)
+        #expect(AppStateStore.remoteOverride(server, for: project) == nil)
+        var other = server
+        other.rootPath = "~/elsewhere"
+        #expect(AppStateStore.remoteOverride(other, for: project) == other)
+
+        var result: Result<AppStateStore.ProjectOpenResult, Error>?
+        store.requestOpenProject(id: project.id, onServer: server, completion: { result = $0 })
+        #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
+        let session = try #require(try result?.get().session)
+        #expect(session.remoteOverride == nil)
+    }
+
+    @Test func trustRequestForAOneOffCannotRemember() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        var project = fixture.project()
+        project.approvedCommandsHash = project.startupCommandsHash
+        try store.projectStore.upsert(project)
+
+        store.requestOpenProject(id: project.id, onServer: server, completion: { _ in })
+        let request = try #require(store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(!request.canRemember)
+        #expect(request.serverName == "rimu")
+        #expect(request.commandsHash == project.opening(on: server).startupCommandsHash)
+
+        store.requestOpenProject(id: project.id, mode: .openNew, completion: { _ in })
+        #expect(store.defaultTargetWindow()?.pendingStartupTrusts.count == 1, "the plain open is approved and asks nothing")
+    }
+
+    @Test func resolvingAOneOffTrustLeavesApprovedHashUnchanged() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        var project = fixture.project()
+        project.approvedCommandsHash = project.startupCommandsHash
+        try store.projectStore.upsert(project)
+        let approved = try #require(store.projectStore.project(id: project.id)?.approvedCommandsHash)
+
+        var result: Result<AppStateStore.ProjectOpenResult, Error>?
+        store.requestOpenProject(id: project.id, onServer: server, completion: { result = $0 })
+        let window = try #require(store.defaultTargetWindow())
+        let request = try #require(window.pendingStartupTrusts.first)
+        store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: true))
+
+        let session = try #require(try result?.get().session)
+        #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == approved)
+        #expect(session.startupCommandsHashRun == project.opening(on: server).startupCommandsHash)
+        #expect(session.remoteOverride == server)
+    }
+}

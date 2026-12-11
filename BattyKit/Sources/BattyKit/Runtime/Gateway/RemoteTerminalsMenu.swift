@@ -22,6 +22,12 @@ struct RemoteMenuState {
     }
 
     var isVisible: Bool { RemoteTerminalsMenu.isVisible(flags: flags, optIn: optIn, servers: servers) }
+
+    /// Open on Server is offered only when some server lets this Mac create
+    /// terminals; with every server denied it could open nothing.
+    var offersProjectOnServer: Bool {
+        isVisible && !RemoteTerminalsMenu.createServers(servers, denied: denied).isEmpty
+    }
 }
 
 /// A per-Tab remote entry in the Command Palette.

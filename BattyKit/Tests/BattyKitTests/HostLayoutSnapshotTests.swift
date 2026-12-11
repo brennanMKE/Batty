@@ -224,3 +224,44 @@ struct HostLayoutSnapshotTests {
         #expect(session.sessionSymbolName == nil)
     }
 }
+
+// MARK: - Open on Server (#0930)
+
+extension HostLayoutSnapshotTests {
+    private var override: ProjectRemote { ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/Developer/Batty") }
+
+    @Test func sessionRemoteOverrideRoundTrips() throws {
+        let windows = reminderWindow(nil)
+        let session = windows[0].sessions[0]
+        session.linkProject(id: UUID(), symbol: nil, symbolName: nil)
+        session.remoteOverride = override
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+        let restored = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(restored.remoteOverride == override)
+    }
+
+    @Test func sessionWithoutOverrideEncodesNoRemoteKeys() throws {
+        let windows = reminderWindow(nil)
+        windows[0].sessions[0].linkProject(id: UUID(), symbol: nil, symbolName: nil)
+        let text = String(decoding: try HostLayoutSnapshot.capture(windows: windows) { _ in nil }.encoded(), as: UTF8.self)
+        #expect(!text.contains("remoteServerPin"))
+        #expect(!text.contains("remoteRoot"))
+    }
+
+    @Test func overrideWithoutProjectIDIsIgnoredOnRestore() throws {
+        let windows = reminderWindow(nil)
+        windows[0].sessions[0].remoteOverride = override
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        let restored = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(restored.remoteOverride == nil)
+    }
+
+    @Test func fileWithoutOverrideKeysDecodes() throws {
+        let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
+        let session = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(session.remoteOverride == nil)
+    }
+}

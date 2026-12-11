@@ -2048,6 +2048,7 @@ public final class AppStateStore {
     public func openProject(
         id projectID: UUID,
         mode: ProjectOpenMode = .focusExistingOrOpen,
+        onServer requested: ProjectRemote? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         fromCli: Bool = false
     ) throws -> ProjectOpenResult {
@@ -2056,9 +2057,13 @@ public final class AppStateStore {
             logger.notice("openProject: unknown project id=\(projectID, privacy: .public)")
             throw ProjectOpenError.unknownProject(projectID)
         }
+        let onServer = Self.remoteOverride(requested, for: project)
+        let matches = { (session: SessionRuntime) in
+            Self.isFocusable(session, projectID: projectID, onServerPin: requested?.serverKeyHash)
+        }
         if mode == .focusExistingOrOpen,
-           let window = windows.first(where: { $0.sessions.contains { $0.projectID == projectID } }),
-           let existing = window.sessions.first(where: { $0.projectID == projectID }) {
+           let window = windows.first(where: { $0.sessions.contains(where: matches) }),
+           let existing = window.sessions.first(where: matches) {
             window.setSelectedSession(id: existing.id)
             window.visitFocusedTab()
             activateWindow(window)
@@ -2073,7 +2078,8 @@ public final class AppStateStore {
             logger.error("openProject: no window available")
             throw ProjectOpenError.noWindow
         }
-        let resolved = project.tabImages.isEmpty ? (project: project, cachedDigests: Set<String>()) : resolveTabImages(of: project)
+        let effective = onServer.map(project.opening(on:)) ?? project
+        let resolved = effective.tabImages.isEmpty ? (project: effective, cachedDigests: Set<String>()) : resolveTabImages(of: effective)
         let opened = resolved.project
         let projectBackgrounds = self.projectBackgrounds
         var tabProblem: BackgroundImageState?
@@ -2098,6 +2104,7 @@ public final class AppStateStore {
         )
         let background = opened.background.map(projectBackgrounds.checked)
         let session = target.addProjectSession(opened, tree: tree, background: background?.settings)
+        session.remoteOverride = onServer
         if case .remote(let server, let root, let localRoot) = openTarget {
             session.remoteHome = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
             for tab in session.tree.allPanes.flatMap(\.tabs) where tab.isRemote {
@@ -2123,6 +2130,32 @@ public final class AppStateStore {
         return ProjectOpenResult(session: session, wasCreated: true)
     }
 
+    /// The one-off server of an Open on Server, or nil when it is where the
+    /// saved Project already opens, which makes it an ordinary open.
+    static func remoteOverride(_ requested: ProjectRemote?, for project: Project) -> ProjectRemote? {
+        guard let requested else { return nil }
+        if project.opensRemotely, project.remote?.serverKeyHash == requested.serverKeyHash,
+           project.remote?.rootPath == requested.rootPath {
+            return nil
+        }
+        return requested
+    }
+
+    /// An open of `projectID` focuses a Session of it, but an Open on Server
+    /// focuses only one already on that server. `onServerPin` is the server
+    /// as requested, before `remoteOverride` drops a request for the saved
+    /// server: that open must not focus a one-off Session on another server.
+    static func isFocusable(_ session: SessionRuntime, projectID: UUID, onServerPin: String?) -> Bool {
+        guard session.projectID == projectID else { return false }
+        guard let onServerPin else { return true }
+        return session.remoteHome?.server.pin == onServerPin
+    }
+
+    /// The Project as `session` opened it: with its one-off server, if any.
+    func effectiveProject(_ project: Project, for session: SessionRuntime) -> Project {
+        session.remoteOverride.map(project.opening(on:)) ?? project
+    }
+
     /// Where `project` opens on this Mac now (`ProjectOpenTarget.resolve`).
     func projectOpenTarget(for project: Project) throws(ProjectOpenError) -> ProjectOpenTarget {
         try ProjectOpenTarget.resolve(
@@ -2141,7 +2174,9 @@ public final class AppStateStore {
     func restoreRemoteHomes(in restored: [WindowRuntime]) {
         var opensRemotely = false
         for session in restored.flatMap(\.sessions) {
-            guard let id = session.projectID, let project = projectStore.project(id: id), project.opensRemotely else { continue }
+            guard let id = session.projectID, let saved = projectStore.project(id: id) else { continue }
+            let project = effectiveProject(saved, for: session)
+            guard project.opensRemotely else { continue }
             opensRemotely = true
             guard case .remote(let server, let root, let localRoot)? = try? projectOpenTarget(for: project) else { continue }
             session.remoteHome = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)

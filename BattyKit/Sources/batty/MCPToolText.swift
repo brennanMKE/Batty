@@ -86,6 +86,7 @@ nonisolated enum MCPToolText {
             "color": "", "theme-dark": "", "theme-light": "",
         ],
         "project_edit": projectEdit,
+        "project_open": ["server": "Paired server for this open only."],
     ]
 
     private static let projectEdit: [String: String] = {

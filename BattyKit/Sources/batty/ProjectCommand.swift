@@ -160,19 +160,37 @@ struct ProjectOpenCommand: ParsableCommand {
     @Flag(name: .long, help: "Emit JSON (sessionID, paneID, created, name) instead of a sentence.")
     var json = false
 
+    /// #0930. Listed only where `batty remote` is.
+    @Option(name: .long, help: ArgumentHelp(Self.serverDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var server: String?
+
+    nonisolated static let serverDescription = "Open on this paired server (short name) this time only; the Project isn't changed."
+
     nonisolated func validate() throws {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ValidationError("the Project name must not be empty")
         }
+        if let server, server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ValidationError("--server needs a server's short name")
+        }
     }
 
     nonisolated func run() throws {
+        if let message = Self.serverRefusal(server: server, flags: .current) {
+            fputs("batty: \(message)\n", stderr)
+            throw ExitCode.failure
+        }
         let endpoint = try resolveProjectAppEndpoint()
         let timeout = TimeInterval(ProjectOpenRequest.confirmationBoundSeconds + 10)
-        switch AppServiceClient.projectOpen(endpoint: endpoint, name: name, openNew: new, timeout: timeout) {
+        let server = server?.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch AppServiceClient.projectOpen(endpoint: endpoint, name: name, openNew: new, server: server, timeout: timeout) {
         case .success(let reply):
             switch reply.status {
             case .opened:
+                if let message = Self.ignoredServerError(server: server, reply: reply) {
+                    fputs("batty: \(message)\n", stderr)
+                    throw ExitCode.failure
+                }
                 if json {
                     try printJSON(OpenedJSON(reply), what: "opened Project")
                 } else {
@@ -195,7 +213,20 @@ struct ProjectOpenCommand: ParsableCommand {
     }
 
     static func sentence(for reply: ProjectOpenReply) -> String {
-        "\(reply.created ? "Opened" : "Focused") Session \"\(reply.name)\""
+        let verb = reply.created ? "Opened" : "Focused"
+        return reply.server.map { "\(verb) Session \"\(reply.name)\" on \($0)" } ?? "\(verb) Session \"\(reply.name)\""
+    }
+
+    /// Why `--server` is refused before any XPC call (exit 1), or nil.
+    nonisolated static func serverRefusal(server: String?, flags: FeatureFlags) -> String? {
+        server == nil ? nil : ProjectWriteOptions.remoteOptionsError(used: ["--server"], flags: flags)
+    }
+
+    /// An app older than `server` opens the Project on this Mac and answers
+    /// without it.
+    nonisolated static func ignoredServerError(server: String?, reply: ProjectOpenReply) -> String? {
+        guard server != nil, reply.server == nil else { return nil }
+        return "this Batty ignored --server and opened the Project on this Mac; update Batty"
     }
 
     struct OpenedJSON: Encodable, Equatable {
@@ -203,12 +234,14 @@ struct ProjectOpenCommand: ParsableCommand {
         let sessionID: UUID?
         let paneID: UUID?
         let created: Bool
+        let server: String?
 
         init(_ reply: ProjectOpenReply) {
             name = reply.name
             sessionID = reply.sessionID
             paneID = reply.paneID
             created = reply.created
+            server = reply.server
         }
     }
 }
@@ -222,5 +255,14 @@ extension ProjectOpenCommand: CapabilitiesDescribable {
             "new": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--new"], type: "boolean", description: "Open another Session even if one from this Project is already open.", required: false, defaultValue: "false"),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (sessionID, paneID, created, name) instead of a sentence.", required: false, defaultValue: "false"),
         ], required: ["name"])
+    }
+
+    /// Adds `server` only where `batty remote` is listed (#0930).
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        let base = capabilitiesInputSchema
+        guard flags.listsRemoteCLI else { return base }
+        var properties = base.properties
+        properties["server"] = CapabilitiesPropertyPayload(cliKind: .option, names: ["--server"], type: "string", description: serverDescription, required: false)
+        return CapabilitiesInputSchemaPayload(properties: properties, required: base.required, conflicts: base.conflicts)
     }
 }

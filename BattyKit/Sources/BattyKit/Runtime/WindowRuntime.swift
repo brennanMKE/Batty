@@ -145,6 +145,10 @@ public final class WindowRuntime {
     /// present, the Sidebar footer button); cleared by the picker's
     /// onAction/onCancel and the sheet binding's setter.
     public var projectPickerShown: Bool = false
+    /// The picker was presented by Open Project on Server…, so Return opens
+    /// on a server. Set with `projectPickerShown`; reset when the picker acts
+    /// or is cancelled.
+    public var projectPickerOnServer: Bool = false
     /// The remote-terminals sheet up on this window. Set only by the File
     /// menu and Command Palette actions; cleared by the sheet's dismissal.
     public var remoteSheet: RemoteSheet?
@@ -1705,10 +1709,13 @@ public enum RemoteSheet: Identifiable, Equatable, Sendable {
     /// `paneID` is the Pane the Tab opens in (nil: the focused one);
     /// `folder` seeds the sheet's Folder field.
     case newTerminal(preselectedPin: String?, paneID: UUID? = nil, folder: String = "")
+    /// Open on Server's selector: `servers` in menu order.
+    case openProjectOnServer(projectID: UUID, servers: [RemoteServerRef], preselectedPin: String)
 
     public var id: String {
         switch self {
         case .newTerminal: "newTerminal"
+        case .openProjectOnServer: "openProjectOnServer"
         }
     }
 }

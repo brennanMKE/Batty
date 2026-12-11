@@ -36,7 +36,10 @@ enum SaveSessionAsProject {
             return SessionProjectCapture.capture(session: session, root: root, remote: remote)
         }
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
-            let captured = capture(root: project.rootPath, remote: project.opensRemotely ? project.remote : nil)
+            // A one-off Open on Server's Tabs are relative to its own root; the
+            // draft still starts from the stored Project, so its saved remote
+            // and Open on are kept and the one-off server is never written.
+            let captured = capture(root: project.rootPath, remote: session.remoteOverride ?? (project.opensRemotely ? project.remote : nil))
             var draft = captured.updateDraft(of: project)
             captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
             draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)

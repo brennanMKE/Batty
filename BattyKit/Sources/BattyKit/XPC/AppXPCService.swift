@@ -608,8 +608,19 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed project open request")))
                     return
                 }
+                var server: RemoteServerRef?
+                if let typed = request.server {
+                    switch await store.projectOpenServerForXPC(typed) {
+                    case .failure(let refusal):
+                        logger.error("perform projectOpen: \(refusal.message, privacy: .public)")
+                        pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal.message)))
+                        return
+                    case .success(let found):
+                        server = found
+                    }
+                }
                 let waiter = ProjectOpenWaiter()
-                let opened = store.openProjectForXPC(name: request.name, openNew: request.openNew) { outcome in
+                let opened = store.openProjectForXPC(name: request.name, openNew: request.openNew, server: server) { outcome in
                     waiter.timeoutTask?.cancel()
                     switch outcome {
                     case .opened(let reply):

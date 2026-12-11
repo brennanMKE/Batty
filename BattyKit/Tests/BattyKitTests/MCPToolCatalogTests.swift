@@ -794,3 +794,14 @@ struct MCPToolCatalogTests {
         #expect(forced.filter { $0 != "--force" } == plain)
     }
 }
+
+extension MCPToolCatalogTests {
+    @Test func projectOpenServerArgumentOnlyWithRemoteFlags() throws {
+        let off = try #require(catalog(Self.flagOn).tool(named: "project_open"))
+        #expect(properties(off)["server"] == nil)
+        let on = try #require(catalog(MCPToolGroupsTests.remoteOn).tool(named: "project_open"))
+        #expect(properties(on)["server"] != nil)
+        let arguments = try catalog(MCPToolGroupsTests.remoteOn).arguments(forToolName: "project_open", callArguments: ["name": .string("Batty"), "server": .string("gordon")])
+        #expect(arguments.contains("--server=gordon"))
+    }
+}

@@ -11,12 +11,19 @@ public struct ProjectStartupTrustRequest: Identifiable, Sendable, Equatable {
     public let projectName: String
     public let commandsHash: String
     public let rows: [ProjectStartupCommandRow]
+    /// False for an Open on Server: the sheet offers no "Don't ask again".
+    public var canRemember: Bool = true
+    /// The one-off server's name for an Open on Server, else nil.
+    public var serverName: String? = nil
 }
 
 struct PendingStartupOpen {
     var projectID: UUID
     var commandsHash: String
     var mode: AppStateStore.ProjectOpenMode
+    /// The server as requested, before `remoteOverride` normalizes it, so a
+    /// re-ask and the open keep the focus rule for the requested server.
+    var requestedServer: ProjectRemote?
     var fromCli: Bool
     var contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?
     var completion: ((Result<AppStateStore.ProjectOpenResult, Error>) -> Void)?
@@ -38,11 +45,14 @@ extension AppStateStore {
     /// Returns the id of the trust request when the sheet was queued (pass it
     /// to `cancelStartupTrust(requestID:)` to withdraw it), nil when the open
     /// resolved without one. `fromCli` marks the watch events as driven by a
-    /// `batty` call.
+    /// `batty` call. `onServer` opens on that server this one time; the
+    /// commands are checked against the Project as it opens there, and that
+    /// approval is never remembered.
     @discardableResult
     public func requestOpenProject(
         id projectID: UUID,
         mode: ProjectOpenMode = .focusExistingOrOpen,
+        onServer requested: ProjectRemote? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         fromCli: Bool = false,
         completion: ((Result<ProjectOpenResult, Error>) -> Void)? = nil
@@ -53,15 +63,19 @@ extension AppStateStore {
             completion?(.failure(ProjectOpenError.unknownProject(projectID)))
             return nil
         }
-        let alreadyOpen = mode == .focusExistingOrOpen && openProjectIDs.contains(projectID)
-        let decision = alreadyOpen ? ProjectStartupDecision.skip : ProjectStartupTrust.decide(project)
+        let onServer = Self.remoteOverride(requested, for: project)
+        let effective = onServer.map(project.opening(on:)) ?? project
+        let alreadyOpen = mode == .focusExistingOrOpen && windows.contains { window in
+            window.sessions.contains { Self.isFocusable($0, projectID: projectID, onServerPin: requested?.serverKeyHash) }
+        }
+        let decision = alreadyOpen ? ProjectStartupDecision.skip : ProjectStartupTrust.decide(effective)
         switch decision {
         case .skip:
-            finishOpen(project, mode: mode, contentFactory: contentFactory, fromCli: fromCli,
+            finishOpen(project, mode: mode, requestedServer: requested, contentFactory: contentFactory, fromCli: fromCli,
                        outcome: ProjectStartupOutcome(runCommands: false, hashToStore: nil), completion: completion)
             return nil
         case .runWithoutPrompt:
-            finishOpen(project, mode: mode, contentFactory: contentFactory, fromCli: fromCli,
+            finishOpen(project, mode: mode, requestedServer: requested, contentFactory: contentFactory, fromCli: fromCli,
                        outcome: ProjectStartupOutcome(runCommands: true, hashToStore: nil), completion: completion)
             return nil
         case .prompt:
@@ -74,11 +88,13 @@ extension AppStateStore {
                 id: UUID(),
                 projectID: projectID,
                 projectName: project.name,
-                commandsHash: project.startupCommandsHash,
-                rows: ProjectStartupTrust.rows(for: project)
+                commandsHash: effective.startupCommandsHash,
+                rows: ProjectStartupTrust.rows(for: effective),
+                canRemember: onServer == nil,
+                serverName: onServer?.serverName
             )
             pendingStartupOpens[request.id] = PendingStartupOpen(
-                projectID: projectID, commandsHash: request.commandsHash, mode: mode, fromCli: fromCli,
+                projectID: projectID, commandsHash: request.commandsHash, mode: mode, requestedServer: requested, fromCli: fromCli,
                 contentFactory: contentFactory, completion: completion)
             target.pendingStartupTrusts.append(request)
             // The CLI caller is waiting on this sheet, which is invisible if
@@ -99,17 +115,20 @@ extension AppStateStore {
             pending.completion?(.failure(ProjectOpenError.unknownProject(pending.projectID)))
             return
         }
+        let onServer = Self.remoteOverride(pending.requestedServer, for: project)
+        let effective = onServer.map(project.opening(on:)) ?? project
         if case .run = choice,
-           project.startupCommandsHash != pending.commandsHash || !project.runStartupCommandsOnOpen {
+           effective.startupCommandsHash != pending.commandsHash || !project.runStartupCommandsOnOpen {
             logger.notice("resolveStartupTrust: commands or run toggle changed while the sheet was open; asking again")
             requestOpenProject(
-                id: project.id, mode: pending.mode,
+                id: project.id, mode: pending.mode, onServer: pending.requestedServer,
                 contentFactory: pending.contentFactory, fromCli: pending.fromCli, completion: pending.completion)
             return
         }
         finishOpen(
-            project, mode: pending.mode, contentFactory: pending.contentFactory, fromCli: pending.fromCli,
-            outcome: ProjectStartupTrust.outcome(for: choice, project: project),
+            project, mode: pending.mode, requestedServer: pending.requestedServer, contentFactory: pending.contentFactory,
+            fromCli: pending.fromCli,
+            outcome: ProjectStartupTrust.outcome(for: choice, project: effective, canRemember: onServer == nil),
             completion: pending.completion)
     }
 
@@ -132,6 +151,7 @@ extension AppStateStore {
     private func finishOpen(
         _ project: Project,
         mode: ProjectOpenMode,
+        requestedServer: ProjectRemote?,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?,
         fromCli: Bool,
         outcome: ProjectStartupOutcome,
@@ -145,9 +165,11 @@ extension AppStateStore {
             }
         }
         do {
-            let result = try openProject(id: project.id, mode: mode, contentFactory: contentFactory, fromCli: fromCli)
+            let result = try openProject(
+                id: project.id, mode: mode, onServer: requestedServer, contentFactory: contentFactory, fromCli: fromCli)
             if result.wasCreated, outcome.runCommands {
-                armStartupCommands(of: project, in: result.session)
+                let onServer = Self.remoteOverride(requestedServer, for: project)
+                armStartupCommands(of: onServer.map(project.opening(on:)) ?? project, in: result.session)
             }
             completion?(.success(result))
         } catch {
@@ -209,8 +231,12 @@ extension AppStateStore {
     /// The one action that presents the Open Project picker. A failed
     /// `projects.json` read is retried here, before the sheet's first update,
     /// not from the sheet.
-    public func presentProjectPicker(in windowRuntime: WindowRuntime) {
+    /// `onServer` presents it for Open Project on Server…, only while the
+    /// remote gate is open.
+    public func presentProjectPicker(in windowRuntime: WindowRuntime, onServer: Bool = false) {
         projectStore.retryLoadIfNeeded()
+        let onServer = onServer && remoteMenuState().isVisible
+        if windowRuntime.projectPickerOnServer != onServer { windowRuntime.projectPickerOnServer = onServer }
         windowRuntime.projectPickerShown = true
     }
 }

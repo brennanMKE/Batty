@@ -31,6 +31,15 @@ struct ProjectFileMenuModel: Equatable {
         return ProjectFileMenuModel(items: items)
     }
 
+    /// File › Open Project on Server's Projects, by recency, without the
+    /// editor items.
+    static func onServerItems(projects: [Project], openProjectIDs: Set<UUID>) -> [Item] {
+        make(projects: projects, openProjectIDs: openProjectIDs).items.filter {
+            if case .project = $0 { return true }
+            return false
+        }
+    }
+
     /// The Project the Projects… item selects in the editor: the Session's
     /// Project while it still exists. Nil while the editor is already open,
     /// because a selection request on a dirty editor raises the unsaved-changes

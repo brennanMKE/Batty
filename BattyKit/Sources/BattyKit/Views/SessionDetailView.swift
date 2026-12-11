@@ -105,6 +105,7 @@ public struct SessionDetailView: View {
                 store: store,
                 afterDismiss: { afterCommandPalette = $0 },
                 presentProjectPicker: { presentProjectPicker() },
+                presentProjectPickerOnServer: { presentProjectPicker(onServer: true) },
                 presentRemoteSheet: { windowRuntime.remoteSheet = $0 }
             )
         }
@@ -129,8 +130,11 @@ public struct SessionDetailView: View {
                 flags: store.featureFlags,
                 remoteServers: store.remoteTerminalsEnabled ? store.remoteServerDirectory.servers : nil,
                 localServerKeyHashes: store.remoteServerDirectory.localServerKeyHashes,
+                offersOnServer: store.remoteMenuState().offersProjectOnServer,
+                onServerMode: windowRuntime.projectPickerOnServer,
                 onAction: { action in
                     afterProjectPicker = action
+                    if windowRuntime.projectPickerOnServer { windowRuntime.projectPickerOnServer = false }
                     windowRuntime.projectPickerShown = false
                 },
                 onSetShared: { id, shared in
@@ -142,7 +146,10 @@ public struct SessionDetailView: View {
                 },
                 syncError: { store.projectStore.syncError ?? store.sharedProjectImages?.message },
                 unreadableFilePath: { store.projectStore.unreadableFilePath },
-                onCancel: { windowRuntime.projectPickerShown = false }
+                onCancel: {
+                    if windowRuntime.projectPickerOnServer { windowRuntime.projectPickerOnServer = false }
+                    windowRuntime.projectPickerShown = false
+                }
             )
         }
         .sheet(item: reminderBarBinding) { session in
@@ -356,6 +363,15 @@ public struct SessionDetailView: View {
                 opener: { server, request, paneID in store.openRemoteTerminalAfterSignIn(on: server, request, inPaneID: paneID) },
                 dismiss: close
             )
+        case .openProjectOnServer(let projectID, let servers, let preselectedPin):
+            OpenProjectOnServerSheet(
+                projectName: store.projectStore.project(id: projectID)?.name ?? "Project",
+                servers: servers,
+                preselectedPin: preselectedPin,
+                defaultPin: RemoteCreateMemory.defaultServerPin(store.preferences),
+                open: { server in store.openProjectOnServer(id: projectID, server: server) },
+                dismiss: close
+            )
         }
     }
 
@@ -369,8 +385,8 @@ public struct SessionDetailView: View {
         )
     }
 
-    private func presentProjectPicker() {
-        store.presentProjectPicker(in: windowRuntime)
+    private func presentProjectPicker(onServer: Bool = false) {
+        store.presentProjectPicker(in: windowRuntime, onServer: onServer)
     }
 
     private func runAfterCommandPalette() {
@@ -391,6 +407,8 @@ public struct SessionDetailView: View {
         switch action {
         case .open(let id, let mode):
             ProjectOpenPresenter.open(id: id, mode: mode, in: store)
+        case .openOnServer(let id):
+            store.openProjectOnServer(id: id, in: windowRuntime)
         case .edit(let id):
             ProjectEditorWindowController.shared.show(store: store, selecting: id)
         case .newProject:

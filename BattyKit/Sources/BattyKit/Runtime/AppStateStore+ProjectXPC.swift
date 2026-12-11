@@ -49,6 +49,7 @@ extension AppStateStore {
     public func openProjectForXPC(
         name: String,
         openNew: Bool,
+        server: RemoteServerRef? = nil,
         completion: @escaping (ProjectOpenXPCOutcome) -> Void
     ) -> (projectName: String, trustRequestID: UUID?)? {
         if let problem = projectFileProblemForXPC() {
@@ -64,6 +65,7 @@ extension AppStateStore {
         let trustRequestID = requestOpenProject(
             id: project.id,
             mode: openNew ? .openNew : .focusExistingOrOpen,
+            onServer: server.map { ProjectServerChoice.remote(for: project, on: $0) },
             fromCli: true,
             completion: { result in
                 switch result {
@@ -73,7 +75,8 @@ extension AppStateStore {
                         name: project.name,
                         sessionID: opened.session.id,
                         paneID: opened.session.tree.focusedPaneID,
-                        created: opened.wasCreated)))
+                        created: opened.wasCreated,
+                        server: server?.name)))
                 case .failure(ProjectOpenError.cancelled):
                     completion(.failed("the startup-commands prompt for \"\(project.name)\" was dismissed in Batty; nothing was opened"))
                 case .failure(let error):
@@ -81,6 +84,25 @@ extension AppStateStore {
                 }
             })
         return (project.name, trustRequestID)
+    }
+
+    /// `batty project open --server`: the paired server named `typed`, which
+    /// must let this Mac create terminals. Never signs in: a server that needs
+    /// it fails each Tab's create, as other CLI remote creates do.
+    /// The failure's message is the reply's error text.
+    public func projectOpenServerForXPC(_ typed: String) async -> Result<RemoteServerRef, RemoteErrorPayload> {
+        switch await remoteCLIServers(named: typed) {
+        case .failure(let error):
+            return .failure(.local(error.kind, "remote: \(error.message)"))
+        case .success(let servers):
+            guard let server = servers.first else {
+                return .failure(.local(RemoteErrorPayload.serverNotFoundKind, "remote: no server named \(typed)"))
+            }
+            if remoteServerDirectory.createDenied.contains(server.pin) {
+                return .failure(.local("create-denied", "remote: \(server.name) doesn't let this Mac create terminals"))
+            }
+            return .success(server)
+        }
     }
 
     static func unknownProjectMessage(_ name: String, names: [String]) -> String {

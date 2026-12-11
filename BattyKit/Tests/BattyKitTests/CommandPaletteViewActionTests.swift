@@ -411,3 +411,38 @@ struct CommandPaletteViewActionTests {
         #expect(view.allCommands.contains { $0.id == "remote.reconnectLast" })
     }
 }
+
+/// Open Project on Server… (#0930): one gated entry.
+extension CommandPaletteViewActionTests {
+    private func onServerEntry(_ state: RemoteMenuState, withProject: Bool = true) throws -> Bool {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-palette-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = AppStateStore(projectsFileURL: base.appendingPathComponent("projects.json"))
+        if withProject { try store.projectStore.upsert(Project(name: "Batty", rootPath: "/tmp/batty")) }
+        var view = CommandPaletteView(isPresented: .constant(true), store: store)
+        view.remoteMenuState = { state }
+        return view.allCommands.contains { $0.id == "project.openOnServer" }
+    }
+
+    @Test func openProjectOnServerEntryOnlyWithTheGateOpen() throws {
+        let server = RemoteServerRef(pin: "aa11", name: "gordon")
+        #expect(try onServerEntry(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [server], denied: [])))
+        #expect(try onServerEntry(RemoteMenuState(flags: Self.remoteOn, optIn: false, servers: [server], denied: [])) == false)
+        #expect(try onServerEntry(RemoteMenuState(flags: Self.remoteOff, optIn: true, servers: [server], denied: [])) == false)
+        #expect(try onServerEntry(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [server], denied: []), withProject: false) == false)
+    }
+
+    @Test func openProjectOnServerEntryAbsentWithoutACreatableServer() throws {
+        let server = RemoteServerRef(pin: "aa11", name: "gordon")
+        #expect(try onServerEntry(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [server], denied: ["aa11"])) == false)
+        #expect(try onServerEntry(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [], denied: [])) == false)
+    }
+
+    @Test func projectOnServerIsOfferedOnlyWithACreatableServer() {
+        let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
+        let rimu = RemoteServerRef(pin: "bb22", name: "rimu")
+        #expect(RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [gordon, rimu], denied: ["aa11"]).offersProjectOnServer)
+        #expect(!RemoteMenuState(flags: Self.remoteOn, optIn: true, servers: [gordon, rimu], denied: ["aa11", "bb22"]).offersProjectOnServer)
+        #expect(!RemoteMenuState(flags: Self.remoteOn, optIn: false, servers: [gordon], denied: []).offersProjectOnServer)
+    }
+}

@@ -81,6 +81,10 @@ public final class SessionRuntime: Identifiable {
     /// Tab bar's + create there. Written when the Session is built or
     /// restored, never from a view.
     public internal(set) var remoteHome: SessionRemoteHome?
+    /// The server a one-off Open on Server chose, used in place of the saved
+    /// Project's remote while this Session lives. Written when the Session is
+    /// built or restored, never from a view; the Project is never changed.
+    public internal(set) var remoteOverride: ProjectRemote?
     /// The backing Project's symbol, copied at open and refreshed when the
     /// Project is saved. Persisted only with `projectID`; the Sidebar row
     /// reads this rather than looking the Project up from `body`.
@@ -322,6 +326,7 @@ extension SessionRuntime {
     func unlinkProject() {
         projectID = nil
         remoteHome = nil
+        remoteOverride = nil
         projectSymbol = nil
         projectSymbolName = nil
         pendingProjectImage = false

@@ -13,6 +13,11 @@ struct ProjectStartupTrustSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Run \(request.rows.count) startup \(request.rows.count == 1 ? "command" : "commands") for \u{201C}\(request.projectName)\u{201D}?")
                 .font(.headline)
+            if let serverName = request.serverName {
+                Text("on \(serverName), this time only")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("project-startup-trust.server")
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(request.rows.enumerated()), id: \.element.id) { index, row in
@@ -33,8 +38,10 @@ struct ProjectStartupTrustSheet: View {
             .frame(maxHeight: 240)
             .background(Color(nsColor: .textBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            Toggle("Don\u{2019}t ask again until the commands change", isOn: $rememberApproval)
-                .accessibilityIdentifier("project-startup-trust.remember")
+            if request.canRemember {
+                Toggle("Don\u{2019}t ask again until the commands change", isOn: $rememberApproval)
+                    .accessibilityIdentifier("project-startup-trust.remember")
+            }
             Text("Startup commands run like typed input. Batty asks the first time, and again if a command is edited.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -42,7 +49,7 @@ struct ProjectStartupTrustSheet: View {
             // typing in a terminal, and a stray Return must not run commands.
             DialogButtonRow(
                 confirm: DialogButton("Run Commands", identifier: "project-startup-trust.run") {
-                    onChoose(.run(rememberApproval: rememberApproval))
+                    onChoose(.run(rememberApproval: request.canRemember && rememberApproval))
                 },
                 cancel: .cancel(identifier: "project-startup-trust.cancel", action: onCancel),
                 alternative: DialogButton(

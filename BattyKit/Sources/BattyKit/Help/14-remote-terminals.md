@@ -96,6 +96,7 @@ With Remote Terminals on and a server paired, the Project Editor shows **Remote*
 - In that Session, ⌘T, the Tab bar's **+**, ⌘D and ⌘⇧D make new terminals on the server. **Tab › New Local Tab** (no shortcut until you set one in Settings › Shortcuts) makes a Tab on this Mac. Full-height and full-width splits, and Duplicate Tab of a local Tab, stay on this Mac.
 - The local root folder doesn't have to exist on this Mac. A Git Status Pane that reads this Mac says *This needs ~/Developer/batty on this Mac.* when the folder isn't here.
 - A Shared Project carries its server and folder to your other Macs. A Mac paired with the server opens it there; the server Mac itself opens it locally; a Mac that isn't paired shows each Tab as not paired. Share remote Projects from Batty 1.6 or later: an older Batty doesn't sync them, and keeps its own copy as a local Project.
+- **Open on Server** opens any Project on a server this one time, without changing it. Press ⌃Return in the Open Project picker, choose **File › Open Project on Server**, **Open Project on Server…** in the Command Palette, or **Open on Server…** on a Project in the Project Editor's list. With one server it opens there at once; with several you choose one, with the Project's own server or the default selected. The Tabs open in the Project's remote folder on its own server, or else in the Project's folder written from `~`. Startup commands ask first, and that approval isn't remembered. The Session keeps that server after a relaunch.
 - With Remote Terminals off, the Project opens on this Mac if its folder is here, and otherwise says to turn Remote Terminals on.
 
 ## Limits and permissions
@@ -122,6 +123,7 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). With `--name` (and optionally `--reason`, `--agent` and `--creator-only`) it is an agent terminal: the Tab observes, and you can Take Over. `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it.
 - `batty remote terminate <id>` ends a terminal and removes it from the server's list.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
+- `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.
 - `batty tab close` and `batty pane close` on a remote Tab disconnect; the terminal keeps running.
 
 Every command takes `--server` with a short name, a full host name, or at least 8 characters of the server's key pin. Without it, `list` and `usage` cover every server, `open` picks the server New Remote Terminal would, and the others find the terminal on any server.

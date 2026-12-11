@@ -225,8 +225,8 @@ nonisolated enum AppServiceClient {
     /// #0477. The app holds its reply while the user answers a startup-command
     /// trust sheet, so callers pass a `timeout` longer than
     /// `ProjectOpenRequest.confirmationBoundSeconds`.
-    static func projectOpen(endpoint: NSXPCListenerEndpoint, name: String, openNew: Bool, timeout: TimeInterval) -> Outcome<ProjectOpenReply> {
-        let requestPayload = try? JSONEncoder().encode(ProjectOpenRequest(name: name, openNew: openNew))
+    static func projectOpen(endpoint: NSXPCListenerEndpoint, name: String, openNew: Bool, server: String? = nil, timeout: TimeInterval) -> Outcome<ProjectOpenReply> {
+        let requestPayload = try? JSONEncoder().encode(ProjectOpenRequest(name: name, openNew: openNew, server: server))
         let outcome: Outcome<ProjectOpenReply> = perform(verb: XPCVerb.projectOpen, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: "projectOpen")
         if case .success(let reply) = outcome {
             logger.info("projectOpen -> status=\(reply.status.rawValue, privacy: .public) created=\(reply.created, privacy: .public)")

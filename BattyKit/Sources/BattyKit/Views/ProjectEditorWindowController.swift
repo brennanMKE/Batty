@@ -80,6 +80,8 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
             }
         )
         model.projectLoaded = { [weak store] project in store?.projectEditorShowed(project) }
+        model.openOnServer = { [weak store] id in store?.openProjectOnServer(id: id) }
+        model.onServerOffered = { [weak store] in store?.remoteMenuState().offersProjectOnServer ?? false }
         if let newDraft { model.requestNavigation(.newDraft(newDraft)) }
         if let project = model.selectedID.flatMap({ projectStore.project(id: $0) }) {
             store.reconcileSharedImage(of: project)

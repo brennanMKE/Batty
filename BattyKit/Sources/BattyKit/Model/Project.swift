@@ -689,6 +689,15 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// Opens with its terminals on `remote`'s server.
     public var opensRemotely: Bool { opensOn == .remote && remote != nil }
 
+    /// A copy that opens on `remote` this one time, for an Open on Server.
+    /// Never stored: the saved definition keeps its own remote and Open on.
+    public func opening(on remote: ProjectRemote) -> Project {
+        var copy = self
+        copy.remote = remote
+        copy.opensOn = .remote
+        return copy
+    }
+
     /// The image this Mac is still waiting for, if any.
     var pendingSharedImage: (digest: String, name: String)? {
         guard case .named(let digest, let name) = sharedImage,

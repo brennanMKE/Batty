@@ -18,10 +18,11 @@ enum ProjectOpenPresenter {
     static func open(
         id: UUID,
         mode: AppStateStore.ProjectOpenMode,
+        onServer: ProjectRemote? = nil,
         in store: AppStateStore,
         showError: @escaping @MainActor (Error) -> Void = { NSAlert(error: $0).runModal() }
     ) {
-        store.requestOpenProject(id: id, mode: mode, completion: { result in
+        store.requestOpenProject(id: id, mode: mode, onServer: onServer, completion: { result in
             guard case .failure(let error) = result, shouldAlert(for: error) else { return }
             logger.error("open project failed: \(error.localizedDescription, privacy: .public)")
             showError(error)
