@@ -239,7 +239,11 @@ final class TerminalDelegateProxy: NSObject,
         state.terminalDidChangeFocus(focused)
     }
 
+    /// True once libghostty reported that this terminal's shell exited.
+    private(set) var shellExited = false
+
     func terminalDidClose(processAlive: Bool) {
+        shellExited = true
         if let abandoned = takePendingStartupCommand() {
             abandoned.abandon()
             logger.notice("startup command disarmed: tab=\(self.tabID?.uuidString ?? "unknown", privacy: .public) reason=shell exited before reporting readiness")

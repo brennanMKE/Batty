@@ -75,6 +75,7 @@ final class FakeServerTerminalSink: ServerTerminalSink {
     var willType: [() -> Void] = []
     var ran: [String] = []
     var observers: [UUID: (Int?) -> Void] = [:]
+    var shellExited = false
 
     func armStartupCommand(_ line: String, onWillType: @escaping () -> Void) {
         armed.append(line)
@@ -552,6 +553,70 @@ struct ServerEntryTests {
         _ = await content.performStop()
         #expect(signaller.sent.map(\.0).allSatisfy { $0 == .processGroup(FakeProcessTable.jobLeader) })
         #expect(signaller.sent.isEmpty == false)
+    }
+
+    /// The Tab's own hidden-environment shell exits before anything cached
+    /// it, and a newer Tab's job takes the port.
+    func ownShellExitedAndNewerTabServesThePort() {
+        for pid in [FakeProcessTable.shell, FakeProcessTable.jobLeader, FakeProcessTable.listener] {
+            table.records.removeValue(forKey: pid)
+        }
+        addNewerTabServingThePort()
+        let snapshot = table.snapshot()
+        #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: ShellSpawnBaseline(seconds: 40, microseconds: 0), listener: 100_910, snapshot: snapshot, table: table)?.pid == 100_610)
+        sink.shellExited = true
+    }
+
+    @Test func stopRefusesWhenTheTabShellExitedBeforeItWasConfirmed() async {
+        let content = content(backend: hideShellStartedAfterBaseline())
+        await active(content)
+        ownShellExitedAndNewerTabServesThePort()
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+    }
+
+    @Test func stopRefusesWhenAPinnedTabShellExitedBeforeAListenerConfirmedIt() async {
+        let content = content(backend: hideShellStartedAfterBaseline())
+        await active(content)
+        sink.fireWillType()
+        ownShellExitedAndNewerTabServesThePort()
+        await content.performTick()
+        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+    }
+
+    @Test func stopRefusesOnceTheServersTabIsGone() async {
+        var present = true
+        let content = content(backend: terminalBackend(present: { present }))
+        await active(content)
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        #expect(content.stopRefusal == nil)
+        present = false
+        #expect(await content.performStop() == false)
+        #expect(signaller.sent.isEmpty)
+    }
+
+    @Test func aLiveTabShellIsStillStoppable() async {
+        let content = content()
+        await active(content)
+        scanner.listener = FakeProcessTable.listener
+        await content.performTick()
+        #expect(sink.shellExited == false)
+        #expect(content.stopRefusal == nil)
+        await content.performStop()
+        #expect(signaller.sent.first?.0 == .processGroup(FakeProcessTable.jobLeader))
+    }
+
+    @Test func tabRuntimeReportsShellExitedAfterTheTerminalCloses() {
+        let tab = TabRuntime()
+        let terminalSink = TabRuntimeServerTerminalSink(tab: tab)
+        #expect(terminalSink.shellExited == false)
+        tab.terminalDelegate.terminalDidClose(processAlive: false)
+        #expect(terminalSink.shellExited == true)
     }
 
     @Test func listenerChangeFiresOnListenerChangeOncePerPid() async {

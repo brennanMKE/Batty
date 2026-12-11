@@ -91,6 +91,8 @@ public protocol ServerTerminalSink: AnyObject {
     @discardableResult func runLine(_ line: String) -> Bool
     func addCommandFinishedObserver(_ observer: @escaping (Int?) -> Void) -> UUID
     func removeCommandFinishedObserver(_ id: UUID)
+    /// True once the terminal reported that its shell exited.
+    var shellExited: Bool { get }
 }
 
 @MainActor
@@ -115,6 +117,10 @@ public final class TabRuntimeServerTerminalSink: ServerTerminalSink {
 
     public func removeCommandFinishedObserver(_ id: UUID) {
         tab?.removeCommandFinishedObserver(id)
+    }
+
+    public var shellExited: Bool {
+        tab?.shellExited ?? true
     }
 }
 
@@ -207,9 +213,14 @@ public final class TerminalTabServerBackend: ServerBackend {
     }
 
     /// The listener's job group, only when the listener descends from this
-    /// Tab's own shell and its group is not the shell's.
+    /// Tab's own shell and its group is not the shell's. Refuses once the
+    /// Tab's terminal reports its shell exited or the Tab is gone, before
+    /// any lookup, so a newer Tab's shell is never taken for this one.
     public func stopDecision(listenerPid: pid_t?, table: ProcessTableReading) -> ServerStopDecision {
         guard let listenerPid else { return .nothing }
+        guard let sink = lookup(tabID), !sink.shellExited else {
+            return .refused("the shell of this server's terminal has exited")
+        }
         let snapshot = table.snapshot()
         let shell: ProcessRecord
         if let shellStamp {

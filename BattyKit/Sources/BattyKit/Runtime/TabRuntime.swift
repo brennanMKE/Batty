@@ -187,6 +187,9 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     let terminalDelegate: TerminalDelegateProxy
 
+    /// True once the terminal reported that its shell exited.
+    var shellExited: Bool { terminalDelegate.shellExited }
+
     /// Where rung bells go once a store is wired. Until then they are held
     /// in ``pendingBells``/``pendingNotification`` (bounded: a count and the
     /// latest notification) and flushed by ``setBellIntake(_:)``.
