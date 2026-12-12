@@ -108,6 +108,7 @@ Each issue is `NNNN.md` (4-digit zero-padded) with this structure:
 | **Module** | <module name(s)> |
 | **Platform** | macOS |
 | **First seen** | YYYY-MM-DD |
+| **Milestone** | <optional: a named group of related issues, e.g. Belfry remote terminals> |
 
 ## Description
 
