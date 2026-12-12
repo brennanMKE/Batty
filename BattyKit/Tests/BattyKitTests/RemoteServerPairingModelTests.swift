@@ -136,13 +136,18 @@ struct RemoteServerPairingModelTests {
     }
 
     @Test func startFailuresSayWhatToDo() async {
+        let unreachable = "Can't reach localhost:7632. Check the address, and that Belfry is running there."
+        let certificate = "Batty couldn't make a secure connection to localhost:7632: there's a problem with its certificate."
+        let notOpen = "Pairing isn't open on localhost:7632. Run belfry pair --instance beta there, then try again."
         let cases: [(GatewayCallError, String)] = [
-            (.transport(domain: NSURLErrorDomain, code: -1206, message: "certificate required"),
-             "Couldn't start pairing with localhost:7632. Open pairing on the server first (for example, run belfry pair --instance beta there), then try again."),
-            (.transport(domain: NSURLErrorDomain, code: -1004, message: "refused"),
-             "Can't reach localhost:7632. Check the address, and that Belfry is running there."),
+            (.transport(domain: NSURLErrorDomain, code: -1004, message: "refused"), unreachable),
+            (.transport(domain: NSURLErrorDomain, code: -1202, message: "untrusted"), certificate),
+            (.transport(domain: NSURLErrorDomain, code: -1200, message: "secure connection failed"), certificate),
+            (.transport(domain: NSOSStatusErrorDomain, code: -9807, message: "invalid chain"), certificate),
+            (.pairing(.notOpen), notOpen),
+            (.transport(domain: NSURLErrorDomain, code: -1011, message: "bad server response"),
+             "Batty couldn't connect to localhost:7632: bad server response."),
             (.pairing(.serverTooOld), "This server is too old to pair; update Belfry."),
-            (.pairing(.notOpen), "Pairing isn't open on localhost:7632. Run belfry pair there, or choose Pair a Device… in Belfry's menu, then try again."),
             (.pairing(.serverKeyMismatch), "The server at this address isn't the one that offered to pair, so something between this Mac and the server may be intercepting the connection. Nothing was paired."),
             (.belfry(.http(status: 429, message: "too many pairing attempts; open pairing again on the server")),
              "Too many pairing attempts. Open pairing again on localhost:7632."),
@@ -154,12 +159,21 @@ struct RemoteServerPairingModelTests {
             #expect(await awaitMainQueueBoundedValue { await model.startPairing(pairingRequest) } == .failed(message))
             #expect(model.phase == .idle)
         }
+        #expect(Set([unreachable, certificate, notOpen]).count == 3)
+        #expect(cases.map(\.1).filter { $0.contains("isn't open") } == [notOpen])
     }
 
     @Test func prodPortGivesNoBetaExample() {
         let prod = GatewayServerAddress(kind: .manual, host: "gordon.local", port: 7622)
+        let message = RemoteServerPairingModel.startMessage(for: .pairing(.notOpen), address: prod)
+        #expect(message == "Pairing isn't open on gordon.local:7622. Run belfry pair there, or choose Pair a Device… in Belfry's menu, then try again.")
+        #expect(!message.contains("--instance beta"))
+    }
+
+    @Test func prodPortCertificateFailureIsNotNotOpen() {
+        let prod = GatewayServerAddress(kind: .manual, host: "gordon.local", port: 7622)
         let message = RemoteServerPairingModel.startMessage(for: .transport(domain: NSURLErrorDomain, code: -1205, message: "x"), address: prod)
-        #expect(message == "Couldn't start pairing with gordon.local:7622. Open pairing on the server first, then try again.")
+        #expect(message == "Batty couldn't make a secure connection to gordon.local:7622: there's a problem with its certificate.")
     }
 
     // MARK: - PIN pairing

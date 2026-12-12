@@ -157,7 +157,7 @@ final class AppStateStoreSummarizationTests {
     /// (`docs/async-test-seams.md` §4): a genuine regression where the
     /// `Task` never completes reports `.timedOut` instead of hanging the
     /// suite. Same `ResumeOnce` + timeout-race shape as
-    /// `ChildProcessReadiness.waitForReadableData` (`ChildProcessReadiness.swift`)
+    /// `ChildProcessReadiness.readAvailableData` (`ChildProcessReadiness.swift`)
     /// — kept in the test target rather than production source, since it's
     /// pure test bookkeeping with no reason to live alongside the type it
     /// tests.

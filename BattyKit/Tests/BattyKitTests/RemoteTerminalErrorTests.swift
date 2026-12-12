@@ -40,6 +40,20 @@ nonisolated struct RemoteTerminalErrorTests {
         }
     }
 
+    @Test func aTLSFailureWhilePairingNamesTheCertificate() {
+        let error = map(.transport(domain: NSURLErrorDomain, code: -1202, message: "untrusted"), .pair)
+        #expect(error.kind == .serverIdentity)
+        #expect(error.message == "Batty couldn't make a secure connection to gordon: there's a problem with its certificate.")
+        #expect(error.remedy == .tryAgain)
+    }
+
+    @Test func aTLSFailureOutsidePairingKeepsTheKeyMessage() {
+        let error = map(.transport(domain: NSURLErrorDomain, code: -1202, message: "untrusted"), .info)
+        #expect(error.kind == .serverIdentity)
+        #expect(error.message.contains("It may have a new key"))
+        #expect(error.remedy == .openSettings)
+    }
+
     @Test func otherTransportMapsToConnectionFailed() {
         let error = map(.transport(domain: NSURLErrorDomain, code: -1011, message: "bad server response"))
         #expect(error.kind == .connectionFailed)

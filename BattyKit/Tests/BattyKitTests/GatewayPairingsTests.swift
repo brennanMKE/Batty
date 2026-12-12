@@ -128,6 +128,21 @@ nonisolated struct GatewayPairingsTests {
         #expect(await pairings.start(Self.start, clientID: 1, identity: identity, store: store) == .failure(.belfry(.http(status: 500, message: "boom"))))
     }
 
+    @Test func aURLErrorFromStartIsTransportNotNotOpen() async throws {
+        let store = try folder.store()
+        for code in [URLError.Code.secureConnectionFailed, .serverCertificateUntrusted, .cannotConnectToHost] {
+            starter.enqueue(.failure(URLError(code)))
+            let result = await pairings.start(Self.start, clientID: 1, identity: identity, store: store)
+            guard case .failure(.transport(let domain, let reported, _)) = result else {
+                Issue.record("\(code.rawValue) gave \(result), not a transport failure")
+                continue
+            }
+            #expect(domain == NSURLErrorDomain)
+            #expect(reported == code.rawValue)
+            #expect(result != .failure(.pairing(.notOpen)))
+        }
+    }
+
     @Test func invalidShortNameIsRefusedBeforeThePINIsSent() async throws {
         let store = try folder.store()
         let session = session()

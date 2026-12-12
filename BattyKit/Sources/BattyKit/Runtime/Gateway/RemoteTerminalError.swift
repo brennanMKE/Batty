@@ -218,7 +218,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                           message: String(localized: "\(server) couldn't prove it knows the PIN, so something between this Mac and the server may be intercepting the connection. Nothing was paired."))
             }
         case .transport(let domain, let code, let message):
-            self = Self.mapTransport(domain: domain, code: code, message: message, server: server)
+            self = Self.mapTransport(domain: domain, code: code, message: message, server: server, operation: operation)
         case .keyUnavailable(let reason):
             self.init(kind: .keyUnavailable, category: .localProblem,
                       message: String(localized: "This Mac's key couldn't be read: \(reason)."), remedy: .openSettings, detail: reason)
@@ -546,7 +546,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     /// never sends one).
     nonisolated static let identityURLCodes: Set<Int> = Set([-999]).union(-1206 ... -1200)
 
-    private static func mapTransport(domain: String, code: Int, message: String, server: String) -> RemoteTerminalError {
+    private static func mapTransport(domain: String, code: Int, message: String, server: String, operation: RemoteOperation) -> RemoteTerminalError {
         let detail = "\(domain) \(code): \(message)"
         let isURL = domain == NSURLErrorDomain || domain == (kCFErrorDomainCFNetwork as String)
         if (isURL && unreachableURLCodes.contains(code)) || (domain == NSPOSIXErrorDomain && unreachablePOSIXCodes.contains(code)) {
@@ -554,6 +554,12 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                                        remedy: .tryAgain, retry: .backoff, detail: detail)
         }
         if (isURL && identityURLCodes.contains(code)) || (domain == NSOSStatusErrorDomain && (-9899 ... -9800).contains(code)) {
+            if operation == .pair {
+                return RemoteTerminalError(kind: .serverIdentity, category: .notPermitted,
+                                           message: String(localized: "Batty couldn't make a secure connection to \(server): there's a problem with its certificate.",
+                                                           comment: "Pairing: TLS failed before this Mac's key was sent (a server certificate problem)"),
+                                           remedy: .tryAgain, detail: detail)
+            }
             return RemoteTerminalError(kind: .serverIdentity, category: .notPermitted,
                                        message: String(localized: "Batty couldn't make a trusted connection to \(server). It may have a new key, or it may no longer have this Mac paired."),
                                        remedy: .openSettings, detail: detail)

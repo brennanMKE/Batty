@@ -235,17 +235,20 @@ final class RemoteServerPairingModel: RemoteServerPairingStarting {
         RemoteTerminalError(error, operation: .pair, serverName: serverName).message
     }
 
-    /// Before the server answers, a failed TLS handshake usually means its
-    /// pairing window is closed: it admits unpaired keys only while open.
+    /// One short line per failure class. Only a refusal after this Mac's
+    /// certificate was sent arrives as `.pairing(.notOpen)`; a TLS failure
+    /// before that is a `.transport` error, shown as a certificate or
+    /// connection problem.
     static func startMessage(for error: GatewayCallError, address: GatewayServerAddress) -> String {
         let hostLine = RemoteServersModel.hostLine(address)
         let mapped = RemoteTerminalError(error, operation: .pair, serverName: hostLine)
         switch mapped.kind {
         case .unreachable:
-            return "\(mapped.message) Check the address, and that Belfry is running there."
-        case .serverIdentity, .connectionFailed:
-            let example = address.port == RemoteServerDefaults.betaAPIPort ? " (for example, run belfry pair --instance beta there)" : ""
-            return "Couldn't start pairing with \(hostLine). Open pairing on the server first\(example), then try again."
+            return String(localized: "Can't reach \(hostLine). Check the address, and that Belfry is running there.",
+                          comment: "Pairing: the server's address couldn't be reached")
+        case .pairingNotOpen where address.port == RemoteServerDefaults.betaAPIPort:
+            return String(localized: "Pairing isn't open on \(hostLine). Run belfry pair --instance beta there, then try again.",
+                          comment: "Pairing: a beta Belfry server refused this Mac's key because its pairing window is closed")
         default:
             return mapped.message
         }

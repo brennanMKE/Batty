@@ -7,6 +7,7 @@ import BelfryProtocol
 import BelfryServer
 import Foundation
 import GatewayProtocol
+import Network
 import Testing
 
 /// The gateway's pairing path (`BelfryClients.livePINPairing`, real
@@ -163,6 +164,70 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     @Test func pinPairingIsRefusedWhenPairingIsNotOpen() async throws {
         let setup = try await setup(open: false)
         #expect(await setup.harness.call(.pairStart(setup.start)) == .failure(.pairing(.notOpen)))
+        await setup.harness.shutdown()
+    }
+
+    /// A TCP listener on loopback that speaks no TLS: it answers each
+    /// connection with a plain HTTP 400 and closes it, so the client's TLS
+    /// handshake fails before any certificate is asked for.
+    final class PlainHTTPListener: @unchecked Sendable {
+        private let listener: NWListener
+        private let queue = DispatchQueue(label: "PlainHTTPListener")
+
+        init() throws {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            listener = try NWListener(using: parameters)
+            let queue = queue
+            listener.newConnectionHandler = { connection in
+                connection.start(queue: queue)
+                let reply = Data("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+
+        /// The bound port once the listener is ready, or `nil` if it failed.
+        func start() async -> UInt16? {
+            let listener = listener
+            let queue = queue
+            return await withCheckedContinuation { (continuation: CheckedContinuation<UInt16?, Never>) in
+                let once = ResumeOnce(continuation)
+                listener.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready: once.resume(listener.port?.rawValue)
+                    case .failed, .cancelled: once.resume(nil)
+                    default: break
+                    }
+                }
+                listener.start(queue: queue)
+            }
+        }
+
+        func stop() {
+            listener.cancel()
+        }
+    }
+
+    /// A TLS failure before this Mac's certificate is sent is the URL error
+    /// itself, not "pairing isn't open".
+    @Test func aTLSFailureBeforeTheCertificateIsSentIsTransport() async throws {
+        let setup = try await setup()
+        let plain = try PlainHTTPListener()
+        defer { plain.stop() }
+        guard let port = await awaitBoundedValue({ await plain.start() }) ?? nil else {
+            Issue.record("the plain listener didn't start")
+            await setup.harness.shutdown()
+            return
+        }
+        let start = GatewayPairStart(address: GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: port), deviceName: "Cameron")
+        let result = await setup.harness.call(.pairStart(start))
+        #expect(result != .failure(.pairing(.notOpen)))
+        guard case .failure(.transport(let domain, _, _)) = result else {
+            Issue.record("expected a transport failure, got \(result)")
+            await setup.harness.shutdown()
+            return
+        }
+        #expect(domain == NSURLErrorDomain)
         await setup.harness.shutdown()
     }
 

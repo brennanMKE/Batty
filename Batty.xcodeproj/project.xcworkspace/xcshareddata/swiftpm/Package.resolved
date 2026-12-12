@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/Belfry",
       "state" : {
-        "revision" : "a92b06867638e4b09ff223c63be057c81d81b018"
+        "revision" : "24716c1fcc56effad5efe1b029da5a89f3ec971a"
       }
     },
     {
@@ -31,8 +31,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/PhotonHTTP.git",
       "state" : {
-        "revision" : "42acc440d43eeb49b845206c5c395d877d4d7bfa",
-        "version" : "0.0.3"
+        "revision" : "750189ea85d157c92aeaca8cc3f46c0bcf481555",
+        "version" : "0.0.4"
       }
     },
     {

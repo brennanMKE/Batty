@@ -14,7 +14,8 @@ import Foundation
 ///
 /// - **Pipe** (`waitForData(on:bound:)`): the test owns the child's stdout
 ///   directly — `PendingTeardownReapRegistryTests`, `ProcessGitStatusScannerTests`.
-/// - **FIFO** (`waitForFIFOReady(at:bound:)`): the content's own factory
+/// - **FIFO** (`waitForFIFOReady(at:bound:)`, or `readFIFO(at:bound:)` for
+///   the bytes themselves): the content's own factory
 ///   owns stdout, so the test can't attach its own `Pipe` — the child
 ///   writes into a `mkfifo` path instead (`LMStudioSIGTERMIgnoringFixture`).
 ///   Opened `O_NONBLOCK` so the read side never blocks waiting for the
@@ -30,14 +31,20 @@ import Foundation
 /// the timeout fire from different queues.
 nonisolated enum ChildProcessReadiness {
     static func waitForData(on pipe: Pipe, bound: TimeInterval = TestBounds.hangGuard) async -> Bool {
-        await waitForReadableData(on: pipe.fileHandleForReading, bound: bound)
+        await readAvailableData(on: pipe.fileHandleForReading, bound: bound) != nil
     }
 
     static func waitForFIFOReady(at path: String, bound: TimeInterval = TestBounds.hangGuard) async -> Bool {
+        await readFIFO(at: path, bound: bound) != nil
+    }
+
+    /// The first non-empty write into the FIFO at `path`, or `nil` on EOF or
+    /// when `bound` expires.
+    static func readFIFO(at path: String, bound: TimeInterval = TestBounds.hangGuard) async -> Data? {
         let fd = open(path, O_RDONLY | O_NONBLOCK)
-        guard fd >= 0 else { return false }
+        guard fd >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        return await waitForReadableData(on: handle, bound: bound)
+        return await readAvailableData(on: handle, bound: bound)
     }
 
     /// Creates the FIFO node `waitForFIFOReady(at:)` reads from. Must run
@@ -52,8 +59,8 @@ nonisolated enum ChildProcessReadiness {
         }
     }
 
-    private static func waitForReadableData(on handle: FileHandle, bound: TimeInterval) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+    private static func readAvailableData(on handle: FileHandle, bound: TimeInterval) async -> Data? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
             let once = ResumeOnce(continuation)
             // A cancellable `DispatchWorkItem`, cancelled the instant the
             // readability handler wins the race — otherwise the timer sits
@@ -63,13 +70,13 @@ nonisolated enum ChildProcessReadiness {
             // had since installed.
             let timeoutWorkItem = DispatchWorkItem {
                 handle.readabilityHandler = nil
-                once.resume(false)
+                once.resume(nil)
             }
             once.setOnResumed { timeoutWorkItem.cancel() }
             handle.readabilityHandler = { fileHandle in
                 let data = fileHandle.availableData
                 fileHandle.readabilityHandler = nil
-                once.resume(!data.isEmpty)
+                once.resume(data.isEmpty ? nil : data)
             }
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + bound, execute: timeoutWorkItem)
         }
