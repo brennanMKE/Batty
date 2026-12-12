@@ -386,14 +386,13 @@ inside `applyShellAndAppearancePreferences(to:)`:
 
 ```swift
 builder.withCustom("keybind", "clear")
-builder.withCustom("keybind", "cmd+c=copy_to_clipboard")
 ```
 
-`keybind = clear` drops every libghostty default. `cmd+c =
-copy_to_clipboard` is re-added because the menu doesn't route through
-libghostty's copy buffer — keeping libghostty in charge of Cmd-C means
-the selection-to-clipboard path stays inside the surface. Paste is
-handled separately via Batty's `PasteDispatcher` menu action.
+`keybind = clear` drops every libghostty default, Cmd-C included. Cmd-C
+and Cmd-V both fall through to the Edit menu: Copy runs `CopyDispatcher`,
+which copies the focused Pane's selection through libghostty's
+`copy_to_clipboard` action whatever the first responder is, and Paste
+runs `PasteDispatcher`.
 
 With the defaults gone, libghostty's unconditional `CSI 27;<mods>;13~`
 entries for modified Return reach the shell. At a prompt where the
@@ -579,7 +578,7 @@ SwiftUI's `Settings` scene before the monitor runs.
 | [`../BattyKit/Sources/BattyKit/Shortcuts/ShortcutsSettingsView.swift`](../BattyKit/Sources/BattyKit/Shortcuts/ShortcutsSettingsView.swift) | Settings pane root + "Reset All to Defaults" |
 | [`../BattyKit/Sources/BattyKit/Commands/BattyShortcuts.swift`](../BattyKit/Sources/BattyKit/Commands/BattyShortcuts.swift) | NSEvent monitor handler + action dispatch |
 | [`../Batty/BattyApp.swift`](../Batty/BattyApp.swift) | `BattyAppDelegate.applicationDidFinishLaunching` installs the monitor |
-| [`../BattyKit/Sources/BattyKit/Runtime/TabRuntime.swift`](../BattyKit/Sources/BattyKit/Runtime/TabRuntime.swift) | `keybind = clear` and `cmd+c=copy_to_clipboard` in `applyShellAndAppearancePreferences(to:)` |
+| [`../BattyKit/Sources/BattyKit/Runtime/TabRuntime.swift`](../BattyKit/Sources/BattyKit/Runtime/TabRuntime.swift) | `keybind = clear` in `applyShellAndAppearancePreferences(to:)` |
 
 ---
 
@@ -656,7 +655,7 @@ regardless of which surface reaches it.
   fall through to NSWindow's default behavior.
 - *Why doesn't my libghostty `cmd+d=new_split` keybinding work?* —
   Batty issues `keybind = clear` to libghostty in `TabRuntime`, then
-  re-adds only `cmd+c=copy_to_clipboard`. Customizations belong in
+  adds back no Cmd bindings. Customizations belong in
   Settings → Shortcuts, not in a `.ghostty` config.
 - *Where is the actual key list stored?* — JSON under the
   `co.sstools.Batty.keyboardShortcuts` key in `UserDefaults.standard`,

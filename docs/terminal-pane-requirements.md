@@ -30,7 +30,7 @@ the reason these requirements are non-trivial to satisfy simultaneously.
 | Requirement | Why |
 |---|---|
 | **All keystrokes are forwarded to the focused terminal** | Ghostty handles every key event — including modifier-only keys, dead keys, IME composition, and control sequences — through `keyDown` on the NSView. Intercepting or swallowing key events breaks running programs. |
-| **Cmd-C / Cmd-V use Ghostty's copy-paste implementation** | Ghostty integrates with the system pasteboard for both plain text and rich terminal content. These should not be intercepted by SwiftUI gesture recognizers. |
+| **Cmd-C / Cmd-V go through the Edit menu's `CopyDispatcher` / `PasteDispatcher`** | They act on the focused Pane's terminal (Copy through libghostty's `copy_to_clipboard` action), whatever the first responder is. Nothing may claim ⌘C/⌘V before the main menu: no libghostty keybind, keyDown monitor or SwiftUI gesture recognizer. |
 | **IME (CJK input methods) work correctly** | Ghostty implements `NSTextInputClient` on the terminal NSView. The view must remain the first responder for text input; SwiftUI focus must not redirect the first responder away during composition. |
 
 ---

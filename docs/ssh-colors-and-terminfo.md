@@ -76,7 +76,7 @@ intent; every other feature (`cursor`, `no-sudo`, `title`, `no-ssh-terminfo`,
 redundantly. That minimalism matters beyond style: a `shell-integration-features`
 value libghostty can't parse doesn't just drop that one feature, it drops
 the *entire* config the surface was built with — `keybind = clear`,
-`cmd+c=copy_to_clipboard`, `env BATTY_*`, `command`, and `copy-on-select`
+`env BATTY_*`, `command`, and `copy-on-select`
 all went with it in testing when one token was deliberately misspelled.
 Every extra token in this literal is a future pin bump's chance to reject
 the whole thing over a feature name Batty doesn't even care about the

@@ -23,9 +23,9 @@ import Foundation
 /// running a TUI directly) is not a shell by name, so their reports keep
 /// flowing.
 ///
-/// Shift-clicks are never withheld: Ghostty's `mouse-shift-capture` defaults to
-/// off, so Shift-click and Shift-drag select locally even while mouse reporting
-/// is on, which is the only way to select text in a Tab that left it on.
+/// Shift-clicks are never withheld: Batty sets `mouse-shift-capture = never`,
+/// so Shift-click and Shift-drag always select locally even while mouse
+/// reporting is on, which is the only way to select text in a Tab that left it on.
 enum StuckMouseReportGuard {
     struct Process {
         var groupMembers: (pid_t) -> [pid_t]

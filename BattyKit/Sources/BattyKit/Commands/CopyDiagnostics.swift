@@ -9,12 +9,11 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 /// Records every Copy attempt in one log line naming the likely reason it failed.
 ///
-/// ⌘C takes one of two routes. With a terminal first responder, the surface's
-/// `cmd+c` binding runs in `performKeyEquivalent` and Edit > Copy never runs;
-/// otherwise the menu's `copy:` action does. Both are observed here, from the
-/// keyDown monitor and the menu action. The terminal's pasteboard write is
-/// synchronous on the main thread, so the pasteboard `changeCount` read one
-/// main-queue turn later shows whether the write landed.
+/// ⌘C has no surface binding, so both the keystroke and a menu click reach
+/// Edit > Copy, which runs `CopyDispatcher`. Both triggers are observed here,
+/// from the keyDown monitor and the menu action. The terminal's pasteboard
+/// write is synchronous on the main thread, so the pasteboard `changeCount`
+/// read one main-queue turn later shows whether the write landed.
 ///
 /// Lines are `.notice` so they persist and appear in `log show`/`log collect`;
 /// `.info` stays in memory and is gone by the time a failure is reported.
@@ -58,6 +57,10 @@ public enum CopyDiagnostics {
         public var changeCountBefore: Int
         public var changeCountAfter: Int
         public var lastMouseUp: MouseUpSample?
+        public var route: CopyDispatcher.Route?
+        public var focusedTabID: UUID?
+        public var focusedTabHadSelection: Bool?
+        public var beeped: Bool
 
         public init(
             trigger: Trigger,
@@ -75,7 +78,11 @@ public enum CopyDiagnostics {
             menuHandled: Bool? = nil,
             changeCountBefore: Int,
             changeCountAfter: Int,
-            lastMouseUp: MouseUpSample? = nil
+            lastMouseUp: MouseUpSample? = nil,
+            route: CopyDispatcher.Route? = nil,
+            focusedTabID: UUID? = nil,
+            focusedTabHadSelection: Bool? = nil,
+            beeped: Bool = false
         ) {
             self.trigger = trigger
             self.appActive = appActive
@@ -93,14 +100,21 @@ public enum CopyDiagnostics {
             self.changeCountBefore = changeCountBefore
             self.changeCountAfter = changeCountAfter
             self.lastMouseUp = lastMouseUp
+            self.route = route
+            self.focusedTabID = focusedTabID
+            self.focusedTabHadSelection = focusedTabHadSelection
+            self.beeped = beeped
         }
     }
 
     public enum Outcome: String, Sendable {
         case copied
         case shortcutConsumed
+        case menuNotReached
+        case textFieldNoChange
         case focusNotOnTerminal
         case selectionClearedBeforeCopy
+        case selectionOnOtherTab
         case dragWentToProgram
         case noSelectionMouseCaptured
         case noSelection
@@ -125,11 +139,18 @@ public enum CopyDiagnostics {
     public nonisolated static func classify(_ attempt: CopyAttempt) -> Outcome {
         if attempt.changeCountAfter != attempt.changeCountBefore { return .copied }
         if attempt.consumedByShortcut { return .shortcutConsumed }
-        if !attempt.firstResponderIsTerminal { return .focusNotOnTerminal }
-        if attempt.hadSelection == true { return .writeNotLanded }
-        if let sample = attempt.lastMouseUp, sample.tabID == attempt.tabID {
-            if sample.hadSelection { return .selectionClearedBeforeCopy }
-            if sample.mouseCaptured && !sample.shiftHeld { return .dragWentToProgram }
+        if attempt.trigger == .keyEquivalent && !attempt.menuRan { return .menuNotReached }
+        if attempt.route == .textField { return .textFieldNoChange }
+        if attempt.focusedTabID == nil && !attempt.firstResponderIsTerminal { return .focusNotOnTerminal }
+        if (attempt.focusedTabHadSelection ?? attempt.hadSelection) == true { return .writeNotLanded }
+        let target = attempt.focusedTabID ?? attempt.tabID
+        if let sample = attempt.lastMouseUp {
+            if sample.tabID == target {
+                if sample.hadSelection { return .selectionClearedBeforeCopy }
+                if sample.mouseCaptured && !sample.shiftHeld { return .dragWentToProgram }
+            } else if sample.hadSelection {
+                return .selectionOnOtherTab
+            }
         }
         if attempt.mouseCaptured == true { return .noSelectionMouseCaptured }
         return .noSelection
@@ -163,6 +184,10 @@ public enum CopyDiagnostics {
             "menuRan=\(flag(attempt.menuRan))",
             "menuTarget=\(attempt.menuTargetType ?? "nil")",
             "menuHandled=\(flag(attempt.menuHandled))",
+            "route=\(attempt.route?.rawValue ?? "nil")",
+            "focusedTab=\(attempt.focusedTabID?.uuidString ?? "nil")",
+            "focusedSelection=\(flag(attempt.focusedTabHadSelection))",
+            "beeped=\(flag(attempt.beeped))",
             "changeCount=\(attempt.changeCountBefore)->\(attempt.changeCountAfter)",
             "lastMouseUp=\(mouseUp)",
         ].joined(separator: " ")
@@ -212,17 +237,20 @@ public enum CopyDiagnostics {
         pending?.consumedByShortcut = true
     }
 
-    public static func menuCopy() {
-        let selector = #selector(NSText.copy(_:))
-        let target = NSApp.target(forAction: selector, to: nil, from: nil)
+    public static func menuCopy(_ dispatch: () -> CopyDispatcher.Result) {
+        let target = NSApp.target(forAction: #selector(NSText.copy(_:)), to: nil, from: nil)
         let startedHere = pending == nil
         if startedHere {
             pending = snapshot(trigger: .menu, window: NSApp.keyWindow)
         }
-        let handled = NSApp.sendAction(selector, to: nil, from: nil)
+        let result = dispatch()
         pending?.menuRan = true
         pending?.menuTargetType = target.map { String(describing: type(of: $0 as AnyObject)) } ?? "nil"
-        pending?.menuHandled = handled
+        pending?.menuHandled = result.responderChainHandled
+        pending?.route = result.route
+        pending?.focusedTabID = result.focusedTabID
+        pending?.focusedTabHadSelection = result.focusedTabHadSelection
+        pending?.beeped = result.beeped
         if startedHere { scheduleFinalize() }
     }
 

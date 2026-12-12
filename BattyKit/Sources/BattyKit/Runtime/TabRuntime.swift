@@ -643,9 +643,13 @@ public final class TabRuntime: Identifiable {
             // it (`TerminalController+Callbacks.swift`), so a selection doesn't
             // reach the system pasteboard with or without this line (measured,
             // #0538). It stays because it is what Batty declares, and a package
-            // bump could change that discard. Cmd-C and Edit > Copy still copy
-            // explicitly via the `cmd+c=copy_to_clipboard` keybind set below.
+            // bump could change that discard. Cmd-C and Edit > Copy copy
+            // explicitly through `CopyDispatcher`.
             builder.withCustom("copy-on-select", "false")
+            // Shift-drag always selects locally, even when a program asks for
+            // Shift (XTSHIFTESCAPE), so text in a mouse-reporting program can
+            // always be selected for Cmd-C.
+            builder.withCustom("mouse-shift-capture", "never")
             // A per-tab command override (#0282's `pane split -c`) replaces
             // the shell preference entirely for this one tab, rather than
             // appending a second `command` line — `command`'s repeat-key
@@ -711,11 +715,10 @@ public final class TabRuntime: Identifiable {
             }
             // Drop libghostty's default Cmd-* bindings (new_window, close_surface,
             // new_tab, new_split, goto_split, etc.) so they fall through to our
-            // menu via performKeyEquivalent. Keep Cmd-C for copy because the menu
-            // doesn't route through libghostty's copy buffer; paste goes through
-            // our PasteDispatcher menu action.
+            // menu via performKeyEquivalent. Cmd-C and Cmd-V are left to the Edit
+            // menu too, where `CopyDispatcher` and `PasteDispatcher` route them by
+            // the focused Pane rather than the first responder.
             builder.withCustom("keybind", "clear")
-            builder.withCustom("keybind", "cmd+c=copy_to_clipboard")
             // Last, because `keybind = clear` must precede the bindings this adds.
             builder.withSharedPreferences(fontSize: appearance.fontSize, cursor: appearance.cursor, blink: appearance.blink, background: background)
             if observerCursor {

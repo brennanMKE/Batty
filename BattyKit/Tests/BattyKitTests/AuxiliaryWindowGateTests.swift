@@ -237,6 +237,23 @@ struct AuxiliaryWindowGateTests {
         #expect(forwarded == 1, "the standard paste action must run so a focused Settings text field still pastes")
     }
 
+    @Test func copyGoesToTheStandardActionAndNeverToTheTerminalWhileAnAuxiliaryWindowIsKey() throws {
+        let store = AppStateStore()
+        let focused = try #require(store.focusedTerminalTab)
+        let recorder = CopyRecorder()
+        defer { recorder.restore() }
+        recorder.selection = true
+
+        CopyDispatcher.handleCopyRequest(store: store)
+        #expect(recorder.copiedTabIDs == [focused.id] && recorder.forwards == 0, "baseline: a content window key copies from the focused Tab")
+
+        recorder.copiedTabIDs = []
+        store.keyWindowProvider = { self.titledWindow() }
+        CopyDispatcher.handleCopyRequest(store: store)
+        #expect(recorder.copiedTabIDs.isEmpty, "the copy must not come from the terminal behind Settings")
+        #expect(recorder.forwards == 1, "the standard copy action must run so a focused Settings text field still copies")
+    }
+
     // MARK: - Attached sheet
 
     private func sheetedContentWindow(in store: AppStateStore) -> SheetedWindow {
