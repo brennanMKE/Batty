@@ -9,7 +9,7 @@ Not in the preview: serving this Mac's Batty terminals to other Macs, a web page
 Install **Belfry.app** on the Mac that will serve terminals. It is a menu bar app that runs `belfry-host`, the program that serves the terminals:
 
 - **Settings…** › **Run belfry-host at login** keeps it running. **Start Server**, **Stop Server…** and **Restart Server** are in the menu; Restart keeps every shell running.
-- **Pair a Device…** opens pairing and shows each request with its code.
+- **Pair a Device…** opens the Pair a Device window, which opens pairing and shows the 4-digit PIN to type on the other Mac.
 - **Devices…** lists the Macs paired with it, and lets you unpair one.
 - **Status…** and Settings show what it is serving and its limits.
 
@@ -18,9 +18,9 @@ Belfry Beta runs beside Belfry with its own port and paired devices. Batty pairs
 ## Turn it on and pair
 
 1. Open **Settings › Advanced › Remote Terminals (Preview)** and turn on **Open terminals on other Macs**. This starts a background helper, and macOS may show a notification that a background item was added. If macOS needs your approval, Settings says "Allow Batty in System Settings › General › Login Items." with an **Open Login Items** button.
-2. On the server, choose **Pair a Device…** in Belfry's menu and open pairing.
+2. On the server, open pairing: choose **Pair a Device…** in Belfry's menu, or run `belfry pair` there (`belfry pair --instance beta` for Belfry Beta).
 3. In Batty, click **Add Server…**. Enter the server's **Address** (a host name, a Tailscale name such as `gordon.tail1234.ts.net`, or `localhost` for this Mac), its **Port**, and **This Mac's name**, which the server shows when you pair. Click **Pair**.
-4. Batty shows a 6-digit code. Check that the server shows the same code, approve it there, and click **Codes Match** in Batty.
+4. Batty asks for the 4-digit PIN the server shows. Type it and click **Pair**. After three wrong tries the server shows a new PIN; pairing stays open for 2 minutes. If it times out, click **Try Again**.
 
 ### Finding servers
 

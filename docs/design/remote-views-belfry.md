@@ -505,6 +505,8 @@ What Batty needs, given `belfry-host` runs on yoyo:
   belfry-beta pair there)*, but only for the Beta port
   (`Settings/RemoteServerPairingModel.swift:194-195`): show the `belfry pair` hint always, and the
   waiting step should read *Confirm the code on the server: in Belfry, or with `belfry pair`.*
+  (Superseded by #0936: Batty now pairs by typing the 4-digit PIN the server shows, in Belfry.app
+  or from `belfry pair`; there is no code to confirm.)
 - **Terminal type.** Belfry sets `TERM=xterm-256color` for its PTYs
   (`Belfry/Sources/BelfryShell/ShellProvider.swift:66`), which every Linux has; nothing for Batty
   to do. (For the Belfry session: its CLI's signal table, `BelfryCLIKit/Command.swift:627`, uses

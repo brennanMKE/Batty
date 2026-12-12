@@ -36,7 +36,7 @@ nonisolated struct GatewayCallCodingTests {
             .terminate(Self.target, id: "t1"), .forget(Self.target, id: "t1"),
             .rename(pin: "aa11", shortName: "joe"), .remove(pin: "aa11"),
             .pairStart(GatewayPairStart(address: Self.target.address!, deviceName: "Cameron")),
-            .pairConfirm(handle: "h1", shortName: "mini"), .pairConfirm(handle: "h1", shortName: nil), .pairCancel(handle: "h1"),
+            .pairSubmitPIN(handle: "h1", pin: "0420", shortName: "mini"), .pairCancel(handle: "h1"),
         ]
         for call in calls { #expect(try roundTrip(call) == call) }
         let replies: [GatewayReply] = [
@@ -46,10 +46,18 @@ nonisolated struct GatewayCallCodingTests {
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"], usage: GatewayRelayTests.usage)),
             .terminals([Self.terminal]), .created(Self.agentTerminal, usage: GatewayRelayTests.usage), .created(Self.agentTerminal, usage: nil), .done,
-            .pairing(GatewayPairingOffer(handle: "h1", serverName: "mini", serverPin: "aa11", code: "123456", expiresAt: Self.date, alreadyPaired: true)),
+            .pairing(GatewayPairingOffer(handle: "h1", serverName: "mini", serverPin: "aa11", expiresAt: Self.date, alreadyPaired: true, triesLeft: 3)),
             .paired(GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: nil, addresses: [Self.target.address!], lastWorkingAddress: nil, shortName: "mini")),
         ]
         for reply in replies { #expect(try roundTrip(reply) == reply) }
+    }
+
+    @Test func pairSubmitPINRoundTrips() throws {
+        for call in [GatewayCall.pairSubmitPIN(handle: "h1", pin: "0420", shortName: "mini"), .pairSubmitPIN(handle: "h1", pin: "0420", shortName: nil)] {
+            #expect(try roundTrip(call) == call)
+            #expect(call.target == nil)
+            #expect(call.kind == "pairSubmitPIN")
+        }
     }
 
     @Test func networkChangedRoundTrips() throws {
@@ -121,16 +129,10 @@ nonisolated struct GatewayCallCodingTests {
     }
 
     @Test func pairingErrorsSurviveEncoding() throws {
-        for error in [GatewayPairingError.serverKeyMismatch, .noServerKey, .signingFailed, .boundToAccount] {
+        for error in [GatewayPairingError.serverKeyMismatch, .boundToAccount, .wrongPIN(triesLeft: 2), .serverConfirmationFailed] {
             let response = GatewayResponse(id: 4, result: .failure(.pairing(error)))
             #expect(try roundTrip(response) == response)
         }
-    }
-
-    @Test func belfryPairingErrorsMapToPairing() {
-        #expect(GatewayCallError(BelfryPairingError.serverKeyMismatch) == .pairing(.serverKeyMismatch))
-        #expect(GatewayCallError(BelfryPairingError.noServerKey) == .pairing(.noServerKey))
-        #expect(GatewayCallError(BelfryPairingError.signingFailed) == .pairing(.signingFailed))
     }
 
     @Test func storeErrorsSurviveEncoding() throws {

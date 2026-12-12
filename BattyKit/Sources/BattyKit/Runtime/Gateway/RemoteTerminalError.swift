@@ -18,7 +18,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .output: self = .output
         case .rename: self = .rename
         case .remove: self = .remove
-        case .pairStart, .pairConfirm, .pairCancel: self = .pair
+        case .pairStart, .pairSubmitPIN, .pairCancel: self = .pair
         case .dataRequest, .networkChanged: self = .data
         case .discoveryStart, .discoveryStop, .tailnetCandidates: self = .list
         case .signOut: self = .info
@@ -99,9 +99,13 @@ public nonisolated enum RemoteErrorKind: String, Sendable, CaseIterable {
     case rateLimited = "rate-limited"
     case atCapacity = "at-capacity"
     case pairingKeyMismatch = "pairing-key-mismatch"
-    case pairingNoServerKey = "pairing-no-server-key"
-    case pairingSigningFailed = "pairing-signing-failed"
     case pairingBoundServer = "pairing-bound-server"
+    case pairingWrongPIN = "pairing-wrong-pin"
+    case pairingNewPIN = "pairing-new-pin"
+    case pairingNotOpen = "pairing-not-open"
+    case pairingBusy = "pairing-busy"
+    case pairingConfirmationFailed = "pairing-confirmation-failed"
+    case pairingServerTooOld = "pairing-server-too-old"
     case keyUnavailable = "key-unavailable"
     case storeUnreadable = "store-unreadable"
     case storeUnwritable = "store-unwritable"
@@ -178,16 +182,40 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             switch pairing {
             case .serverKeyMismatch:
                 self.init(kind: .pairingKeyMismatch, category: .notPermitted,
-                          message: String(localized: "The server at this address isn't the one that offered to pair. Nothing was paired."))
-            case .noServerKey:
-                self.init(kind: .pairingNoServerKey, category: .serverProblem,
-                          message: String(localized: "\(server) didn't present a key, so Batty can't pair with it."))
-            case .signingFailed:
-                self.init(kind: .pairingSigningFailed, category: .localProblem,
-                          message: String(localized: "This Mac's key couldn't sign the pairing request."))
+                          message: String(localized: "The server at this address isn't the one that offered to pair, so something between this Mac and the server may be intercepting the connection. Nothing was paired."))
             case .boundToAccount:
                 self.init(kind: .pairingBoundServer, category: .notPermitted,
                           message: String(localized: "\(server) requires its owner's account, and Batty can't pair with a server that does yet. Pair this Mac before the server is set up to require its owner's account."))
+            case .wrongPIN(let triesLeft):
+                let text = triesLeft == 1
+                    ? String(localized: "That PIN didn't match. 1 try left.")
+                    : String(localized: "That PIN didn't match. \(triesLeft) tries left.")
+                self.init(kind: .pairingWrongPIN, category: .notPermitted, message: text, remedy: .tryAgain)
+            case .newPIN:
+                self.init(kind: .pairingNewPIN, category: .notPermitted,
+                          message: String(localized: "Too many tries. A new PIN is showing on \(server)."), remedy: .tryAgain)
+            case .windowClosed:
+                self.init(kind: .pairingExpired, category: .gone,
+                          message: String(localized: "Pairing timed out. Open pairing on the server and try again."), remedy: .tryAgain)
+            case .notOpen:
+                self.init(kind: .pairingNotOpen, category: .notPermitted,
+                          message: String(localized: "Pairing isn't open on \(server). Run belfry pair there, or choose Pair a Device… in Belfry's menu, then try again."),
+                          remedy: .tryAgain)
+            case .busy:
+                self.init(kind: .pairingBusy, category: .limitReached,
+                          message: String(localized: "Another device is pairing with \(server). Try again when it's done."), remedy: .tryAgain)
+            case .rateLimited:
+                self.init(kind: .tooManyPairingAttempts, category: .limitReached,
+                          message: String(localized: "Too many pairing attempts. Open pairing again on \(server)."))
+            case .serverStoreFailed:
+                self.init(kind: .serverStoreFailed, category: .serverProblem,
+                          message: String(localized: "\(server) couldn't save the pairing, so nothing was paired. Try again."), remedy: .tryAgain)
+            case .serverTooOld:
+                self.init(kind: .pairingServerTooOld, category: .serverProblem,
+                          message: String(localized: "This server is too old to pair; update Belfry."))
+            case .serverConfirmationFailed:
+                self.init(kind: .pairingConfirmationFailed, category: .notPermitted,
+                          message: String(localized: "\(server) couldn't prove it knows the PIN, so something between this Mac and the server may be intercepting the connection. Nothing was paired."))
             }
         case .transport(let domain, let code, let message):
             self = Self.mapTransport(domain: domain, code: code, message: message, server: server)

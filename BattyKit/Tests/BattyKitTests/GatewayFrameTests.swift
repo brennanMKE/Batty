@@ -72,8 +72,8 @@ nonisolated struct GatewayFrameTests {
         #expect(try frames.map { try GatewayMessage(frame: $0) } == messages)
     }
 
-    @Test func protocolVersionIsEleven() {
-        #expect(GatewayProtocolVersion.current == 11)
+    @Test func protocolVersionIsTwelve() {
+        #expect(GatewayProtocolVersion.current == 12)
     }
 
     @Test func rejectsUnknownType() {

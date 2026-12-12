@@ -227,19 +227,51 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect(RemoteOperation(.remove(pin: "aa")) == .remove)
         let start = GatewayPairStart(address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7632), deviceName: "Mac")
         #expect(RemoteOperation(.pairStart(start)) == .pair)
-        #expect(RemoteOperation(.pairConfirm(handle: "h", shortName: "x")) == .pair)
         #expect(RemoteOperation(.pairCancel(handle: "h")) == .pair)
     }
 
     @Test func pairingErrorsMap() {
         #expect(map(.pairing(.serverKeyMismatch), .pair).kind == .pairingKeyMismatch)
-        #expect(map(.pairing(.noServerKey), .pair).kind == .pairingNoServerKey)
-        let signing = map(.pairing(.signingFailed), .pair)
-        #expect(signing.kind == .pairingSigningFailed)
-        #expect(signing.category == .localProblem)
         let bound = map(.pairing(.boundToAccount), .pair)
         #expect(bound.kind == .pairingBoundServer)
         #expect(bound.remedy == .none)
+    }
+
+    @Test func pinPairingErrorsMapToKindsAndMessages() {
+        let cases: [(GatewayPairingError, RemoteErrorKind, RemoteErrorCategory, String)] = [
+            (.wrongPIN(triesLeft: 2), .pairingWrongPIN, .notPermitted, "That PIN didn't match. 2 tries left."),
+            (.wrongPIN(triesLeft: 1), .pairingWrongPIN, .notPermitted, "That PIN didn't match. 1 try left."),
+            (.newPIN, .pairingNewPIN, .notPermitted, "Too many tries. A new PIN is showing on gordon."),
+            (.windowClosed, .pairingExpired, .gone, "Pairing timed out. Open pairing on the server and try again."),
+            (.notOpen, .pairingNotOpen, .notPermitted,
+             "Pairing isn't open on gordon. Run belfry pair there, or choose Pair a Device… in Belfry's menu, then try again."),
+            (.busy, .pairingBusy, .limitReached, "Another device is pairing with gordon. Try again when it's done."),
+            (.rateLimited, .tooManyPairingAttempts, .limitReached, "Too many pairing attempts. Open pairing again on gordon."),
+            (.serverStoreFailed, .serverStoreFailed, .serverProblem, "gordon couldn't save the pairing, so nothing was paired. Try again."),
+            (.serverConfirmationFailed, .pairingConfirmationFailed, .notPermitted,
+             "gordon couldn't prove it knows the PIN, so something between this Mac and the server may be intercepting the connection. Nothing was paired."),
+            (.serverTooOld, .pairingServerTooOld, .serverProblem, "This server is too old to pair; update Belfry."),
+            (.serverKeyMismatch, .pairingKeyMismatch, .notPermitted,
+             "The server at this address isn't the one that offered to pair, so something between this Mac and the server may be intercepting the connection. Nothing was paired."),
+        ]
+        for (input, kind, category, message) in cases {
+            let error = map(.pairing(input), .pair)
+            #expect(error.kind == kind)
+            #expect(error.category == category)
+            #expect(error.message == message)
+        }
+        #expect(map(.pairing(.serverKeyMismatch), .pair).retry == .none)
+        #expect(map(.pairing(.serverConfirmationFailed), .pair).retry == .none)
+        #expect(RemoteOperation(.pairSubmitPIN(handle: "h", pin: "0420", shortName: nil)) == .pair)
+    }
+
+    @Test func newPairingKindRawValuesAreStable() {
+        #expect(RemoteErrorKind.pairingWrongPIN.rawValue == "pairing-wrong-pin")
+        #expect(RemoteErrorKind.pairingNewPIN.rawValue == "pairing-new-pin")
+        #expect(RemoteErrorKind.pairingNotOpen.rawValue == "pairing-not-open")
+        #expect(RemoteErrorKind.pairingBusy.rawValue == "pairing-busy")
+        #expect(RemoteErrorKind.pairingConfirmationFailed.rawValue == "pairing-confirmation-failed")
+        #expect(RemoteErrorKind.pairingServerTooOld.rawValue == "pairing-server-too-old")
     }
 
     @Test func gatewaySideErrorsMap() {
@@ -296,9 +328,13 @@ nonisolated struct RemoteTerminalErrorTests {
             (.belfry(.limit(.rateLimited(retryAfterSeconds: 1, usage: usage))), .create),
             (.belfry(.limit(.atCapacity)), .create),
             (.pairing(.serverKeyMismatch), .pair),
-            (.pairing(.noServerKey), .pair),
-            (.pairing(.signingFailed), .pair),
             (.pairing(.boundToAccount), .pair),
+            (.pairing(.wrongPIN(triesLeft: 2)), .pair),
+            (.pairing(.newPIN), .pair),
+            (.pairing(.notOpen), .pair),
+            (.pairing(.busy), .pair),
+            (.pairing(.serverConfirmationFailed), .pair),
+            (.pairing(.serverTooOld), .pair),
             (.keyUnavailable(reason: ""), .list),
             (.storeUnreadable(reason: ""), .list),
             (.storeUnwritable(reason: ""), .list),
@@ -384,7 +420,9 @@ nonisolated struct RemoteTerminalErrorTests {
             "pairing-expired", "gone", "folder-missing", "invalid-request", "too-many-pairing-attempts", "server-store-failed",
             "sign-in-unavailable", "server-error", "invalid-response", "protocol-mismatch", "sign-in-required", "sign-in-rejected",
             "recent-sign-in-required", "terminal-limit", "agent-terminal-limit", "server-terminal-limit", "rate-limited",
-            "at-capacity", "pairing-key-mismatch", "pairing-no-server-key", "pairing-signing-failed", "pairing-bound-server", "key-unavailable",
+            "at-capacity", "pairing-key-mismatch", "pairing-bound-server",
+            "pairing-wrong-pin", "pairing-new-pin", "pairing-not-open", "pairing-busy", "pairing-confirmation-failed",
+            "pairing-server-too-old", "key-unavailable",
             "store-unreadable", "store-unwritable", "not-paired", "no-address", "name-taken", "invalid-name", "response-too-large", "gateway-unavailable",
             "unsupported-service", "timed-out", "cancelled", "internal",
         ])

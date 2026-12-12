@@ -442,7 +442,7 @@ struct RemoteServerAddSheet: View {
 
     var body: some View {
         if let offer = pairing.offer {
-            RemoteServerPairingCodeView(pairing: pairing, offer: offer)
+            RemoteServerPairingPINView(pairing: pairing, offer: offer)
         } else {
             form
         }
@@ -600,35 +600,34 @@ struct RemoteServerRenameSheet: View {
     }
 }
 
-/// The code step of pairing: shown in Add Server… once the server answered.
-struct RemoteServerPairingCodeView: View {
+/// The PIN step of pairing: shown in Add Server… once the server answered.
+/// Pair is never sent on the 4th digit, so the name stays editable.
+struct RemoteServerPairingPINView: View {
     let pairing: RemoteServerPairingModel
     let offer: GatewayPairingOffer
 
-    private var isConfirming: Bool {
-        if case .confirming = pairing.phase { return true }
+    private var isSubmitting: Bool {
+        if case .submittingPIN = pairing.phase { return true }
         return false
+    }
+
+    private var endedMessage: String? {
+        if case .pinEnded(_, let message) = pairing.phase { return message }
+        return nil
     }
 
     var body: some View {
         RemoteServerSheetLayout {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Pair with \(offer.serverName)")
+                Text("Enter the PIN shown on \(offer.serverName)")
                     .font(.headline)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(Self.grouped(offer.code))
+                TextField("PIN", text: Binding(get: { pairing.pin }, set: { pairing.pin = $0 }), prompt: Text(verbatim: "••••"))
                     .font(.system(size: 34, weight: .semibold, design: .monospaced))
-                    .textSelection(.enabled)
-                    .accessibilityIdentifier("settings.remoteTerminals.pairing.code")
-                Text("Check that the server shows the same code.")
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 4) {
-                    Text("Time left:")
-                    Text(timerInterval: Date.now...max(Date.now, offer.expiresAt), countsDown: true)
-                        .monospacedDigit()
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                    .textContentType(.oneTimeCode)
+                    .focused($focus, equals: .pin)
+                    .frame(maxWidth: 160)
+                    .accessibilityIdentifier("settings.remoteTerminals.pair.pin")
                 if offer.alreadyPaired {
                     Text("This Mac is already paired with this server; pairing again keeps its permissions there.")
                         .font(.caption)
@@ -636,35 +635,57 @@ struct RemoteServerPairingCodeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 TextField("Name", text: Binding(get: { pairing.shortName }, set: { pairing.shortName = $0.lowercased() }))
-                    .disabled(isConfirming)
+                    .disabled(isSubmitting || endedMessage != nil)
                     .accessibilityIdentifier("settings.remoteTerminals.pairing.name")
-                if let problem = pairing.message ?? pairing.shortNameProblem {
+                if endedMessage == nil, let problem = pairing.shortNameProblem {
                     Text(problem)
                         .font(.caption)
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if isConfirming {
+                if isSubmitting {
                     HStack {
                         ProgressView().controlSize(.small)
-                        Text("Waiting for the server to approve…").font(.caption)
+                        Text("Checking…").font(.caption)
                     }
+                } else if endedMessage == nil {
+                    HStack(spacing: 4) {
+                        Text("Time left:")
+                        Text(timerInterval: Date.now...max(Date.now, offer.expiresAt), countsDown: true)
+                            .monospacedDigit()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                if let message = endedMessage ?? pairing.message {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.remoteTerminals.pair.message")
                 }
             }
         } buttons: {
             Button("Cancel", role: .cancel) { pairing.cancel() }
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("settings.remoteTerminals.pairing.cancel")
-            Button("Codes Match") { pairing.codesMatch() }
-                .keyboardShortcut(.defaultAction)
-                .disabled(isConfirming || pairing.shortNameProblem != nil)
-                .accessibilityIdentifier("settings.remoteTerminals.pairing.codesMatch")
+            if endedMessage != nil {
+                Button("Try Again") { pairing.tryAgain() }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("settings.remoteTerminals.pair.tryAgain")
+            } else {
+                Button("Pair") { pairing.submitPIN() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isSubmitting || pairing.pin.count != 4 || pairing.shortNameProblem != nil)
+                    .accessibilityIdentifier("settings.remoteTerminals.pair.submit")
+            }
         }
+        .defaultFocus($focus, .pin)
     }
 
-    /// `123456` as `123 456`.
-    static func grouped(_ code: String) -> String {
-        guard code.count == 6 else { return code }
-        return "\(code.prefix(3)) \(code.suffix(3))"
+    private enum Field: Hashable {
+        case pin
     }
+
+    @FocusState private var focus: Field?
 }

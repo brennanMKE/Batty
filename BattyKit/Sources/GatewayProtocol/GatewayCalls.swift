@@ -125,25 +125,26 @@ public nonisolated struct GatewayPairStart: Codable, Sendable, Equatable {
     }
 }
 
-/// A pairing in progress, for the app to show. The code crosses only the
-/// local socket, to be shown; it is never logged.
+/// A PIN pairing in progress, for the app to show. The user types the PIN the
+/// server shows; it crosses only the local socket and is never logged.
 public nonisolated struct GatewayPairingOffer: Codable, Sendable, Equatable {
     /// The gateway's handle for this pairing, not Belfry's pairing id.
     public var handle: String
     public var serverName: String
     public var serverPin: String
-    public var code: String
     public var expiresAt: Date
     /// This Mac already has the server in its store.
     public var alreadyPaired: Bool
+    /// The tries left before the server shows a new PIN.
+    public var triesLeft: Int
 
-    public init(handle: String, serverName: String, serverPin: String, code: String, expiresAt: Date, alreadyPaired: Bool) {
+    public init(handle: String, serverName: String, serverPin: String, expiresAt: Date, alreadyPaired: Bool, triesLeft: Int) {
         self.handle = handle
         self.serverName = serverName
         self.serverPin = serverPin
-        self.code = code
         self.expiresAt = expiresAt
         self.alreadyPaired = alreadyPaired
+        self.triesLeft = triesLeft
     }
 }
 
@@ -164,9 +165,9 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case remove(pin: String)
     /// Starts pairing; answered with `.pairing(offer)`.
     case pairStart(GatewayPairStart)
-    /// The user checked the code. The name is checked before the server is
-    /// told; answered with `.paired` once the server's user confirms.
-    case pairConfirm(handle: String, shortName: String?)
+    /// The user typed the PIN the server shows. The name is checked before
+    /// the server is told; answered with `.paired`. The PIN is never logged.
+    case pairSubmitPIN(handle: String, pin: String, shortName: String?)
     /// Ends the pairing on both sides; `.done` even for an unknown handle.
     case pairCancel(handle: String)
     /// A request on one of this channel's data subscriptions; answered with
@@ -200,7 +201,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .rename: "rename"
         case .remove: "remove"
         case .pairStart: "pairStart"
-        case .pairConfirm: "pairConfirm"
+        case .pairSubmitPIN: "pairSubmitPIN"
         case .pairCancel: "pairCancel"
         case .dataRequest: "dataRequest"
         case .networkChanged: "networkChanged"
@@ -213,7 +214,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
 
     public var target: GatewayServerTarget? {
         switch self {
-        case .servers, .rename, .remove, .pairStart, .pairConfirm, .pairCancel, .dataRequest, .networkChanged,
+        case .servers, .rename, .remove, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .output(let target, _, _): target
@@ -269,14 +270,30 @@ public nonisolated enum GatewayBelfryError: Codable, Sendable, Equatable {
     case limit(BelfryLimitRefusal)
 }
 
-/// `BelfryPairingError`, case for case.
+/// Why a PIN pairing failed, as the app needs to tell it apart.
 public nonisolated enum GatewayPairingError: Codable, Sendable, Equatable {
+    /// The server at the address isn't the one that offered to pair. Nothing was stored.
     case serverKeyMismatch
-    case noServerKey
-    case signingFailed
     /// The server is bound to an account and refused a pairing start without a token. Batty
-    /// never sends a token while pairing: the server's key isn't verified until the code is.
+    /// never sends a token while pairing: the server's key isn't verified until the PIN is.
     case boundToAccount
+    /// The PIN didn't match; the pairing stays open for another try.
+    case wrongPIN(triesLeft: Int)
+    /// Too many wrong tries: the server shows a new PIN, and the pairing stays open.
+    case newPIN
+    /// The server's pairing window closed.
+    case windowClosed
+    /// Pairing isn't open on the server.
+    case notOpen
+    /// Another device is pairing with the server.
+    case busy
+    case rateLimited
+    case serverStoreFailed
+    /// The server claimed the PIN matched, but its confirmation didn't verify. Nothing was
+    /// stored. A security warning, never shown as a wrong PIN.
+    case serverConfirmationFailed
+    /// The server doesn't offer PIN pairing: its Belfry is too old.
+    case serverTooOld
 }
 
 public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {

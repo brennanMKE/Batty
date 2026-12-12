@@ -178,9 +178,9 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     static let platform = ServerPlatform(os: .macOS, osVersion: "26.1.0", architecture: "arm64", hostName: "loopback")
     static let capabilities = ["host/1", "logs/1+macos"]
     /// What the server lists: once it has any stream feature or data
-    /// service of its own (every server lists `stream.geometryFirst`), those
-    /// replace the configured `capabilities`.
-    static let servedCapabilities = [ServerCapability.streamGeometryFirst]
+    /// service of its own (every server lists `stream.geometryFirst` and
+    /// `terminals.status`), those replace the configured `capabilities`.
+    static let servedCapabilities = [ServerCapability.streamGeometryFirst, ServerCapability.terminalStatus]
 
     let gateway: DeviceIdentity
     let serverIdentity: DeviceIdentity
@@ -189,7 +189,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     let server: BelfryServer
     /// Set when built with `pairing`: the server's side of pairing.
     let coordinator: PairingCoordinator?
-    /// The coordinator's clock; starts at the real time so Belfry's confirm timeout is sane.
+    /// The coordinator's clock; starts at the real time.
     let pairingClock: NowBox
     let folder = PairedServerFolder()
     let opener = GatewaySocketPairOpener()
@@ -209,10 +209,13 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
 
     /// `limits` run on a fixed clock at `now`, so retry seconds are exact. With `account`, the
     /// server is bound to its owner's account.
-    /// With `pairing`, the server can pair (its window shut until `open()`).
+    /// With `pairing`, the server can pair (its window shut until `open()`): by PIN unless
+    /// `offersPIN` is false. `claimedPairingPin` is the key the server claims while pairing, when
+    /// it isn't the one its TLS certificate carries.
     /// `prepaired: false` leaves both sides' stores without the other.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
-         pairing: PairingCoordinator.Limits? = nil, prepaired: Bool = true, dataHub: DataHub? = nil,
+         pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
+         prepaired: Bool = true, dataHub: DataHub? = nil,
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, account: AccountBinding? = nil) async throws {
         self.dataClock = dataClock
         let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets)
@@ -227,7 +230,8 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         let pairingClock = NowBox(Date())
         self.pairingClock = pairingClock
         let coordinator = pairing.map { limits in
-            PairingCoordinator(serverName: "loopback", serverPin: serverIdentity.pin, devices: devices, limits: limits,
+            PairingCoordinator(serverName: "loopback", serverPin: claimedPairingPin ?? serverIdentity.pin, devices: devices, limits: limits,
+                               serverPublicKey: offersPIN ? serverIdentity.publicKeyBytes : nil,
                                now: { pairingClock.now }, schedulesExpiry: false)
         }
         self.coordinator = coordinator
@@ -321,6 +325,19 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
 }
 
 nonisolated struct GatewayBelfryEndToEndTests {
+    @Test func removeUnpairsLocallyAndLaterCallsAreNotPaired() async throws {
+        let harness = try await EndToEndHarness()
+        #expect(await harness.call(.remove(pin: harness.target.pin)) == .success(.done))
+        guard case .success(.servers(let list)) = await harness.call(.servers) else {
+            Issue.record("expected the server list")
+            await harness.shutdown()
+            return
+        }
+        #expect(list == [])
+        #expect(await harness.call(.info(harness.target)) == .failure(.notPaired(pin: harness.target.pin)))
+        await harness.shutdown()
+    }
+
     @Test func infoAndDeviceOverMutualTLS() async throws {
         let harness = try await EndToEndHarness()
         guard case .success(.info(let info)) = await harness.call(.info(harness.target)) else {

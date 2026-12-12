@@ -16,8 +16,8 @@ Covers Batty (this repo) and Belfry (https://github.com/brennanMKE/Belfry, local
    (Preview), off by default. The website documents the preview and asks for feedback, which
    shapes 2.0.0.
 4. **Belfry gets its own Mac app** for the Macs that serve terminals (the Mac minis): it installs
-   and updates Belfry's LaunchAgent, confirms pairing codes and lists paired devices. Batty doesn't
-   need it; it's only for serving Macs.
+   and updates Belfry's LaunchAgent, shows the 4-digit pairing PIN and lists paired devices.
+   Batty doesn't need it; it's only for serving Macs.
 5. **In 2.0, BattyHost builds Belfry in as a library** (direction, to confirm when 2.0 is
    scheduled), so local and remote Tabs become one kind of terminal and any Tab can be reached
    from another Mac. Belfry stays a library inside Batty, not a separate install Batty depends on;
@@ -83,7 +83,7 @@ re-pin), #0829 (errors), #0830 (Settings servers, discovery, short names, agent 
 #0835 (OIDC sign-in, only once a server requires it). The UX is in
 `docs/design/belfry-terminals-ux.md`.
 
-What the preview includes: pairing with a 6-digit code, short names for servers, remote Tabs beside
+What the preview includes: pairing by typing the 4-digit PIN the server shows, short names for servers, remote Tabs beside
 local ones, Disconnect (⌘W) versus End Remote Terminal (⌥⌘W), observe with Take Control in the
 Tab's context menu, the Remote Terminals toolbar icon, reconnecting after network and tailnet
 changes, and `batty remote` CLI and MCP verbs with limits for agents. Not included: serving this

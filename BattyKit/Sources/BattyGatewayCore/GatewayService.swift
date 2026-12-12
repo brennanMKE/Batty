@@ -118,7 +118,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         loadKey: @escaping @Sendable () -> GatewayLoadedKey,
         openStore: @escaping @Sendable () -> Result<PairedServerStore, GatewayCallError>,
         makeClient: @escaping BelfryClientFactory = BelfryClients.live,
-        startPairing: @escaping BelfryPairingStarter = BelfryClients.livePairing,
+        startPairing: @escaping BelfryPINPairingStarter = BelfryClients.livePINPairing,
         now: @escaping @Sendable () -> Date = Date.init,
         maxResponseLength: Int = Int(GatewayFrame.maxFrameLength),
         writerHighWater: Int = 4 * 1024 * 1024,
@@ -428,9 +428,9 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             let result = switch call {
             case .pairStart(let start):
                 await pairings.start(start, clientID: clientID, identity: identity, store: store)
-            case .pairConfirm(let handle, let shortName):
-                await Self.confirmAndRefresh(
-                    await pairings.confirm(handle: handle, shortName: shortName, clientID: clientID, store: store),
+            case .pairSubmitPIN(let handle, let pin, let shortName):
+                await Self.submitAndRefresh(
+                    await pairings.submitPIN(handle: handle, pin: pin, shortName: shortName, clientID: clientID, store: store),
                     relay: relay, store: store
                 )
             case .pairCancel(let handle):
@@ -450,7 +450,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
 
     /// A new pairing's reply carries the server's details: the gateway asks the
     /// server for its `ServerInfo` first. Its failure leaves the details nil.
-    private static func confirmAndRefresh(_ result: GatewayResult, relay: GatewayRelay, store: PairedServerStore) async -> GatewayResult {
+    private static func submitAndRefresh(_ result: GatewayResult, relay: GatewayRelay, store: PairedServerStore) async -> GatewayResult {
         guard case .success(.paired(let server)) = result else { return result }
         await relay.refreshInfo(pinHex: server.pin)
         return .success(.paired(store.server(pinHex: server.pin) ?? server))

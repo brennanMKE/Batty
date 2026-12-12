@@ -38,7 +38,7 @@ Batty Beta and Belfry Beta only:
 
 - Anything from Batty or Belfry (Prod).
 - `device.key` or any private key.
-- Tokens, pairing codes or full pins. A redaction pass replaces anything that looks like one.
+- Tokens, pairing PINs or full pins. A redaction pass replaces anything that looks like one.
 - Terminal output or scrollback, Session content, environment variables.
 
 It only reads. It doesn't start, stop or change Batty, its helpers or its LaunchAgents.

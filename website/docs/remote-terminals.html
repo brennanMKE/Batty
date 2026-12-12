@@ -34,7 +34,7 @@
         <p>Install <strong>Belfry.app</strong> on the Mac that will serve terminals. Belfry.app 0.1.0 download: coming with Batty 1.6.0. It is a menu bar app that runs <code>belfry-host</code>, the program that serves the terminals:</p>
         <ul>
             <li><strong>Settings…</strong> › <strong>Run belfry-host at login</strong> keeps it running. <strong>Start Server</strong>, <strong>Stop Server…</strong> and <strong>Restart Server</strong> are in the menu; Restart keeps every shell running.</li>
-            <li><strong>Pair a Device…</strong> opens pairing and shows each request with its code.</li>
+            <li><strong>Pair a Device…</strong> opens the Pair a Device window, which opens pairing and shows the 4-digit PIN to type on the other Mac.</li>
             <li><strong>Devices…</strong> lists the Macs paired with it, and lets you unpair one.</li>
             <li><strong>Status…</strong> and Settings show what it is serving and its limits.</li>
         </ul>
@@ -42,9 +42,9 @@
         <h2 id="turn-it-on-and-pair">Turn it on and pair</h2>
         <ol>
             <li>Open <strong>Settings › Advanced › Remote Terminals (Preview)</strong> and turn on <strong>Open terminals on other Macs</strong>. This starts a background helper, and macOS may show a notification that a background item was added. If macOS needs your approval, Settings says &quot;Allow Batty in System Settings › General › Login Items.&quot; with an <strong>Open Login Items</strong> button.</li>
-            <li>On the server, choose <strong>Pair a Device…</strong> in Belfry&#x27;s menu and open pairing.</li>
+            <li>On the server, open pairing: choose <strong>Pair a Device…</strong> in Belfry&#x27;s menu, or run <code>belfry pair</code> there (<code>belfry pair --instance beta</code> for Belfry Beta).</li>
             <li>In Batty, click <strong>Add Server…</strong>. Enter the server&#x27;s <strong>Address</strong> (a host name, a Tailscale name such as <code>gordon.tail1234.ts.net</code>, or <code>localhost</code> for this Mac), its <strong>Port</strong>, and <strong>This Mac&#x27;s name</strong>, which the server shows when you pair. Click <strong>Pair</strong>.</li>
-            <li>Batty shows a 6-digit code. Check that the server shows the same code, approve it there, and click <strong>Codes Match</strong> in Batty.</li>
+            <li>Batty asks for the 4-digit PIN the server shows. Type it and click <strong>Pair</strong>. After three wrong tries the server shows a new PIN; pairing stays open for 2 minutes. If it times out, click <strong>Try Again</strong>.</li>
         </ol>
         <p>Each Paired Server has a <strong>short name</strong>, shown in menus, Tab chips and lists. It is this Mac&#x27;s own name for the server and is never sent to it: 1 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit. Batty suggests one from the address, and you can change it while pairing.</p>
         <p>Under <strong>Paired Servers</strong>, each server&#x27;s <strong>Actions</strong> menu (or right-click the server) has:</p>

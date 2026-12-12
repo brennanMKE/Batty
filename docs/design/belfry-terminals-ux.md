@@ -101,7 +101,7 @@ off, nothing below exists.
 | Term | Meaning |
 |---|---|
 | **Belfry server** | A machine that serves terminals over Belfry. Everywhere it appears by its **short name** (`gordon`). Menu titles don't name it. The bare word "Servers" is never used as a title: it already means the **Servers list** of dev servers. |
-| **Paired server** | A Belfry server this Mac has paired with (6-digit code). |
+| **Paired server** | A Belfry server this Mac has paired with (by typing the 4-digit PIN it shows, #0936). |
 | **Short name** | The user's own name for a paired server on this Mac: `a-z`, `0-9`, `-`. Set at pairing, changed with Rename…. Shown everywhere and accepted by `--server`. Stored by Batty, never sent to the server. |
 | **Remote Tab** | A Tab whose Terminal Session lives on a paired server. "Local Tab" is every other terminal Tab. |
 | **Remote Terminal** | A terminal running on a Paired Server, shown in a Tab of an ordinary Session, whether or not a Tab shows it right now. Used in **New Remote Terminal** and **End Remote Terminal**; lists and the toolbar icon say **Remote Terminals**. Never "Remote Terminal": a Batty **Session** is the Sidebar item (#0858). |
@@ -139,14 +139,14 @@ that name wherever a server is named:**
 
 **Setting it.**
 
-- **At pairing.** The pairing sheet has a **Name** field above the code, already filled in, so
-  pairing still takes no typing:
+- **At pairing.** The pairing sheet has a **Name** field below the PIN, already filled in, so
+  pairing takes no typing beyond the PIN (#0936; it replaced the 6-digit code comparison):
 
-  > **Pair with gordon.tail1234.ts.net**
+  > **Enter the PIN shown on gordon.tail1234.ts.net**
+  > [• • • •]
   > Name: [gordon]
-  > 482 913
-  > Check that the other Mac shows the same code.
-  > [Cancel] [Codes Match]
+  > Time left: 1:58
+  > [Cancel] [Pair]
 
 - **Later.** Settings › Remote Terminals › server row › **Rename…** (an inline edit of the name),
   or `batty remote servers rename <old> <new>`. A rename takes effect at once in every chip, menu
@@ -1217,10 +1217,11 @@ Settings › Advanced › **Remote Terminals (Preview)**, top to bottom:
    take over any of them from the toolbar.* (Q8 part A; the default is open question 3.)
 8. (With Q8 part B, later) Toggle **Show agent terminals when they need me**, off.
 
-**Pairing sheet (#0831):** *Pair with gordon.tail1234.ts.net*, a **Name** field filled in with the
-default short name (`gordon`), the six digits large in two groups of three, *Check that the other
-Mac shows the same code*, a countdown, [Cancel] [Codes Match]. Then *Waiting for gordon to
-confirm…*. See "Short names for servers".
+**Pairing sheet (#0831, PIN since #0936):** *Enter the PIN shown on gordon.tail1234.ts.net*, a large
+4-digit field, a **Name** field filled in with the default short name (`gordon`), a countdown,
+[Cancel] [Pair]. Then *Checking…*. A wrong PIN clears the field and says how many tries are left;
+after three, the server shows a new PIN. A timeout or another failure ends with [Try Again]. See
+"Short names for servers".
 
 How it ties to the flows above:
 

@@ -38,8 +38,8 @@ nonisolated final class GatedGatewayCalls: GatewayCalling, @unchecked Sendable {
 @MainActor
 struct RemoteServerPairingModelTests {
     static let address = GatewayServerAddress(kind: .manual, host: "localhost", port: 7632)
-    static let offer = GatewayPairingOffer(handle: "h1", serverName: "Gordon", serverPin: "aa11", code: "123456",
-                                           expiresAt: Date(timeIntervalSince1970: 120), alreadyPaired: false)
+    static let offer = GatewayPairingOffer(handle: "h1", serverName: "Gordon", serverPin: "aa11",
+                                           expiresAt: Date(timeIntervalSince1970: 120), alreadyPaired: false, triesLeft: 3)
     static let paired = GatewayPairedServer(pin: "aa11", name: "Gordon", pairedAt: Date(timeIntervalSince1970: 0), lastConnectedAt: nil,
                                             addresses: [address], lastWorkingAddress: nil, shortName: "gordon-2")
 
@@ -63,9 +63,9 @@ struct RemoteServerPairingModelTests {
         await awaitMainQueueBoundedValue { await task.value }
     }
 
-    /// Starts pairing and returns once the code shows (the expiry timer is
-    /// set right after, so its registration is the signal).
-    private func showCode(_ request: RemoteServerPairingRequest) async -> Task<RemoteServerPairingOutcome, Never> {
+    /// Starts pairing and returns once the PIN is asked for (the expiry timer
+    /// is set right after, so its registration is the signal).
+    private func enterPIN(_ request: RemoteServerPairingRequest) async -> Task<RemoteServerPairingOutcome, Never> {
         let model = model
         let task = Task { await model.startPairing(request) }
         #expect(await clock.waitForSleepers(1))
@@ -73,9 +73,9 @@ struct RemoteServerPairingModelTests {
         return task
     }
 
-    @Test func startShowsTheOfferAndASuggestedUniqueName() async {
-        let task = await showCode(request())
-        #expect(model.phase == .showingCode(Self.offer))
+    @Test func startAsksForThePINWithASuggestedUniqueName() async {
+        let task = await enterPIN(request())
+        #expect(model.phase == .enteringPIN(Self.offer))
         #expect(model.shortName == "gordon-2")
         #expect(model.shortNameProblem == nil)
         model.cancel()
@@ -83,30 +83,19 @@ struct RemoteServerPairingModelTests {
     }
 
     @Test func theTypedNameWinsAndARePairKeepsItsStoredName() async {
-        var task = await showCode(request(shortName: "mini"))
+        var task = await enterPIN(request(shortName: "mini"))
         #expect(model.shortName == "mini")
         model.cancel()
         _ = await outcome(of: task)
         _ = await calls.received.next()
-        task = await showCode(request(known: ["aa11": "joe"]))
+        task = await enterPIN(request(known: ["aa11": "joe"]))
         #expect(model.shortName == "joe")
         model.cancel()
         _ = await outcome(of: task)
     }
 
-    @Test func codesMatchSendsConfirmAndPairedEndsThePairing() async {
-        let confirm = calls.gate("pairConfirm")
-        let task = await showCode(request())
-        model.codesMatch()
-        #expect(model.phase == .confirming(Self.offer))
-        #expect(await calls.received.next() == .pairConfirm(handle: "h1", shortName: "gordon-2"))
-        confirm.put(.success(.paired(Self.paired)))
-        #expect(await outcome(of: task) == .paired)
-        #expect(model.phase == .idle)
-    }
-
     @Test func cancelSendsPairCancelWithTheHandle() async {
-        let task = await showCode(request())
+        let task = await enterPIN(request())
         model.cancel()
         #expect(await outcome(of: task) == .cancelled)
         #expect(model.phase == .idle)
@@ -132,55 +121,15 @@ struct RemoteServerPairingModelTests {
         #expect(model.phase == .idle)
     }
 
-    @Test func expiryCancelsAndSaysTheWindowClosed() async {
-        let task = await showCode(request())
-        #expect(await clock.advance(by: .seconds(120)) == 1)
-        #expect(await outcome(of: task) == .failed("The pairing window closed. Open pairing on the server again, then try again."))
-        #expect(await calls.received.next() == .pairCancel(handle: "h1"))
-    }
-
-    @Test func expiryDoesNotCutOffConfirming() async {
-        let confirm = calls.gate("pairConfirm")
-        let task = await showCode(request())
-        model.codesMatch()
-        #expect(await clock.advance(by: .seconds(300)) == 0)
-        #expect(model.phase == .confirming(Self.offer))
-        _ = await calls.received.next()
-        confirm.put(.success(.paired(Self.paired)))
-        #expect(await outcome(of: task) == .paired)
-    }
-
-    @Test func rejectionShowsTheMappedMessage() async {
-        calls.answer("pairConfirm", with: .failure(.belfry(.http(status: 409, message: "pairing was rejected on the server"))))
-        let task = await showCode(request())
-        model.codesMatch()
-        #expect(await outcome(of: task) == .failed("Pairing with Gordon didn't finish: pairing was rejected on the server."))
-    }
-
-    @Test func aRefusedNameReturnsToTheCodeWithTheReason() async {
-        let confirm = calls.gate("pairConfirm")
-        let task = await showCode(request())
-        model.codesMatch()
-        _ = await calls.received.next()
-        confirm.put(.failure(.nameTaken(name: "gordon-2")))
-        // Back on the code step, the expiry timer is set again: the signal the reply was handled.
-        #expect(await clock.waitForSleepers(1))
-        #expect(model.phase == .showingCode(Self.offer))
-        #expect(model.message == "Another server is already called gordon-2.")
-        model.shortName = "mini"
-        #expect(model.message == nil)
-        model.cancel()
-        #expect(await outcome(of: task) == .cancelled)
-    }
-
-    @Test func anInvalidOrTakenNameDisablesCodesMatch() async {
-        let task = await showCode(request())
+    @Test func anInvalidOrTakenNameDisablesPair() async {
+        let task = await enterPIN(request())
         model.shortName = "-bad"
         #expect(model.shortNameProblem == RemoteServersModel.invalidNameMessage)
         model.shortName = "gordon"
         #expect(model.shortNameProblem == "Another server is already called gordon.")
-        model.codesMatch()
-        #expect(model.phase == .showingCode(Self.offer))
+        model.pin = "1234"
+        model.submitPIN()
+        #expect(model.phase == .enteringPIN(Self.offer))
         #expect(calls.received.buffered.isEmpty)
         model.cancel()
         _ = await outcome(of: task)
@@ -189,10 +138,12 @@ struct RemoteServerPairingModelTests {
     @Test func startFailuresSayWhatToDo() async {
         let cases: [(GatewayCallError, String)] = [
             (.transport(domain: NSURLErrorDomain, code: -1206, message: "certificate required"),
-             "Couldn't start pairing with localhost:7632. Open pairing on the server first (for example, run belfry-beta pair there), then try again."),
+             "Couldn't start pairing with localhost:7632. Open pairing on the server first (for example, run belfry pair --instance beta there), then try again."),
             (.transport(domain: NSURLErrorDomain, code: -1004, message: "refused"),
              "Can't reach localhost:7632. Check the address, and that Belfry is running there."),
-            (.pairing(.serverKeyMismatch), "The server at this address isn't the one that offered to pair. Nothing was paired."),
+            (.pairing(.serverTooOld), "This server is too old to pair; update Belfry."),
+            (.pairing(.notOpen), "Pairing isn't open on localhost:7632. Run belfry pair there, or choose Pair a Device… in Belfry's menu, then try again."),
+            (.pairing(.serverKeyMismatch), "The server at this address isn't the one that offered to pair, so something between this Mac and the server may be intercepting the connection. Nothing was paired."),
             (.belfry(.http(status: 429, message: "too many pairing attempts; open pairing again on the server")),
              "Too many pairing attempts. Open pairing again on localhost:7632."),
         ]
@@ -209,5 +160,187 @@ struct RemoteServerPairingModelTests {
         let prod = GatewayServerAddress(kind: .manual, host: "gordon.local", port: 7622)
         let message = RemoteServerPairingModel.startMessage(for: .transport(domain: NSURLErrorDomain, code: -1205, message: "x"), address: prod)
         #expect(message == "Couldn't start pairing with gordon.local:7622. Open pairing on the server first, then try again.")
+    }
+
+    // MARK: - PIN pairing
+
+    /// Returns once the model's phase is `expected`: each change of `phase`
+    /// is the signal to look again, bounded by the main-queue progress guard.
+    private func phase(_ expected: RemoteServerPairingModel.Phase) async -> Bool {
+        let model = model
+        return await awaitMainQueueBoundedValue { @MainActor in
+            while model.phase != expected {
+                await withCheckedContinuation { (changed: CheckedContinuation<Void, Never>) in
+                    withObservationTracking { _ = model.phase } onChange: { changed.resume() }
+                }
+            }
+            return true
+        } ?? false
+    }
+
+    private func typePIN(_ pin: String) {
+        model.pin = pin
+    }
+
+    @Test func pinFieldKeepsOnlyFourDigits() async {
+        let task = await enterPIN(request())
+        typePIN("1a2b")
+        #expect(model.pin == "12")
+        typePIN("123456")
+        #expect(model.pin == "1234")
+        typePIN("١٢")
+        #expect(model.pin == "")
+        model.cancel()
+        _ = await outcome(of: task)
+    }
+
+    @Test func pairNeedsFourDigitsAndAValidName() async {
+        let task = await enterPIN(request())
+        typePIN("123")
+        model.submitPIN()
+        #expect(model.phase == .enteringPIN(Self.offer))
+        typePIN("1234")
+        model.shortName = "gordon"
+        model.submitPIN()
+        #expect(model.phase == .enteringPIN(Self.offer))
+        #expect(calls.received.buffered.isEmpty)
+        model.cancel()
+        _ = await outcome(of: task)
+    }
+
+    @Test func rightPINEndsPaired() async {
+        let submit = calls.gate("pairSubmitPIN")
+        let task = await enterPIN(request())
+        typePIN("0420")
+        model.submitPIN()
+        #expect(model.phase == .submittingPIN(Self.offer))
+        typePIN("9999")
+        #expect(model.pin == "0420")
+        #expect(await calls.received.next() == .pairSubmitPIN(handle: "h1", pin: "0420", shortName: "gordon-2"))
+        submit.put(.success(.paired(Self.paired)))
+        #expect(await outcome(of: task) == .paired)
+        #expect(model.phase == .idle)
+        #expect(model.pin == "")
+    }
+
+    private func submitAndAnswer(_ result: Result<GatewayReply, GatewayCallError>, pin: String = "1111") async {
+        let submit = calls.gate("pairSubmitPIN")
+        typePIN(pin)
+        model.submitPIN()
+        _ = await calls.received.next()
+        submit.put(result)
+    }
+
+    @Test func wrongPINClearsTheFieldAndSaysTriesLeft() async {
+        let task = await enterPIN(request())
+        await submitAndAnswer(.failure(.pairing(.wrongPIN(triesLeft: 2))))
+        // Back on the PIN step, the expiry timer is set again: the signal the reply was handled.
+        #expect(await clock.waitForSleepers(1))
+        #expect(model.phase == .enteringPIN(Self.offer))
+        #expect(model.pin == "")
+        #expect(model.message == "That PIN didn't match. 2 tries left.")
+        typePIN("4")
+        #expect(model.message == nil)
+        model.cancel()
+        _ = await outcome(of: task)
+    }
+
+    @Test func oneTryLeftIsSingular() async {
+        let task = await enterPIN(request())
+        await submitAndAnswer(.failure(.pairing(.wrongPIN(triesLeft: 1))))
+        #expect(await clock.waitForSleepers(1))
+        #expect(model.message == "That PIN didn't match. 1 try left.")
+        model.cancel()
+        _ = await outcome(of: task)
+    }
+
+    @Test func newPINSaysANewPINIsShowing() async {
+        let task = await enterPIN(request())
+        await submitAndAnswer(.failure(.pairing(.newPIN)))
+        #expect(await clock.waitForSleepers(1))
+        #expect(model.phase == .enteringPIN(Self.offer))
+        #expect(model.pin == "")
+        #expect(model.message == "Too many tries. A new PIN is showing on Gordon.")
+        model.cancel()
+        _ = await outcome(of: task)
+    }
+
+    @Test func aRefusedNameReturnsToPINEntryKeepingThePIN() async {
+        let task = await enterPIN(request())
+        await submitAndAnswer(.failure(.nameTaken(name: "gordon-2")), pin: "0420")
+        #expect(await clock.waitForSleepers(1))
+        #expect(model.phase == .enteringPIN(Self.offer))
+        #expect(model.pin == "0420")
+        #expect(model.message == "Another server is already called gordon-2.")
+        model.cancel()
+        _ = await outcome(of: task)
+    }
+
+    @Test func windowClosedEndsWithTryAgain() async {
+        let task = await enterPIN(request())
+        await submitAndAnswer(.failure(.pairing(.windowClosed)))
+        let message = "Pairing timed out. Open pairing on the server and try again."
+        #expect(await phase(.pinEnded(Self.offer, message: message)))
+        model.cancel()
+        #expect(await outcome(of: task) == .cancelled)
+        #expect(calls.received.buffered.isEmpty)
+    }
+
+    @Test func expiryDuringPINEntryEndsWithTryAgain() async {
+        let task = await enterPIN(request())
+        #expect(await clock.advance(by: .seconds(120)) == 1)
+        #expect(await calls.received.next() == .pairCancel(handle: "h1"))
+        #expect(model.phase == .pinEnded(Self.offer, message: "Pairing timed out. Open pairing on the server and try again."))
+        model.cancel()
+        #expect(await outcome(of: task) == .cancelled)
+    }
+
+    @Test func tryAgainStartsANewPairingOnTheSameSheet() async {
+        let task = await enterPIN(request())
+        model.shortName = "mini"
+        #expect(await clock.advance(by: .seconds(120)) == 1)
+        _ = await calls.received.next()
+        let fresh = GatewayPairingOffer(handle: "h3", serverName: "Gordon", serverPin: "aa11",
+                                        expiresAt: Date(timeIntervalSince1970: 300), alreadyPaired: false, triesLeft: 3)
+        calls.answer("pairStart", with: .success(.pairing(fresh)))
+        model.tryAgain()
+        #expect(model.phase == .starting)
+        #expect(await calls.received.next() == .pairStart(GatewayPairStart(address: Self.address, deviceName: "Cameron")))
+        #expect(await clock.waitForSleepers(1))
+        #expect(model.phase == .enteringPIN(fresh))
+        #expect(model.shortName == "mini")
+        let submit = calls.gate("pairSubmitPIN")
+        typePIN("0420")
+        model.submitPIN()
+        #expect(await calls.received.next() == .pairSubmitPIN(handle: "h3", pin: "0420", shortName: "mini"))
+        submit.put(.success(.paired(Self.paired)))
+        #expect(await outcome(of: task) == .paired)
+    }
+
+    @Test func cancelDuringPINEntrySendsPairCancel() async {
+        let task = await enterPIN(request())
+        typePIN("12")
+        model.cancel()
+        #expect(await outcome(of: task) == .cancelled)
+        #expect(await calls.received.next() == .pairCancel(handle: "h1"))
+        #expect(model.phase == .idle)
+        #expect(model.pin == "")
+    }
+
+    @Test func submitResultAfterCancelIsIgnored() async {
+        let submit = calls.gate("pairSubmitPIN")
+        let task = await enterPIN(request())
+        typePIN("0420")
+        model.submitPIN()
+        _ = await calls.received.next()
+        model.cancel()
+        #expect(await outcome(of: task) == .cancelled)
+        #expect(await calls.received.next() == .pairCancel(handle: "h1"))
+        submit.put(.failure(.pairing(.wrongPIN(triesLeft: 2))))
+        // Whenever the stale reply lands, it finds the pairing gone and changes nothing.
+        let model = model
+        _ = await awaitMainQueueBoundedValue { @MainActor in model.phase }
+        #expect(model.phase == .idle)
+        #expect(model.message == nil)
     }
 }

@@ -171,7 +171,7 @@ The actual running terminal — one libghostty surface with a PTY, a shell proce
 
 ## Paired Server
 
-- **Definition:** a Belfry server (a machine serving terminals over Belfry) that this Mac paired with in Settings › Advanced › Remote Terminals (Preview) › Add Server…, after confirming the same 6-digit code on both sides. "Belfry server" is the general term; a "Paired Server" is one this Mac has paired with.
+- **Definition:** a Belfry server (a machine serving terminals over Belfry) that this Mac paired with in Settings › Advanced › Remote Terminals (Preview) › Add Server…, by typing the 4-digit PIN the server shows. "Belfry server" is the general term; a "Paired Server" is one this Mac has paired with.
 - **Identity:** a **short name** (`[a-z0-9-]`, unique case-insensitively; this Mac's own name for it, never sent to the server; shown in menus, chips and lists), a **pin** (its key identity) and addresses (for example a Tailscale host).
 - **Persisted:** stored by BattyGateway.
 - Not the same as a dev **Server** in Batty's servers list.

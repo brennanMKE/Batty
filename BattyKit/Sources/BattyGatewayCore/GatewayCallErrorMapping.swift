@@ -28,17 +28,23 @@ extension GatewayBelfryError {
     }
 }
 
-extension GatewayPairingError {
-    public nonisolated init(_ error: BelfryPairingError) {
-        switch error {
-        case .serverKeyMismatch: self = .serverKeyMismatch
-        case .noServerKey: self = .noServerKey
-        case .signingFailed: self = .signingFailed
+extension GatewayCallError {
+    public nonisolated init(_ failure: GatewayPINPairingFailure) {
+        switch failure {
+        case .wrongPIN(let triesLeft): self = .pairing(.wrongPIN(triesLeft: triesLeft))
+        case .newPIN: self = .pairing(.newPIN)
+        case .expired: self = .pairing(.windowClosed)
+        case .notOpen: self = .pairing(.notOpen)
+        case .busy: self = .pairing(.busy)
+        case .notOffered: self = .pairing(.serverTooOld)
+        case .rateLimited: self = .pairing(.rateLimited)
+        case .storeFailed: self = .pairing(.serverStoreFailed)
+        case .serverConfirmationFailed: self = .pairing(.serverConfirmationFailed)
+        case .serverKeyMismatch: self = .pairing(.serverKeyMismatch)
+        case .http(let status, let reason): self = .belfry(.http(status: status, message: reason))
         }
     }
-}
 
-extension GatewayCallError {
     /// URL loading's errors arrive as `URLError`/`NSError`; those domains are
     /// transport failures.
     nonisolated static let transportDomains: Set<String> = [
@@ -52,8 +58,8 @@ extension GatewayCallError {
             self = .signInRequired(error.needed)
         } else if let error = error as? BelfryClientError {
             self = .belfry(GatewayBelfryError(error))
-        } else if let error = error as? BelfryPairingError {
-            self = .pairing(GatewayPairingError(error))
+        } else if let failure = error as? GatewayPINPairingFailure {
+            self.init(failure)
         } else if let error = error as? FilePairedDeviceStore.Error {
             switch error {
             case .unreadable(let message): self = .storeUnreadable(reason: message)

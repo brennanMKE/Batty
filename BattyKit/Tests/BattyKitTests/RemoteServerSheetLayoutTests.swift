@@ -32,8 +32,8 @@ struct RemoteServerSheetLayoutTests {
     }
 
     private func offer(alreadyPaired: Bool) -> GatewayPairingOffer {
-        GatewayPairingOffer(handle: "h1", serverName: "Brennan's Mac mini M4 in the upstairs office", serverPin: "aa11", code: "123456",
-                            expiresAt: Date(timeIntervalSince1970: 4_000_000_000), alreadyPaired: alreadyPaired)
+        GatewayPairingOffer(handle: "h1", serverName: "Brennan's Mac mini M4 in the upstairs office", serverPin: "aa11",
+                            expiresAt: Date(timeIntervalSince1970: 4_000_000_000), alreadyPaired: alreadyPaired, triesLeft: 3)
     }
 
     @Test func addFormStaysAtTheSheetWidthWithALongHostAndError() {
@@ -70,10 +70,10 @@ struct RemoteServerSheetLayoutTests {
         #expect(minX >= label + 20)
     }
 
-    @Test func pairingCodeStepStaysAtTheSheetWidthWithTheAlreadyPairedCaption() {
+    @Test func pairingPINStepStaysAtTheSheetWidthWithTheAlreadyPairedCaption() {
         let model = pairing()
-        let paired = size(RemoteServerPairingCodeView(pairing: model, offer: offer(alreadyPaired: true)))
-        let fresh = size(RemoteServerPairingCodeView(pairing: model, offer: offer(alreadyPaired: false)))
+        let paired = size(RemoteServerPairingPINView(pairing: model, offer: offer(alreadyPaired: true)))
+        let fresh = size(RemoteServerPairingPINView(pairing: model, offer: offer(alreadyPaired: false)))
         #expect(abs(paired.width - Self.width) <= 1)
         #expect(paired.height > fresh.height)
     }
