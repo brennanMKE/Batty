@@ -1,6 +1,7 @@
 // OutputModeTracker.swift
 
 import Foundation
+import HostProtocol
 
 /// Watches a Terminal Session's output for the state a raw replay of the ring
 /// can lose (#0696 Phase 3): DEC private modes, whether the alternate screen
@@ -157,9 +158,9 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
 
     /// What to send on attach instead of the raw ring. `ring` holds the
     /// newest bytes, ending at `position`. With the alternate screen up,
-    /// only the bytes since it was entered; otherwise the ring, cut after its
-    /// first newline when older output was dropped (so it doesn't start
-    /// mid-sequence). Then the tracked modes are re-asserted, because their
+    /// only the bytes since it was entered; otherwise the ring, cut after the
+    /// string payload or line it starts in when older output was dropped (so
+    /// it doesn't start mid-sequence; see `ReplayBoundary`). Then the tracked modes are re-asserted, because their
     /// last set or reset may have fallen out of the ring.
     public func replay(of ring: Data) -> Data {
         let ringStart = position - UInt64(ring.count)
@@ -179,12 +180,9 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
         return body
     }
 
-    /// A line rarely runs past this; with no newline in it, the ring is
-    /// sent whole rather than dropped.
-    static let trimSearchLimit = 64 * 1024
-
+    /// The ring without the partial payload or line at its front; whole when
+    /// neither ends within reach.
     static func trimmed(_ ring: Data) -> Data {
-        guard let newline = ring.prefix(trimSearchLimit).firstIndex(of: 0x0A) else { return ring }
-        return ring.subdata(in: ring.index(after: newline)..<ring.endIndex)
+        ReplayBoundary.trimmed(ring, newlineFallback: true)
     }
 }

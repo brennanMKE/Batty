@@ -4,6 +4,7 @@ import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import GhosttyTerminal
+import HostProtocol
 import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteTerminalBridge")
@@ -203,6 +204,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var streamRefusal: StreamRefusal?
     private var streamSentSavedOffset = false
     private var streamPositionKnown = false
+    /// The server dropped the front of its buffer: Batty never asks for
+    /// `resume`, so a `replayPosition` start past 0 means only that.
+    private var streamStartsMidStream = false
     private var streamDroppedBytes: UInt64?
     private var missedOutput: RemoteMissedOutput?
     /// The server refused a `since`; after the second, attaches send none.
@@ -692,6 +696,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             streamSince = sinceDisabled ? nil : (outputOffset ?? 0)
             streamSentSavedOffset = !sinceDisabled && outputOffset != nil
             streamPositionKnown = false
+            streamStartsMidStream = false
             streamDroppedBytes = nil
             streamOffset = nil
             streamRefusal = nil
@@ -857,6 +862,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             lock.withLock {
                 guard isCurrentLocked(generation) else { return }
                 streamPositionKnown = true
+                streamStartsMidStream = position.start > 0
                 streamOffset = position.start
                 // Only an offset this Tab saw can be missed; a first attach's 0 can't.
                 streamDroppedBytes = streamSentSavedOffset && position.truncated ? position.droppedBytes : nil
@@ -868,10 +874,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if streamPositionKnown { streamOffset? += UInt64(data.count) }
             }
         case .replayEnd:
-            let ready = lock.withLock { () -> (Data?, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot)? in
+            let ready = lock.withLock { () -> (Data?, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot, Int)? in
                 guard isCurrentLocked(generation) else { return nil }
                 var replay = hasAttached ? Self.reset : Data()
-                replay.append(pendingReplay)
+                // A server that cut its buffer at any byte (Belfry before
+                // 642e03a) can start inside a string payload, which would
+                // print as text. Only the string rule: a server that already
+                // starts at a line or sequence loses nothing to it.
+                // `streamOffset` counted every byte sent, so it stays exact.
+                let skipped = streamStartsMidStream ? ReplayBoundary.dropCount(pendingReplay, newlineFallback: false) : 0
+                replay.append(pendingReplay.dropFirst(skipped))
                 pendingReplay = Data()
                 // The surface must have the controller's grid first; a
                 // controller's own grid is the surface's.
@@ -910,9 +922,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 takingControl = false
                 if role == .observer { lookUpControlLocked(generation: generation) }
                 let resize = role == .controller ? viewport.flatMap { grid in streamHandle.map { (grid, $0) } } : nil
-                return (holds ? nil : replay, resize, snapshotLocked())
+                return (holds ? nil : replay, resize, snapshotLocked(), skipped)
             }
-            guard let (replay, resize, snapshot) = ready else { return }
+            guard let (replay, resize, snapshot, skipped) = ready else { return }
+            if skipped > 0 {
+                logger.notice("\(self.logLabel, privacy: .public) replay started inside a string payload; skipped \(skipped, privacy: .public) bytes")
+            }
             if let replay {
                 sink.discardPendingOutput()
                 if !replay.isEmpty { sink.receiveReplay(replay) }

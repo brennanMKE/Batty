@@ -1870,3 +1870,84 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(try await a.nextOpen().role == .observer)
     }
 }
+
+// MARK: - Replay starting mid-payload (#0940)
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static let base64Tail = Data(repeating: UInt8(ascii: "Q"), count: 100 * 1024)
+    static let afterPayload = Data("\u{1B}_Gm=0;QUJD\u{1B}\\prompt$ ".utf8)
+
+    private func replayed(_ harness: Harness) -> Data? {
+        for call in harness.sink.calls.reversed() {
+            if case .replay(let data) = call { return data }
+        }
+        return nil
+    }
+
+    @Test func replayStartingInsideApcBeginsAfterItsTerminator() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        let payload = Self.base64Tail + Data([0x1B, 0x5C]) + Self.afterPayload
+        let start: UInt64 = 4096
+        let end = start + UInt64(payload.count)
+        open.events(.frame(.replayPosition(ReplayPosition(start: start, end: end, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replay(payload.prefix(60 * 1024))))
+        open.events(.frame(.replay(payload.dropFirst(60 * 1024))))
+        open.events(.frame(.replayEnd))
+        #expect(replayed(harness) == Self.afterPayload)
+        harness.bridge.reattach(role: .controller)
+        #expect(try await harness.nextOpen().since == end)
+    }
+
+    @Test func replayStartingInsideOscBeginsAfterItsTerminator() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        let payload = Data("ze=9;inline=1:QUJDREVGR0hJ\u{07}".utf8) + Self.afterPayload
+        open.events(.frame(.replayPosition(ReplayPosition(start: 20, end: 20 + UInt64(payload.count), truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replay(payload)))
+        open.events(.frame(.replayEnd))
+        #expect(replayed(harness) == Self.afterPayload)
+    }
+
+    /// The fixture has a terminator early and starts with neither a newline
+    /// nor a terminator, so a guard that ran by mistake would visibly cut.
+    static let uncut = Data("x=1\u{1B}\\ more\nprompt$ ".utf8)
+
+    @Test func replayFromOffsetZeroPassesThroughUnchanged() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: UInt64(Self.uncut.count), truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replay(Self.uncut)))
+        open.events(.frame(.replayEnd))
+        #expect(replayed(harness) == Self.uncut)
+    }
+
+    @Test func replayWithoutPositionPassesThroughUnchanged() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replay(Self.uncut)))
+        open.events(.frame(.replayEnd))
+        #expect(replayed(harness) == Self.uncut)
+    }
+
+    @Test func reattachReplayKeepsResetBeforeTrimmedReplay() async throws {
+        let harness = Harness()
+        let first = try await liveWithPositionAtZero(harness)
+        harness.bridge.reattach(role: .controller)
+        let second = try await harness.nextOpen()
+        harness.sink.reset()
+        let payload = Data("QUJDREVG\u{1B}\\".utf8) + Self.afterPayload
+        second.events(.frame(.replayPosition(ReplayPosition(start: 8, end: 8 + UInt64(payload.count), truncated: true, droppedBytes: 8))))
+        second.events(.frame(.replay(payload)))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Self.afterPayload)])
+        _ = first
+    }
+
+    private func liveWithPositionAtZero(_ harness: Harness) async throws -> FakeRemoteChannel.Open {
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 0, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replayEnd))
+        return open
+    }
+}

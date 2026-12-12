@@ -1,12 +1,12 @@
 {
-  "originHash" : "5e4a306dc8d47590973d67523f8dc6527a13366c75532655dc7db96e66b6e2d8",
+  "originHash" : "af158df3343a72a0182ec31a973c2f0f8e7a2d78fce9ca4bc8e39ba8898bc7b3",
   "pins" : [
     {
       "identity" : "belfry",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/Belfry",
       "state" : {
-        "revision" : "24716c1fcc56effad5efe1b029da5a89f3ec971a"
+        "revision" : "642e03a49f77c0a6e67b20e9ad9daa7505053379"
       }
     },
     {
@@ -23,7 +23,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/libghostty-spm",
       "state" : {
-        "revision" : "8ff236469d998750e343f264deea0a101aa74941"
+        "revision" : "3308448ba4bd01eb0227f28b8b449197bf000d96"
       }
     },
     {

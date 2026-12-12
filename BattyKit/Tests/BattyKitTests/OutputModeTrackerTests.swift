@@ -80,4 +80,11 @@ nonisolated struct OutputModeTrackerTests {
         let ring = Data(Data(stream.utf8).suffix(5))
         #expect(String(decoding: state.replay(of: ring), as: UTF8.self) == "\u{1B}[?1004h\u{1B}[?2004h")
     }
+
+    @Test func trimmedRingInsideApcSkipsToTheTerminator() {
+        let stream = "\u{1B}_Ga=T,m=1;" + String(repeating: "Q", count: 2000) + "\u{1B}\\line one\nprompt$ "
+        let state = tracker(stream)
+        let ring = Data(Data(stream.utf8).dropFirst(100))
+        #expect(String(decoding: state.replay(of: ring), as: UTF8.self) == "line one\nprompt$ ")
+    }
 }
