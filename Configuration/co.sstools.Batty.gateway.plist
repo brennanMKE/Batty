@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	#0827, #0838: Prod's Remote Terminals LaunchAgent (BattyGateway), the
+	only process holding this Mac's Belfry device key. Beta's is
+	co.sstools.Batty.beta.gateway.plist. Registered only from Settings when
+	the user opts in.
+
+	Four strings must stay byte-identical (the broker's "four-string rule"):
+	this filename (minus .plist), the Label, the MachServices key minus
+	".xpc", and BattyXPCCore/ServiceNames.gatewayLabel(for: .prod).
+	GatewayAgentPlistTests checks them.
+
+	No KeepAlive and no RunAtLoad: launchd starts the helper on the app's
+	lookup, and it exits when its last client closes. ProcessType
+	Interactive: it will relay keystrokes and output. It spawns nothing, so
+	no AbandonProcessGroup.
+	-->
+	<key>Label</key>
+	<string>co.sstools.Batty.gateway</string>
+
+	<key>BundleProgram</key>
+	<string>Contents/Resources/bin/BattyGateway</string>
+
+	<key>MachServices</key>
+	<dict>
+		<key>co.sstools.Batty.gateway.xpc</key>
+		<true/>
+	</dict>
+
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

@@ -19,9 +19,10 @@ public enum SettingsPreference {
     /// through ``remoteTerminalsEnabled(flags:defaults:)``.
     public static let remoteTerminalsEnabledKey = "co.sstools.Batty.remoteTerminalsEnabled"
 
-    /// The single gate every remote-terminals site checks: the Beta-only flag
-    /// and the user's opt-in together. The client role does not need
-    /// `ptyHost` or Keep terminals running.
+    /// The single gate every remote-terminals site checks: the
+    /// `remoteTerminals` flag and the user's opt-in together. The client role
+    /// does not need `ptyHost` or Keep terminals running. Remote UI also needs
+    /// a paired server: `RemoteTerminalsMenu.isVisible`.
     public static func remoteTerminalsEnabled(flags: FeatureFlags, defaults: UserDefaults) -> Bool {
         flags.remoteTerminals && defaults.bool(forKey: remoteTerminalsEnabledKey)
     }

@@ -14,8 +14,11 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// `SettingsPreference.ptyHostEnabled`. Deleted in the release that ships
     /// 1.6.0.
     public var ptyHost: Bool
-    /// #0825: the remote terminals client. Also needs the user's opt-in, see
-    /// `SettingsPreference.remoteTerminalsEnabled`.
+    /// #0825: the remote terminals client. On in both variants since #0838 as
+    /// the 1.6.0 preview; still needs the user's opt-in, see
+    /// `SettingsPreference.remoteTerminalsEnabled`, and every remote UI also
+    /// needs a paired server (`RemoteTerminalsMenu.isVisible`). Deleted when
+    /// remote terminals leave preview.
     public var remoteTerminals: Bool
     /// #0866: remote Git Status, Process Status, System Metrics and Logs
     /// views. Also needs `remoteTerminals`, its opt-in and a paired server,
@@ -60,18 +63,19 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
         }
         let isBeta = variant == .beta
         return applyingUITestOverride(
-            FeatureFlags(sharedProjectImages: isBeta, ptyHost: true, remoteTerminals: isBeta, remoteViews: isBeta),
+            FeatureFlags(sharedProjectImages: isBeta, ptyHost: true, remoteTerminals: true, remoteViews: isBeta),
             environment: environment
         )
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from
     /// the compile-time `ServiceNames.current`. Off under `swift test` (except
-    /// `ptyHost`, on in both variants), so code branching on it takes the flags as a parameter. The app never
-    /// reads this; it uses `resolved(bundleIdentifier:)`.
+    /// `ptyHost` and `remoteTerminals`, on in both variants), so code branching
+    /// on it takes the flags as a parameter. The app never reads this; it uses
+    /// `resolved(bundleIdentifier:)`.
     public static var current: FeatureFlags {
         let isBeta = ServiceNames.current == .beta
-        return FeatureFlags(sharedProjectImages: isBeta, ptyHost: true, remoteTerminals: isBeta, remoteViews: isBeta)
+        return FeatureFlags(sharedProjectImages: isBeta, ptyHost: true, remoteTerminals: true, remoteViews: isBeta)
     }
 
     public static func applyingUITestOverride(_ flags: FeatureFlags, environment: [String: String]) -> FeatureFlags {

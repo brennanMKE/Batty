@@ -6,8 +6,11 @@ import Foundation
 import Testing
 @testable import batty
 
-/// `project create`/`edit`'s remote options (#0911). `FeatureFlags.current`
-/// is off under `swift test`, so every gated rule takes `flags:`.
+/// `project create`/`edit`'s remote options (#0911). Every gated rule takes
+/// `flags:`. `FeatureFlags.current` lists remote in both variants (#0838), so
+/// a command's own `parse` already validates with it on; tests of a rule
+/// under explicit flags parse `ProjectWriteOptions` alone, which has no
+/// `validate()`.
 nonisolated struct ProjectRemoteCLITests {
     static let on = FeatureFlags(sharedProjectImages: true, remoteTerminals: true)
     static let off = FeatureFlags(sharedProjectImages: true)
@@ -54,24 +57,26 @@ nonisolated struct ProjectRemoteCLITests {
 
     @Test(arguments: [["--remote", "gordon"], ["--remote-root", "~/b"], ["--opens-on", "remote"]])
     func noRemoteWithAnotherRemoteOptionIsAValidationError(other: [String]) throws {
-        let edit = try ProjectEditCommand.parse(["A", "--no-remote"] + other)
+        #expect(throws: (any Error).self) { try ProjectEditCommand.parse(["A", "--no-remote"] + other) }
+        let options = try ProjectWriteOptions.parse(other)
         #expect(throws: ValidationError.self) {
-            try edit.options.validateRemote(flags: Self.on, creating: false, noRemote: edit.noRemote)
+            try options.validateRemote(flags: Self.on, creating: false, noRemote: true)
         }
     }
 
     @Test(arguments: [["--remote-root", "~/b"], ["--opens-on", "remote"]])
     func remoteRootAndOpensOnNeedRemoteOnCreate(other: [String]) throws {
-        let create = try ProjectCreateCommand.parse(["--name", "A", "--path", "/tmp"] + other)
-        #expect(throws: ValidationError.self) { try create.options.validateRemote(flags: Self.on, creating: true) }
+        #expect(throws: (any Error).self) { try ProjectCreateCommand.parse(["--name", "A", "--path", "/tmp"] + other) }
+        let options = try ProjectWriteOptions.parse(["--name", "A", "--path", "/tmp"] + other)
+        #expect(throws: ValidationError.self) { try options.validateRemote(flags: Self.on, creating: true) }
         let edit = try ProjectEditCommand.parse(["A"] + other)
         try edit.options.validateRemote(flags: Self.on, creating: false)
     }
 
     @Test func remoteRootMustBeAbsoluteOrTilde() throws {
         for folder in ["Developer/x", "~user/x", "", "  "] {
-            let edit = try ProjectEditCommand.parse(["A", "--remote-root", folder])
-            #expect(throws: ValidationError.self, "\(folder)") { try edit.options.validateRemote(flags: Self.on, creating: false) }
+            let options = try ProjectWriteOptions.parse(["--remote-root", folder])
+            #expect(throws: ValidationError.self, "\(folder)") { try options.validateRemote(flags: Self.on, creating: false) }
         }
         for folder in ["~", "~/x", "/srv/x"] {
             let edit = try ProjectEditCommand.parse(["A", "--remote-root", folder])
@@ -80,14 +85,14 @@ nonisolated struct ProjectRemoteCLITests {
     }
 
     @Test func unknownOpensOnIsAValidationError() throws {
-        let edit = try ProjectEditCommand.parse(["A", "--opens-on", "elsewhere"])
-        #expect(throws: ValidationError.self) { try edit.options.validateRemote(flags: Self.on, creating: false) }
+        let options = try ProjectWriteOptions.parse(["--opens-on", "elsewhere"])
+        #expect(throws: ValidationError.self) { try options.validateRemote(flags: Self.on, creating: false) }
     }
 
     @Test(arguments: ["", "   "])
     func blankRemoteIsAValidationError(name: String) throws {
-        let edit = try ProjectEditCommand.parse(["A", "--remote", name])
-        #expect(throws: ValidationError.self) { try edit.options.validateRemote(flags: Self.on, creating: false) }
+        let options = try ProjectWriteOptions.parse(["--remote", name])
+        #expect(throws: ValidationError.self) { try options.validateRemote(flags: Self.on, creating: false) }
     }
 
     @Test func createWithoutPathNeedsRemoteRootAndOpensOnRemote() {
@@ -110,18 +115,21 @@ nonisolated struct ProjectRemoteCLITests {
         #expect(ProjectWriteOptions.remoteOptionsError(used: edit.options.remoteOptionsUsed(), flags: Self.off) == "--remote-root isn't available in this build")
     }
 
-    @Test func remoteOptionsHiddenFromHelpWithFlagOff() {
+    @Test func remoteOptionsListedInHelpInBothVariants() {
+        #expect(FeatureFlags.current.listsRemoteCLI, "precondition: this build lists remote")
         for help in [ProjectCreateCommand.helpMessage(), ProjectEditCommand.helpMessage()] {
-            #expect(!help.contains("--remote") && !help.contains("--opens-on") && !help.contains("--no-remote"))
+            #expect(help.contains("--remote") && help.contains("--remote-root") && help.contains("--opens-on"))
         }
-        #expect(ProjectEditCommand.helpMessage(includeHidden: true).contains("--no-remote"))
+        #expect(ProjectEditCommand.helpMessage().contains("--no-remote"))
+        #expect(!ProjectCreateCommand.helpMessage().contains("--no-remote"))
         #expect(ProjectCreateCommand.helpMessage(includeHidden: true).contains("--remote-root"))
         #expect(!ProjectCreateCommand.helpMessage(includeHidden: true).contains("--no-remote"))
     }
 
     @Test func remoteSyntaxRulesSkippedWithFlagOff() throws {
-        let edit = try ProjectEditCommand.parse(["A", "--remote-root", "relative/x", "--no-remote"])
-        try edit.options.validateRemote(flags: Self.off, creating: false, noRemote: edit.noRemote)
+        let options = try ProjectWriteOptions.parse(["--remote-root", "relative/x"])
+        try options.validateRemote(flags: Self.off, creating: false, noRemote: true)
+        #expect(throws: ValidationError.self) { try options.validateRemote(flags: Self.on, creating: false, noRemote: true) }
     }
 
     @Test func olderAppIgnoringRemoteIsAnError() {

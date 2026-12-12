@@ -4,9 +4,9 @@
 <dict>
 	<!--
 	#0827: Beta's Remote Terminals LaunchAgent (BattyGateway), the only
-	process holding this Mac's Belfry device key. Prod ships none while the
-	remoteTerminals flag is off. Registered only from Settings when the user
-	opts in.
+	process holding this Mac's Belfry device key. Prod's is
+	co.sstools.Batty.gateway.plist. Registered only from Settings when the
+	user opts in.
 
 	Four strings must stay byte-identical (the broker's "four-string rule"):
 	this filename (minus .plist), the Label, the MachServices key minus

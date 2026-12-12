@@ -52,7 +52,7 @@ struct ProjectCLITests {
         #expect(!open.idempotentHint, "--new opens another Session every call")
         let verb = try #require(CapabilitiesCommand.verbs().first { $0.name == "project open" })
         #expect(verb.annotations == open)
-        #expect(Set(verb.inputSchema.properties.keys) == ["name", "new", "json"])
+        #expect(Set(verb.inputSchema.properties.keys) == ["name", "new", "json", "server"])
     }
 
     // MARK: - Argument parsing

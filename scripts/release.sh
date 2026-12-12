@@ -200,7 +200,7 @@ if [[ ! -d "$APP_PATH" ]]; then
     exit 1
 fi
 
-# #0273: Contents/Resources/bin/{BattyBroker,BattyHost,batty} are sealed as
+# #0273: Contents/Resources/bin/{BattyBroker,BattyHost,BattyGateway,batty} are sealed as
 # *resources*, not nested code. -exportArchive's re-signing pass reaches
 # nested code (Contents/Frameworks/*, the main executable); a loose Mach-O
 # sitting under Resources/ is not that, and Archive-time signing (confirmed
@@ -218,7 +218,7 @@ fi
 # state, so this is safe regardless of what -exportArchive actually does.
 print "==> Re-signing embedded agents + CLI with the Developer ID identity (#0273)"
 codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null > "$ENTITLEMENTS_PLIST" || true
-for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/BattyHost" "Contents/Resources/bin/batty"; do
+for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/BattyHost" "Contents/Resources/bin/batty" "Contents/Resources/bin/BattyGateway"; do
     bin_path="$APP_PATH/$rel_path"
     if [[ ! -f "$bin_path" ]]; then
         print -u2 "error: $rel_path missing from exported app"
@@ -276,7 +276,7 @@ if [[ "$APP_AUTHORITY" != "$SIGN_IDENTITY" ]]; then
     print -u2 "       -exportArchive did not sign with the Developer ID identity requested above."
     exit 1
 fi
-for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/BattyHost" "Contents/Resources/bin/batty"; do
+for rel_path in "Contents/Resources/bin/BattyBroker" "Contents/Resources/bin/BattyHost" "Contents/Resources/bin/batty" "Contents/Resources/bin/BattyGateway"; do
     bin_path="$APP_PATH/$rel_path"
     if [[ ! -f "$bin_path" ]]; then
         print -u2 "error: $rel_path missing from exported app"

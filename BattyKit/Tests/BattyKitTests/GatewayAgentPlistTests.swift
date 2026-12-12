@@ -4,8 +4,8 @@ import BattyXPCCore
 import Foundation
 import Testing
 
-/// The BattyGateway LaunchAgent plist against `ServiceNames` (#0827), the
-/// four-string rule `HostAgentPlistTests` checks for the host.
+/// The BattyGateway LaunchAgent plists against `ServiceNames` (#0827, #0838),
+/// the four-string rule `HostAgentPlistTests` checks for the host.
 nonisolated struct GatewayAgentPlistTests {
     private static let configuration = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -16,28 +16,46 @@ nonisolated struct GatewayAgentPlistTests {
         return try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     }
 
-    @Test func betaGatewayPlistMatchesServiceNames() throws {
-        let plist = try Self.plist(ServiceNames.gatewayAgentPlistName(for: .beta))
-        #expect(plist["Label"] as? String == ServiceNames.gatewayLabel(for: .beta))
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func gatewayPlistMatchesServiceNames(variant: ServiceNames.Variant) throws {
+        let plist = try Self.plist(ServiceNames.gatewayAgentPlistName(for: variant))
+        #expect(plist["Label"] as? String == ServiceNames.gatewayLabel(for: variant))
         let machServices = try #require(plist["MachServices"] as? [String: Any])
-        #expect(Array(machServices.keys) == [ServiceNames.gatewayMachService(for: .beta)])
+        #expect(Array(machServices.keys) == [ServiceNames.gatewayMachService(for: variant)])
         #expect(plist["BundleProgram"] as? String == ServiceNames.gatewayBundleProgram)
     }
 
-    @Test func gatewayPlistHasNoKeepAliveOrRunAtLoad() throws {
-        let plist = try Self.plist(ServiceNames.gatewayAgentPlistName(for: .beta))
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func gatewayPlistHasNoKeepAliveOrRunAtLoad(variant: ServiceNames.Variant) throws {
+        let plist = try Self.plist(ServiceNames.gatewayAgentPlistName(for: variant))
         #expect(plist["KeepAlive"] == nil)
         #expect(plist["RunAtLoad"] == nil)
     }
 
-    @Test func gatewayPlistIsInteractive() throws {
-        let plist = try Self.plist(ServiceNames.gatewayAgentPlistName(for: .beta))
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func gatewayPlistIsInteractive(variant: ServiceNames.Variant) throws {
+        let plist = try Self.plist(ServiceNames.gatewayAgentPlistName(for: variant))
         #expect(plist["ProcessType"] as? String == "Interactive")
     }
 
-    @Test func noProdGatewayPlistExists() {
-        let path = Self.configuration.appending(path: ServiceNames.gatewayAgentPlistName(for: .prod)).path(percentEncoded: false)
-        #expect(!FileManager.default.fileExists(atPath: path))
+    @Test func prodAndBetaGatewayPlistsDoNotShareALabelOrMachServicesKey() throws {
+        let prod = try Self.plist(ServiceNames.gatewayAgentPlistName(for: .prod))
+        let beta = try Self.plist(ServiceNames.gatewayAgentPlistName(for: .beta))
+        let prodLabel = try #require(prod["Label"] as? String)
+        let betaLabel = try #require(beta["Label"] as? String)
+        #expect(prodLabel != betaLabel)
+        let prodKeys = Set(try #require(prod["MachServices"] as? [String: Any]).keys)
+        let betaKeys = Set(try #require(beta["MachServices"] as? [String: Any]).keys)
+        #expect(prodKeys.isDisjoint(with: betaKeys))
+    }
+
+    @Test func embedGatewayPhaseListsBothGatewayPlists() throws {
+        let pbxproj = Self.configuration.deletingLastPathComponent()
+            .appending(path: "Batty.xcodeproj/project.pbxproj", directoryHint: .notDirectory)
+        let text = try String(contentsOf: pbxproj, encoding: .utf8)
+        for variant in ServiceNames.Variant.allCases {
+            #expect(text.contains("Configuration/\(ServiceNames.gatewayAgentPlistName(for: variant))"))
+        }
     }
 }
 

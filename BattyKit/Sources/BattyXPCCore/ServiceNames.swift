@@ -172,10 +172,10 @@ public nonisolated enum ServiceNames {
     /// `hostCheckNotification(for:)` for `current`, what BattyHost listens for.
     public static var hostCheckNotification: String { hostCheckNotification(for: current) }
 
-    // MARK: - BattyGateway (#0827, Remote Terminals, Beta only)
+    // MARK: - BattyGateway (#0827, #0838, Remote Terminals)
     //
-    // The same four-string rule as the host. Only Beta embeds a gateway
-    // plist; Prod's names exist so they can be checked never to collide.
+    // The same four-string rule as the host. Each variant embeds its own
+    // gateway plist; the names must never collide.
 
     /// `variant`'s gateway launch agent `Label`.
     public static func gatewayLabel(for variant: Variant) -> String {

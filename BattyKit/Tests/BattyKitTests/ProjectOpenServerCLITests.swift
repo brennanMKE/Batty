@@ -27,7 +27,7 @@ extension ProjectRemoteCLITests {
         #expect(ProjectOpenCommand.serverRefusal(server: "gordon", flags: Self.off) == "--server isn't available in this build")
         #expect(ProjectOpenCommand.serverRefusal(server: "gordon", flags: Self.on) == nil)
         #expect(ProjectOpenCommand.serverRefusal(server: nil, flags: Self.off) == nil)
-        #expect(!ProjectOpenCommand.helpMessage().contains("--server"), "hidden where batty remote isn't listed")
+        #expect(ProjectOpenCommand.helpMessage().contains("--server"), "listed in both variants with batty remote (#0838)")
     }
 
     @Test func projectOpenIgnoredServerByAnOlderAppIsAnError() {

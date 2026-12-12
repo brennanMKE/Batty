@@ -18,11 +18,11 @@ final class RemoteCreateFixture {
     let store: AppStateStore
     private(set) var requests: [(RemoteServerRef, RemoteTerminalRequest)] = []
 
-    init(flag: Bool = true, optIn: Bool = true, servers: [GatewayPairedServer] = [gordon]) {
+    init(flag: Bool = true, flags explicitFlags: FeatureFlags? = nil, optIn: Bool = true, servers: [GatewayPairedServer] = [gordon]) {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
-        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: flag)
+        let flags = explicitFlags ?? FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: flag)
         let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)])
         store = AppStateStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], preferences: defaults, featureFlags: flags)
         store.isBattyActiveProvider = { false }

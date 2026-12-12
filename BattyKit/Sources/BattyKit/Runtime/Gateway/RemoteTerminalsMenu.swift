@@ -41,6 +41,8 @@ nonisolated enum RemotePaletteTabCommand: Sendable, Equatable {
 }
 
 /// No remote entry appears without the flag, the opt-in and a paired server.
+/// The one rule for every remote entry point; the Settings section alone shows
+/// on the flag.
 nonisolated enum RemoteTerminalsMenu {
     static func isVisible(flags: FeatureFlags, optIn: Bool, servers: [RemoteServerRef]) -> Bool {
         flags.remoteTerminals && optIn && !servers.isEmpty

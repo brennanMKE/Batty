@@ -29,6 +29,7 @@ struct CapabilitiesCommandTests {
         "bell list", "bell clear", "bell jump",
         "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet", "server wait",
         "id", "notify", "mcp", "agent install", "agent context", "capabilities",
+        "remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote terminate",
     ]
 
     static let serverVerbs: Set<String> = [
@@ -165,12 +166,15 @@ struct CapabilitiesCommandTests {
         }
     }
 
-    @Test func exitCodeTableHasExactlyTwelveEntries() {
+    @Test func exitCodeTableHasExactlyThirteenEntries() {
         // 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 64 — the full vocabulary (8 is the
-        // awaiting-confirmation code; 9 and 10 are the wait outcomes).
-        // A future code added to XPCExitCode should grow this list, so this
-        // count is meant to be revisited deliberately, not silently pass.
-        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 12)
+        // awaiting-confirmation code; 9 and 10 are the wait outcomes) — plus
+        // the remote limit code, listed in both variants with the
+        // `remoteTerminals` flag. A future code added to XPCExitCode should
+        // grow this list, so this count is meant to be revisited
+        // deliberately, not silently pass.
+        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 13)
+        #expect(CapabilitiesCommand.exitCodes(flags: FeatureFlags(sharedProjectImages: false)).count == 12)
     }
 
     // MARK: - JSON encoding
