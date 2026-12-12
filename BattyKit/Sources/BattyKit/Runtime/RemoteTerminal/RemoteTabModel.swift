@@ -195,7 +195,7 @@ public final class RemoteTabModel {
         case .ended: ("stop.circle", true, false, true, .secondary)
         }
         return BattyTabChip.RemoteIndicator(
-            systemImage: symbol, dimmed: dimmed, server: server.name, rotates: rotates, titleDimmed: titleDimmed, tint: tint,
+            systemImage: symbol, dimmed: dimmed, rotates: rotates, titleDimmed: titleDimmed, tint: tint,
             help: RemoteTabStatusText.chipHelp(title: title, connection: connection, server: server.name, control: control),
             closeHelp: keepsRunningOnServer ? RemoteTabStatusText.closeHelp(server: server.name) : nil)
     }

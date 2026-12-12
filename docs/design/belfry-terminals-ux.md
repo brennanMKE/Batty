@@ -129,7 +129,7 @@ that name wherever a server is named:**
 
 - the server choices under File › New Remote Terminal, the + context menu and the New Remote
   Terminal bar;
-- the Tab chip suffix (`zsh · gordon`), tooltip and accessibility label;
+- the Tab chip tooltip and accessibility label;
 - the context menu's status line and the Pane status strip (*Reconnecting to gordon…*);
 - the Remote Terminals popover's section headers;
 - confirmations, Open Quickly, the Project Editor's Remote popup;
@@ -186,7 +186,7 @@ Mac's own short name is shown. Labels on terminals never carry a short name.
 
 ### Recommendation
 
-One glyph, one optional suffix, nothing for local Tabs.
+One glyph, nothing for local Tabs.
 
 - **Local Tabs do not change at all.** No "local" glyph, even in a mixed Pane. A user with no
   remote Tabs sees today's chip, pixel for pixel.
@@ -203,18 +203,17 @@ One glyph, one optional suffix, nothing for local Tabs.
   | Took over from an agent (Q8) | `person.fill` | secondary | normal |
   | Needs attention (agent process, Q8 part B) | `hand.raised` | accent | normal, plus the existing unseen dot |
 
-- **Server name as a suffix, when there is room.** After the title, in the secondary colour:
-  `zsh · gordon`. The suffix is the first thing dropped as the chip narrows: it hides below a
-  chip width of about 150 pt, before the title starts to truncate. The name is the server's short
-  name, so it is a few characters.
-- **Always in the tooltip and the accessibility label**, whatever the width:
+- **No server name on the chip.** The chip shows only the glyph and the title; the server is
+  named in the tooltip (#0939, user directive 2026-12-11: the glyph is enough, more text makes
+  the chip busy).
+- **In the tooltip and the accessibility label**:
   `zsh, on gordon, controller, connected`. For an observer it also says who is in control:
   `htop, on gordon, observing, MacBook Pro in control`. With no strip in normal states (Q6), the
   tooltip and the context menu's status line are where that is read.
 - **The title string itself is untouched.** Title resolution stays as documented in
   `docs/ui-features.md` "Tab chip rendering", fed by the stream's `metadata` frames. The chip's
   identifier stays `tab-chip.<title>`, so every existing chip invariant and UI test still holds.
-  The glyph is a separate element, `tab-remote-indicator`, and the suffix `tab-remote-server`.
+  The glyph is a separate element, `tab-remote-indicator`.
 - **No new colour on the chip body.** Fill and stroke keep meaning active and focused.
 - The Session row in the Sidebar does not change. A remote Tab counts as a Tab in the row's Tab
   count and nothing else is added. Open Quickly rows for a remote Tab append "on gordon" to the
@@ -929,7 +928,7 @@ is unchanged**:
    connection, and gains **End Remote Terminal** after a divider.
 
 The remote group starts with one **status line**: a disabled item that says the state in words (and
-the server, which the chip suffix may have dropped). It replaces the sentence the old strip showed.
+the server, which the chip shows only in its tooltip). It replaces the sentence the old strip showed.
 An agent terminal's reason is that item's subtitle.
 
 The existing items, called *(local items)* below, are unchanged in title and order:
@@ -1225,7 +1224,7 @@ after three, the server shows a new PIN. A timeout or another failure ends with 
 
 How it ties to the flows above:
 
-- The **short name** set at pairing or here (Rename…) is the name in every chip suffix, strip,
+- The **short name** set at pairing or here (Rename…) is the name in every chip tooltip, strip,
   status line, popover header and confirmation, and the value of `--server`. Menu titles don't use
   it, except as the choices in a list of servers.
 - The **access line** is what hides New Remote Terminal, Control and End Remote Terminal for that
@@ -1469,7 +1468,6 @@ Accessibility:
 | Element | Identifier | Label |
 |---|---|---|
 | Chip glyph | `tab-remote-indicator` | *Remote, controller, connected* (state words from the Q1 table) |
-| Chip suffix | `tab-remote-server` | *on gordon* |
 | Chip (whole) | `tab-chip.<title>` (unchanged) | *zsh, on gordon, controller, connected*; an observer adds *MacBook Pro in control*; an agent terminal adds *claude in control. Reason: …*. Hint: *Open the context menu for actions* |
 | Chip close button | unchanged | *Close Tab. The remote terminal keeps running on gordon.* |
 | Pane status strip | `pane-status-strip.<paneID>` | the strip's sentence; static text, announced as a status change (polite), never taking VoiceOver focus |
@@ -1502,7 +1500,7 @@ State is never carried by colour alone: every state has its own glyph shape and 
 | Settings section order, server rows, access line, discovery, Add Server…, the ⌘W / ⌥⌘W caption, *Always show Remote Terminals in the toolbar* | #0830 |
 | Pairing sheet, Remove… confirmation and its effect on open Tabs | #0831 |
 | Strings for refusals and access (every strip, status-line and empty-state text above) | #0829 |
-| Remote Tab chip: glyph, suffix, tooltip (now with who is in control), accessibility (Q1) | #0832 |
+| Remote Tab chip: glyph, suffix (suffix removed by #0939), tooltip (now with who is in control), accessibility (Q1) | #0832 |
 | Pane status strip: **text only, no buttons**, only for reconnecting (after 2 s), can't connect, gone and ended (Q6) | #0832 |
 | **Chip context menu for remote Tabs**: the status line, the remote group per state, Disconnect and End Remote Terminal in the close group; local Tabs' menu untouched (Q6) | #0832. It has to be here and not in #0833: with the strip's button gone, this menu is the only way #0832's own criteria (Take Control after a demotion, Try Again, Forget) can be met |
 | Observer letterbox, scale (Scale to Fit, Actual Size in the menu), hollow cursor | #0832 |

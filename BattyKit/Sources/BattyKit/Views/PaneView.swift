@@ -200,8 +200,7 @@ public struct PaneView: View {
                         onDismissStartupCommand: { tab.dismissWaitingStartupCommand() },
                         remoteIndicator: tab.remote?.chipIndicator(title: chipTitle(for: tab)),
                         glyphPulse: tab.remote?.glyphPulse ?? 0,
-                        readOnlyHint: tab.remote?.readOnlyHintVisible ?? false,
-                        chipWidth: chipWidth
+                        readOnlyHint: tab.remote?.readOnlyHintVisible ?? false
                     )
                     .frame(width: chipWidth)
                     .accessibilityIdentifier("tab-chip.\(chipTitle(for: tab))")
@@ -414,22 +413,21 @@ public struct PaneView: View {
         }
     }
 
-    /// *on cameron*: which server a view Pane reads. Only in the Pane's own
-    /// header; nothing goes in the Sidebar row, toolbar or menu bar.
+    /// A view Pane that reads a server shows only the `network` glyph in its
+    /// own header; *on cameron* is its tooltip and accessibility label.
+    /// Nothing goes in the Sidebar row, toolbar or menu bar.
     private func remoteHeader(_ server: RemoteServerRef) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "network")
-            Text("on \(server.name)")
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(themeChrome?.chromeMutedForeground ?? Color.secondary)
-        .padding(.leading, 4)
-        .layoutPriority(-1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("on \(server.name)"))
-        .accessibilityIdentifier("pane-remote-header.\(pane.id)")
+        let label = RemoteViewStatusText.header(server: server.name)
+        return Image(systemName: "network")
+            .font(.system(size: 11))
+            .foregroundStyle(themeChrome?.chromeMutedForeground ?? Color.secondary)
+            .padding(.horizontal, 4)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .help(label)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(label))
+            .accessibilityIdentifier("pane-remote-header.\(pane.id)")
     }
 
     /// The header's Read from items; empty (no context menu) unless the

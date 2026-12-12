@@ -339,8 +339,8 @@ Builds on #0855 step 1, which adds `Project.remote: ProjectRemote?` (`serverKeyH
 
 ### How a view shows that it is remote
 
-- The view's own header gets the same `network` glyph and *on cameron* text a remote Tab's chip
-  uses. Nothing is added to the Sidebar row.
+- The view's own header gets the same `network` glyph a remote Tab's chip uses, with *on cameron*
+  as its tooltip and accessibility label, not visible text. Nothing is added to the Sidebar row.
 - Actions that only make sense locally change: *Reveal in Finder*, *Open* and *Reveal Executable
   in Finder* (`Views/GitStatusPaneView.swift:432, 568-576`, `Views/SystemMetricsProcessRowView.swift:65`,
   `Views/ProcessStatusPaneView.swift:138`) are hidden; *Copy Path* and *Copy PID* stay.

@@ -504,7 +504,7 @@ struct RemoteCloseSentenceTests {
     }
 }
 
-/// Pure: the chip's suffix, glyph, tint and tooltips.
+/// Pure: the chip's glyph, tint and tooltips.
 @MainActor
 struct RemoteTabChipTests {
     private func model(_ connection: RemoteConnectionState, control: RemoteControlInfo? = nil) -> RemoteTabModel {
@@ -513,15 +513,17 @@ struct RemoteTabChipTests {
         return model
     }
 
-    @Test func suffixShownAt150AndAbove() {
-        #expect(BattyTabChip.showsServerSuffix(chipWidth: 150))
-        #expect(BattyTabChip.showsServerSuffix(chipWidth: 220))
-        #expect(BattyTabChip.showsServerSuffix(chipWidth: nil))
-    }
-
-    @Test func suffixDroppedBelow150() {
-        #expect(!BattyTabChip.showsServerSuffix(chipWidth: 149.5))
-        #expect(!BattyTabChip.showsServerSuffix(chipWidth: 60))
+    @Test func chipHelpNamesServerAtEveryState() {
+        let fresh = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        let states: [RemoteConnectionState] = [
+            .live(.controller), .live(.observer), .reconnecting(attempt: 1), .unreachable,
+            .stopped(.gone), .ended(exitCode: 0),
+        ]
+        let helps = [fresh.chipIndicator(title: "zsh").help] + states.map { model($0).chipIndicator(title: "zsh").help }
+        for help in helps {
+            #expect(!help.isEmpty)
+            #expect(help.contains("on gordon"), "\(help)")
+        }
     }
 
     @Test func indicatorRotatesWhileConnectingAndReconnecting() {

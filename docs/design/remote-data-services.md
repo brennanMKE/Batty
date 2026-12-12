@@ -110,7 +110,7 @@ Not scheduled for 1.7.0 (open question 4). The design is kept so the names and t
   - a view split from a remote Tab reads that Tab's server;
   - a "Read from" item in the view's header menu chooses the server (shown only with the gate on and a paired server);
   - in a remote Project, every view reads the Project's server.
-- **How a view shows it is remote.** The view's own header gets the `network` glyph and *on cameron*. Finder actions are hidden. Git Status's folder chooser becomes a text field with suggestions from `files/1 list`. Nothing is added to the Sidebar row, the toolbar or the menu bar.
+- **How a view shows it is remote.** The view's own header gets the `network` glyph, with *on cameron* as its tooltip, not visible text. Finder actions are hidden. Git Status's folder chooser becomes a text field with suggestions from `files/1 list`. Nothing is added to the Sidebar row, the toolbar or the menu bar.
 - **Remote Projects (#0855).** The Project stores its server and folder. New Tabs are remote terminals in that folder, and views read the server. `files/1 stat` checks the folder on open. Restore follows #0847.
 - **Offline.** A view keeps its last snapshot, dimmed, with "Last updated" and the server name. It retries only while visible. It never falls back to this Mac's data under the same header.
 - **Restore view Panes.** Git Status, Process Status and System Metrics Panes are restored, local and remote alike. Today only terminal Panes come back (`HostLayoutSnapshot.swift:244-245`). Restore already runs only with "Keep terminals running" on, so this changes nothing for users who haven't opted in.

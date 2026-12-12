@@ -9,7 +9,7 @@ import SwiftUI
 /// Middle-truncation kicks in inside the chip when the parent's
 /// allocated width is narrower than the natural text width.
 public struct BattyTabChip: View {
-    /// A remote Tab's state glyph and server name.
+    /// A remote Tab's state glyph; the server is named only in `help`.
     public struct RemoteIndicator: Equatable, Sendable {
         public enum Tint: Equatable, Sendable {
             case secondary
@@ -19,7 +19,6 @@ public struct BattyTabChip: View {
 
         public var systemImage: String
         public var dimmed: Bool
-        public var server: String
         /// The glyph turns slowly (static with Reduce Motion).
         public var rotates: Bool
         public var titleDimmed: Bool
@@ -29,26 +28,16 @@ public struct BattyTabChip: View {
         /// The close button's tooltip while the terminal keeps running.
         public var closeHelp: String?
 
-        public init(systemImage: String, dimmed: Bool, server: String, rotates: Bool = false, titleDimmed: Bool = false,
+        public init(systemImage: String, dimmed: Bool, rotates: Bool = false, titleDimmed: Bool = false,
                     tint: Tint = .secondary, help: String = "", closeHelp: String? = nil) {
             self.systemImage = systemImage
             self.dimmed = dimmed
-            self.server = server
             self.rotates = rotates
             self.titleDimmed = titleDimmed
             self.tint = tint
             self.help = help
             self.closeHelp = closeHelp
         }
-    }
-
-    /// Below this chip width the ` · server` suffix is dropped before the
-    /// title truncates.
-    static let serverSuffixMinWidth: CGFloat = 150
-
-    static func showsServerSuffix(chipWidth: CGFloat?) -> Bool {
-        guard let chipWidth else { return true }
-        return chipWidth >= serverSuffixMinWidth
     }
 
     private let title: String
@@ -64,8 +53,6 @@ public struct BattyTabChip: View {
     private let glyphPulse: Int
     /// Shows the one-time read-only callout under the chip.
     private let readOnlyHint: Bool
-    /// The width the strip gives the chip; nil when unconstrained.
-    private let chipWidth: CGFloat?
 
     static let readOnlyHintText = "Read-only. Control-click the Tab to take control."
 
@@ -88,10 +75,8 @@ public struct BattyTabChip: View {
         onDismissStartupCommand: (() -> Void)? = nil,
         remoteIndicator: RemoteIndicator? = nil,
         glyphPulse: Int = 0,
-        readOnlyHint: Bool = false,
-        chipWidth: CGFloat? = nil
+        readOnlyHint: Bool = false
     ) {
-        self.chipWidth = chipWidth
         self.remoteIndicator = remoteIndicator
         self.glyphPulse = glyphPulse
         self.readOnlyHint = readOnlyHint
@@ -219,19 +204,9 @@ public struct BattyTabChip: View {
                         }
                     }
                     .accessibilityIdentifier("tab-remote-indicator")
-                HStack(spacing: 0) {
-                    titleText
-                        .opacity(remoteIndicator.titleDimmed ? 0.55 : 1)
-                    if Self.showsServerSuffix(chipWidth: chipWidth) {
-                        Text(" · \(remoteIndicator.server)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(secondaryColor)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .accessibilityIdentifier("tab-remote-server")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                titleText
+                    .opacity(remoteIndicator.titleDimmed ? 0.55 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 titleText
                     .frame(maxWidth: .infinity, alignment: .leading)

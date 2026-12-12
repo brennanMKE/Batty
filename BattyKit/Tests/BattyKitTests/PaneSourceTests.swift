@@ -213,6 +213,10 @@ nonisolated struct RemoteViewStatusTextTests {
 
     private let error = RemoteTerminalError(kind: .unreachable, category: .retryable, message: "Can't connect to cameron.")
 
+    @Test func headerNamesServer() {
+        #expect(RemoteViewStatusText.header(server: "cameron") == "on cameron")
+    }
+
     @Test func interruptedNamesTheServerAndTheTime() {
         let tenFortyTwo = Date(timeIntervalSince1970: 10 * 3600 + 42 * 60)
         // The space before AM is locale data (sometimes U+202F), so only the parts around it are pinned.

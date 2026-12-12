@@ -25,6 +25,11 @@ public protocol RemoteViewStatusReporting: AnyObject {
 }
 
 public nonisolated enum RemoteViewStatusText {
+    /// The view Pane header glyph's tooltip and accessibility label.
+    public static func header(server: String) -> String {
+        String(localized: "on \(server)", comment: "View Pane header tooltip and accessibility label: the server the view reads")
+    }
+
     /// The strip line, or nil when no strip shows (connecting, live, gate off).
     public static func strip(_ status: RemoteViewStatus, server: String,
                              timeStyle: Date.FormatStyle = Date.FormatStyle(date: .omitted, time: .shortened)) -> String? {
