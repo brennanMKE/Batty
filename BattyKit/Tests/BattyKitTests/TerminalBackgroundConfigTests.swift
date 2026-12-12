@@ -229,6 +229,28 @@ final class TerminalBackgroundConfigTests {
         #expect(tab.terminal.renderedConfig == before)
     }
 
+    @Test func mouseShiftCaptureNeverIsAcceptedByLibghostty() {
+        let tab = tab()
+        #expect(lines(tab).contains("mouse-shift-capture = never"))
+        #expect(tab.terminal.controller.lastConfigurationIssue == nil)
+    }
+
+    @Test func misspelledMouseShiftCaptureValueIsRejected() {
+        let tab = tab()
+        let accepted = tab.terminal.controller.setTerminalConfiguration(
+            TerminalConfiguration { builder in
+                builder.withCustom("mouse-shift-capture", "nevr")
+            }
+        )
+        #expect(!accepted)
+    }
+
+    @Test func noKeybindClaimsCommandC() {
+        let keybinds = lines(tab()).filter { $0.hasPrefix("keybind = ") }
+        #expect(!keybinds.isEmpty)
+        #expect(!keybinds.contains { $0.contains("cmd+c") || $0.contains("super+c") })
+    }
+
     @Test func everyFitAndPositionIsAcceptedByLibghostty() {
         defaults.set(Self.imagePath, forKey: SettingsPreference.backgroundImagePathKey)
         for fit in BackgroundImageFit.allCases {

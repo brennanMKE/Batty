@@ -111,7 +111,7 @@ enum TerminalSurfaceFocuser {
                 guard let tab else { return }
                 if focus(tab: tab) { return }
             }
-            logger.debug("focus skipped: tab \(tab?.id.uuidString ?? "<gone>", privacy: .public) had no visible AppTerminalView after \(delays.count - 1, privacy: .public) retries")
+            logger.notice("focus skipped: tab \(tab?.id.uuidString ?? "<gone>", privacy: .public) had no visible AppTerminalView after \(delays.count - 1, privacy: .public) retries")
         }
     }
 }

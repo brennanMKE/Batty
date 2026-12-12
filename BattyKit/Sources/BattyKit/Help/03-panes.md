@@ -49,6 +49,10 @@ A Git Status pane shows the state of one repository: the branch, how far ahead o
 
 When the repository has more than one worktree, a **Worktrees** group appears below the file groups, collapsed until you open it. It lists the main worktree first and then the others in path order, each with its branch (or the commit it is detached at) and **Bare**, **Locked** or **Prunable** badges where Git reports them. A check mark shows the worktree this pane is looking at. Control-click a row for **Copy Path** and **Reveal in Finder**. If this pane is looking at a linked worktree, or a worktree's folder was deleted, use the refresh button to update the list.
 
+## Copying text
+
+Drag to select text, then press ⌘C or choose Edit > Copy. Copy takes the selection in the focused pane's terminal, even after you click the sidebar or a tab chip. Programs that use the mouse, such as Claude Code, vim with the mouse on, tmux and htop, take plain drags, so hold **Shift** while you drag to select text. The same works if a program quit and left mouse reporting on. If nothing is selected, ⌘C beeps.
+
 ## Pane vs tab vs session
 
 - **Tab** when you want a parallel context in the same view — one shell and one `vim`, switched with `Cmd-Option-1`, `Cmd-Option-2` by default.

@@ -79,6 +79,7 @@ final class TerminalAppearancePushTests {
         let lines = lines(tab)
         #expect(lines.contains("keybind = clear"))
         #expect(lines.contains("copy-on-select = false"))
+        #expect(lines.contains("mouse-shift-capture = never"))
         #expect(lines.contains("env = BATTY_TAB_ID=\(tab.id.uuidString)"))
         #expect(lines.contains("env = BATTY_PANE_ID=\(pane.id.uuidString)"))
         #expect(lines.contains("env = BATTY_SESSION_ID=\(session.id.uuidString)"))
@@ -104,13 +105,14 @@ final class TerminalAppearancePushTests {
         #expect(tabs.map(linesWithoutAppearance) == before)
     }
 
-    @Test func appearanceChangeKeepsKeybindClearAndCopyBinding() {
+    @Test func appearanceChangeKeepsKeybindClearWithoutACopyBinding() {
         let pane = shellPane(gate: gate)
         store([SessionRuntime(tree: SplitTree(root: .leaf(pane)))]).applyAppearanceToAllSurfaces()
         for tab in pane.tabs {
             let keybinds = lines(tab).filter { $0.hasPrefix("keybind = ") }
-            #expect(keybinds == ["keybind = clear", "keybind = cmd+c=copy_to_clipboard"] + Self.sharedBindings)
+            #expect(keybinds == ["keybind = clear"] + Self.sharedBindings)
             #expect(lines(tab).contains("copy-on-select = false"))
+            #expect(lines(tab).contains("mouse-shift-capture = never"))
         }
     }
 

@@ -113,10 +113,7 @@ public enum PasteDispatcher {
     }
 
     private static var isEditingTextField: Bool {
-        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-        if responder is NSTextView { return true }
-        if let textField = responder as? NSTextField, textField.isEditable { return true }
-        return false
+        TextEditingResponder.isKeyWindowEditingText
     }
 
     /// Injectable seam (#0332 N2), not `private`: `handlePasteRequest`'s
@@ -129,5 +126,17 @@ public enum PasteDispatcher {
     /// test assert the fallback actually ran.
     static var forwardStandardPaste: () -> Void = {
         NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+    }
+}
+
+/// Shared by Paste and Copy so both hand a text field its own pasteboard
+/// command under the same rule.
+@MainActor
+enum TextEditingResponder {
+    static var isKeyWindowEditingText: Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        if responder is NSTextView { return true }
+        if let textField = responder as? NSTextField, textField.isEditable { return true }
+        return false
     }
 }

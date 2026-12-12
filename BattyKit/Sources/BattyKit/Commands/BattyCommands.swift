@@ -306,7 +306,7 @@ public struct BattyCommands: Commands {
             .keyboardShortcut("v", modifiers: .command)
 
             Button("Copy") {
-                CopyDiagnostics.menuCopy()
+                CopyDiagnostics.menuCopy { CopyDispatcher.handleCopyRequest(store: store) }
             }
             .keyboardShortcut("c", modifiers: .command)
 
