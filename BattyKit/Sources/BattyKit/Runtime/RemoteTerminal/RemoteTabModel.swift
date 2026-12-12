@@ -34,6 +34,8 @@ public final class RemoteTabModel {
     /// that reconnects, stops or ends keeps it, so its screen stays right.
     public private(set) var observedGrid: TerminalGrid?
     public private(set) var metadata: TerminalMetadata?
+    /// The server user's home, when a create reply showed it.
+    public private(set) var home: String?
     /// Kept for the remote terminals list; never shown in the Session row.
     public private(set) var status: TerminalStatusReport?
     /// How a Project slot found its terminal; nil for other Tabs and until
@@ -120,8 +122,11 @@ public final class RemoteTabModel {
         return RemoteTabStatusText.strip(state, server: server.name)
     }
 
-    /// Calls `body` once with the server-reported folder, or with nil if
-    /// the terminal stops or ends before reporting one.
+    /// Calls `body` once with the server-reported folder, once the stream is
+    /// live, or with nil if the terminal stops or ends first. A folder from a
+    /// create reply or terminal list is known before any stream opens, and
+    /// a startup command typed then would be dropped, so the answer waits
+    /// for a live stream.
     func whenWorkingDirectoryKnown(_ body: @escaping @MainActor (String?) -> Void) -> UUID {
         let token = UUID()
         workingDirectoryWaiters[token] = body
@@ -138,7 +143,7 @@ public final class RemoteTabModel {
     private func notifyWorkingDirectoryWaiters() {
         guard !workingDirectoryWaiters.isEmpty else { return }
         let answer: String?
-        if let folder = metadata?.workingDirectory, !folder.isEmpty {
+        if case .live = connection, let folder = metadata?.workingDirectory, !folder.isEmpty {
             answer = folder
         } else if hasStoppedOrEnded {
             answer = nil
@@ -269,6 +274,7 @@ public final class RemoteTabModel {
         if terminalID != snapshot.terminalID { terminalID = snapshot.terminalID }
         if lastGrid != snapshot.grid { lastGrid = snapshot.grid }
         if metadata != snapshot.metadata { metadata = snapshot.metadata }
+        if home != snapshot.home { home = snapshot.home }
         if status != snapshot.status { status = snapshot.status }
         if slotResolution != snapshot.slotResolution { slotResolution = snapshot.slotResolution }
         if observedSlot != snapshot.observedSlot { observedSlot = snapshot.observedSlot }

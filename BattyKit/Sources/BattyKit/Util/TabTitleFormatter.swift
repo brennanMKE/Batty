@@ -14,8 +14,17 @@ public enum TabTitleFormatter {
         // `tab.workingDirectory` and `tab.terminalTitle`, not `tab.terminal.*`
         // — the `terminal` values are Combine-backed and invisible to
         // Observation, which left this chip stale after `cd` (#0260) and
-        // after an OSC 2 title change (#0563).
-        if let cwd = tab.workingDirectory {
+        // after an OSC 2 title change (#0563). A remote Tab's folder and
+        // title fall back to what its server reports, read from the
+        // `@Observable` `RemoteTabModel`, and are never compared with this
+        // Mac's home or looked up on this Mac's filesystem.
+        let remote = tab.remote
+        let remoteFolder = remote.flatMap { _ in nonEmpty(tab.workingDirectory) ?? nonEmpty(tab.remote?.metadata?.workingDirectory) }
+        if let remote {
+            if let remoteFolder, remoteFolder == "~" || (remote.home != nil && remoteFolder == remote.home) {
+                return "~"
+            }
+        } else if let cwd = tab.workingDirectory {
             if cwd == NSHomeDirectory() || cwd == "~" {
                 return "~"
             }
@@ -23,7 +32,12 @@ public enum TabTitleFormatter {
         if let running = tab.runningCommandDisplayName, !running.isEmpty {
             return running
         }
-        if let stripped = stripShellPromptPrefix(tab.terminalTitle), !stripped.isEmpty {
+        if let remote {
+            if let stripped = stripShellPromptPrefix(tab.terminalTitle) ?? stripShellPromptPrefix(remote.metadata?.title ?? ""),
+               !stripped.isEmpty {
+                return RemoteHome.displayName(for: stripped, home: remote.home)
+            }
+        } else if let stripped = stripShellPromptPrefix(tab.terminalTitle), !stripped.isEmpty {
             return prettifyPath(stripped)
         }
         // AI-suggested name (Apple Intelligence, gated by the auto-name
@@ -34,13 +48,22 @@ public enum TabTitleFormatter {
         if let aiName = tab.aiSuggestedName, !aiName.isEmpty {
             return aiName
         }
-        if let cwd = tab.workingDirectory, !cwd.isEmpty {
+        if let remote {
+            if let remoteFolder {
+                return RemoteHome.displayName(for: remoteFolder, home: remote.home)
+            }
+        } else if let cwd = tab.workingDirectory, !cwd.isEmpty {
             if let projectName = ProjectNameResolver.shared.resolve(at: cwd), !projectName.isEmpty {
                 return projectName
             }
             return prettifyPath(cwd)
         }
         return resolvedFallback
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
 
     /// Strips the leading `user@host:` prefix when present, leaving whatever

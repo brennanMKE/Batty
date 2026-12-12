@@ -71,6 +71,8 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     /// The role of the stream attached or being attached; nil for a
     /// snapshot made outside a bridge.
     var role: TerminalRole? = nil
+    /// The server user's home, when a create reply showed it.
+    var home: String? = nil
 }
 
 /// Joins one remote Tab's `.inMemory` surface to a Belfry stream relayed by
@@ -124,6 +126,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var connection: RemoteConnectionState = .connecting
     private var grid: TerminalGrid?
     private var metadata: TerminalMetadata?
+    /// The server user's home, when a create reply showed it.
+    private var home: String?
     private var status: TerminalStatusReport?
     private var viewport: TerminalGrid?
     private var requested = false
@@ -296,7 +300,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, demotion: demotion, missedOutput: missedOutput, sequence: sequence, role: role)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, demotion: demotion, missedOutput: missedOutput, sequence: sequence, role: role, home: home)
     }
 
     /// Under the lock: whether events of stream `generation` still apply.
@@ -353,6 +357,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                 guard !closed else { return nil }
                 terminalID = terminal.id
+                // The opening frames carry no metadata, and Belfry reports a
+                // folder only once it changes, so the reply's folder is the
+                // only word of where a new terminal starts.
+                seedWorkingDirectoryLocked(terminal.workingDirectory, overwrite: true)
+                home = RemoteHome.derive(requested: workingDirectory, resolved: terminal.workingDirectory) ?? home
                 return snapshotLocked()
             }
             guard let snapshot else { return false }
@@ -364,6 +373,20 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             stop(.createFailed(error))
             return false
         }
+    }
+
+    /// Under the lock: stores a folder a create reply or terminal list
+    /// reported. Without `overwrite`, a folder already known (a live
+    /// `metadata` frame) wins. Returns whether it changed anything.
+    @discardableResult
+    private func seedWorkingDirectoryLocked(_ folder: String?, overwrite: Bool) -> Bool {
+        guard let folder, !folder.isEmpty else { return false }
+        if !overwrite, let known = metadata?.workingDirectory, !known.isEmpty { return false }
+        guard metadata?.workingDirectory != folder else { return false }
+        var merged = metadata ?? TerminalMetadata()
+        merged.workingDirectory = folder
+        metadata = merged
+        return true
     }
 
     private func requestCreate(workingDirectory: String?, command: String?, labels: [String: String]) async -> Result<TerminalInfo, GatewayCallError> {
@@ -441,6 +464,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
         let observed = outcome != nil && mine == nil ? running.first.flatMap { ObservedSlot.of($0, myKeyHash: myKeyHash) } : nil
         let controlInfo = (mine ?? running.first).map { RemoteControlInfo.of($0, myKeyHash: myKeyHash) }
+        let foundFolder = (mine ?? running.first)?.workingDirectory
         if let (id, role, resolution) = outcome {
             let commit = { (heldHere: Bool) -> (RemoteTerminalSnapshot, Bool)? in
                 self.lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
@@ -450,6 +474,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     self.slotResolution = heldHere ? .observing : resolution
                     self.observedSlot = observed
                     self.control = controlInfo
+                    self.seedWorkingDirectoryLocked(foundFolder, overwrite: true)
                     return (self.snapshotLocked(), heldHere)
                 }
             }
@@ -572,7 +597,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
         let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash)
         let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash)
-        lock.withLock { self.control = controlInfo }
+        lock.withLock {
+            self.control = controlInfo
+            // No stream is open yet and a new attach gets no metadata
+            // replay, so the list's folder is the newest there is.
+            seedWorkingDirectoryLocked(info.workingDirectory, overwrite: true)
+        }
         switch info.state {
         case .exited(let code):
             logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=exited")
@@ -1324,6 +1354,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                         guard !closed, generation == started.generation else { return nil }
                         terminalID = terminal.id
+                        seedWorkingDirectoryLocked(terminal.workingDirectory, overwrite: true)
+                        home = RemoteHome.derive(requested: slot.workingDirectory, resolved: terminal.workingDirectory) ?? home
                         return snapshotLocked()
                     }
                     guard let snapshot else {
@@ -1439,11 +1471,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let wanted = terminalID
         controlLookup = Task { [weak self] in
             var found: RemoteControlInfo?
+            var foundFolder: String?
             if case .connected(let ack) = await channel.awaitConnected() {
                 let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
                 if case .terminals(let list)? = try? await channel.call(.terminals(target, labels: [:])),
                    let info = list.first(where: { $0.id == wanted }) {
                     found = RemoteControlInfo.of(info, myKeyHash: myKeyHash)
+                    foundFolder = info.workingDirectory
                 }
             }
             guard !Task.isCancelled, let self else { return }
@@ -1454,6 +1488,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     control = found
                     changed = true
                 }
+                // A stream is open, so a live `metadata` frame wins.
+                if seedWorkingDirectoryLocked(foundFolder, overwrite: false) { changed = true }
                 if pendingDemotion {
                     pendingDemotion = false
                     demotion = RemoteDemotion(sequence: (demotion?.sequence ?? 0) + 1, controllerName: found?.controllerName)

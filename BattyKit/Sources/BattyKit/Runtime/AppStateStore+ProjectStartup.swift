@@ -203,7 +203,7 @@ extension AppStateStore {
 
     /// A Project slot types its command only into a terminal it created: a
     /// reconnected one is still running its program, and an observer can't
-    /// type. The server's first reported folder is the readiness signal; the
+    /// type. The server's folder, once the stream is live, is the readiness signal; the
     /// surface's own report, or Run Now on the waiting state, also delivers,
     /// and the delivery happens at most once.
     private func armRemoteStartupCommand(_ command: String, on tab: TabRuntime, remote: RemoteTabModel, sink: any TerminalInputSink) {
@@ -216,8 +216,8 @@ extension AppStateStore {
         }
     }
 
-    /// Types `command` into a remote Tab's newly created terminal once the
-    /// server reports its first folder.
+    /// Types `command` into a remote Tab's newly created terminal once its
+    /// stream is live and the server has reported its folder.
     func armCreatedRemoteStartupCommand(_ command: String, on tab: TabRuntime, remote: RemoteTabModel, sink: any TerminalInputSink) {
         tab.armStartupCommand(command, sink: sink, clock: startupReadinessClock)
         _ = remote.whenWorkingDirectoryKnown { [weak tab] folder in

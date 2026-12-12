@@ -1,5 +1,6 @@
 // TabTitleFormatterTests.swift
 
+import BelfryProtocol
 import Foundation
 import Testing
 @testable import BattyKit
@@ -126,5 +127,67 @@ struct TabTitleFormatterTests {
         tab.runningCommandDisplayName = nil
         // With no other signals, falls back to the supplied fallback.
         #expect(TabTitleFormatter.chipTitle(for: tab) == "Tab")
+    }
+}
+
+/// A remote Tab names itself after the folder its server reports (#0941).
+@MainActor
+struct RemoteTabTitleFolderTests {
+    private func remoteTab(folder: String?, title: String? = nil, home: String? = nil) -> TabRuntime {
+        var spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa", name: "yoyo"), request: .attach(terminalID: "t1", role: .controller))
+        spec.channel = FakeRemoteChannel()
+        spec.clock = TestClock()
+        let tab = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
+        tab.remote?.apply(RemoteTerminalSnapshot(
+            terminalID: "t1", connection: .live(.controller),
+            metadata: TerminalMetadata(title: title, workingDirectory: folder), home: home))
+        return tab
+    }
+
+    @Test func remoteTabWithMetadataFolderShowsBasename() {
+        #expect(TabTitleFormatter.chipTitle(for: remoteTab(folder: "/home/pi/src/belfry")) == "belfry")
+    }
+
+    @Test func remoteHomeShowsTilde() {
+        #expect(TabTitleFormatter.chipTitle(for: remoteTab(folder: "/home/pi", home: "/home/pi")) == "~")
+    }
+
+    @Test func remoteHomeWithoutKnownHomeShowsBasename() {
+        #expect(TabTitleFormatter.chipTitle(for: remoteTab(folder: "/home/pi")) == "pi")
+        let macHome = NSHomeDirectory()
+        #expect(TabTitleFormatter.chipTitle(for: remoteTab(folder: macHome)) == (macHome as NSString).lastPathComponent)
+    }
+
+    @Test func remoteFolderUnderLocalTitleAndOverride() {
+        let titled = remoteTab(folder: "/home/pi/src/belfry")
+        titled.terminalDelegate.terminalDidChangeTitle("vim notes")
+        #expect(TabTitleFormatter.chipTitle(for: titled) == "vim notes")
+
+        let renamed = remoteTab(folder: "/home/pi/src/belfry")
+        renamed.titleOverride = "mine"
+        #expect(TabTitleFormatter.chipTitle(for: renamed) == "mine")
+
+        let running = remoteTab(folder: "/home/pi/src/belfry")
+        running.runningCommandDisplayName = "Claude Code"
+        #expect(TabTitleFormatter.chipTitle(for: running) == "Claude Code")
+    }
+
+    @Test func remoteMetadataTitleBeatsFolder() {
+        #expect(TabTitleFormatter.chipTitle(for: remoteTab(folder: "/home/pi/src/belfry", title: "pi@yoyo: ~/src")) == "src")
+    }
+
+    @Test func remoteOSCWorkingDirectoryWinsOverMetadata() {
+        let tab = remoteTab(folder: "/home/pi/b")
+        tab.workingDirectory = "/home/pi/a"
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "a")
+    }
+
+    @Test func localTabIgnoresRemoteRules() {
+        let nested = TabRuntime(hostBridgeFactory: .disabled)
+        nested.workingDirectory = NSHomeDirectory() + "/zz-0941-nonproject"
+        #expect(TabTitleFormatter.chipTitle(for: nested) == "zz-0941-nonproject")
+        let home = TabRuntime(hostBridgeFactory: .disabled)
+        home.workingDirectory = NSHomeDirectory()
+        #expect(TabTitleFormatter.chipTitle(for: home) == "~")
     }
 }

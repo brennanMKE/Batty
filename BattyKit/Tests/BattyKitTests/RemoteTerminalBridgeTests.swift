@@ -1951,3 +1951,63 @@ nonisolated extension RemoteTerminalBridgeTests {
         return open
     }
 }
+
+// MARK: - The folder before any metadata frame (#0941)
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static func createdHarness(requesting folder: String?, replyFolder: String?) -> Harness {
+        let harness = Harness(request: .create(workingDirectory: folder, command: nil, labels: [:]))
+        let created = TerminalInfo(id: "new1", title: "zsh", workingDirectory: replyFolder, createdAt: Date(timeIntervalSince1970: 0), columns: 100, rows: 30)
+        harness.channel.reply { call in
+            if case .create = call { return .success(.created(created, usage: nil)) }
+            return .success(.done)
+        }
+        return harness
+    }
+
+    @Test func createReplySeedsWorkingDirectory() async throws {
+        let harness = Self.createdHarness(requesting: nil, replyFolder: "/home/pi")
+        let open = try await harness.start()
+        #expect(open.terminalID == "new1")
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/home/pi")
+        #expect(harness.bridge.snapshot.home == "/home/pi")
+    }
+
+    @Test func createReplyWithAbsoluteRequestLeavesHomeUnknown() async throws {
+        let harness = Self.createdHarness(requesting: "/srv", replyFolder: "/srv")
+        _ = try await harness.start()
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/srv")
+        #expect(harness.bridge.snapshot.home == nil)
+    }
+
+    @Test func restoreProbeSeedsWorkingDirectoryFromTheList() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        let info = TerminalInfo(id: "t1", title: "zsh", workingDirectory: "/home/pi/src", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24)
+        harness.channel.reply(Self.listing([info]))
+        let open = try await harness.start()
+        #expect(open.terminalID == "t1")
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/home/pi/src")
+        #expect(harness.bridge.snapshot.home == nil)
+    }
+
+    @Test func liveMetadataFrameWinsOverObserverLookup() async throws {
+        var listed = Self.owned(controller: "belfry attach")
+        listed.workingDirectory = "/old"
+        let (harness, open) = try await Self.liveObserver(listing: [listed])
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/old", "nothing known yet, so the lookup seeds it")
+        open.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/new"))))
+        open.events(.frame(.role(.observer)))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/new")
+    }
+
+    @Test func projectSlotFoundTerminalSeedsItsFolder() async throws {
+        let mine = TerminalInfo(
+            id: "mine", title: "zsh", workingDirectory: "/home/pi/proj", createdAt: Date(timeIntervalSince1970: 5), columns: 80, rows: 24,
+            creator: .device(name: "Mac", keyHash: Self.myKey), labels: Self.slot.labels)
+        let harness = Self.slotHarness([mine])
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/home/pi/proj")
+    }
+}

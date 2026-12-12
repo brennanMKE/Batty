@@ -466,6 +466,16 @@ struct RemoteTabModelTests {
         #expect(!model.hasWorkingDirectoryWaitersForTesting)
     }
 
+    @Test func workingDirectoryWaiterWaitsForALiveStream() {
+        let model = model()
+        var answers: [String?] = []
+        _ = model.whenWorkingDirectoryKnown { answers.append($0) }
+        model.apply(report("/home/pi", connection: .connecting))
+        #expect(answers.isEmpty, "a folder from a create reply comes before the stream can take typing")
+        model.apply(report("/home/pi", connection: .live(.controller)))
+        #expect(answers == ["/home/pi"])
+    }
+
     @Test func workingDirectoryWaiterIgnoresMetadataWithoutAFolder() {
         let model = model()
         var answers: [String?] = []
