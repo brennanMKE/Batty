@@ -21,8 +21,8 @@ public struct HostBridgeFactory {
 
     static func gated(flags: @escaping () -> FeatureFlags, defaults: UserDefaults, client: @escaping () -> HostClient) -> HostBridgeFactory {
         HostBridgeFactory { tabID, inputs in
-            // The key first, so a Tab with the opt-in off never resolves flags.
-            guard defaults.bool(forKey: SettingsPreference.keepTerminalsRunningKey),
+            // The setting first, so a Tab with it turned off never resolves flags.
+            guard SettingsPreference.keepTerminalsRunning(defaults: defaults),
                   SettingsPreference.ptyHostEnabled(flags: flags(), defaults: defaults) else { return nil }
             if defaults.bool(forKey: inProcessDebugKey) {
                 return HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs, transport: InProcessPTYTransport())

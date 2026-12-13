@@ -18,6 +18,15 @@ nonisolated enum BattyUITestHarness {
     /// suite from depending on that.
     static let stateIsolationArguments = ["-ApplePersistenceIgnoreState", "YES"]
 
+    static let keepTerminalsRunningKeyArgument = "-co.sstools.Batty.keepTerminalsRunningWhenBattyQuits"
+
+    /// Keep terminals running is on by default (#0954); the suite runs on the
+    /// `.exec` path and never registers BattyHost unless a test asks for it.
+    /// Added only when the caller doesn't set the key, so it appears once.
+    static func keepTerminalsRunningOff(unlessSetIn extra: [String]) -> [String] {
+        extra.contains(keepTerminalsRunningKeyArgument) ? [] : [keepTerminalsRunningKeyArgument, "NO"]
+    }
+
     /// Build a configured `XCUIApplication`, set the bypass flag, and
     /// launch it. Callers receive a launched app ready to assert against.
     @MainActor
@@ -26,6 +35,7 @@ nonisolated enum BattyUITestHarness {
         app.launchEnvironment[testModeEnvVar] = "1"
         app.launchEnvironment["BATTY_UI_TEST_TEMP_HOME"] = NSTemporaryDirectory()
         app.launchArguments += Self.stateIsolationArguments
+        app.launchArguments += keepTerminalsRunningOff(unlessSetIn: extraArguments)
         app.launchArguments += extraArguments
         app.launch()
         GuestBanners.settleAfterLaunch(app: app)
@@ -48,6 +58,7 @@ nonisolated enum BattyUITestHarness {
         app.launchArguments += Self.stateIsolationArguments
         app.launchEnvironment["BATTY_UI_TEST_SCRIPT"] = json
         for (key, value) in extraEnvironment { app.launchEnvironment[key] = value }
+        app.launchArguments += keepTerminalsRunningOff(unlessSetIn: extraArguments)
         app.launchArguments += extraArguments
         app.launch()
         GuestBanners.settleAfterLaunch(app: app)
@@ -222,6 +233,7 @@ nonisolated enum BattyUITestHarness {
         app.launchEnvironment[fakeGatewayEnvVar] = scenario
         app.launchArguments += Self.stateIsolationArguments
         app.launchArguments += remoteTerminalsOptInArguments
+        app.launchArguments += keepTerminalsRunningOff(unlessSetIn: extraArguments)
         app.launchArguments += extraArguments
         app.launch()
         GuestBanners.settleAfterLaunch(app: app)

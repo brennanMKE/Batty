@@ -32,7 +32,7 @@ public struct BattyCommands: Commands {
     @AppStorage(ThemePreference.lightDefaultsKey) private var lightThemeName: String = ""
     @AppStorage(SettingsPreference.cmdNumberTargetKey) private var cmdNumberTarget: String = SettingsPreference.defaultCmdNumberTarget
     /// #0696: File › Restart shows only with this opt-in and `FeatureFlags.ptyHost`.
-    @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = false
+    @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = true
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteTerminalsOptIn = false
     @AppStorage(NewRemoteTerminalModel.lastServerPinKey) private var lastRemoteServerPin = ""
     @AppStorage(RemoteCreateMemory.defaultServerPinKey) private var defaultRemoteServerPin = ""
@@ -45,6 +45,13 @@ public struct BattyCommands: Commands {
     }
 
     private var store: AppStateStore { AppStateStore.shared }
+
+    /// The `@AppStorage` read only triggers the menu refresh; the accessor
+    /// interprets the value, since `-key NO` arrives as a string.
+    private var restartAvailable: Bool {
+        _ = keepTerminalsRunning
+        return HostRestart.isAvailable(flags: store.featureFlags, optIn: SettingsPreference.keepTerminalsRunning(defaults: store.preferences))
+    }
     private var remoteDirectory: RemoteServerDirectory { RemoteServerDirectory.shared }
     private var shortcuts: ShortcutsStore { ShortcutsStore.shared }
     /// The key content window's runtime, if any. Menu commands that operate
@@ -276,7 +283,7 @@ public struct BattyCommands: Commands {
                     Label("Open Project", systemImage: "folder")
                 }
 
-                if HostRestart.isAvailable(flags: store.featureFlags, optIn: keepTerminalsRunning) {
+                if restartAvailable {
                     Divider()
 
                     Button {

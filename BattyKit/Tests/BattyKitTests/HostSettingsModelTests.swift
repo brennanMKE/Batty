@@ -41,7 +41,13 @@ struct HostSettingsModelTests {
         HostSettingsModel(agent: agent, statusModel: HostClientStatusModel(client: client), defaults: defaults, quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), variant: variant, connect: { connects?() })
     }
 
+    @Test func hostSettingsModelShowsOnWhenTheKeyWasNeverSet() {
+        #expect(defaults.object(forKey: SettingsPreference.keepTerminalsRunningKey) == nil)
+        #expect(model(agent: FakeHostAgent()).isOn)
+    }
+
     @Test func turningOnRegistersAndConnects() {
+        defaults.set(false, forKey: SettingsPreference.keepTerminalsRunningKey)
         let agent = FakeHostAgent()
         var connected = 0
         let model = model(agent: agent) { connected += 1 }
@@ -54,6 +60,7 @@ struct HostSettingsModelTests {
     }
 
     @Test func nothingRegistersUntilTheUserTurnsItOn() {
+        defaults.set(false, forKey: SettingsPreference.keepTerminalsRunningKey)
         let agent = FakeHostAgent()
         var connected = 0
         let model = model(agent: agent) { connected += 1 }
@@ -62,7 +69,18 @@ struct HostSettingsModelTests {
         #expect(connected == 0)
     }
 
+    @Test func modelDoesNotRegisterOnItsOwnWhenOnByDefault() {
+        let agent = FakeHostAgent()
+        var connected = 0
+        let model = model(agent: agent) { connected += 1 }
+        #expect(model.isOn)
+        model.refresh()
+        #expect(agent.registerCount == 0)
+        #expect(connected == 0)
+    }
+
     @Test func requiresApprovalShowsGuidance() {
+        defaults.set(false, forKey: SettingsPreference.keepTerminalsRunningKey)
         let agent = FakeHostAgent()
         agent.stateAfterRegister = .requiresApproval
         let model = model(agent: agent)

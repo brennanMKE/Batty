@@ -5,14 +5,21 @@ import Darwin
 import Foundation
 
 public enum SettingsPreference {
-    /// #0696 experiment opt-in, off by default. Read only through
-    /// ``ptyHostEnabled(flags:defaults:)``.
+    /// Keep terminals running (#0696), on by default since #0954. Read only
+    /// through ``keepTerminalsRunning(defaults:)`` /
+    /// ``ptyHostEnabled(flags:defaults:)``; the Settings toggle writes it both ways.
     public static let keepTerminalsRunningKey = "co.sstools.Batty.keepTerminalsRunningWhenBattyQuits"
 
+    /// On by default (#0954): an absent key reads as on. An explicit `false`,
+    /// or the string `"NO"` the argument domain stores for `-key NO`, stays off.
+    public static func keepTerminalsRunning(defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: keepTerminalsRunningKey) == nil ? true : defaults.bool(forKey: keepTerminalsRunningKey)
+    }
+
     /// The single gate for the #0696 PTY host: the `ptyHost` flag and the
-    /// user's opt-in together.
+    /// Keep terminals running setting together.
     public static func ptyHostEnabled(flags: FeatureFlags, defaults: UserDefaults) -> Bool {
-        flags.ptyHost && defaults.bool(forKey: keepTerminalsRunningKey)
+        flags.ptyHost && keepTerminalsRunning(defaults: defaults)
     }
 
     /// Remote terminals client opt-in (#0825), off by default. Read only

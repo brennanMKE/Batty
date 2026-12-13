@@ -6,25 +6,25 @@
      it doesn't. -->
         <article id="v1-6-0">
             <h2>1.6.0 — unreleased</h2>
-            <p class="meta">Two optional features, both off until you turn them on in Settings: terminals that keep running when Batty quits, crashes or updates, and a preview of Remote Terminals, which opens terminals running on another Mac in Tabs beside your own. Plus color and symbol picks for Sessions, and fixes.</p>
-            <h3>Keep terminals running when Batty quits (optional)</h3>
+            <p class="meta">Terminals that keep running when Batty quits, crashes or updates, on by default and switchable in Settings, and an optional preview of Remote Terminals, off until you turn it on, which opens terminals running on another Mac in Tabs beside your own. Plus color and symbol picks for Sessions, and fixes.</p>
+            <h3>Keep terminals running when Batty quits (on by default)</h3>
             <ul>
-                <li><strong>Terminals that outlive Batty.</strong> Turn on <strong>Keep terminals running when Batty
-                quits</strong> in Settings &rarr; Advanced &rarr; Terminals, and new Tabs run in a background helper.
+                <li><strong>Terminals that outlive Batty.</strong> New Tabs run in a background helper.
                 Quitting Batty, a crash, an update or File &rarr; Restart no longer ends them. When Batty opens again it
                 brings back your Windows, Sessions, splits and Tabs, reconnected to the terminals that kept running. It is
-                off until you turn it on. (#0696, #0716, #0798, #0837)</li>
+                on by default; turn off <strong>Keep terminals running when Batty quits</strong> in Settings &rarr;
+                Advanced &rarr; Terminals to keep Tabs inside Batty. (#0696, #0716, #0798, #0837, #0954)</li>
                 <li><strong>Status views and Reminders come back too.</strong> Git Status, Process Status and System Metrics
                 Panes return in place with their folder, target and sort. Pending Reminders return with their Sessions, and
                 one that came due while Batty was closed shows as a missed Reminder. (#0870, #0808)</li>
                 <li><strong>A quieter quit question.</strong> With the setting on, "Quit Batty?" counts only the terminals
                 that will close, and isn't asked at all when every terminal keeps running, unless pending Reminders would be
                 cancelled. (#0805)</li>
-                <li><strong>Approval and turning it off.</strong> macOS adds a background item for Batty when you turn the
-                setting on, and may ask you to allow it in System Settings &rarr; General &rarr; Login Items; Settings says
+                <li><strong>Approval and turning it off.</strong> The first time Batty 1.6.0 opens, macOS shows a
+                notification that a background item was added for Batty, and may ask you to allow it in System Settings &rarr; General &rarr; Login Items; Settings says
                 so and has an Open Login Items button. Turning the setting off makes new Tabs run inside Batty again;
                 terminals already in the helper keep running until you close them. Settings links to the new Help page,
-                Keep Terminals Running. (#0839)</li>
+                Keep Terminals Running. (#0839, #0954)</li>
             </ul>
             <h3>Remote Terminals (Preview, optional)</h3>
             <ul>

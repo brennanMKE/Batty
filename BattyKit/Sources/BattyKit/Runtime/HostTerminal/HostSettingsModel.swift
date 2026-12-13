@@ -5,8 +5,8 @@ import Foundation
 import HostProtocol
 import Observation
 
-/// Settings › Advanced › Terminals (#0696): the opt-in that registers
-/// BattyHost, and the helper's debug details.
+/// Settings › Advanced › Terminals (#0696): the setting (on by default,
+/// #0954) that registers BattyHost, and the helper's debug details.
 @MainActor
 @Observable
 final class HostSettingsModel {
@@ -39,7 +39,7 @@ final class HostSettingsModel {
         self.connect = connect
         self.quitGuard = quitGuard
         self.variant = variant
-        self.isOn = defaults.bool(forKey: SettingsPreference.keepTerminalsRunningKey)
+        self.isOn = SettingsPreference.keepTerminalsRunning(defaults: defaults)
         self.agentState = agent.state
         self.pretendNextProtocol = defaults.integer(forKey: HostClient.protocolOverrideKey) > HostProtocolVersion.current
     }

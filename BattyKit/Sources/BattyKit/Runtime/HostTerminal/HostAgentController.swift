@@ -7,9 +7,11 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "HostAgentController")
 
-/// Registration of the BattyHost LaunchAgent (#0696). Only the Settings
-/// opt-in calls `register()`: registering makes macOS show a background-item
-/// notification, which must follow a user action (#0674).
+/// Registration of the BattyHost LaunchAgent (#0696). The Settings toggle
+/// registers when the user turns it on, and launch registers once when the
+/// setting resolves on (on by default, #0954). Registering shows macOS's
+/// background-item notification; #0954 is the sanctioned exception to #0674
+/// for this one notification.
 @MainActor
 protocol HostAgentControlling: AnyObject {
     var isEmbedded: Bool { get }

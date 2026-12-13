@@ -28,7 +28,7 @@ struct HostTerminalSettingsSection: View {
                     set: { model.setEnabled($0) }
                 ))
                 HStack(alignment: .top) {
-                    Text("New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. Turning this on adds a background item: macOS shows a notification and may ask for your approval in System Settings › General › Login Items.")
+                    Text("New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. This is on by default. It adds a background item: macOS shows a notification the first time and may ask for your approval in System Settings › General › Login Items.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()

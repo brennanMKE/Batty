@@ -13,6 +13,7 @@ Batty must be as simple as possible to use on day 1. More features are discovere
 - **Document, don't advertise.** New features go in Help, the docs and the changelog, not into the user's path.
 - **Defaults stay quiet and safe.** A new feature must not change what an existing user sees or how the app behaves until they opt in, and must not show permission prompts the user didn't cause (#0674).
 - **Keep the default surface small.** Prefer a menu item, a Settings row or a CLI verb over a new always-visible control. Never grow the Session row; don't add toolbar buttons without the user's explicit request.
+- **Exception: Keep terminals running (#0954).** By user directive (2026-12-13), Keep terminals running when Batty quits is on by default and stays switchable in Settings. Its one-time macOS "Background Items Added" notification at first launch is the only sanctioned exception to "no permission prompts the user didn't cause (#0674)". It adds no Batty UI.
 
 When a plan, design doc or review finds a change that conflicts with this goal, flag it and choose the opt-in alternative.
 

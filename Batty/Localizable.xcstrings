@@ -2680,98 +2680,98 @@
         }
       }
     },
-    "New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. Turning this on adds a background item: macOS shows a notification and may ask for your approval in System Settings › General › Login Items." : {
-      "comment" : "Caption under the Keep terminals running toggle in Settings › Advanced › Terminals: what it does and the macOS background item approval.",
+    "New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. This is on by default. It adds a background item: macOS shows a notification the first time and may ask for your approval in System Settings › General › Login Items." : {
+      "comment" : "Caption under the Keep terminals running toggle in Settings › Advanced › Terminals: what it does, that it is on by default, and the macOS background item approval.",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neue Tabs laufen in einem Hintergrund-Helfer, sodass sie nicht enden, wenn Batty beendet wird, abstürzt oder aktualisiert wird. Beim Einschalten wird ein Hintergrundobjekt hinzugefügt: macOS zeigt eine Mitteilung und fragt eventuell in Systemeinstellungen › Allgemein › Anmeldeobjekte nach deiner Zustimmung."
+            "value" : "Neue Tabs laufen in einem Hintergrund-Helfer, sodass sie nicht enden, wenn Batty beendet wird, abstürzt oder aktualisiert wird. Das ist standardmäßig eingeschaltet. Es fügt ein Hintergrundobjekt hinzu: macOS zeigt beim ersten Mal eine Mitteilung und fragt eventuell in Systemeinstellungen › Allgemein › Anmeldeobjekte nach deiner Zustimmung."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. Turning this on adds a background item: macOS shows a notification and may ask for your approval in System Settings › General › Login Items."
+            "value" : "New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. This is on by default. It adds a background item: macOS shows a notification the first time and may ask for your approval in System Settings › General › Login Items."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las pestañas nuevas se ejecutan en un asistente en segundo plano, así que no terminan si Batty se cierra, falla o se actualiza. Al activarlo se añade un ítem en segundo plano: macOS muestra una notificación y puede pedirte permiso en Ajustes del Sistema › General › Ítems de inicio."
+            "value" : "Las pestañas nuevas se ejecutan en un asistente en segundo plano, así que no terminan si Batty se cierra, falla o se actualiza. Está activado de forma predeterminada. Añade un ítem en segundo plano: macOS muestra una notificación la primera vez y puede pedirte permiso en Ajustes del Sistema › General › Ítems de inicio."
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las pestañas nuevas se ejecutan en un asistente en segundo plano, así que no terminan si Batty se cierra, falla o se actualiza. Al activarlo se agrega un ítem en segundo plano: macOS muestra una notificación y puede pedirte permiso en Configuración del Sistema › General › Ítems de inicio."
+            "value" : "Las pestañas nuevas se ejecutan en un asistente en segundo plano, así que no terminan si Batty se cierra, falla o se actualiza. Está activado de forma predeterminada. Agrega un ítem en segundo plano: macOS muestra una notificación la primera vez y puede pedirte permiso en Configuración del Sistema › General › Ítems de inicio."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les nouveaux onglets s’exécutent dans un assistant en arrière-plan : ils ne s’arrêtent pas si Batty se ferme, plante ou se met à jour. L’activer ajoute un élément d’arrière-plan : macOS affiche une notification et peut vous demander votre accord dans Réglages Système › Général › Ouverture."
+            "value" : "Les nouveaux onglets s’exécutent dans un assistant en arrière-plan : ils ne s’arrêtent pas si Batty se ferme, plante ou se met à jour. Cette option est activée par défaut. Elle ajoute un élément d’arrière-plan : macOS affiche une notification la première fois et peut vous demander votre accord dans Réglages Système › Général › Ouverture."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le nuove schede vengono eseguite in un helper in background, quindi non si chiudono se Batty viene chiuso, si blocca o viene aggiornato. Attivando l’opzione si aggiunge un elemento in background: macOS mostra una notifica e potrebbe chiederti l’approvazione in Impostazioni di Sistema › Generali › Elementi login."
+            "value" : "Le nuove schede vengono eseguite in un helper in background, quindi non si chiudono se Batty viene chiuso, si blocca o viene aggiornato. L’opzione è attiva per impostazione predefinita. Aggiunge un elemento in background: macOS mostra una notifica la prima volta e potrebbe chiederti l’approvazione in Impostazioni di Sistema › Generali › Elementi login."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しいタブはバックグラウンドのヘルパーで実行されるため、Batty の終了、クラッシュ、アップデートで終了しません。オンにするとバックグラウンド項目が追加されます。macOS が通知を表示し、システム設定 › 一般 › ログイン項目で許可を求める場合があります。"
+            "value" : "新しいタブはバックグラウンドのヘルパーで実行されるため、Batty の終了、クラッシュ、アップデートで終了しません。この設定はデフォルトでオンです。バックグラウンド項目が追加され、初回に macOS が通知を表示し、システム設定 › 一般 › ログイン項目で許可を求める場合があります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "새 탭은 백그라운드 도우미에서 실행되므로 Batty를 종료하거나, Batty가 충돌하거나 업데이트되어도 끝나지 않습니다. 켜면 백그라운드 항목이 추가됩니다. macOS가 알림을 표시하고 시스템 설정 › 일반 › 로그인 항목에서 승인을 요청할 수 있습니다."
+            "value" : "새 탭은 백그라운드 도우미에서 실행되므로 Batty를 종료하거나, Batty가 충돌하거나 업데이트되어도 끝나지 않습니다. 이 설정은 기본적으로 켜져 있습니다. 백그라운드 항목이 추가되며, 처음에 macOS가 알림을 표시하고 시스템 설정 › 일반 › 로그인 항목에서 승인을 요청할 수 있습니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nieuwe tabbladen draaien in een helper op de achtergrond, dus ze stoppen niet als Batty stopt, crasht of wordt bijgewerkt. Als je dit inschakelt, wordt er een achtergrondonderdeel toegevoegd: macOS toont een melding en kan om je toestemming vragen in Systeeminstellingen › Algemeen › Inlogonderdelen."
+            "value" : "Nieuwe tabbladen draaien in een helper op de achtergrond, dus ze stoppen niet als Batty stopt, crasht of wordt bijgewerkt. Dit staat standaard aan. Het voegt een achtergrondonderdeel toe: macOS toont de eerste keer een melding en kan om je toestemming vragen in Systeeminstellingen › Algemeen › Inlogonderdelen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nowe karty działają w pomocniku w tle, więc nie kończą się, gdy Batty zostanie zamknięty, ulegnie awarii lub zostanie uaktualniony. Włączenie tej opcji dodaje rzecz działającą w tle: macOS wyświetla powiadomienie i może poprosić o zgodę w Ustawieniach systemowych › Ogólne › Rzeczy otwierane podczas logowania."
+            "value" : "Nowe karty działają w pomocniku w tle, więc nie kończą się, gdy Batty zostanie zamknięty, ulegnie awarii lub zostanie uaktualniony. Ta opcja jest domyślnie włączona. Dodaje rzecz działającą w tle: macOS za pierwszym razem wyświetla powiadomienie i może poprosić o zgodę w Ustawieniach systemowych › Ogólne › Rzeczy otwierane podczas logowania."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As novas abas rodam em um auxiliar em segundo plano, então não terminam quando o Batty é encerrado, trava ou é atualizado. Ativar isto adiciona um item em segundo plano: o macOS mostra uma notificação e pode pedir sua aprovação em Ajustes do Sistema › Geral › Itens de Início."
+            "value" : "As novas abas rodam em um auxiliar em segundo plano, então não terminam quando o Batty é encerrado, trava ou é atualizado. Isto vem ativado por padrão. Adiciona um item em segundo plano: o macOS mostra uma notificação na primeira vez e pode pedir sua aprovação em Ajustes do Sistema › Geral › Itens de Início."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Новые вкладки работают в фоновом помощнике, поэтому они не завершаются, когда Batty закрывается, аварийно завершает работу или обновляется. При включении добавляется фоновый объект: macOS показывает уведомление и может запросить ваше разрешение в Системных настройках › Основные › Объекты входа."
+            "value" : "Новые вкладки работают в фоновом помощнике, поэтому они не завершаются, когда Batty закрывается, аварийно завершает работу или обновляется. Эта функция включена по умолчанию. Она добавляет фоновый объект: macOS в первый раз показывает уведомление и может запросить ваше разрешение в Системных настройках › Основные › Объекты входа."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yeni sekmeler arka planda çalışan bir yardımcıda çalışır; bu yüzden Batty'den çıkmak, Batty'nin çökmesi veya güncellenmesi onları sonlandırmaz. Bunu açmak bir arka plan öğesi ekler: macOS bir bildirim gösterir ve Sistem Ayarları › Genel › Giriş Öğeleri'nde onayınızı isteyebilir."
+            "value" : "Yeni sekmeler arka planda çalışan bir yardımcıda çalışır; bu yüzden Batty'den çıkmak, Batty'nin çökmesi veya güncellenmesi onları sonlandırmaz. Bu varsayılan olarak açıktır. Bir arka plan öğesi ekler: macOS ilk seferde bir bildirim gösterir ve Sistem Ayarları › Genel › Giriş Öğeleri'nde onayınızı isteyebilir."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新标签页在后台辅助程序中运行，因此退出、崩溃或更新 Batty 都不会结束它们。打开此选项会添加一个后台项目：macOS 会显示通知，并可能在“系统设置 › 通用 › 登录项”中请求你的批准。"
+            "value" : "新标签页在后台辅助程序中运行，因此退出、崩溃或更新 Batty 都不会结束它们。此选项默认打开。它会添加一个后台项目：macOS 会在第一次显示通知，并可能在“系统设置 › 通用 › 登录项”中请求你的批准。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新標籤頁會在背景輔助程式中執行，因此結束、當機或更新 Batty 都不會結束它們。開啟此選項會加入一個背景項目：macOS 會顯示通知，並可能在「系統設定 › 一般 › 登入項目」中要求你核准。"
+            "value" : "新標籤頁會在背景輔助程式中執行，因此結束、當機或更新 Batty 都不會結束它們。此選項預設為開啟。它會加入一個背景項目：macOS 會在第一次顯示通知，並可能在「系統設定 › 一般 › 登入項目」中要求你核准。"
           }
         }
       }

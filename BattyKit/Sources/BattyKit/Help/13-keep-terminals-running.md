@@ -1,16 +1,10 @@
 # Keep Terminals Running
 
-This is optional and stays off until you turn it on. With it on, new terminals run in a background helper, so quitting, crashing, updating or restarting Batty doesn't end them. When Batty opens again it brings back your Windows, Sessions, splits and Tabs, and your Git Status, Process Status and System Metrics Panes, and reconnects them to the terminals that kept running.
-
-## Turning it on
-
-Open **Settings → Advanced → Terminals** and turn on **Keep terminals running when Batty quits**.
-
-Only Tabs you open after that run in the helper. Tabs that were already open still end when Batty quits; they come back in the same place with a new shell.
+This is on by default. New terminals run in a background helper, so quitting, crashing, updating or restarting Batty doesn't end them. When Batty opens again it brings back your Windows, Sessions, splits and Tabs, and your Git Status, Process Status and System Metrics Panes, and reconnects them to the terminals that kept running.
 
 ## The macOS notification and Login Items
 
-When you turn it on, macOS shows a notification that a background item was added for Batty. If macOS needs your approval, Settings shows "Allow Batty in System Settings › General › Login Items." (Batty Beta in a Beta build) with an **Open Login Items** button. Turn Batty on there. Until it is approved, new Tabs run inside Batty as usual.
+The first time Batty opens with it on, macOS shows a notification that a background item was added for Batty. If macOS needs your approval, Settings shows "Allow Batty in System Settings › General › Login Items." (Batty Beta in a Beta build) with an **Open Login Items** button. Turn Batty on there. Until it is approved, new Tabs run inside Batty as usual.
 
 ## What keeps running
 
@@ -45,7 +39,7 @@ After an update that changes the helper's version, Helper details says "The term
 
 ## Turning it off
 
-New Tabs run inside Batty again. Terminals already in the helper keep running until you close them. To stop the helper completely, close those Tabs, or open **Helper details** and click **Kill Helper…**, before you turn the setting off. **Kill Helper…** isn't shown once the setting is off.
+Open **Settings → Advanced → Terminals** and turn off **Keep terminals running when Batty quits**. New Tabs run inside Batty again, and Tabs opened while it is off end when Batty quits. Terminals already in the helper keep running until you close them. To stop the helper completely, close those Tabs, or open **Helper details** and click **Kill Helper…**, before you turn the setting off. **Kill Helper…** isn't shown once the setting is off.
 
 ## Helper details
 

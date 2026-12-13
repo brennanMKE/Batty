@@ -6,7 +6,7 @@ import Testing
 nonisolated struct KeepTerminalsSettingsCatalogTests {
     private static let existingKey = "Quit Batty?"
     private static let toggleKey = "Keep terminals running when Batty quits"
-    private static let captionKey = "New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. Turning this on adds a background item: macOS shows a notification and may ask for your approval in System Settings › General › Login Items."
+    private static let captionKey = "New tabs run in a background helper, so quitting, crashing or updating Batty doesn't end them. This is on by default. It adds a background item: macOS shows a notification the first time and may ask for your approval in System Settings › General › Login Items."
     private static let turningOffKey = "Turning this off makes new tabs run inside Batty again. Terminals already in the helper keep running until you close them. To end them all at once, use Kill Helper… in Helper details before you turn this off."
     private static let approvalKey = "Allow %@ in System Settings › General › Login Items."
     private static let openLoginItemsKey = "Open Login Items"

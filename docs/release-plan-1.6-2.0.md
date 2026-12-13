@@ -8,7 +8,7 @@ Covers Batty (this repo) and Belfry (https://github.com/brennanMKE/Belfry, local
 
 1. **Local terminals survive restarts and updates through BattyHost, in 1.6.0.** BattyHost, the
    helper from the prototype, ships in 1.6.0 behind the "Keep terminals running when Batty quits"
-   opt-in. It keeps its own local protocol (`HostProtocol` v1); the earlier plan to move it onto
+   setting, on by default (#0954). It keeps its own local protocol (`HostProtocol` v1); the earlier plan to move it onto
    Belfry's protocol in 1.6.0 is dropped, so the release's headline doesn't depend on new code.
 2. **Batty never requires Belfry.** Local terminals, restore and updates work with no Belfry, no
    gateway and no network. Belfry is only for remote terminals, which the user turns on.
@@ -30,7 +30,7 @@ Covers Batty (this repo) and Belfry (https://github.com/brennanMKE/Belfry, local
 | | 1.6.0 | 2.0.0 |
 |---|---|---|
 | Headline | Update and restart keep every Session and terminal | Terminals on any of your Macs, local and remote alike |
-| Local terminals | BattyHost, `HostProtocol` v1, opt-in | BattyHost with Belfry's server built in |
+| Local terminals | BattyHost, `HostProtocol` v1, on by default | BattyHost with Belfry's server built in |
 | Remote terminals | Preview, opt-in: Batty connects to Macs running Belfry.app | Full: any Batty Tab reachable from your other Macs; Belfry.app for Macs without Batty |
 | Batty needs Belfry? | No | No (it's a library inside Batty) |
 | Remote views, web UI, remote MCP | no | candidates (`docs/design/remote-views-belfry.md`) |
@@ -69,9 +69,10 @@ Batty.app                                        Belfry.app (menu bar)
 | Prod packaging: a Prod host plist (only `co.sstools.Batty.beta.host.plist` exists), flag on in Prod | new | Prod currently embeds no host |
 | Help, changelog and the Settings text for "Keep terminals running when Batty quits" | new | |
 
-"Keep terminals running" stays opt-in in 1.6.0: registering a LaunchAgent shows macOS's
-"background item added" notification and can need approval, which must only happen after the user
-asks for it (AGENTS.md progressive disclosure, #0674).
+"Keep terminals running" is on by default in 1.6.0 by user directive (2026-12-13, #0954), and the
+user can turn it off in Settings. Registering the LaunchAgent at first launch shows macOS's one-time
+"background item added" notification and can need approval; that notification is the one sanctioned
+exception to AGENTS.md progressive disclosure and #0674.
 
 ### Track B: remote terminals preview (Batty side)
 
@@ -148,7 +149,7 @@ Superseded by M2, for the user to close or rewrite: #0695, #0727, #0728, #0729, 
   happens, tested with the Sparkle VM runner.
 - **Belfry.app continues** for Macs without Batty, and both speak the same protocol.
 - **Candidates, shaped by preview feedback:** remote views (`docs/design/remote-views-belfry.md`),
-  the web dashboard, remote MCP, account sign-in (Portiko), "Keep terminals running" on by default.
+  the web dashboard, remote MCP, account sign-in (Portiko).
 
 ## Compatibility
 
@@ -181,7 +182,7 @@ Prod packaging (#0837, #0838, #0839), already resolved.
       running keeps the same shell pids; no zombies; the host exits when idle.
 - [ ] `tools/run-sparkle-update-vm.sh` passes on the install-and-relaunch and install-on-quit paths.
 - [ ] VM UI suite and `./build.sh unit --full` pass; the Release `-O` universal archive builds.
-- [ ] With the Settings opt-ins off, nothing is registered, nothing listens, nothing is advertised.
+- [ ] With the Settings switches off, nothing is registered, nothing listens, nothing is advertised.
 - [ ] Preview: the two-Mac checklist (MacBook to a Mac mini running Belfry.app) passes; per-device
       identity is enforced (Belfry 0007, done).
 - [ ] Help, changelog and the website preview page with a feedback link.
@@ -201,8 +202,9 @@ Prod packaging (#0837, #0838, #0839), already resolved.
    Tab states) until the user turns on Remote Terminals (Preview) in Settings and adds a Belfry
    server; with no server added, Batty looks exactly as before.
 7. **Belfry tags `0.1.0` for Batty 1.6.0** and `1.0.0` for Batty 2.0.0.
-8. **"Keep terminals running" stays opt-in in 1.6.0.** Adding a Belfry server is the user's opt-in
-   to all the remote behavior.
+8. **"Keep terminals running" is on by default in 1.6.0** (user directive 2026-12-13, #0954), with
+   its one-time background-item notification as the sanctioned exception to #0674. Adding a Belfry
+   server is still the user's opt-in to all the remote behavior.
 9. **Feedback moves to 1.7.0.** For 1.6.0, preview feedback goes through GitHub issues, linked
    from the website's preview page and Help.
 

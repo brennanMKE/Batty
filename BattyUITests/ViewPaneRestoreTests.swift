@@ -5,7 +5,7 @@ import XCTest
 /// With Keep terminals running on, Git Status, Process Status and System
 /// Metrics Panes come back after a quit and relaunch.
 nonisolated final class ViewPaneRestoreTests: XCTestCase {
-    private static let keepTerminalsRunning = ["-co.sstools.Batty.keepTerminalsRunningWhenBattyQuits", "YES"]
+    private static let keepTerminalsRunning = [BattyUITestHarness.keepTerminalsRunningKeyArgument, "YES"]
 
     private static let views: [(title: String, identifiers: [String])] = [
         ("Git Status", ["git-status.snapshot", "git-status.not-a-repo"]),

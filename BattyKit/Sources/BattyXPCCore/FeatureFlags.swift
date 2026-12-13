@@ -10,7 +10,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 public nonisolated struct FeatureFlags: Sendable, Equatable {
     public var sharedProjectImages: Bool
     /// #0696: Tabs run on a PTY Batty owns outside libghostty. On in both
-    /// variants since #0837; still needs the user's opt-in, see
+    /// variants since #0837; gated with the Keep terminals running setting (on
+    /// by default since #0954), see
     /// `SettingsPreference.ptyHostEnabled`. Deleted in the release that ships
     /// 1.6.0.
     public var ptyHost: Bool

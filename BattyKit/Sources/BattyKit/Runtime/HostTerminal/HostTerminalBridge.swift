@@ -34,18 +34,38 @@ public nonisolated enum HostTerminalLifecycle {
         lock.withLock { terminating = true }
     }
 
-    /// At launch: connects to BattyHost only when the flag and the opt-in are
-    /// both on, then runs the restore pass, which ends with `restoreComplete`.
+    /// At launch: when the flag and Keep terminals running are both on,
+    /// registers the BattyHost agent if macOS has no registration yet, then
+    /// connects and runs the restore pass, which ends with `restoreComplete`.
     /// Otherwise nothing looks the helper up, so launchd never starts it.
     @MainActor
     public static func connectIfEnabled(defaults: UserDefaults = .standard, store: AppStateStore = .shared) {
-        guard SettingsPreference.ptyHostEnabled(flags: .resolved(), defaults: defaults) else { return }
-        HostQuitGuard.shared.setOptIn(true)
-        HostRestart.reportPreviousRestart()
-        HostClientStatusModel.shared.observe()
-        HostClient.shared.start()
-        HostSessionPersistence.shared.startPersisting(store: store)
-        store.hostRestore.run(client: .shared, store: store)
+        launch(flags: .resolved(), defaults: defaults, agent: { HostAgentController() }) {
+            HostQuitGuard.shared.setOptIn(true)
+            HostRestart.reportPreviousRestart()
+            HostClientStatusModel.shared.observe()
+            HostClient.shared.start()
+            HostSessionPersistence.shared.startPersisting(store: store)
+            store.hostRestore.run(client: .shared, store: store)
+        }
+    }
+
+    /// Registers the BattyHost agent once when the setting resolves on and
+    /// macOS has no registration yet, then connects. Returns whether it
+    /// connected. A failed or unapproved registration still connects: Tabs
+    /// fall back to the in-process PTY or `.exec`, with no new UI.
+    @MainActor @discardableResult
+    static func launch(
+        flags: FeatureFlags,
+        defaults: UserDefaults,
+        agent makeAgent: () -> any HostAgentControlling,
+        connect: () -> Void
+    ) -> Bool {
+        guard SettingsPreference.ptyHostEnabled(flags: flags, defaults: defaults) else { return false }
+        let agent = makeAgent()
+        if agent.isEmbedded && agent.state == .notRegistered { agent.register() }
+        connect()
+        return true
     }
 }
 

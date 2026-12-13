@@ -450,7 +450,8 @@ accessibility and its state is appended to the row's own
 - Nothing writes observed state on a timer: the tooltip's time is computed
   when it renders, and the scheduler's fire path runs on its own task, not in
   a view update.
-- Reminders do not survive a quit, unless Keep terminals running is on,
+- Reminders do not survive a quit, unless Keep terminals running is on (on
+  by default, #0954),
   which restores them with their Sessions (#0808).
 
 **UI-test clock.** With `BATTY_UI_TEST_SCRIPT` present and
