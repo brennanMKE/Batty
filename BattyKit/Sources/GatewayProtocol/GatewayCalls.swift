@@ -123,6 +123,20 @@ public nonisolated struct GatewayPairStart: Codable, Sendable, Equatable {
         self.address = address
         self.deviceName = deviceName
     }
+
+    public static let maxDeviceNameCharacters = DeviceName.maxCharacters
+
+    /// Belfry refuses a device name with control, bidi or other format
+    /// characters (`DeviceName.problem(with:)`), so each run of them becomes
+    /// one space. ZWNJ and ZWJ are kept, so emoji sequences survive.
+    public static func cleanedDeviceName(_ raw: String) -> String {
+        DisplayText.oneLine(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Cleans before cutting, so an unsafe character can't use up the limit.
+    public static func defaultDeviceName(localHostName: String) -> String {
+        String(cleanedDeviceName(localHostName).prefix(maxDeviceNameCharacters)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 /// A PIN pairing in progress, for the app to show. The user types the PIN the

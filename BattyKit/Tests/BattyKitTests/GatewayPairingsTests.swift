@@ -122,6 +122,31 @@ nonisolated struct GatewayPairingsTests {
         #expect(starter.deviceNames.isEmpty)
     }
 
+    @Test func unsafeCharactersInDeviceNameAreReplacedBeforeSending() async throws {
+        let store = try folder.store()
+        _ = session()
+        _ = try offer(await pairings.start(GatewayPairStart(address: Self.address, deviceName: "Cam\u{202E}eron\tMac"), clientID: 1, identity: identity, store: store))
+        _ = session(pin: "bb22")
+        _ = try offer(await pairings.start(GatewayPairStart(address: Self.address, deviceName: "Studio\u{200B}Mac\u{200F}"), clientID: 2, identity: identity, store: store))
+        #expect(starter.deviceNames == ["Cam eron Mac", "Studio Mac"])
+    }
+
+    @Test func zeroWidthJoinerInDeviceNameIsKept() async throws {
+        let store = try folder.store()
+        _ = session()
+        _ = try offer(await pairings.start(GatewayPairStart(address: Self.address, deviceName: "👨\u{200D}👩\u{200D}👧 Mac"), clientID: 1, identity: identity, store: store))
+        _ = session(pin: "bb22")
+        _ = try offer(await pairings.start(GatewayPairStart(address: Self.address, deviceName: "a\u{200C}b"), clientID: 2, identity: identity, store: store))
+        #expect(starter.deviceNames == ["👨\u{200D}👩\u{200D}👧 Mac", "a\u{200C}b"])
+    }
+
+    @Test func deviceNameOfOnlyUnsafeCharactersIsRefusedWithoutContactingTheServer() async throws {
+        let store = try folder.store()
+        let start = GatewayPairStart(address: Self.address, deviceName: "\u{202E}\u{200B}\t")
+        #expect(await pairings.start(start, clientID: 1, identity: identity, store: store) == .failure(.other("This Mac's name must be 1 to 64 characters.")))
+        #expect(starter.deviceNames.isEmpty)
+    }
+
     @Test func belfryErrorsFromStartMap() async throws {
         let store = try folder.store()
         starter.enqueue(.failure(BelfryClientError.http(status: 500, message: "boom")))

@@ -312,8 +312,9 @@ final class RemoteServersModel {
             if servers.contains(where: { $0.shortName.lowercased() == typed }) { return Self.takenMessage(typed) }
             shortName = typed
         }
-        let typedDevice = draft.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let deviceName = typedDevice.isEmpty ? String(localHostName.prefix(64)) : typedDevice
+        let typedRaw = draft.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let deviceName = typedRaw.isEmpty ? GatewayPairStart.defaultDeviceName(localHostName: localHostName) : GatewayPairStart.cleanedDeviceName(typedRaw)
+        if deviceName.isEmpty { return Self.unshowableDeviceNameMessage }
         guard (1...64).contains(deviceName.count) else { return "This Mac's name must be 1 to 64 characters." }
         let known = Dictionary(servers.map { ($0.pin, $0.shortName) }, uniquingKeysWith: { first, _ in first })
         switch await pairing.startPairing(RemoteServerPairingRequest(shortName: shortName, address: address, deviceName: deviceName, knownNames: known)) {
@@ -329,6 +330,7 @@ final class RemoteServersModel {
         }
     }
 
+    static let unshowableDeviceNameMessage = "This Mac's name has no characters a server can show. Type a different name."
     static let invalidNameMessage = "Use 1 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit."
 
     static func takenMessage(_ name: String) -> String {

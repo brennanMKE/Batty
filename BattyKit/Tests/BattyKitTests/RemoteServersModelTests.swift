@@ -264,6 +264,26 @@ struct RemoteServersModelTests {
         #expect(pairing.requests.isEmpty)
     }
 
+    @Test func addServerCleansTheDeviceNameBeforePairing() async {
+        let model = model()
+        var draft = RemoteServerDraft(host: "10.0.0.5", port: "7622")
+        draft.deviceName = "Studio\u{202E}Mac"
+        #expect(await model.addServer(draft) == nil)
+        #expect(pairing.requests.first?.deviceName == "Studio Mac")
+        calls.answer("servers", with: .success(.servers([Self.gordon, Self.joe])))
+        let hosted = RemoteServersModel(calls: calls, pairing: pairing, variant: .beta, localHostName: "Cam\u{200B}eron", directory: directory, defaults: testDefaults.defaults)
+        #expect(await hosted.addServer(RemoteServerDraft(host: "10.0.0.6", port: "7622")) == nil)
+        #expect(pairing.requests.last?.deviceName == "Cam eron")
+    }
+
+    @Test func deviceNameWithNothingShowableFailsLocally() async {
+        let model = model()
+        var draft = RemoteServerDraft(host: "localhost", port: "7632")
+        draft.deviceName = "\u{202E}\u{200B}"
+        #expect(await model.addServer(draft) == RemoteServersModel.unshowableDeviceNameMessage)
+        #expect(pairing.requests.isEmpty)
+    }
+
     @Test func addServerWithInvalidAddressNeverStartsPairing() async {
         let model = model()
         #expect(await model.addServer(RemoteServerDraft(host: "my mac", port: "7632")) == "That address isn't valid.")

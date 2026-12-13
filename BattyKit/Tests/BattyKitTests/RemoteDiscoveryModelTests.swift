@@ -147,6 +147,14 @@ struct RemoteDiscoveryModelTests {
         #expect(RemoteDiscoveryModel.candidate(Self.bonjour("gordon"), pairedPins: []).title == "gordon")
     }
 
+    @Test func prefillCleansTheComputerName() {
+        #expect(RemoteDiscoveryModel.prefill(Self.bonjour("gordon"), localHostName: "Cam\u{202E}eron\u{200B}", taken: []).deviceName == "Cam eron")
+        let long = String(repeating: "m", count: 63) + "\u{200B}" + String(repeating: "x", count: 6)
+        let name = RemoteDiscoveryModel.prefill(Self.bonjour("gordon"), localHostName: long, taken: []).deviceName
+        #expect(name.count <= 64)
+        #expect(name == String(repeating: "m", count: 63))
+    }
+
     @Test func addPrefillCarriesHostPortKindAndUniqueName() {
         let draft = RemoteDiscoveryModel.prefill(Self.bonjour("gordon"), localHostName: "Cameron", taken: ["gordon-beta"])
         #expect(draft.host == "gordon.local")

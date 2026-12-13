@@ -482,6 +482,20 @@ nonisolated struct PairedServerStoreTests {
         }
     }
 
+    @Test func baseURLIsAlwaysHTTPS() {
+        let addresses = [
+            GatewayServerAddress(kind: .manual, host: "localhost", port: 7443),
+            GatewayServerAddress(kind: .bonjour, host: "gordon.local.", port: 7443, serviceName: "gordon"),
+            GatewayServerAddress(kind: .tailnet, host: "mini.tail1234.ts.net", port: 7443),
+            GatewayServerAddress(kind: .manual, host: "::1", port: 7443),
+            GatewayServerAddress(kind: .manual, host: "fe80::1", port: 7443),
+        ]
+        for address in addresses {
+            #expect(address.baseURL?.scheme == "https", "\(address.host)")
+        }
+        #expect(GatewayServerAddress(hostPort: "http://host:7443") == nil)
+    }
+
     @Test func pathsArePerVariant() {
         let support = URL(fileURLWithPath: "/tmp/support", isDirectory: true)
         #expect(GatewayPaths.pairedServersURL(for: .beta, applicationSupport: support).path == "/tmp/support/co.sstools.Batty.beta/Belfry/paired-servers.json")

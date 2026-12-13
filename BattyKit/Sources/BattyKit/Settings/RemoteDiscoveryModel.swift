@@ -179,7 +179,7 @@ final class RemoteDiscoveryModel {
             ?? ServerShortName.suggested(serverName: server.name, taken: taken)
         let address = server.address
         return RemoteServerDraft(
-            host: server.host, port: String(server.port), shortName: name, deviceName: String(localHostName.prefix(64)),
+            host: server.host, port: String(server.port), shortName: name, deviceName: GatewayPairStart.defaultDeviceName(localHostName: localHostName),
             kind: address.kind, serviceName: address.serviceName, prefilledHost: server.host
         )
     }

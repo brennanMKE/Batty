@@ -437,7 +437,7 @@ struct RemoteServerAddSheet: View {
         self.servers = servers
         self.pairing = pairing
         _error = State(initialValue: error)
-        _draft = State(initialValue: draft ?? RemoteServerDraft(port: String(servers.defaultPort), deviceName: String(servers.localHostName.prefix(64))))
+        _draft = State(initialValue: draft ?? RemoteServerDraft(port: String(servers.defaultPort), deviceName: GatewayPairStart.defaultDeviceName(localHostName: servers.localHostName)))
     }
 
     var body: some View {

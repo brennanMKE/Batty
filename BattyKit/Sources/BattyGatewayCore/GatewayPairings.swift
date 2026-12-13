@@ -43,7 +43,7 @@ public nonisolated final class GatewayPairings: @unchecked Sendable {
 
     public func start(_ request: GatewayPairStart, clientID: UInt64, identity: DeviceIdentity, store: PairedServerStore) async -> GatewayResult {
         sweep()
-        let deviceName = request.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let deviceName = GatewayPairStart.cleanedDeviceName(request.deviceName)
         guard (1...64).contains(deviceName.count) else { return .failure(.other("This Mac's name must be 1 to 64 characters.")) }
         let address = request.address
         guard let baseURL = address.baseURL else { return .failure(.other("\(address.host) isn't a valid host.")) }
