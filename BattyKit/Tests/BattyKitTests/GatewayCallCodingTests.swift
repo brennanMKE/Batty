@@ -35,6 +35,9 @@ nonisolated struct GatewayCallCodingTests {
             .create(Self.target, CreateTerminalRequest(purpose: .agent)),
             .terminate(Self.target, id: "t1"), .forget(Self.target, id: "t1"),
             .terminalStatuses(Self.target, ids: ["t1", "t2"]),
+            .updateDescription(Self.target, id: "t1", description: "build"),
+            .updateDescription(Self.target, id: "t1", description: nil),
+            .create(Self.target, CreateTerminalRequest(description: "deploy")),
             .rename(pin: "aa11", shortName: "joe"), .remove(pin: "aa11"),
             .pairStart(GatewayPairStart(address: Self.target.address!, deviceName: "Cameron")),
             .pairSubmitPIN(handle: "h1", pin: "0420", shortName: "mini"), .pairCancel(handle: "h1"),
@@ -47,6 +50,8 @@ nonisolated struct GatewayCallCodingTests {
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"], usage: GatewayRelayTests.usage)),
             .terminals([Self.terminal]),
+            .terminalDescription("build"),
+            .terminalDescription(nil),
             .terminalStatuses([TerminalRecordStatus(id: "t1", state: .lost, record: TerminalRecord(id: "t1", title: "zsh", createdAt: Self.date, state: .lost, endedAt: Self.date)),
                                .unknown("t2")]),
             .created(Self.agentTerminal, usage: GatewayRelayTests.usage), .created(Self.agentTerminal, usage: nil), .done,
@@ -60,6 +65,13 @@ nonisolated struct GatewayCallCodingTests {
         let call = GatewayCall.terminalStatuses(Self.target, ids: ["t1"])
         #expect(call.kind == "terminalStatuses")
         #expect(call.target == Self.target)
+    }
+
+    @Test func updateDescriptionNamesItsKindAndTarget() {
+        let call = GatewayCall.updateDescription(Self.target, id: "t1", description: "secret plan")
+        #expect(call.kind == "updateDescription")
+        #expect(call.target == Self.target)
+        #expect(!call.kind.contains("secret"))
     }
 
     @Test func pairSubmitPINRoundTrips() throws {

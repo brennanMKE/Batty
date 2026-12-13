@@ -72,16 +72,7 @@ public nonisolated struct RemoteAgentLabels: Sendable, Equatable {
     /// The first line without control characters, cut to the label value
     /// limit on a character boundary.
     static func normalizedReason(_ reason: String) -> String? {
-        let firstLine = reason.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        var result = ""
-        var bytes = 0
-        for character in strippingControls(firstLine).trimmingCharacters(in: .whitespaces) {
-            let size = String(character).utf8.count
-            if bytes + size > maximumReasonBytes { break }
-            result.append(character)
-            bytes += size
-        }
-        return trimmed(result)
+        RemoteTerminalDescription.firstLine(reason, maximumBytes: maximumReasonBytes)
     }
 
     /// Lowercased `[a-z0-9._-]`, at most 32 characters; `agent` when nothing

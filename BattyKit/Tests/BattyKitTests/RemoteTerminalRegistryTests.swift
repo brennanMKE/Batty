@@ -161,6 +161,39 @@ struct RemoteTerminalRegistryTests {
         #expect(name("a\u{200B}b") == "a\u{200B}b")
     }
 
+    @Test func nameOrdersAgentNameThenDescriptionThenTitle() {
+        var terminal = F.terminal("t", labels: [RemoteAgentLabels.nameKey: "build"])
+        terminal.description = "deploy"
+        #expect(RemoteTerminalRegistry.name(of: terminal) == "build")
+        terminal.labels = [:]
+        #expect(RemoteTerminalRegistry.name(of: terminal) == "deploy")
+        terminal.description = " de\u{202E}ploy\u{7} "
+        #expect(RemoteTerminalRegistry.name(of: terminal) == "deploy")
+        terminal.description = "   "
+        #expect(RemoteTerminalRegistry.name(of: terminal) == "zsh")
+    }
+
+    @Test func placeholderRowKeepsDescription() async {
+        let f = F()
+        defer { f.tearDown() }
+        let first = f.registry()
+        var described = F.terminal("t1")
+        described.description = "deploy"
+        f.device()
+        f.terminals([described])
+        await first.refresh(pins: ["aa11"])
+        #expect(first.own["aa11"]?.first?.name == "deploy")
+
+        let next = f.registry()
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        next.start()
+        let listed = next.listed()
+        #expect(listed.first?.isStale == true)
+        #expect(listed.first.map { RemoteTerminalRegistry.name(of: $0.terminal) } == "deploy")
+        await awaitTaskBounded(next.launchTask)
+        next.stop()
+    }
+
     @Test func ownKeyOtherClientIsNotStartedHere() async {
         let f = F()
         defer { f.tearDown() }

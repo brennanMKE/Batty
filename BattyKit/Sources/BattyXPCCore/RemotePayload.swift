@@ -71,9 +71,16 @@ public nonisolated struct RemoteOpenRequest: Codable, Sendable, Equatable {
     public var agentTerminal: [String: String]?
     /// `--tag`, added to the tags Batty sets; nil when none is given.
     public var tags: [String]?
+    /// `--description`: what the terminal is for; nil when not given.
+    public var terminalDescription: String?
+
+    enum CodingKeys: String, CodingKey {
+        case server, workingDirectory, command, paneID, split, agentTerminal, tags
+        case terminalDescription = "description"
+    }
 
     public init(server: String? = nil, workingDirectory: String? = nil, command: String? = nil, paneID: UUID? = nil, split: RemoteSplit? = nil,
-                agentTerminal: [String: String]? = nil, tags: [String]? = nil) {
+                agentTerminal: [String: String]? = nil, tags: [String]? = nil, terminalDescription: String? = nil) {
         self.server = server
         self.workingDirectory = workingDirectory
         self.command = command
@@ -81,6 +88,7 @@ public nonisolated struct RemoteOpenRequest: Codable, Sendable, Equatable {
         self.split = split
         self.agentTerminal = agentTerminal
         self.tags = tags
+        self.terminalDescription = terminalDescription
     }
 }
 
@@ -164,7 +172,7 @@ public nonisolated struct RemoteTerminalPayload: Codable, Sendable, Equatable {
     public var labels: [String: String]
     /// The Tab in this app showing the terminal, if any.
     public var openTabID: UUID?
-    // The four below are left out of the JSON when unset, so a plain
+    // The five below are left out of the JSON when unset, so a plain
     // terminal costs `remote_list` no extra bytes.
     /// The app that created it (`batty`, `agora`); nil when unknown.
     public var client: String?
@@ -174,11 +182,19 @@ public nonisolated struct RemoteTerminalPayload: Codable, Sendable, Equatable {
     public var own: Bool?
     /// Present only when true: waiting to be reconnected.
     public var disconnected: Bool?
+    /// What the terminal is for; nil when it has none.
+    public var terminalDescription: String?
+
+    enum CodingKeys: String, CodingKey {
+        case server, id, title, workingDirectory, command, state, exitCode, purpose, creator, controlledHere, controlled, observerCount
+        case createdAt, lastOutputAt, lastInputAt, lastAttentionAt, attention, labels, openTabID, client, tags, own, disconnected
+        case terminalDescription = "description"
+    }
 
     public init(server: String, id: String, title: String, workingDirectory: String?, command: String?, state: String, exitCode: Int?,
                 purpose: String, creator: String?, controlledHere: Bool, controlled: Bool, observerCount: Int, createdAt: String,
                 lastOutputAt: String?, lastInputAt: String?, lastAttentionAt: String?, attention: String, labels: [String: String], openTabID: UUID?,
-                client: String? = nil, tags: [String]? = nil, own: Bool? = nil, disconnected: Bool? = nil) {
+                client: String? = nil, tags: [String]? = nil, own: Bool? = nil, disconnected: Bool? = nil, terminalDescription: String? = nil) {
         self.server = server
         self.id = id
         self.title = title
@@ -202,6 +218,7 @@ public nonisolated struct RemoteTerminalPayload: Codable, Sendable, Equatable {
         self.tags = tags
         self.own = own
         self.disconnected = disconnected
+        self.terminalDescription = terminalDescription
     }
 }
 

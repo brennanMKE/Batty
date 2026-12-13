@@ -14,6 +14,8 @@ struct OpenRemoteTab: Equatable {
     var terminalID: String
     var tabID: UUID
     var isController: Bool
+    /// The description the Tab's stream last reported; nil when it reported none.
+    var terminalDescription: TerminalMetadata.DescriptionChange? = nil
 }
 
 /// The Remote Terminals popover's rows, built from the app's registry, and
@@ -186,7 +188,11 @@ final class RemoteTerminalListModel {
         let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
         let isRunning = terminal.state == .running
         let agent = RemoteAgentLabels.of(terminal)
-        let detail = agent.map { $0.reason ?? "" }
+        // An agent keeps its name; its description, when it says more,
+        // takes the reason's place, so a later change shows.
+        let detail = agent.map { agent in
+            RemoteTerminalDescription.display(terminal.description).flatMap { $0 == agent.name ? nil : $0 } ?? agent.reason ?? ""
+        }
             ?? [terminal.workingDirectory, terminal.command].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         let isLost = lostAt != nil
         let status = isLost
@@ -225,11 +231,13 @@ final class RemoteTerminalListModel {
         )
     }
 
-    /// Lead with Disconnected, then last output (when known), start, and
+    /// Lead with Disconnected (and since when its last controller left,
+    /// when the server says), then last output (when known), start, and
     /// the Project it belongs to.
     static func disconnectedStatus(_ terminal: TerminalInfo, projectName: String?, now: Date) -> String {
         [
-            RemoteTerminalListStrings.disconnected,
+            terminal.lastControlledAt.map { RemoteTerminalListStrings.disconnectedSince(RemoteTerminalListStrings.relative($0, to: now)) }
+                ?? RemoteTerminalListStrings.disconnected,
             terminal.lastOutputAt.map { RemoteTerminalListStrings.lastOutput(RemoteTerminalListStrings.relative($0, to: now)) },
             RemoteTerminalListStrings.started(RemoteTerminalListStrings.relative(terminal.createdAt, to: now)),
             projectName,

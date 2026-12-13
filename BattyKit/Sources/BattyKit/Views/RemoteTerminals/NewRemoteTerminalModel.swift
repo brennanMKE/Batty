@@ -37,7 +37,7 @@ final class NewRemoteTerminalModel {
     func open(using opener: (RemoteServerRef, RemoteTerminalRequest, UUID?) -> TabRuntime?, paneID: UUID?) -> Bool {
         guard let (server, request) = request(), opener(server, request, paneID) != nil else { return false }
         var folder: String?
-        if case .create(let workingDirectory, _, _, _) = request { folder = workingDirectory }
+        if case .create(let workingDirectory, _, _, _, _) = request { folder = workingDirectory }
         RemoteCreateMemory.record(pin: server.pin, folder: folder, defaults: defaults)
         return true
     }

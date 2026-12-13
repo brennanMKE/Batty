@@ -273,6 +273,15 @@ extension AppStateStore {
         if let problem = BelfryTerminalTags.problem(userTags: userTags, adding: ownTags) {
             return .failure(.local("invalid-request", "--tag: \(problem)"))
         }
+        // Longer or multi-line text is cut, not refused; only a value with
+        // nothing to show is.
+        var terminalDescription: String?
+        if let typed = request.terminalDescription {
+            guard let normalized = RemoteTerminalDescription.normalized(typed) else {
+                return .failure(.local("invalid-request", "--description must have visible characters"))
+            }
+            terminalDescription = normalized
+        }
         let server: RemoteServerRef
         if let typed = request.server {
             switch await remoteCLIServers(named: typed) {
@@ -304,7 +313,8 @@ extension AppStateStore {
             workingDirectory: request.workingDirectory, command: request.command, columns: 80, rows: 24,
             labels: agentLabels.map { RemoteAgentLabels.createLabels(name: $0.name, reason: $0.reason, agent: $0.agent) } ?? [:],
             controllerPolicy: agentLabels?.creatorOnly == true ? .creatorOnly : .any, purpose: .agent,
-            client: belfryClientName, tags: BelfryTerminalTags.withUserTags(ownTags, userTags))
+            client: belfryClientName, tags: BelfryTerminalTags.withUserTags(ownTags, userTags),
+            description: terminalDescription ?? RemoteTerminalDescription.normalized(agentLabels?.reason ?? agentLabels?.name))
         let created: TerminalInfo
         let usage: TerminalUsage?
         do {
@@ -519,7 +529,8 @@ extension AppStateStore {
     func remoteCLIOpenTabs() -> [OpenRemoteTab] {
         remoteTabs().compactMap { tab in
             guard let remote = tab.remote, let terminalID = remote.terminalID else { return nil }
-            return OpenRemoteTab(pin: remote.server.pin, terminalID: terminalID, tabID: tab.id, isController: remote.connection == .live(.controller))
+            return OpenRemoteTab(pin: remote.server.pin, terminalID: terminalID, tabID: tab.id, isController: remote.connection == .live(.controller),
+                                 terminalDescription: remote.metadata?.descriptionChange)
         }
     }
 
@@ -552,7 +563,8 @@ extension AppStateStore {
             labels: terminal.labels, openTabID: openTabID,
             client: terminal.client, tags: terminal.tags.isEmpty ? nil : terminal.tags,
             own: RemoteTerminalOwnership.isOwn(terminal, myKeyHash: myKeyHash, myClient: myClient) ? true : nil,
-            disconnected: RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKeyHash, myClient: myClient, shownHere: openTabID != nil) ? true : nil
+            disconnected: RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKeyHash, myClient: myClient, shownHere: openTabID != nil) ? true : nil,
+            terminalDescription: terminal.description
         )
     }
 }

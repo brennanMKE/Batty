@@ -177,6 +177,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// The last `lines` of a terminal's output as plain text (Belfry's
     /// default and cap when nil or larger). Never attaches.
     case output(GatewayServerTarget, id: String, lines: Int?)
+    /// Belfry's `PATCH /v1/terminals/{id}/description`: sets the terminal's
+    /// description, or clears it when nil. Needs `terminals.description`;
+    /// answered with `.terminalDescription`. The text is never logged.
+    case updateDescription(GatewayServerTarget, id: String, description: String?)
     /// Store-only: sets the server's short name. Never reaches the server.
     case rename(pin: String, shortName: String)
     /// Store-only: unpairs the server on this Mac. Never reaches the server.
@@ -217,6 +221,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .forget: "forget"
         case .terminalStatuses: "terminalStatuses"
         case .output: "output"
+        case .updateDescription: "updateDescription"
         case .rename: "rename"
         case .remove: "remove"
         case .pairStart: "pairStart"
@@ -236,7 +241,8 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .servers, .rename, .remove, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
-             .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _): target
+             .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _),
+             .updateDescription(let target, _, _): target
         }
     }
 }
@@ -255,6 +261,8 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case paired(GatewayPairedServer)
     /// A terminal's recent output as plain text. Untrusted.
     case output(TerminalOutput)
+    /// A terminal's description after an `updateDescription`; nil when it has none.
+    case terminalDescription(String?)
     /// The server's answer to a `dataRequest`, as it sent it.
     case dataResponse(JSONValue)
     case tailnet(GatewayTailnetCandidates)

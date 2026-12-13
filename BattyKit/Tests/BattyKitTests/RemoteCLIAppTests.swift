@@ -396,6 +396,61 @@ struct RemoteCLIAppTests {
         #expect(reply.role == "observer")
     }
 
+    private func openedDescription(_ request: RemoteOpenRequest, _ f: RemoteCLIFixture) async throws -> String? {
+        _ = try await f.store.remoteOpenForCLI(request).get()
+        guard case .create(_, let body)? = f.calls.calls.last else {
+            Issue.record("no create call")
+            return nil
+        }
+        return body.description
+    }
+
+    @Test func openSendsDescription() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .success(.created(Self.agentTerminal("t5"), usage: nil)))
+        let agent = ["name": "n", "reason": "r", "agent": "claude"]
+        #expect(try await openedDescription(RemoteOpenRequest(server: "gordon", paneID: f.pane.id, agentTerminal: agent,
+                                                              terminalDescription: " nightly build\nmore"), f) == "nightly build")
+        #expect(try await openedDescription(RemoteOpenRequest(server: "gordon", paneID: f.pane.id, agentTerminal: agent), f) == "r")
+        #expect(try await openedDescription(RemoteOpenRequest(server: "gordon", paneID: f.pane.id, agentTerminal: ["name": "n", "agent": "claude"]), f) == "n")
+        #expect(try await openedDescription(RemoteOpenRequest(server: "gordon", paneID: f.pane.id), f) == nil)
+        let creates = f.calls.calls.count
+        let blank = await f.store.remoteOpenForCLI(RemoteOpenRequest(server: "gordon", paneID: f.pane.id, terminalDescription: " \u{7} ")).failure
+        #expect(blank?.kind == "invalid-request")
+        #expect(f.calls.calls.count == creates, "refused before any server call")
+    }
+
+    @Test func listJSONIncludesDescription() async throws {
+        let f = RemoteCLIFixture()
+        defer { f.tearDown() }
+        var described = RemoteCLIFixture.terminal("t1")
+        described.description = "deploy"
+        f.list([described, RemoteCLIFixture.terminal("t2")])
+        let reply = try await f.store.remoteListForCLI(RemoteListRequest(server: "gordon")).get()
+        #expect(reply.terminals.first { $0.id == "t1" }?.terminalDescription == "deploy")
+        let json = try String(decoding: JSONEncoder().encode(reply.terminals), as: UTF8.self)
+        #expect(json.contains("\"description\":\"deploy\""))
+        #expect(json.components(separatedBy: "\"description\"").count == 2, "absent when nil")
+    }
+
+    @Test func reconnectTabStartsWithListedDescription() async throws {
+        let f = RemoteCLIFixture()
+        defer { f.tearDown() }
+        var described = RemoteCLIFixture.terminal("t1")
+        described.description = "deploy"
+        f.list([described])
+        f.device()
+        await f.store.remoteTerminalRegistry.refresh(pins: [RemoteCLIFixture.gordon.pin])
+        let server = RemoteServerRef(pin: RemoteCLIFixture.gordon.pin, name: "gordon")
+        let attach = f.store.stampingRemoteControl(RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .controller)))
+        #expect(attach.knownDescription == "deploy")
+        let restore = f.store.stampingRemoteControl(RemoteTabSpec(server: server, request: .restore(terminalID: "t1", savedRole: .controller)))
+        #expect(restore.knownDescription == "deploy")
+        let create = f.store.stampingRemoteControl(RemoteTabSpec(server: server, request: .create(workingDirectory: nil, command: nil, labels: [:])))
+        #expect(create.knownDescription == nil)
+    }
+
     @Test func openWithNameSendsClientAndAgentTags() async throws {
         let f = RemoteCLIFixture(agentControl: true)
         defer { f.tearDown() }

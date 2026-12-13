@@ -189,7 +189,7 @@ public enum UITestDriver {
                 return
             }
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            tab.titleOverride = trimmed.isEmpty ? nil : trimmed
+            tab.commitRename(trimmed.isEmpty ? nil : trimmed)
             logger.info("ui-test: renameActiveTab tab=\(tab.id, privacy: .public) new=\(tab.titleOverride ?? "nil", privacy: .public)")
 
         case .resetActiveTabTitle:
@@ -198,7 +198,7 @@ public enum UITestDriver {
                 return
             }
             logger.info("ui-test: resetActiveTabTitle tab=\(tab.id, privacy: .public)")
-            tab.titleOverride = nil
+            tab.commitRename(nil)
 
         case .splitHorizontal:
             guard let session = store.selectedSession else {

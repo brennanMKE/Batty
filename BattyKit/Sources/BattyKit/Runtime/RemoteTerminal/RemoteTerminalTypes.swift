@@ -23,7 +23,8 @@ public nonisolated struct RemoteServerRef: Sendable, Hashable {
 
 public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
     /// Creates a terminal, then attaches as controller.
-    case create(workingDirectory: String?, command: String?, labels: [String: String], tags: [String] = [])
+    /// `terminalDescription` is normalized when sent.
+    case create(workingDirectory: String?, command: String?, labels: [String: String], tags: [String] = [], terminalDescription: String? = nil)
     case attach(terminalID: String, role: TerminalRole)
     /// Reattaches a Tab saved in the layout snapshot. The server is asked
     /// first: a terminal that ended or is gone shows that state, and the Tab
@@ -44,18 +45,24 @@ public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
     public var workingDirectory: String?
     /// Sent on create only (`BelfryTerminalTags`); slots are matched by labels.
     public var tags: [String]
+    /// The Tab's saved title, sent on create only as the terminal's
+    /// description (normalized when sent).
+    public var terminalDescription: String?
 
-    public init(labels: [String: String], workingDirectory: String?, tags: [String] = []) {
+    public init(labels: [String: String], workingDirectory: String?, tags: [String] = [], terminalDescription: String? = nil) {
         self.labels = labels
         self.workingDirectory = workingDirectory
         self.tags = tags
+        self.terminalDescription = terminalDescription
     }
 
-    public init(projectID: UUID, paneIndex: Int, tabIndex: Int, workingDirectory: String?, projectName: String? = nil) {
+    public init(projectID: UUID, paneIndex: Int, tabIndex: Int, workingDirectory: String?, projectName: String? = nil,
+                terminalDescription: String? = nil) {
         self.init(
             labels: [Self.projectLabel: projectID.uuidString.lowercased(), Self.slotLabel: "\(paneIndex).\(tabIndex)"],
             workingDirectory: workingDirectory,
-            tags: projectName.map(BelfryTerminalTags.project(named:)) ?? [])
+            tags: projectName.map(BelfryTerminalTags.project(named:)) ?? [],
+            terminalDescription: terminalDescription)
     }
 
     /// The Pane and Tab indices of a `batty.slot` value (`"<pane>.<tab>"`).

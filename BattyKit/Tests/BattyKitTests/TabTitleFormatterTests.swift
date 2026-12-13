@@ -182,6 +182,42 @@ struct RemoteTabTitleFolderTests {
         #expect(TabTitleFormatter.chipTitle(for: tab) == "a")
     }
 
+    private func describedTab(_ description: String?, control: RemoteControlInfo? = nil) -> TabRuntime {
+        var spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa", name: "yoyo"), request: .attach(terminalID: "t1", role: .controller))
+        spec.channel = FakeRemoteChannel()
+        spec.clock = TestClock()
+        let tab = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
+        tab.remote?.apply(RemoteTerminalSnapshot(
+            terminalID: "t1", connection: .live(.controller),
+            metadata: TerminalMetadata(title: "pi@yoyo: ~/src", workingDirectory: "/home/pi/src", description: description), control: control))
+        return tab
+    }
+
+    @Test func remoteDescriptionTitlesTheTab() {
+        #expect(TabTitleFormatter.chipTitle(for: describedTab("deploy")) == "deploy")
+        #expect(TabTitleFormatter.chipTitle(for: describedTab("  ")) == "src")
+        #expect(TabTitleFormatter.chipTitle(for: describedTab(nil)) == "src")
+    }
+
+    @Test func renameBeatsRemoteDescription() {
+        let tab = describedTab("deploy")
+        tab.titleOverride = "mine"
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "mine")
+    }
+
+    @Test func agentNameBeatsRemoteDescription() {
+        #expect(TabTitleFormatter.chipTitle(for: describedTab("Run the iOS build", control: AgentTerminalFixture.control())) == "ios-build")
+    }
+
+    @Test func knownDescriptionTitlesAReconnectTabAtOnce() {
+        var spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa", name: "yoyo"), request: .attach(terminalID: "t1", role: .controller))
+        spec.channel = FakeRemoteChannel()
+        spec.clock = TestClock()
+        spec.knownDescription = "deploy"
+        let tab = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "deploy")
+    }
+
     @Test func localTabIgnoresRemoteRules() {
         let nested = TabRuntime(hostBridgeFactory: .disabled)
         nested.workingDirectory = NSHomeDirectory() + "/zz-0941-nonproject"

@@ -3517,8 +3517,9 @@ public final class AppStateStore {
     public func renameTab(_ tab: TabRuntime, to title: String?) {
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = (trimmed?.isEmpty ?? true) ? nil : trimmed
-        guard tab.titleOverride != value else { return }
-        tab.titleOverride = value
+        let changed = tab.titleOverride != value
+        tab.commitRename(value)
+        guard changed else { return }
         updateTabAutoName(for: tab)
     }
 

@@ -27,6 +27,11 @@ nonisolated struct RemoteCommandParsingTests {
         #expect(try RemoteAttachCommand.parse(["t1"]).id == "t1")
     }
 
+    @Test func openParsesDescription() throws {
+        #expect(try RemoteOpenCommand.parse(["--description", "nightly build"]).request().terminalDescription == "nightly build")
+        #expect(try RemoteOpenCommand.parse([]).request().terminalDescription == nil)
+    }
+
     @Test func openParsesRepeatedTags() throws {
         #expect(try RemoteOpenCommand.parse(["--tag", "build", "--tag", "ci"]).request().tags == ["build", "ci"])
         #expect(try RemoteOpenCommand.parse([]).request().tags == nil)

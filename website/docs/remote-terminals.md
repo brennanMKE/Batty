@@ -51,6 +51,10 @@ While a remote terminal you started is running, or a remote Tab is open, a **Rem
 
 The list remembers the terminals you started, so after Batty relaunches the button shows them, dimmed and *checking…*, until the server answers. A server that can't be reached says when it was last seen, with **Try Again**. The list refreshes while it's open, and every minute for servers where you have something running. To keep the button in the toolbar even when nothing is running, turn on **Always show Remote Terminals in the toolbar** in Settings › Advanced › Remote Terminals (Preview). Arrow keys move through the list; **Return** runs the row's button, **⌥Return** observes, **⌘Return** opens in a split, **⌘Delete** ends and **Delete** forgets.
 
+## Naming a remote terminal
+
+Renaming a remote Tab you started also names its terminal on the server, where the server supports it, so the name shows on your other Macs and in the server's own tools. **Reset Title** clears it there too. The Remote Terminals list shows a terminal's name in place of its title, with the title in the row's tooltip, and a Tab opened from the list is titled with the name. A remote Project Tab with a saved title gives its new terminal that name. A Disconnected row says how long ago its terminal was last controlled, where the server reports it.
+
 ## Disconnect or End
 
 - **⌘W**, or **Disconnect** in the Tab's context menu, closes the Tab on this Mac. The terminal keeps running on the server, and you can open it again from Show Remote Terminals.
@@ -99,9 +103,9 @@ The server decides what each paired Mac may do: for example, a Mac may be allowe
 The `batty remote` commands work with remote terminals from a shell or an agent. In Batty Beta the command is `batty-beta`.
 
 - `batty remote servers` lists the Paired Servers.
-- `batty remote list` lists the terminals on each server, and `batty remote usage` shows how many are running against the server's limits. `batty remote list --disconnected` lists only the ones waiting to be reconnected, as the Disconnected group does; `--own` lists only this app's terminals, and `--tag` only those with a tag.
+- `batty remote list` lists the terminals on each server, and `batty remote usage` shows how many are running against the server's limits. `batty remote list --disconnected` lists only the ones waiting to be reconnected, as the Disconnected group does; `--own` lists only this app's terminals, and `--tag` only those with a tag. With `--json`, each terminal carries its `description` when it has one.
 - `batty remote output <id>` prints the end of a terminal's output.
-- `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). `--tag` tags it. Terminals opened with `batty remote open` are agent terminals, so they aren't listed as disconnected. `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it. `batty remote attach --last` reconnects the disconnected terminal used most recently.
+- `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). `--tag` tags it, and `--description` names it (one line, up to 256 bytes). Terminals opened with `batty remote open` are agent terminals, so they aren't listed as disconnected. `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it. `batty remote attach --last` reconnects the disconnected terminal used most recently.
 - `batty remote terminate <id>` ends a terminal and removes it from the server's list.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.

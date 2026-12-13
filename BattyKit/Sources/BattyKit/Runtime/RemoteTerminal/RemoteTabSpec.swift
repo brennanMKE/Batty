@@ -13,6 +13,9 @@ public struct RemoteTabSpec {
     /// Reconnects the Tab when the network changes; nil in tests that don't
     /// script the network.
     var network: RemoteNetworkCoordinator?
+    /// The description the Remote Terminals list knows for an attach or
+    /// restore, so the Tab is titled before any frame arrives.
+    var knownDescription: String? = nil
 
     public init(server: RemoteServerRef, request: RemoteTerminalRequest) {
         self.server = server

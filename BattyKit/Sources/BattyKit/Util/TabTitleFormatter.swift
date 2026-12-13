@@ -11,6 +11,9 @@ public enum TabTitleFormatter {
         if let name = tab.remote?.agent?.name {
             return name
         }
+        if let description = tab.remote?.terminalDescription {
+            return description
+        }
         // `tab.workingDirectory` and `tab.terminalTitle`, not `tab.terminal.*`
         // — the `terminal` values are Combine-backed and invisible to
         // Observation, which left this chip stale after `cd` (#0260) and

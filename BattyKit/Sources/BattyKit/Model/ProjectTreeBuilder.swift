@@ -132,7 +132,7 @@ enum ProjectTreeBuilder {
             }
             let request = ProjectSlotRequest(
                 projectID: project.id, paneIndex: paneIndex, tabIndex: tabIndex,
-                workingDirectory: remote.directory(tab.workingDirectory), projectName: project.name)
+                workingDirectory: remote.directory(tab.workingDirectory), projectName: project.name, terminalDescription: title)
             let spec = remoteTab(remoteTarget.server, .projectSlot(request))
             return TabRuntime(titleOverride: title, backgroundOverride: background, remote: spec)
         }

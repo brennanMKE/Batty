@@ -33,6 +33,10 @@ nonisolated enum RemoteTerminalListStrings {
         String(localized: "Disconnected", comment: "Remote Terminals list: status of a terminal nobody controls and no Tab here shows")
     }
 
+    static func disconnectedSince(_ relative: String) -> String {
+        String(localized: "Disconnected \(relative)", comment: "Remote Terminals list: status lead of a disconnected terminal, with when its last controller left, e.g. 'Disconnected 2 hours ago'")
+    }
+
     static func lastOutput(_ relative: String) -> String {
         String(localized: "last output \(relative)", comment: "Remote Terminals list: when the terminal last printed, e.g. 'last output 5 minutes ago'")
     }

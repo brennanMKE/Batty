@@ -144,7 +144,7 @@ public struct PaneView: View {
                 onCommit: {
                     let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     let prior = tab.titleOverride
-                    tab.titleOverride = trimmed.isEmpty ? nil : trimmed
+                    tab.commitRename(trimmed.isEmpty ? nil : trimmed)
                     logger.info("tab-rename: commit tab=\(tab.id, privacy: .public) prior=\(prior ?? "nil", privacy: .public) new=\(tab.titleOverride ?? "nil", privacy: .public)")
                     // An empty commit clears the override the same way Reset
                     // Title does — resume auto-naming immediately rather than
@@ -701,7 +701,7 @@ public struct PaneView: View {
         }
         Button("Reset Title") {
             logger.info("tab-rename: reset tab=\(tab.id, privacy: .public) prior=\(tab.titleOverride ?? "nil", privacy: .public)")
-            tab.titleOverride = nil
+            tab.commitRename(nil)
             // Auto-naming resumes immediately rather than waiting for the
             // next cwd change to notice the override is gone.
             appStore?.updateTabAutoName(for: tab)

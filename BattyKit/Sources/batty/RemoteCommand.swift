@@ -168,7 +168,7 @@ struct RemoteListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
         abstract: "List terminals on paired servers: server, id, state, controller (here, other, disconnected or -), title and cwd, tab-separated.",
-        discussion: "Every paired server unless --server is given. A server that can't be read is reported on stderr; the others still list. --json adds purpose, creator, labels, attention, observer count, lastOutputAt, lastInputAt and the Tab here showing it, plus client, tags, and own and disconnected (present only when true)."
+        discussion: "Every paired server unless --server is given. A server that can't be read is reported on stderr; the others still list. --json adds purpose, creator, labels, attention, observer count, lastOutputAt, lastInputAt and the Tab here showing it, plus client, tags, description, and own and disconnected (present only when true)."
     )
 
     nonisolated static let disconnectedHelp = "Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (as the Remote Terminals list's Disconnected group)."
@@ -331,6 +331,9 @@ struct RemoteOpenCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteOpenCommand.tagHelp))
     var tag: [String] = []
 
+    @Option(name: .customLong("description"), help: ArgumentHelp(stringLiteral: RemoteOpenCommand.descriptionHelp))
+    var terminalDescription: String?
+
     @Flag(name: .long, help: "Emit JSON (server, terminalID, sessionID, paneID, tabID, role, usage).")
     var json = false
 
@@ -341,6 +344,7 @@ struct RemoteOpenCommand: ParsableCommand {
     nonisolated static let reasonHelp = "Why the agent needs it, shown with the name."
     nonisolated static let agentHelp = "Your agent's name, e.g. claude (default agent)."
     nonisolated static let creatorOnlyHelp = "Ask the person before they Take Over."
+    nonisolated static let descriptionHelp = "What the terminal is for, shown in place of its title (one line, up to 256 bytes)."
     nonisolated static let tagHelp = "Tag the terminal (a-z, 0-9, '.', '_', '-'; up to 64 bytes); repeat for several, at most 32 with the agent tags."
 
     nonisolated var agentTerminal: [String: String]? {
@@ -351,7 +355,7 @@ struct RemoteOpenCommand: ParsableCommand {
     nonisolated func request() throws -> RemoteOpenRequest {
         RemoteOpenRequest(server: server, workingDirectory: cwd, command: command.isEmpty ? nil : ShellCommandJoiner.join(command),
                           paneID: try RemoteCLI.paneID(pane), split: split,
-                          agentTerminal: agentTerminal, tags: tag.isEmpty ? nil : tag)
+                          agentTerminal: agentTerminal, tags: tag.isEmpty ? nil : tag, terminalDescription: terminalDescription)
     }
 
     nonisolated func run() throws {
@@ -374,6 +378,7 @@ extension RemoteOpenCommand: CapabilitiesDescribable {
             "agent": CapabilitiesPropertyPayload(cliKind: .option, names: ["--agent"], type: "string", description: agentHelp, required: false),
             "creatorOnly": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--creator-only"], type: "boolean", description: creatorOnlyHelp, required: false),
             "tag": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tag"], type: "array", description: tagHelp, required: false),
+            "description": CapabilitiesPropertyPayload(cliKind: .option, names: ["--description"], type: "string", description: descriptionHelp, required: false),
             "json": jsonFlagProperty("server, terminalID, sessionID, paneID, tabID, role, usage"),
             "command": CapabilitiesPropertyPayload(cliKind: .positional, type: "array", description: "A command to run instead of the shell, after --.", required: false),
         ])

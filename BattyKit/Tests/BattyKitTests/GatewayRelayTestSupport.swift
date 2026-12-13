@@ -20,6 +20,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         case forget(String)
         case terminalStatuses([String])
         case output(String, lines: Int?)
+        case updateDescription(String, String?)
     }
 
     private let lock = NSLock()
@@ -119,6 +120,14 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
         try record(.output(id, lines: lines))
         return TerminalOutput(id: id, state: .running, truncated: false, text: outputText)
+    }
+
+    /// The value `updateDescription` answers with; the sent value when nil.
+    var descriptionReply: String??
+
+    func updateDescription(_ id: String, to description: String?) async throws -> String? {
+        try record(.updateDescription(id, description))
+        return descriptionReply ?? description
     }
 
     /// Each stream the relay opens, in order.

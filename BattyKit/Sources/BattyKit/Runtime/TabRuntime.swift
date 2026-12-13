@@ -222,6 +222,14 @@ public final class TabRuntime: Identifiable {
 
     public var isRemote: Bool { remote != nil }
 
+    /// The user committed a rename (nil resets it). A remote Tab also names
+    /// its terminal on the server, on every commit, so committing again
+    /// retries an update that failed. Event-origin only.
+    public func commitRename(_ title: String?) {
+        if titleOverride != title { titleOverride = title }
+        remoteBridge?.commitDescription(title)
+    }
+
     /// True while this remote Tab observes: its cursor is hollow.
     @ObservationIgnored private var observerCursor = false
     /// The appearance ``refreshAppearance(_:appWide:)`` last gave, so a role
@@ -288,7 +296,7 @@ public final class TabRuntime: Identifiable {
         if let remote {
             // A remote Tab never takes the local path.
             let requestedFolder: String? = switch remote.request {
-            case .create(let folder, _, _, _): folder
+            case .create(let folder, _, _, _, _): folder
             case .projectSlot(let slot): slot.workingDirectory
             case .attach, .restore: nil
             }
@@ -296,9 +304,11 @@ public final class TabRuntime: Identifiable {
             case .attach(let terminalID, _), .restore(let terminalID, _): terminalID
             case .create, .projectSlot: nil
             }
-            let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock)
+            let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock,
+                                       knownDescription: remote.knownDescription)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
-                tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network
+                tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
+                knownDescription: remote.knownDescription
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
             }

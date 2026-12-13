@@ -478,8 +478,17 @@ final class RemoteTerminalRegistry {
         if defaults.object(forKey: SettingsPreference.remoteOwnTerminalsKey) == nil { save() }
     }
 
+    /// An agent's `batty.name`, else the description, else the title.
     nonisolated static func name(of terminal: TerminalInfo) -> String {
-        RemoteAgentLabels.trimmed(terminal.labels[RemoteAgentLabels.nameKey].map(RemoteAgentLabels.strippingControls)) ?? terminal.title
+        RemoteAgentLabels.trimmed(terminal.labels[RemoteAgentLabels.nameKey].map(RemoteAgentLabels.strippingControls))
+            ?? RemoteTerminalDescription.display(terminal.description)
+            ?? terminal.title
+    }
+
+    /// The description the server last listed for a terminal; nil when it
+    /// has none or the terminal isn't listed.
+    func knownDescription(pin: String, terminalID: String) -> String? {
+        snapshots[pin]?.terminals.first { $0.id == terminalID }?.description
     }
 
     // MARK: - Device state
@@ -533,8 +542,15 @@ final class RemoteTerminalRegistry {
             }
             let myKey = snapshot?.access?.deviceKeyHash
             let judged = snapshot?.lastSeen != nil && myKey != nil
-            for terminal in RemoteTerminalListModel.sorted(terminals) {
-                let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
+            for listedTerminal in RemoteTerminalListModel.sorted(terminals) {
+                let openTab = open.first { $0.pin == server.pin && $0.terminalID == listedTerminal.id }
+                var terminal = listedTerminal
+                // An open Tab's `metadata` frames are newer than the last poll.
+                switch openTab?.terminalDescription {
+                case .set(let text): terminal.description = text
+                case .cleared: terminal.description = nil
+                case nil: break
+                }
                 let lostAt = lost[terminal.id]
                 // A lost terminal's placeholder has no creator to judge.
                 let mine = if lostAt != nil {

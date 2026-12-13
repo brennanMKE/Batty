@@ -234,6 +234,24 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// surface, so its oldest bytes were dropped.
     private var needsCleanReplay = false
     private var closeForgetTask: Task<Void, Never>?
+    /// The server's description as last heard (create or list reply, a
+    /// `metadata` frame or an update's answer); nil while unknown,
+    /// `.some(nil)` when it has none.
+    private var serverDescription: String??
+    /// A rename committed before the terminal had an id: sent with the
+    /// create, or as an update once an existing terminal is found.
+    private var pendingDescription: String??
+    /// The description update in flight; each waits for the one before.
+    private var descriptionTask: Task<Void, Never>?
+    /// The value the last queued update sends, while updates are queued or
+    /// in flight; nil once the last one queued finishes, sent or not, so the
+    /// next rename is compared with `serverDescription` again. An earlier
+    /// update failing leaves it set, since a later one still decides what
+    /// the server ends with.
+    private var queuedDescription: String??
+    /// Counts scheduled updates, so only the last one to finish clears
+    /// `queuedDescription`.
+    private var descriptionSerial = 0
 
     /// The attach in flight, so tests can await it.
     var pendingAttach: Task<Void, Never>? { lock.withLock { retryTask } }
@@ -243,9 +261,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     var pendingHeldRelease: Task<Void, Never>? { lock.withLock { heldFallback } }
     /// The forget `close()` started, nil when it sent none, so tests can await it.
     var closeForget: Task<Void, Never>? { lock.withLock { closeForgetTask } }
+    /// The last description update started, so tests can await it.
+    var pendingDescriptionUpdate: Task<Void, Never>? { lock.withLock { descriptionTask } }
 
-    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }) {
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }) {
         self.tabID = tabID
+        if let knownDescription { metadata = TerminalMetadata(description: knownDescription) }
         self.clientName = clientName
         self.server = server
         self.request = request
@@ -281,8 +302,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         streamHandle?.close()
     }
 
-    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
-        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, onStateChange: onStateChange)
+    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
+        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, onStateChange: onStateChange)
         let session = InMemoryTerminalSession(
             write: { [weak bridge] data in bridge?.handleWrite(data) },
             resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
@@ -347,8 +368,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             begun = true
             // Made under the lock, so a stop or retry it causes replaces it, not the reverse.
             retryTask = Task { [self] in
-                if case .create(let workingDirectory, let command, let labels, let tags) = request, lock.withLock({ terminalID }) == nil {
-                    guard await create(workingDirectory: workingDirectory, command: command, labels: labels, tags: tags) else { return }
+                if case .create(let workingDirectory, let command, let labels, let tags, let description) = request, lock.withLock({ terminalID }) == nil {
+                    guard await create(workingDirectory: workingDirectory, command: command, labels: labels, tags: tags, terminalDescription: description) else { return }
                 }
                 if case .projectSlot(let slot) = request, lock.withLock({ terminalID }) == nil {
                     guard await resolveSlot(slot) else { return }
@@ -358,8 +379,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
-    private func create(workingDirectory: String?, command: String?, labels: [String: String], tags: [String]) async -> Bool {
-        switch await requestCreate(workingDirectory: workingDirectory, command: command, labels: labels, tags: tags) {
+    private func create(workingDirectory: String?, command: String?, labels: [String: String], tags: [String], terminalDescription: String?) async -> Bool {
+        switch await requestCreate(workingDirectory: workingDirectory, command: command, labels: labels, tags: tags, terminalDescription: terminalDescription) {
         case .success(let terminal):
             let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                 guard !closed else { return nil }
@@ -367,8 +388,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 // The opening frames carry no metadata, and Belfry reports a
                 // folder only once it changes, so the reply's folder is the
                 // only word of where a new terminal starts.
-                seedWorkingDirectoryLocked(terminal.workingDirectory, overwrite: true)
+                seedFromInfoLocked(terminal, overwrite: true)
                 home = RemoteHome.derive(requested: workingDirectory, resolved: terminal.workingDirectory) ?? home
+                sendPendingDescriptionLocked()
                 return snapshotLocked()
             }
             guard let snapshot else { return false }
@@ -380,6 +402,39 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             stop(.createFailed(error))
             return false
         }
+    }
+
+    /// Under the lock: stores the folder and description a create reply or
+    /// terminal list reported. Without `overwrite`, values already heard
+    /// (live `metadata` frames) win. Returns whether it changed anything.
+    @discardableResult
+    private func seedFromInfoLocked(_ info: TerminalInfo?, overwrite: Bool) -> Bool {
+        guard let info else { return false }
+        var changed = seedWorkingDirectoryLocked(info.workingDirectory, overwrite: overwrite)
+        if overwrite || serverDescription == nil {
+            serverDescription = .some(info.description)
+            if mergeDescriptionLocked(info.description.map { .set($0) } ?? .cleared, quietWhenAbsent: true) { changed = true }
+        }
+        return changed
+    }
+
+    /// Under the lock: puts a description change into `metadata`. With
+    /// `quietWhenAbsent`, a clear of a description never shown changes
+    /// nothing. Returns whether it changed anything.
+    private func mergeDescriptionLocked(_ change: TerminalMetadata.DescriptionChange, quietWhenAbsent: Bool = false) -> Bool {
+        var merged = metadata ?? TerminalMetadata()
+        switch change {
+        case .set(let text):
+            merged.description = text
+            merged.descriptionCleared = nil
+        case .cleared:
+            if quietWhenAbsent, merged.description == nil { return false }
+            merged.description = nil
+            merged.descriptionCleared = true
+        }
+        guard merged != metadata else { return false }
+        metadata = merged
+        return true
     }
 
     /// Under the lock: stores a folder a create reply or terminal list
@@ -396,12 +451,19 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return true
     }
 
-    private func requestCreate(workingDirectory: String?, command: String?, labels: [String: String], tags: [String]) async -> Result<TerminalInfo, GatewayCallError> {
-        let size = lock.withLock { viewport } ?? TerminalGrid(columns: 80, rows: 24)
+    private func requestCreate(workingDirectory: String?, command: String?, labels: [String: String], tags: [String], terminalDescription: String?) async -> Result<TerminalInfo, GatewayCallError> {
+        // A rename committed before now goes in the create; one committed
+        // while it is in flight is sent once the reply names the terminal.
+        let (viewport, pending) = lock.withLock { () -> (TerminalGrid?, String??) in
+            defer { pendingDescription = nil }
+            return (viewport, pendingDescription)
+        }
+        let size = viewport ?? TerminalGrid(columns: 80, rows: 24)
         let body = CreateTerminalRequest(
             workingDirectory: workingDirectory, command: command, columns: Int(size.columns), rows: Int(size.rows),
             pixelWidth: Int(size.pixelWidth), pixelHeight: Int(size.pixelHeight), labels: labels, purpose: .interactive,
-            client: clientName, tags: BelfryTerminalTags.sanitized(tags)
+            client: clientName, tags: BelfryTerminalTags.sanitized(tags),
+            description: pending ?? RemoteTerminalDescription.normalized(terminalDescription)
         )
         let result: Result<GatewayReply, GatewayCallError>
         if case .connected = await channel.awaitConnected() {
@@ -470,7 +532,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
         let observed = outcome != nil && mine == nil ? running.first.flatMap { ObservedSlot.of($0, myKeyHash: myKeyHash, myClient: clientName) } : nil
         let controlInfo = (mine ?? running.first).map { RemoteControlInfo.of($0, myKeyHash: myKeyHash, myClient: clientName) }
-        let foundFolder = (mine ?? running.first)?.workingDirectory
+        let found = mine ?? running.first
         if let (id, role, resolution) = outcome {
             let commit = { (heldHere: Bool) -> (RemoteTerminalSnapshot, Bool)? in
                 self.lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
@@ -480,7 +542,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     self.slotResolution = heldHere ? .observing : resolution
                     self.observedSlot = observed
                     self.control = controlInfo
-                    self.seedWorkingDirectoryLocked(foundFolder, overwrite: true)
+                    self.seedFromInfoLocked(found, overwrite: true)
+                    self.sendPendingDescriptionLocked()
                     return (self.snapshotLocked(), heldHere)
                 }
             }
@@ -501,7 +564,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return true
         }
         lock.withLock { slotResolution = .created }
-        return await create(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags)
+        return await create(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags, terminalDescription: slot.terminalDescription)
     }
 
     /// Looks for the slot's terminal again after the backoff, or waits for
@@ -615,8 +678,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock {
             self.control = controlInfo
             // No stream is open yet and a new attach gets no metadata
-            // replay, so the list's folder is the newest there is.
-            seedWorkingDirectoryLocked(info.workingDirectory, overwrite: true)
+            // replay, so the list's folder and description are the newest there are.
+            seedFromInfoLocked(info, overwrite: true)
         }
         switch info.state {
         case .exited(let code):
@@ -1028,6 +1091,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if let directory = change.workingDirectory { merged.workingDirectory = directory }
                 if let labels = change.labels { merged.labels = labels }
                 bridge.metadata = merged
+                if let descriptionChange = change.descriptionChange {
+                    switch descriptionChange {
+                    case .set(let text): bridge.serverDescription = .some(text)
+                    case .cleared: bridge.serverDescription = .some(nil)
+                    }
+                    _ = bridge.mergeDescriptionLocked(descriptionChange)
+                }
             }
         case .status(let report):
             update(generation: generation) { $0.status = report }
@@ -1365,12 +1435,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let scheduled = lock.withLock { () -> Bool in
             guard !closed, generation == started.generation else { return false }
             retryTask = Task { [self] in
-                switch await requestCreate(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags) {
+                switch await requestCreate(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags, terminalDescription: slot.terminalDescription) {
                 case .success(let terminal):
                     let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                         guard !closed, generation == started.generation else { return nil }
                         terminalID = terminal.id
-                        seedWorkingDirectoryLocked(terminal.workingDirectory, overwrite: true)
+                        seedFromInfoLocked(terminal, overwrite: true)
+                        sendPendingDescriptionLocked()
                         home = RemoteHome.derive(requested: slot.workingDirectory, resolved: terminal.workingDirectory) ?? home
                         return snapshotLocked()
                     }
@@ -1488,13 +1559,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let clientName = clientName
         controlLookup = Task { [weak self] in
             var found: RemoteControlInfo?
-            var foundFolder: String?
+            var foundInfo: TerminalInfo?
             if case .connected(let ack) = await channel.awaitConnected() {
                 let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
                 if case .terminals(let list)? = try? await channel.call(.terminals(target, labels: [:])),
                    let info = list.first(where: { $0.id == wanted }) {
                     found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName)
-                    foundFolder = info.workingDirectory
+                    foundInfo = info
                 }
             }
             guard !Task.isCancelled, let self else { return }
@@ -1506,7 +1577,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     changed = true
                 }
                 // A stream is open, so a live `metadata` frame wins.
-                if seedWorkingDirectoryLocked(foundFolder, overwrite: false) { changed = true }
+                if seedFromInfoLocked(foundInfo, overwrite: false) { changed = true }
                 if pendingDemotion {
                     pendingDemotion = false
                     demotion = RemoteDemotion(sequence: (demotion?.sequence ?? 0) + 1, controllerName: found?.controllerName)
@@ -1605,6 +1676,106 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return .failure(failure)
     }
 
+    /// A rename of the Tab was committed: names the terminal on the server
+    /// (nil clears it), when the server offers `terminals.description` and
+    /// this Mac made the terminal. Before the terminal has an id the value
+    /// waits for the create or the slot lookup. A failed update changes
+    /// nothing, so the next commit tries again. Any thread.
+    func commitDescription(_ title: String?) {
+        let value = RemoteTerminalDescription.normalized(title)
+        let skipped = lock.withLock { () -> String? in
+            guard !closed else { return "closed" }
+            guard terminalID != nil else {
+                pendingDescription = .some(value)
+                return nil
+            }
+            return scheduleDescriptionLocked(value)
+        }
+        if let skipped, skipped != "closed" {
+            logger.info("\(self.logLabel, privacy: .public) description not sent: \(skipped, privacy: .public)")
+        }
+    }
+
+    /// Under the lock, once the terminal has an id: sends a rename that
+    /// waited for it.
+    private func sendPendingDescriptionLocked() {
+        guard let pending = pendingDescription else { return }
+        pendingDescription = nil
+        _ = scheduleDescriptionLocked(pending)
+    }
+
+    /// Under the lock: starts the update, chained after the one before so
+    /// the server ends with the last commit. Returns why nothing was sent.
+    private func scheduleDescriptionLocked(_ value: String?) -> String? {
+        guard let id = terminalID else { return "no terminal" }
+        // While updates are queued, the server ends with the last one queued,
+        // not the last reply.
+        if let known = queuedDescription ?? serverDescription, known == value { return "unchanged" }
+        // The server refuses (409) a terminal another device made.
+        if control?.creatorIsMine == false { return "not own" }
+        let previous = descriptionTask
+        descriptionSerial += 1
+        let serial = descriptionSerial
+        queuedDescription = .some(value)
+        descriptionTask = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            if !Task.isCancelled { _ = await sendDescription(value, id: id) }
+            lock.withLock {
+                if descriptionSerial == serial { queuedDescription = nil }
+            }
+        }
+        return nil
+    }
+
+    /// Returns whether the server took the update.
+    private func sendDescription(_ value: String?, id: String) async -> Bool {
+        guard case .connected = await channel.awaitConnected(), !Task.isCancelled else { return false }
+        let offered: Bool
+        do throws(GatewayCallError) {
+            if case .info(let info) = try await channel.call(.info(server.target)) {
+                offered = info.offers(ServerCapability.terminalDescription)
+            } else {
+                offered = false
+            }
+        } catch {
+            offered = false
+        }
+        guard offered else {
+            logger.info("\(self.logLabel, privacy: .public) description not sent: server lacks terminals.description")
+            return false
+        }
+        guard !Task.isCancelled else { return false }
+        let reply: GatewayReply
+        do throws(GatewayCallError) {
+            reply = try await channel.call(.updateDescription(server.target, id: id, description: value))
+        } catch {
+            logger.notice("\(self.logLabel, privacy: .public) description update failed: \(Self.logSummary(error), privacy: .public)")
+            return false
+        }
+        guard case .terminalDescription(let result) = reply else {
+            logger.notice("\(self.logLabel, privacy: .public) description update: unexpected reply")
+            return false
+        }
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed, terminalID == id else { return nil }
+            serverDescription = .some(result)
+            return mergeDescriptionLocked(result.map { .set($0) } ?? .cleared) ? snapshotLocked() : nil
+        }
+        logger.info("\(self.logLabel, privacy: .public) description \(result == nil ? "cleared" : "set", privacy: .public)")
+        if let snapshot { onStateChange(snapshot) }
+        return true
+    }
+
+    /// A call error for logs: its kind and status, never a server message.
+    private static func logSummary(_ error: GatewayCallError) -> String {
+        switch error {
+        case .belfry(.http(let status, _)): "http \(status)"
+        case .transport(let domain, let code, _): "transport \(domain) \(code)"
+        default: String(String(describing: error).prefix { $0 != "(" })
+        }
+    }
+
     /// Detaches when the Tab closes. Forgets the record only when this Tab
     /// controlled the terminal and saw it end, unless Forget already did.
     /// Idempotent.
@@ -1617,6 +1788,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             retryTask?.cancel()
             retryTask = nil
             controlLookup?.cancel()
+            descriptionTask?.cancel()
             dropHeldLocked()
             defer { streamHandle = nil }
             // Started under the lock, so `closeForget` is set before `close()` returns.
@@ -1640,6 +1812,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             closed = true
             retryTask?.cancel()
             retryTask = nil
+            descriptionTask?.cancel()
             dropHeldLocked()
             defer { streamHandle = nil }
             return streamHandle

@@ -98,11 +98,15 @@ public final class RemoteTabModel {
 
     /// `terminalID` is the terminal an attach or restore already names, so a
     /// Process Status following this Tab finds it before the Tab first shows.
-    init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, terminalID: String? = nil, clock: any SchedulingClock = SystemClock()) {
+    /// `knownDescription` is the terminal's description as the Remote
+    /// Terminals list knows it, so a Reconnect Tab is titled at once.
+    init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, terminalID: String? = nil, clock: any SchedulingClock = SystemClock(),
+         knownDescription: String? = nil) {
         self.server = server
         self.requestedWorkingDirectory = requestedWorkingDirectory
         self.terminalID = terminalID
         self.clock = clock
+        if let knownDescription { metadata = TerminalMetadata(description: knownDescription) }
     }
 
     /// A restored Tab knows only its server's pin until the paired servers
@@ -162,6 +166,10 @@ public final class RemoteTabModel {
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
             takeControlError: takeControlError, control: control, forgetError: forgetError)
     }
+
+    /// What the terminal is for (its Belfry description), ready to show; nil
+    /// when it has none.
+    public var terminalDescription: String? { RemoteTerminalDescription.display(metadata?.description) }
 
     /// The agent terminal's name and reason; nil for any other terminal.
     public var agent: RemoteAgentLabels? { control?.agent }

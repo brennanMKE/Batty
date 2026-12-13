@@ -359,6 +359,38 @@ struct RemoteTerminalListModelTests {
         #expect(five.contains("5"), "full units, e.g. '5 minutes ago'")
     }
 
+    @Test func descriptionIsRowNameAndTitleMovesToTooltip() {
+        var terminal = Self.terminal("t")
+        terminal.description = "deploy"
+        let row = RemoteTerminalListModel.row(terminal, server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
+        #expect(row.name == "deploy")
+        #expect(row.detail == "/src · make")
+        #expect(row.tooltip.components(separatedBy: "\n").contains("Title: zsh"))
+    }
+
+    @Test func agentRowKeepsNameAndShowsDescriptionAsDetail() {
+        let labels = ["batty.name": "build", "batty.reason": "Run the build", "batty.agent": "claude"]
+        var terminal = Self.terminal("t", labels: labels)
+        terminal.description = "Run the nightly build"
+        let row = RemoteTerminalListModel.row(terminal, server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
+        #expect(row.name == "build")
+        #expect(row.detail == "Run the nightly build")
+        terminal.description = "build"
+        let same = RemoteTerminalListModel.row(terminal, server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
+        #expect(same.detail == "Run the build", "a description equal to the name falls back to the reason")
+        terminal.description = nil
+        let none = RemoteTerminalListModel.row(terminal, server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
+        #expect(none.detail == "Run the build")
+    }
+
+    @Test func disconnectedStatusLeadsWithLastControlled() {
+        var terminal = Self.terminal("t")
+        terminal.lastControlledAt = Self.now.addingTimeInterval(-7200)
+        let two = RemoteTerminalListStrings.relative(Self.now.addingTimeInterval(-7200), to: Self.now)
+        let ten = RemoteTerminalListStrings.relative(Self.now.addingTimeInterval(-600), to: Self.now)
+        #expect(RemoteTerminalListModel.disconnectedStatus(terminal, projectName: nil, now: Self.now) == "Disconnected \(two) · started \(ten)")
+    }
+
     @Test func disconnectedTooltipCarriesIDTagsClientSize() {
         let row = RemoteTerminalListModel.row(
             Self.terminal("t9", labels: ["batty.name": "build"], tags: ["project.site", "ci"], lastInput: -60),
