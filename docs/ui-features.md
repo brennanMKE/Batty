@@ -8,7 +8,9 @@ modal confirmation flows, and the Process Status picker. Each section describes 
 invariants it must preserve, the regression history that established those
 invariants, and the accessibility identifiers used for test assertions. Issue
 numbers are written in brackets (e.g., `[0159]`) and refer to the files in
-`issues/`.
+`issues/`. Menu-bar items have no usable identifiers (SwiftUI `Commands` don't
+pass them to the NSMenuItem), so tests find them by title through
+`BattyUITestHarness.openMenuBarMenu`. Context-menu items keep their identifiers.
 
 The test suite that exercises all eleven areas spans issues `[0159]`–`[0169]`.
 Those issues are the primary source of record for test-case rationale;
@@ -272,8 +274,8 @@ be present regardless of gating state.
 - After applying a layout, exactly one Pane has `accessibilityValue == "focused"`.
 - The picker is disabled (or absent) when the active Session has more than one
   Pane.
-- The Session menu item with identifier `menu.session.layout-picker` is always
-  present.
+- The Session menu's "Choose Layout…" item is always present (found by
+  title).
 
 **Regression patterns:**
 
@@ -288,7 +290,7 @@ be present regardless of gating state.
 
 - `layout-picker.button` — the toolbar button that opens the picker popover.
 - `layout-picker.row.<layoutName>` — each preset row inside the popover.
-- `menu.session.layout-picker` — the Session menu item.
+- The Session menu item has no identifier; it is found by its title, "Choose Layout…".
 
 ---
 
@@ -685,7 +687,7 @@ Quickly was caught as `[0150]`.
   selection in the sidebar.
 - Selecting an Open Quickly Tab target must activate that Tab in its Pane and
   focus the Pane.
-- The File menu must contain an "Open Quickly…" item (`menu.file.open-quickly`).
+- The File menu must contain an "Open Quickly…" item (found by title).
 - Each menu item's displayed shortcut must match the documented binding
   (`Cmd-Shift-O` / `Cmd-Shift-P`).
 - The visible row count after filtering must be a subset of the total row count
@@ -732,7 +734,7 @@ Quickly was caught as `[0150]`.
   shown only while a Project row is selected). The root is a `.contain` element so its identifier
   does not replace the rows' (#0484's caveat); tests still type into the focused field rather than
   query it.
-- `menu.file.open-quickly` — the File menu item for Open Quickly.
+- The File menu item for Open Quickly has no identifier; it is found by its title, "Open Quickly…".
 - `accessibilityValue("selected" / "unselected")` on `session-row.<title>`, then `, N unseen` while bells are unseen, then `, Project, <symbol name> symbol` (for example `selected, Project, Terminal symbol`) for a Project-backed Session (#0484). With `BATTY_UI_TEST_SIDEBAR_ICONS=1` the value also ends with `, icon <SF Symbol name>` (#0482), for example `selected, icon circle.fill`; it is how UI tests read which SF Symbol a row draws. `, background image problem` comes last, while the Session's Project image can't be used.
 - `accessibilityValue("active" / "inactive")` on `tab-chip.<title>`.
 

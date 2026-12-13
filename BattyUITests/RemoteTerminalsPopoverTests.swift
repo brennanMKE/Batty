@@ -121,12 +121,9 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
 
         // No toolbar item with no active terminal, and an open menu doesn't
-        // update, so reopen File until the server list has loaded. Menu items
-        // are found by title (`Commands` drop accessibility identifiers).
-        let menuBar = app.menuBars.firstMatch
+        // update, so reopen File until the server list has loaded.
         let loaded = waitFor({
-            menuBar.menuBarItems["File"].click()
-            let shown = menuBar.menuItems["New Window"].waitForExistence(timeout: 2) && menuBar.menuItems["New Remote Terminal\u{2026}"].exists
+            let shown = BattyUITestHarness.openMenuBarMenu("File", anchor: "New Window", in: app, timeout: 2)?.menuItems["New Remote Terminal\u{2026}"].exists ?? false
             app.typeKey(.escape, modifierFlags: [])
             return shown
         }, timeout: 15)

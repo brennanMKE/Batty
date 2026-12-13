@@ -158,7 +158,6 @@ public struct BattyCommands: Commands {
                 Text("Open Project on Server")
                 Text("No server lets this Mac create terminals")
             }
-            .accessibilityIdentifier("menu.file.openProjectOnServer")
             .disabled(true)
         } else {
             Menu {
@@ -195,7 +194,6 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Open Project on Server", systemImage: "network")
             }
-            .accessibilityIdentifier("menu.file.openProjectOnServer")
             .disabled(items.isEmpty || keyWindow == nil)
         }
     }
@@ -314,7 +312,6 @@ public struct BattyCommands: Commands {
                         } label: {
                             Label("New Remote Terminal", systemImage: "network")
                         }
-                        .accessibilityIdentifier("menu.file.createRemoteTerminal")
                         .disabled(noPane)
                     } else {
                         createRemoteTerminalButton(
@@ -323,7 +320,6 @@ public struct BattyCommands: Commands {
                             subtitle: ordered.isEmpty ? String(localized: "No server lets this Mac create terminals") : nil,
                             keyed: true
                         )
-                        .accessibilityIdentifier("menu.file.createRemoteTerminal")
                         .disabled(noPane || ordered.isEmpty)
                     }
 
@@ -334,7 +330,6 @@ public struct BattyCommands: Commands {
                         Label("New Remote Terminal\u{2026}", systemImage: "network")
                     }
                     .keyboardShortcut(shortcuts.keyboardShortcut(for: .newRemoteTerminal))
-                    .accessibilityIdentifier("menu.file.newRemoteTerminal")
                     .disabled(keyWindow?.selectedSession?.focusedTerminalPane == nil
                         || RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied).isEmpty)
 
@@ -346,7 +341,6 @@ public struct BattyCommands: Commands {
                         if store.requestEndRemoteTerminal(in: actionWindow) == nil { NSSound.beep() }
                     }
                     .keyboardShortcut(optionalShortcut(for: .endRemoteTerminal))
-                    .accessibilityIdentifier("menu.file.endRemoteTerminal")
                     .disabled(remoteTab?.remote?.canEndRemoteTerminal != true)
                 }
             }
@@ -512,7 +506,6 @@ public struct BattyCommands: Commands {
                     Label("Show Remote Terminals", systemImage: "network")
                 }
                 .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleRemoteTerminals))
-                .accessibilityIdentifier("menu.window.showRemoteTerminals")
             }
 
             Button {
@@ -866,7 +859,6 @@ public struct BattyCommands: Commands {
                 }
                 .keyboardShortcut(localBinding.isUnbound ? nil : localBinding.keyboardShortcut)
                 .disabled(focusedTerminalPane == nil)
-                .accessibilityIdentifier("menu.tab.newLocalTab")
             }
 
             Button {
@@ -900,8 +892,8 @@ public struct BattyCommands: Commands {
                 let focusedTab = focusedTerminalPane?.activeTab
                 let offers = focusedTab.map { store.remoteTabOffers(for: $0) } ?? .none
                 Divider()
-                remoteControlItem(.takeControl, offers: offers, identifier: "menu.tab.takeControl")
-                remoteControlItem(.observeOnly, offers: offers, identifier: "menu.tab.observeOnly")
+                remoteControlItem(.takeControl, offers: offers)
+                remoteControlItem(.observeOnly, offers: offers)
                 Button("Try Again") {
                     guard let actionWindow else { return }
                     logger.notice("Tab → Try Again")
@@ -909,13 +901,11 @@ public struct BattyCommands: Commands {
                 }
                 .keyboardShortcut(optionalShortcut(for: .retryRemoteTab))
                 .disabled(!offers.tryAgain)
-                .accessibilityIdentifier("menu.tab.tryAgain")
                 if let remedy = offers.remedy, let tabID = focusedTab?.id {
                     Button(remedy.title) {
                         logger.notice("Tab → \(remedy.title, privacy: .public)")
                         store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() })
                     }
-                    .accessibilityIdentifier("menu.tab.remedy")
                 }
                 Button("Forget") {
                     guard let actionWindow else { return }
@@ -924,7 +914,6 @@ public struct BattyCommands: Commands {
                 }
                 .keyboardShortcut(optionalShortcut(for: .forgetRemoteTerminal))
                 .disabled(!offers.forget)
-                .accessibilityIdentifier("menu.tab.forget")
                 Button("Reconnect Last Remote Terminal") {
                     guard let actionWindow else { return }
                     logger.notice("Tab → Reconnect Last Remote Terminal")
@@ -932,7 +921,6 @@ public struct BattyCommands: Commands {
                 }
                 .keyboardShortcut(optionalShortcut(for: .reconnectLastRemoteTerminal))
                 .disabled(store.reconnectLastTarget() == nil || focusedTerminalPane == nil)
-                .accessibilityIdentifier("menu.tab.reconnectLast")
             }
 
             Divider()
@@ -981,14 +969,13 @@ public struct BattyCommands: Commands {
 
     /// Listed whenever the remote gate is open; enabled only when it applies
     /// to the focused Tab.
-    private func remoteControlItem(_ action: RemoteTabControl.Action, offers: RemoteTabOffers, identifier: String) -> some View {
+    private func remoteControlItem(_ action: RemoteTabControl.Action, offers: RemoteTabOffers) -> some View {
         Button(offers.control == action ? offers.controlTitle ?? action.title : action.title) {
             guard let actionWindow else { return }
             store.performRemoteControl(action, in: actionWindow)
         }
         .keyboardShortcut(optionalShortcut(for: action == .takeControl ? .takeControl : .observeOnly))
         .disabled(offers.control != action)
-        .accessibilityIdentifier(identifier)
     }
 
     /// Nil while the action is unbound, the default for remote Tab actions.

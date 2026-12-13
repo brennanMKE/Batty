@@ -228,6 +228,21 @@ nonisolated enum BattyUITestHarness {
         return app
     }
 
+    /// Opens a menu-bar menu and returns it once `anchor`, an item that is always
+    /// in that menu, has appeared; nil if it never does. SwiftUI `Commands` don't
+    /// pass `.accessibilityIdentifier` on to the NSMenuItem (every item reads
+    /// `menuAction:`), so menu-bar items are found by title. Context-menu items do
+    /// keep their identifiers. Check for an absent item only through this helper,
+    /// so the check fails unless the menu really opened.
+    @MainActor
+    static func openMenuBarMenu(_ menuTitle: String, anchor: String, in app: XCUIApplication, timeout: TimeInterval = 5) -> XCUIElement? {
+        let barItem = app.menuBars.firstMatch.menuBarItems[menuTitle]
+        guard barItem.waitForExistence(timeout: timeout) else { return nil }
+        barItem.click()
+        let menu = barItem.menus.firstMatch
+        return menu.menuItems[anchor].waitForExistence(timeout: timeout) ? menu : nil
+    }
+
     /// Presses ⌘U and returns the Remote Terminals popover's list, or its
     /// empty state, whichever appears; a non-existent element on timeout.
     @MainActor

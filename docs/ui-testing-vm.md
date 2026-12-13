@@ -636,6 +636,11 @@ script (e.g. `tart stop ... || true`).
   (polling every `WAIT_POLL_SECS`, up to `WAIT_FOR_SLOT_SECS`, both overridable — see
   "Preflight" above), so a caller no longer needs to poll-and-re-invoke by hand; it only needs
   to handle the case where no slot opens within the window.
+- Menu-bar items all report the identifier `menuAction:` (SwiftUI `Commands` drop
+  `.accessibilityIdentifier`). Find them by title with
+  `BattyUITestHarness.openMenuBarMenu(_:anchor:in:)`, which waits for an always-present item so
+  an absent-check can't pass on a menu that never opened. Context-menu items (`.contextMenu`)
+  keep their identifiers (#0953).
 - XCUITest rejects `matching(identifier:)` strings longer than 128 characters
   (`NSInternalInconsistencyException`). SwiftUI's auto-generated window identifier is 177
   characters, so look windows up with `BattyUITestHarness.window(withIdentifier:in:)`
