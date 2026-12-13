@@ -32,6 +32,18 @@ nonisolated enum RemoteTerminalPopoverGroup: Int, Sendable, Equatable, Comparabl
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
+    /// Stable, unlocalized; the sub-header's accessibility identifier suffix.
+    var accessibilityID: String {
+        switch self {
+        case .needsYou: "needsYou"
+        case .disconnected: "disconnected"
+        case .agents: "agents"
+        case .running: "running"
+        case .ended: "ended"
+        case .others: "others"
+        }
+    }
+
     var title: String {
         switch self {
         case .needsYou: String(localized: "Needs You", comment: "Remote Terminals popover: terminals waiting for a person")

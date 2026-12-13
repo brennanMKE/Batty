@@ -1,0 +1,332 @@
+// UITestGateway.swift
+
+import BelfryProtocol
+import Darwin
+import Foundation
+import GatewayProtocol
+import HostProtocol
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "UITestGateway")
+
+/// `BATTY_UI_TEST_FAKE_GATEWAY`'s scenarios: one stand-in Paired Server each,
+/// with its own pin so remembered terminals of one never show in another.
+nonisolated enum UITestGatewayScenario: String, CaseIterable, Sendable {
+    case disconnected, mixed, empty
+}
+
+nonisolated enum UITestGateway {
+    static let scenarioEnvVar = "BATTY_UI_TEST_FAKE_GATEWAY"
+    /// `QuitConfirmation.testModeEnvVar`, readable off the main actor.
+    static let testModeEnvVar = "BATTY_UI_TEST_MODE"
+    static let readyTitle = "uitest-remote-ready"
+    static let replayScreen = "\u{1B}]2;uitest-remote-ready\u{07}uitest-remote-ready\r\n$ "
+
+    /// Both variables are needed; anything else is nil.
+    static func scenario(in environment: [String: String]) -> UITestGatewayScenario? {
+        guard environment[testModeEnvVar] == "1", let name = environment[scenarioEnvVar] else { return nil }
+        return UITestGatewayScenario(rawValue: name)
+    }
+}
+
+/// Plays BattyGateway inside the app's own process for UI tests: each `open`
+/// hands the client one end of a fresh socket pair and serves the other from
+/// the scenario's fixture. Reads no Keychain, files or network.
+nonisolated final class UITestGatewayChannelOpener: GatewayChannelOpening, @unchecked Sendable {
+    let scenario: UITestGatewayScenario
+    private let fixture: UITestGatewayFixture
+    private let lock = NSLock()
+    private var connections: [UITestGatewayConnection] = []
+
+    init(scenario: UITestGatewayScenario) {
+        self.scenario = scenario
+        fixture = UITestGatewayFixture(scenario: scenario)
+    }
+
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        var fds: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
+            completion(nil, "The UI-test stand-in gateway couldn't make a socket pair.")
+            return
+        }
+        SIGPIPESuppression.apply(to: fds[0])
+        SIGPIPESuppression.apply(to: fds[1])
+        let connection = UITestGatewayConnection(fd: fds[1], fixture: fixture) { [weak self] ended in
+            self?.lock.withLock { self?.connections.removeAll { $0 === ended } }
+        }
+        lock.withLock { connections.append(connection) }
+        connection.start()
+        completion(fds[0], nil)
+    }
+}
+
+/// The stand-in server's state, shared by every connection of one opener.
+nonisolated final class UITestGatewayFixture: @unchecked Sendable {
+    static let deviceKeyHash = String(repeating: "d", count: 64)
+    static let deviceName = "UITest Mac"
+    static let serverName = "UITest Server"
+    static let capabilities = [ServerCapability.streamIfUncontrolled, ServerCapability.terminalStatus]
+    static let me = TerminalCreator.device(name: deviceName, keyHash: deviceKeyHash)
+
+    static func pin(for scenario: UITestGatewayScenario) -> String {
+        switch scenario {
+        case .disconnected: String(repeating: "1", count: 64)
+        case .mixed: String(repeating: "2", count: 64)
+        case .empty: String(repeating: "3", count: 64)
+        }
+    }
+
+    let pin: String
+    let server: GatewayPairedServer
+    let serverInfo: ServerInfo
+    let device: DeviceInfo
+    private let lock = NSLock()
+    private var terminals: [TerminalInfo]
+    /// Running on the first listing, `exited(code: 0)` after, so the app
+    /// sees them end.
+    private var endsAfterFirstListing: Set<String>
+
+    init(scenario: UITestGatewayScenario, now: Date = Date()) {
+        pin = Self.pin(for: scenario)
+        let fixed = Date(timeIntervalSince1970: 1_780_000_000)
+        server = GatewayPairedServer(
+            pin: pin, name: Self.serverName, pairedAt: fixed, lastConnectedAt: nil,
+            addresses: [GatewayServerAddress(kind: .manual, host: "uitest.invalid", port: 4100)], lastWorkingAddress: nil,
+            shortName: Self.serverName,
+            details: GatewayServerDetails(serverVersion: "uitest", platform: nil, capabilities: Self.capabilities, learnedAt: fixed))
+        serverInfo = ServerInfo(name: Self.serverName, serverVersion: "uitest", keyHash: pin, capabilities: Self.capabilities)
+        device = DeviceInfo(deviceName: Self.deviceName, keyHash: Self.deviceKeyHash, permissions: ["controlOwn", "observeOthers", "observeLocal"])
+        func terminal(_ id: String, age: TimeInterval, controller: String? = nil, controlledBy: TerminalCreator? = nil,
+                      attention: TerminalAttention = .none, purpose: TerminalPurpose = .interactive) -> TerminalInfo {
+            TerminalInfo(id: id, title: id, workingDirectory: "/srv/uitest", createdAt: now.addingTimeInterval(-age),
+                         lastOutputAt: now.addingTimeInterval(-age / 2), columns: 80, rows: 24,
+                         controller: controller, controlledBy: controlledBy, creator: Self.me,
+                         client: BelfryTerminalTags.currentClientName, attention: attention, purpose: purpose)
+        }
+        switch scenario {
+        case .disconnected:
+            terminals = [terminal("uitest-disconnected", age: 600)]
+            endsAfterFirstListing = []
+        case .mixed:
+            terminals = [
+                terminal("uitest-needs-you", age: 900, attention: TerminalAttention(level: .question, reason: "Proceed?")),
+                terminal("uitest-disconnected", age: 800),
+                terminal("uitest-agent", age: 700, purpose: .agent),
+                terminal("uitest-controlled-elsewhere", age: 600, controller: "Other Mac",
+                         controlledBy: .device(name: "Other Mac", keyHash: String(repeating: "e", count: 64))),
+                terminal("uitest-ended", age: 500),
+            ]
+            endsAfterFirstListing = ["uitest-ended"]
+        case .empty:
+            terminals = []
+            endsAfterFirstListing = []
+        }
+    }
+
+    func answer(_ call: GatewayCall) -> GatewayResult {
+        if let target = call.target, target.pin != pin {
+            return .failure(.other("The UI-test stand-in gateway has no server \(target.pin)."))
+        }
+        switch call {
+        case .servers:
+            return .success(.servers([server]))
+        case .info:
+            return .success(.info(serverInfo))
+        case .device:
+            return .success(.device(device))
+        case .terminals(_, let labels):
+            let listed = lock.withLock { () -> [TerminalInfo] in
+                let listed = terminals
+                for index in terminals.indices where endsAfterFirstListing.contains(terminals[index].id) {
+                    terminals[index].state = .exited(code: 0)
+                }
+                endsAfterFirstListing.removeAll()
+                return listed
+            }
+            return .success(.terminals(listed.filter { info in labels.allSatisfy { info.labels[$0.key] == $0.value } }))
+        case .terminalStatuses:
+            return .success(.terminalStatuses([]))
+        case .networkChanged, .discoveryStart, .discoveryStop, .signOut:
+            return .success(.done)
+        case .forget(_, let id):
+            lock.withLock { terminals.removeAll { $0.id == id && $0.state != .running } }
+            return .success(.done)
+        case .terminate(_, let id):
+            lock.withLock {
+                for index in terminals.indices where terminals[index].id == id {
+                    terminals[index].state = .exited(code: 0)
+                    terminals[index].controller = nil
+                    terminals[index].controlledBy = nil
+                }
+            }
+            return .success(.done)
+        default:
+            return .failure(.other("The UI-test stand-in gateway doesn't answer \(call.kind)."))
+        }
+    }
+
+    enum Attach {
+        case attached
+        case gone
+        case controlled(TerminalInfo)
+    }
+
+    /// A controller attach takes control as Belfry does, unless
+    /// `ifUncontrolled` and another client holds it.
+    func attach(_ open: GatewayStreamOpen) -> Attach {
+        guard open.target.pin == pin else { return .gone }
+        return lock.withLock {
+            guard let index = terminals.firstIndex(where: { $0.id == open.terminalID }),
+                  terminals[index].state == .running else { return .gone }
+            guard open.role == .controller else { return .attached }
+            let info = terminals[index]
+            let heldElsewhere = (info.controller != nil || info.controlledBy != nil) && !info.isControlled(byDevice: Self.deviceKeyHash)
+            if heldElsewhere, open.ifUncontrolled { return .controlled(info) }
+            terminals[index].controller = Self.deviceName
+            terminals[index].controlledBy = Self.me
+            return .attached
+        }
+    }
+
+    func releaseControl(terminalID: String) {
+        lock.withLock {
+            for index in terminals.indices where terminals[index].id == terminalID && terminals[index].isControlled(byDevice: Self.deviceKeyHash) {
+                terminals[index].controller = nil
+                terminals[index].controlledBy = nil
+            }
+        }
+    }
+}
+
+/// One channel to the app. All state lives on `queue`.
+nonisolated final class UITestGatewayConnection: @unchecked Sendable {
+    private struct Stream {
+        var terminalID: String
+        var role: TerminalRole
+    }
+
+    private let fd: Int32
+    private let fixture: UITestGatewayFixture
+    private let onEnded: @Sendable (UITestGatewayConnection) -> Void
+    private let queue = DispatchQueue(label: "co.sstools.Batty.UITestGateway")
+    private var readSource: DispatchSourceRead?
+    private var writer: GatewaySocketWriter?
+    private var decoder = GatewayFrameDecoder()
+    private var streams: [UInt64: Stream] = [:]
+    private var ended = false
+
+    init(fd: Int32, fixture: UITestGatewayFixture, onEnded: @escaping @Sendable (UITestGatewayConnection) -> Void) {
+        self.fd = fd
+        self.fixture = fixture
+        self.onEnded = onEnded
+    }
+
+    func start() {
+        queue.async { [self] in
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+            // Both the read source and the writer must finish cancelling first.
+            let closer = DescriptorCloser(fd: fd, holders: 2)
+            writer = GatewaySocketWriter(fd: fd, queue: queue, onCancelled: { closer.release() }) { [weak self] in
+                self?.end()
+            }
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            source.setEventHandler { [weak self] in self?.readAvailable() }
+            source.setCancelHandler { closer.release() }
+            readSource = source
+            source.resume()
+        }
+    }
+
+    private func readAvailable() {
+        guard !ended else { return }
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        if count < 0, errno == EAGAIN || errno == EINTR { return }
+        guard count > 0, let frames = try? decoder.append(Data(buffer[0..<count])) else {
+            end()
+            return
+        }
+        for frame in frames {
+            guard !ended, let message = try? GatewayMessage(frame: frame) else { continue }
+            handle(message)
+        }
+    }
+
+    private func handle(_ message: GatewayMessage) {
+        switch message {
+        case .hello:
+            let key = GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: UITestGatewayFixture.deviceKeyHash)
+            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "uitest", pid: getpid(), key: .ready(key))))
+        case .request(let request):
+            send(.response(GatewayResponse(id: request.id, result: fixture.answer(request.call))))
+        case .streamOpen(let open):
+            openStream(open)
+        case .streamData(let streamID, let data):
+            guard let stream = streams[streamID], let frame = try? StreamFrame(decoding: data) else { return }
+            streamFrame(frame, stream: stream, streamID: streamID)
+        case .streamClose(let close):
+            guard let stream = streams.removeValue(forKey: close.streamID) else { return }
+            if stream.role == .controller { fixture.releaseControl(terminalID: stream.terminalID) }
+        case .dataOpen(let open):
+            send(.dataEnded(GatewayDataEnded(subscriptionID: open.subscriptionID, reason: .failed(.other("not served by the UI-test stand-in")))))
+        default:
+            break
+        }
+    }
+
+    private func openStream(_ open: GatewayStreamOpen) {
+        switch fixture.attach(open) {
+        case .gone:
+            send(.streamEnded(GatewayStreamEnded(streamID: open.streamID, reason: .gone, terminal: nil)))
+        case .controlled(let info):
+            send(.streamEnded(GatewayStreamEnded(streamID: open.streamID, reason: .controlled, terminal: info)))
+        case .attached:
+            streams[open.streamID] = Stream(terminalID: open.terminalID, role: open.role)
+            for frame: StreamFrame in [
+                .geometry(TerminalGrid(columns: 80, rows: 24)),
+                .replay(Data(UITestGateway.replayScreen.utf8)),
+                .replayEnd,
+                .metadata(TerminalMetadata(title: UITestGateway.readyTitle)),
+            ] {
+                send(.streamData(streamID: open.streamID, frame: frame.encoded()))
+            }
+        }
+    }
+
+    private func streamFrame(_ frame: StreamFrame, stream: Stream, streamID: UInt64) {
+        let reply: [StreamFrame]
+        switch frame {
+        case .input(let data):
+            reply = stream.role == .controller ? [.output(data)] : [.error("observers can't send input")]
+        case .sequencedInput(let seq, let data):
+            reply = stream.role == .controller ? [.output(data), .inputAck(seq: seq)] : [.error("observers can't send input")]
+        case .resize(let grid):
+            reply = [.geometry(grid)]
+        default:
+            reply = []
+        }
+        for frame in reply {
+            send(.streamData(streamID: streamID, frame: frame.encoded()))
+        }
+    }
+
+    private func send(_ message: GatewayMessage) {
+        writer?.enqueue(message.encoded())
+    }
+
+    private func end() {
+        guard !ended else { return }
+        ended = true
+        for stream in streams.values where stream.role == .controller {
+            fixture.releaseControl(terminalID: stream.terminalID)
+        }
+        streams.removeAll()
+        writer?.cancel()
+        writer = nil
+        readSource?.cancel()
+        readSource = nil
+        logger.info("UI-test stand-in gateway: a channel closed")
+        onEnded(self)
+    }
+}

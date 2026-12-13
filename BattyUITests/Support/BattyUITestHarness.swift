@@ -203,6 +203,47 @@ nonisolated enum BattyUITestHarness {
         return width > expandedWidth / 2
     }
 
+    /// Read by `GatewayClient.channelOpener`: with `BATTY_UI_TEST_MODE=1` it
+    /// swaps BattyGateway for an in-process stand-in Paired Server serving
+    /// the named scenario (`disconnected`, `mixed` or `empty`).
+    static let fakeGatewayEnvVar = "BATTY_UI_TEST_FAKE_GATEWAY"
+
+    /// The Remote Terminals opt-in for this launch only, through the
+    /// argument domain; nothing is persisted.
+    static let remoteTerminalsOptInArguments = ["-co.sstools.Batty.remoteTerminalsEnabled", "YES"]
+
+    /// Launches with the Remote Terminals opt-in on and the stand-in gateway
+    /// serving `scenario`.
+    @MainActor
+    static func launchBattyWithRemoteServer(scenario: String, extraArguments: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment[testModeEnvVar] = "1"
+        app.launchEnvironment["BATTY_UI_TEST_TEMP_HOME"] = NSTemporaryDirectory()
+        app.launchEnvironment[fakeGatewayEnvVar] = scenario
+        app.launchArguments += Self.stateIsolationArguments
+        app.launchArguments += remoteTerminalsOptInArguments
+        app.launchArguments += extraArguments
+        app.launch()
+        GuestBanners.settleAfterLaunch(app: app)
+        return app
+    }
+
+    /// Presses ⌘U and returns the Remote Terminals popover's list, or its
+    /// empty state, whichever appears; a non-existent element on timeout.
+    @MainActor
+    static func openRemoteTerminals(_ app: XCUIApplication, timeout: TimeInterval = 10) -> XCUIElement {
+        app.typeKey("u", modifierFlags: .command)
+        let list = element("remote-terminals.list", in: app)
+        let empty = element("remote-terminals.empty", in: app)
+        waitFor({ list.exists || empty.exists }, timeout: timeout, description: "Remote Terminals popover")
+        return empty.exists ? empty : list
+    }
+
+    @MainActor
+    static func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
     @MainActor
     static func sessionRow(named title: String, in app: XCUIApplication) -> XCUIElement {
         let identifier = "session-row.\(title)"

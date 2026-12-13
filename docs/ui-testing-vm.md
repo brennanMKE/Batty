@@ -673,6 +673,16 @@ tab-separated arguments with `nc` and read back the output plus a final `__EXIT_
 line. The loopback listener exists
 only in the disposable guest.
 
+## Stand-in Paired Server (#0952)
+
+`BATTY_UI_TEST_FAKE_GATEWAY=disconnected|mixed|empty` makes `GatewayClient.shared` talk to an
+in-process stand-in for BattyGateway (`UITestGateway.swift`) that serves one fixed Paired Server per
+scenario. It takes effect only together with `BATTY_UI_TEST_MODE=1`; an unknown name or a missing
+variable leaves the real XPC gateway in place. It runs inside the app process, so the guest needs no
+gateway agent, Belfry or network, and the runner and guest scripts don't change. Tests set it with
+`BattyUITestHarness.launchBattyWithRemoteServer(scenario:)`, which also turns the Remote Terminals
+opt-in on for that launch through the argument domain.
+
 ## Demo mode (#0505)
 
 `BATTY_UI_DEMO=1 tools/run-ui-tests-vm.sh BattyUITests/DemoSceneTests` is the recording path for the

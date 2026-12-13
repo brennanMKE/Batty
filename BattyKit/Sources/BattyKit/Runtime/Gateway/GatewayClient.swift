@@ -135,10 +135,20 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         case unavailable(String)
     }
 
-    static let shared: GatewayClient = {
-        let variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
-        return GatewayClient(opener: XPCGatewayChannelOpener(machServiceName: ServiceNames.gatewayMachService(for: variant)))
-    }()
+    static let shared = GatewayClient(opener: channelOpener())
+
+    /// XPC to BattyGateway, unless a UI-test launch asks for the in-process
+    /// stand-in with both `BATTY_UI_TEST_FAKE_GATEWAY` (a known scenario) and
+    /// `BATTY_UI_TEST_MODE=1`.
+    static func channelOpener(environment: [String: String] = ProcessInfo.processInfo.environment,
+                              bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> any GatewayChannelOpening {
+        if let scenario = UITestGateway.scenario(in: environment) {
+            logger.notice("UI-test stand-in gateway: \(scenario.rawValue, privacy: .public)")
+            return UITestGatewayChannelOpener(scenario: scenario)
+        }
+        let variant = ServiceNames.Variant(bundleIdentifier: bundleIdentifier) ?? .prod
+        return XPCGatewayChannelOpener(machServiceName: ServiceNames.gatewayMachService(for: variant))
+    }
 
     let queue = DispatchQueue(label: "co.sstools.Batty.GatewayClient")
     private let opener: any GatewayChannelOpening

@@ -96,6 +96,7 @@ struct RemoteTerminalsPopover: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.top, 2)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("remote-terminals.group.\(group.group.accessibilityID)")
                 ForEach(group.rows) { row in
                     RemoteTerminalRow(row: row, isSelected: selection == key(section.server, row)) { action in
                         run(action, row: row, server: section.server)
