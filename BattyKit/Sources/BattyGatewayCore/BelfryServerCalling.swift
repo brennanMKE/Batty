@@ -21,6 +21,8 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput
     /// Sets a terminal's description, or clears it when nil; returns the server's value.
     func updateDescription(_ id: String, to description: String?) async throws -> String?
+    /// Removes `remove`, then adds `add`; returns the terminal's full tag set.
+    func updateTags(_ id: String, add: [String], remove: [String]) async throws -> [String]
     /// Opens a terminal stream; the WebSocket connects in the background.
     /// With `ifUncontrolled`, a controller attach is refused (4002) while
     /// another client controls the terminal. With `replay`, the stream opens

@@ -34,6 +34,9 @@ extension AppXPCService {
         case XPCVerb.remoteTerminate:
             guard let request = decode(RemoteTerminateRequest.self) else { return malformed }
             return remoteReply(await store.remoteTerminateForCLI(request))
+        case XPCVerb.remoteSet:
+            guard let request = decode(RemoteSetRequest.self) else { return malformed }
+            return remoteReply(await store.remoteSetForCLI(request))
         default:
             return XPCResponse(ok: false, error: "unknown verb \(verb)")
         }

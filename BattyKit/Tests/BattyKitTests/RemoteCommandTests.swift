@@ -85,6 +85,16 @@ nonisolated struct RemoteCommandParsingTests {
         #expect(try RemoteTerminateCommand.parse(["t1"]).id == "t1")
         #expect(throws: (any Error).self) { try RemoteTerminateCommand.parse([]) }
     }
+
+    @Test func setParsesFlags() throws {
+        let request = try RemoteSetCommand.parse(["t1", "--server", "gordon", "--add-tag", "a", "--add-tag", "b", "--remove-tag", "c",
+                                                  "--description", "nightly"]).request
+        #expect(request == RemoteSetRequest(server: "gordon", terminalID: "t1", addTags: ["a", "b"], removeTags: ["c"], terminalDescription: "nightly"))
+        #expect(try RemoteSetCommand.parse(["t1", "--no-description"]).request == RemoteSetRequest(terminalID: "t1", clearsDescription: true))
+        #expect(throws: (any Error).self) { try RemoteSetCommand.parse(["--add-tag", "a"]) }
+        #expect(throws: (any Error).self) { try RemoteSetCommand.parse(["t1"]) }
+        #expect(throws: (any Error).self) { try RemoteSetCommand.parse(["t1", "--description", "x", "--no-description"]) }
+    }
 }
 
 nonisolated struct RemoteCLIGateTests {
@@ -97,7 +107,7 @@ nonisolated struct RemoteCLIGateTests {
     }
 
     @Test func capabilitiesListRemoteVerbsOnlyWithTheFlag() {
-        let expected: Set<String> = ["remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote terminate"]
+        let expected: Set<String> = ["remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote set", "remote terminate"]
         let on = Set(CapabilitiesCommand.verbs(flags: Self.on).map(\.name))
         let off = Set(CapabilitiesCommand.verbs(flags: Self.off).map(\.name))
         #expect(expected.isSubset(of: on))
@@ -134,6 +144,7 @@ nonisolated struct RemoteCLIGateTests {
         #expect(readOnly == ["remote servers", "remote list", "remote output", "remote usage"])
         #expect(verbs.first { $0.name == "remote terminate" }?.annotations.destructiveHint == true)
         #expect(verbs.first { $0.name == "remote attach" }?.annotations.destructiveHint == false)
+        #expect(verbs.first { $0.name == "remote set" }?.annotations.destructiveHint == false)
     }
 }
 

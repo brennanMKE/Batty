@@ -181,6 +181,9 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// description, or clears it when nil. Needs `terminals.description`;
     /// answered with `.terminalDescription`. The text is never logged.
     case updateDescription(GatewayServerTarget, id: String, description: String?)
+    /// Belfry's `PATCH /v1/terminals/{id}/tags`: removes `remove`, then adds `add`.
+    /// Needs `terminals.tags`; answered with `.terminalTags`.
+    case updateTags(GatewayServerTarget, id: String, add: [String], remove: [String])
     /// Store-only: sets the server's short name. Never reaches the server.
     case rename(pin: String, shortName: String)
     /// Store-only: unpairs the server on this Mac. Never reaches the server.
@@ -222,6 +225,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .terminalStatuses: "terminalStatuses"
         case .output: "output"
         case .updateDescription: "updateDescription"
+        case .updateTags: "updateTags"
         case .rename: "rename"
         case .remove: "remove"
         case .pairStart: "pairStart"
@@ -242,7 +246,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _),
-             .updateDescription(let target, _, _): target
+             .updateDescription(let target, _, _), .updateTags(let target, _, _, _): target
         }
     }
 }
@@ -263,6 +267,8 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case output(TerminalOutput)
     /// A terminal's description after an `updateDescription`; nil when it has none.
     case terminalDescription(String?)
+    /// A terminal's full tag set after an `updateTags`.
+    case terminalTags([String])
     /// The server's answer to a `dataRequest`, as it sent it.
     case dataResponse(JSONValue)
     case tailnet(GatewayTailnetCandidates)

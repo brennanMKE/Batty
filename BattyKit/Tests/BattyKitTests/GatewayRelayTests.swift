@@ -74,6 +74,14 @@ nonisolated struct GatewayRelayTests {
         harness.client.stop()
     }
 
+    @Test func updateTagsReachesTheServer() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        #expect(try await harness.call(.updateTags(RelayHarness.target, id: "t1", add: ["deploy"], remove: ["old"])).get() == .terminalTags(["deploy"]))
+        #expect(harness.fake.calls == [.updateTags("t1", add: ["deploy"], remove: ["old"])])
+        harness.client.stop()
+    }
+
     @Test func outputRelaysLinesAndTextFormat() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
@@ -531,6 +539,11 @@ nonisolated final class BoundFakeServer: @unchecked Sendable {
         func updateDescription(_ id: String, to description: String?) async throws -> String? {
             try await authorize(.recentSignIn(maxAge: nil))
             return description
+        }
+
+        func updateTags(_ id: String, add: [String], remove: [String]) async throws -> [String] {
+            try await authorize(.recentSignIn(maxAge: nil))
+            return add
         }
 
         func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?) -> any BelfryStreaming {

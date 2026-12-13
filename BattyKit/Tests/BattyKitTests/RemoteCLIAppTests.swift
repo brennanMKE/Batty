@@ -76,6 +76,7 @@ struct RemoteCLIAppTests {
             await store.remoteOpenForCLI(RemoteOpenRequest()).failure,
             await store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: true)).failure,
             await store.remoteTerminateForCLI(RemoteTerminateRequest(terminalID: "t1")).failure,
+            await store.remoteSetForCLI(RemoteSetRequest(terminalID: "t1", addTags: ["a"])).failure,
         ]
     }
 

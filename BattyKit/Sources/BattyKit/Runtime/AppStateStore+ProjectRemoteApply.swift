@@ -14,6 +14,11 @@ extension AppStateStore {
     }
 
     func applyRemoteProjectChanges(_ changes: [ProjectRemoteChange], isDark: Bool) {
+        // Each Mac retags only its own terminals, so a synced rename is fixed
+        // here too, whether or not the Project is open.
+        for change in changes where change.previous.name != change.merged.name {
+            retagRemoteProjectTerminals(projectID: change.merged.id, from: change.previous.name, to: change.merged.name)
+        }
         let open = openProjectIDs
         for change in changes where open.contains(change.merged.id) {
             logger.info("applying synced change to open Sessions of project id=\(change.merged.id, privacy: .public)")

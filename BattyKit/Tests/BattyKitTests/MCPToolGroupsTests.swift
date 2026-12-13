@@ -103,7 +103,7 @@ struct MCPToolGroupsTests {
     @Test func remoteGroupHoldsTheChangingRemoteTools() {
         let catalog = catalog(Self.remoteOn)
         let remote = catalog.tools.map(\.name).filter { $0.hasPrefix("remote_") }
-        #expect(remote.filter { MCPToolGroup.group(ofTool: $0) == .remote }.sorted() == ["remote_attach", "remote_open", "remote_terminate"])
+        #expect(remote.filter { MCPToolGroup.group(ofTool: $0) == .remote }.sorted() == ["remote_attach", "remote_open", "remote_set", "remote_terminate"])
     }
 
     @Test func remoteReadToolsAreCore() {

@@ -29,7 +29,7 @@ nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
                     "background_list", "background_apply"],
         .bells: ["session_remind", "reminder_list", "reminder_cancel", "bell_jump", "bell_clear",
                  "session_mute", "session_unmute"],
-        .remote: ["remote_open", "remote_attach", "remote_terminate"],
+        .remote: ["remote_open", "remote_attach", "remote_set", "remote_terminate"],
     ]
 
     /// The groups with a tool in `catalog`: a group whose tools this build

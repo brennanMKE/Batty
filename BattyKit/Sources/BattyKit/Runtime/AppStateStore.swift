@@ -250,6 +250,9 @@ public final class AppStateStore {
     }
     /// The gateway the `batty remote` verbs call; tests pass a fake.
     @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
+    /// The latest Project rename's tag upkeep on remote terminals; each waits for
+    /// the one before it. Tests await it.
+    @ObservationIgnored var remoteProjectRetagTask: Task<Void, Never>?
     /// The `client` name agent creates send; tests set the other variant's.
     @ObservationIgnored var belfryClientName: String = BelfryTerminalTags.currentClientName
     /// Sign-ins to bound servers' accounts; tests pass one with a fake presenter.
@@ -2017,6 +2020,9 @@ public final class AppStateStore {
             }
         }
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests, userInitiated: userInitiated) }
+        if userInitiated, let previous, nameChanged {
+            retagRemoteProjectTerminals(projectID: saved.id, from: previous.name, to: saved.name)
+        }
     }
 
     /// Gives an open `session` the Project's background with the same

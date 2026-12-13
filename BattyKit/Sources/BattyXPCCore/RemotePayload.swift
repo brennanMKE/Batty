@@ -123,6 +123,38 @@ public nonisolated struct RemoteTerminateRequest: Codable, Sendable, Equatable {
     }
 }
 
+/// `batty remote set`: tag and description changes on one terminal.
+public nonisolated struct RemoteSetRequest: Codable, Sendable, Equatable {
+    /// Shared by the CLI's parse check and the app's.
+    public static let bothDescriptionsMessage = "give --description or --no-description, not both"
+    public static let noChangeMessage = "give --add-tag, --remove-tag, --description or --no-description"
+
+    public var server: String?
+    public var terminalID: String
+    public var addTags: [String]?
+    public var removeTags: [String]?
+    /// `--description`; nil when not given.
+    public var terminalDescription: String?
+    /// `--no-description`.
+    public var clearsDescription: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case server, terminalID, addTags, removeTags
+        case terminalDescription = "description"
+        case clearsDescription = "noDescription"
+    }
+
+    public init(server: String? = nil, terminalID: String, addTags: [String]? = nil, removeTags: [String]? = nil,
+                terminalDescription: String? = nil, clearsDescription: Bool? = nil) {
+        self.server = server
+        self.terminalID = terminalID
+        self.addTags = addTags
+        self.removeTags = removeTags
+        self.terminalDescription = terminalDescription
+        self.clearsDescription = clearsDescription
+    }
+}
+
 public nonisolated struct RemoteServerPayload: Codable, Sendable, Equatable {
     /// The short name `--server` takes.
     public var name: String
@@ -352,6 +384,27 @@ public nonisolated struct RemoteTerminateReply: Codable, Sendable, Equatable {
     }
 }
 
+public nonisolated struct RemoteSetReply: Codable, Sendable, Equatable {
+    public var server: String
+    public var terminalID: String
+    /// The server's full tag set; only when tags were changed.
+    public var tags: [String]?
+    /// The server's description; only when one was set.
+    public var terminalDescription: String?
+
+    enum CodingKeys: String, CodingKey {
+        case server, terminalID, tags
+        case terminalDescription = "description"
+    }
+
+    public init(server: String, terminalID: String, tags: [String]? = nil, terminalDescription: String? = nil) {
+        self.server = server
+        self.terminalID = terminalID
+        self.tags = tags
+        self.terminalDescription = terminalDescription
+    }
+}
+
 /// A refusal, as the payload of an `ok: false` reply and as `--json`'s
 /// `error`. `kind` is the stable error code.
 public nonisolated struct RemoteErrorPayload: Codable, Sendable, Equatable, Error {
@@ -362,8 +415,10 @@ public nonisolated struct RemoteErrorPayload: Codable, Sendable, Equatable, Erro
     public static let terminalNotFoundKind = "terminal-not-found"
     public static let ambiguousKind = "ambiguous"
     public static let noTerminalPaneKind = "no-terminal-pane"
-    /// A controller attach on a terminal this app didn't create.
+    /// A controller attach or a change on a terminal this app didn't create.
     public static let notOwnTerminalKind = "not-own-terminal"
+    /// The paired server's Belfry lacks the capability the change needs.
+    public static let notSupportedKind = "not-supported"
     /// `remote attach --last` found no disconnected terminal.
     public static let nothingToReconnectKind = "nothing-to-reconnect"
     /// The category that exits `XPCExitCode.remoteLimitReached`.

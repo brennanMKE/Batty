@@ -13,6 +13,12 @@ nonisolated final class FakeTargetedGatewayCalls: GatewayCalling, @unchecked Sen
     private var replies: [String: Result<GatewayReply, GatewayCallError>] = [:]
 
     var calls: [GatewayCall] { lock.withLock { recorded } }
+    /// Consulted before the kind-and-pin answers; nil falls through to them.
+    var answerCall: (@Sendable (GatewayCall) -> Result<GatewayReply, GatewayCallError>?)? {
+        get { lock.withLock { override } }
+        set { lock.withLock { override = newValue } }
+    }
+    private var override: (@Sendable (GatewayCall) -> Result<GatewayReply, GatewayCallError>?)?
 
     func answer(_ kind: String, pin: String, with result: Result<GatewayReply, GatewayCallError>) {
         lock.withLock { replies["\(kind) \(pin)"] = result }
@@ -21,6 +27,7 @@ nonisolated final class FakeTargetedGatewayCalls: GatewayCalling, @unchecked Sen
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
         let result = lock.withLock {
             recorded.append(call)
+            if let answer = override?(call) { return answer }
             return replies["\(call.kind) \(call.target?.pin ?? "")"] ?? .success(.done)
         }
         return try result.get()

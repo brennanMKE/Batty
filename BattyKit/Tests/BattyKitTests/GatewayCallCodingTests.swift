@@ -37,6 +37,8 @@ nonisolated struct GatewayCallCodingTests {
             .terminalStatuses(Self.target, ids: ["t1", "t2"]),
             .updateDescription(Self.target, id: "t1", description: "build"),
             .updateDescription(Self.target, id: "t1", description: nil),
+            .updateTags(Self.target, id: "t1", add: ["deploy"], remove: ["old"]),
+            .updateTags(Self.target, id: "t1", add: [], remove: []),
             .create(Self.target, CreateTerminalRequest(description: "deploy")),
             .rename(pin: "aa11", shortName: "joe"), .remove(pin: "aa11"),
             .pairStart(GatewayPairStart(address: Self.target.address!, deviceName: "Cameron")),
@@ -52,6 +54,7 @@ nonisolated struct GatewayCallCodingTests {
             .terminals([Self.terminal]),
             .terminalDescription("build"),
             .terminalDescription(nil),
+            .terminalTags(["agent", "deploy"]),
             .terminalStatuses([TerminalRecordStatus(id: "t1", state: .lost, record: TerminalRecord(id: "t1", title: "zsh", createdAt: Self.date, state: .lost, endedAt: Self.date)),
                                .unknown("t2")]),
             .created(Self.agentTerminal, usage: GatewayRelayTests.usage), .created(Self.agentTerminal, usage: nil), .done,
@@ -72,6 +75,12 @@ nonisolated struct GatewayCallCodingTests {
         #expect(call.kind == "updateDescription")
         #expect(call.target == Self.target)
         #expect(!call.kind.contains("secret"))
+    }
+
+    @Test func updateTagsNamesItsKindAndTarget() {
+        let call = GatewayCall.updateTags(Self.target, id: "t1", add: ["deploy"], remove: [])
+        #expect(call.kind == "updateTags")
+        #expect(call.target == Self.target)
     }
 
     @Test func pairSubmitPINRoundTrips() throws {

@@ -47,6 +47,7 @@ struct AppXPCServiceRemoteTests {
             XPCVerb.remoteOpen: try encoder.encode(RemoteOpenRequest()),
             XPCVerb.remoteAttach: try encoder.encode(RemoteAttachRequest(terminalID: "t1", observe: true)),
             XPCVerb.remoteTerminate: try encoder.encode(RemoteTerminateRequest(terminalID: "t1")),
+            XPCVerb.remoteSet: try encoder.encode(RemoteSetRequest(terminalID: "t1", addTags: ["a"])),
         ]
         #expect(Set(payloads.keys) == Set(XPCVerb.remoteVerbs))
         for verb in XPCVerb.remoteVerbs {

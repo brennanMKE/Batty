@@ -13,7 +13,7 @@ struct RemoteNounCommand: ParsableCommand {
         commandName: "remote",
         abstract: "List, read, open, attach to and end terminals on paired Belfry servers.",
         subcommands: [RemoteServersCommand.self, RemoteListCommand.self, RemoteOutputCommand.self, RemoteUsageCommand.self,
-                      RemoteOpenCommand.self, RemoteAttachCommand.self, RemoteTerminateCommand.self]
+                      RemoteOpenCommand.self, RemoteAttachCommand.self, RemoteSetCommand.self, RemoteTerminateCommand.self]
     )
 }
 
@@ -442,6 +442,70 @@ extension RemoteAttachCommand: CapabilitiesDescribable {
             "json": jsonFlagProperty("server, terminalID, sessionID, paneID, tabID, role"),
         ], conflicts: [
             .exactlyOne(["id", "last"], description: neitherMessage),
+        ])
+    }
+}
+
+struct RemoteSetCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "set",
+        abstract: "Change a terminal's tags or description on a paired server.",
+        discussion: "Only terminals started from this app. Example: batty remote set t1 --add-tag deploy --description \"nightly build\""
+    )
+
+    nonisolated static let addTagHelp = "Add a tag (same rules as remote open --tag); repeat for several."
+    nonisolated static let removeTagHelp = "Remove a tag; repeat for several."
+    nonisolated static let noDescriptionHelp = "Clear the description."
+
+    @Argument(help: "Terminal id (from remote list).")
+    var id: String
+
+    @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteCLI.serverHelp))
+    var server: String?
+
+    @Option(name: .customLong("add-tag"), help: ArgumentHelp(stringLiteral: RemoteSetCommand.addTagHelp))
+    var addTag: [String] = []
+
+    @Option(name: .customLong("remove-tag"), help: ArgumentHelp(stringLiteral: RemoteSetCommand.removeTagHelp))
+    var removeTag: [String] = []
+
+    @Option(name: .customLong("description"), help: ArgumentHelp(stringLiteral: RemoteOpenCommand.descriptionHelp))
+    var terminalDescription: String?
+
+    @Flag(name: .customLong("no-description"), help: ArgumentHelp(stringLiteral: RemoteSetCommand.noDescriptionHelp))
+    var noDescription = false
+
+    @Flag(name: .long, help: "Emit JSON (server, terminalID, tags, description).")
+    var json = false
+
+    nonisolated func validate() throws {
+        if noDescription, terminalDescription != nil { throw ValidationError(RemoteSetRequest.bothDescriptionsMessage) }
+        if addTag.isEmpty, removeTag.isEmpty, terminalDescription == nil, !noDescription { throw ValidationError(RemoteSetRequest.noChangeMessage) }
+    }
+
+    nonisolated var request: RemoteSetRequest {
+        RemoteSetRequest(server: server, terminalID: id, addTags: addTag.isEmpty ? nil : addTag, removeTags: removeTag.isEmpty ? nil : removeTag,
+                         terminalDescription: terminalDescription, clearsDescription: noDescription ? true : nil)
+    }
+
+    nonisolated func run() throws {
+        let reply: RemoteSetReply = try RemoteCLI.send(XPCVerb.remoteSet, request, json: json)
+        if json { try RemoteCLI.printJSON(reply) }
+    }
+}
+
+extension RemoteSetCommand: CapabilitiesDescribable {
+    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
+        CapabilitiesInputSchemaPayload(properties: [
+            "id": idProperty,
+            "server": serverProperty,
+            "addTag": CapabilitiesPropertyPayload(cliKind: .option, names: ["--add-tag"], type: "array", description: addTagHelp, required: false),
+            "removeTag": CapabilitiesPropertyPayload(cliKind: .option, names: ["--remove-tag"], type: "array", description: removeTagHelp, required: false),
+            "description": CapabilitiesPropertyPayload(cliKind: .option, names: ["--description"], type: "string", description: RemoteOpenCommand.descriptionHelp, required: false),
+            "noDescription": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-description"], type: "boolean", description: noDescriptionHelp, required: false, defaultValue: "false"),
+            "json": jsonFlagProperty("server, terminalID, tags, description"),
+        ], required: ["id"], conflicts: [
+            .mutuallyExclusive(["description", "noDescription"], description: RemoteSetRequest.bothDescriptionsMessage),
         ])
     }
 }

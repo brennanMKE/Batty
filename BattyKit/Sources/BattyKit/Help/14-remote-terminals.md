@@ -98,6 +98,7 @@ With Remote Terminals on and a server paired, the Project Editor shows **Remote*
 - The Project's Tabs then open on that server, in the remote folder. Opening it again finds the same terminals if they are still running, and doesn't type their startup commands again.
 - A terminal someone else controls, or another Mac made, is observed. When another Mac made it, the Tab's context menu says which one and offers **Start My Own**: a new terminal on the server in the same folder, controlled from this Mac, with the Tab's startup command if this Mac would run it on open. The other Mac's terminal keeps running, and opening the Project again on this Mac reconnects to your own. If the server can't create it, the Tab keeps observing and the menu shows why.
 - A second Session of the same Project on this Mac observes the terminals the first one controls.
+- A remote Project's terminals are tagged with the Project's name (`project.my-app` for My App). Renaming the Project updates that tag on its running terminals you started, where the server supports tags.
 - In that Session, ⌘T, the Tab bar's **+**, ⌘D and ⌘⇧D make new terminals on the server. **Tab › New Local Tab** (no shortcut until you set one in Settings › Shortcuts) makes a Tab on this Mac. Full-height and full-width splits, and Duplicate Tab of a local Tab, stay on this Mac.
 - The local root folder doesn't have to exist on this Mac. A Git Status Pane that reads this Mac says *This needs ~/Developer/batty on this Mac.* when the folder isn't here.
 - A Shared Project carries its server and folder to your other Macs. A Mac paired with the server opens it there; the server Mac itself opens it locally; a Mac that isn't paired shows each Tab as not paired. Share remote Projects from Batty 1.6 or later: an older Batty doesn't sync them, and keeps its own copy as a local Project.
@@ -126,6 +127,7 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty remote list` lists the terminals on each server, and `batty remote usage` shows how many are running against the server's limits. `batty remote list --disconnected` lists only the ones waiting to be reconnected, as the Disconnected group does; `--own` lists only this app's terminals, and `--tag` only those with a tag. With `--json`, each terminal carries its `description` when it has one.
 - `batty remote output <id>` prints the end of a terminal's output.
 - `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). With `--name` (and optionally `--reason`, `--agent` and `--creator-only`) it is an agent terminal: the Tab observes, and you can Take Over. `--tag` tags it. `--description` names the terminal (one line, up to 256 bytes); without it an agent terminal is named with its `--reason`, else its `--name`, and its Tab keeps the `--name` as its title. Terminals opened with `batty remote open` are agent terminals, so they aren't listed as disconnected. `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it. `batty remote attach --last` reconnects the disconnected terminal used most recently.
+- `batty remote set <id>` changes a terminal's tags (`--add-tag` and `--remove-tag`, each repeatable) or its description (`--description`, or `--no-description` to clear it). It works only on terminals you started from this app, and says so when the server's Belfry can't make that change.
 - `batty remote terminate <id>` ends a terminal and removes it from the server's list.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.
@@ -137,7 +139,7 @@ Reading a terminal's list or output doesn't connect to it and notifies no one: t
 
 **Let agents open remote terminals as controller**, under Remote Terminals (Preview) in Settings, is off by default. Until you turn it on, `remote open` and `remote attach` without `--observe` are refused; agents can still list, read and observe. A refusal because of a server limit exits with code 11; other refusals, such as Remote Terminals being off, exit with code 4.
 
-The MCP server has the same commands as tools. `remote_servers`, `remote_list`, `remote_output` and `remote_usage` load with the core tools; `remote_open`, `remote_attach` and `remote_terminate` are in the `remote` group.
+The MCP server has the same commands as tools. `remote_servers`, `remote_list`, `remote_output` and `remote_usage` load with the core tools; `remote_open`, `remote_attach`, `remote_set` and `remote_terminate` are in the `remote` group.
 
 ## Send feedback
 

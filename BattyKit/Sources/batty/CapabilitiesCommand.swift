@@ -297,6 +297,7 @@ struct CapabilitiesCommand: ParsableCommand {
         "remote usage": "info",
         "remote open": "new",
         "remote attach": "open",
+        "remote set": "edit",
         "remote terminate": "close",
     ]
 

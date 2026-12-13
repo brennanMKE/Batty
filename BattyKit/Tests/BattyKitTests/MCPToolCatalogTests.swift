@@ -679,7 +679,7 @@ struct MCPToolCatalogTests {
 
     @Test func remoteToolDescriptionsStayShort() {
         let tools = catalog(MCPToolGroupsTests.remoteOn).tools.filter { $0.name.hasPrefix("remote_") }
-        #expect(tools.count == 7)
+        #expect(tools.count == 8)
         for tool in tools {
             #expect(tool.description.count <= 300, "\(tool.name): \(tool.description.count)")
         }

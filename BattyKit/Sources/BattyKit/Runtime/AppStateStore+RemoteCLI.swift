@@ -273,14 +273,10 @@ extension AppStateStore {
         if let problem = BelfryTerminalTags.problem(userTags: userTags, adding: ownTags) {
             return .failure(.local("invalid-request", "--tag: \(problem)"))
         }
-        // Longer or multi-line text is cut, not refused; only a value with
-        // nothing to show is.
-        var terminalDescription: String?
-        if let typed = request.terminalDescription {
-            guard let normalized = RemoteTerminalDescription.normalized(typed) else {
-                return .failure(.local("invalid-request", "--description must have visible characters"))
-            }
-            terminalDescription = normalized
+        let terminalDescription: String?
+        switch Self.remoteCLIDescription(request.terminalDescription) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let value): terminalDescription = value
         }
         let server: RemoteServerRef
         if let typed = request.server {
@@ -430,6 +426,96 @@ extension AppStateStore {
         return .success(RemoteTerminateReply(server: server.name, terminalID: request.terminalID, closedTabID: shown.first, note: note))
     }
 
+    /// `batty remote set`: every refusal comes before the first PATCH. Not a
+    /// controller attach, so the agent controller switch doesn't apply.
+    func remoteSetForCLI(_ request: RemoteSetRequest) async -> Result<RemoteSetReply, RemoteErrorPayload> {
+        if let refusal = remoteCLIRefusal() { return .failure(refusal) }
+        let add = request.addTags ?? []
+        let remove = request.removeTags ?? []
+        let clears = request.clearsDescription == true
+        if clears, request.terminalDescription != nil {
+            return .failure(.local("invalid-request", RemoteSetRequest.bothDescriptionsMessage))
+        }
+        if add.isEmpty, remove.isEmpty, request.terminalDescription == nil, !clears {
+            return .failure(.local("invalid-request", RemoteSetRequest.noChangeMessage))
+        }
+        let newDescription: String?
+        switch Self.remoteCLIDescription(request.terminalDescription) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let value): newDescription = value
+        }
+        for (flag, tags) in [("--add-tag", add), ("--remove-tag", remove)] {
+            if let bad = tags.first(where: { !TerminalTags.isValid($0) }), let problem = TerminalTags.problem(with: [bad]) {
+                return .failure(.local("invalid-request", "\(flag): \(problem)"))
+            }
+        }
+        if let both = add.first(where: remove.contains) {
+            return .failure(.local("invalid-request", "\(both) is in both --add-tag and --remove-tag"))
+        }
+        let changesTags = !add.isEmpty || !remove.isEmpty
+        let changesDescription = newDescription != nil || clears
+
+        let server: RemoteServerRef
+        let info: TerminalInfo
+        switch await remoteCLILocate(terminalID: request.terminalID, server: request.server) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let (found, terminal)): (server, info) = (found, terminal)
+        }
+        if let problem = TerminalTags.problem(with: info.tags.filter { !remove.contains($0) } + add) {
+            return .failure(.local("invalid-request", "--add-tag: \(problem)"))
+        }
+        switch await RemoteTerminalQuery.device(remoteCalls, server.target) {
+        case .failure(let error):
+            return .failure(remoteError(error, .device, server))
+        case .success(let device):
+            if !RemoteTerminalOwnership.isOwn(info, myKeyHash: device.keyHash, myClient: belfryClientName) {
+                return .failure(.local(RemoteErrorPayload.notOwnTerminalKind, "terminal \(info.id) wasn't started from this app"))
+            }
+        }
+        let serverInfo: ServerInfo
+        do {
+            guard case .info(let answer) = try await remoteCalls.call(.info(server.target)) else {
+                return .failure(remoteError(.other("unexpected reply"), .info, server))
+            }
+            serverInfo = answer
+        } catch {
+            return .failure(remoteError(error, .info, server))
+        }
+        if changesTags, !serverInfo.offers(ServerCapability.terminalTags) {
+            return .failure(.local(RemoteErrorPayload.notSupportedKind, "\(server.name) can't change a terminal's tags; it needs a newer Belfry"))
+        }
+        if changesDescription, !serverInfo.offers(ServerCapability.terminalDescription) {
+            return .failure(.local(RemoteErrorPayload.notSupportedKind, "\(server.name) can't change a terminal's description; it needs a newer Belfry"))
+        }
+
+        var tags: [String]?
+        if changesTags {
+            do {
+                if case .terminalTags(let answer) = try await remoteCalls.call(.updateTags(server.target, id: info.id, add: TerminalTags.normalized(add),
+                                                                                           remove: remove)) {
+                    tags = answer
+                }
+            } catch {
+                return .failure(remoteError(error, .tag, server))
+            }
+        }
+        var description: String?
+        if changesDescription {
+            do {
+                if case .terminalDescription(let answer) = try await remoteCalls.call(.updateDescription(server.target, id: info.id,
+                                                                                                         description: clears ? nil : newDescription)) {
+                    description = answer
+                }
+            } catch {
+                return .failure(remoteError(error, .describe, server))
+            }
+        }
+        remoteTerminalRegistry.noteChanged(pin: server.pin)
+        let descriptionChange = clears ? "cleared" : (newDescription != nil ? "set" : "unchanged")
+        logger.notice("remote set: \(info.id, privacy: .public) on \(server.logLabel, privacy: .public), tags \(changesTags, privacy: .public) (+\(add.count, privacy: .public) -\(remove.count, privacy: .public)), description \(descriptionChange, privacy: .public)")
+        return .success(RemoteSetReply(server: server.name, terminalID: info.id, tags: tags, terminalDescription: description))
+    }
+
     static let remoteForgetRetryInterval: Duration = .milliseconds(500)
     /// Belfry's shell provider sends SIGTERM 2 s after the SIGHUP and SIGKILL
     /// 2 s after that, so 6 s covers a terminal that ignores both signals it
@@ -495,6 +581,16 @@ extension AppStateStore {
             reason: reason.flatMap(RemoteAgentLabels.normalizedReason),
             agent: RemoteAgentLabels.normalizedAgent(agent),
             creatorOnly: creatorOnly))
+    }
+
+    /// `--description`: nil when not given. Longer or multi-line text is cut,
+    /// not refused; only a value with nothing to show is.
+    static func remoteCLIDescription(_ typed: String?) -> Result<String?, RemoteErrorPayload> {
+        guard let typed else { return .success(nil) }
+        guard let normalized = RemoteTerminalDescription.normalized(typed) else {
+            return .failure(.local("invalid-request", "--description must have visible characters"))
+        }
+        return .success(normalized)
     }
 
     private static func isBlankOption(_ value: String?) -> Bool {

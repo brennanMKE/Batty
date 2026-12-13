@@ -304,6 +304,7 @@ public nonisolated enum XPCVerb {
     public static let remoteOpen = "remoteOpen"
     public static let remoteAttach = "remoteAttach"
     public static let remoteTerminate = "remoteTerminate"
+    public static let remoteSet = "remoteSet"
 
-    public static let remoteVerbs: [String] = [remoteServers, remoteList, remoteOutput, remoteUsage, remoteOpen, remoteAttach, remoteTerminate]
+    public static let remoteVerbs: [String] = [remoteServers, remoteList, remoteOutput, remoteUsage, remoteOpen, remoteAttach, remoteTerminate, remoteSet]
 }

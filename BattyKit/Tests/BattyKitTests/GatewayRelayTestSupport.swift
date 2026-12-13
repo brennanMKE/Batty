@@ -21,6 +21,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         case terminalStatuses([String])
         case output(String, lines: Int?)
         case updateDescription(String, String?)
+        case updateTags(String, add: [String], remove: [String])
     }
 
     private let lock = NSLock()
@@ -128,6 +129,11 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     func updateDescription(_ id: String, to description: String?) async throws -> String? {
         try record(.updateDescription(id, description))
         return descriptionReply ?? description
+    }
+
+    func updateTags(_ id: String, add: [String], remove: [String]) async throws -> [String] {
+        try record(.updateTags(id, add: add, remove: remove))
+        return add
     }
 
     /// Each stream the relay opens, in order.

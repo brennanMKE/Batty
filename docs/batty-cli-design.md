@@ -268,8 +268,9 @@ every paired server (an id on two servers is an error naming them).
 | `remote list [--server S] [--disconnected] [--own] [--tag T]… [--json]` | `remote_list` (core) | `server  id  state  controller  title  cwd`; state `running` or `exited(<code>)`, controller `disconnected`, `here`, `other` or `-` |
 | `remote output <id> [--server S] [--lines N] [--json]` | `remote_output` (core) | the text; `--lines` 1 to 1000, default 40 (Belfry's limits) |
 | `remote usage [--server S] [--json]` | `remote_usage` (core) | `server  active/limit  agent active/limit  createsRemaining` |
-| `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--name N [--reason R] [--agent A] [--creator-only]] [--tag T]… [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
+| `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--name N [--reason R] [--agent A] [--creator-only]] [--tag T]… [--description D] [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
 | `remote attach <id>\|--last [--server S] [--observe] [--pane P] [--split right\|down] [--json]` | `remote_attach` (`remote` group) | the terminal id |
+| `remote set <id> [--server S] [--add-tag T]… [--remove-tag T]… [--description D \| --no-description] [--json]` | `remote_set` (`remote` group) | nothing |
 | `remote terminate <id> [--server S] [--json]` | `remote_terminate` (`remote` group) | nothing |
 
 - **Gate contract.** Listing (`--help`, `capabilities`, MCP `tools/list`,
