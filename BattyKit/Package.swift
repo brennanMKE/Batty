@@ -46,8 +46,10 @@ let package = Package(
             revision: "5b06b811c0f5313b6b84bbef98c635a630638c38"
         ),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
-        // Belfry pin: logs/1 and the logs permission (#0884); close codes and grant reconnects (#0900, Belfry 0072 and 0074); symlink-safe protected-path walk (#0904, Belfry 0075); limit refusal reasons and the case-insensitive protected-folder check (#0886, Belfry 0076 and 0077); ifUncontrolled stream attach, its capability, `controlledBy` and the status key hash (#0912, Belfry 0078, 0079, 0081 and 0082); the pid start time (#0880, Belfry 0083); the `until` bound on logs/1 show and its `logs.showUntil` capability (#0906, Belfry 0085); replay truncation on reattach, `since` and the `replayPosition` frame (#0846, Belfry 0086); geometry before the replay and its `stream.geometryFirst` capability, with the `refusal` frame (#0845, Belfry 0087 and 0089); host/1 thermal sensors (#0934, Belfry 0091), the git/1 rescan request (#0933, Belfry 0090) and the process working directory (#0935, Belfry 0092); PIN pairing, `BelfryPINPairing` and `pairing.pin`, with the code comparison removed (#0936, Belfry 0099, 0101 and 0102); a TLS or network failure before the certificate is sent is thrown as itself, not as notOpen (#0938, Belfry 0101 fix 24716c1); BelfryClient is Apple-only (Belfry 0103/0104); a trimmed replay is cut after the string payload it lands in (#0940, Belfry 0108 642e03a); terminal client names and tags (#0942, Belfry 0109 7382f7c); pairing security fixes (device-name rule, https-only client, device key file checks) and terminal descriptions / lastControlledAt (#0951, Belfry 0110, 0111, 0113 and 0120-0128, 0c2f399). BelfryClient now brings BelfryPAKE and swift-crypto, which only BattyGatewayCore links. The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", revision: "0c2f3995fa60840a209e08b0c1c9d274103f19b4"),
+        // Batty pins an exact Belfry release; a Belfry upgrade bumps this version (0.x minors may
+        // change the wire protocol). BelfryClient brings BelfryPAKE and swift-crypto, which among
+        // shipping targets only BattyGatewayCore links. The app and BattyKit link BelfryProtocol only.
+        .package(url: "https://github.com/brennanMKE/Belfry", exact: "0.1.0"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)
