@@ -156,6 +156,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case create(GatewayServerTarget, CreateTerminalRequest)
     case terminate(GatewayServerTarget, id: String)
     case forget(GatewayServerTarget, id: String)
+    /// Belfry's `POST /v1/terminals/status`: what the server knows of each id, in the order
+    /// asked, even for terminals no longer in its list. Needs `terminals.status`; at most
+    /// `TerminalStatusRequest.maxIDs` ids.
+    case terminalStatuses(GatewayServerTarget, ids: [String])
     /// The last `lines` of a terminal's output as plain text (Belfry's
     /// default and cap when nil or larger). Never attaches.
     case output(GatewayServerTarget, id: String, lines: Int?)
@@ -197,6 +201,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .create: "create"
         case .terminate: "terminate"
         case .forget: "forget"
+        case .terminalStatuses: "terminalStatuses"
         case .output: "output"
         case .rename: "rename"
         case .remove: "remove"
@@ -217,7 +222,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .servers, .rename, .remove, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
-             .terminate(let target, _), .forget(let target, _), .output(let target, _, _): target
+             .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _): target
         }
     }
 }
@@ -227,6 +232,7 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case info(ServerInfo)
     case device(DeviceInfo)
     case terminals([TerminalInfo])
+    case terminalStatuses([TerminalRecordStatus])
     /// The created terminal and the creator's usage after the create. The
     /// creator's secrets stay in the gateway.
     case created(TerminalInfo, usage: TerminalUsage?)

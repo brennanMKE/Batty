@@ -52,9 +52,12 @@ nonisolated struct GatewayRelayTests {
         #expect(try await harness.call(.create(target, Self.fullRequest)).get() == .created(expected, usage: Self.usage))
         #expect(try await harness.call(.terminate(target, id: "t1")).get() == .done)
         #expect(try await harness.call(.forget(target, id: "t1")).get() == .done)
-        #expect(harness.fake.calls == [.info, .device, .terminals(["batty.project": "p1"]), .create(Self.fullRequest), .terminate("t1"), .forget("t1")])
+        harness.fake.statuses = [.unknown("t9")]
+        #expect(try await harness.call(.terminalStatuses(target, ids: ["t9"])).get() == .terminalStatuses([.unknown("t9")]))
+        #expect(harness.fake.calls == [.info, .device, .terminals(["batty.project": "p1"]), .create(Self.fullRequest), .terminate("t1"), .forget("t1"),
+                                       .terminalStatuses(["t9"])])
         let factoryCalls = harness.factory.calls
-        #expect(factoryCalls.count == 6)
+        #expect(factoryCalls.count == 7)
         #expect(factoryCalls.allSatisfy {
             $0 == FactoryCall(baseURL: URL(string: "https://127.0.0.1:7443")!, serverPin: RelayHarness.serverPin, identityPin: harness.identity.pin)
         })
@@ -504,6 +507,11 @@ nonisolated final class BoundFakeServer: @unchecked Sendable {
 
         func terminate(_ id: String) async throws { try await authorize(.recentSignIn(maxAge: nil)) }
         func forget(_ id: String) async throws { try await authorize(.recentSignIn(maxAge: nil)) }
+
+        func terminalStatuses(_ ids: [String]) async throws -> [TerminalRecordStatus] {
+            try await authorize(.signedIn)
+            return []
+        }
 
         func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
             try await authorize(.signedIn)

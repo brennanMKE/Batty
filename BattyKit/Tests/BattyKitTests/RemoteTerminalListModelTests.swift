@@ -284,6 +284,38 @@ struct RemoteTerminalListModelTests {
         await awaitTaskBounded(model.registry.eventTask)
     }
 
+    private func lostRow(_ f: RemoteRegistryFixture, _ model: RemoteTerminalListModel) async -> RemoteTerminalListModel.Row? {
+        f.capabilities = ["aa11": [ServerCapability.terminalStatus]]
+        _ = await loaded(f, model, [Self.terminal("t1"), Self.terminal("t2")])
+        f.statuses([RemoteRegistryFixture.lost("t1", endedAt: Self.now)])
+        return await loaded(f, model, [Self.terminal("t2")]).first { $0.terminalID == "t1" }
+    }
+
+    @Test func lostRowSaysServerRestartedAndOffersOnlyForget() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f)
+        let row = try #require(await lostRow(f, model))
+        #expect(row.status == RemoteTerminalListModel.lostPhrase(serverName: "gordon"))
+        #expect(row.status == "Stopped when gordon restarted")
+        #expect(row.actions == [.forget])
+        #expect(row.group == .ended)
+        #expect(row.isLost)
+    }
+
+    @Test func forgettingLostRowDoesNotCallServer() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        let row = try #require(await lostRow(f, model))
+        await model.perform(.forget, row: row, server: Self.gordon)
+        #expect(recorder.forgotListed.isEmpty)
+        #expect(model.registry.own["aa11"]?.map(\.id) == ["t2"])
+        #expect(!f.calls.calls.contains { $0.kind == "forget" })
+        await awaitTaskBounded(model.registry.eventTask)
+    }
+
     @Test func refreshNotesAccessInTheDirectory() async {
         let f = RemoteRegistryFixture()
         defer { f.tearDown() }

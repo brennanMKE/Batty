@@ -110,7 +110,7 @@ public nonisolated struct GatewayRelay: Sendable {
     /// No `default:`, so a new call has to choose.
     static func fallback(for call: GatewayCall) -> Fallback {
         switch call {
-        case .info, .device, .terminals, .output:
+        case .info, .device, .terminals, .terminalStatuses, .output:
             .afterAnyTransportError
         case .create, .terminate, .forget:
             .onlyIfNothingWasSent
@@ -289,6 +289,8 @@ public nonisolated struct GatewayRelay: Sendable {
         case .forget(_, let id):
             try await client.forget(id)
             return .done
+        case .terminalStatuses(_, let ids):
+            return .terminalStatuses(try await client.terminalStatuses(ids))
         case .output(_, let id, let lines):
             return .output(try await client.textOutput(id, lines: lines))
         }

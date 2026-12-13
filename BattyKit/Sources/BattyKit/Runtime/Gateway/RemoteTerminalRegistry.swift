@@ -40,6 +40,9 @@ final class RemoteTerminalRegistry {
         var exitCode: Int32?
         var endedUnseen: Bool
         var lastOutputAt: Date?
+        /// When the server found it lost: it was running when the server
+        /// restarted without keeping it. Final; only Forget removes it.
+        var lostAt: Date? = nil
     }
 
     /// One terminal as the toolbar item and popover see it.
@@ -51,6 +54,8 @@ final class RemoteTerminalRegistry {
         var access: RemoteServerAccess?
         /// Not confirmed by the server since launch, or it isn't reachable.
         var isStale: Bool
+        /// Set for a terminal of ours the server lost in a restart.
+        var lostAt: Date? = nil
     }
 
     private(set) var snapshots: [String: ServerSnapshot] = [:]
@@ -70,6 +75,8 @@ final class RemoteTerminalRegistry {
     @ObservationIgnored private let servers: @MainActor () -> [RemoteServerRef]
     @ObservationIgnored private let openTabs: @MainActor () -> [OpenRemoteTab]
     @ObservationIgnored private let noteAccess: @MainActor (String, RemoteServerAccess) -> Void
+    /// Pin → the server's capabilities, as last learned.
+    @ObservationIgnored private let capabilities: @MainActor (String) -> [String]?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let wakeCenter: NotificationCenter?
 
@@ -98,6 +105,7 @@ final class RemoteTerminalRegistry {
         servers: @escaping @MainActor () -> [RemoteServerRef],
         openTabs: @escaping @MainActor () -> [OpenRemoteTab],
         noteAccess: @escaping @MainActor (String, RemoteServerAccess) -> Void = { _, _ in },
+        capabilities: @escaping @MainActor (String) -> [String]? = { _ in nil },
         now: @escaping () -> Date = Date.init,
         wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter,
         clientName: String = BelfryTerminalTags.currentClientName
@@ -110,6 +118,7 @@ final class RemoteTerminalRegistry {
         self.servers = servers
         self.openTabs = openTabs
         self.noteAccess = noteAccess
+        self.capabilities = capabilities
         self.now = now
         self.wakeCenter = wakeCenter
     }
@@ -244,11 +253,15 @@ final class RemoteTerminalRegistry {
     func forgetAllEnded() async {
         let targets = listed().filter { entry in
             entry.group.isActive && entry.terminal.state != .running && entry.openTab == nil
-                && entry.access?.offers(.forget, on: entry.terminal) == true
+                && (entry.lostAt != nil || entry.access?.offers(.forget, on: entry.terminal) == true)
         }
         guard !targets.isEmpty else { return }
         let calls = calls()
         for entry in targets {
+            if entry.lostAt != nil {
+                forgetLost(pin: entry.server.pin, terminalID: entry.terminal.id)
+                continue
+            }
             _ = try? await calls.call(.forget(GatewayServerTarget(pin: entry.server.pin), id: entry.terminal.id))
             noteShown(pin: entry.server.pin, terminalID: entry.terminal.id)
         }
@@ -257,12 +270,27 @@ final class RemoteTerminalRegistry {
         await refresh(pins: pins)
     }
 
+    /// Forgets a terminal the server lost, on this Mac only: the server has
+    /// nothing left to forget, and would answer not found.
+    func forgetLost(pin: String, terminalID: String) {
+        guard let list = own[pin], list.contains(where: { $0.id == terminalID }) else { return }
+        setOwn(pin, list.filter { $0.id != terminalID })
+    }
+
     // MARK: - Refresh
 
     private struct Loaded: Sendable {
         var pin: String
         var terminals: Result<[TerminalInfo], GatewayCallError>
         var device: DeviceInfo?
+        var missing: MissingLookup = .notAsked
+    }
+
+    /// What the server said about remembered ids missing from its list.
+    private enum MissingLookup: Sendable {
+        case notAsked
+        case failed
+        case answered([String: TerminalRecordStatus])
     }
 
     /// Asks each server for its terminals and this Mac's access, then
@@ -277,7 +305,7 @@ final class RemoteTerminalRegistry {
         guard !pins.isEmpty, gateOpen() else { return }
         loadOwnIfNeeded()
         let calls = calls()
-        let results = await withTaskGroup(of: Loaded.self) { group in
+        var results = await withTaskGroup(of: Loaded.self) { group in
             for pin in pins {
                 let target = GatewayServerTarget(pin: pin)
                 group.addTask {
@@ -291,6 +319,36 @@ final class RemoteTerminalRegistry {
             return all
         }
         guard !Task.isCancelled, gateOpen() else { return }
+        var asks: [(index: Int, pin: String, ids: [String])] = []
+        for (index, result) in results.enumerated() {
+            guard case .success(let terminals) = result.terminals,
+                  capabilities(result.pin)?.contains(ServerCapability.terminalStatus) == true else { continue }
+            let listedIDs = Set(terminals.map(\.id))
+            let missing = own[result.pin, default: []].filter { $0.lostAt == nil && !listedIDs.contains($0.id) }.map(\.id)
+            if !missing.isEmpty { asks.append((index, result.pin, missing)) }
+        }
+        if !asks.isEmpty {
+            let answers = await withTaskGroup(of: (Int, MissingLookup).self) { group in
+                for ask in asks {
+                    let target = GatewayServerTarget(pin: ask.pin)
+                    let ids = ask.ids
+                    let index = ask.index
+                    group.addTask {
+                        switch await RemoteTerminalQuery.statuses(calls, target, ids: ids) {
+                        case .success(let statuses):
+                            return (index, .answered(Dictionary(statuses.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })))
+                        case .failure:
+                            return (index, .failed)
+                        }
+                    }
+                }
+                var all: [(Int, MissingLookup)] = []
+                for await answer in group { all.append(answer) }
+                return all
+            }
+            guard !Task.isCancelled, gateOpen() else { return }
+            for (index, lookup) in answers { results[index].missing = lookup }
+        }
         let names = Dictionary(servers().map { ($0.pin, $0.name) }, uniquingKeysWith: { first, _ in first })
         let open = openTabs()
         for result in results {
@@ -314,7 +372,7 @@ final class RemoteTerminalRegistry {
             snapshot.status = .connected
             snapshot.terminals = terminals
             snapshot.lastSeen = seen
-            updateOwn(pin: result.pin, terminals: terminals, myKeyHash: snapshot.access?.deviceKeyHash, open: open)
+            updateOwn(pin: result.pin, terminals: terminals, missing: result.missing, myKeyHash: snapshot.access?.deviceKeyHash, open: open)
         case .failure(let error):
             let mapped = RemoteTerminalError(error, operation: .list, serverName: serverName)
             logger.notice("terminals failed on \(result.pin.prefix(8), privacy: .public): \(mapped.kind.rawValue, privacy: .public)")
@@ -323,7 +381,7 @@ final class RemoteTerminalRegistry {
         if snapshots[result.pin] != snapshot { snapshots[result.pin] = snapshot }
     }
 
-    private func updateOwn(pin: String, terminals: [TerminalInfo], myKeyHash: String?, open: [OpenRemoteTab]) {
+    private func updateOwn(pin: String, terminals: [TerminalInfo], missing: MissingLookup, myKeyHash: String?, open: [OpenRemoteTab]) {
         let previous = own[pin, default: []]
         let known = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var next: [OwnRemoteTerminal] = []
@@ -339,6 +397,7 @@ final class RemoteTerminalRegistry {
                 id: terminal.id, name: "", wasRunning: terminal.state == .running, exitCode: nil, endedUnseen: false, lastOutputAt: nil)
             record.name = Self.name(of: terminal)
             record.lastOutputAt = terminal.lastOutputAt
+            record.lostAt = nil
             switch terminal.state {
             case .running:
                 record.wasRunning = true
@@ -358,6 +417,33 @@ final class RemoteTerminalRegistry {
                 record.exitCode = code
             }
             next.append(record)
+        }
+        let listedIDs = Set(terminals.map(\.id))
+        for var record in previous where !listedIDs.contains(record.id) {
+            if record.lostAt != nil {
+                next.append(record)
+                continue
+            }
+            switch missing {
+            case .notAsked:
+                continue
+            case .failed:
+                next.append(record)
+            case .answered(let statuses):
+                guard let status = statuses[record.id] else { continue }
+                switch status.state {
+                case .lost:
+                    record.wasRunning = false
+                    record.exitCode = nil
+                    record.endedUnseen = true
+                    record.lostAt = status.endedAt ?? now()
+                    next.append(record)
+                case .running:
+                    next.append(record)
+                case .exited, .unknown:
+                    continue
+                }
+            }
         }
         setOwn(pin, next)
         // Written on the first answer even when empty, so "never loaded on
@@ -408,21 +494,33 @@ final class RemoteTerminalRegistry {
             let ownList = own[server.pin, default: []]
             let ownIDs = Set(ownList.map(\.id))
             let stale = snapshot?.status != .connected
-            let terminals: [TerminalInfo] = if let snapshot, snapshot.lastSeen != nil {
+            var terminals: [TerminalInfo] = if let snapshot, snapshot.lastSeen != nil {
                 snapshot.terminals
             } else {
                 ownList.map(Self.placeholder)
+            }
+            let lost = Dictionary(ownList.compactMap { record in record.lostAt.map { (record.id, $0) } }, uniquingKeysWith: { first, _ in first })
+            if let snapshot, snapshot.lastSeen != nil {
+                let listedIDs = Set(terminals.map(\.id))
+                terminals += ownList.filter { $0.lostAt != nil && !listedIDs.contains($0.id) }.map(Self.placeholder)
             }
             let myKey = snapshot?.access?.deviceKeyHash
             let judged = snapshot?.lastSeen != nil && myKey != nil
             for terminal in RemoteTerminalListModel.sorted(terminals) {
                 let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
-                let mine = judged
-                    ? RemoteTerminalOwnership.isOwn(terminal, myKeyHash: myKey, myClient: clientName)
-                    : ownIDs.contains(terminal.id)
+                let lostAt = lost[terminal.id]
+                // A lost terminal's placeholder has no creator to judge.
+                let mine = if lostAt != nil {
+                    true
+                } else if judged {
+                    RemoteTerminalOwnership.isOwn(terminal, myKeyHash: myKey, myClient: clientName)
+                } else {
+                    ownIDs.contains(terminal.id)
+                }
                 let unseen = ownList.first { $0.id == terminal.id }?.endedUnseen ?? false
                 let group = RemoteTerminalGroups.classify(terminal, mine: mine, openHere: openTab != nil, endedUnseen: unseen)
-                all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access, isStale: stale))
+                all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access,
+                                  isStale: lostAt == nil && stale, lostAt: lostAt))
             }
         }
         return all

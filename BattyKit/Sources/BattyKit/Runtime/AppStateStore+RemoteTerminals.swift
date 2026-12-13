@@ -990,6 +990,7 @@ extension AppStateStore {
             servers: { [weak self] in self?.remoteServerDirectory.servers ?? [] },
             openTabs: { [weak self] in self?.remoteCLIOpenTabs() ?? [] },
             noteAccess: { [weak self] pin, access in self?.remoteServerDirectory.noteAccess(pin: pin, access: access) },
+            capabilities: { [weak self] pin in self?.remoteServerDirectory.capabilities[pin] },
             wakeCenter: wakeCenter,
             clientName: belfryClientName
         )

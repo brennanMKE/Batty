@@ -34,6 +34,7 @@ nonisolated struct GatewayCallCodingTests {
             .create(Self.target, CreateTerminalRequest(workingDirectory: "/tmp", labels: ["k": "v"], kind: .pipe, controllerPolicy: .creatorOnly)),
             .create(Self.target, CreateTerminalRequest(purpose: .agent)),
             .terminate(Self.target, id: "t1"), .forget(Self.target, id: "t1"),
+            .terminalStatuses(Self.target, ids: ["t1", "t2"]),
             .rename(pin: "aa11", shortName: "joe"), .remove(pin: "aa11"),
             .pairStart(GatewayPairStart(address: Self.target.address!, deviceName: "Cameron")),
             .pairSubmitPIN(handle: "h1", pin: "0420", shortName: "mini"), .pairCancel(handle: "h1"),
@@ -45,11 +46,20 @@ nonisolated struct GatewayCallCodingTests {
             .info(ServerInfo(name: "mini", serverVersion: "1", keyHash: "aa11")),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"])),
             .device(DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: ["controlOwn"], usage: GatewayRelayTests.usage)),
-            .terminals([Self.terminal]), .created(Self.agentTerminal, usage: GatewayRelayTests.usage), .created(Self.agentTerminal, usage: nil), .done,
+            .terminals([Self.terminal]),
+            .terminalStatuses([TerminalRecordStatus(id: "t1", state: .lost, record: TerminalRecord(id: "t1", title: "zsh", createdAt: Self.date, state: .lost, endedAt: Self.date)),
+                               .unknown("t2")]),
+            .created(Self.agentTerminal, usage: GatewayRelayTests.usage), .created(Self.agentTerminal, usage: nil), .done,
             .pairing(GatewayPairingOffer(handle: "h1", serverName: "mini", serverPin: "aa11", expiresAt: Self.date, alreadyPaired: true, triesLeft: 3)),
             .paired(GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: nil, addresses: [Self.target.address!], lastWorkingAddress: nil, shortName: "mini")),
         ]
         for reply in replies { #expect(try roundTrip(reply) == reply) }
+    }
+
+    @Test func terminalStatusesNamesItsKindAndTarget() {
+        let call = GatewayCall.terminalStatuses(Self.target, ids: ["t1"])
+        #expect(call.kind == "terminalStatuses")
+        #expect(call.target == Self.target)
     }
 
     @Test func pairSubmitPINRoundTrips() throws {

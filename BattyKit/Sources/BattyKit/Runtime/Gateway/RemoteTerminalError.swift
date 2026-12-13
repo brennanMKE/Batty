@@ -9,7 +9,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
 
     public init(_ call: GatewayCall) {
         switch call {
-        case .servers, .terminals: self = .list
+        case .servers, .terminals, .terminalStatuses: self = .list
         case .info: self = .info
         case .device: self = .device
         case .create: self = .create

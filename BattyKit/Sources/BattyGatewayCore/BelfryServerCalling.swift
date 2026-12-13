@@ -15,6 +15,8 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func create(_ request: CreateTerminalRequest) async throws -> CreatedTerminal
     func terminate(_ id: String) async throws
     func forget(_ id: String) async throws
+    /// Up to `TerminalStatusRequest.maxIDs` terminals' statuses, in the order asked.
+    func terminalStatuses(_ ids: [String]) async throws -> [TerminalRecordStatus]
     /// The last `lines` of a terminal's output as plain text, without attaching.
     func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput
     /// Opens a terminal stream; the WebSocket connects in the background.

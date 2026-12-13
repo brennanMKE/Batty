@@ -18,6 +18,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         case create(CreateTerminalRequest)
         case terminate(String)
         case forget(String)
+        case terminalStatuses([String])
         case output(String, lines: Int?)
     }
 
@@ -104,6 +105,13 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     func forget(_ id: String) async throws {
         try record(.forget(id))
         await wait(id)
+    }
+
+    var statuses: [TerminalRecordStatus] = []
+
+    func terminalStatuses(_ ids: [String]) async throws -> [TerminalRecordStatus] {
+        try record(.terminalStatuses(ids))
+        return statuses
     }
 
     var outputText = "line 1\nline 2"

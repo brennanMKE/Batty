@@ -22,6 +22,7 @@ final class RemoteRegistryFixture {
     var servers: [RemoteServerRef]
     var openTabs: [OpenRemoteTab] = []
     var access: [String] = []
+    var capabilities: [String: [String]] = [:]
 
     init(servers: [RemoteServerRef] = [gordon], defaults: TestDefaults = TestDefaults()) {
         self.servers = servers
@@ -39,6 +40,7 @@ final class RemoteRegistryFixture {
             servers: { [unowned self] in servers },
             openTabs: { [unowned self] in openTabs },
             noteAccess: { [unowned self] pin, _ in access.append(pin) },
+            capabilities: { [unowned self] pin in capabilities[pin] },
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
             wakeCenter: wake,
             clientName: "batty"
@@ -60,6 +62,18 @@ final class RemoteRegistryFixture {
     static func terminal(_ id: String, mine: Bool = true, client: String? = "batty", state: TerminalState = .running, labels: [String: String] = [:]) -> TerminalInfo {
         TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, state: state,
                      creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), client: client, labels: labels)
+    }
+
+    func statuses(_ list: [TerminalRecordStatus], pin: String = "aa11") {
+        calls.answer("terminalStatuses", pin: pin, with: .success(.terminalStatuses(list)))
+    }
+
+    func statusCalls() -> [GatewayCall] {
+        calls.calls.filter { $0.kind == "terminalStatuses" }
+    }
+
+    static func lost(_ id: String, endedAt: Date) -> TerminalRecordStatus {
+        TerminalRecordStatus(id: id, state: .lost, record: TerminalRecord(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), state: .lost, endedAt: endedAt))
     }
 
     func tearDown() { testDefaults.tearDown() }
@@ -551,5 +565,147 @@ struct RemoteTerminalRegistryTests {
         #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
         #expect(f.defaults.data(forKey: SettingsPreference.remoteOwnTerminalsKey) != nil)
         #expect(f.clock.pendingCount == 0)
+    }
+
+    // MARK: - Lost in a server restart
+
+    private static let lostAt = Date(timeIntervalSince1970: 1_700_000_123)
+
+    /// t1 and t2 running, then a list without t1, on a server offering `terminals.status`.
+    private func missingT1(_ f: F, status: TerminalRecordStatus?) async -> RemoteTerminalRegistry {
+        f.capabilities = ["aa11": [ServerCapability.terminalStatus]]
+        f.device()
+        f.terminals([F.terminal("t1"), F.terminal("t2")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        if let status { f.statuses([status]) }
+        f.terminals([F.terminal("t2")])
+        await registry.refresh(pins: ["aa11"])
+        return registry
+    }
+
+    @Test func lostTerminalListsAsEndedWithReason() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await missingT1(f, status: F.lost("t1", endedAt: Self.lostAt))
+        #expect(f.statusCalls() == [.terminalStatuses(GatewayServerTarget(pin: "aa11"), ids: ["t1"])])
+        let record = registry.own["aa11"]?.first { $0.id == "t1" }
+        #expect(record?.lostAt == Self.lostAt)
+        #expect(record?.endedUnseen == true)
+        #expect(record?.wasRunning == false)
+        let entry = registry.listed().first { $0.terminal.id == "t1" }
+        #expect(entry?.lostAt == Self.lostAt)
+        #expect(entry?.group == .endedUnseen)
+        #expect(entry?.isStale == false)
+        #expect(registry.summary().active == 2)
+    }
+
+    @Test func unknownIDIsDropped() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await missingT1(f, status: .unknown("t1"))
+        #expect(f.statusCalls().count == 1)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t2"])
+        #expect(registry.listed().map(\.terminal.id) == ["t2"])
+    }
+
+    @Test func exitedMissingIDIsDropped() async {
+        let f = F()
+        defer { f.tearDown() }
+        let exited = TerminalRecordStatus(id: "t1", state: .exited,
+                                          record: TerminalRecord(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), state: .exited, endedAt: Self.lostAt, exitCode: 0))
+        let registry = await missingT1(f, status: exited)
+        #expect(f.statusCalls().count == 1)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t2"])
+    }
+
+    @Test func noStatusCallWhenNothingIsMissing() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.capabilities = ["aa11": [ServerCapability.terminalStatus]]
+        f.device()
+        f.terminals([F.terminal("t1"), F.terminal("t2")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        await registry.refresh(pins: ["aa11"])
+        #expect(f.statusCalls().isEmpty)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1", "t2"])
+    }
+
+    @Test func noStatusCallWithoutCapability() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1"), F.terminal("t2")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        f.statuses([F.lost("t1", endedAt: Self.lostAt)])
+        f.terminals([F.terminal("t2")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(f.statusCalls().isEmpty)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t2"])
+    }
+
+    @Test func failedStatusCallKeepsRememberedRecord() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.calls.answer("terminalStatuses", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        let registry = await missingT1(f, status: nil)
+        #expect(f.statusCalls().count == 1)
+        let record = registry.own["aa11"]?.first { $0.id == "t1" }
+        #expect(record?.wasRunning == true)
+        #expect(record?.lostAt == nil)
+        #expect(record?.endedUnseen == false)
+        #expect(registry.listed().contains { $0.lostAt != nil } == false)
+    }
+
+    @Test func lostTerminalIsNotAskedAgain() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await missingT1(f, status: F.lost("t1", endedAt: Self.lostAt))
+        #expect(f.statusCalls().count == 1)
+        await registry.refresh(pins: ["aa11"])
+        #expect(f.statusCalls().count == 1)
+        #expect(registry.listed().first { $0.terminal.id == "t1" }?.lostAt == Self.lostAt)
+    }
+
+    @Test func lostReasonSurvivesRelaunch() async {
+        let f = F()
+        defer { f.tearDown() }
+        _ = await missingT1(f, status: F.lost("t1", endedAt: Self.lostAt))
+        let next = f.registry()
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        next.start()
+        let before = next.listed().first { $0.terminal.id == "t1" }
+        #expect(before?.lostAt == Self.lostAt)
+        #expect(before?.group == .endedUnseen)
+        await awaitTaskBounded(next.launchTask)
+        f.terminals([F.terminal("t2")])
+        await next.refresh(pins: ["aa11"])
+        #expect(next.listed().first { $0.terminal.id == "t1" }?.lostAt == Self.lostAt)
+        #expect(f.statusCalls().count == 1)
+        next.stop()
+    }
+
+    @Test func forgetLostIsLocalAndForgetAllEndedIncludesIt() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await missingT1(f, status: F.lost("t1", endedAt: Self.lostAt))
+        registry.forgetLost(pin: "aa11", terminalID: "t1")
+        #expect(registry.own["aa11"]?.map(\.id) == ["t2"])
+        #expect(!f.calls.calls.contains { $0.kind == "forget" })
+
+        let g = F()
+        defer { g.tearDown() }
+        let other = await missingT1(g, status: F.lost("t1", endedAt: Self.lostAt))
+        g.terminals([F.terminal("t2", state: .exited(code: 1))])
+        await other.refresh(pins: ["aa11"])
+        #expect(other.listed().first { $0.terminal.id == "t2" }?.group == .endedUnseen)
+        g.terminals([])
+        g.statuses([.unknown("t2")])
+        await other.forgetAllEnded()
+        let forgets = g.calls.calls.filter { $0.kind == "forget" }
+        #expect(forgets == [.forget(GatewayServerTarget(pin: "aa11"), id: "t2")])
+        #expect(other.own["aa11"] == nil)
     }
 }

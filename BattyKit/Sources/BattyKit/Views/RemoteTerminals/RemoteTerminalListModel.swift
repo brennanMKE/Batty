@@ -42,6 +42,8 @@ final class RemoteTerminalListModel {
         var access: RemoteServerAccess?
         /// An agent terminal's name and reason.
         var agent: RemoteAgentLabels?
+        /// Its server lost it in a restart: only Forget, on this Mac, applies.
+        var isLost = false
         var id: String { terminalID }
 
         /// Ending asks first when another client is attached or an agent runs it.
@@ -133,7 +135,7 @@ final class RemoteTerminalListModel {
                 let offers = entry.openTab.map { hooks.tabOffers($0.tabID) }
                 byGroup[group, default: []].append(
                     Self.row(entry.terminal, server: server, access: entry.access ?? RemoteServerAccess(server: nil, device: nil),
-                             open: entry.openTab.map { [$0] } ?? [], tabOffers: offers, group: group, isStale: entry.isStale, now: now()))
+                             open: entry.openTab.map { [$0] } ?? [], tabOffers: offers, group: group, isStale: entry.isStale, lostAt: entry.lostAt, now: now()))
             }
             let groups = RemoteTerminalPopoverGroup.allCases.compactMap { group in byGroup[group].map { Group(group: group, rows: $0) } }
             let status = registry.snapshots[server.pin]?.status ?? .checking
@@ -158,13 +160,17 @@ final class RemoteTerminalListModel {
     }
 
     static func row(_ terminal: TerminalInfo, server: RemoteServerRef, access: RemoteServerAccess, open: [OpenRemoteTab],
-                    tabOffers: RemoteTabOffers? = nil, group: RemoteTerminalPopoverGroup = .running, isStale: Bool = false, now: Date) -> Row {
+                    tabOffers: RemoteTabOffers? = nil, group: RemoteTerminalPopoverGroup = .running, isStale: Bool = false,
+                    lostAt: Date? = nil, now: Date) -> Row {
         let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
         let isRunning = terminal.state == .running
         let agent = RemoteAgentLabels.of(terminal)
         let detail = agent.map { $0.reason ?? "" }
             ?? [terminal.workingDirectory, terminal.command].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
-        let status = isStale
+        let isLost = lostAt != nil
+        let status = isLost
+            ? lostPhrase(serverName: server.name)
+            : isStale
             ? String(localized: "checking\u{2026}", comment: "Remote Terminals list: the server hasn't confirmed this terminal yet")
             : statusPhrase(terminal, openTab: openTab, now: now)
         return Row(
@@ -177,11 +183,20 @@ final class RemoteTerminalListModel {
             openTabID: openTab?.tabID,
             group: group,
             isStale: isStale,
-            actions: actions(terminal, access: access, tabOffers: openTab == nil ? nil : (tabOffers ?? RemoteTabOffers.none)),
+            actions: isLost && openTab == nil
+                ? [.forget]
+                : actions(terminal, access: access, tabOffers: openTab == nil ? nil : (tabOffers ?? RemoteTabOffers.none)),
             terminal: terminal,
             access: access,
-            agent: agent
+            agent: agent,
+            isLost: isLost
         )
+    }
+
+    /// A terminal of ours that was running when its server restarted without keeping it.
+    static func lostPhrase(serverName: String) -> String {
+        String(localized: "Stopped when \(serverName) restarted",
+               comment: "Remote Terminals list: a terminal that was running when its server restarted without keeping it")
     }
 
     static func statusPhrase(_ terminal: TerminalInfo, openTab: OpenRemoteTab?, now: Date) -> String {
@@ -302,6 +317,11 @@ final class RemoteTerminalListModel {
                 setActionError(RemoteTerminalError(error, operation: .terminate, serverName: server.name).message, pin: server.pin)
             }
         case .forget:
+            if row.isLost && row.openTabID == nil {
+                registry.forgetLost(pin: server.pin, terminalID: row.terminalID)
+                registry.noteChanged(pin: server.pin)
+                return false
+            }
             let result = if let tabID = row.openTabID {
                 await hooks.forgetTab(tabID)
             } else {
