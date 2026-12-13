@@ -274,7 +274,8 @@ extension AppStateStore {
         let body = CreateTerminalRequest(
             workingDirectory: request.workingDirectory, command: request.command, columns: 80, rows: 24,
             labels: agentLabels.map { RemoteAgentLabels.createLabels(name: $0.name, reason: $0.reason, agent: $0.agent) } ?? [:],
-            controllerPolicy: agentLabels?.creatorOnly == true ? .creatorOnly : .any, purpose: .agent)
+            controllerPolicy: agentLabels?.creatorOnly == true ? .creatorOnly : .any, purpose: .agent,
+            client: belfryClientName, tags: agentLabels.map { BelfryTerminalTags.agent($0.agent) } ?? [])
         let created: TerminalInfo
         let usage: TerminalUsage?
         do {

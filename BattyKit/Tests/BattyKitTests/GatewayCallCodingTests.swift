@@ -103,6 +103,23 @@ nonisolated struct GatewayCallCodingTests {
         #expect(relayed.capabilities == ["host/1", "logs/1+macos"])
     }
 
+    @Test func createCarriesClientAndTagsThroughTheGateway() throws {
+        let call = GatewayCall.create(Self.target, CreateTerminalRequest(purpose: .agent, client: "batty", tags: ["agent", "agent.claude"]))
+        let decoded = try roundTrip(call)
+        #expect(decoded == call)
+        guard case .create(_, let body) = decoded else { Issue.record("expected .create"); return }
+        #expect(body.client == "batty")
+        #expect(body.tags == ["agent", "agent.claude"])
+    }
+
+    @Test func createFromAnOlderAppDecodesWithoutClientOrTags() throws {
+        let json = #"{"workingDirectory":"/tmp","columns":80,"rows":24}"#
+        let body = try BelfryJSON.decoder().decode(CreateTerminalRequest.self, from: Data(json.utf8))
+        #expect(body.client == nil)
+        #expect(body.tags.isEmpty)
+        #expect(try roundTrip(GatewayCall.create(Self.target, body)) == .create(Self.target, body))
+    }
+
     @Test func terminalFromAnOlderServerDecodesWithoutForegroundPid() throws {
         let info = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_700_000_000), columns: 80, rows: 24)
         var object = try #require(JSONSerialization.jsonObject(with: BelfryJSON.encoder().encode(info)) as? [String: Any])

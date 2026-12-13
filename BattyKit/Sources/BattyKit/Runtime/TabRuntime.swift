@@ -288,7 +288,7 @@ public final class TabRuntime: Identifiable {
         if let remote {
             // A remote Tab never takes the local path.
             let requestedFolder: String? = switch remote.request {
-            case .create(let folder, _, _): folder
+            case .create(let folder, _, _, _): folder
             case .projectSlot(let slot): slot.workingDirectory
             case .attach, .restore: nil
             }

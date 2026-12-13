@@ -111,10 +111,12 @@ extension AppStateStore {
         )
         // A Tab made in a Project's Session carries the Project but no slot.
         var labels: [String: String] = [:]
+        var tags: [String] = []
         if let projectID = session?.projectID, home?.pin == pick.pin {
             labels[ProjectSlotRequest.projectLabel] = projectID.uuidString.lowercased()
+            tags = projectStore.project(id: projectID).map { BelfryTerminalTags.project(named: $0.name) } ?? []
         }
-        let spec = remoteTabSpecFactory(pick, .create(workingDirectory: folder, command: nil, labels: labels))
+        let spec = remoteTabSpecFactory(pick, .create(workingDirectory: folder, command: nil, labels: labels, tags: tags))
         let tab: TabRuntime?
         switch placement {
         case .tab:
@@ -705,7 +707,7 @@ extension AppStateStore {
                       project.layout.panes[paneIndex].kind == .terminal,
                       project.layout.panes[paneIndex].tabs.indices.contains(tabIndex) else { return nil }
                 let folder = remote.directory(project.layout.panes[paneIndex].tabs[tabIndex].workingDirectory)
-                let request = ProjectSlotRequest(projectID: projectID, paneIndex: paneIndex, tabIndex: tabIndex, workingDirectory: folder)
+                let request = ProjectSlotRequest(projectID: projectID, paneIndex: paneIndex, tabIndex: tabIndex, workingDirectory: folder, projectName: project.name)
                 return (tab, session, project, request)
             }
         }

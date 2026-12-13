@@ -250,6 +250,8 @@ public final class AppStateStore {
     }
     /// The gateway the `batty remote` verbs call; tests pass a fake.
     @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
+    /// The `client` name agent creates send; tests set the other variant's.
+    @ObservationIgnored var belfryClientName: String = BelfryTerminalTags.currentClientName
     /// Sign-ins to bound servers' accounts; tests pass one with a fake presenter.
     @ObservationIgnored var accountSignIn: AccountSignInStore = .shared
     /// The Remote Terminals toolbar item's registry; built on first use.

@@ -394,6 +394,22 @@ struct RemoteCLIAppTests {
         #expect(reply.role == "observer")
     }
 
+    @Test func openWithNameSendsClientAndAgentTags() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.store.belfryClientName = "batty-beta"
+        f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .success(.created(Self.agentTerminal("t5"), usage: nil)))
+        _ = try await f.store.remoteOpenForCLI(RemoteOpenRequest(
+            server: "gordon", paneID: f.pane.id, agentTerminal: ["name": "x", "agent": "claude"])).get()
+        guard case .create(_, let body)? = f.calls.calls.last else {
+            Issue.record("no create call")
+            return
+        }
+        #expect(body.client == "batty-beta")
+        #expect(body.tags == ["agent", "agent.claude"])
+        #expect(body.labels == ["batty.name": "x", "batty.agent": "claude"])
+    }
+
     @Test func openWithCreatorOnlySetsThePolicy() async throws {
         let f = RemoteCLIFixture(agentControl: true)
         defer { f.tearDown() }
@@ -467,6 +483,20 @@ struct RemoteCLIAppTests {
         #expect(body.labels.isEmpty)
         #expect(body.controllerPolicy == .any)
         #expect(reply.role == "controller")
+    }
+
+    @Test func openWithoutNameSendsClientAndNoTags() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.store.belfryClientName = "batty"
+        f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .success(.created(RemoteCLIFixture.terminal("t5"), usage: nil)))
+        _ = try await f.store.remoteOpenForCLI(RemoteOpenRequest(server: "gordon", paneID: f.pane.id)).get()
+        guard case .create(_, let body)? = f.calls.calls.last else {
+            Issue.record("no create call")
+            return
+        }
+        #expect(body.client == "batty")
+        #expect(body.tags.isEmpty)
     }
 
     @Test func controllerAttachOnAnAgentTerminalIsRefused() async {

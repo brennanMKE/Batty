@@ -178,9 +178,13 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     static let platform = ServerPlatform(os: .macOS, osVersion: "26.1.0", architecture: "arm64", hostName: "loopback")
     static let capabilities = ["host/1", "logs/1+macos"]
     /// What the server lists: once it has any stream feature or data
-    /// service of its own (every server lists `stream.geometryFirst` and
-    /// `terminals.status`), those replace the configured `capabilities`.
-    static let servedCapabilities = [ServerCapability.streamGeometryFirst, ServerCapability.terminalStatus]
+    /// service of its own (every server lists `stream.geometryFirst`,
+    /// `terminals.status`, `terminals.tags` and `terminals.client`), those
+    /// replace the configured `capabilities`.
+    static let servedCapabilities = [
+        ServerCapability.streamGeometryFirst, ServerCapability.terminalStatus,
+        ServerCapability.terminalTags, ServerCapability.terminalClient,
+    ]
 
     let gateway: DeviceIdentity
     let serverIdentity: DeviceIdentity

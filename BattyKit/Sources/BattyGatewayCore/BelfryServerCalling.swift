@@ -75,6 +75,12 @@ public nonisolated protocol BelfryStreaming: Sendable {
 nonisolated extension BelfryStream: BelfryStreaming {}
 
 nonisolated extension BelfryClient: BelfryServerCalling {
+    /// Belfry's `terminals(labels:tags:client:)` has defaulted parameters, so it can't witness
+    /// the requirement; this calls the filter overload so it can't resolve to itself.
+    public func terminals(labels: [String: String]) async throws -> [TerminalInfo] {
+        try await terminals(TerminalFilter(labels: labels))
+    }
+
     public func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
         guard case .text(let output) = try await output(id, lines: lines, format: .text) else {
             throw BelfryClientError.invalidResponse

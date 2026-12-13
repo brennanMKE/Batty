@@ -1,6 +1,7 @@
 // RemoteTerminalBridgeTests.swift
 
 @testable import BattyKit
+import BattyXPCCore
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -98,9 +99,9 @@ nonisolated struct RemoteTerminalBridgeTests {
         let states = AsyncMailbox<RemoteTerminalSnapshot>()
         let bridge: RemoteTerminalBridge
 
-        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil) {
+        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.clientName(for: .prod)) {
             let states = states
-            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network) { states.put($0) }
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network, clientName: clientName) { states.put($0) }
             bridge.setSink(sink)
         }
 
@@ -461,6 +462,40 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(open.terminalID == "new1")
         #expect(open.role == .controller)
         #expect(harness.bridge.snapshot.terminalID == "new1")
+    }
+
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func createSendsClientName(variant: ServiceNames.Variant) async throws {
+        let harness = Harness(request: .create(workingDirectory: nil, command: nil, labels: [:]), clientName: BelfryTerminalTags.clientName(for: variant))
+        let created = TerminalInfo(id: "new1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24)
+        harness.channel.reply { call in
+            if case .create = call { return .success(.created(created, usage: nil)) }
+            return .success(.done)
+        }
+        _ = try await harness.start()
+        guard case .create(_, let body)? = await harness.channel.calls.next() else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(body.client == (variant == .prod ? "batty" : "batty-beta"))
+        #expect(body.tags.isEmpty)
+    }
+
+    @Test func createSendsTheRequestsTags() async throws {
+        let harness = Harness(request: .create(workingDirectory: nil, command: nil, labels: ["batty.project": "p1"], tags: ["project.x"]))
+        let created = TerminalInfo(id: "new1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24)
+        harness.channel.reply { call in
+            if case .create = call { return .success(.created(created, usage: nil)) }
+            return .success(.done)
+        }
+        _ = try await harness.start()
+        guard case .create(_, let body)? = await harness.channel.calls.next() else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(body.tags == ["project.x"])
+        #expect(body.labels == ["batty.project": "p1"])
+        #expect(body.client == "batty")
     }
 
     @Test func createFailureStopsWithoutRetry() async throws {
@@ -992,8 +1027,8 @@ nonisolated extension RemoteTerminalBridgeTests {
             creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, labels: labels)
     }
 
-    static func slotHarness(_ list: [TerminalInfo], created: TerminalInfo? = nil, capabilities: [String]? = nil, controls: RemoteControlRegistry? = nil) -> Harness {
-        let harness = Harness(request: .projectSlot(slot), controls: controls)
+    static func slotHarness(_ list: [TerminalInfo], created: TerminalInfo? = nil, capabilities: [String]? = nil, controls: RemoteControlRegistry? = nil, slot: ProjectSlotRequest = slot, clientName: String = BelfryTerminalTags.clientName(for: .prod)) -> Harness {
+        let harness = Harness(request: .projectSlot(slot), controls: controls, clientName: clientName)
         harness.channel.reply { call in
             switch call {
             case .device: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: myKey, permissions: ["controlOwn", "observeOthers"])))
@@ -1064,6 +1099,23 @@ nonisolated extension RemoteTerminalBridgeTests {
         }
         #expect(body.labels == Self.slot.labels)
         #expect(body.workingDirectory == "~/Developer/Batty/src")
+    }
+
+    static let taggedSlot = ProjectSlotRequest(projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src", projectName: "Batty App")
+
+    @Test func projectSlotCreateSendsClientNameAndProjectTag() async throws {
+        #expect(Self.taggedSlot.labels == Self.slot.labels)
+        let other = Self.slotInfo("elsewhere", labels: ["batty.project": "other", "batty.slot": "1.0"])
+        let harness = Self.slotHarness([other], created: Self.slotInfo("new1"), slot: Self.taggedSlot, clientName: "batty-beta")
+        _ = try await harness.start()
+        #expect(harness.bridge.snapshot.slotResolution == .created)
+        guard case .create(_, let body)? = await harness.channel.calls.next(where: { if case .create = $0 { true } else { false } }) else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(body.client == "batty-beta")
+        #expect(body.tags == ["project.batty-app"])
+        #expect(body.labels == Self.taggedSlot.labels)
     }
 
     @Test func projectSlotIgnoresExitedTerminals() async throws {
@@ -1473,6 +1525,19 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(snapshot.slotResolution == .created)
         #expect(snapshot.observedSlot == nil)
         #expect(snapshot.terminalID == "own1")
+    }
+
+    @Test func startMyOwnRecreateSendsClientNameAndProjectTag() async throws {
+        let (harness, _) = try await Self.observingTheirs()
+        harness.bridge.startOwn(Self.taggedSlot, onCreated: LockedTerminalIDs().callback())
+        _ = try await harness.nextOpen()
+        guard case .create(_, let body)? = await harness.channel.calls.next(where: { if case .create = $0 { true } else { false } }) else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(body.client == "batty")
+        #expect(body.tags == ["project.batty-app"])
+        #expect(body.labels == Self.slot.labels)
     }
 
     @Test func startOwnCallsBackWithTheNewTerminalID() async throws {

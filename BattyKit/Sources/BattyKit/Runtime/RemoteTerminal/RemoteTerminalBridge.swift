@@ -114,6 +114,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     let tabID: UUID
     let server: RemoteServerRef
     private let request: RemoteTerminalRequest
+    private let clientName: String
     private let channel: any RemoteGatewayChannel
     private let clock: any SchedulingClock
     private let onStateChange: @Sendable (RemoteTerminalSnapshot) -> Void
@@ -238,8 +239,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The forget `close()` started, nil when it sent none, so tests can await it.
     var closeForget: Task<Void, Never>? { lock.withLock { closeForgetTask } }
 
-    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }) {
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }) {
         self.tabID = tabID
+        self.clientName = clientName
         self.server = server
         self.request = request
         self.channel = channel
@@ -340,8 +342,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             begun = true
             // Made under the lock, so a stop or retry it causes replaces it, not the reverse.
             retryTask = Task { [self] in
-                if case .create(let workingDirectory, let command, let labels) = request, lock.withLock({ terminalID }) == nil {
-                    guard await create(workingDirectory: workingDirectory, command: command, labels: labels) else { return }
+                if case .create(let workingDirectory, let command, let labels, let tags) = request, lock.withLock({ terminalID }) == nil {
+                    guard await create(workingDirectory: workingDirectory, command: command, labels: labels, tags: tags) else { return }
                 }
                 if case .projectSlot(let slot) = request, lock.withLock({ terminalID }) == nil {
                     guard await resolveSlot(slot) else { return }
@@ -351,8 +353,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
-    private func create(workingDirectory: String?, command: String?, labels: [String: String]) async -> Bool {
-        switch await requestCreate(workingDirectory: workingDirectory, command: command, labels: labels) {
+    private func create(workingDirectory: String?, command: String?, labels: [String: String], tags: [String]) async -> Bool {
+        switch await requestCreate(workingDirectory: workingDirectory, command: command, labels: labels, tags: tags) {
         case .success(let terminal):
             let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                 guard !closed else { return nil }
@@ -389,11 +391,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return true
     }
 
-    private func requestCreate(workingDirectory: String?, command: String?, labels: [String: String]) async -> Result<TerminalInfo, GatewayCallError> {
+    private func requestCreate(workingDirectory: String?, command: String?, labels: [String: String], tags: [String]) async -> Result<TerminalInfo, GatewayCallError> {
         let size = lock.withLock { viewport } ?? TerminalGrid(columns: 80, rows: 24)
         let body = CreateTerminalRequest(
             workingDirectory: workingDirectory, command: command, columns: Int(size.columns), rows: Int(size.rows),
-            pixelWidth: Int(size.pixelWidth), pixelHeight: Int(size.pixelHeight), labels: labels, purpose: .interactive
+            pixelWidth: Int(size.pixelWidth), pixelHeight: Int(size.pixelHeight), labels: labels, purpose: .interactive,
+            client: clientName, tags: BelfryTerminalTags.sanitized(tags)
         )
         let result: Result<GatewayReply, GatewayCallError>
         if case .connected = await channel.awaitConnected() {
@@ -495,7 +498,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return true
         }
         lock.withLock { slotResolution = .created }
-        return await create(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels)
+        return await create(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags)
     }
 
     /// Looks for the slot's terminal again after the backoff, or waits for
@@ -1349,7 +1352,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let scheduled = lock.withLock { () -> Bool in
             guard !closed, generation == started.generation else { return false }
             retryTask = Task { [self] in
-                switch await requestCreate(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels) {
+                switch await requestCreate(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags) {
                 case .success(let terminal):
                     let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                         guard !closed, generation == started.generation else { return nil }

@@ -39,7 +39,7 @@ final class RemoteCreateFixture {
     var window: WindowRuntime { store.windows[0] }
     var tree: SplitTree { store.sessions[0].tree }
     var firstPane: PaneRuntime { tree.allPanes[0] }
-    var lastFolder: String? { requests.last.flatMap { if case .create(let folder, _, _) = $0.1 { folder } else { nil } } }
+    var lastFolder: String? { requests.last.flatMap { if case .create(let folder, _, _, _) = $0.1 { folder } else { nil } } }
 
     func tab(_ outcome: RemoteCreateOutcome) -> TabRuntime? {
         guard case .created(let id) = outcome else { return nil }
@@ -77,6 +77,17 @@ struct RemoteCreateTests {
         defer { f.tearDown() }
         _ = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
         #expect(f.requests.last?.1 == .create(workingDirectory: "~/Developer/x", command: nil, labels: [:]))
+    }
+
+    @Test func plainCreateSendsNoTags() throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        _ = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        guard case .create(_, _, _, let tags)? = f.requests.last?.1 else {
+            Issue.record("expected a create")
+            return
+        }
+        #expect(tags.isEmpty)
     }
 
     @Test func createInTheGivenPaneNotTheFocusedOne() throws {
