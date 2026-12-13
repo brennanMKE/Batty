@@ -2,6 +2,7 @@
 
 @testable import BattyKit
 import BelfryProtocol
+import Foundation
 import GatewayProtocol
 import Testing
 
@@ -35,6 +36,29 @@ nonisolated struct RemoteTabControlTests {
 
     @Test func observedSlotOffersStartMyOwnNotTakeControl() {
         #expect(action(.live(.observer), observedSlot: ObservedSlot(origin: .server, projectID: "p", slot: "0.0")) == nil)
+    }
+
+    @Test func takeControlHiddenOnNonOwnObserverTab() {
+        let info = TerminalInfo(
+            id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: "belfry attach",
+            creator: .device(name: "Mac", keyHash: "k"), client: "agora")
+        let control = RemoteControlInfo.of(info, myKeyHash: "k", myClient: "batty")
+        #expect(control.creatorIsMine == false)
+        #expect(action(.live(.observer), control: control) == nil)
+        var ownInfo = info
+        ownInfo.client = "batty"
+        let own = RemoteControlInfo.of(ownInfo, myKeyHash: "k", myClient: "batty")
+        #expect(own.creatorIsMine == true)
+        #expect(action(.live(.observer), control: own) == .takeControl)
+    }
+
+    @Test func notOwnStopTextNamesDeviceOrServer() {
+        #expect(RemoteTabStatusText.strip(.stopped(.notOwn(.device(name: "MacBook Pro"))), server: "gordon")
+            == "Started from MacBook Pro: open it again from Remote Terminals.")
+        #expect(RemoteTabStatusText.strip(.stopped(.notOwn(.server)), server: "gordon")
+            == "Started on gordon: open it again from Remote Terminals.")
+        #expect(RemoteStopReason.notOwn(.server).remedy(serverName: "gordon") == .none)
+        #expect(!RemoteTabControl.canRetry(.stopped(.notOwn(.server))))
     }
 
     @Test func anotherDevicesTerminalHidesTakeControl() {

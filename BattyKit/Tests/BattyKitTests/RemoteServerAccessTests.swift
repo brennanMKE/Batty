@@ -13,11 +13,26 @@ nonisolated struct RemoteServerAccessTests {
                                         account: AccountRequirements(issuer: "https://id", audience: "belfry", recentSignInSeconds: 600))
 
     private func access(_ names: [String], server: ServerInfo = server) -> RemoteServerAccess {
-        RemoteServerAccess(server: server, device: DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: names))
+        RemoteServerAccess(server: server, device: DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: names), clientName: "batty")
     }
 
-    private func terminal(_ creator: TerminalCreator?) -> TerminalInfo {
-        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: creator)
+    private func terminal(_ creator: TerminalCreator?, client: String? = nil) -> TerminalInfo {
+        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: creator, client: client)
+    }
+
+    @Test func controlNeedsOwnClient() {
+        let a = access(["controlOwn", "observeOthers"])
+        let agora = terminal(.device(name: "Batty", keyHash: Self.me), client: "agora")
+        #expect(!a.offers(.control, on: agora))
+        #expect(a.offers(.observe, on: agora))
+        #expect(a.offers(.end, on: agora))
+        #expect(a.offers(.forget, on: agora))
+        #expect(a.offers(.control, on: terminal(.device(name: "Batty", keyHash: Self.me), client: "batty")))
+        #expect(!a.offers(.control, on: terminal(.device(name: "Other", keyHash: "dd44"), client: "batty")))
+    }
+
+    @Test func controlOffersOwnNilClient() {
+        #expect(access(["controlOwn"]).offers(.control, on: terminal(.device(name: "Batty", keyHash: Self.me), client: nil)))
     }
 
     @Test func permissionNamesMapToOfferedActions() {

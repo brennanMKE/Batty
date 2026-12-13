@@ -313,6 +313,8 @@ public nonisolated struct RemoteErrorPayload: Codable, Sendable, Equatable, Erro
     public static let terminalNotFoundKind = "terminal-not-found"
     public static let ambiguousKind = "ambiguous"
     public static let noTerminalPaneKind = "no-terminal-pane"
+    /// A controller attach on a terminal this app didn't create.
+    public static let notOwnTerminalKind = "not-own-terminal"
     /// The category that exits `XPCExitCode.remoteLimitReached`.
     public static let limitReachedCategory = "limitReached"
 

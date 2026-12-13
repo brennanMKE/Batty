@@ -431,7 +431,7 @@ extension AppStateStore {
         case .failure(let error): return .failed(error)
         }
         guard let info = list.first(where: { $0.id == terminalID }), info.state == .running else { return .notApplicable }
-        let access = deviceInfo.map { RemoteServerAccess(server: nil, device: $0) }
+        let access = deviceInfo.map { RemoteServerAccess(server: nil, device: $0, clientName: belfryClientName) }
             ?? fallbackAccess ?? remoteTerminalRegistry.snapshots[server.pin]?.access
         return access?.offers(.end, on: info) == true ? .current(info) : .notApplicable
     }
@@ -647,9 +647,12 @@ extension AppStateStore {
             guard let remote = tab.remote, let terminalID = remote.terminalID else { continue }
             let connection = tab.remoteBridge?.currentConnection ?? remote.connection
             switch connection {
-            case .ended, .stopped(.gone): continue
+            case .ended, .stopped(.gone), .stopped(.notOwn): continue
             default: break
             }
+            // A known non-own terminal isn't reconnected; an unknown owner is
+            // recorded, and the restore probe decides when it reopens.
+            if remote.control?.creatorIsMine == false { continue }
             let role: TerminalRole = connection == .live(.controller) ? .controller : .observer
             record = ClosedRemoteTab(server: remote.server, terminalID: terminalID, role: role)
         }
@@ -987,7 +990,8 @@ extension AppStateStore {
             servers: { [weak self] in self?.remoteServerDirectory.servers ?? [] },
             openTabs: { [weak self] in self?.remoteCLIOpenTabs() ?? [] },
             noteAccess: { [weak self] pin, access in self?.remoteServerDirectory.noteAccess(pin: pin, access: access) },
-            wakeCenter: wakeCenter
+            wakeCenter: wakeCenter,
+            clientName: belfryClientName
         )
         registry.onRefreshed = { [weak self] _ in self?.dropStaleListedEnds() }
         return registry

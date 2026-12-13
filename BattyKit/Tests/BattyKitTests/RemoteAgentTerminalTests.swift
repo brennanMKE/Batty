@@ -166,8 +166,8 @@ extension RemoteTabControlTests {
     }
 
     @Test func controlInfoOfCarriesAgentLabels() {
-        #expect(RemoteControlInfo.of(AgentTerminalFixture.info(), myKeyHash: nil).agent == AgentTerminalFixture.labels)
-        #expect(RemoteControlInfo.of(AgentTerminalFixture.info(labels: [:]), myKeyHash: nil).agent == nil)
+        #expect(RemoteControlInfo.of(AgentTerminalFixture.info(), myKeyHash: nil, myClient: "batty").agent == AgentTerminalFixture.labels)
+        #expect(RemoteControlInfo.of(AgentTerminalFixture.info(labels: [:]), myKeyHash: nil, myClient: "batty").agent == nil)
     }
 }
 

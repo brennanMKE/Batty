@@ -40,10 +40,13 @@ public nonisolated struct RemoteServerAccess: Equatable, Sendable {
     public let permissions: RemoteDevicePermissions
     public let deviceKeyHash: String?
     public let account: AccountRequirements?
+    /// This app's Belfry client name, for `RemoteTerminalOwnership.isOwn`.
+    public let clientName: String
 
     /// Either may be nil when its call failed. Without device info no permissions are known,
     /// so nothing is offered.
-    public init(server: ServerInfo?, device: DeviceInfo?) {
+    public init(server: ServerInfo?, device: DeviceInfo?, clientName: String = BelfryTerminalTags.currentClientName) {
+        self.clientName = clientName
         permissions = device.map { RemoteDevicePermissions(names: $0.permissions) } ?? []
         deviceKeyHash = device?.keyHash
         account = server?.account
@@ -62,9 +65,13 @@ public nonisolated struct RemoteServerAccess: Equatable, Sendable {
         return actions
     }
 
-    /// Belfry's permission table for one terminal. `create` isn't per terminal.
+    /// Belfry's permission table for one terminal, by key. `create` isn't per terminal.
+    /// `control` also needs the terminal to be this app's own (`RemoteTerminalOwnership.isOwn`),
+    /// so a same-key terminal from another client is observed, never controlled from here;
+    /// `end`, `forget` and `observe` keep Belfry's key-only rule, since none reconnects.
     public func offers(_ action: RemoteTerminalAction, on terminal: TerminalInfo) -> Bool {
         guard let deviceKeyHash, action != .create else { return false }
+        if action == .control, !RemoteTerminalOwnership.isOwn(terminal, myKeyHash: deviceKeyHash, myClient: clientName) { return false }
         switch terminal.creator {
         case .device(_, let keyHash) where keyHash == deviceKeyHash:
             return action == .observe || permissions.contains(.controlOwn)

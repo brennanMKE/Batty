@@ -450,10 +450,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 return slot.labels.allSatisfy { info.labels[$0.key] == $0.value }
             }
             .sorted { $0.createdAt > $1.createdAt }
-        let mine = running.first { info in
-            if case .device(_, let keyHash) = info.creator { return keyHash == myKeyHash }
-            return false
-        }
+        let clientName = clientName
+        let mine = running.first { RemoteTerminalOwnership.isOwn($0, myKeyHash: myKeyHash, myClient: clientName) }
         let outcome: (String, TerminalRole, SlotResolution)?
         var mayBeHeldHere = false
         if let mine {
@@ -465,8 +463,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         } else {
             outcome = nil
         }
-        let observed = outcome != nil && mine == nil ? running.first.flatMap { ObservedSlot.of($0, myKeyHash: myKeyHash) } : nil
-        let controlInfo = (mine ?? running.first).map { RemoteControlInfo.of($0, myKeyHash: myKeyHash) }
+        let observed = outcome != nil && mine == nil ? running.first.flatMap { ObservedSlot.of($0, myKeyHash: myKeyHash, myClient: clientName) } : nil
+        let controlInfo = (mine ?? running.first).map { RemoteControlInfo.of($0, myKeyHash: myKeyHash, myClient: clientName) }
         let foundFolder = (mine ?? running.first)?.workingDirectory
         if let (id, role, resolution) = outcome {
             let commit = { (heldHere: Bool) -> (RemoteTerminalSnapshot, Bool)? in
@@ -555,7 +553,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock {
             guard let terminalID else { return nil }
             switch connection {
-            case .stopped(.gone), .stopped(.createFailed), .ended:
+            case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .ended:
                 return nil
             case .connecting, .live, .reconnecting, .unreachable, .stopped:
                 return (terminalID, keepsSavedController ? .controller : role)
@@ -598,8 +596,17 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): state=gone")
             return .gone
         }
+        // Ownership is judged only with a ready key; without one the
+        // server's control rule is the only guard, as before.
+        let own = RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: clientName)
+        if restoring, myKeyHash != nil, !own {
+            // Before the state check, so a saved controller never forgets
+            // another app's ended terminal.
+            logger.notice("\(self.logLabel, privacy: .public) restore probe: not own")
+            return .stop(.notOwn(RemoteSlotOrigin.of(info.creator)))
+        }
         let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash)
-        let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash)
+        let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName)
         lock.withLock {
             self.control = controlInfo
             // No stream is open yet and a new attach gets no metadata
@@ -613,13 +620,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .running:
             if restoring, controlInfo.agent != nil {
                 logger.notice("\(self.logLabel, privacy: .public) restore probe: agent terminal, observing")
-                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash)
+                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
                 lock.withLock { observedSlot = observed }
                 return .observeAgent
             }
-            guard RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
-                logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=running")
-                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash)
+            let mayControl = own || myKeyHash == nil
+            guard mayControl, RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
+                logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) own=\(own, privacy: .public) state=running")
+                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
                 lock.withLock { observedSlot = observed }
                 return .attach(.observer)
             }
@@ -1472,6 +1480,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let channel = channel
         let target = server.target
         let wanted = terminalID
+        let clientName = clientName
         controlLookup = Task { [weak self] in
             var found: RemoteControlInfo?
             var foundFolder: String?
@@ -1479,7 +1488,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
                 if case .terminals(let list)? = try? await channel.call(.terminals(target, labels: [:])),
                    let info = list.first(where: { $0.id == wanted }) {
-                    found = RemoteControlInfo.of(info, myKeyHash: myKeyHash)
+                    found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName)
                     foundFolder = info.workingDirectory
                 }
             }

@@ -84,6 +84,9 @@ final class RemoteTerminalRegistry {
     @ObservationIgnored var onRefreshed: (@MainActor ([String]) -> Void)?
     @ObservationIgnored private var wakeToken: NSObjectProtocol?
 
+    /// This app's Belfry client name, for `RemoteTerminalOwnership.isOwn`.
+    @ObservationIgnored private let clientName: String
+
     static let pollInterval: Duration = .seconds(60)
     static let openInterval: Duration = .seconds(15)
 
@@ -96,8 +99,10 @@ final class RemoteTerminalRegistry {
         openTabs: @escaping @MainActor () -> [OpenRemoteTab],
         noteAccess: @escaping @MainActor (String, RemoteServerAccess) -> Void = { _, _ in },
         now: @escaping () -> Date = Date.init,
-        wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter
+        wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter,
+        clientName: String = BelfryTerminalTags.currentClientName
     ) {
+        self.clientName = clientName
         self.calls = calls
         self.clock = clock
         self.defaults = defaults
@@ -298,7 +303,7 @@ final class RemoteTerminalRegistry {
 
     private func apply(_ result: Loaded, serverName: String, open: [OpenRemoteTab]) {
         var snapshot = snapshots[result.pin] ?? ServerSnapshot()
-        let access = result.device.map { RemoteServerAccess(server: nil, device: $0) }
+        let access = result.device.map { RemoteServerAccess(server: nil, device: $0, clientName: clientName) }
         if let access {
             snapshot.access = access
             noteAccess(result.pin, access)
@@ -323,8 +328,12 @@ final class RemoteTerminalRegistry {
         let known = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var next: [OwnRemoteTerminal] = []
         for terminal in terminals {
-            let createdHere: Bool = if case .device(_, let keyHash)? = terminal.creator, keyHash == myKeyHash { true } else { false }
-            guard createdHere || known[terminal.id] != nil else { continue }
+            let createdHere = RemoteTerminalOwnership.isOwn(terminal, myKeyHash: myKeyHash, myClient: clientName)
+            // A remembered id counts only while this server's device call has
+            // never answered: without a key nothing can be judged, and one
+            // failed call mustn't wipe the list. Once the key is known, the
+            // live record decides.
+            guard createdHere || (myKeyHash == nil && known[terminal.id] != nil) else { continue }
             let shownHere = open.contains { $0.pin == pin && $0.terminalID == terminal.id }
             var record = known[terminal.id] ?? OwnRemoteTerminal(
                 id: terminal.id, name: "", wasRunning: terminal.state == .running, exitCode: nil, endedUnseen: false, lastOutputAt: nil)
@@ -405,12 +414,12 @@ final class RemoteTerminalRegistry {
                 ownList.map(Self.placeholder)
             }
             let myKey = snapshot?.access?.deviceKeyHash
+            let judged = snapshot?.lastSeen != nil && myKey != nil
             for terminal in RemoteTerminalListModel.sorted(terminals) {
                 let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
-                let mine = ownIDs.contains(terminal.id) || {
-                    if case .device(_, let keyHash)? = terminal.creator, keyHash == myKey, myKey != nil { return true }
-                    return false
-                }()
+                let mine = judged
+                    ? RemoteTerminalOwnership.isOwn(terminal, myKeyHash: myKey, myClient: clientName)
+                    : ownIDs.contains(terminal.id)
                 let unseen = ownList.first { $0.id == terminal.id }?.endedUnseen ?? false
                 let group = RemoteTerminalGroups.classify(terminal, mine: mine, openHere: openTab != nil, endedUnseen: unseen)
                 all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access, isStale: stale))

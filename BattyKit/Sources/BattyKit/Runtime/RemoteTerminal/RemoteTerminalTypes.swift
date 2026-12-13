@@ -72,6 +72,11 @@ public nonisolated enum RemoteSlotOrigin: Sendable, Equatable {
     case device(name: String)
     /// A client on the server's own Mac, or a creator the server didn't report.
     case server
+
+    static func of(_ creator: TerminalCreator?) -> RemoteSlotOrigin {
+        if case .device(let name, _) = creator { return .device(name: name) }
+        return .server
+    }
 }
 
 /// A Project slot's terminal that another device (or the server) started,
@@ -88,23 +93,15 @@ public nonisolated struct ObservedSlot: Sendable, Equatable {
         self.slot = slot
     }
 
-    /// Nil unless `info` carries both slot labels and this Mac didn't create
-    /// it. Only the creator's key hash says a terminal is this Mac's, never a
-    /// name; with no key hash to compare, nothing is offered.
-    static func of(_ info: TerminalInfo, myKeyHash: String?) -> ObservedSlot? {
+    /// Nil unless `info` carries both slot labels and isn't this app's own
+    /// (`RemoteTerminalOwnership.isOwn`); with no key hash to compare,
+    /// nothing is offered.
+    static func of(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> ObservedSlot? {
         guard let myKeyHash,
               let projectID = info.labels[ProjectSlotRequest.projectLabel],
-              let slot = info.labels[ProjectSlotRequest.slotLabel] else { return nil }
-        let origin: RemoteSlotOrigin
-        switch info.creator {
-        case .device(_, let keyHash) where keyHash == myKeyHash:
-            return nil
-        case .device(let name, _):
-            origin = .device(name: name)
-        case .local, nil:
-            origin = .server
-        }
-        return ObservedSlot(origin: origin, projectID: projectID, slot: slot)
+              let slot = info.labels[ProjectSlotRequest.slotLabel],
+              !RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient) else { return nil }
+        return ObservedSlot(origin: RemoteSlotOrigin.of(info.creator), projectID: projectID, slot: slot)
     }
 }
 
@@ -115,6 +112,38 @@ public nonisolated enum SlotResolution: Sendable, Equatable {
     /// A terminal another client controls, or another device made.
     case observing
     case created
+}
+
+/// Which terminals are this app's own, and which of them nobody holds.
+/// The device key is the identity; `client` (self-declared, never a
+/// credential) only narrows it, separating apps that share one key.
+nonisolated enum RemoteTerminalOwnership {
+    /// Created with this Mac's device key and a `client` that is this app's
+    /// name or nil (terminals from before Belfry 0109), or by a local client
+    /// with this app's name. A nil creator, or no key to compare, is never own.
+    static func isOwn(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> Bool {
+        switch info.creator {
+        case .device(_, let keyHash):
+            guard let myKeyHash, keyHash == myKeyHash else { return false }
+            return info.client == nil || info.client == myClient
+        case .local(let client):
+            return client == myClient
+        case nil:
+            return false
+        }
+    }
+
+    /// No client controls it, or only this Mac's own key does (a stale
+    /// stream from before a quit, as `RemoteAttachRole.Control.mine`).
+    static func isDisconnected(_ info: TerminalInfo, myKeyHash: String?) -> Bool {
+        if info.controller == nil && info.controlledBy == nil { return true }
+        guard let myKeyHash else { return false }
+        return info.isControlled(byDevice: myKeyHash)
+    }
+
+    static func isReconnectable(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> Bool {
+        info.state == .running && isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
+    }
 }
 
 /// The one rule for which role an attach to an existing terminal takes:
@@ -150,6 +179,8 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
     case notPaired
     case createFailed(GatewayCallError)
     case unavailable(GatewayCallError)
+    /// A saved Tab on a terminal this app didn't create: not restored.
+    case notOwn(RemoteSlotOrigin)
 
     /// The fix the stop's error names; `.none` when there isn't one.
     public func remedy(serverName: String) -> RemoteErrorRemedy {
@@ -157,7 +188,7 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
         case .notPaired: .openSettings
         case .unavailable(let error):
             RemoteTerminalError(error, operation: .info, serverName: serverName).remedy
-        case .refused, .gone, .createFailed: .none
+        case .refused, .gone, .createFailed, .notOwn: .none
         }
     }
 }
@@ -321,7 +352,7 @@ public nonisolated enum RemoteTabStatusText {
         switch reason {
         case .refused(let text): String(localized: "\(server) refused control: \(text)")
         case .createFailed(let error), .unavailable(let error): RemoteTerminalError(error, operation: .info, serverName: server).message
-        case .gone, .notPaired: strip(.stopped(reason), server: server)
+        case .gone, .notPaired, .notOwn: strip(.stopped(reason), server: server)
         }
     }
 
@@ -334,6 +365,8 @@ public nonisolated enum RemoteTabStatusText {
         case .stopped(.gone): String(localized: "This terminal no longer exists on \(server).")
         case .stopped(.refused(let text)): String(localized: "\(server) refused the connection: \(text)")
         case .stopped(.notPaired): String(localized: "This Mac isn't paired with \(server).")
+        case .stopped(.notOwn(.device(let name))): String(localized: "Started from \(name): open it again from Remote Terminals.")
+        case .stopped(.notOwn(.server)): String(localized: "Started on \(server): open it again from Remote Terminals.")
         case .stopped(.createFailed(let error)): RemoteTerminalError(error, operation: .create, serverName: server).message
         case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).message
         case .ended(let code): String(localized: "Ended on \(server) (exit \(code))")

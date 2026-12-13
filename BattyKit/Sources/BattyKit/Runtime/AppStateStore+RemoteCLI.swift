@@ -312,6 +312,18 @@ extension AppStateStore {
             if !request.observe, let agent = RemoteAgentLabels.of(info) {
                 return .failure(.local(Self.remoteAgentTerminalKind, "\(agent.name) is an agent terminal: attach with --observe; the person takes over from its Tab"))
             }
+            if !request.observe {
+                // Only this app's own terminals are attached as controller;
+                // without the device's key that can't be checked.
+                switch await RemoteTerminalQuery.device(remoteCalls, found.target) {
+                case .failure(let error):
+                    return .failure(remoteError(error, .device, found))
+                case .success(let device):
+                    if !RemoteTerminalOwnership.isOwn(info, myKeyHash: device.keyHash, myClient: belfryClientName) {
+                        return .failure(.local(RemoteErrorPayload.notOwnTerminalKind, "terminal \(request.terminalID) wasn't started from this app: attach with --observe"))
+                    }
+                }
+            }
             server = found
         }
         guard let (_, pane) = remoteTargetPane(paneID: request.paneID), pane.kind == .terminal else {

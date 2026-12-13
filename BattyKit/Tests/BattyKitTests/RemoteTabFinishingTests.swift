@@ -12,8 +12,13 @@ import Testing
 enum RemoteFinishing {
     nonisolated static let server = RemoteServerRef(pin: "aa11", name: "gordon")
 
-    nonisolated static func info(observers: Int, controller: String?) -> TerminalInfo {
-        TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, observerCount: observers)
+    /// This Mac's own terminal by default: the fake channel's ready key and this app's client.
+    nonisolated static func info(
+        observers: Int, controller: String?, creator: TerminalCreator? = .device(name: "This Mac", keyHash: RemoteTerminalBridgeTests.ackKeyHash), client: String? = "batty"
+    ) -> TerminalInfo {
+        TerminalInfo(
+            id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, observerCount: observers,
+            creator: creator, client: client)
     }
 
     nonisolated static func listing(_ info: TerminalInfo) -> (GatewayCall) -> Result<GatewayReply, GatewayCallError> {
@@ -344,6 +349,35 @@ struct RemoteTabReconnectLastTests {
         #expect(f.firstPane.activeTabID == reopened.id)
         #expect(f.store.lastClosedRemoteTab == nil)
         #expect(f.store.reconnectLastRemoteTerminal(in: f.window) == nil)
+    }
+
+    @Test func reconnectLastSkipsNonOwnTerminal() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(
+            observers: 1, controller: "MacBook Pro", creator: .device(name: "MacBook Pro", keyHash: "ffee"), client: "batty")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .observer)
+        let bridge = try #require(tab.remoteBridge)
+        await bridge.pendingControlLookup?.value
+        tab.remote?.apply(bridge.snapshot)
+        #expect(tab.remote?.control?.creatorIsMine == false)
+        f.store.closeTab(id: tab.id)
+        #expect(f.store.lastClosedRemoteTab == nil)
+    }
+
+    @Test func reconnectLastRecordsOwnObserverTab() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 1, controller: "MacBook Pro")))
+        let tab = try await RemoteFinishing.openLive(f, channel: channel, role: .observer)
+        let bridge = try #require(tab.remoteBridge)
+        await bridge.pendingControlLookup?.value
+        tab.remote?.apply(bridge.snapshot)
+        #expect(tab.remote?.control?.creatorIsMine == true)
+        f.store.closeTab(id: tab.id)
+        #expect(f.store.lastClosedRemoteTab == ClosedRemoteTab(server: server, terminalID: "t1", role: .observer))
     }
 
     @Test func reconnectLastKeepsTheControllerRole() async throws {

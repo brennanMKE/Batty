@@ -64,12 +64,12 @@ struct RemoteTerminalListModelTests {
         ), now: { Self.now })
     }
 
-    static func terminal(_ id: String, creator: TerminalCreator? = .device(name: "Batty", keyHash: me), state: TerminalState = .running,
+    static func terminal(_ id: String, creator: TerminalCreator? = .device(name: "Batty", keyHash: me), client: String? = "batty", state: TerminalState = .running,
                          created: TimeInterval = -600, lastOutput: TimeInterval? = nil, controller: String? = nil, observers: Int = 0,
                          labels: [String: String] = [:]) -> TerminalInfo {
         TerminalInfo(id: id, title: "zsh", workingDirectory: "/src", command: "make", createdAt: now.addingTimeInterval(created),
                      lastOutputAt: lastOutput.map { now.addingTimeInterval($0) }, columns: 120, rows: 40, controller: controller,
-                     observerCount: observers, state: state, creator: creator, labels: labels)
+                     observerCount: observers, state: state, creator: creator, client: client, labels: labels)
     }
 
     private func loaded(_ f: RemoteRegistryFixture, _ model: RemoteTerminalListModel, _ list: [TerminalInfo], showAll: Bool = false) async -> [RemoteTerminalListModel.Row] {
@@ -134,7 +134,7 @@ struct RemoteTerminalListModelTests {
     }
 
     private func access(_ permissions: [String]) -> RemoteServerAccess {
-        RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: permissions))
+        RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: Self.me, permissions: permissions), clientName: "batty")
     }
 
     @Test func openHereRowMenuUsesTabOffers() {
@@ -147,6 +147,24 @@ struct RemoteTerminalListModelTests {
     @Test func notOpenOwnRowOffersControlObserveSplitEnd() {
         let actions = RemoteTerminalListModel.actions(Self.terminal("t"), access: access(["controlOwn"]), tabOffers: nil)
         #expect(actions == [.control, .observe, .openInSplit, .endRemoteTerminal])
+    }
+
+    @Test func ownKeyOtherClientRowOffersObserveNotControl() {
+        let agora = Self.terminal("t", client: "agora")
+        let actions = RemoteTerminalListModel.actions(agora, access: access(["controlOwn"]), tabOffers: nil)
+        #expect(!actions.contains(.control))
+        #expect(actions.contains(.observe))
+        #expect(actions.contains(.openInSplit))
+    }
+
+    @Test func ownKeyOtherClientOpensInSplitAsObserver() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1", client: "agora")], showAll: true).first)
+        #expect(await model.perform(.openInSplit, row: row, server: Self.gordon))
+        #expect(recorder.split.first?.1 == .attach(terminalID: "t1", role: .observer))
     }
 
     @Test func endedRowPrimaryIsShowOutput() {

@@ -47,9 +47,9 @@ final class RemoteCLIFixture {
     var pane: PaneRuntime { store.sessions[0].tree.allPanes[0] }
 
     static func terminal(_ id: String, state: TerminalState = .running, creator: TerminalCreator? = .device(name: "Batty", keyHash: me),
-                         controlledBy: TerminalCreator? = nil) -> TerminalInfo {
+                         client: String? = "batty", controlledBy: TerminalCreator? = nil) -> TerminalInfo {
         TerminalInfo(id: id, title: "zsh", workingDirectory: "/src", command: "make", createdAt: now, lastOutputAt: now, columns: 120, rows: 40,
-                     controlledBy: controlledBy, state: state, creator: creator, purpose: .agent)
+                     controlledBy: controlledBy, state: state, creator: creator, client: client, purpose: .agent)
     }
 
     func list(_ terminals: [TerminalInfo], on server: GatewayPairedServer = gordon) {
@@ -508,6 +508,55 @@ struct RemoteCLIAppTests {
         #expect(refusal?.exitCode == 4)
         #expect(refusal?.message == "ios-build is an agent terminal: attach with --observe; the person takes over from its Tab")
         #expect(f.specs.isEmpty)
+    }
+
+    @Test func attachAsControllerRefusesNonOwnTerminal() async {
+        for terminal in [
+            RemoteCLIFixture.terminal("t1", creator: .device(name: "Joe", keyHash: "dd44")),
+            RemoteCLIFixture.terminal("t1", client: "agora"),
+        ] {
+            let f = RemoteCLIFixture(agentControl: true)
+            f.list([terminal])
+            f.device()
+            let refusal = await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).failure
+            #expect(refusal?.kind == RemoteErrorPayload.notOwnTerminalKind)
+            #expect(refusal?.exitCode == 4)
+            #expect(refusal?.message == "terminal t1 wasn't started from this app: attach with --observe")
+            #expect(f.specs.isEmpty)
+            f.tearDown()
+        }
+    }
+
+    @Test func attachAsControllerAcceptsOwnNilClientTerminal() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.list([RemoteCLIFixture.terminal("t1", client: nil)])
+        f.device()
+        let reply = try await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).get()
+        #expect(reply.role == "controller")
+        #expect(f.specs.last?.1 == .attach(terminalID: "t1", role: .controller))
+    }
+
+    @Test func attachAsControllerWithoutDeviceInfoFails() async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.list([RemoteCLIFixture.terminal("t1")])
+        f.calls.answer("device", pin: RemoteCLIFixture.gordon.pin, with: .failure(.noAddress(pin: RemoteCLIFixture.gordon.pin)))
+        let refusal = await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).failure
+        #expect(refusal != nil)
+        #expect(refusal?.kind != RemoteErrorPayload.notOwnTerminalKind)
+        #expect(f.specs.isEmpty)
+    }
+
+    @Test func attachObserveOfOtherDeviceTerminalStillWorks() async throws {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.list([RemoteCLIFixture.terminal("t1", creator: .device(name: "Joe", keyHash: "dd44"))])
+        f.device()
+        let reply = try await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: true, paneID: f.pane.id)).get()
+        #expect(reply.role == "observer")
+        #expect(f.specs.last?.1 == .attach(terminalID: "t1", role: .observer))
+        #expect(!f.calls.calls.contains { $0.kind == "device" })
     }
 
     @Test func observerAttachOnAnAgentTerminalWorks() async throws {

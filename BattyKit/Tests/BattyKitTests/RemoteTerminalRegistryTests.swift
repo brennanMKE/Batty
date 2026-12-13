@@ -40,7 +40,8 @@ final class RemoteRegistryFixture {
             openTabs: { [unowned self] in openTabs },
             noteAccess: { [unowned self] pin, _ in access.append(pin) },
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
-            wakeCenter: wake
+            wakeCenter: wake,
+            clientName: "batty"
         )
     }
 
@@ -56,9 +57,9 @@ final class RemoteRegistryFixture {
         calls.calls.filter { $0.kind == "terminals" && (pin == nil || $0.target?.pin == pin) }.count
     }
 
-    static func terminal(_ id: String, mine: Bool = true, state: TerminalState = .running, labels: [String: String] = [:]) -> TerminalInfo {
+    static func terminal(_ id: String, mine: Bool = true, client: String? = "batty", state: TerminalState = .running, labels: [String: String] = [:]) -> TerminalInfo {
         TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, state: state,
-                     creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), labels: labels)
+                     creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), client: client, labels: labels)
     }
 
     func tearDown() { testDefaults.tearDown() }
@@ -144,6 +145,58 @@ struct RemoteTerminalRegistryTests {
         #expect(name("\u{202E}") == "zsh")
         #expect(name(nil) == "zsh")
         #expect(name("a\u{200B}b") == "a\u{200B}b")
+    }
+
+    @Test func ownKeyOtherClientIsNotStartedHere() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1"), F.terminal("a1", client: "agora")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        let groups = Dictionary(uniqueKeysWithValues: registry.listed().map { ($0.terminal.id, $0.group) })
+        #expect(groups["t1"] == .startedHere)
+        #expect(groups["a1"] != .startedHere)
+        #expect(groups["a1"] != nil)
+    }
+
+    @Test func ownKeyNilClientStaysStartedHere() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([F.terminal("t1", client: nil)])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        #expect(registry.listed().first?.group == .startedHere)
+    }
+
+    @Test func rememberedIDFailingOwnershipStopsCountingOnceServerAnswers() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.noteCreated(pin: "aa11", terminalID: "t1")
+        registry.eventTask?.cancel()
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        f.device()
+        f.terminals([F.terminal("t1", client: "agora")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"] == nil)
+        #expect(registry.listed().first?.group != .startedHere)
+    }
+
+    @Test func rememberedIDsSurviveWhenDeviceKeyIsUnknown() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.noteCreated(pin: "aa11", terminalID: "t1")
+        registry.eventTask?.cancel()
+        f.calls.answer("device", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        f.terminals([F.terminal("t1", client: "agora")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        #expect(registry.listed().first?.group == .startedHere)
     }
 
     @Test func serverDroppingAnIDForgetsIt() async {

@@ -342,6 +342,9 @@ every paired server (an id on two servers is an error naming them).
   to keep the CLI small; the app validates, for the CLI and MCP alike.
   `remote attach` without `--observe` on an agent terminal is refused (exit
   `4`, kind `agent-terminal`), so every control claim on one is the person's.
+  `remote attach` without `--observe` on a terminal this app didn't create
+  (another device's key, or our key with another `client`) is refused (exit
+  `4`, kind `not-own-terminal`); `--observe` still attaches to it.
 - **No detach verb.** `tab close` and `pane close` on a remote Tab detach; the
   terminal keeps running (#0832). `remote terminate` ends it, closes any Tab
   here showing it, and forgets it on the server so `remote list` no longer

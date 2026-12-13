@@ -635,8 +635,14 @@ nonisolated struct RemoteTerminalBridgeTests {
 
     // MARK: - Restore (#0847)
 
-    static func info(_ id: String = "t1", controller: String? = nil, controlledBy: TerminalCreator? = nil, state: TerminalState = .running) -> TerminalInfo {
-        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy, state: state)
+    /// Created by this Mac's key and this app's client by default, so it's own.
+    static func info(
+        _ id: String = "t1", controller: String? = nil, controlledBy: TerminalCreator? = nil, state: TerminalState = .running,
+        creator: TerminalCreator? = .device(name: "This Mac", keyHash: ackKeyHash), client: String? = "batty"
+    ) -> TerminalInfo {
+        TerminalInfo(
+            id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy, state: state,
+            creator: creator, client: client)
     }
 
     /// The hello ack's key pin in `FakeRemoteChannel`: this Mac's device key hash.
@@ -1017,14 +1023,16 @@ nonisolated struct RemoteTerminalBridgeTests {
 // MARK: - Project slots (#0855)
 
 nonisolated extension RemoteTerminalBridgeTests {
-    static let myKey = "cc33"
+    /// The device call's key hash: this Mac's key, the same one the hello
+    /// ack reports, so a slot's reconnect probe sees the terminal as own.
+    static let myKey = ackKeyHash
     static let slot = ProjectSlotRequest(projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src")
 
-    static func slotInfo(_ id: String, creatorKey: String? = myKey, controller: String? = nil, state: TerminalState = .running, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
+    static func slotInfo(_ id: String, creatorKey: String? = myKey, client: String? = "batty", controller: String? = nil, state: TerminalState = .running, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
         TerminalInfo(
             id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: created), columns: 80, rows: 24,
             controller: controller, state: state,
-            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, labels: labels)
+            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, client: client, labels: labels)
     }
 
     static func slotHarness(_ list: [TerminalInfo], created: TerminalInfo? = nil, capabilities: [String]? = nil, controls: RemoteControlRegistry? = nil, slot: ProjectSlotRequest = slot, clientName: String = BelfryTerminalTags.clientName(for: .prod)) -> Harness {
@@ -1491,20 +1499,15 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.observedSlot == nil)
     }
 
-    @Test func restoredObserverOfAnotherDevicesSlotReportsWhereItStarted() async throws {
+    /// A restored observer Tab on another device's slot terminal is not
+    /// restored (#0943): it stops naming where the terminal started.
+    @Test func restoredObserverOfAnotherDevicesSlotStopsNamingWhereItStarted() async throws {
         let harness = Harness(request: .restore(terminalID: "theirs", savedRole: .observer))
         harness.channel.reply(Self.listing([Self.theirs]))
-        let open = try await harness.start()
-        #expect(open.role == .observer)
-        #expect(harness.bridge.snapshot.observedSlot == Self.observedTheirs)
-    }
-
-    @Test func restoredObserverOfAnUnlabeledTerminalHasNoObservedSlot() async throws {
-        let harness = Harness(request: .restore(terminalID: "theirs", savedRole: .observer))
-        harness.channel.reply(Self.listing([Self.deviceSlotInfo("theirs", name: "MacBook Pro", key: "ffee", labels: [:])]))
-        let open = try await harness.start()
-        #expect(open.role == .observer)
-        #expect(harness.bridge.snapshot.observedSlot == nil)
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        #expect(await harness.state { $0 == .stopped(.notOwn(.device(name: "MacBook Pro"))) } != nil)
+        #expect(harness.channel.opens.buffered.isEmpty)
     }
 
     @Test func startOwnCreatesWithTheSlotLabelsAndAttachesAsController() async throws {
@@ -1661,28 +1664,38 @@ nonisolated extension RemoteTerminalBridgeTests {
 nonisolated struct ObservedSlotTests {
     static let labels = ["batty.project": "p1", "batty.slot": "0.1"]
 
-    private func info(creator: TerminalCreator?, labels: [String: String] = Self.labels) -> TerminalInfo {
-        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: creator, labels: labels)
+    private func info(creator: TerminalCreator?, client: String? = nil, labels: [String: String] = Self.labels) -> TerminalInfo {
+        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: creator, client: client, labels: labels)
+    }
+
+    @Test func observedSlotOfOwnKeyOtherClientIsDevice() {
+        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "k"), client: "agora"), myKeyHash: "k", myClient: "batty")?.origin == .device(name: "Mac"))
+        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "k"), client: "batty"), myKeyHash: "k", myClient: "batty") == nil)
+    }
+
+    @Test func observedSlotOfLocalOwnClientIsNil() {
+        #expect(ObservedSlot.of(info(creator: .local(client: "batty")), myKeyHash: "k", myClient: "batty") == nil)
+        #expect(ObservedSlot.of(info(creator: .local(client: "kolo")), myKeyHash: "k", myClient: "batty")?.origin == .server)
     }
 
     @Test func observedSlotNeedsBothSlotLabels() {
-        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.project": "p1"]), myKeyHash: "k") == nil)
-        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.slot": "0.1"]), myKeyHash: "k") == nil)
-        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff")), myKeyHash: "k") == ObservedSlot(origin: .device(name: "MBP"), projectID: "p1", slot: "0.1"))
+        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.project": "p1"]), myKeyHash: "k", myClient: "batty") == nil)
+        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.slot": "0.1"]), myKeyHash: "k", myClient: "batty") == nil)
+        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff")), myKeyHash: "k", myClient: "batty") == ObservedSlot(origin: .device(name: "MBP"), projectID: "p1", slot: "0.1"))
     }
 
     @Test func observedSlotIsNilForThisMacsKey() {
-        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "k")), myKeyHash: "k") == nil)
-        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "ff")), myKeyHash: nil) == nil)
+        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "k")), myKeyHash: "k", myClient: "batty") == nil)
+        #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "ff")), myKeyHash: nil, myClient: "batty") == nil)
     }
 
     @Test func observedSlotMatchesByKeyHashNeverByName() {
-        #expect(ObservedSlot.of(info(creator: .device(name: "This Mac", keyHash: "ff")), myKeyHash: "k")?.origin == .device(name: "This Mac"))
+        #expect(ObservedSlot.of(info(creator: .device(name: "This Mac", keyHash: "ff")), myKeyHash: "k", myClient: "batty")?.origin == .device(name: "This Mac"))
     }
 
     @Test func observedSlotFromALocalOrUnknownCreatorNamesTheServer() {
-        #expect(ObservedSlot.of(info(creator: .local(client: "kolo")), myKeyHash: "k")?.origin == .server)
-        #expect(ObservedSlot.of(info(creator: nil), myKeyHash: "k")?.origin == .server)
+        #expect(ObservedSlot.of(info(creator: .local(client: "kolo")), myKeyHash: "k", myClient: "batty")?.origin == .server)
+        #expect(ObservedSlot.of(info(creator: nil), myKeyHash: "k", myClient: "batty")?.origin == .server)
     }
 
     @Test func slotLabelsParseIntoPaneAndTab() {
@@ -1696,11 +1709,11 @@ nonisolated struct ObservedSlotTests {
 // MARK: - Take Control and Observe Only (#0844)
 
 nonisolated extension RemoteTerminalBridgeTests {
-    static func owned(_ id: String = "t1", creatorKey: String? = ackKeyHash, controller: String? = nil, controlledByKey: String? = nil) -> TerminalInfo {
+    static func owned(_ id: String = "t1", creatorKey: String? = ackKeyHash, client: String? = "batty", controller: String? = nil, controlledByKey: String? = nil) -> TerminalInfo {
         TerminalInfo(
             id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
             controller: controller, controlledBy: controlledByKey.map { .device(name: controller ?? "Mac", keyHash: $0) },
-            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) })
+            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, client: client)
     }
 
     /// A live observer Tab whose who-controls lookup has answered.
@@ -2047,7 +2060,9 @@ nonisolated extension RemoteTerminalBridgeTests {
 
     @Test func restoreProbeSeedsWorkingDirectoryFromTheList() async throws {
         let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
-        let info = TerminalInfo(id: "t1", title: "zsh", workingDirectory: "/home/pi/src", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24)
+        let info = TerminalInfo(
+            id: "t1", title: "zsh", workingDirectory: "/home/pi/src", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
+            creator: .device(name: "This Mac", keyHash: Self.ackKeyHash), client: "batty")
         harness.channel.reply(Self.listing([info]))
         let open = try await harness.start()
         #expect(open.terminalID == "t1")
@@ -2074,5 +2089,121 @@ nonisolated extension RemoteTerminalBridgeTests {
         let open = try await harness.start()
         #expect(open.terminalID == "mine")
         #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/home/pi/proj")
+    }
+}
+
+// MARK: - Ownership (#0943)
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static let foreign = TerminalCreator.device(name: "MacBook Pro", keyHash: "ffee")
+
+    @Test func projectSlotDoesNotPickOwnKeyOtherClientAsMine() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("agora", client: "agora")])
+        let open = try await harness.start()
+        #expect(open.terminalID == "agora")
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+        #expect(harness.bridge.snapshot.observedSlot?.origin == .device(name: "Mac"))
+    }
+
+    @Test func projectSlotPicksOwnKeyNilClientAsMine() async throws {
+        let harness = Self.slotHarness([Self.slotInfo("mine", client: nil)])
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+        #expect(harness.bridge.snapshot.observedSlot == nil)
+    }
+
+    private func restoreStopped(_ info: TerminalInfo, savedRole: TerminalRole, expected: RemoteStopReason) async -> Harness {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: savedRole))
+        harness.channel.reply(Self.listing([info]))
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        _ = await harness.state { $0 == .stopped(expected) }
+        return harness
+    }
+
+    @Test(arguments: [TerminalRole.controller, .observer])
+    func restoreOfNonOwnTerminalStopsWithStartedFrom(savedRole: TerminalRole) async throws {
+        let harness = await restoreStopped(Self.info(creator: Self.foreign, client: "batty"), savedRole: savedRole, expected: .notOwn(.device(name: "MacBook Pro")))
+        #expect(harness.bridge.snapshot.connection == .stopped(.notOwn(.device(name: "MacBook Pro"))))
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(harness.clock.pendingCount == 0)
+        #expect(harness.bridge.persistedRecord == nil)
+        #expect(!RemoteTabControl.canRetry(harness.bridge.snapshot.connection))
+        harness.bridge.retryNow()
+        #expect(harness.bridge.snapshot.connection == .stopped(.notOwn(.device(name: "MacBook Pro"))))
+    }
+
+    @Test func restoreOfOwnKeyOtherClientStops() async throws {
+        let harness = await restoreStopped(
+            Self.info(creator: .device(name: "This Mac", keyHash: Self.ackKeyHash), client: "agora"), savedRole: .controller,
+            expected: .notOwn(.device(name: "This Mac")))
+        #expect(harness.bridge.snapshot.connection == .stopped(.notOwn(.device(name: "This Mac"))))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func restoreOfServerTerminalStopsNamingTheServer() async throws {
+        let harness = await restoreStopped(Self.info(creator: .local(client: "kolo"), client: "kolo"), savedRole: .observer, expected: .notOwn(.server))
+        #expect(harness.bridge.snapshot.connection == .stopped(.notOwn(.server)))
+    }
+
+    @Test func restoreOfNonOwnExitedTerminalNeverForgets() async throws {
+        let harness = await restoreStopped(
+            Self.info(state: .exited(code: 3), creator: Self.foreign, client: "batty"), savedRole: .controller, expected: .notOwn(.device(name: "MacBook Pro")))
+        #expect(harness.bridge.snapshot.connection == .stopped(.notOwn(.device(name: "MacBook Pro"))))
+        #expect(Self.isList(await harness.channel.calls.next()))
+        harness.bridge.close()
+        await harness.bridge.closeForget?.value
+        #expect(harness.bridge.closeForget == nil)
+        #expect(harness.channel.calls.buffered.isEmpty)
+    }
+
+    @Test func restoreOfOwnNilClientTerminalReattachesAsController() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.reply(Self.listing([Self.info(client: nil)]))
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+    }
+
+    @Test func controllerReconnectOfNonOwnTerminalObserves() async throws {
+        let harness = Harness()
+        harness.channel.reply(Self.listing([Self.info(creator: Self.foreign, client: "batty")]))
+        let first = try await harness.start()
+        #expect(first.role == .controller)
+        first.events(.frame(.replayEnd))
+        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .observer)
+    }
+
+    @Test func observerReconnectOfNonOwnTerminalKeepsObserving() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        harness.channel.reply(Self.listing([Self.info(creator: Self.foreign, client: "batty")]))
+        let first = try await harness.start()
+        #expect(first.role == .observer)
+        first.events(.frame(.replayEnd))
+        first.events(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .observer)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+    }
+
+    @Test func restoreWithoutAReadyKeyKeepsTodaysRule() async throws {
+        let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+        harness.channel.setStatus(.connected(GatewayHelloAck(
+            protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: .failed(reason: "no key"))))
+        harness.channel.reply(Self.listing([Self.info(creator: Self.foreign, client: "agora")]))
+        let open = try await harness.start()
+        #expect(open.role == .controller)
     }
 }

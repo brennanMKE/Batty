@@ -24,11 +24,13 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
         self.agent = agent
     }
 
-    /// Only key hashes make a terminal or its control this Mac's, never names.
-    static func of(_ info: TerminalInfo, myKeyHash: String?) -> RemoteControlInfo {
+    /// `RemoteTerminalOwnership.isOwn` decides the creator; only key hashes
+    /// make control this Mac's, never names. A device creator with no key
+    /// to compare, or no creator, is unknown.
+    static func of(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> RemoteControlInfo {
         let creatorIsMine: Bool? = switch info.creator {
-        case .device(_, let keyHash): myKeyHash.map { $0 == keyHash }
-        case .local: false
+        case .device: myKeyHash == nil ? nil : RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
+        case .local: RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
         case nil: nil
         }
         return RemoteControlInfo(
@@ -144,7 +146,7 @@ public nonisolated enum RemoteTabControl {
     public static func canRetry(_ connection: RemoteConnectionState) -> Bool {
         switch connection {
         case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused): true
-        case .connecting, .live, .stopped(.gone), .stopped(.createFailed), .ended: false
+        case .connecting, .live, .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .ended: false
         }
     }
 

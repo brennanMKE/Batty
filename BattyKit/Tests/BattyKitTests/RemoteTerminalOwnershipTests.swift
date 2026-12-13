@@ -1,0 +1,96 @@
+// RemoteTerminalOwnershipTests.swift
+
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import Testing
+
+nonisolated struct RemoteTerminalOwnershipTests {
+    static let myKey = "k1"
+    static let otherKey = "ff"
+
+    private func info(
+        creator: TerminalCreator?, client: String?, controller: String? = nil, controlledBy: TerminalCreator? = nil, state: TerminalState = .running
+    ) -> TerminalInfo {
+        TerminalInfo(
+            id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
+            controller: controller, controlledBy: controlledBy, state: state, creator: creator, client: client)
+    }
+
+    private func isOwn(_ info: TerminalInfo, myKeyHash: String? = myKey, myClient: String = "batty") -> Bool {
+        RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
+    }
+
+    @Test func ownKeyAndOwnClientIsOwn() {
+        #expect(isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty")))
+        #expect(isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty-beta"), myClient: "batty-beta"))
+    }
+
+    @Test func ownKeyAndNilClientIsOwn() {
+        #expect(isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: nil)))
+    }
+
+    @Test func ownKeyAndOtherClientIsNotOwn() {
+        #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "agora")))
+        #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty-beta"), myClient: "batty"))
+    }
+
+    @Test func otherKeyWithOwnClientIsNotOwn() {
+        #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.otherKey), client: "batty")))
+        #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.otherKey), client: nil)))
+    }
+
+    @Test func localCreatorMatchesOwnClientName() {
+        #expect(isOwn(info(creator: .local(client: "batty"), client: "batty")))
+        #expect(isOwn(info(creator: .local(client: "batty-beta"), client: "batty-beta"), myKeyHash: nil, myClient: "batty-beta"))
+    }
+
+    @Test func localCreatorWithOtherClientIsNotOwn() {
+        #expect(!isOwn(info(creator: .local(client: "kolo"), client: "kolo")))
+        #expect(!isOwn(info(creator: .local(client: "batty-beta"), client: "batty-beta"), myClient: "batty"))
+    }
+
+    @Test func nilCreatorOrNilKeyHashIsNotOwn() {
+        #expect(!isOwn(info(creator: nil, client: "batty")))
+        #expect(!isOwn(info(creator: nil, client: nil)))
+        #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty"), myKeyHash: nil))
+    }
+
+    @Test func disconnectedWhenNoControllerOrControlledByOwnKey() {
+        let free = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty")
+        #expect(RemoteTerminalOwnership.isDisconnected(free, myKeyHash: Self.myKey))
+        #expect(RemoteTerminalOwnership.isDisconnected(free, myKeyHash: nil))
+        let stale = info(
+            creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty",
+            controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: Self.myKey))
+        #expect(RemoteTerminalOwnership.isDisconnected(stale, myKeyHash: Self.myKey))
+    }
+
+    @Test func notDisconnectedWhenAnotherClientControls() {
+        let byOtherDevice = info(
+            creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty",
+            controller: "MacBook Pro", controlledBy: .device(name: "MacBook Pro", keyHash: Self.otherKey))
+        #expect(!RemoteTerminalOwnership.isDisconnected(byOtherDevice, myKeyHash: Self.myKey))
+        let byServerUser = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty", controller: "belfry attach")
+        #expect(!RemoteTerminalOwnership.isDisconnected(byServerUser, myKeyHash: Self.myKey))
+        let staleWithoutKey = info(
+            creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty",
+            controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: Self.myKey))
+        #expect(!RemoteTerminalOwnership.isDisconnected(staleWithoutKey, myKeyHash: nil))
+    }
+
+    @Test func reconnectableNeedsOwnAndRunning() {
+        let mine = TerminalCreator.device(name: "Mac", keyHash: Self.myKey)
+        #expect(RemoteTerminalOwnership.isReconnectable(info(creator: mine, client: "batty"), myKeyHash: Self.myKey, myClient: "batty"))
+        #expect(!RemoteTerminalOwnership.isReconnectable(info(creator: mine, client: "batty", state: .exited(code: 0)), myKeyHash: Self.myKey, myClient: "batty"))
+        #expect(!RemoteTerminalOwnership.isReconnectable(info(creator: mine, client: "agora"), myKeyHash: Self.myKey, myClient: "batty"))
+        #expect(!RemoteTerminalOwnership.isReconnectable(
+            info(creator: .device(name: "MBP", keyHash: Self.otherKey), client: "batty"), myKeyHash: Self.myKey, myClient: "batty"))
+    }
+
+    @Test func slotOriginFromCreator() {
+        #expect(RemoteSlotOrigin.of(.device(name: "MacBook Pro", keyHash: Self.otherKey)) == .device(name: "MacBook Pro"))
+        #expect(RemoteSlotOrigin.of(.local(client: "kolo")) == .server)
+        #expect(RemoteSlotOrigin.of(nil) == .server)
+    }
+}
