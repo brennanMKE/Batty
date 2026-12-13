@@ -121,7 +121,7 @@ patching a row, so they stay checkable against source at a glance.
 | `retryRemoteTab` | Try Again | `none` | `store.retryRemoteTab(in: window)`: reconnects the focused failed remote Tab now; beeps when it doesn't apply; no default chord, gated like the remote actions |
 | `forgetRemoteTerminal` | Forget | `none` | `store.forgetRemoteTab(in: window)`: removes the focused ended remote Tab's terminal from its server's list and closes the Tab; beeps when it doesn't apply; no default chord, gated like the remote actions |
 | `endRemoteTerminal` | End Remote Terminal | `Cmd-Option-W` | `store.requestEndRemoteTerminal(in: window)`: ends the focused remote Tab's terminal, asking first only when another client is attached (or that can't be looked up); on a local Tab it beeps and is still consumed, so the chord never reaches File › Close All; gated like the remote actions |
-| `reconnectLastRemoteTerminal` | Reconnect Last Remote Terminal | `none` | `store.reconnectLastRemoteTerminal(in: window)`: reopens the last remote Tab closed in this launch in the focused Pane, in its old role; beeps when there is none; no default chord, gated like the remote actions |
+| `reconnectLastRemoteTerminal` | Reconnect Last Remote Terminal | `none` | `store.reconnectLastRemoteTerminal(in: window)`: reopens the last remote Tab closed in this launch in its old role, else the newest disconnected terminal on any server as controller, where it belongs (`reattachRemoteTerminal` placement); beeps when there is none; no default chord, gated like the remote actions |
 
 ### Panes and Splits
 

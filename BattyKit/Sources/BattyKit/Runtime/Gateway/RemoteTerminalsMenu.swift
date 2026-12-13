@@ -40,10 +40,21 @@ nonisolated enum RemotePaletteTabCommand: Sendable, Equatable {
     case end
 }
 
+/// A disconnected terminal the Command Palette offers to reconnect.
+nonisolated struct RemotePaletteReconnect: Sendable, Equatable {
+    var server: RemoteServerRef
+    var terminalID: String
+    var name: String
+}
+
 /// No remote entry appears without the flag, the opt-in and a paired server.
 /// The one rule for every remote entry point; the Settings section alone shows
 /// on the flag.
 nonisolated enum RemoteTerminalsMenu {
+    /// Past this many disconnected terminals the palette leaves the rest to
+    /// Show Remote Terminals.
+    static let paletteReconnectLimit = 8
+
     static func isVisible(flags: FeatureFlags, optIn: Bool, servers: [RemoteServerRef]) -> Bool {
         flags.remoteTerminals && optIn && !servers.isEmpty
     }
@@ -72,6 +83,8 @@ nonisolated enum RemoteTerminalsMenu {
         tab: RemoteTabOffers = .none,
         reconnectLast: (@MainActor () -> Void)? = nil,
         reconnectLastKeyHint: String? = nil,
+        disconnected: [RemotePaletteReconnect] = [],
+        reconnect: @escaping @MainActor (RemotePaletteReconnect) -> Void = { _ in },
         keyHint: (RemotePaletteTabCommand) -> String? = { _ in nil },
         perform: @escaping @MainActor (RemotePaletteTabCommand) -> Void = { _ in }
     ) -> [PaletteCommand] {
@@ -116,9 +129,17 @@ nonisolated enum RemoteTerminalsMenu {
         if let reconnectLast {
             commands.append(PaletteCommand(
                 id: "remote.reconnectLast",
-                title: String(localized: "Reconnect Last Remote Terminal", comment: "Command Palette: reopen the last remote Tab closed since Batty opened"),
+                title: String(localized: "Reconnect Last Remote Terminal", comment: "Command Palette: reopen the last remote Tab closed, or the newest disconnected terminal"),
                 keyHint: reconnectLastKeyHint?.isEmpty == false ? reconnectLastKeyHint : nil,
                 action: reconnectLast
+            ))
+        }
+        for entry in disconnected.prefix(paletteReconnectLimit) {
+            commands.append(PaletteCommand(
+                id: "remote.reconnect.\(entry.server.pin).\(entry.terminalID)",
+                title: RemoteTerminalListStrings.paletteReconnectTitle(name: entry.name, server: entry.server.name),
+                keyHint: nil,
+                action: { reconnect(entry) }
             ))
         }
         commands.append(PaletteCommand(

@@ -298,7 +298,7 @@ struct CommandPaletteView: View {
         let shortcuts = ShortcutsStore.shared
         let openSettings = openSettings
         var reconnectLast: (@MainActor () -> Void)?
-        if store.lastClosedRemoteTab != nil, focusedPane != nil {
+        if store.reconnectLastTarget() != nil, focusedPane != nil {
             reconnectLast = {
                 guard let window = store.keyWindowOrFirstRegistered() else { return }
                 store.reconnectLastRemoteTerminal(in: window)
@@ -318,6 +318,11 @@ struct CommandPaletteView: View {
             tab: offers,
             reconnectLast: reconnectLast,
             reconnectLastKeyHint: shortcuts.binding(for: .reconnectLastRemoteTerminal).displayString,
+            disconnected: state.isVisible ? store.remotePaletteReconnects() : [],
+            reconnect: { entry in
+                guard let window = store.keyWindowOrFirstRegistered() else { return }
+                store.reconnectRemoteTerminal(server: entry.server, terminalID: entry.terminalID, role: .controller, in: window)
+            },
             keyHint: { command in
                 switch command {
                 case .control(let action): shortcuts.binding(for: action == .takeControl ? .takeControl : .observeOnly).displayString

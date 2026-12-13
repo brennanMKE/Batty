@@ -674,31 +674,6 @@ extension AppStateStore {
         for pin in pins { remoteTerminalRegistry.noteChanged(pin: pin) }
     }
 
-    /// Reopens the last remote Tab closed in this launch in `window`'s
-    /// focused terminal Pane, in its old role. It reopens as a restore, so
-    /// the bridge asks the server first: a controller reopen observes while
-    /// another client or another Tab here holds control, and a terminal
-    /// that ended meanwhile shows as ended. A Tab here already showing that
-    /// terminal is selected instead. Nil when there is nothing to reopen.
-    /// Call from user-event handlers.
-    @discardableResult
-    func reconnectLastRemoteTerminal(in window: WindowRuntime) -> TabRuntime? {
-        guard remoteMenuState().isVisible, let record = lastClosedRemoteTab,
-              let session = window.selectedSession, let pane = session.focusedTerminalPane else { return nil }
-        if let open = remoteTabs().first(where: { $0.remote?.terminalID == record.terminalID && $0.remote?.server.pin == record.server.pin }) {
-            lastClosedRemoteTab = nil
-            if let (owner, location) = windows.lazy.compactMap({ w in w.locate(tabID: open.id).map { (w, $0) } }).first {
-                owner.jumpToTab(sessionID: location.session.id, tabID: open.id)
-            }
-            return open
-        }
-        let spec = remoteTabSpecFactory(record.server, .restore(terminalID: record.terminalID, savedRole: record.role))
-        guard let tab = openRemoteTerminal(spec, inPaneID: pane.id) else { return nil }
-        lastClosedRemoteTab = nil
-        logger.notice("reconnect last remote terminal: tab \(tab.id, privacy: .public) as \(record.role.rawValue, privacy: .public)")
-        return tab
-    }
-
     /// What Start My Own needs for a remote Tab: the Tab, its Session, the
     /// Session's Project and the slot's create request, built from the
     /// Project's layout so it works on a restored Tab too. Nil unless the

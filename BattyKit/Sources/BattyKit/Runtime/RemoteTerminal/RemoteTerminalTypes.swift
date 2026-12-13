@@ -159,14 +159,21 @@ nonisolated enum RemoteTerminalOwnership {
     /// The candidate with the newest input, else output, else creation;
     /// ties go to the smaller id, so the pick is deterministic.
     static func newestDisconnected<T>(_ candidates: [T], info: (T) -> TerminalInfo) -> T? {
-        func activity(_ terminal: TerminalInfo) -> Date {
-            terminal.lastInputAt ?? terminal.lastOutputAt ?? terminal.createdAt
-        }
-        return candidates.min { lhs, rhs in
-            let (a, b) = (info(lhs), info(rhs))
-            let (da, db) = (activity(a), activity(b))
-            return da != db ? da > db : a.id < b.id
-        }
+        candidates.min { isNewer(info($0), info($1)) }
+    }
+
+    /// `candidates` in `newestDisconnected`'s order, newest first.
+    static func newestFirst<T>(_ candidates: [T], info: (T) -> TerminalInfo) -> [T] {
+        candidates.sorted { isNewer(info($0), info($1)) }
+    }
+
+    private static func isNewer(_ a: TerminalInfo, _ b: TerminalInfo) -> Bool {
+        let (da, db) = (activity(a), activity(b))
+        return da != db ? da > db : a.id < b.id
+    }
+
+    private static func activity(_ terminal: TerminalInfo) -> Date {
+        terminal.lastInputAt ?? terminal.lastOutputAt ?? terminal.createdAt
     }
 }
 

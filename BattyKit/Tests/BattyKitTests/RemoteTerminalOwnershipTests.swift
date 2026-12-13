@@ -135,4 +135,19 @@ nonisolated struct RemoteTerminalOwnershipTests {
         ]) == "created")
         #expect(pick([candidate("b", createdAt: t0), candidate("a", createdAt: t0)]) == "a")
     }
+
+    @Test func newestFirstMatchesNewestDisconnected() {
+        let t0 = Date(timeIntervalSince1970: 1000)
+        let list = [
+            candidate("created", createdAt: t0.addingTimeInterval(10)),
+            candidate("b", createdAt: t0),
+            candidate("input", lastOutputAt: t0.addingTimeInterval(500), lastInputAt: t0.addingTimeInterval(60)),
+            candidate("output", lastOutputAt: t0.addingTimeInterval(50)),
+            candidate("a", createdAt: t0),
+        ]
+        let sorted = RemoteTerminalOwnership.newestFirst(list) { $0 }.map(\.id)
+        #expect(sorted == ["input", "output", "created", "a", "b"])
+        #expect(sorted.first == RemoteTerminalOwnership.newestDisconnected(list) { $0 }?.id)
+        #expect(RemoteTerminalOwnership.newestFirst([TerminalInfo]()) { $0 }.isEmpty)
+    }
 }

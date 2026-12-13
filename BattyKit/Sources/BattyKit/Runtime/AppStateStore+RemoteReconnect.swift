@@ -1,5 +1,6 @@
 // AppStateStore+RemoteReconnect.swift
 
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import OSLog
@@ -85,6 +86,56 @@ extension AppStateStore {
         }
         logger.notice("reattached remote tab \(tab.id, privacy: .public) by \(placement.ruleName, privacy: .public) on \(server.logLabel, privacy: .public)")
         return tab
+    }
+
+    /// What Reconnect Last Remote Terminal would reopen: the last remote
+    /// Tab closed in this launch, else the newest disconnected terminal on
+    /// any server, so it works after a relaunch. Read-only: the menu and the
+    /// Command Palette call it for their enabled state.
+    func reconnectLastTarget() -> ClosedRemoteTab? {
+        guard remoteMenuState().isVisible else { return nil }
+        if let lastClosedRemoteTab { return lastClosedRemoteTab }
+        guard let newest = remoteTerminalRegistry.disconnectedNewestFirst().first else { return nil }
+        return ClosedRemoteTab(server: newest.server, terminalID: newest.terminal.id, role: .controller)
+    }
+
+    /// Reopens `reconnectLastTarget()` where it belongs, as a restore, so the
+    /// bridge asks the server first: a controller reopen observes while
+    /// another client or another Tab here holds control, and a terminal that
+    /// ended meanwhile shows as ended. Nil when there is nothing to reopen.
+    /// Call from user-event handlers.
+    @discardableResult
+    func reconnectLastRemoteTerminal(in window: WindowRuntime) -> TabRuntime? {
+        guard let target = reconnectLastTarget() else { return nil }
+        let fromClosed = target == lastClosedRemoteTab
+        guard let tab = reconnectRemoteTerminal(server: target.server, terminalID: target.terminalID, role: target.role, in: window) else { return nil }
+        if fromClosed { lastClosedRemoteTab = nil }
+        logger.notice("reconnect last remote terminal from \(fromClosed ? "closed" : "disconnected", privacy: .public): tab \(tab.id, privacy: .public) as \(target.role.rawValue, privacy: .public) on \(target.server.logLabel, privacy: .public)")
+        return tab
+    }
+
+    /// Selects the Tab here that already shows `terminalID`, else reattaches
+    /// it as a restore in `role`, so a listing that is up to a minute old
+    /// never takes control from a client that took it meanwhile. Call from
+    /// user-event handlers.
+    @discardableResult
+    func reconnectRemoteTerminal(server: RemoteServerRef, terminalID: String, role: TerminalRole, in window: WindowRuntime?) -> TabRuntime? {
+        if let open = remoteTabs().first(where: { $0.remote?.terminalID == terminalID && $0.remote?.server.pin == server.pin }) {
+            if let (owner, location) = windows.lazy.compactMap({ w in w.locate(tabID: open.id).map { (w, $0) } }).first {
+                owner.jumpToTab(sessionID: location.session.id, tabID: open.id)
+            }
+            return open
+        }
+        return reattachRemoteTerminal(on: server, terminalID: terminalID, labels: nil,
+                                      request: .restore(terminalID: terminalID, savedRole: role), in: window)
+    }
+
+    /// The Command Palette's Reconnect entries: every disconnected terminal,
+    /// newest first. Read-only.
+    func remotePaletteReconnects() -> [RemotePaletteReconnect] {
+        remoteTerminalRegistry.disconnectedNewestFirst().map { listed in
+            RemotePaletteReconnect(server: listed.server, terminalID: listed.terminal.id, name: RemoteTerminalRegistry.name(of: listed.terminal))
+        }
     }
 
     private func sessionsPreferring(_ window: WindowRuntime?) -> [SessionRuntime] {

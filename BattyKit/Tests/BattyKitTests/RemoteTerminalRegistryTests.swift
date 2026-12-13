@@ -736,4 +736,19 @@ struct RemoteTerminalRegistryTests {
         #expect(forgets == [.forget(GatewayServerTarget(pin: "aa11"), id: "t2")])
         #expect(other.own["aa11"] == nil)
     }
+
+    @Test func disconnectedNewestFirstAcrossServers() async {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let registry = await missingT1(f, status: F.lost("t1", endedAt: Self.lostAt))
+        let newer = TerminalInfo(id: "j1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
+                                 creator: .device(name: "Batty", keyHash: F.me), client: "batty", lastInputAt: Date(timeIntervalSince1970: 500))
+        f.device(pin: "bb22")
+        f.terminals([F.terminal("j2", mine: false), newer], pin: "bb22")
+        await registry.refresh(pins: ["bb22"])
+        let picked = registry.disconnectedNewestFirst()
+        #expect(picked.map(\.terminal.id) == ["j1", "t2"])
+        #expect(picked.map(\.server.pin) == ["bb22", "aa11"])
+        #expect(registry.listed().contains { $0.terminal.id == "t1" && $0.lostAt != nil }, "the lost record is listed, just not disconnected")
+    }
 }

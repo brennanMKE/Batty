@@ -931,7 +931,7 @@ public struct BattyCommands: Commands {
                     if store.reconnectLastRemoteTerminal(in: actionWindow) == nil { NSSound.beep() }
                 }
                 .keyboardShortcut(optionalShortcut(for: .reconnectLastRemoteTerminal))
-                .disabled(store.lastClosedRemoteTab == nil || focusedTerminalPane == nil)
+                .disabled(store.reconnectLastTarget() == nil || focusedTerminalPane == nil)
                 .accessibilityIdentifier("menu.tab.reconnectLast")
             }
 

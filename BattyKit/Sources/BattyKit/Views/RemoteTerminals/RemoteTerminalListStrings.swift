@@ -14,7 +14,11 @@ nonisolated enum RemoteTerminalListStrings {
     }
 
     static func reconnectAccessibilityLabel(name: String, host: String) -> String {
-        String(localized: "Reconnect \(name) on \(host)", comment: "Remote Terminals list: spoken label of a row's Reconnect button")
+        String(localized: "Reconnect \(name) on \(host)", comment: "Remote Terminals list: spoken label of a row's Reconnect button; Command Palette: reconnect a disconnected terminal")
+    }
+
+    static func paletteReconnectTitle(name: String, server: String) -> String {
+        reconnectAccessibilityLabel(name: name, host: server)
     }
 
     static func primaryAccessibilityLabel(title: String, name: String, host: String) -> String {

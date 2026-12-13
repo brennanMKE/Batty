@@ -555,6 +555,13 @@ final class RemoteTerminalRegistry {
         return all
     }
 
+    /// The disconnected terminals on every server, newest first. Rows of a
+    /// server not reachable now stay in: a Reconnect still opens a Tab that
+    /// waits for it.
+    func disconnectedNewestFirst() -> [Listed] {
+        RemoteTerminalOwnership.newestFirst(listed().filter(\.isDisconnected), info: \.terminal)
+    }
+
     func serverRef(pin: String) -> RemoteServerRef? {
         servers().first { $0.pin == pin }
     }
