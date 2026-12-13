@@ -15,6 +15,25 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-5-2">
+            <h2>1.5.2 — 2026-12-13</h2>
+            <p class="meta">Copy works reliably, terminals no longer turn see-through under memory pressure, and Projects are safe to share with Macs running Batty 1.6.</p>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Copy copies.</strong> &#8984;C sometimes did nothing with text selected in a terminal, because Copy
+                went to whatever held keyboard focus instead of the focused Pane. Copy now always goes to the focused Pane, and
+                beeps when nothing is selected. (#0822, #0937)</li>
+                <li><strong>No see-through terminals.</strong> After a split under memory pressure, a terminal Pane could render
+                transparent and show the windows behind Batty. Visible terminals now redraw when memory runs low, and the picker
+                thumbnail caches are released. (#0817)</li>
+                <li><strong>Projects from newer Batty versions are kept.</strong> A Project with a Pane kind this version doesn't
+                know, such as one saved by Batty 1.6, was dropped whole, and a Shared Project was un-shared. Batty now keeps that
+                Pane and shows it as unavailable, and the Project stays shared. (#0864)</li>
+                <li><strong>Saving a Project keeps changes from your other Macs.</strong> Saving in the Project Editor could write
+                an old layout over a change another Mac had synced in the meantime. Save now keeps the synced changes it didn't
+                edit. (#0809)</li>
+            </ul>
+        </article>
         <article id="v1-5-1">
             <h2>1.5.1 — 2026-12-04</h2>
             <p class="meta">Shared Project changes reach open Sessions, the Git Status Pane works in repositories that use Git LFS, and Settings &rarr; Shortcuts is easier to scan.</p>

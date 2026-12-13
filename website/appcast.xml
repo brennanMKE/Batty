@@ -27,6 +27,23 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.5.2</title>
+      <pubDate>Sun, 13 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-5-2</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Fixes</h2>
+        <p>&#8984;C now always copies the text selected in the focused Pane, and beeps when nothing is selected. Terminals no longer turn see-through after a split under memory pressure. A Project saved by a newer Batty, such as 1.6, is kept and stays shared instead of being dropped. Saving in the Project Editor keeps layout changes synced from your other Macs.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.5.2.dmg"
+        sparkle:version="202612131123"
+        sparkle:shortVersionString="1.5.2"
+        sparkle:edSignature="lJNGNeq5KABVNdJV5N5+v3MUNyA3toJ90p1MGNtP1YHHRRpkM0t1QeEDZ+ts+VapgNkbp7tXYq26CaQ8ABTmCg=="
+        length="34285964"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.5.1</title>
       <pubDate>Sat, 05 Dec 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
