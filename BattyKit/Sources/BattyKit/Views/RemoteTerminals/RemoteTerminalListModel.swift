@@ -107,7 +107,8 @@ final class RemoteTerminalListModel {
 
     /// What the rows' buttons call; the app passes the store's actions.
     struct Hooks {
-        var open: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> Bool
+        /// Control or Observe: attaches in the Pane `reattachRemoteTerminal` picks.
+        var open: @MainActor (RemoteServerRef, TerminalInfo, TerminalRole) -> Bool
         var openInSplit: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> Bool
         var showTab: @MainActor (UUID) -> Void
         var tabOffers: @MainActor (UUID) -> RemoteTabOffers
@@ -368,7 +369,7 @@ final class RemoteTerminalListModel {
         switch action {
         case .control, .observe:
             let role: TerminalRole = action == .control ? .controller : .observer
-            guard hooks.open(server, .attach(terminalID: row.terminalID, role: role)) else { return false }
+            guard hooks.open(server, row.terminal, role) else { return false }
             registry.noteShown(pin: server.pin, terminalID: row.terminalID)
             return true
         case .openInSplit:
@@ -430,7 +431,11 @@ extension RemoteTerminalListModel {
     /// The list wired to the app's store, acting in `window`.
     static func live(store: AppStateStore, window: WindowRuntime) -> RemoteTerminalListModel {
         RemoteTerminalListModel(registry: store.remoteTerminalRegistry, hooks: Hooks(
-            open: { server, request in store.openRemoteTerminal(on: server, request) != nil },
+            open: { server, terminal, role in
+                store.reattachRemoteTerminal(
+                    on: server, terminalID: terminal.id, labels: terminal.labels,
+                    request: .attach(terminalID: terminal.id, role: role), in: window) != nil
+            },
             openInSplit: { server, request in store.openRemoteTerminalInSplit(on: server, request, in: window) != nil },
             showTab: { tabID in
                 for window in store.windows {

@@ -186,6 +186,34 @@ struct RemoteTerminalRegistryTests {
         #expect(registry.listed().first?.group == .startedHere)
     }
 
+    @Test func decodesOwnRecordWithoutLastPaneID() {
+        let f = F()
+        defer { f.tearDown() }
+        let old = #"{"aa11":[{"id":"t1","name":"build","wasRunning":true,"endedUnseen":false}]}"#
+        f.defaults.set(Data(old.utf8), forKey: SettingsPreference.remoteOwnTerminalsKey)
+        let registry = f.registry()
+        registry.noteLastPane(pin: "aa11", terminalID: "nope", paneID: UUID())
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        #expect(registry.own["aa11"]?.first?.name == "build")
+        #expect(registry.lastPaneID(pin: "aa11", terminalID: "t1") == nil)
+        let pane = UUID()
+        registry.noteLastPane(pin: "aa11", terminalID: "t1", paneID: pane)
+        #expect(registry.lastPaneID(pin: "aa11", terminalID: "t1") == pane)
+    }
+
+    @Test func noteLastPaneIgnoresTerminalsNotOwn() {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.noteCreated(pin: "aa11", terminalID: "t1")
+        registry.eventTask?.cancel()
+        let before = registry.own
+        registry.noteLastPane(pin: "aa11", terminalID: "other", paneID: UUID())
+        registry.noteLastPane(pin: "bb22", terminalID: "t1", paneID: UUID())
+        #expect(registry.own == before)
+        #expect(registry.own["bb22"] == nil)
+    }
+
     @Test func rememberedIDFailingOwnershipStopsCountingOnceServerAnswers() async {
         let f = F()
         defer { f.tearDown() }

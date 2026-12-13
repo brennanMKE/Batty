@@ -397,14 +397,18 @@ public final class PaneRuntime: Identifiable {
     /// The remote twin of ``addTab(inheritingCWDFrom:workingDirectory:command:notifyOnExit:select:)``:
     /// a Tab whose Terminal Session lives on a Belfry server.
     @discardableResult
-    func addRemoteTab(_ spec: RemoteTabSpec, select: Bool = true) -> TabRuntime? {
+    func addRemoteTab(_ spec: RemoteTabSpec, select: Bool = true, at index: Int? = nil) -> TabRuntime? {
         guard kind == .terminal else {
             logger.error("addRemoteTab called on a non-terminal pane; ignoring")
             return nil
         }
         let tab = TabRuntime(backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride, remote: spec)
         let sibling = activeTabID
-        tabs.append(tab)
+        if let index {
+            tabs.insert(tab, at: min(max(index, 0), tabs.count))
+        } else {
+            tabs.append(tab)
+        }
         if select {
             activeTabID = tab.id
         }

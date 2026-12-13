@@ -114,6 +114,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     let tabID: UUID
     let server: RemoteServerRef
     private let request: RemoteTerminalRequest
+    /// The Project slot this Tab was opened for, if any.
+    var projectSlot: ProjectSlotRequest? {
+        if case .projectSlot(let slot) = request { return slot }
+        return nil
+    }
     private let clientName: String
     private let channel: any RemoteGatewayChannel
     private let clock: any SchedulingClock

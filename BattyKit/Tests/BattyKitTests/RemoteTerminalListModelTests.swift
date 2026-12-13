@@ -48,7 +48,7 @@ struct RemoteTerminalListModelTests {
 
     private func model(_ f: RemoteRegistryFixture, recorder: Recorder = Recorder()) -> RemoteTerminalListModel {
         RemoteTerminalListModel(registry: f.registry(), hooks: .init(
-            open: { server, request in recorder.opened.append((server, request)); return true },
+            open: { server, terminal, role in recorder.opened.append((server, .attach(terminalID: terminal.id, role: role))); return true },
             openInSplit: { server, request in recorder.split.append((server, request)); return true },
             showTab: { recorder.shown.append($0) },
             tabOffers: { _ in recorder.offers },

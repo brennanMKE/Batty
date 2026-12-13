@@ -53,11 +53,11 @@ extension AppStateStore {
     }
 
     @discardableResult
-    func openRemoteTerminal(_ spec: RemoteTabSpec, inPaneID paneID: UUID? = nil) -> TabRuntime? {
+    func openRemoteTerminal(_ spec: RemoteTabSpec, inPaneID paneID: UUID? = nil, at index: Int? = nil) -> TabRuntime? {
         guard remoteTerminalsEnabled else { return nil }
         guard let (window, pane) = remoteTargetPane(paneID: paneID), pane.kind == .terminal else { return nil }
         window.focusPane(id: pane.id)
-        guard let tab = pane.addRemoteTab(stampingRemoteControl(spec)) else { return nil }
+        guard let tab = pane.addRemoteTab(stampingRemoteControl(spec), at: index) else { return nil }
         wireCreateRefusal(tab)
         wireRegistry(tab, spec: spec)
         wireDemotion(tab)
@@ -657,6 +657,16 @@ extension AppStateStore {
             record = ClosedRemoteTab(server: remote.server, terminalID: terminalID, role: role)
         }
         if let record, record != lastClosedRemoteTab { lastClosedRemoteTab = record }
+        for window in windows {
+            for session in window.sessions {
+                for pane in session.tree.allPanes {
+                    for tab in pane.tabs where ids.contains(tab.id) && !remoteTabsClosingUnrecorded.contains(tab.id) {
+                        guard let remote = tab.remote, let terminalID = remote.terminalID else { continue }
+                        remoteTerminalRegistry.noteLastPane(pin: remote.server.pin, terminalID: terminalID, paneID: pane.id)
+                    }
+                }
+            }
+        }
         var pins: [String] = []
         for tab in remoteTabs() where ids.contains(tab.id) {
             if let pin = tab.remote?.server.pin, !pins.contains(pin) { pins.append(pin) }

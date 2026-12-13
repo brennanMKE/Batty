@@ -43,6 +43,9 @@ final class RemoteTerminalRegistry {
         /// When the server found it lost: it was running when the server
         /// restarted without keeping it. Final; only Forget removes it.
         var lostAt: Date? = nil
+        /// The Pane a Tab here last showed it in, written when that Tab
+        /// closed. Device state; never sent to the server.
+        var lastPaneID: UUID? = nil
     }
 
     /// One terminal as the toolbar item and popover see it.
@@ -222,6 +225,27 @@ final class RemoteTerminalRegistry {
         }
         startPollIfNeeded()
         noteChanged(pin: pin)
+    }
+
+    /// A Tab showing one of this Mac's terminals closed in `paneID`. Only
+    /// own terminals are remembered; this never adds a record.
+    func noteLastPane(pin: String, terminalID: String, paneID: UUID) {
+        guard gateOpen() else { return }
+        loadOwnIfNeeded()
+        var list = own[pin, default: []]
+        guard let index = list.firstIndex(where: { $0.id == terminalID }) else { return }
+        list[index].lastPaneID = paneID
+        setOwn(pin, list)
+    }
+
+    /// The Pane a Tab here last showed this terminal in, if it's ours.
+    func lastPaneID(pin: String, terminalID: String) -> UUID? {
+        own[pin]?.first { $0.id == terminalID }?.lastPaneID
+    }
+
+    /// The labels from the server's last listing of this terminal.
+    func labels(pin: String, terminalID: String) -> [String: String]? {
+        snapshots[pin]?.terminals.first { $0.id == terminalID }?.labels
     }
 
     /// After a disconnect, close, End or Forget this Mac performed.
