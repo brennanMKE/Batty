@@ -73,10 +73,99 @@ struct RemoteTerminalGroupsTests {
         #expect(RemoteTerminalGroups.accessibilityValue(active: 3, needsYou: 0) == "3 active")
     }
 
+    @Test func needsYouBeatsDisconnected() {
+        let asking = Self.terminal(attention: .question)
+        #expect(RemoteTerminalGroups.popoverGroup(asking, group: .startedHere, showAll: false, disconnected: true) == .needsYou)
+        #expect(RemoteTerminalGroups.popoverGroup(Self.terminal(), group: .startedHere, showAll: false, disconnected: true) == .disconnected)
+    }
+
+    @Test func accessibilityValueCountsDisconnected() {
+        #expect(RemoteTerminalGroups.accessibilityValue(active: 3, needsYou: 0, disconnected: 2) == "3 active, 2 disconnected")
+        #expect(RemoteTerminalGroups.accessibilityValue(active: 3, needsYou: 1, disconnected: 2) == "3 active, 1 needs you, 2 disconnected")
+    }
+
     @Test func accentOnAttentionOrAgentNonZeroExit() {
         #expect(!RemoteTerminalGroups.usesAccent(needsYou: 0, agentFailed: false))
         #expect(RemoteTerminalGroups.usesAccent(needsYou: 1, agentFailed: false))
         #expect(RemoteTerminalGroups.usesAccent(needsYou: 0, agentFailed: true))
+    }
+}
+
+/// The Disconnected group, judged by the registry through the shared
+/// `RemoteTerminalOwnership.listsAsDisconnected` rule.
+@MainActor
+struct RemoteTerminalDisconnectedGroupTests {
+    private typealias F = RemoteRegistryFixture
+
+    private static func terminal(_ id: String, client: String? = "batty", state: TerminalState = .running, controller: String? = nil,
+                                 controlledBy: TerminalCreator? = nil, purpose: TerminalPurpose = .interactive) -> TerminalInfo {
+        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller,
+                     controlledBy: controlledBy, state: state, creator: .device(name: "Batty", keyHash: F.me), client: client, purpose: purpose)
+    }
+
+    private func listed(_ f: F, _ list: [TerminalInfo]) async -> [String: RemoteTerminalRegistry.Listed] {
+        let registry = f.registry()
+        f.device()
+        f.terminals(list)
+        await registry.refresh(pins: ["aa11"])
+        return Dictionary(uniqueKeysWithValues: registry.listed().map { ($0.terminal.id, $0) })
+    }
+
+    private func group(_ entry: RemoteTerminalRegistry.Listed?, showAll: Bool = false) -> RemoteTerminalPopoverGroup? {
+        guard let entry else { return nil }
+        return RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: showAll, disconnected: entry.isDisconnected)
+    }
+
+    @Test func disconnectedGroupNeedsOwnRunningUncontrolledUnopened() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "tabbed", tabID: UUID(), isController: true)]
+        let entries = await listed(f, [
+            Self.terminal("free"),
+            Self.terminal("tabbed"),
+            Self.terminal("stale", controller: "Batty", controlledBy: .device(name: "Batty", keyHash: F.me)),
+            Self.terminal("ended", state: .exited(code: 0)),
+            Self.terminal("agora", client: "agora"),
+        ])
+        #expect(entries["free"]?.isDisconnected == true)
+        #expect(group(entries["free"]) == .disconnected)
+        #expect(entries["tabbed"]?.isDisconnected == false)
+        #expect(group(entries["tabbed"]) == .running)
+        #expect(entries["stale"]?.isDisconnected == true, "this Mac's own stale control still counts")
+        #expect(group(entries["stale"]) == .disconnected)
+        #expect(entries["ended"]?.isDisconnected == false)
+        #expect(entries["agora"]?.isDisconnected == false)
+        #expect(group(entries["agora"]) == nil)
+        #expect(group(entries["agora"], showAll: true) == .others)
+    }
+
+    @Test func agentWithoutControllerStaysUnderAgents() async {
+        let f = F()
+        defer { f.tearDown() }
+        let entries = await listed(f, [Self.terminal("agent", controller: nil, purpose: .agent)])
+        #expect(entries["agent"]?.isDisconnected == false)
+        #expect(group(entries["agent"]) == .agents)
+    }
+
+    @Test func ownControlledElsewhereStaysRunning() async {
+        let f = F()
+        defer { f.tearDown() }
+        let entries = await listed(f, [Self.terminal("held", controller: "Joe's Mac", controlledBy: .device(name: "Joe", keyHash: "dd44"))])
+        #expect(entries["held"]?.isDisconnected == false)
+        #expect(group(entries["held"]) == .running)
+    }
+
+    @Test func disconnectedRowsAddNoAccent() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        f.device()
+        f.terminals([Self.terminal("a"), Self.terminal("b")])
+        await registry.refresh(pins: ["aa11"])
+        let summary = registry.summary()
+        #expect(summary.disconnected == 2)
+        #expect(summary.active == 2)
+        #expect(!summary.usesAccent)
     }
 }
 

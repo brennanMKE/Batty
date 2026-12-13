@@ -43,6 +43,7 @@ struct RemoteTerminalListModelTests {
         var endResult: Result<Void, GatewayCallError>? = .success(())
         var forgotListed: [String] = []
         var offers = RemoteTabOffers.none
+        var projects: [UUID: String] = [:]
     }
 
     private func model(_ f: RemoteRegistryFixture, recorder: Recorder = Recorder()) -> RemoteTerminalListModel {
@@ -60,16 +61,19 @@ struct RemoteTerminalListModelTests {
                 return Task { result }
             },
             forgetTab: { _ in .success(()) },
-            forgetListed: { _, id in recorder.forgotListed.append(id); return .success(()) }
+            forgetListed: { _, id in recorder.forgotListed.append(id); return .success(()) },
+            projectName: { recorder.projects[$0] }
         ), now: { Self.now })
     }
 
     static func terminal(_ id: String, creator: TerminalCreator? = .device(name: "Batty", keyHash: me), client: String? = "batty", state: TerminalState = .running,
                          created: TimeInterval = -600, lastOutput: TimeInterval? = nil, controller: String? = nil, observers: Int = 0,
-                         labels: [String: String] = [:]) -> TerminalInfo {
+                         labels: [String: String] = [:], tags: [String] = [], controlledBy: TerminalCreator? = nil,
+                         lastInput: TimeInterval? = nil) -> TerminalInfo {
         TerminalInfo(id: id, title: "zsh", workingDirectory: "/src", command: "make", createdAt: now.addingTimeInterval(created),
                      lastOutputAt: lastOutput.map { now.addingTimeInterval($0) }, columns: 120, rows: 40, controller: controller,
-                     observerCount: observers, state: state, creator: creator, client: client, labels: labels)
+                     controlledBy: controlledBy, observerCount: observers, state: state, creator: creator, client: client, labels: labels,
+                     tags: tags, lastInputAt: lastInput.map { now.addingTimeInterval($0) })
     }
 
     private func loaded(_ f: RemoteRegistryFixture, _ model: RemoteTerminalListModel, _ list: [TerminalInfo], showAll: Bool = false) async -> [RemoteTerminalListModel.Row] {
@@ -85,7 +89,8 @@ struct RemoteTerminalListModelTests {
         let model = model(f)
         let rows = await loaded(f, model, [Self.terminal("t1"), Self.terminal("o", creator: .device(name: "Joe", keyHash: "dd44"))])
         #expect(rows.map(\.terminalID) == ["t1"])
-        #expect(rows.first?.group == .running)
+        // Own, running, nobody in control, no Tab here: waiting to be reconnected.
+        #expect(rows.first?.group == .disconnected)
         #expect(model.sections(showAll: false).first?.hiddenCount == 1)
         let all = model.sections(showAll: true).flatMap { $0.groups.flatMap(\.rows) }
         #expect(all.map(\.terminalID).sorted() == ["o", "t1"])
@@ -314,6 +319,72 @@ struct RemoteTerminalListModelTests {
         #expect(model.registry.own["aa11"]?.map(\.id) == ["t2"])
         #expect(!f.calls.calls.contains { $0.kind == "forget" })
         await awaitTaskBounded(model.registry.eventTask)
+    }
+
+    @Test func disconnectedRowOffersReconnectFirst() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
+        #expect(row.group == .disconnected)
+        #expect(row.isDisconnected)
+        #expect(row.actions.first == .control)
+        #expect(row.title(for: .control) == "Reconnect")
+        #expect(row.primaryAccessibilityLabel == "Reconnect zsh on gordon")
+        #expect(await model.perform(.control, row: row, server: Self.gordon))
+        #expect(recorder.opened.first?.1 == .attach(terminalID: "t1", role: .controller))
+    }
+
+    @Test func statusLineShowsLastOutputAndProject() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let projectID = UUID()
+        recorder.projects[projectID] = "Website"
+        let model = model(f, recorder: recorder)
+        let five = RemoteTerminalListStrings.relative(Self.now.addingTimeInterval(-300), to: Self.now)
+        let ten = RemoteTerminalListStrings.relative(Self.now.addingTimeInterval(-600), to: Self.now)
+        let rows = await loaded(f, model, [
+            Self.terminal("labelled", lastOutput: -300, labels: [ProjectSlotRequest.projectLabel: projectID.uuidString.lowercased()],
+                          tags: ["project.site"]),
+            Self.terminal("tagged", lastOutput: -300, labels: [ProjectSlotRequest.projectLabel: UUID().uuidString.lowercased()],
+                          tags: ["project.website"]),
+            Self.terminal("quiet"),
+        ])
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.terminalID, $0) })
+        #expect(byID["labelled"]?.status == "Disconnected · last output \(five) · started \(ten) · Website")
+        #expect(byID["tagged"]?.status == "Disconnected · last output \(five) · started \(ten) · website")
+        #expect(byID["quiet"]?.status == "Disconnected · started \(ten)")
+        #expect(five.contains("5"), "full units, e.g. '5 minutes ago'")
+    }
+
+    @Test func disconnectedTooltipCarriesIDTagsClientSize() {
+        let row = RemoteTerminalListModel.row(
+            Self.terminal("t9", labels: ["batty.name": "build"], tags: ["project.site", "ci"], lastInput: -60),
+            server: Self.gordon, access: access(["controlOwn"]), open: [], group: .disconnected, disconnected: true, now: Self.now)
+        let lines = row.tooltip.components(separatedBy: "\n")
+        #expect(lines.contains("Title: zsh"))
+        #expect(lines.contains("ID: t9"))
+        #expect(lines.contains("Tags: project.site, ci"))
+        #expect(lines.contains("Client: batty"))
+        #expect(lines.contains("Size: 120×40"))
+        #expect(lines.contains { $0.hasPrefix("Last input: ") })
+        #expect(row.accessibilityValue == "ID: t9, Tags: project.site, ci, Client: batty")
+        #expect(row.accessibilityLabel.hasPrefix("build, /src, make, on gordon, Disconnected, started "))
+
+        let bare = RemoteTerminalListModel.row(Self.terminal("t8", client: nil), server: Self.gordon, access: access(["controlOwn"]),
+                                               open: [], now: Self.now)
+        let bareLines = bare.tooltip.components(separatedBy: "\n")
+        #expect(bareLines == ["ID: t8", "Size: 120×40"])
+        #expect(bare.accessibilityValue == "ID: t8")
+    }
+
+    @Test func controlledElsewhereRowOffersObserveFirst() {
+        let held = Self.terminal("t", controller: "Joe's Mac", controlledBy: .device(name: "Joe", keyHash: "dd44"))
+        #expect(RemoteTerminalListModel.actions(held, access: access(["controlOwn"]), tabOffers: nil) == [.observe, .openInSplit, .endRemoteTerminal])
+        let mine = Self.terminal("t", controller: "Batty", controlledBy: .device(name: "Batty", keyHash: Self.me))
+        #expect(RemoteTerminalListModel.actions(mine, access: access(["controlOwn"]), tabOffers: nil).first == .control)
     }
 
     @Test func refreshNotesAccessInTheDirectory() async {

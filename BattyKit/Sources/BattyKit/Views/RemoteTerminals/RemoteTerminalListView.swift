@@ -24,6 +24,7 @@ struct RemoteTerminalRow: View {
                 Button(row.title(for: primary)) { run(primary) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .accessibilityLabel(row.primaryAccessibilityLabel ?? row.title(for: primary))
                     .accessibilityIdentifier("remote-terminals.row.primary")
             }
             if row.actions.count > 1 {
@@ -35,6 +36,7 @@ struct RemoteTerminalRow: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .accessibilityLabel(RemoteTerminalListStrings.moreActionsAccessibilityLabel(name: row.name))
                 .accessibilityIdentifier("remote-terminals.row.more")
             }
         }
@@ -42,7 +44,10 @@ struct RemoteTerminalRow: View {
         .padding(.horizontal, 8)
         .background(isSelected ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
         .opacity(row.isStale ? 0.6 : 1)
+        .help(row.tooltip)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(row.accessibilityLabel)
+        .accessibilityValue(row.accessibilityValue)
         .accessibilityIdentifier("remote-terminals.row.\(row.terminalID)")
     }
 }

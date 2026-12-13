@@ -44,7 +44,20 @@ final class RemoteTerminalListModel {
         var agent: RemoteAgentLabels?
         /// Its server lost it in a restart: only Forget, on this Mac, applies.
         var isLost = false
+        /// In the Disconnected group: its primary button reads Reconnect.
+        var isDisconnected = false
+        var serverName = ""
+        var tooltip = ""
+        var accessibilityLabel = ""
+        var accessibilityValue = ""
         var id: String { terminalID }
+
+        var primaryAccessibilityLabel: String? {
+            guard let primary = actions.first else { return nil }
+            return isDisconnected && primary == .control
+                ? RemoteTerminalListStrings.reconnectAccessibilityLabel(name: name, host: serverName)
+                : RemoteTerminalListStrings.primaryAccessibilityLabel(title: title(for: primary), name: name, host: serverName)
+        }
 
         /// Ending asks first when another client is attached or an agent runs it.
         var endAsks: Bool {
@@ -57,6 +70,8 @@ final class RemoteTerminalListModel {
             case .control:
                 agent != nil
                     ? RemoteTabControl.Action.takeControl.title(agent: agent)
+                    : isDisconnected
+                    ? RemoteTerminalListStrings.reconnect
                     : String(localized: "Control", comment: "Remote Terminals list: open the terminal as its controller")
             case .observe:
                 isRunning
@@ -102,6 +117,8 @@ final class RemoteTerminalListModel {
         var endListed: @MainActor (TerminalInfo, RemoteServerRef, RemoteServerAccess?) -> Task<Result<Void, GatewayCallError>?, Never>?
         var forgetTab: @MainActor (UUID) async -> Result<Void, GatewayCallError>
         var forgetListed: @MainActor (RemoteServerRef, String) async -> Result<Void, GatewayCallError>
+        /// A Project's name by id; must not build the Project store.
+        var projectName: @MainActor (UUID) -> String? = { _ in nil }
     }
 
     /// Pin → the last failed action's message on that server.
@@ -128,14 +145,17 @@ final class RemoteTerminalListModel {
             var byGroup: [RemoteTerminalPopoverGroup: [Row]] = [:]
             var hidden = 0
             for entry in entries {
-                guard let group = RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: showAll) else {
+                guard let group = RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: showAll,
+                                                                    disconnected: entry.isDisconnected) else {
                     hidden += 1
                     continue
                 }
                 let offers = entry.openTab.map { hooks.tabOffers($0.tabID) }
+                let project = entry.isDisconnected ? Self.projectName(of: entry.terminal, lookup: hooks.projectName) : nil
                 byGroup[group, default: []].append(
                     Self.row(entry.terminal, server: server, access: entry.access ?? RemoteServerAccess(server: nil, device: nil),
-                             open: entry.openTab.map { [$0] } ?? [], tabOffers: offers, group: group, isStale: entry.isStale, lostAt: entry.lostAt, now: now()))
+                             open: entry.openTab.map { [$0] } ?? [], tabOffers: offers, group: group, isStale: entry.isStale, lostAt: entry.lostAt,
+                             disconnected: entry.isDisconnected, projectName: project, now: now()))
             }
             let groups = RemoteTerminalPopoverGroup.allCases.compactMap { group in byGroup[group].map { Group(group: group, rows: $0) } }
             let status = registry.snapshots[server.pin]?.status ?? .checking
@@ -161,7 +181,7 @@ final class RemoteTerminalListModel {
 
     static func row(_ terminal: TerminalInfo, server: RemoteServerRef, access: RemoteServerAccess, open: [OpenRemoteTab],
                     tabOffers: RemoteTabOffers? = nil, group: RemoteTerminalPopoverGroup = .running, isStale: Bool = false,
-                    lostAt: Date? = nil, now: Date) -> Row {
+                    lostAt: Date? = nil, disconnected: Bool = false, projectName: String? = nil, now: Date) -> Row {
         let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
         let isRunning = terminal.state == .running
         let agent = RemoteAgentLabels.of(terminal)
@@ -172,13 +192,19 @@ final class RemoteTerminalListModel {
             ? lostPhrase(serverName: server.name)
             : isStale
             ? String(localized: "checking\u{2026}", comment: "Remote Terminals list: the server hasn't confirmed this terminal yet")
+            : disconnected
+            ? disconnectedStatus(terminal, projectName: projectName, now: now)
             : statusPhrase(terminal, openTab: openTab, now: now)
+        let name = RemoteTerminalRegistry.name(of: terminal)
+        let creator = creatorLine(terminal.creator, server: server, myKeyHash: access.deviceKeyHash)
+        let spoken = [name, detail.isEmpty ? nil : detail, RemoteTerminalListStrings.onHost(server.name), status, creator]
+            .compactMap { $0?.replacingOccurrences(of: " · ", with: ", ") }
         return Row(
             terminalID: terminal.id,
-            name: RemoteTerminalRegistry.name(of: terminal),
+            name: name,
             detail: detail.isEmpty ? nil : detail,
             status: status,
-            creator: creatorLine(terminal.creator, server: server, myKeyHash: access.deviceKeyHash),
+            creator: creator,
             isRunning: isRunning,
             openTabID: openTab?.tabID,
             group: group,
@@ -189,8 +215,56 @@ final class RemoteTerminalListModel {
             terminal: terminal,
             access: access,
             agent: agent,
-            isLost: isLost
+            isLost: isLost,
+            isDisconnected: disconnected,
+            serverName: server.name,
+            tooltip: tooltipLines(terminal, name: name, now: now).joined(separator: "\n"),
+            accessibilityLabel: spoken.joined(separator: ", "),
+            accessibilityValue: identityLines(terminal).joined(separator: ", ")
         )
+    }
+
+    /// Lead with Disconnected, then last output (when known), start, and
+    /// the Project it belongs to.
+    static func disconnectedStatus(_ terminal: TerminalInfo, projectName: String?, now: Date) -> String {
+        [
+            RemoteTerminalListStrings.disconnected,
+            terminal.lastOutputAt.map { RemoteTerminalListStrings.lastOutput(RemoteTerminalListStrings.relative($0, to: now)) },
+            RemoteTerminalListStrings.started(RemoteTerminalListStrings.relative(terminal.createdAt, to: now)),
+            projectName,
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Id, tags and client: what tells two terminals apart beyond the name.
+    static func identityLines(_ terminal: TerminalInfo) -> [String] {
+        var lines = [RemoteTerminalListStrings.tooltipID(terminal.id)]
+        if !terminal.tags.isEmpty { lines.append(RemoteTerminalListStrings.tooltipTags(terminal.tags.joined(separator: ", "))) }
+        if let client = terminal.client, !client.isEmpty { lines.append(RemoteTerminalListStrings.tooltipClient(client)) }
+        return lines
+    }
+
+    static func tooltipLines(_ terminal: TerminalInfo, name: String, now: Date) -> [String] {
+        var lines: [String] = []
+        if name != terminal.title, !terminal.title.isEmpty { lines.append(RemoteTerminalListStrings.tooltipTitle(terminal.title)) }
+        lines += identityLines(terminal)
+        if terminal.columns > 0, terminal.rows > 0 {
+            lines.append(RemoteTerminalListStrings.tooltipSize(columns: terminal.columns, rows: terminal.rows))
+        }
+        if let input = terminal.lastInputAt {
+            lines.append(RemoteTerminalListStrings.tooltipLastInput(RemoteTerminalListStrings.relative(input, to: now)))
+        }
+        return lines
+    }
+
+    /// The Project a terminal was opened for: this Mac's Project by its
+    /// `batty.project` label, else the `project.<slug>` tag's slug.
+    nonisolated static func projectName(of terminal: TerminalInfo, lookup: (UUID) -> String?) -> String? {
+        if let label = terminal.labels[ProjectSlotRequest.projectLabel], let id = UUID(uuidString: label), let name = lookup(id) {
+            return name
+        }
+        let prefix = BelfryTerminalTags.projectPrefix
+        guard let tag = terminal.tags.first(where: { $0.hasPrefix(prefix) && $0.count > prefix.count }) else { return nil }
+        return String(tag.dropFirst(prefix.count))
     }
 
     /// A terminal of ours that was running when its server restarted without keeping it.
@@ -203,7 +277,7 @@ final class RemoteTerminalListModel {
         if case .exited(let code) = terminal.state {
             return String(localized: "Ended (exit \(code))", comment: "Remote Terminals list: an ended terminal and its exit code")
         }
-        let age = RelativeDateTimeFormatter().localizedString(for: terminal.createdAt, relativeTo: now)
+        let age = RemoteTerminalListStrings.relative(terminal.createdAt, to: now)
         if let agent = RemoteAgentLabels.of(terminal), terminal.controller?.isEmpty != false || openTab?.isController == true {
             if openTab?.isController == true {
                 return String(localized: "You took over from \(agent.agent)", comment: "Remote Terminals list: the person controls an agent's terminal")
@@ -211,7 +285,7 @@ final class RemoteTerminalListModel {
             let lead = agent.creatorOnly
                 ? String(localized: "\(agent.agent) asked not to be interrupted", comment: "Remote Terminals list: an agent's terminal that only it may control")
                 : String(localized: "\(agent.agent) in control", comment: "Remote Terminals list: an agent works in the terminal")
-            return [lead, String(localized: "started \(age)", comment: "Remote Terminals list: when the terminal started, e.g. 'started 8 min ago'")]
+            return [lead, RemoteTerminalListStrings.started(age)]
                 .joined(separator: " · ")
         }
         var parts: [String] = []
@@ -228,7 +302,7 @@ final class RemoteTerminalListModel {
         if terminal.observerCount > 0 {
             parts.append(String(localized: "\(terminal.observerCount) observers", comment: "Remote Terminals list: how many clients observe the terminal"))
         }
-        parts.append(String(localized: "started \(age)", comment: "Remote Terminals list: when the terminal started, e.g. 'started 8 min ago'"))
+        parts.append(RemoteTerminalListStrings.started(age))
         parts.append("\(terminal.columns)×\(terminal.rows)")
         return parts.joined(separator: " · ")
     }
@@ -275,7 +349,10 @@ final class RemoteTerminalListModel {
             if access.offers(.end, on: terminal) { actions.append(.endRemoteTerminal) }
             return actions
         }
-        let canControl = access.offers(.control, on: terminal)
+        // Another client holds control: an attach would only observe, and
+        // taking control needs a Tab, so Control isn't offered here.
+        let heldElsewhere = RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash) == .held
+        let canControl = !heldElsewhere && access.offers(.control, on: terminal)
         if canControl { actions.append(.control) }
         if canObserve { actions.append(.observe) }
         if canControl || canObserve { actions.append(.openInSplit) }
@@ -382,7 +459,8 @@ extension RemoteTerminalListModel {
                 } catch {
                     return .failure(error)
                 }
-            }
+            },
+            projectName: { id in store.projectStoreIsConstructed ? store.projectStore.project(id: id)?.name : nil }
         ))
     }
 }

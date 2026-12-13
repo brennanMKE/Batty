@@ -29,7 +29,8 @@ struct RemoteTerminalsToolbarItem: View {
             .help(ToolbarHelpText.remoteTerminals(ShortcutsStore.shared))
             .accessibilityIdentifier("toolbar.remote-terminals")
             .accessibilityLabel("Remote Terminals")
-            .accessibilityValue(RemoteTerminalGroups.accessibilityValue(active: summary.active, needsYou: summary.needsYou))
+            .accessibilityValue(RemoteTerminalGroups.accessibilityValue(active: summary.active, needsYou: summary.needsYou,
+                                                                    disconnected: summary.disconnected))
             .popover(isPresented: $isShown, arrowEdge: .top) {
                 RemoteTerminalsPopover(store: store, windowRuntime: windowRuntime, onDismiss: { isShown = false })
             }

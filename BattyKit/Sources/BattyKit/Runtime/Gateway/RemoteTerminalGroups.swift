@@ -28,13 +28,14 @@ nonisolated enum RemoteTerminalGroup: Sendable, Equatable {
 
 /// The popover's sub-headers inside each server's section, in order.
 nonisolated enum RemoteTerminalPopoverGroup: Int, Sendable, Equatable, Comparable, CaseIterable {
-    case needsYou, agents, running, ended, others
+    case needsYou, disconnected, agents, running, ended, others
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
     var title: String {
         switch self {
         case .needsYou: String(localized: "Needs You", comment: "Remote Terminals popover: terminals waiting for a person")
+        case .disconnected: RemoteTerminalListStrings.disconnectedGroupTitle
         case .agents: String(localized: "Agents", comment: "Remote Terminals popover: terminals agents started")
         case .running: String(localized: "Running", comment: "Remote Terminals popover: running terminals")
         case .ended: String(localized: "Ended", comment: "Remote Terminals popover: ended terminals")
@@ -64,18 +65,19 @@ nonisolated enum RemoteTerminalGroups {
         terminal.purpose == .agent
     }
 
-    /// Nil for a group-4 terminal while Show All is off.
-    static func popoverGroup(_ terminal: TerminalInfo, group: RemoteTerminalGroup, showAll: Bool) -> RemoteTerminalPopoverGroup? {
+    /// Nil for a group-4 terminal while Show All is off. `disconnected` is
+    /// `RemoteTerminalOwnership.listsAsDisconnected`'s answer for it.
+    static func popoverGroup(_ terminal: TerminalInfo, group: RemoteTerminalGroup, showAll: Bool,
+                             disconnected: Bool = false) -> RemoteTerminalPopoverGroup? {
         guard group.isActive else { return showAll ? .others : nil }
         if needsYou(terminal) { return .needsYou }
+        if disconnected { return .disconnected }
         guard terminal.state == .running else { return .ended }
         return isAgent(terminal) ? .agents : .running
     }
 
-    static func accessibilityValue(active: Int, needsYou: Int) -> String {
-        needsYou > 0
-            ? String(localized: "\(active) active, \(needsYou) needs you", comment: "Remote Terminals toolbar item: active terminals and how many need a person")
-            : String(localized: "\(active) active", comment: "Remote Terminals toolbar item: the number of active terminals")
+    static func accessibilityValue(active: Int, needsYou: Int, disconnected: Int = 0) -> String {
+        RemoteTerminalListStrings.toolbarAccessibilityValue(active: active, needsYou: needsYou, disconnected: disconnected)
     }
 
     static func usesAccent(needsYou: Int, agentFailed: Bool) -> Bool {

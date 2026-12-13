@@ -56,6 +56,9 @@ final class RemoteTerminalRegistry {
         var isStale: Bool
         /// Set for a terminal of ours the server lost in a restart.
         var lostAt: Date? = nil
+        /// `RemoteTerminalOwnership.listsAsDisconnected`, judged only once
+        /// its server has answered with this Mac's key.
+        var isDisconnected = false
     }
 
     private(set) var snapshots: [String: ServerSnapshot] = [:]
@@ -519,8 +522,10 @@ final class RemoteTerminalRegistry {
                 }
                 let unseen = ownList.first { $0.id == terminal.id }?.endedUnseen ?? false
                 let group = RemoteTerminalGroups.classify(terminal, mine: mine, openHere: openTab != nil, endedUnseen: unseen)
+                let disconnected = judged && lostAt == nil
+                    && RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKey, myClient: clientName, shownHere: openTab != nil)
                 all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access,
-                                  isStale: lostAt == nil && stale, lostAt: lostAt))
+                                  isStale: lostAt == nil && stale, lostAt: lostAt, isDisconnected: disconnected))
             }
         }
         return all
@@ -539,6 +544,8 @@ final class RemoteTerminalRegistry {
         var active: Int
         var needsYou: Int
         var usesAccent: Bool
+        /// Own terminals waiting to be reconnected; spoken only, never an accent.
+        var disconnected = 0
     }
 
     /// What the toolbar item shows. An open remote Tab counts even before
@@ -555,6 +562,7 @@ final class RemoteTerminalRegistry {
             return false
         }
         return Summary(active: keys.count, needsYou: needsYou,
-                       usesAccent: RemoteTerminalGroups.usesAccent(needsYou: needsYou, agentFailed: agentFailed))
+                       usesAccent: RemoteTerminalGroups.usesAccent(needsYou: needsYou, agentFailed: agentFailed),
+                       disconnected: listed.filter(\.isDisconnected).count)
     }
 }

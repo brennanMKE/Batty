@@ -1,0 +1,86 @@
+// RemoteTerminalListStrings.swift
+
+import Foundation
+
+/// The Remote Terminals list's user-facing strings for the Disconnected
+/// group, row tooltips and spoken labels, kept in one place.
+nonisolated enum RemoteTerminalListStrings {
+    static var disconnectedGroupTitle: String {
+        String(localized: "Disconnected", comment: "Remote Terminals popover: own running terminals nobody controls and no Tab here shows")
+    }
+
+    static var reconnect: String {
+        String(localized: "Reconnect", comment: "Remote Terminals list: open a disconnected terminal in a Tab as its controller")
+    }
+
+    static func reconnectAccessibilityLabel(name: String, host: String) -> String {
+        String(localized: "Reconnect \(name) on \(host)", comment: "Remote Terminals list: spoken label of a row's Reconnect button")
+    }
+
+    static func primaryAccessibilityLabel(title: String, name: String, host: String) -> String {
+        String(localized: "\(title) \(name) on \(host)", comment: "Remote Terminals list: spoken label of a row's primary button, e.g. 'Observe build on gordon'")
+    }
+
+    static func moreActionsAccessibilityLabel(name: String) -> String {
+        String(localized: "More actions for \(name)", comment: "Remote Terminals list: spoken label of a row's … menu")
+    }
+
+    static var disconnected: String {
+        String(localized: "Disconnected", comment: "Remote Terminals list: status of a terminal nobody controls and no Tab here shows")
+    }
+
+    static func lastOutput(_ relative: String) -> String {
+        String(localized: "last output \(relative)", comment: "Remote Terminals list: when the terminal last printed, e.g. 'last output 5 minutes ago'")
+    }
+
+    static func started(_ relative: String) -> String {
+        String(localized: "started \(relative)", comment: "Remote Terminals list: when the terminal started, e.g. 'started 8 min ago'")
+    }
+
+    static func onHost(_ host: String) -> String {
+        String(localized: "on \(host)", comment: "Remote Terminals list: spoken part naming the row's server")
+    }
+
+    static func tooltipTitle(_ title: String) -> String {
+        String(localized: "Title: \(title)", comment: "Remote Terminals list tooltip: the terminal's title")
+    }
+
+    static func tooltipID(_ id: String) -> String {
+        String(localized: "ID: \(id)", comment: "Remote Terminals list tooltip: the terminal's id")
+    }
+
+    static func tooltipTags(_ tags: String) -> String {
+        String(localized: "Tags: \(tags)", comment: "Remote Terminals list tooltip: the terminal's tags, comma separated")
+    }
+
+    static func tooltipClient(_ client: String) -> String {
+        String(localized: "Client: \(client)", comment: "Remote Terminals list tooltip: the app that created the terminal")
+    }
+
+    static func tooltipSize(columns: Int, rows: Int) -> String {
+        String(localized: "Size: \(columns)×\(rows)", comment: "Remote Terminals list tooltip: the terminal's columns × rows")
+    }
+
+    static func tooltipLastInput(_ relative: String) -> String {
+        String(localized: "Last input: \(relative)", comment: "Remote Terminals list tooltip: when someone last typed in the terminal")
+    }
+
+    /// The toolbar item's spoken value, e.g. "3 active, 1 needs you, 2 disconnected".
+    static func toolbarAccessibilityValue(active: Int, needsYou: Int, disconnected: Int) -> String {
+        var parts = [String(localized: "\(active) active", comment: "Remote Terminals toolbar item: the number of active terminals")]
+        if needsYou > 0 {
+            parts.append(String(localized: "\(needsYou) needs you", comment: "Remote Terminals toolbar item: how many terminals need a person"))
+        }
+        if disconnected > 0 {
+            parts.append(String(localized: "\(disconnected) disconnected", comment: "Remote Terminals toolbar item: how many own terminals wait to be reconnected"))
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Full units ("5 minutes ago"), for both visible and spoken text.
+    static func relative(_ date: Date, to now: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: now)
+    }
+}
