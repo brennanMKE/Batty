@@ -265,11 +265,11 @@ every paired server (an id on two servers is an error naming them).
 | Verb | MCP | Text output (tab-separated, no header) |
 |---|---|---|
 | `remote servers [--json]` | `remote_servers` (core) | `name  pin16  host` |
-| `remote list [--server S] [--json]` | `remote_list` (core) | `server  id  state  controller  title  cwd`; state `running` or `exited(<code>)`, controller `here`, `other` or `-` |
+| `remote list [--server S] [--disconnected] [--own] [--tag T]… [--json]` | `remote_list` (core) | `server  id  state  controller  title  cwd`; state `running` or `exited(<code>)`, controller `disconnected`, `here`, `other` or `-` |
 | `remote output <id> [--server S] [--lines N] [--json]` | `remote_output` (core) | the text; `--lines` 1 to 1000, default 40 (Belfry's limits) |
 | `remote usage [--server S] [--json]` | `remote_usage` (core) | `server  active/limit  agent active/limit  createsRemaining` |
-| `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--name N [--reason R] [--agent A] [--creator-only]] [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
-| `remote attach <id> [--server S] [--observe] [--pane P] [--split right\|down] [--json]` | `remote_attach` (`remote` group) | the terminal id |
+| `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--name N [--reason R] [--agent A] [--creator-only]] [--tag T]… [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
+| `remote attach <id>\|--last [--server S] [--observe] [--pane P] [--split right\|down] [--json]` | `remote_attach` (`remote` group) | the terminal id |
 | `remote terminate <id> [--server S] [--json]` | `remote_terminate` (`remote` group) | nothing |
 
 - **Gate contract.** Listing (`--help`, `capabilities`, MCP `tools/list`,
@@ -345,6 +345,30 @@ every paired server (an id on two servers is an error naming them).
   `remote attach` without `--observe` on a terminal this app didn't create
   (another device's key, or our key with another `client`) is refused (exit
   `4`, kind `not-own-terminal`); `--observe` still attaches to it.
+- **Disconnected terminals (#0947).** `remote list --json` adds `client`,
+  `tags`, `own` and `disconnected` to each terminal, each left out when unset
+  (`own` and `disconnected` are present only when true), so a plain terminal
+  costs `remote_list` no extra bytes. `disconnected` is
+  `RemoteTerminalOwnership.listsAsDisconnected`, the rule behind the Remote
+  Terminals list's Disconnected group: own (#0943), running, `purpose:
+  interactive`, controlled by no one or only by this Mac's own key (a stale
+  control left by a quit), and no Tab here shows it. The text controller
+  column reads `disconnected` before `here`. `--disconnected`, `--own` and
+  `--tag` (repeatable; every tag must match, as Belfry's `TerminalTags.matches`)
+  filter in the app after the full list is read, not with Belfry's `?tag=`,
+  since the full list is needed for ownership and the open-Tab marks anyway;
+  per-server `errors` are never filtered. `remote attach --last` takes the
+  place of the id (exactly one of them; both or neither exits `64` in the CLI
+  and is refused `invalid-request` by the app) and attaches the disconnected
+  terminal with the newest `lastInputAt`, else `lastOutputAt`, else creation,
+  across the paired servers or `--server`; none is kind
+  `nothing-to-reconnect` (exit `4`). It goes through the same agent-control,
+  agent-terminal and own checks as an id. `remote open --tag T` (repeatable)
+  adds tags to the ones Batty sets (`agent`, `agent.<name>`); the app checks
+  them with Belfry's rules before any server call, the 32-tag limit counting
+  Batty's tags too, and refuses a bad one (exit `4`, kind `invalid-request`,
+  message `--tag: …`). Terminals from `remote open` have `purpose: agent`, so
+  they are never listed as disconnected; an agent reattaches those by id.
 - **No detach verb.** `tab close` and `pane close` on a remote Tab detach; the
   terminal keeps running (#0832). `remote terminate` ends it, closes any Tab
   here showing it, and forgets it on the server so `remote list` no longer

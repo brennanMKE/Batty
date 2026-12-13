@@ -21,9 +21,18 @@ public nonisolated enum RemoteSplit: String, Codable, Sendable, CaseIterable {
 
 public nonisolated struct RemoteListRequest: Codable, Sendable, Equatable {
     public var server: String?
+    /// Only terminals waiting to be reconnected (`--disconnected`).
+    public var disconnected: Bool?
+    /// Only terminals this app started (`--own`).
+    public var own: Bool?
+    /// Only terminals with every one of these tags (`--tag`).
+    public var tags: [String]?
 
-    public init(server: String? = nil) {
+    public init(server: String? = nil, disconnected: Bool? = nil, own: Bool? = nil, tags: [String]? = nil) {
         self.server = server
+        self.disconnected = disconnected
+        self.own = own
+        self.tags = tags
     }
 }
 
@@ -60,31 +69,39 @@ public nonisolated struct RemoteOpenRequest: Codable, Sendable, Equatable {
     /// keyed by `name`, `reason`, `agent` and `creatorOnly`; nil when none
     /// is given. One field rather than four keeps the CLI small.
     public var agentTerminal: [String: String]?
+    /// `--tag`, added to the tags Batty sets; nil when none is given.
+    public var tags: [String]?
 
     public init(server: String? = nil, workingDirectory: String? = nil, command: String? = nil, paneID: UUID? = nil, split: RemoteSplit? = nil,
-                agentTerminal: [String: String]? = nil) {
+                agentTerminal: [String: String]? = nil, tags: [String]? = nil) {
         self.server = server
         self.workingDirectory = workingDirectory
         self.command = command
         self.paneID = paneID
         self.split = split
         self.agentTerminal = agentTerminal
+        self.tags = tags
     }
 }
 
 public nonisolated struct RemoteAttachRequest: Codable, Sendable, Equatable {
     public var server: String?
-    public var terminalID: String
+    /// Nil with `last`.
+    public var terminalID: String?
     public var observe: Bool
     public var paneID: UUID?
     public var split: RemoteSplit?
+    /// `--last`: the disconnected terminal with the newest activity instead
+    /// of an id.
+    public var last: Bool?
 
-    public init(server: String? = nil, terminalID: String, observe: Bool, paneID: UUID? = nil, split: RemoteSplit? = nil) {
+    public init(server: String? = nil, terminalID: String?, observe: Bool, paneID: UUID? = nil, split: RemoteSplit? = nil, last: Bool? = nil) {
         self.server = server
         self.terminalID = terminalID
         self.observe = observe
         self.paneID = paneID
         self.split = split
+        self.last = last
     }
 }
 
@@ -147,10 +164,21 @@ public nonisolated struct RemoteTerminalPayload: Codable, Sendable, Equatable {
     public var labels: [String: String]
     /// The Tab in this app showing the terminal, if any.
     public var openTabID: UUID?
+    // The four below are left out of the JSON when unset, so a plain
+    // terminal costs `remote_list` no extra bytes.
+    /// The app that created it (`batty`, `agora`); nil when unknown.
+    public var client: String?
+    /// Nil when it has none.
+    public var tags: [String]?
+    /// Present only when true: this app started it.
+    public var own: Bool?
+    /// Present only when true: waiting to be reconnected.
+    public var disconnected: Bool?
 
     public init(server: String, id: String, title: String, workingDirectory: String?, command: String?, state: String, exitCode: Int?,
                 purpose: String, creator: String?, controlledHere: Bool, controlled: Bool, observerCount: Int, createdAt: String,
-                lastOutputAt: String?, lastInputAt: String?, lastAttentionAt: String?, attention: String, labels: [String: String], openTabID: UUID?) {
+                lastOutputAt: String?, lastInputAt: String?, lastAttentionAt: String?, attention: String, labels: [String: String], openTabID: UUID?,
+                client: String? = nil, tags: [String]? = nil, own: Bool? = nil, disconnected: Bool? = nil) {
         self.server = server
         self.id = id
         self.title = title
@@ -170,6 +198,10 @@ public nonisolated struct RemoteTerminalPayload: Codable, Sendable, Equatable {
         self.attention = attention
         self.labels = labels
         self.openTabID = openTabID
+        self.client = client
+        self.tags = tags
+        self.own = own
+        self.disconnected = disconnected
     }
 }
 
@@ -315,6 +347,8 @@ public nonisolated struct RemoteErrorPayload: Codable, Sendable, Equatable, Erro
     public static let noTerminalPaneKind = "no-terminal-pane"
     /// A controller attach on a terminal this app didn't create.
     public static let notOwnTerminalKind = "not-own-terminal"
+    /// `remote attach --last` found no disconnected terminal.
+    public static let nothingToReconnectKind = "nothing-to-reconnect"
     /// The category that exits `XPCExitCode.remoteLimitReached`.
     public static let limitReachedCategory = "limitReached"
 

@@ -144,6 +144,30 @@ nonisolated enum RemoteTerminalOwnership {
     static func isReconnectable(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> Bool {
         info.state == .running && isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
     }
+
+    /// Waiting to be reconnected: this app's own running interactive
+    /// terminal that no other client controls and no Tab here shows. The one
+    /// rule behind the Remote Terminals list's Disconnected group and
+    /// `batty remote list --disconnected`.
+    static func listsAsDisconnected(_ info: TerminalInfo, myKeyHash: String?, myClient: String, shownHere: Bool) -> Bool {
+        isReconnectable(info, myKeyHash: myKeyHash, myClient: myClient)
+            && isDisconnected(info, myKeyHash: myKeyHash)
+            && !shownHere
+            && info.purpose == .interactive
+    }
+
+    /// The candidate with the newest input, else output, else creation;
+    /// ties go to the smaller id, so the pick is deterministic.
+    static func newestDisconnected<T>(_ candidates: [T], info: (T) -> TerminalInfo) -> T? {
+        func activity(_ terminal: TerminalInfo) -> Date {
+            terminal.lastInputAt ?? terminal.lastOutputAt ?? terminal.createdAt
+        }
+        return candidates.min { lhs, rhs in
+            let (a, b) = (info(lhs), info(rhs))
+            let (da, db) = (activity(a), activity(b))
+            return da != db ? da > db : a.id < b.id
+        }
+    }
 }
 
 /// The one rule for which role an attach to an existing terminal takes:

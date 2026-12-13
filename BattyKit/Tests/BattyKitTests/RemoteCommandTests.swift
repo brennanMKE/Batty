@@ -12,6 +12,26 @@ nonisolated struct RemoteCommandParsingTests {
         #expect(command.json)
     }
 
+    @Test func listParsesFilters() throws {
+        let command = try RemoteListCommand.parse(["--disconnected", "--own", "--tag", "a", "--tag", "b"])
+        #expect(command.request == RemoteListRequest(disconnected: true, own: true, tags: ["a", "b"]))
+        #expect(try RemoteListCommand.parse([]).request == RemoteListRequest())
+    }
+
+    @Test func attachNeedsExactlyOneOfIDOrLast() throws {
+        #expect(throws: (any Error).self) { try RemoteAttachCommand.parse(["t1", "--last"]) }
+        #expect(throws: (any Error).self) { try RemoteAttachCommand.parse([]) }
+        let last = try RemoteAttachCommand.parse(["--last", "--observe"])
+        #expect(last.last)
+        #expect(last.id == nil)
+        #expect(try RemoteAttachCommand.parse(["t1"]).id == "t1")
+    }
+
+    @Test func openParsesRepeatedTags() throws {
+        #expect(try RemoteOpenCommand.parse(["--tag", "build", "--tag", "ci"]).request().tags == ["build", "ci"])
+        #expect(try RemoteOpenCommand.parse([]).request().tags == nil)
+    }
+
     @Test func listParsesServer() throws {
         let command = try RemoteListCommand.parse(["--server", "gordon"])
         #expect(command.server == "gordon")
@@ -150,5 +170,14 @@ nonisolated struct RemoteCLIExitCodeTests {
             purpose: "agent", creator: "Batty", controlledHere: false, controlled: true, observerCount: 0,
             createdAt: "2026-12-10T00:00:00Z", lastOutputAt: nil, lastInputAt: nil, lastAttentionAt: nil, attention: "none", labels: [:], openTabID: nil)
         #expect(RemoteCLI.listText(RemoteListReply(terminals: [terminal], errors: [])) == "gordon\tt1\texited(2)\tother\tzsh make\t/src\n")
+    }
+
+    @Test func listTextShowsDisconnected() {
+        let terminal = RemoteTerminalPayload(
+            server: "gordon", id: "t1", title: "zsh", workingDirectory: "/src", command: nil, state: "running", exitCode: nil,
+            purpose: "interactive", creator: "Batty", controlledHere: true, controlled: true, observerCount: 0,
+            createdAt: "2026-12-10T00:00:00Z", lastOutputAt: nil, lastInputAt: nil, lastAttentionAt: nil, attention: "none", labels: [:], openTabID: nil,
+            own: true, disconnected: true)
+        #expect(RemoteCLI.listText(RemoteListReply(terminals: [terminal], errors: [])) == "gordon\tt1\trunning\tdisconnected\tzsh\t/src\n")
     }
 }

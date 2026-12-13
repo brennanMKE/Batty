@@ -110,7 +110,9 @@ nonisolated enum RemoteCLI {
     static func listText(_ reply: RemoteListReply) -> String {
         lines(reply.terminals.map { terminal in
             let state = terminal.state == "exited" ? "exited(\(terminal.exitCode.map(String.init) ?? "?"))" : terminal.state
-            let controller = terminal.controlledHere ? "here" : terminal.controlled ? "other" : "-"
+            // A stale control of this Mac's own, left by a quit, still reads
+            // as controlledHere, so disconnected is checked first.
+            let controller = terminal.disconnected == true ? "disconnected" : terminal.controlledHere ? "here" : terminal.controlled ? "other" : "-"
             return [terminal.server, terminal.id, state, controller, terminal.title, terminal.workingDirectory ?? "-"]
         })
     }
@@ -165,18 +167,35 @@ extension RemoteServersCommand: CapabilitiesDescribable {
 struct RemoteListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
-        abstract: "List terminals on paired servers: server, id, state, controller (here, other or -), title and cwd, tab-separated.",
-        discussion: "Every paired server unless --server is given. A server that can't be read is reported on stderr; the others still list. --json adds purpose, creator, labels, attention, observer count, lastOutputAt, lastInputAt and the Tab here showing it."
+        abstract: "List terminals on paired servers: server, id, state, controller (here, other, disconnected or -), title and cwd, tab-separated.",
+        discussion: "Every paired server unless --server is given. A server that can't be read is reported on stderr; the others still list. --json adds purpose, creator, labels, attention, observer count, lastOutputAt, lastInputAt and the Tab here showing it, plus client, tags, and own and disconnected (present only when true)."
     )
+
+    nonisolated static let disconnectedHelp = "Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (as the Remote Terminals list's Disconnected group)."
+    nonisolated static let ownHelp = "Only terminals this app started."
+    nonisolated static let tagHelp = "Only terminals with this tag; repeat to require several."
 
     @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteCLI.serverHelp))
     var server: String?
 
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteListCommand.disconnectedHelp))
+    var disconnected = false
+
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteListCommand.ownHelp))
+    var own = false
+
+    @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteListCommand.tagHelp))
+    var tag: [String] = []
+
     @Flag(name: .long, help: "Emit JSON (terminals and per-server errors).")
     var json = false
 
+    nonisolated var request: RemoteListRequest {
+        RemoteListRequest(server: server, disconnected: disconnected ? true : nil, own: own ? true : nil, tags: tag.isEmpty ? nil : tag)
+    }
+
     nonisolated func run() throws {
-        let reply: RemoteListReply = try RemoteCLI.send(XPCVerb.remoteList, RemoteListRequest(server: server), json: json)
+        let reply: RemoteListReply = try RemoteCLI.send(XPCVerb.remoteList, request, json: json)
         if json { try RemoteCLI.printJSON(reply) } else { print(RemoteCLI.listText(reply), terminator: "") }
         RemoteCLI.printServerErrors(reply.errors)
     }
@@ -184,7 +203,13 @@ struct RemoteListCommand: ParsableCommand {
 
 extension RemoteListCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
-        CapabilitiesInputSchemaPayload(properties: ["server": serverProperty, "json": jsonFlagProperty("terminals and per-server errors")])
+        CapabilitiesInputSchemaPayload(properties: [
+            "server": serverProperty,
+            "disconnected": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--disconnected"], type: "boolean", description: disconnectedHelp, required: false, defaultValue: "false"),
+            "own": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--own"], type: "boolean", description: ownHelp, required: false, defaultValue: "false"),
+            "tag": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tag"], type: "array", description: tagHelp, required: false),
+            "json": jsonFlagProperty("terminals and per-server errors"),
+        ])
     }
 }
 
@@ -303,6 +328,9 @@ struct RemoteOpenCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteOpenCommand.creatorOnlyHelp))
     var creatorOnly = false
 
+    @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteOpenCommand.tagHelp))
+    var tag: [String] = []
+
     @Flag(name: .long, help: "Emit JSON (server, terminalID, sessionID, paneID, tabID, role, usage).")
     var json = false
 
@@ -313,6 +341,7 @@ struct RemoteOpenCommand: ParsableCommand {
     nonisolated static let reasonHelp = "Why the agent needs it, shown with the name."
     nonisolated static let agentHelp = "Your agent's name, e.g. claude (default agent)."
     nonisolated static let creatorOnlyHelp = "Ask the person before they Take Over."
+    nonisolated static let tagHelp = "Tag the terminal (a-z, 0-9, '.', '_', '-'; up to 64 bytes); repeat for several, at most 32 with the agent tags."
 
     nonisolated var agentTerminal: [String: String]? {
         guard name != nil || reason != nil || agent != nil || creatorOnly else { return nil }
@@ -322,7 +351,7 @@ struct RemoteOpenCommand: ParsableCommand {
     nonisolated func request() throws -> RemoteOpenRequest {
         RemoteOpenRequest(server: server, workingDirectory: cwd, command: command.isEmpty ? nil : ShellCommandJoiner.join(command),
                           paneID: try RemoteCLI.paneID(pane), split: split,
-                          agentTerminal: agentTerminal)
+                          agentTerminal: agentTerminal, tags: tag.isEmpty ? nil : tag)
     }
 
     nonisolated func run() throws {
@@ -344,6 +373,7 @@ extension RemoteOpenCommand: CapabilitiesDescribable {
             "reason": CapabilitiesPropertyPayload(cliKind: .option, names: ["--reason"], type: "string", description: reasonHelp, required: false),
             "agent": CapabilitiesPropertyPayload(cliKind: .option, names: ["--agent"], type: "string", description: agentHelp, required: false),
             "creatorOnly": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--creator-only"], type: "boolean", description: creatorOnlyHelp, required: false),
+            "tag": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tag"], type: "array", description: tagHelp, required: false),
             "json": jsonFlagProperty("server, terminalID, sessionID, paneID, tabID, role, usage"),
             "command": CapabilitiesPropertyPayload(cliKind: .positional, type: "array", description: "A command to run instead of the shell, after --.", required: false),
         ])
@@ -357,8 +387,15 @@ struct RemoteAttachCommand: ParsableCommand {
         discussion: "Controller needs \"Let agents open remote terminals as controller\" in Settings; --observe doesn't. Close the Tab (tab close) to detach; the terminal keeps running."
     )
 
+    nonisolated static let lastHelp = "Instead of an id, reconnect the disconnected terminal with the newest input or output."
+    nonisolated static let bothMessage = "give a terminal id or --last, not both"
+    nonisolated static let neitherMessage = "give a terminal id or --last"
+
     @Argument(help: "Terminal id (from remote list).")
-    var id: String
+    var id: String?
+
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteAttachCommand.lastHelp))
+    var last = false
 
     @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteCLI.serverHelp))
     var server: String?
@@ -375,8 +412,14 @@ struct RemoteAttachCommand: ParsableCommand {
     @Flag(name: .long, help: "Emit JSON (server, terminalID, sessionID, paneID, tabID, role).")
     var json = false
 
+    nonisolated func validate() throws {
+        if id != nil, last { throw ValidationError(Self.bothMessage) }
+        if id == nil, !last { throw ValidationError(Self.neitherMessage) }
+    }
+
     nonisolated func run() throws {
-        let request = RemoteAttachRequest(server: server, terminalID: id, observe: observe, paneID: try RemoteCLI.paneID(pane), split: split)
+        let request = RemoteAttachRequest(server: server, terminalID: id, observe: observe, paneID: try RemoteCLI.paneID(pane), split: split,
+                                          last: last ? true : nil)
         let reply: RemoteTabReply = try RemoteCLI.send(XPCVerb.remoteAttach, request, json: json)
         if json { try RemoteCLI.printJSON(reply) } else { print(reply.terminalID) }
     }
@@ -385,13 +428,16 @@ struct RemoteAttachCommand: ParsableCommand {
 extension RemoteAttachCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "id": idProperty,
+            "id": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Terminal id (from remote list). Required unless --last.", required: false),
+            "last": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--last"], type: "boolean", description: lastHelp, required: false, defaultValue: "false"),
             "server": serverProperty,
             "observe": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--observe"], type: "boolean", description: "Open read-only, as an observer.", required: false, defaultValue: "false"),
             "pane": paneProperty,
             "split": splitProperty,
             "json": jsonFlagProperty("server, terminalID, sessionID, paneID, tabID, role"),
-        ], required: ["id"])
+        ], conflicts: [
+            .exactlyOne(["id", "last"], description: neitherMessage),
+        ])
     }
 }
 

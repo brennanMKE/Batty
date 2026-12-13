@@ -54,6 +54,18 @@ public nonisolated enum BelfryTerminalTags {
         return sanitized([projectPrefix + slug])
     }
 
+    /// Why the tags a person typed can't be sent beside the tags Batty adds
+    /// (`own`), or nil. Batty's tags count toward the 32-tag limit, so a
+    /// tag past it is refused rather than dropped.
+    public static func problem(userTags: [String], adding own: [String]) -> String? {
+        TerminalTags.problem(with: own + userTags)
+    }
+
+    /// `own` and `user` as one tag set; call only after `problem` is nil.
+    public static func withUserTags(_ own: [String], _ user: [String]) -> [String] {
+        TerminalTags.normalized(own + user)
+    }
+
     /// Drops tags that break Belfry's rules, then unique, sorted, at most 32.
     public static func sanitized(_ tags: some Sequence<String>) -> [String] {
         Array(TerminalTags.normalized(tags.filter(TerminalTags.isValid)).prefix(TerminalTags.maxCount))

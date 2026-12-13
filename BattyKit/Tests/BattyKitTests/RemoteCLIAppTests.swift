@@ -47,9 +47,11 @@ final class RemoteCLIFixture {
     var pane: PaneRuntime { store.sessions[0].tree.allPanes[0] }
 
     static func terminal(_ id: String, state: TerminalState = .running, creator: TerminalCreator? = .device(name: "Batty", keyHash: me),
-                         client: String? = "batty", controlledBy: TerminalCreator? = nil) -> TerminalInfo {
-        TerminalInfo(id: id, title: "zsh", workingDirectory: "/src", command: "make", createdAt: now, lastOutputAt: now, columns: 120, rows: 40,
-                     controlledBy: controlledBy, state: state, creator: creator, client: client, purpose: .agent)
+                         client: String? = "batty", controlledBy: TerminalCreator? = nil, purpose: TerminalPurpose = .agent,
+                         controller: String? = nil, tags: [String] = [], lastInputAt: Date? = nil, lastOutputAt: Date? = now) -> TerminalInfo {
+        TerminalInfo(id: id, title: "zsh", workingDirectory: "/src", command: "make", createdAt: now, lastOutputAt: lastOutputAt, columns: 120, rows: 40,
+                     controller: controller, controlledBy: controlledBy, state: state, creator: creator, client: client, tags: tags,
+                     purpose: purpose, lastInputAt: lastInputAt)
     }
 
     func list(_ terminals: [TerminalInfo], on server: GatewayPairedServer = gordon) {

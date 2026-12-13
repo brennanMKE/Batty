@@ -93,4 +93,46 @@ nonisolated struct RemoteTerminalOwnershipTests {
         #expect(RemoteSlotOrigin.of(.local(client: "kolo")) == .server)
         #expect(RemoteSlotOrigin.of(nil) == .server)
     }
+
+    // MARK: - Disconnected (#0947)
+
+    private func candidate(
+        _ id: String = "t", creator: TerminalCreator? = .device(name: "Mac", keyHash: myKey), client: String? = "batty", controller: String? = nil,
+        controlledBy: TerminalCreator? = nil, state: TerminalState = .running, purpose: TerminalPurpose = .interactive,
+        createdAt: Date = Date(timeIntervalSince1970: 0), lastOutputAt: Date? = nil, lastInputAt: Date? = nil
+    ) -> TerminalInfo {
+        TerminalInfo(
+            id: id, title: "zsh", createdAt: createdAt, lastOutputAt: lastOutputAt, columns: 80, rows: 24, controller: controller,
+            controlledBy: controlledBy, state: state, creator: creator, client: client, purpose: purpose, lastInputAt: lastInputAt)
+    }
+
+    private func listsAsDisconnected(_ info: TerminalInfo, shownHere: Bool = false) -> Bool {
+        RemoteTerminalOwnership.listsAsDisconnected(info, myKeyHash: Self.myKey, myClient: "batty", shownHere: shownHere)
+    }
+
+    @Test func listsAsDisconnectedNeedsInteractiveOwnRunningUncontrolledUnshown() {
+        #expect(listsAsDisconnected(candidate()))
+        #expect(listsAsDisconnected(candidate(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: Self.myKey))))
+        #expect(!listsAsDisconnected(candidate(), shownHere: true))
+        #expect(!listsAsDisconnected(candidate(purpose: .agent)))
+        #expect(!listsAsDisconnected(candidate(state: .exited(code: 0))))
+        #expect(!listsAsDisconnected(candidate(controller: "Joe", controlledBy: .device(name: "Joe", keyHash: Self.otherKey))))
+        #expect(!listsAsDisconnected(candidate(creator: .device(name: "Joe", keyHash: Self.otherKey))))
+        #expect(!listsAsDisconnected(candidate(client: "agora")))
+    }
+
+    @Test func newestDisconnectedPrefersInputThenOutputThenCreated() {
+        let t0 = Date(timeIntervalSince1970: 1000)
+        let pick = { (list: [TerminalInfo]) in RemoteTerminalOwnership.newestDisconnected(list) { $0 }?.id }
+        #expect(pick([]) == nil)
+        #expect(pick([
+            candidate("output", lastOutputAt: t0.addingTimeInterval(50)),
+            candidate("input", lastOutputAt: t0.addingTimeInterval(500), lastInputAt: t0.addingTimeInterval(60)),
+        ]) == "input")
+        #expect(pick([
+            candidate("created", createdAt: t0.addingTimeInterval(10)),
+            candidate("output", lastOutputAt: t0.addingTimeInterval(5)),
+        ]) == "created")
+        #expect(pick([candidate("b", createdAt: t0), candidate("a", createdAt: t0)]) == "a")
+    }
 }

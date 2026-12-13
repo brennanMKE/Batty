@@ -98,9 +98,9 @@ The server decides what each paired Mac may do: for example, a Mac may be allowe
 The `batty remote` commands work with remote terminals from a shell or an agent. In Batty Beta the command is `batty-beta`.
 
 - `batty remote servers` lists the Paired Servers.
-- `batty remote list` lists the terminals on each server, and `batty remote usage` shows how many are running against the server's limits.
+- `batty remote list` lists the terminals on each server, and `batty remote usage` shows how many are running against the server's limits. `batty remote list --disconnected` lists only the ones waiting to be reconnected, as the Disconnected group does; `--own` lists only this app's terminals, and `--tag` only those with a tag.
 - `batty remote output <id>` prints the end of a terminal's output.
-- `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it.
+- `batty remote open` opens a new terminal on a server in a Tab (`--cwd` is a folder on the server). `--tag` tags it. Terminals opened with `batty remote open` are agent terminals, so they aren't listed as disconnected. `batty remote attach <id>` opens an existing one in a Tab; add `--observe` to observe it. `batty remote attach --last` reconnects the disconnected terminal used most recently.
 - `batty remote terminate <id>` ends a terminal and removes it from the server's list.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.

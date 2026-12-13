@@ -136,42 +136,66 @@ extension AppStateStore {
         }
     }
 
+    typealias RemoteCLILoaded = (server: RemoteServerRef, terminals: Result<[TerminalInfo], GatewayCallError>, keyHash: String?)
+
+    /// Each server's terminals and this Mac's device key hash there, read in
+    /// parallel and returned in `servers` order. A failed device read leaves
+    /// the key hash nil.
+    func remoteCLILoad(servers: [RemoteServerRef]) async -> [RemoteCLILoaded] {
+        let calls = remoteCalls
+        let results = await withTaskGroup(of: RemoteCLILoaded.self) { group in
+            for server in servers {
+                group.addTask {
+                    async let terminals = RemoteTerminalQuery.terminals(calls, server.target)
+                    async let device = RemoteTerminalQuery.device(calls, server.target)
+                    return (server, await terminals, try? await device.get().keyHash)
+                }
+            }
+            var all: [RemoteCLILoaded] = []
+            for await result in group { all.append(result) }
+            return all
+        }
+        return servers.compactMap { server in results.first { $0.server.pin == server.pin } }
+    }
+
+    /// The terminals on one server that `remote list --disconnected` lists
+    /// and `remote attach --last` picks from.
+    static func remoteCLIDisconnected(_ list: [TerminalInfo], pin: String, keyHash: String?, client: String, open: [OpenRemoteTab]) -> [TerminalInfo] {
+        list.filter { terminal in
+            let shown = open.contains { $0.pin == pin && $0.terminalID == terminal.id }
+            return RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: keyHash, myClient: client, shownHere: shown)
+        }
+    }
+
     func remoteListForCLI(_ request: RemoteListRequest) async -> Result<RemoteListReply, RemoteErrorPayload> {
         let servers: [RemoteServerRef]
         switch await remoteCLIServers(named: request.server) {
         case .failure(let refusal): return .failure(refusal)
         case .success(let list): servers = list
         }
-        let calls = remoteCalls
-        typealias Loaded = (pin: String, terminals: Result<[TerminalInfo], GatewayCallError>, keyHash: String?)
-        let results = await withTaskGroup(of: Loaded.self) { group in
-            for server in servers {
-                group.addTask {
-                    async let terminals = RemoteTerminalQuery.terminals(calls, server.target)
-                    async let device = RemoteTerminalQuery.device(calls, server.target)
-                    return (server.pin, await terminals, try? await device.get().keyHash)
-                }
-            }
-            var all: [Loaded] = []
-            for await result in group { all.append(result) }
-            return all
-        }
         let open = remoteCLIOpenTabs()
+        let client = belfryClientName
         var terminals: [RemoteTerminalPayload] = []
         var errors: [RemoteServerErrorPayload] = []
-        for server in servers {
-            guard let loaded = results.first(where: { $0.pin == server.pin }) else { continue }
+        for loaded in await remoteCLILoad(servers: servers) {
+            let server = loaded.server
             switch loaded.terminals {
             case .success(let list):
                 terminals += RemoteTerminalListModel.sorted(list).map { terminal in
                     let tab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
                     let controlledHere = tab?.isController == true || loaded.keyHash.map(terminal.isControlled(byDevice:)) == true
-                    return Self.remoteTerminalPayload(terminal, server: server, controlledHere: controlledHere, openTabID: tab?.tabID)
+                    return Self.remoteTerminalPayload(terminal, server: server, controlledHere: controlledHere, openTabID: tab?.tabID,
+                                                      myKeyHash: loaded.keyHash, myClient: client)
                 }
             case .failure(let error):
                 errors.append(RemoteServerErrorPayload(server: server.name, error: remoteError(error, .list, server)))
             }
         }
+        // Filtered here rather than with Belfry's `?tag=`: the full list is
+        // needed anyway for ownership and the open-Tab marks.
+        if request.disconnected == true { terminals.removeAll { $0.disconnected != true } }
+        if request.own == true { terminals.removeAll { $0.own != true } }
+        if let tags = request.tags, !tags.isEmpty { terminals.removeAll { !TerminalTags.matches($0.tags ?? [], tags) } }
         logger.info("remote list: \(terminals.count, privacy: .public) terminals, \(errors.count, privacy: .public) servers failed")
         return .success(RemoteListReply(terminals: terminals, errors: errors))
     }
@@ -244,6 +268,11 @@ extension AppStateStore {
         case .failure(let refusal): return .failure(refusal)
         case .success(let labels): agentLabels = labels
         }
+        let ownTags = agentLabels.map { BelfryTerminalTags.agent($0.agent) } ?? []
+        let userTags = request.tags ?? []
+        if let problem = BelfryTerminalTags.problem(userTags: userTags, adding: ownTags) {
+            return .failure(.local("invalid-request", "--tag: \(problem)"))
+        }
         let server: RemoteServerRef
         if let typed = request.server {
             switch await remoteCLIServers(named: typed) {
@@ -275,7 +304,7 @@ extension AppStateStore {
             workingDirectory: request.workingDirectory, command: request.command, columns: 80, rows: 24,
             labels: agentLabels.map { RemoteAgentLabels.createLabels(name: $0.name, reason: $0.reason, agent: $0.agent) } ?? [:],
             controllerPolicy: agentLabels?.creatorOnly == true ? .creatorOnly : .any, purpose: .agent,
-            client: belfryClientName, tags: agentLabels.map { BelfryTerminalTags.agent($0.agent) } ?? [])
+            client: belfryClientName, tags: BelfryTerminalTags.withUserTags(ownTags, userTags))
         let created: TerminalInfo
         let usage: TerminalUsage?
         do {
@@ -300,36 +329,76 @@ extension AppStateStore {
 
     func remoteAttachForCLI(_ request: RemoteAttachRequest) async -> Result<RemoteTabReply, RemoteErrorPayload> {
         if let refusal = remoteCLIRefusal() { return .failure(refusal) }
+        let last = request.last == true
+        if last, request.terminalID != nil {
+            return .failure(.local("invalid-request", "give a terminal id or --last, not both"))
+        }
+        if !last, request.terminalID == nil {
+            return .failure(.local("invalid-request", "give a terminal id or --last"))
+        }
         if !request.observe, !SettingsPreference.remoteAgentControlEnabled(defaults: preferences) {
             return .failure(.local(RemoteErrorPayload.agentControlOffKind, Self.remoteAgentControlOffMessage))
         }
-        let server: RemoteServerRef
-        switch await remoteCLILocate(terminalID: request.terminalID, server: request.server) {
+        let located: Result<(RemoteServerRef, TerminalInfo), RemoteErrorPayload>
+        if let id = request.terminalID {
+            located = await remoteCLILocate(terminalID: id, server: request.server)
+        } else {
+            located = await remoteCLILocateLast(server: request.server)
+        }
+        switch located {
         case .failure(let refusal): return .failure(refusal)
-        case .success(let (found, info)):
-            // Every control claim on an agent terminal must be the person's:
-            // the input owner is derived from them.
-            if !request.observe, let agent = RemoteAgentLabels.of(info) {
-                return .failure(.local(Self.remoteAgentTerminalKind, "\(agent.name) is an agent terminal: attach with --observe; the person takes over from its Tab"))
+        case .success(let (server, info)): return await remoteCLIAttach(server: server, info: info, request: request)
+        }
+    }
+
+    /// `remote attach --last`: the newest disconnected terminal on the
+    /// paired servers, or on `--server`.
+    private func remoteCLILocateLast(server typed: String?) async -> Result<(RemoteServerRef, TerminalInfo), RemoteErrorPayload> {
+        let servers: [RemoteServerRef]
+        switch await remoteCLIServers(named: typed) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let list): servers = list
+        }
+        let open = remoteCLIOpenTabs()
+        var candidates: [(RemoteServerRef, TerminalInfo)] = []
+        var failed: [RemoteServerRef] = []
+        for loaded in await remoteCLILoad(servers: servers) {
+            switch loaded.terminals {
+            case .success(let list):
+                candidates += Self.remoteCLIDisconnected(list, pin: loaded.server.pin, keyHash: loaded.keyHash, client: belfryClientName, open: open)
+                    .map { (loaded.server, $0) }
+            case .failure:
+                failed.append(loaded.server)
             }
-            if !request.observe {
-                // Only this app's own terminals are attached as controller;
-                // without the device's key that can't be checked.
-                switch await RemoteTerminalQuery.device(remoteCalls, found.target) {
-                case .failure(let error):
-                    return .failure(remoteError(error, .device, found))
-                case .success(let device):
-                    if !RemoteTerminalOwnership.isOwn(info, myKeyHash: device.keyHash, myClient: belfryClientName) {
-                        return .failure(.local(RemoteErrorPayload.notOwnTerminalKind, "terminal \(request.terminalID) wasn't started from this app: attach with --observe"))
-                    }
+        }
+        if let pick = RemoteTerminalOwnership.newestDisconnected(candidates, info: \.1) { return .success(pick) }
+        var message = "no disconnected terminal to reconnect"
+        if !failed.isEmpty { message += " (couldn't read \(failed.map(\.name).joined(separator: ", ")))" }
+        return .failure(.local(RemoteErrorPayload.nothingToReconnectKind, message))
+    }
+
+    private func remoteCLIAttach(server: RemoteServerRef, info: TerminalInfo, request: RemoteAttachRequest) async -> Result<RemoteTabReply, RemoteErrorPayload> {
+        // Every control claim on an agent terminal must be the person's:
+        // the input owner is derived from them.
+        if !request.observe, let agent = RemoteAgentLabels.of(info) {
+            return .failure(.local(Self.remoteAgentTerminalKind, "\(agent.name) is an agent terminal: attach with --observe; the person takes over from its Tab"))
+        }
+        if !request.observe {
+            // Only this app's own terminals are attached as controller;
+            // without the device's key that can't be checked.
+            switch await RemoteTerminalQuery.device(remoteCalls, server.target) {
+            case .failure(let error):
+                return .failure(remoteError(error, .device, server))
+            case .success(let device):
+                if !RemoteTerminalOwnership.isOwn(info, myKeyHash: device.keyHash, myClient: belfryClientName) {
+                    return .failure(.local(RemoteErrorPayload.notOwnTerminalKind, "terminal \(info.id) wasn't started from this app: attach with --observe"))
                 }
             }
-            server = found
         }
         guard let (_, pane) = remoteTargetPane(paneID: request.paneID), pane.kind == .terminal else {
             return .failure(.local(RemoteErrorPayload.noTerminalPaneKind, request.paneID.map { "no terminal pane \($0)" } ?? "no terminal pane to open the Tab in"))
         }
-        return remoteCLIOpenTab(server: server, terminalID: request.terminalID, role: request.observe ? .observer : .controller, paneID: pane.id, split: request.split)
+        return remoteCLIOpenTab(server: server, terminalID: info.id, role: request.observe ? .observer : .controller, paneID: pane.id, split: request.split)
     }
 
     func remoteTerminateForCLI(_ request: RemoteTerminateRequest) async -> Result<RemoteTerminateReply, RemoteErrorPayload> {
@@ -465,7 +534,8 @@ extension AppStateStore {
         date.formatted(.iso8601)
     }
 
-    static func remoteTerminalPayload(_ terminal: TerminalInfo, server: RemoteServerRef, controlledHere: Bool, openTabID: UUID?) -> RemoteTerminalPayload {
+    static func remoteTerminalPayload(_ terminal: TerminalInfo, server: RemoteServerRef, controlledHere: Bool, openTabID: UUID?,
+                                      myKeyHash: String?, myClient: String) -> RemoteTerminalPayload {
         let (state, exitCode) = stateFields(terminal.state)
         let creator: String? = switch terminal.creator {
         case .device(let name, _)?: name
@@ -479,7 +549,10 @@ extension AppStateStore {
             observerCount: terminal.observerCount, createdAt: iso8601(terminal.createdAt),
             lastOutputAt: terminal.lastOutputAt.map(iso8601), lastInputAt: terminal.lastInputAt.map(iso8601),
             lastAttentionAt: terminal.lastAttentionAt.map(iso8601), attention: terminal.attention.level.rawValue,
-            labels: terminal.labels, openTabID: openTabID
+            labels: terminal.labels, openTabID: openTabID,
+            client: terminal.client, tags: terminal.tags.isEmpty ? nil : terminal.tags,
+            own: RemoteTerminalOwnership.isOwn(terminal, myKeyHash: myKeyHash, myClient: myClient) ? true : nil,
+            disconnected: RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKeyHash, myClient: myClient, shownHere: openTabID != nil) ? true : nil
         )
     }
 }

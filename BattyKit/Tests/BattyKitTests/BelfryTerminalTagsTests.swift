@@ -64,4 +64,14 @@ nonisolated struct BelfryTerminalTagsTests {
         #expect(sanitized == Array(valid.prefix(32)))
         #expect(!sanitized.contains("UPPER") && !sanitized.contains(tooLong))
     }
+
+    @Test func problemCountsAgentTagsTowardThe32Limit() {
+        let thirty = (0..<30).map { "t\($0)" }
+        let own = BelfryTerminalTags.agent("codex")
+        #expect(BelfryTerminalTags.problem(userTags: thirty, adding: own) == nil)
+        #expect(BelfryTerminalTags.problem(userTags: thirty + ["t30"], adding: own) != nil)
+        #expect(BelfryTerminalTags.problem(userTags: ["agent"], adding: own) == nil)
+        #expect(BelfryTerminalTags.problem(userTags: ["Bad Tag"], adding: []) != nil)
+        #expect(BelfryTerminalTags.withUserTags(own, ["build", "agent"]) == ["agent", "agent.codex", "build"])
+    }
 }
