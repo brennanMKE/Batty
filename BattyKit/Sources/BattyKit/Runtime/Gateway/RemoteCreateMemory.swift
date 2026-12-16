@@ -1,15 +1,17 @@
 // RemoteCreateMemory.swift
 
 import Foundation
+import GatewayProtocol
 
 /// The server and folder last used to create a remote terminal from this
-/// Mac, and the default server the user chose in Settings. Device state:
-/// never synced.
+/// Mac, and the default server. Device state: never synced. The default
+/// server's pin mirrors the default in this Mac's shared Belfry client
+/// store, written from each `.servers` reply that says which it is.
 nonisolated enum RemoteCreateMemory {
     static let lastServerPinKey = "co.sstools.Batty.remoteTerminals.lastServerPin"
     static let lastFolderByServerKey = "co.sstools.Batty.remoteTerminals.lastFolderByServer"
 
-    static let defaultServerPinKey = "co.sstools.Batty.remoteTerminals.defaultServerPin"
+    static let defaultServerPinKey = GatewayPairedServer.defaultServerPinKey
 
     /// Nil for a missing or empty value, so an `@AppStorage` `""` reads as no default.
     static func defaultServerPin(_ defaults: UserDefaults) -> String? {
@@ -24,6 +26,13 @@ nonisolated enum RemoteCreateMemory {
         } else if defaults.object(forKey: defaultServerPinKey) != nil {
             defaults.removeObject(forKey: defaultServerPinKey)
         }
+    }
+
+    /// Mirrors the default from a `.servers` list. A list from a gateway that doesn't say
+    /// which is the default (no server carries `isDefault`) leaves the mirror as it is.
+    static func mirrorDefault(from list: [GatewayPairedServer], defaults: UserDefaults) {
+        guard list.contains(where: { $0.isDefault != nil }) else { return }
+        setDefaultServerPin(list.first { $0.isDefault == true }?.pin, defaults: defaults)
     }
 
     static func lastServerPin(_ defaults: UserDefaults) -> String? {

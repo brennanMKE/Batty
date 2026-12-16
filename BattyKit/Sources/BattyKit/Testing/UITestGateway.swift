@@ -93,7 +93,8 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             pin: pin, name: Self.serverName, pairedAt: fixed, lastConnectedAt: nil,
             addresses: [GatewayServerAddress(kind: .manual, host: "uitest.invalid", port: 4100)], lastWorkingAddress: nil,
             shortName: Self.serverName,
-            details: GatewayServerDetails(serverVersion: "uitest", platform: nil, capabilities: Self.capabilities, learnedAt: fixed))
+            details: GatewayServerDetails(serverVersion: "uitest", platform: nil, capabilities: Self.capabilities, learnedAt: fixed),
+            isDefault: true)
         serverInfo = ServerInfo(name: Self.serverName, serverVersion: "uitest", keyHash: pin, capabilities: Self.capabilities)
         device = DeviceInfo(deviceName: Self.deviceName, keyHash: Self.deviceKeyHash, permissions: ["controlOwn", "observeOthers", "observeLocal"])
         func terminal(_ id: String, age: TimeInterval, controller: String? = nil, controlledBy: TerminalCreator? = nil,
@@ -146,7 +147,7 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             return .success(.terminals(listed.filter { info in labels.allSatisfy { info.labels[$0.key] == $0.value } }))
         case .terminalStatuses:
             return .success(.terminalStatuses([]))
-        case .networkChanged, .discoveryStart, .discoveryStop, .signOut:
+        case .networkChanged, .discoveryStart, .discoveryStop, .signOut, .setDefault:
             return .success(.done)
         case .forget(_, let id):
             lock.withLock { terminals.removeAll { $0.id == id && $0.state != .running } }

@@ -315,8 +315,13 @@ nonisolated final class RelayHarness: @unchecked Sendable {
         self.dataClock = dataClock
         let identity = try DeviceIdentity.ephemeral(name: "gateway")
         self.identity = identity
-        if seed {
+        if seed, let seedAddress {
             try folder.store().save(PairedDevice(pin: Self.serverPin, name: "mini", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: seedAddress)
+        } else if seed {
+            // Paired by another client with a URL Batty can't use: no address at all.
+            try folder.clientStore.updateHosts { hosts in
+                hosts.upsert(PairedHost(name: "mini", url: URL(string: "http://mini.invalid")!, keyHash: Self.serverPin.hex, pairedAt: Date(timeIntervalSince1970: 1_800_000_000)))
+            }
         }
         let folder = folder
         let key: GatewayLoadedKey = if let keyFailure {

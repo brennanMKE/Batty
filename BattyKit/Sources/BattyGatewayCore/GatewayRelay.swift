@@ -114,7 +114,7 @@ public nonisolated struct GatewayRelay: Sendable {
             .afterAnyTransportError
         case .create, .terminate, .forget:
             .onlyIfNothingWasSent
-        case .servers, .rename, .remove, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
+        case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut:
             .notRelayed
         }
@@ -167,6 +167,8 @@ public nonisolated struct GatewayRelay: Sendable {
                 guard store.server(pin: pin) != nil else { throw .notPaired(pin: pin.hex) }
                 try store.remove(pin: pin)
             }
+        case .setDefault(let pinHex):
+            return storeOnly(call, pinHex ?? "") { () throws(GatewayCallError) in try store.setDefault(pin: pinHex.map { KeyPin(hex: $0) }) }
         case .pairStart, .pairSubmitPIN, .pairCancel:
             return .failure(.other("pairing calls are handled by GatewayPairings"))
         case .dataRequest, .networkChanged:
@@ -270,7 +272,7 @@ public nonisolated struct GatewayRelay: Sendable {
 
     private func run(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
         switch call {
-        case .servers, .rename, .remove, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
+        case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut:
             return .servers(store.servers())
         case .info:

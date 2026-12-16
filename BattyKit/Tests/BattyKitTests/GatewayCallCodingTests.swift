@@ -193,6 +193,22 @@ nonisolated struct GatewayCallCodingTests {
         }
     }
 
+    @Test func setDefaultRoundTrips() throws {
+        for call in [GatewayCall.setDefault(pin: "aa11"), .setDefault(pin: nil)] {
+            #expect(try roundTrip(call) == call)
+            #expect(call.kind == "setDefault")
+            #expect(call.target == nil)
+        }
+        let server = GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Self.date, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "mini", isDefault: true)
+        #expect(try roundTrip(server) == server)
+    }
+
+    @Test func pairedServerWithoutIsDefaultDecodes() throws {
+        let json = #"{"pin":"aa11","name":"mini","pairedAt":"2027-01-15T08:00:00Z","addresses":[],"shortName":"mini"}"#
+        let server = try BelfryJSON.decoder().decode(GatewayPairedServer.self, from: Data(json.utf8))
+        #expect(server.isDefault == nil)
+    }
+
     @Test func pairedServerWithoutShortNameDecodes() throws {
         let json = #"{"pin":"aa11","name":"mini","pairedAt":"2027-01-15T08:00:00Z","addresses":[]}"#
         let server = try BelfryJSON.decoder().decode(GatewayPairedServer.self, from: Data(json.utf8))

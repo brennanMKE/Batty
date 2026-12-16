@@ -174,6 +174,65 @@ nonisolated struct GatewayKeyLoaderTests {
         #expect(enclaveInfo.pin == info.pin)
     }
 
+    private final class SharedFolder {
+        let root: URL
+        let store: BelfryClientStore
+
+        init() {
+            root = FileManager.default.temporaryDirectory.appending(path: "GatewayKeyLoaderTests-shared-\(UUID().uuidString)", directoryHint: .isDirectory)
+            store = BelfryClientStore.standard(environment: ["BELFRY_CLIENT_HOME": root.appending(path: "client").path])
+        }
+
+        deinit {
+            chmod(store.keyURL.path, 0o600)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        var loader: GatewayKeyLoader {
+            GatewayKeyLoader(store: SharedClientKeyStore(store: store, protection: .software), url: store.keyURL)
+        }
+    }
+
+    @Test func sharedKeyIsCreatedOnceAndReused() throws {
+        let folder = SharedFolder()
+        #expect(folder.store.folder.path.hasPrefix(folder.root.path))
+        let first = pin(folder.loader.load(createIfMissing: true).status)
+        let second = pin(GatewayKeyLoader(store: SharedClientKeyStore(store: BelfryClientStore(folder: folder.store.folder), protection: .software),
+                                          url: folder.store.keyURL).load(createIfMissing: true).status)
+        #expect(first != nil)
+        #expect(first == second)
+        #expect(try FileManager.default.attributesOfItem(atPath: folder.store.keyURL.path)[.posixPermissions] as? Int == 0o600)
+    }
+
+    @Test func symlinkedSharedKeyIsRefusedNotReplaced() throws {
+        let folder = SharedFolder()
+        let real = folder.root.appending(path: "real.key")
+        try FileManager.default.createDirectory(at: folder.store.folder, withIntermediateDirectories: true)
+        try Data("not a key".utf8).write(to: real)
+        try FileManager.default.createSymbolicLink(at: folder.store.keyURL, withDestinationURL: real)
+        #expect(isFailed(folder.loader.load(createIfMissing: true).status))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: folder.store.keyURL.path) == real.path)
+        #expect(try Data(contentsOf: real) == Data("not a key".utf8))
+    }
+
+    @Test func unreadableSharedKeyIsRefusedNotReplaced() throws {
+        let folder = SharedFolder()
+        _ = folder.loader.load(createIfMissing: true)
+        let bytes = try Data(contentsOf: folder.store.keyURL)
+        chmod(folder.store.keyURL.path, 0)
+        #expect(isFailed(folder.loader.load(createIfMissing: true).status))
+        chmod(folder.store.keyURL.path, 0o600)
+        #expect(try Data(contentsOf: folder.store.keyURL) == bytes)
+    }
+
+    @Test func sharedKeyStoreNeverDeletes() throws {
+        let folder = SharedFolder()
+        _ = folder.loader.load(createIfMissing: true)
+        let bytes = try Data(contentsOf: folder.store.keyURL)
+        #expect(throws: DeviceIdentity.Error.self) { try SharedClientKeyStore(store: folder.store, protection: .software).delete() }
+        #expect(try Data(contentsOf: folder.store.keyURL) == bytes)
+    }
+
     @Test func keyPathIsPerVariant() {
         let support = URL(fileURLWithPath: "/tmp/support", isDirectory: true)
         #expect(GatewayPaths.deviceKeyURL(for: .beta, applicationSupport: support).path == "/tmp/support/co.sstools.Batty.beta/Belfry/device.key")

@@ -9,7 +9,7 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GatewayKeyLoader")
 
-/// Loads this Mac's Belfry device key for the gateway.
+/// Loads this Mac's shared Belfry client key for the gateway.
 ///
 /// **A load failure never rotates the key.** The key is the identity every
 /// paired server trusts; replacing it would silently unpair them all. So a

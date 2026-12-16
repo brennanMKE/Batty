@@ -10,81 +10,94 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "PairedServerStore")
 
-/// The servers this Mac paired with: Belfry's `FilePairedDeviceStore`, plus a
-/// Batty-side file of the addresses each was reached at. Nothing is ever added
-/// to Belfry's file format.
+/// The servers this Mac paired with: Belfry's shared client store (`hosts.json`), which the
+/// `belfry` CLI and the other Batty variant also read and write, plus Batty's own file of the
+/// addresses each server was reached at, keyed by pin.
 ///
-/// **An unreadable file is reported, never replaced.** `FilePairedDeviceStore`
-/// starts empty only when its file is missing and throws for one it can't read
-/// or decode. Batty's address file gets the same treatment here, and is also
-/// refused when it is a symlink.
+/// **The shared store is the list of record.** It decides which servers are paired, their
+/// short names (a host's `name`) and the default. Every read takes a fresh copy, since another
+/// client may have changed it; a read that fails logs and uses the last good copy. Every change
+/// goes through `BelfryClientStore.updateHosts`, which holds an exclusive `flock` across the
+/// read, the change and the write, so Batty and a concurrent `belfry` CLI never lose each
+/// other's change. Name checks run inside that closure, against the contents being changed.
 ///
-/// **Belfry's file is written first.** It throws `.unwritable` before its
-/// memory changes, so the address file isn't touched then and nothing changes.
-/// When Belfry's write succeeds and the address file's write then fails, the
-/// pairing change (a save, `lastConnectedAt`, or a removal) stays in Belfry's
-/// file while the address file and its memory keep their old contents. Both
-/// failures throw `.storeUnwritable`, whose reason names the file.
+/// **An unreadable file is reported, never replaced.** `hosts.json` and the address file are
+/// refused when they can't be read, can't be decoded, or are symlinks.
+///
+/// **The shared store is written first.** When its write fails nothing else changes. When it
+/// succeeds and the address file's write then fails, the change stays in the shared store
+/// while the address file and its memory keep their old contents. Both failures throw
+/// `.storeUnwritable`, whose reason names the file.
 public nonisolated final class PairedServerStore: @unchecked Sendable {
-    public let serversURL: URL
+    public let clientStore: BelfryClientStore
     public let addressesURL: URL
     private let lock = NSLock()
-    private let devices: FilePairedDeviceStore
     private var book: AddressBook
-    /// For the names shown for servers without a short name.
+    /// The last `hosts.json` read or written.
+    private var lastHosts: PairedHosts
+    /// For names suggested for servers paired without a short name.
     private let localHostName: String
 
     struct AddressBook: Codable, Equatable {
         struct Entry: Codable, Equatable {
             var addresses: [GatewayServerAddress]
             var lastWorking: GatewayServerAddress?
-            /// The user's name for the server; never sent to it.
+            /// The short name from before the shared store; read only by the import.
             var shortName: String?
             /// What the server's `ServerInfo` last said.
             var details: GatewayServerDetails?
+            /// The server's own name, as it gave it when paired.
+            var advertisedName: String?
+            var lastConnectedAt: Date?
         }
 
         var version = 1
         var servers: [String: Entry] = [:]
-    }
 
-    private init(serversURL: URL, addressesURL: URL, devices: FilePairedDeviceStore, book: AddressBook, localHostName: String) {
-        self.localHostName = localHostName
-        self.serversURL = serversURL
-        self.addressesURL = addressesURL
-        self.devices = devices
-        self.book = book
-    }
-
-    /// `localHostName` names a server on this Mac that has no short name, as Settings shows it.
-    public static func open(serversURL: URL, addressesURL: URL, localHostName: String = ServerShortName.thisMacName()) -> Result<PairedServerStore, GatewayCallError> {
-        if let problem = unreadable(addressesURL) {
-            logger.error("paired-server store not opened, left as it is: \(problem, privacy: .public)")
-            return .failure(.storeUnreadable(reason: problem))
+        /// The file at `url`, or an empty book when there is none.
+        static func read(at url: URL) throws -> AddressBook {
+            guard FileManager.default.fileExists(atPath: url.path) else { return AddressBook() }
+            return try JSONDecoder().decode(AddressBook.self, from: Data(contentsOf: url))
         }
-        let devices: FilePairedDeviceStore
+    }
+
+    private init(clientStore: BelfryClientStore, addressesURL: URL, hosts: PairedHosts, book: AddressBook, localHostName: String) {
+        self.clientStore = clientStore
+        self.addressesURL = addressesURL
+        self.lastHosts = hosts
+        self.book = book
+        self.localHostName = localHostName
+    }
+
+    /// Reads both files; creates and writes nothing.
+    public static func open(clientStore: BelfryClientStore, addressesURL: URL, localHostName: String = ServerShortName.thisMacName()) -> Result<PairedServerStore, GatewayCallError> {
+        for url in [clientStore.hostsURL, addressesURL] {
+            if let problem = unreadable(url) {
+                logger.error("paired-server store not opened, left as it is: \(problem, privacy: .public)")
+                return .failure(.storeUnreadable(reason: problem))
+            }
+        }
+        let hosts: PairedHosts
         do {
-            devices = try FilePairedDeviceStore(url: serversURL)
+            hosts = try clientStore.hosts()
         } catch {
-            let reason = "can't read \(serversURL.path): \(error)"
+            let reason = error.description
             logger.error("paired-server store not opened, left as it is: \(reason, privacy: .public)")
             return .failure(.storeUnreadable(reason: reason))
         }
-        var book = AddressBook()
-        if FileManager.default.fileExists(atPath: addressesURL.path) {
-            do {
-                book = try JSONDecoder().decode(AddressBook.self, from: Data(contentsOf: addressesURL))
-            } catch {
-                let reason = "can't read \(addressesURL.path): \(error)"
-                logger.error("paired-server store not opened, left as it is: \(reason, privacy: .public)")
-                return .failure(.storeUnreadable(reason: reason))
-            }
+        let book: AddressBook
+        do {
+            book = try AddressBook.read(at: addressesURL)
+        } catch {
+            let reason = "can't read \(addressesURL.path): \(error)"
+            logger.error("paired-server store not opened, left as it is: \(reason, privacy: .public)")
+            return .failure(.storeUnreadable(reason: reason))
         }
-        return .success(PairedServerStore(serversURL: serversURL, addressesURL: addressesURL, devices: devices, book: book, localHostName: localHostName))
+        return .success(PairedServerStore(clientStore: clientStore, addressesURL: addressesURL, hosts: hosts, book: book, localHostName: localHostName))
     }
 
-    /// Why a file that exists can't be opened for reading, or nil.
-    private static func unreadable(_ url: URL) -> String? {
+    /// Why a file that exists can't be opened for reading (a symlink among the reasons), or nil.
+    static func unreadable(_ url: URL) -> String? {
         var info = stat()
         if lstat(url.path, &info) == 0 {
             let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW)
@@ -95,88 +108,160 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         return errno == ENOENT ? nil : "can't read \(url.path): \(String(cString: strerror(errno)))"
     }
 
+    /// Call with `lock` held.
+    private func currentHosts() -> PairedHosts {
+        if let problem = Self.unreadable(clientStore.hostsURL) {
+            logger.error("using the last paired hosts read: \(problem, privacy: .public)")
+            return lastHosts
+        }
+        do {
+            lastHosts = try clientStore.hosts()
+        } catch {
+            logger.error("using the last paired hosts read: \(error.description, privacy: .public)")
+        }
+        return lastHosts
+    }
+
     public func servers() -> [GatewayPairedServer] {
-        lock.withLock { serversLocked() }
+        lock.withLock { serversLocked(currentHosts()) }
     }
 
     /// Call with `lock` held.
-    private func serversLocked() -> [GatewayPairedServer] {
-        devices.all().sorted { $0.pairedAt < $1.pairedAt }.map { device in
-            let entry = book.servers[device.pin.hex]
+    private func serversLocked(_ hosts: PairedHosts) -> [GatewayPairedServer] {
+        hosts.hosts.sorted { ($0.pairedAt, $0.name) < ($1.pairedAt, $1.name) }.map { host in
+            let entry = book.servers[host.keyHash]
+            var addresses = entry?.addresses ?? []
+            if let stored = Self.address(of: host), !addresses.contains(where: { $0.baseURL == stored.baseURL }) {
+                addresses.append(stored)
+            }
             return GatewayPairedServer(
-                pin: device.pin.hex, name: device.name, pairedAt: device.pairedAt, lastConnectedAt: device.lastConnectedAt,
-                addresses: entry?.addresses ?? [], lastWorkingAddress: entry?.lastWorking,
-                shortName: entry?.shortName, details: entry?.details
+                pin: host.keyHash, name: entry?.advertisedName ?? host.name, pairedAt: host.pairedAt, lastConnectedAt: entry?.lastConnectedAt,
+                addresses: addresses, lastWorkingAddress: entry?.lastWorking,
+                shortName: host.name, details: entry?.details, isDefault: host.name == hosts.defaultHost
             )
         }
     }
 
-    public func server(pin: KeyPin) -> PairedDevice? {
-        devices.device(for: pin)
+    /// The host's URL from the shared store as a manual address, or nil for one that isn't `https://host:port`.
+    static func address(of host: PairedHost) -> GatewayServerAddress? {
+        guard host.url.scheme?.lowercased() == "https" else { return nil }
+        var text = host.url.absoluteString.dropFirst("https://".count)
+        while text.hasSuffix("/") { text = text.dropLast() }
+        return GatewayServerAddress(hostPort: String(text))
     }
 
+    public func server(pin: KeyPin) -> PairedHost? {
+        lock.withLock { currentHosts().host(pin: pin.hex) }
+    }
+
+    public func server(pinHex: String) -> GatewayPairedServer? {
+        let pin = KeyPin(hex: pinHex).hex
+        return servers().first { $0.pin == pin }
+    }
+
+    /// The addresses recorded in Batty's address file.
     public func addresses(pin: KeyPin) -> [GatewayServerAddress] {
         lock.withLock { book.servers[pin.hex]?.addresses ?? [] }
     }
 
-    /// Saves `device`, adds `address` to its record when new, and sets
-    /// `shortName` when given. The name is checked before anything is written.
-    public func save(_ device: PairedDevice, address: GatewayServerAddress?, shortName: String? = nil) throws(GatewayCallError) {
+    /// Saves the pairing with `device` at `address`, named `shortName` when given, else the
+    /// name it already has, else one suggested from the address or the server's name. A
+    /// `shortName` another server uses is refused before anything is written.
+    public func save(_ device: PairedDevice, address: GatewayServerAddress, shortName: String? = nil) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
-        if let shortName { try checkName(shortName, for: device.pin.hex) }
-        try saveDevice(device)
-        var entry = book.servers[device.pin.hex] ?? AddressBook.Entry(addresses: [])
-        if let address, !entry.addresses.contains(address) { entry.addresses.append(address) }
-        if let shortName { entry.shortName = shortName }
-        try update(device.pin.hex, entry)
+        if let shortName, !ServerShortName.isValid(shortName) { throw .invalidName(name: shortName) }
+        let pin = device.pin.hex
+        guard let url = address.baseURL else { throw .noAddress(pin: pin) }
+        let localHostName = localHostName
+        try updateHosts { hosts throws(GatewayCallError) in
+            let existing = hosts.host(pin: pin)
+            let taken = hosts.hosts.filter { $0.keyHash != pin }.map(\.name)
+            let name: String
+            if let shortName {
+                if Self.isTaken(shortName, in: taken) { throw .nameTaken(name: shortName) }
+                name = shortName
+            } else if let existing {
+                name = existing.name
+            } else {
+                name = ServerShortName.suggested(host: address.host, port: address.port, localHostName: localHostName, betaPort: BelfryVariant.beta.apiPort, taken: taken)
+                    ?? ServerShortName.suggested(serverName: device.name, taken: taken)
+            }
+            hosts.upsert(PairedHost(name: name, url: url, keyHash: pin, pairedAt: device.pairedAt))
+        }
+        var entry = book.servers[pin] ?? AddressBook.Entry(addresses: [])
+        if !entry.addresses.contains(address) { entry.addresses.append(address) }
+        entry.advertisedName = device.name
+        if let connected = device.lastConnectedAt { entry.lastConnectedAt = connected }
+        try update(pin, entry)
     }
 
-    /// Sets the server's short name in the address file only; Belfry's file
-    /// and the server's advertised name are untouched.
+    /// Renames the server in the shared store, for every client on this Mac; the default
+    /// follows it, and a cleared default stays cleared. The server's advertised name is untouched.
     public func rename(pin: KeyPin, to name: String) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
-        guard devices.device(for: pin) != nil else { throw .notPaired(pin: pin.hex) }
-        try checkName(name, for: pin.hex)
-        var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
-        entry.shortName = name
-        try update(pin.hex, entry)
+        guard ServerShortName.isValid(name) else { throw .invalidName(name: name) }
+        try updateHosts { hosts throws(GatewayCallError) in
+            guard let index = hosts.hosts.firstIndex(where: { $0.keyHash == pin.hex }) else { throw .notPaired(pin: pin.hex) }
+            if Self.isTaken(name, in: hosts.hosts.filter { $0.keyHash != pin.hex }.map(\.name)) { throw .nameTaken(name: name) }
+            let old = hosts.hosts[index].name
+            hosts.hosts[index].name = name
+            hosts.hosts.sort { $0.name < $1.name }
+            if hosts.defaultHost == old { hosts.defaultHost = name }
+        }
     }
 
     /// Throws `.invalidName` or `.nameTaken` as `save` would, without saving.
     public func checkShortName(_ name: String, for pin: KeyPin) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
-        try checkName(name, for: pin.hex)
-    }
-
-    public func server(pinHex: String) -> GatewayPairedServer? {
-        servers().first { $0.pin == pinHex }
-    }
-
-    /// Call with `lock` held.
-    private func checkName(_ name: String, for pin: String) throws(GatewayCallError) {
         guard ServerShortName.isValid(name) else { throw .invalidName(name: name) }
-        let lowered = name.lowercased()
-        let taken = book.servers.contains { key, entry in key != pin && entry.shortName?.lowercased() == lowered }
-        if taken { throw .nameTaken(name: name) }
-        // A name equal to another server's shown fallback would make that one show as `-2`.
-        let shown = ServerShortName.displayNames(for: serversLocked(), localHostName: localHostName, betaPort: BelfryVariant.beta.apiPort)
-        if shown.contains(where: { $0.key != pin && $0.value.lowercased() == lowered }) { throw .nameTaken(name: name) }
+        let taken = currentHosts().hosts.filter { $0.keyHash != pin.hex }.map(\.name)
+        if Self.isTaken(name, in: taken) { throw .nameTaken(name: name) }
     }
 
-    /// Sets `lastConnectedAt` and the address that worked.
+    private static func isTaken(_ name: String, in names: [String]) -> Bool {
+        let lowered = name.lowercased()
+        return names.contains { $0.lowercased() == lowered }
+    }
+
+    /// Makes the server the default for every client on this Mac, or clears the default.
+    public func setDefault(pin: KeyPin?) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        try updateHosts { hosts throws(GatewayCallError) in
+            guard let pin else {
+                hosts.defaultHost = nil
+                return
+            }
+            guard let host = hosts.host(pin: pin.hex) else { throw .notPaired(pin: pin.hex) }
+            hosts.defaultHost = host.name
+        }
+    }
+
+    /// Records the address that worked and when. The shared store's URL for the server moves
+    /// to it only when it differs; failing to write that is logged, not thrown, since the
+    /// connection worked.
     public func recordSuccess(pin: KeyPin, address: GatewayServerAddress, at date: Date) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
-        guard var device = devices.device(for: pin) else { return }
-        device.lastConnectedAt = date
-        try saveDevice(device)
+        guard let host = currentHosts().host(pin: pin.hex) else { return }
         var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
         if !entry.addresses.contains(address) { entry.addresses.append(address) }
         entry.lastWorking = address
+        entry.lastConnectedAt = date
         try update(pin.hex, entry)
+        guard let url = address.baseURL, host.url != url else { return }
+        do throws(GatewayCallError) {
+            try updateHosts { hosts throws(GatewayCallError) in
+                // In place: `upsert` would also make the host the default when there is none.
+                guard let index = hosts.hosts.firstIndex(where: { $0.keyHash == pin.hex }), hosts.hosts[index].url != url else { return }
+                hosts.hosts[index].url = url
+            }
+        } catch {
+            logger.error("couldn't record the working address in the shared store: \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// Keeps what `info` says about the server, in the address file only. Does
@@ -184,64 +269,80 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
     public func recordInfo(_ info: ServerInfo, pin: KeyPin, at date: Date) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
-        guard devices.device(for: pin) != nil else { return }
+        guard currentHosts().host(pin: pin.hex) != nil else { return }
         var entry = book.servers[pin.hex] ?? AddressBook.Entry(addresses: [])
         entry.details = GatewayServerDetails(info: info, at: date)
         try update(pin.hex, entry)
     }
 
+    /// Unpairs the server for every client on this Mac. When it was the default, Belfry moves
+    /// the default to the first remaining host.
     public func remove(pin: KeyPin) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
-        do {
-            try devices.remove(pin)
-        } catch {
-            throw unwritable(error)
+        try updateHosts { hosts throws(GatewayCallError) in
+            if let name = hosts.host(pin: pin.hex)?.name { hosts.remove(name) }
         }
         try update(pin.hex, nil)
     }
 
-    /// Call with `lock` held.
-    private func saveDevice(_ device: PairedDevice) throws(GatewayCallError) {
-        do {
-            try devices.save(device)
-        } catch {
-            throw unwritable(error)
-        }
-    }
-
-    private func unwritable(_ error: FilePairedDeviceStore.Error) -> GatewayCallError {
-        let reason = switch error {
-        case .unreadable(let message), .unwritable(let message): "can't write \(serversURL.path): \(message)"
-        }
-        logger.error("couldn't save paired servers: \(reason, privacy: .public)")
-        return .storeUnwritable(reason: reason)
-    }
-
     /// The pin and address a call goes to: the target's address, else the one
-    /// that worked last, else the first recorded.
+    /// that worked last, else the first recorded, else the shared store's.
     public func resolve(_ target: GatewayServerTarget) -> Result<(pin: KeyPin, address: GatewayServerAddress), GatewayCallError> {
-        let pin = KeyPin(hex: target.pin)
-        guard devices.device(for: pin) != nil else { return .failure(.notPaired(pin: pin.hex)) }
-        if let address = target.address { return .success((pin, address)) }
-        let entry = lock.withLock { book.servers[pin.hex] }
-        guard let address = entry?.lastWorking ?? entry?.addresses.first else { return .failure(.noAddress(pin: pin.hex)) }
-        return .success((pin, address))
+        candidates(target).map { ($0.pin, $0.addresses[0]) }
     }
 
     /// Every address a call may try, in order: the target's own address
-    /// alone, else the one that worked last, then the rest as recorded.
+    /// alone, else the one that worked last, then the rest as recorded, then
+    /// the shared store's URL for the server.
     public func candidates(_ target: GatewayServerTarget) -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
         let pin = KeyPin(hex: target.pin)
-        guard devices.device(for: pin) != nil else { return .failure(.notPaired(pin: pin.hex)) }
+        let found: (host: PairedHost, entry: AddressBook.Entry?)? = lock.withLock {
+            guard let host = currentHosts().host(pin: pin.hex) else { return nil }
+            return (host, book.servers[pin.hex])
+        }
+        guard let found else { return .failure(.notPaired(pin: pin.hex)) }
         if let address = target.address { return .success((pin, [address])) }
-        let entry = lock.withLock { book.servers[pin.hex] }
         var ordered: [GatewayServerAddress] = []
-        for address in [entry?.lastWorking].compactMap({ $0 }) + (entry?.addresses ?? []) where !ordered.contains(address) {
+        for address in [found.entry?.lastWorking].compactMap({ $0 }) + (found.entry?.addresses ?? []) where !ordered.contains(address) {
             ordered.append(address)
+        }
+        if let stored = Self.address(of: found.host), !ordered.contains(where: { $0.baseURL == stored.baseURL }) {
+            ordered.append(stored)
         }
         guard !ordered.isEmpty else { return .failure(.noAddress(pin: pin.hex)) }
         return .success((pin, ordered))
+    }
+
+    /// Changes `hosts.json` under the shared store's lock. Call with `lock` held, so the order
+    /// is always this store's lock, then the file lock.
+    private func updateHosts(_ change: (inout PairedHosts) throws(GatewayCallError) -> Void) throws(GatewayCallError) {
+        if let problem = Self.unreadable(clientStore.hostsURL) {
+            logger.error("paired hosts not changed, left as they are: \(problem, privacy: .public)")
+            throw .storeUnreadable(reason: problem)
+        }
+        do {
+            lastHosts = try clientStore.updateHosts { hosts in
+                try change(&hosts)
+                return hosts
+            }
+        } catch let error as GatewayCallError {
+            throw error
+        } catch let error as BelfryClientStore.Failure {
+            switch error {
+            case .unreadable:
+                logger.error("paired hosts not changed, left as they are: \(error.description, privacy: .public)")
+                throw .storeUnreadable(reason: error.description)
+            case .unwritable(let detail):
+                let reason = detail.contains(clientStore.hostsURL.path) ? "can't write \(detail)" : "can't write \(clientStore.hostsURL.path): \(detail)"
+                logger.error("couldn't save paired hosts: \(reason, privacy: .public)")
+                throw .storeUnwritable(reason: reason)
+            }
+        } catch {
+            let reason = "can't write \(clientStore.hostsURL.path): \(error)"
+            logger.error("couldn't save paired hosts: \(reason, privacy: .public)")
+            throw .storeUnwritable(reason: reason)
+        }
     }
 
     /// Call with `lock` held.

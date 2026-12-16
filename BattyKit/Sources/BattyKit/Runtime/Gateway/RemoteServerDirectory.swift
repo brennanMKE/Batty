@@ -56,6 +56,7 @@ public final class RemoteServerDirectory {
     @ObservationIgnored private let awaitConnected: @Sendable () async -> GatewayClient.Status
     @ObservationIgnored private let gateOn: @MainActor () -> Bool
     @ObservationIgnored private let localHostName: String
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let localKeyHashes: @Sendable () async -> Set<String>
     @ObservationIgnored private let observeConnected: (@escaping @Sendable () -> Void) -> Void
     @ObservationIgnored private var observesConnections = false
@@ -70,6 +71,7 @@ public final class RemoteServerDirectory {
             SettingsPreference.remoteTerminalsEnabled(flags: .resolved(), defaults: .standard)
         },
         localHostName: String? = nil,
+        defaults: UserDefaults = .standard,
         localKeyHashes: @escaping @Sendable () async -> Set<String> = { [] },
         observeConnected: @escaping (@escaping @Sendable () -> Void) -> Void = { handler in
             GatewayClient.shared.observeStatus { status in
@@ -83,6 +85,7 @@ public final class RemoteServerDirectory {
         self.awaitConnected = awaitConnected
         self.gateOn = gateOn
         self.localHostName = localHostName ?? ServerShortName.thisMacName()
+        self.defaults = defaults
     }
 
     public func reload() async {
@@ -104,8 +107,10 @@ public final class RemoteServerDirectory {
         }
     }
 
-    /// The Paired Servers list in Settings pushes its result here.
+    /// The Paired Servers list in Settings pushes its result here. Mirrors the
+    /// shared store's default into the app's default-server pin.
     func replace(with list: [GatewayPairedServer]) {
+        RemoteCreateMemory.mirrorDefault(from: list, defaults: defaults)
         let names = ServerShortName.displayNames(for: list, localHostName: localHostName, betaPort: RemoteServerDefaults.betaAPIPort)
         let refs = list
             .map { RemoteServerRef(pin: $0.pin, name: names[$0.pin] ?? $0.name) }

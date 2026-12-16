@@ -86,6 +86,7 @@ nonisolated struct UITestGatewayTests {
             }
             #expect(servers.count == 1)
             #expect(servers.first?.name == "UITest Server")
+            #expect(servers.first?.isDefault == true)
             #expect(servers.first?.pin == UITestGatewayFixture.pin(for: scenario))
             servers.first.map { _ = pins.insert($0.pin) }
             client.stop()
@@ -141,6 +142,13 @@ nonisolated struct UITestGatewayTests {
     @Test func emptyScenarioListsNoTerminals() async throws {
         let client = try await connectedClient(.empty)
         #expect(try await terminals(client, .empty).isEmpty)
+        client.stop()
+    }
+
+    @Test func setDefaultIsAnsweredDone() async throws {
+        let client = try await connectedClient(.empty)
+        #expect(try await client.call(.setDefault(pin: UITestGatewayFixture.pin(for: .empty))) == .done)
+        #expect(try await client.call(.setDefault(pin: nil)) == .done)
         client.stop()
     }
 

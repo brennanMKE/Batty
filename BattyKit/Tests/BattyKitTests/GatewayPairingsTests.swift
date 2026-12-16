@@ -202,9 +202,9 @@ nonisolated struct GatewayPairingsTests {
         let store = try folder.store()
         let session = session()
         let offer = try offer(await pairings.start(Self.start, clientID: 1, identity: identity, store: store))
-        try store.save(PairedDevice(pin: KeyPin(hex: "bb22"), name: "other", pairedAt: Self.now), address: nil)
-        chmod(folder.belfryFolder.path, 0o500)
-        defer { chmod(folder.belfryFolder.path, 0o700) }
+        try store.save(PairedDevice(pin: KeyPin(hex: "bb22"), name: "other", pairedAt: Self.now), address: Self.address)
+        chmod(folder.clientFolder.path, 0o500)
+        defer { chmod(folder.clientFolder.path, 0o700) }
         session.answer(.success(device()))
         let result = await pairings.submitPIN(handle: offer.handle, pin: "0420", shortName: "gordon", clientID: 1, store: store)
         guard case .failure(.storeUnwritable) = result else {
@@ -359,7 +359,7 @@ nonisolated struct GatewayPairingsTests {
 
     @Test func takenNameIsRefusedBeforeThePINIsSent() async throws {
         let store = try folder.store()
-        try store.save(PairedDevice(pin: KeyPin(hex: "bb22"), name: "other", pairedAt: Self.now), address: nil, shortName: "gordon")
+        try store.save(PairedDevice(pin: KeyPin(hex: "bb22"), name: "other", pairedAt: Self.now), address: Self.address, shortName: "gordon")
         let session = session()
         let offer = try offer(await pairings.start(Self.start, clientID: 1, identity: identity, store: store))
         #expect(await pairings.submitPIN(handle: offer.handle, pin: "0420", shortName: "gordon", clientID: 1, store: store) == .failure(.nameTaken(name: "gordon")))
@@ -374,7 +374,7 @@ nonisolated struct GatewayPairingsTests {
 
     @Test func rePairingKeepsItsShortNameAfterSuccess() async throws {
         let store = try folder.store()
-        try store.save(PairedDevice(pin: KeyPin(hex: "aa11"), name: "mini", pairedAt: Self.now), address: nil, shortName: "gordon")
+        try store.save(PairedDevice(pin: KeyPin(hex: "aa11"), name: "mini", pairedAt: Self.now), address: Self.address, shortName: "gordon")
         let session = session()
         let offer = try offer(await pairings.start(Self.start, clientID: 1, identity: identity, store: store))
         #expect(offer.alreadyPaired)

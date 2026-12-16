@@ -75,8 +75,15 @@ public nonisolated struct GatewayPairedServer: Codable, Sendable, Equatable {
     public var shortName: String?
     /// What the gateway last learned from the server's `ServerInfo`; nil when it never has.
     public var details: GatewayServerDetails?
+    /// Whether it is this Mac's default server in the shared Belfry client store; nil from a
+    /// gateway that doesn't say.
+    public var isDefault: Bool?
 
-    public init(pin: String, name: String, pairedAt: Date, lastConnectedAt: Date?, addresses: [GatewayServerAddress], lastWorkingAddress: GatewayServerAddress?, shortName: String? = nil, details: GatewayServerDetails? = nil) {
+    /// The app's `UserDefaults` key that mirrors the default server's pin. The gateway reads
+    /// it, read only, for the one-time import of a variant's pairings.
+    public static let defaultServerPinKey = "co.sstools.Batty.remoteTerminals.defaultServerPin"
+
+    public init(pin: String, name: String, pairedAt: Date, lastConnectedAt: Date?, addresses: [GatewayServerAddress], lastWorkingAddress: GatewayServerAddress?, shortName: String? = nil, details: GatewayServerDetails? = nil, isDefault: Bool? = nil) {
         self.pin = pin
         self.name = name
         self.pairedAt = pairedAt
@@ -85,6 +92,7 @@ public nonisolated struct GatewayPairedServer: Codable, Sendable, Equatable {
         self.lastWorkingAddress = lastWorkingAddress
         self.shortName = shortName
         self.details = details
+        self.isDefault = isDefault
     }
 }
 
@@ -188,6 +196,9 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case rename(pin: String, shortName: String)
     /// Store-only: unpairs the server on this Mac. Never reaches the server.
     case remove(pin: String)
+    /// Store-only: makes the server this Mac's default in the shared Belfry client store, or
+    /// clears the default when nil. Never reaches the server.
+    case setDefault(pin: String?)
     /// Starts pairing; answered with `.pairing(offer)`.
     case pairStart(GatewayPairStart)
     /// The user typed the PIN the server shows. The name is checked before
@@ -228,6 +239,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .updateTags: "updateTags"
         case .rename: "rename"
         case .remove: "remove"
+        case .setDefault: "setDefault"
         case .pairStart: "pairStart"
         case .pairSubmitPIN: "pairSubmitPIN"
         case .pairCancel: "pairCancel"
@@ -242,7 +254,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
 
     public var target: GatewayServerTarget? {
         switch self {
-        case .servers, .rename, .remove, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
+        case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _),

@@ -403,7 +403,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         #expect(RemoteTerminalError(error, operation: .info, serverName: "gordon").kind == .serverIdentity)
-        #expect(try harness.folder.store().server(pin: impostor.pin)?.lastConnectedAt == nil)
+        #expect(try harness.folder.store().server(pinHex: impostor.pin.hex)?.lastConnectedAt == nil)
         await harness.shutdown()
     }
 
@@ -472,13 +472,13 @@ nonisolated struct GatewayBelfryEndToEndTests {
 
     @Test func successUpdatesLastConnectedAt() async throws {
         let harness = try await EndToEndHarness()
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == nil)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == nil)
         guard case .success = await harness.call(.info(harness.target)) else {
             Issue.record("expected info")
             await harness.shutdown()
             return
         }
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }
 
@@ -522,7 +522,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").kind == .terminalLimit)
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }
 
@@ -546,7 +546,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         #expect(person.purpose == .interactive)
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }
 
@@ -564,7 +564,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").retry == .notBefore(seconds: 60))
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }
 
@@ -581,7 +581,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
         if case .failure(let error) = result {
             #expect(RemoteTerminalError(error, operation: .create, serverName: "gordon").kind == .atCapacity)
         }
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == EndToEndHarness.now)
         await harness.shutdown()
     }
 
@@ -641,13 +641,13 @@ nonisolated struct GatewayBelfryEndToEndTests {
         var replay = Data(repeating: 0x61, count: 64 * 1024)
         replay.append(Data("0123456789".utf8))
         harness.provider.add("t1", creator: harness.creator, replay: replay, outputOffset: UInt64(replay.count), grid: grid)
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == nil)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == nil)
         let (handle, events) = openStream(harness, id: "t1")
         let attachment = try #require(await harness.provider.attachments.next())
         let opening = await frames(events, through: .replayEnd)
         #expect(opening == [.geometry(grid), .replay(replay.prefix(64 * 1024)), .replay(replay.suffix(10)), .replayEnd])
         #expect(await events.next() == .frame(.geometry(grid)))
-        #expect(try harness.folder.store().server(pin: harness.serverIdentity.pin)?.lastConnectedAt == EndToEndHarness.now)
+        #expect(try harness.folder.store().server(pinHex: harness.serverIdentity.pin.hex)?.lastConnectedAt == EndToEndHarness.now)
         attachment.emit(.output(Data("live".utf8)))
         #expect(await events.next() == .frame(.output(Data("live".utf8))))
         handle.send(.input(Data("ls\r".utf8)))

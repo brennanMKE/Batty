@@ -137,6 +137,8 @@ final class RemoteServersModel {
             }
             loadError = nil
             directory.replace(with: list)
+            RemoteCreateMemory.mirrorDefault(from: list, defaults: defaults)
+            publishDefault()
         } catch {
             loadError = Self.message(for: error, call: .servers, serverName: RemoteTerminalError.genericServerName)
         }
@@ -261,7 +263,6 @@ final class RemoteServersModel {
         do {
             _ = try await calls.call(.remove(pin: pin))
             checkResults[pin] = nil
-            if defaultPin == pin { setDefault(pin: nil) }
         } catch {
             loadError = Self.message(for: error, call: .remove(pin: pin), serverName: shortName(pin: pin))
             return
@@ -269,8 +270,21 @@ final class RemoteServersModel {
         await reload()
     }
 
-    func setDefault(pin: String?) {
+    /// Makes `pin` the default in the shared Belfry client store, for every client on this
+    /// Mac, or clears it when nil; the app's pin mirrors it once the gateway has saved it.
+    func setDefault(pin: String?) async {
+        do {
+            _ = try await calls.call(.setDefault(pin: pin))
+        } catch {
+            loadError = Self.message(for: error, call: .setDefault(pin: pin), serverName: pin.map(shortName(pin:)) ?? RemoteTerminalError.genericServerName)
+            return
+        }
         RemoteCreateMemory.setDefaultServerPin(pin, defaults: defaults)
+        publishDefault()
+        await reload()
+    }
+
+    private func publishDefault() {
         let stored = RemoteCreateMemory.defaultServerPin(defaults)
         if defaultPin != stored { defaultPin = stored }
     }

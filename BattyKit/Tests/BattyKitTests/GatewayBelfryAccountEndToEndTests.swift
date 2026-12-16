@@ -85,7 +85,7 @@ nonisolated struct GatewayBelfryAccountEndToEndTests {
         let issuer = TestOIDCIssuer()
         let harness = try await bound(issuer) { _ in .signInRequired(recent: false) }
         let result = await harness.call(.terminals(harness.target, labels: [:]))
-        #expect(result == .failure(.signInRequired(GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "loopback", recent: false, appUnavailable: false))))
+        #expect(result == .failure(.signInRequired(GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "cameron", recent: false, appUnavailable: false))))
         // The refusal taught the gateway the account; `info` itself needs no token.
         #expect(try harness.folder.store().servers().first?.details?.account == TestOIDCIssuer.account)
         guard case .success(.info(let info)) = await harness.call(.info(harness.target)) else {
@@ -132,7 +132,7 @@ nonisolated struct GatewayBelfryAccountEndToEndTests {
         let harness = try await bound(issuer, answer: Self.app(issuer, authAgo: 900))
         _ = await harness.call(.info(harness.target))
         let result = await harness.call(.create(harness.target, CreateTerminalRequest()))
-        #expect(result == .failure(.signInRequired(GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "loopback", recent: true, appUnavailable: false))))
+        #expect(result == .failure(.signInRequired(GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "cameron", recent: true, appUnavailable: false))))
         #expect(await harness.provider.terminals().isEmpty)
         await harness.shutdown()
     }
@@ -177,7 +177,7 @@ nonisolated struct GatewayBelfryAccountEndToEndTests {
             await harness.shutdown()
             return
         }
-        #expect(error == .signInRequired(GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "loopback", recent: true, appUnavailable: false)))
+        #expect(error == .signInRequired(GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "cameron", recent: true, appUnavailable: false)))
         #expect(harness.provider.attachments.buffered.isEmpty)
         handle.close()
         await harness.shutdown()
@@ -202,7 +202,7 @@ nonisolated struct GatewayBelfryAccountEndToEndTests {
         _ = await harness.call(.info(harness.target))
         let events = AsyncMailbox<GatewayDataEvent>()
         _ = harness.client.openData(target: harness.target, open: CounterDataService.open(source: "a")) { events.put($0) }
-        let needed = GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "loopback", recent: false, appUnavailable: false)
+        let needed = GatewaySignInNeeded(account: TestOIDCIssuer.account, serverName: "cameron", recent: false, appUnavailable: false)
         #expect(await events.next(where: { if case .ended = $0 { true } else { false } }) == .ended(.disconnected(.signInRequired(needed))))
         await harness.shutdown()
     }

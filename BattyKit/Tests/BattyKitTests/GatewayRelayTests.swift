@@ -146,7 +146,7 @@ nonisolated struct GatewayRelayTests {
         let result = await harness.call(.info(RelayHarness.target))
         chmod(harness.folder.belfryFolder.path, 0o700)
         #expect(result == .success(.info(harness.fake.serverInfo)))
-        #expect(try harness.folder.store().server(pin: RelayHarness.serverPin)?.lastConnectedAt == nil)
+        #expect(try harness.folder.store().server(pinHex: RelayHarness.serverPin.hex)?.lastConnectedAt == nil)
         harness.client.stop()
     }
 
@@ -239,7 +239,7 @@ nonisolated struct GatewayRelayTests {
 
     @Test func callsFailWithStoreUnreadableAndRecoverWhenFixed() async throws {
         let harness = try RelayHarness()
-        let path = harness.folder.servers.path
+        let path = harness.folder.hosts.path
         chmod(path, 0)
         try await harness.connect()
         guard case .failure(.storeUnreadable(let reason)) = await harness.call(.info(RelayHarness.target)) else {
@@ -270,6 +270,21 @@ nonisolated struct GatewayRelayTests {
             return
         }
         #expect(list.map(\.shortName) == ["joe"])
+        #expect(harness.fake.calls.isEmpty)
+        #expect(harness.factory.calls.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func setDefaultReachesTheStoreWithoutAServerCall() async throws {
+        let harness = try RelayHarness()
+        let other = PairedDevice(pin: KeyPin(hex: "bb22"), name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_100))
+        try harness.folder.store().save(other, address: RelayHarness.address, shortName: "gordon")
+        try await harness.connect()
+        #expect(try await harness.call(.setDefault(pin: "bb22")).get() == .done)
+        #expect(try harness.folder.clientStore.hosts().defaultHost == "gordon")
+        #expect(try await harness.call(.setDefault(pin: nil)).get() == .done)
+        #expect(try harness.folder.clientStore.hosts().defaultHost == nil)
+        #expect(await harness.call(.setDefault(pin: "cc33")) == .failure(.notPaired(pin: "cc33")))
         #expect(harness.fake.calls.isEmpty)
         #expect(harness.factory.calls.isEmpty)
         harness.client.stop()
@@ -331,7 +346,7 @@ nonisolated struct GatewayRelayTests {
         }
         #expect(server.lastConnectedAt == RelayHarness.now)
         #expect(server.lastWorkingAddress == RelayHarness.address)
-        #expect(try harness.folder.store().server(pin: RelayHarness.serverPin)?.lastConnectedAt == RelayHarness.now)
+        #expect(try harness.folder.store().server(pinHex: RelayHarness.serverPin.hex)?.lastConnectedAt == RelayHarness.now)
         harness.client.stop()
     }
 
@@ -341,7 +356,7 @@ nonisolated struct GatewayRelayTests {
         harness.fake.fail(with: BelfryClientError.http(status: 404, message: "no terminal x"))
         _ = await harness.call(.terminate(RelayHarness.target, id: "x"))
         let reopened = try harness.folder.store()
-        #expect(reopened.server(pin: RelayHarness.serverPin)?.lastConnectedAt == nil)
+        #expect(reopened.server(pinHex: RelayHarness.serverPin.hex)?.lastConnectedAt == nil)
         #expect(reopened.servers().first?.lastWorkingAddress == nil)
         harness.client.stop()
     }
@@ -626,7 +641,7 @@ nonisolated extension GatewayRelayTests {
         let asker = FakeTokenAsker { _, _ in .signInRequired(recent: false) }
         let (relay, _, folder) = try boundRelay(server, details: nil, asker: asker)
         let result = await relay.perform(.terminals(RelayHarness.target, labels: [:]))
-        #expect(result == .failure(.signInRequired(GatewaySignInNeeded(account: BoundFakeServer.account, serverName: "mini", recent: false, appUnavailable: false))))
+        #expect(result == .failure(.signInRequired(GatewaySignInNeeded(account: BoundFakeServer.account, serverName: "cameron", recent: false, appUnavailable: false))))
         #expect(server.clientsWithToken == [false, true])
         _ = folder
     }

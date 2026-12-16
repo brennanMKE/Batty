@@ -18,8 +18,13 @@ signal(SIGPIPE, SIG_IGN)
 // Before any Belfry API: Belfry's loggers read the subsystem on each use.
 BelfryLogging.configure(subsystem: Logging.subsystem)
 
-let keyURL = GatewayPaths.standard(for: ServiceNames.current)
-let loader = GatewayKeyLoader(store: FileDeviceKeyStore(url: keyURL, protection: .preferSecureEnclave), url: keyURL)
+// This Mac's shared Belfry client store, which the belfry CLI uses too. Nothing is read or
+// written until the first key load or store open.
+let clientIdentity = GatewayClientIdentity(
+    clientStore: BelfryClientStore.standard(),
+    variant: ServiceNames.current,
+    applicationSupport: GatewayPaths.standardApplicationSupport
+)
 
 let launch = GatewayLaunchArguments.parse(CommandLine.arguments)
 if launch == .serve, CommandLine.arguments.count > 1 {
@@ -27,8 +32,8 @@ if launch == .serve, CommandLine.arguments.count > 1 {
 }
 
 if launch == .selfCheck {
-    // Never creates the key, so a manual run can't race the agent to it.
-    let (status, key) = loader.load(createIfMissing: false)
+    // Never creates the key or imports, so a manual run can't race the agent to either.
+    let (status, key) = clientIdentity.loader.load(createIfMissing: false)
     var line: [String: String] = [:]
     var passed = false
     switch status {
@@ -63,16 +68,9 @@ if launch == .selfCheck {
     exit(passed ? 0 : 1)
 }
 
-let serversURL = GatewayPaths.standardPairedServersURL(for: ServiceNames.current)
-let addressesURL = GatewayPaths.standardServerAddressesURL(for: ServiceNames.current)
-
 let service = GatewayService(
-    loadKey: {
-        let (status, key) = loader.load(createIfMissing: true)
-        let identity = key.flatMap { try? DeviceIdentity(privateKey: $0.privateKey, name: "Batty") }
-        return GatewayLoadedKey(status: status, identity: identity)
-    },
-    openStore: { PairedServerStore.open(serversURL: serversURL, addressesURL: addressesURL) },
+    loadKey: { clientIdentity.loadKey() },
+    openStore: { clientIdentity.openStore() },
     onIdle: {
         // launchd starts it again on the next lookup.
         logger.notice("no clients left; exiting")

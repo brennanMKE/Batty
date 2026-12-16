@@ -28,6 +28,33 @@ struct RemoteServerDirectoryTests {
         RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: "cc33", permissions: permissions))
     }
 
+    @Test func replaceMirrorsTheStoreDefault() {
+        let testDefaults = TestDefaults()
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Cameron",
+                                              defaults: testDefaults.defaults)
+        var joe = Self.joe, gordon = Self.gordon
+        joe.isDefault = true
+        gordon.isDefault = false
+        directory.replace(with: [joe, gordon])
+        #expect(RemoteCreateMemory.defaultServerPin(testDefaults.defaults) == "bb22")
+    }
+
+    @Test func replaceWithNoDefaultClearsTheMirror() {
+        let testDefaults = TestDefaults()
+        RemoteCreateMemory.setDefaultServerPin("bb22", defaults: testDefaults.defaults)
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Cameron",
+                                              defaults: testDefaults.defaults)
+        var joe = Self.joe, gordon = Self.gordon
+        joe.isDefault = false
+        gordon.isDefault = false
+        directory.replace(with: [joe, gordon])
+        #expect(testDefaults.defaults.object(forKey: RemoteCreateMemory.defaultServerPinKey) == nil)
+        // A list from a gateway that doesn't say leaves the mirror alone.
+        RemoteCreateMemory.setDefaultServerPin("aa11", defaults: testDefaults.defaults)
+        directory.replace(with: [Self.joe, Self.gordon])
+        #expect(RemoteCreateMemory.defaultServerPin(testDefaults.defaults) == "aa11")
+    }
+
     @Test func reloadListsServersByShortName() async {
         let directory = directory()
         await directory.reload()

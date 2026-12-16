@@ -289,7 +289,7 @@ nonisolated struct GatewayStreamRelayTests {
         let attached = try await attach(harness)
         attached.opened.stream.yield(.replayEnd)
         #expect(await attached.events.next() == .frame(.replayEnd))
-        #expect(try harness.folder.store().server(pin: RelayHarness.serverPin)?.lastConnectedAt == RelayHarness.now)
+        #expect(try harness.folder.store().server(pinHex: RelayHarness.serverPin.hex)?.lastConnectedAt == RelayHarness.now)
         harness.client.stop()
     }
 
