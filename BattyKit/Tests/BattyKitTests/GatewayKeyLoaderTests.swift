@@ -180,7 +180,7 @@ nonisolated struct GatewayKeyLoaderTests {
 
         init() {
             root = FileManager.default.temporaryDirectory.appending(path: "GatewayKeyLoaderTests-shared-\(UUID().uuidString)", directoryHint: .isDirectory)
-            store = BelfryClientStore.standard(environment: ["BELFRY_CLIENT_HOME": root.appending(path: "client").path])
+            store = BelfryClientStore(folder: root.appending(path: "client"))
         }
 
         deinit {

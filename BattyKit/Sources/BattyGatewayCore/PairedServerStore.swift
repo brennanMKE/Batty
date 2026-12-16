@@ -10,8 +10,8 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "PairedServerStore")
 
-/// The servers this Mac paired with: Belfry's shared client store (`hosts.json`), which the
-/// `belfry` CLI and the other Batty variant also read and write, plus Batty's own file of the
+/// The servers this Mac paired with: the variant's Belfry client store (`hosts.json`), which
+/// `belfry` (or `belfry-beta` for Batty Beta) also reads and writes, plus Batty's own file of the
 /// addresses each server was reached at, keyed by pin.
 ///
 /// **The shared store is the list of record.** It decides which servers are paired, their
@@ -196,7 +196,7 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         try update(pin, entry)
     }
 
-    /// Renames the server in the shared store, for every client on this Mac; the default
+    /// Renames the server in the shared store, for every client of this variant on this Mac; the default
     /// follows it, and a cleared default stays cleared. The server's advertised name is untouched.
     public func rename(pin: KeyPin, to name: String) throws(GatewayCallError) {
         lock.lock()
@@ -226,7 +226,7 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         return names.contains { $0.lowercased() == lowered }
     }
 
-    /// Makes the server the default for every client on this Mac, or clears the default.
+    /// Makes the server the default for every client of this variant on this Mac, or clears the default.
     public func setDefault(pin: KeyPin?) throws(GatewayCallError) {
         lock.lock()
         defer { lock.unlock() }
@@ -275,7 +275,7 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         try update(pin.hex, entry)
     }
 
-    /// Unpairs the server for every client on this Mac. When it was the default, Belfry moves
+    /// Unpairs the server for every client of this variant on this Mac. When it was the default, Belfry moves
     /// the default to the first remaining host.
     public func remove(pin: KeyPin) throws(GatewayCallError) {
         lock.lock()

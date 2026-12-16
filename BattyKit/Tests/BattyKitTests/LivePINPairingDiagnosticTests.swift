@@ -4,6 +4,7 @@
 import BattyGatewayCore
 import BattyXPCCore
 import BelfryIdentity
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Testing
@@ -23,7 +24,7 @@ import Testing
 /// - `BATTY_LIVE_PAIR_PIN_FILE`: the FIFO the operator writes the 4-digit PIN to.
 /// - `BATTY_LIVE_PAIR_KEY`: `ephemeral` (default, a software key in memory),
 ///   `se-temp` (a new key in a temporary file, Secure Enclave when available,
-///   as the gateway makes its own) or `gateway` (this Mac's shared Belfry
+///   as the gateway makes its own) or `gateway` (the running variant's Belfry
 ///   client key, read only, never created).
 /// - `BATTY_LIVE_PAIR_DEVICE_NAME`: what the server shows; "Batty diag" by default.
 /// - `BATTY_LIVE_PAIR_PIN_WAIT`: the hang guard on the PIN wait, in seconds; 150 by default.
@@ -39,8 +40,11 @@ nonisolated struct LivePINPairingDiagnosticTests {
     private static func key(_ mode: String) throws -> GatewayLoadedKey {
         switch mode {
         case "gateway":
-            let url = BelfryClientStore.standard().keyURL
-            say("key: this Mac's shared Belfry client key at \(url.path), read only")
+            // Built by path rather than `standard(variant:)`, which may move the real store.
+            let folder = GatewayPaths.standardApplicationSupport
+                .appending(path: ServiceNames.current.belfryVariant.bundleIdentifier + ".client", directoryHint: .isDirectory)
+            let url = BelfryClientStore(folder: folder).keyURL
+            say("key: the running variant's Belfry client key at \(url.path), read only")
             let loader = GatewayKeyLoader(store: FileDeviceKeyStore(url: url, protection: .preferSecureEnclave), url: url)
             let (status, loaded) = loader.load(createIfMissing: false)
             let identity = loaded.flatMap { try? DeviceIdentity(privateKey: $0.privateKey, name: "Batty") }

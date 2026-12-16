@@ -32,16 +32,16 @@ Each Paired Server has a **short name**, shown in menus, Tab chips and lists. It
 
 ### Pair once per Mac
 
-Pairing covers this whole Mac, not just Batty. Batty, Batty Beta and the `belfry` command in Terminal or Ghostty share one pairing: the same identity, the same paired servers, their short names and the default. Pair a server in any of them and the others can use it without pairing again; rename, remove or make one the default and the others see it too. A server's **Devices…** list shows this Mac once.
+Batty and the `belfry` command in Terminal or Ghostty share one pairing on this Mac: the same identity, the same paired servers, their short names and the default. Batty Beta has its own, shared with the `belfry-beta` command, so a Beta never changes what Batty uses. Pair a server in Batty or `belfry` and the other can use it without pairing again; rename, remove or make one the default and the other sees it too. A server's **Devices…** list shows this Mac once for Batty and once for Batty Beta, if both paired it.
 
-The first time Remote Terminals runs after updating, Batty brings in the servers it had already paired: those of Batty if it had any, else those of Batty Beta. Servers only the other one had paired aren't listed; pair them again with **Add Server…**. If the `belfry` command had already paired a server on this Mac, its servers are listed instead, and the servers Batty had paired need pairing again. Batty keeps its earlier pairing files as they were.
+The first time Remote Terminals runs after updating, Batty brings in the servers it had already paired itself; Batty Beta brings in its own. Neither takes the other's servers. If the `belfry` command (`belfry-beta` for Batty Beta) had already paired a server on this Mac, its servers are listed instead, and the servers Batty had paired need pairing again. Batty keeps its earlier pairing files as they were.
 
 Under **Paired Servers**, each server's **Actions** menu (or right-click the server) has:
 
 - **Rename…** to change its short name.
 - **Check** to connect and show the server's name and Belfry version.
 - **Remove…** to unpair it. Terminals on the server keep running.
-- **Make Default** and **Clear Default**, with two or more servers: the default server is the one quick creates use (see below), and the one the `belfry` command uses when you don't name a host. It is marked *Default*. The first server paired on this Mac becomes the default; after Clear Default, the next server you pair does.
+- **Make Default** and **Clear Default**, with two or more servers: the default server is the one quick creates use (see below), and the one the `belfry` command (`belfry-beta` for Batty Beta) uses when you don't name a host. It is marked *Default*. The first server paired on this Mac becomes the default; after Clear Default, the next server you pair does.
 
 Nothing about remote terminals appears in the Window, menus or Command Palette until the setting is on and a server is paired.
 

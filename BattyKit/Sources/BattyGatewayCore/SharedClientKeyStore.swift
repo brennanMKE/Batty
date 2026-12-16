@@ -3,8 +3,8 @@
 import BelfryIdentity
 import Foundation
 
-/// This Mac's Belfry client key from the shared client store, which the `belfry` CLI and
-/// both Batty variants use too. The key is made under the store's lock, so two clients
+/// This Mac's Belfry client key from the variant's client store, which `belfry` (or
+/// `belfry-beta` for Batty Beta) uses too. The key is made under the store's lock, so two clients
 /// starting at once can't each make one.
 ///
 /// `delete()` always throws: every server paired from this Mac, by any client, trusts the key.

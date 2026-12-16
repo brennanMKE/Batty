@@ -10,16 +10,16 @@ import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GatewayClientStoreImport")
 
-/// Moves one Batty variant's pairing from before the shared client store into it, once: the
-/// variant's `device.key`, and a host for each server in its `paired-servers.json` with an
-/// address in its `paired-server-addresses.json`. Prod is tried first, then Beta; the first
-/// with a server to import is the one adopted.
+/// Moves the running Batty variant's pairing from before Belfry's client store into that
+/// variant's store, once: the variant's `device.key`, and a host for each server in its
+/// `paired-servers.json` with an address in its `paired-server-addresses.json`. Only the running
+/// variant's own folder is read: Batty never takes Batty Beta's pairing, nor Beta Batty's.
 ///
 /// Belfry's `adopt` takes the key only while the store has none, or has one nothing is paired
 /// with. Once the store's key has paired hosts (the `belfry` CLI paired first), nothing is
 /// taken: those servers would refuse any other key.
 ///
-/// It never writes, moves or deletes a file of either variant's. It writes its marker, in the
+/// It never writes, moves or deletes a file of the variant's. It writes its marker, in the
 /// running variant's folder, only after an outcome that needs no retry; after a failure there
 /// is no marker, so the next run tries again. A failure between Belfry copying the key and
 /// saving the hosts leaves a key with no hosts, which the next `adopt` replaces.
@@ -60,32 +60,35 @@ public nonisolated struct GatewayClientStoreImport: Sendable {
     }
 
     public let store: BelfryClientStore
-    public let legacyFolders: [LegacyFolder]
+    public let legacy: LegacyFolder
     public let markerURL: URL
     /// The default server's pin in the variant's app preferences, if any.
     public let defaultPin: @Sendable (ServiceNames.Variant) -> String?
     public let localHostName: String
     public let now: @Sendable () -> Date
 
-    public init(store: BelfryClientStore, legacyFolders: [LegacyFolder], markerURL: URL,
+    public init(store: BelfryClientStore, legacy: LegacyFolder, markerURL: URL,
                 defaultPin: @escaping @Sendable (ServiceNames.Variant) -> String?,
                 localHostName: String = ServerShortName.thisMacName(), now: @escaping @Sendable () -> Date = Date.init) {
         self.store = store
-        self.legacyFolders = legacyFolders
+        self.legacy = legacy
         self.markerURL = markerURL
         self.defaultPin = defaultPin
         self.localHostName = localHostName
         self.now = now
     }
 
-    /// Prod's and Beta's folders under `applicationSupport`, the running variant's marker, and
-    /// each variant's default pin read, read only, from its app preferences.
+    /// The running variant's folder under `applicationSupport`.
+    public static func legacyFolder(for variant: ServiceNames.Variant, applicationSupport: URL) -> LegacyFolder {
+        LegacyFolder(variant: variant, folder: GatewayPaths.belfryFolder(for: variant, applicationSupport: applicationSupport))
+    }
+
+    /// The running variant's folder under `applicationSupport`, its marker, and its default pin
+    /// read, read only, from its app preferences.
     public static func standard(store: BelfryClientStore, variant: ServiceNames.Variant, applicationSupport: URL) -> GatewayClientStoreImport {
         GatewayClientStoreImport(
             store: store,
-            legacyFolders: [ServiceNames.Variant.prod, .beta].map {
-                LegacyFolder(variant: $0, folder: GatewayPaths.belfryFolder(for: $0, applicationSupport: applicationSupport))
-            },
+            legacy: legacyFolder(for: variant, applicationSupport: applicationSupport),
             markerURL: GatewayPaths.importMarkerURL(for: variant, applicationSupport: applicationSupport),
             defaultPin: { variant in
                 let value = CFPreferencesCopyAppValue(GatewayPairedServer.defaultServerPinKey as CFString, variant.appBundleIdentifier as CFString)
@@ -116,24 +119,21 @@ public nonisolated struct GatewayClientStoreImport: Sendable {
     }
 
     private func attempt() -> Outcome {
-        for legacy in legacyFolders {
-            guard FileManager.default.fileExists(atPath: legacy.keyURL.path) else { continue }
-            let built: (hosts: PairedHosts, skipped: Int)
-            switch hosts(from: legacy) {
-            case .failure(let problem): return .failed(problem.reason)
-            case .success(let value): built = value
-            }
-            guard !built.hosts.hosts.isEmpty else { continue }
-            let pins = built.hosts.hosts.map { String($0.keyHash.prefix(8)) }.joined(separator: ",")
-            logger.info("adopting \(Self.name(legacy.variant), privacy: .public)'s key with hosts \(pins, privacy: .public)")
-            do {
-                guard try store.adopt(keyFile: legacy.keyURL, hosts: built.hosts) else { return .storeAlreadyPaired }
-            } catch {
-                return .failed("can't import \(legacy.keyURL.path) into \(store.folder.path): \(error)")
-            }
-            return .adopted(legacy.variant, hosts: built.hosts.hosts.count, skipped: built.skipped)
+        guard FileManager.default.fileExists(atPath: legacy.keyURL.path) else { return .nothingToImport }
+        let built: (hosts: PairedHosts, skipped: Int)
+        switch hosts(from: legacy) {
+        case .failure(let problem): return .failed(problem.reason)
+        case .success(let value): built = value
         }
-        return .nothingToImport
+        guard !built.hosts.hosts.isEmpty else { return .nothingToImport }
+        let pins = built.hosts.hosts.map { String($0.keyHash.prefix(8)) }.joined(separator: ",")
+        logger.info("adopting \(Self.name(legacy.variant), privacy: .public)'s key with hosts \(pins, privacy: .public)")
+        do {
+            guard try store.adopt(keyFile: legacy.keyURL, hosts: built.hosts) else { return .storeAlreadyPaired }
+        } catch {
+            return .failed("can't import \(legacy.keyURL.path) into \(store.folder.path): \(error)")
+        }
+        return .adopted(legacy.variant, hosts: built.hosts.hosts.count, skipped: built.skipped)
     }
 
     /// The variant's servers as shared-store hosts, named as Settings showed them; a server with

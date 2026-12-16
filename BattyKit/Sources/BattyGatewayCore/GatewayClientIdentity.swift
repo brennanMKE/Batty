@@ -2,11 +2,13 @@
 
 import BattyXPCCore
 import BelfryIdentity
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 
-/// The gateway's key and paired-server store: this Mac's shared Belfry client store, plus the
-/// running variant's address file. Building it touches no file.
+/// The gateway's key and paired-server store: the running variant's Belfry client store on
+/// this Mac (shared with `belfry`, or with `belfry-beta` for Batty Beta), plus the running
+/// variant's address file. Building it touches no file.
 ///
 /// The first `loadKey()` or `openStore()` runs the one-time import of an earlier Batty pairing
 /// (`GatewayClientStoreImport`) before anything else. While the import has failed, neither
@@ -65,5 +67,15 @@ public nonisolated final class GatewayClientIdentity: @unchecked Sendable {
     public func openStore() -> Result<PairedServerStore, GatewayCallError> {
         if let reason = importIfNeeded() { return .failure(.storeUnreadable(reason: Self.importFailure(reason))) }
         return PairedServerStore.open(clientStore: clientStore, addressesURL: addressesURL, localHostName: localHostName)
+    }
+}
+
+public extension ServiceNames.Variant {
+    /// Belfry's variant with the same client store: Batty with `belfry`, Batty Beta with `belfry-beta`.
+    nonisolated var belfryVariant: BelfryVariant {
+        switch self {
+        case .prod: .prod
+        case .beta: .beta
+        }
     }
 }

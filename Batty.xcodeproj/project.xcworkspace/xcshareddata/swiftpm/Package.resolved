@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/Belfry",
       "state" : {
-        "revision" : "45b3b1a17d057073860cb78832a227bc2c578b6d",
-        "version" : "0.2.3"
+        "revision" : "151c17b5bd97007f17f07b0db8fc458bea753fa4",
+        "version" : "0.2.5"
       }
     },
     {

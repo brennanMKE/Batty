@@ -18,10 +18,11 @@ signal(SIGPIPE, SIG_IGN)
 // Before any Belfry API: Belfry's loggers read the subsystem on each use.
 BelfryLogging.configure(subsystem: Logging.subsystem)
 
-// This Mac's shared Belfry client store, which the belfry CLI uses too. Nothing is read or
-// written until the first key load or store open.
+// The running variant's Belfry client store, which `belfry` (or `belfry-beta`) uses too. Getting
+// it may move the per-Mac store of Belfry 0.2.3/0.2.4 to Beta's folder, once (Belfry's own
+// migration); nothing else is read or written until the first key load or store open.
 let clientIdentity = GatewayClientIdentity(
-    clientStore: BelfryClientStore.standard(),
+    clientStore: BelfryClientStore.standard(variant: ServiceNames.current.belfryVariant),
     variant: ServiceNames.current,
     applicationSupport: GatewayPaths.standardApplicationSupport
 )

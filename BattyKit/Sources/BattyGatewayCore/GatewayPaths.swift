@@ -4,8 +4,8 @@ import BattyXPCCore
 import Foundation
 
 /// Batty's own per-variant Belfry folder. This Mac's key and paired hosts live in Belfry's
-/// shared client store (`BelfryClientStore`); this folder keeps the address book, the import
-/// marker, and the files from before the shared store, which only the import reads.
+/// client store for the variant (`BelfryClientStore`); this folder keeps the address book, the
+/// import marker, and the files from before that store, which only the import reads.
 public nonisolated enum GatewayPaths {
     /// `<Application Support>/<bundle id>/Belfry/`, one per variant.
     public static func belfryFolder(for variant: ServiceNames.Variant, applicationSupport: URL) -> URL {
