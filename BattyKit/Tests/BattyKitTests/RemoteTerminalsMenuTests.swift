@@ -6,8 +6,8 @@ import Testing
 
 @MainActor
 struct RemoteTerminalsMenuTests {
-    static let on = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
-    static let off = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+    static let on = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+    static let off = FeatureFlags(sharedProjectImages: false, remoteTerminals: false)
     static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
     static let joe = RemoteServerRef(pin: "bb22", name: "joe")
 

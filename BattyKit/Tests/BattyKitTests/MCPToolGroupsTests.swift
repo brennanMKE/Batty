@@ -17,7 +17,7 @@ struct MCPToolGroupsTests {
     }
 
     /// Beta's flags: the remote verbs listed.
-    static let remoteOn = FeatureFlags(sharedProjectImages: true, ptyHost: true, remoteTerminals: true, remoteViews: true)
+    static let remoteOn = FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true)
 
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
         MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))

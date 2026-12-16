@@ -57,7 +57,7 @@ struct AppStateStoreReadFromTests {
             let defaults = testDefaults.defaults
             defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
             defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
-            let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: remoteFlags, remoteViews: remoteFlags)
+            let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: remoteFlags, remoteViews: remoteFlags)
             terminal = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
             let recorder = self.recorder
             metrics = PaneRuntime(kind: .systemMetrics, isSessionSelected: true) { recorder.make($0, .thisMac) }

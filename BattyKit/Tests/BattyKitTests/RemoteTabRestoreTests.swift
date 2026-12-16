@@ -21,7 +21,7 @@ struct RemoteTabRestoreTests {
     private func makeStore(_ snapshot: HostLayoutSnapshot, flag: Bool = true, optIn: Bool = true, log: SpecLog) -> AppStateStore {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
-        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: flag)
+        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: flag)
         let store = AppStateStore(preferences: defaults, featureFlags: flags, layoutSnapshot: snapshot, remoteRestoreSpec: { server, request in
             log.requests.append((server, request))
             return RemoteTabSpec(server: server, request: request, channel: log.channel, clock: TestClock())

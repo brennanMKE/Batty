@@ -10,6 +10,8 @@ import Testing
 struct TabRuntimeHostBackendTests {
     private let testDefaults = TestDefaults()
 
+    /// The default factory under `swift test`: the fail-closed bundle check
+    /// keeps every Tab on `.exec`, so tests never reach the real BattyHost.
     @Test func gateOffKeepsExecBackend() {
         let tab = TabRuntime()
         #expect(tab.hostBridge == nil)
@@ -80,16 +82,16 @@ struct TabRuntimeHostBackendTests {
         #expect(transport.calls.last == .close)
     }
 
-    private func gatedFactory(flag: Bool, optIn: Bool) -> HostBridgeFactory {
+    private func gatedFactory(bundleIdentifier: String? = ServiceNames.Variant.beta.appBundleIdentifier, optIn: Bool) -> HostBridgeFactory {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.keepTerminalsRunningKey)
         let client = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard)
-        return .gated(flags: { FeatureFlags(sharedProjectImages: false, ptyHost: flag) }, defaults: defaults, client: { client })
+        return .gated(bundleIdentifier: { bundleIdentifier }, defaults: defaults, client: { client })
     }
 
-    /// The opt-in alone gates: the flag is on here.
-    @Test func flagOnOptInOffKeepsExecBackend() {
-        let tab = TabRuntime(hostBridgeFactory: gatedFactory(flag: true, optIn: false))
+    /// Keep terminals running turned off, in an app bundle.
+    @Test func settingOffKeepsExecBackend() {
+        let tab = TabRuntime(hostBridgeFactory: gatedFactory(optIn: false))
         #expect(tab.hostBridge == nil)
         guard case .exec = tab.terminal.configuration.backend else {
             Issue.record("expected the exec backend")
@@ -97,15 +99,15 @@ struct TabRuntimeHostBackendTests {
         }
     }
 
-    @Test func flagOffOptInOnKeepsExecBackend() {
-        let tab = TabRuntime(hostBridgeFactory: gatedFactory(flag: false, optIn: true))
+    @Test func unknownBundleKeepsExecBackend() {
+        let tab = TabRuntime(hostBridgeFactory: gatedFactory(bundleIdentifier: "com.example.other", optIn: true))
         #expect(tab.hostBridge == nil)
     }
 
-    /// The control for the two above: the same factory with both on does
+    /// The control for the two above: the setting on in an app bundle does
     /// give the Tab a host bridge.
-    @Test func flagAndOptInOnUseTheHelper() {
-        let tab = TabRuntime(hostBridgeFactory: gatedFactory(flag: true, optIn: true))
+    @Test func settingOnInAnAppBundleUsesTheHelper() {
+        let tab = TabRuntime(hostBridgeFactory: gatedFactory(optIn: true))
         #expect(tab.hostBridge != nil)
         guard case .inMemory = tab.terminal.configuration.backend else {
             Issue.record("expected the in-memory backend")
@@ -119,14 +121,14 @@ struct TabRuntimeHostBackendTests {
     }
 
     @Test func helperTabKeepsRunningAfterQuit() {
-        let tab = TabRuntime(hostBridgeFactory: gatedFactory(flag: true, optIn: true))
+        let tab = TabRuntime(hostBridgeFactory: gatedFactory(optIn: true))
         #expect(tab.keepsRunningAfterQuit)
     }
 
     /// The in-process debug transport is never on fallback, yet its PTY
     /// still dies with Batty.
     @Test func inProcessDebugTabDoesNotKeepRunningAfterQuit() throws {
-        let factory = gatedFactory(flag: true, optIn: true)
+        let factory = gatedFactory(optIn: true)
         testDefaults.defaults.set(true, forKey: HostBridgeFactory.inProcessDebugKey)
         let tab = TabRuntime(hostBridgeFactory: factory)
         let bridge = try #require(tab.hostBridge)

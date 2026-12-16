@@ -245,8 +245,8 @@ struct CommandPaletteViewActionTests {
         #expect(!f.store.bellFeed.entries.contains { $0.tabID == f.a2 })
     }
 
-    private static let remoteOn = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
-    private static let remoteOff = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+    private static let remoteOn = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+    private static let remoteOff = FeatureFlags(sharedProjectImages: false, remoteTerminals: false)
 
     private func remoteIDs(_ state: RemoteMenuState) -> [String] {
         var view = CommandPaletteView(isPresented: .constant(true), store: AppStateStore())

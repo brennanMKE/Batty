@@ -172,8 +172,8 @@ struct RemoteTerminalDisconnectedGroupTests {
 /// The toolbar item's whole visibility decision, gate included (#0851).
 @MainActor
 struct RemoteTerminalsToolbarItemVisibilityTests {
-    private static let on = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
-    private static let off = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+    private static let on = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+    private static let off = FeatureFlags(sharedProjectImages: false, remoteTerminals: false)
     private static let gordon = [RemoteServerRef(pin: "aa11", name: "gordon")]
 
     private final class Reads { var count = 0 }

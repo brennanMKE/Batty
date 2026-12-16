@@ -6,8 +6,8 @@ import Foundation
 import Testing
 
 struct RemoteTerminalsGateTests {
-    private let on = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
-    private let off = FeatureFlags(sharedProjectImages: true, ptyHost: true, remoteTerminals: false)
+    private let on = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+    private let off = FeatureFlags(sharedProjectImages: true, remoteTerminals: false)
 
     @Test func gateOffWhenFlagOffEvenWithOptIn() {
         let testDefaults = TestDefaults()
@@ -40,12 +40,11 @@ struct RemoteTerminalsGateTests {
         #expect(SettingsPreference.remoteTerminalsEnabled(flags: on, defaults: testDefaults.defaults))
     }
 
-    @Test func gateDoesNotNeedPTYHostOrKeepTerminalsRunning() {
+    @Test func gateDoesNotNeedKeepTerminalsRunning() {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }
         testDefaults.defaults.set(false, forKey: SettingsPreference.keepTerminalsRunningKey)
         testDefaults.defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
-        #expect(!on.ptyHost)
         #expect(SettingsPreference.remoteTerminalsEnabled(flags: on, defaults: testDefaults.defaults))
     }
 }

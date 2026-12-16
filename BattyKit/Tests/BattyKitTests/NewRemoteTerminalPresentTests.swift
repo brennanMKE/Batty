@@ -17,7 +17,7 @@ struct NewRemoteTerminalPresentTests {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
-        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: flag)
+        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: flag)
         let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)])
         let store = AppStateStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], preferences: defaults, featureFlags: flags)
         store.isBattyActiveProvider = { false }

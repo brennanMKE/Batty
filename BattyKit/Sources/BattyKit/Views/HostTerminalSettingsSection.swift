@@ -14,7 +14,7 @@ struct HostTerminalSettings: View {
     }
 }
 
-/// Settings › Advanced › Terminals (#0696, behind `FeatureFlags.ptyHost`).
+/// Settings › Advanced › Terminals (#0696).
 struct HostTerminalSettingsSection: View {
     let model: HostSettingsModel
     @State private var confirmingKill = false

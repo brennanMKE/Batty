@@ -34,13 +34,13 @@ public nonisolated enum HostTerminalLifecycle {
         lock.withLock { terminating = true }
     }
 
-    /// At launch: when the flag and Keep terminals running are both on,
+    /// At launch: when Keep terminals running is on,
     /// registers the BattyHost agent if macOS has no registration yet, then
     /// connects and runs the restore pass, which ends with `restoreComplete`.
     /// Otherwise nothing looks the helper up, so launchd never starts it.
     @MainActor
     public static func connectIfEnabled(defaults: UserDefaults = .standard, store: AppStateStore = .shared) {
-        launch(flags: .resolved(), defaults: defaults, agent: { HostAgentController() }) {
+        launch(bundleIdentifier: Bundle.main.bundleIdentifier, defaults: defaults, agent: { HostAgentController() }) {
             HostQuitGuard.shared.setOptIn(true)
             HostRestart.reportPreviousRestart()
             HostClientStatusModel.shared.observe()
@@ -56,12 +56,12 @@ public nonisolated enum HostTerminalLifecycle {
     /// fall back to the in-process PTY or `.exec`, with no new UI.
     @MainActor @discardableResult
     static func launch(
-        flags: FeatureFlags,
+        bundleIdentifier: String?,
         defaults: UserDefaults,
         agent makeAgent: () -> any HostAgentControlling,
         connect: () -> Void
     ) -> Bool {
-        guard SettingsPreference.ptyHostEnabled(flags: flags, defaults: defaults) else { return false }
+        guard SettingsPreference.hostTerminalsEnabled(defaults: defaults, bundleIdentifier: bundleIdentifier) else { return false }
         let agent = makeAgent()
         if agent.isEmbedded && agent.state == .notRegistered { agent.register() }
         connect()

@@ -607,9 +607,7 @@ private struct AdvancedSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if let flags = store?.featureFlags, HostSettingsModel.sectionVisible(flags: flags) {
-                HostTerminalSettings()
-            }
+            HostTerminalSettings()
             if let flags = store?.featureFlags, RemoteTerminalsSettingsModel.sectionVisible(flags: flags) {
                 RemoteTerminalsSettings(flags: flags)
             }

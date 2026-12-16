@@ -10,8 +10,8 @@ import Testing
 struct RemoteTerminalsSettingsModelTests {
     private let testDefaults = TestDefaults()
     private var defaults: UserDefaults { testDefaults.defaults }
-    private static let flagOn = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
-    private static let flagOff = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+    private static let flagOn = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+    private static let flagOff = FeatureFlags(sharedProjectImages: false, remoteTerminals: false)
 
     private final class Calls {
         var connects = 0
@@ -41,7 +41,7 @@ struct RemoteTerminalsSettingsModelTests {
     }
 
     @Test func sectionHiddenWithFlagOff() {
-        #expect(!RemoteTerminalsSettingsModel.sectionVisible(flags: FeatureFlags(sharedProjectImages: true, ptyHost: true, remoteTerminals: false)))
+        #expect(!RemoteTerminalsSettingsModel.sectionVisible(flags: FeatureFlags(sharedProjectImages: true, remoteTerminals: false)))
         #expect(!RemoteTerminalsSettingsModel.sectionVisible(flags: FeatureFlags(sharedProjectImages: false)))
     }
 

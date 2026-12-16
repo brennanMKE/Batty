@@ -23,7 +23,7 @@ struct RemoteTabTests {
         defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         defaults.set(true, forKey: SettingsPreference.confirmQuitKey)
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
-        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: flag)
+        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: flag)
         let store = AppStateStore(sessions: sessions ?? [], preferences: defaults, featureFlags: flags)
         store.isBattyActiveProvider = { false }
         return store

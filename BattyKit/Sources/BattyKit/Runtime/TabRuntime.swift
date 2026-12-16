@@ -208,7 +208,7 @@ public final class TabRuntime: Identifiable {
     var needsConfirmCloseOverride: Bool?
 
     /// Non-nil when this Tab runs on a PTY Batty owns rather than
-    /// libghostty's exec backend (#0696, behind `FeatureFlags.ptyHost`).
+    /// libghostty's exec backend (#0696, while Keep terminals running is on).
     @ObservationIgnored
     let hostBridge: HostTerminalBridge?
 

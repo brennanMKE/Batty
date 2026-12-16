@@ -12,7 +12,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 @Observable
 public final class AppStateStore {
     public static let shared = AppStateStore(layoutSnapshot: HostSessionPersistence.launchSnapshot(
-        gateOn: SettingsPreference.ptyHostEnabled(flags: .resolved(), defaults: .standard)
+        gateOn: SettingsPreference.hostTerminalsEnabled(defaults: .standard)
     ))
 
     // MARK: - Global services (cross-window)

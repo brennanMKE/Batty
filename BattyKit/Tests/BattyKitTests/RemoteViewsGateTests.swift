@@ -58,12 +58,11 @@ struct RemoteViewsGateTests {
         #expect(!gate(allOn, optIn: true, hasPairedServer: false))
     }
 
-    @Test func gateDoesNotNeedPTYHost() {
+    @Test func gateDoesNotNeedKeepTerminalsRunning() {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }
         testDefaults.defaults.set(false, forKey: SettingsPreference.keepTerminalsRunningKey)
         testDefaults.defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
-        #expect(!allOn.ptyHost)
         #expect(SettingsPreference.remoteViewsEnabled(flags: allOn, defaults: testDefaults.defaults, hasPairedServer: true))
     }
 

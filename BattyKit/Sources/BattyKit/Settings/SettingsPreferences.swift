@@ -7,7 +7,8 @@ import Foundation
 public enum SettingsPreference {
     /// Keep terminals running (#0696), on by default since #0954. Read only
     /// through ``keepTerminalsRunning(defaults:)`` /
-    /// ``ptyHostEnabled(flags:defaults:)``; the Settings toggle writes it both ways.
+    /// ``hostTerminalsEnabled(defaults:bundleIdentifier:)``; the Settings toggle
+    /// writes it both ways.
     public static let keepTerminalsRunningKey = "co.sstools.Batty.keepTerminalsRunningWhenBattyQuits"
 
     /// On by default (#0954): an absent key reads as on. An explicit `false`,
@@ -16,10 +17,14 @@ public enum SettingsPreference {
         defaults.object(forKey: keepTerminalsRunningKey) == nil ? true : defaults.bool(forKey: keepTerminalsRunningKey)
     }
 
-    /// The single gate for the #0696 PTY host: the `ptyHost` flag and the
-    /// Keep terminals running setting together.
-    public static func ptyHostEnabled(flags: FeatureFlags, defaults: UserDefaults) -> Bool {
-        flags.ptyHost && keepTerminalsRunning(defaults: defaults)
+    /// Keep terminals running in a Batty app process. An unknown or nil
+    /// bundle identifier (`swift test`, a bare tool) fails closed, so nothing
+    /// outside the app contacts BattyHost or touches the layout snapshot.
+    public static func hostTerminalsEnabled(
+        defaults: UserDefaults,
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+    ) -> Bool {
+        ServiceNames.Variant(bundleIdentifier: bundleIdentifier) != nil && keepTerminalsRunning(defaults: defaults)
     }
 
     /// Remote terminals client opt-in (#0825), off by default. Read only
@@ -28,7 +33,7 @@ public enum SettingsPreference {
 
     /// The single gate every remote-terminals site checks: the
     /// `remoteTerminals` flag and the user's opt-in together. The client role
-    /// does not need `ptyHost` or Keep terminals running. Remote UI also needs
+    /// does not need Keep terminals running. Remote UI also needs
     /// a paired server: `RemoteTerminalsMenu.isVisible`.
     public static func remoteTerminalsEnabled(flags: FeatureFlags, defaults: UserDefaults) -> Bool {
         flags.remoteTerminals && defaults.bool(forKey: remoteTerminalsEnabledKey)

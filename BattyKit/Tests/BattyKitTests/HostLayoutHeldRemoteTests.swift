@@ -214,7 +214,7 @@ struct HostLayoutHeldRemoteTests {
     private func makeStore(_ snapshot: Snapshot, remoteOn: Bool, remoteViews: Bool = false) -> AppStateStore {
         let defaults = testDefaults.defaults
         defaults.set(remoteOn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
-        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true, remoteViews: remoteViews)
+        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: remoteViews)
         let channel = FakeRemoteChannel()
         let store = AppStateStore(preferences: defaults, featureFlags: flags, layoutSnapshot: snapshot, remoteRestoreSpec: { server, request in
             RemoteTabSpec(server: server, request: request, channel: channel, clock: TestClock())

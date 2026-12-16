@@ -44,10 +44,6 @@ final class HostSettingsModel {
         self.pretendNextProtocol = defaults.integer(forKey: HostClient.protocolOverrideKey) > HostProtocolVersion.current
     }
 
-    static func sectionVisible(flags: FeatureFlags) -> Bool {
-        flags.ptyHost
-    }
-
     var isEmbedded: Bool { agent.isEmbedded }
 
     /// The running app's name, for the Login Items approval line.

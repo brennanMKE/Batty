@@ -23,7 +23,7 @@ struct RemoteViewRestoreTests {
     private func makeStore(_ snapshot: HostLayoutSnapshot, flag: Bool = true, optIn: Bool = true, fakes: Fakes) -> (AppStateStore, RemoteServerDirectory) {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
-        let flags = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true, remoteViews: flag)
+        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: flag)
         let store = AppStateStore(preferences: defaults, featureFlags: flags, layoutSnapshot: snapshot, remoteRestoreSpec: { server, request in
             fakes.requests.append(request)
             return RemoteTabSpec(server: server, request: request, channel: fakes.channel, clock: TestClock())

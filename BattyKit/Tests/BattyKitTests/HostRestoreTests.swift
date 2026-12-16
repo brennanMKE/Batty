@@ -412,13 +412,16 @@ struct HostSessionPersistenceTests {
 
 @MainActor
 struct HostRestartTests {
-    @Test func menuItemNeedsTheFlagAndTheOptIn() {
-        let on = FeatureFlags(sharedProjectImages: false, ptyHost: true)
-        let off = FeatureFlags(sharedProjectImages: false, ptyHost: false)
-        #expect(HostRestart.isAvailable(flags: on, optIn: true))
-        #expect(!HostRestart.isAvailable(flags: on, optIn: false))
-        #expect(!HostRestart.isAvailable(flags: off, optIn: true))
-        #expect(!HostRestart.isAvailable(flags: off, optIn: false))
+    @Test func menuItemFollowsTheSetting() {
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let defaults = testDefaults.defaults
+        defaults.set(false, forKey: SettingsPreference.keepTerminalsRunningKey)
+        #expect(!HostRestart.isAvailable(defaults: defaults))
+        defaults.set(true, forKey: SettingsPreference.keepTerminalsRunningKey)
+        #expect(HostRestart.isAvailable(defaults: defaults))
+        defaults.removeObject(forKey: SettingsPreference.keepTerminalsRunningKey)
+        #expect(HostRestart.isAvailable(defaults: defaults))
     }
 
     @Test func cancelledQuitMeansNoRestart() {

@@ -132,11 +132,6 @@ struct HostSettingsModelTests {
         opener.helper.close()
     }
 
-    @Test func sectionHiddenWithFlagOff() {
-        #expect(!HostSettingsModel.sectionVisible(flags: FeatureFlags(sharedProjectImages: false, ptyHost: false)))
-        #expect(HostSettingsModel.sectionVisible(flags: FeatureFlags(sharedProjectImages: false, ptyHost: true)))
-    }
-
     @Test func approvalLineNamesTheRunningApp() {
         #expect(model(agent: FakeHostAgent(), variant: .prod).appName == "Batty")
         #expect(model(agent: FakeHostAgent(), variant: .beta).appName == "Batty Beta")

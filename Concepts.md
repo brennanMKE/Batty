@@ -143,7 +143,7 @@ The actual running terminal — one libghostty surface with a PTY, a shell proce
 
 ## Terminal host (BattyHost)
 
-**Experiment (#0696), Batty Beta only, behind `FeatureFlags.ptyHost` and the Settings › Advanced › Terminals opt-in "Keep terminals running when Batty quits".** A per-user LaunchAgent, `BattyHost`, embedded in `Batty Beta.app` at `Contents/Resources/bin/BattyHost`, that owns Terminal Sessions' PTYs and shells instead of the app.
+**(#0696, shipped in 1.6.0) On by default in Batty and Batty Beta (#0954); the user turns it off in Settings › Advanced › Terminals, "Keep terminals running when Batty quits".** A per-user LaunchAgent, `BattyHost`, embedded in each variant's app bundle at `Contents/Resources/bin/BattyHost`, that owns Terminal Sessions' PTYs and shells instead of the app.
 
 - **What changes for a Tab:** its surface uses libghostty's host-managed (`.inMemory`) backend; output, input, resizes and exit travel over a socket to BattyHost. The app is a client.
 - **Lifetime:** a Terminal Session in BattyHost survives quitting, crashing or updating Batty. Closing its Tab, Pane, Session or a non-last Window ends it (the process group gets SIGHUP, then SIGTERM, then SIGKILL, and is always reaped).

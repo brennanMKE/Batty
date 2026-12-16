@@ -31,7 +31,7 @@ public struct BattyCommands: Commands {
     @AppStorage(ThemePreference.darkDefaultsKey) private var darkThemeName: String = ""
     @AppStorage(ThemePreference.lightDefaultsKey) private var lightThemeName: String = ""
     @AppStorage(SettingsPreference.cmdNumberTargetKey) private var cmdNumberTarget: String = SettingsPreference.defaultCmdNumberTarget
-    /// #0696: File › Restart shows only with this opt-in and `FeatureFlags.ptyHost`.
+    /// #0696: File › Restart shows only with this setting on.
     @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = true
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteTerminalsOptIn = false
     @AppStorage(NewRemoteTerminalModel.lastServerPinKey) private var lastRemoteServerPin = ""
@@ -50,7 +50,7 @@ public struct BattyCommands: Commands {
     /// interprets the value, since `-key NO` arrives as a string.
     private var restartAvailable: Bool {
         _ = keepTerminalsRunning
-        return HostRestart.isAvailable(flags: store.featureFlags, optIn: SettingsPreference.keepTerminalsRunning(defaults: store.preferences))
+        return HostRestart.isAvailable(defaults: store.preferences)
     }
     private var remoteDirectory: RemoteServerDirectory { RemoteServerDirectory.shared }
     private var shortcuts: ShortcutsStore { ShortcutsStore.shared }

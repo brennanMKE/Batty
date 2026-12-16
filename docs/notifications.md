@@ -191,8 +191,8 @@ above:
 `UNNotificationRequest`, so its notification still arrives after a quit,
 relaunch or crash. The Session itself does not come back.
 
-**Keep terminals running (#0808).** With the `ptyHost` gate on (Keep terminals
-running is on by default, #0954), the terminal
+**Keep terminals running (#0808).** With Keep terminals running on (the default,
+#0954), the terminal
 layout snapshot (`HostLayoutSnapshot`) also keeps each Session's pending
 Reminder, as the optional `Session.reminder` field (`HostLayoutSnapshot.Reminder`:
 id, `createdAt`, `instant` or `wallClock`, note). The schema stays 1: `decode`

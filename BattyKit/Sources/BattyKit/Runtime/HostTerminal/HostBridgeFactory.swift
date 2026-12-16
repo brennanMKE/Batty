@@ -14,16 +14,15 @@ public struct HostBridgeFactory {
     /// The `.exec` backend for every Tab.
     public static let disabled = HostBridgeFactory { _, _ in nil }
 
-    /// BattyHost when ``SettingsPreference/ptyHostEnabled(flags:defaults:)``
+    /// BattyHost when
+    /// ``SettingsPreference/hostTerminalsEnabled(defaults:bundleIdentifier:)``
     /// says so; `.exec` otherwise, and also while the helper is unreachable
     /// or from another protocol version.
-    public static let live = gated(flags: { .resolved() }, defaults: .standard, client: { .shared })
+    public static let live = gated(bundleIdentifier: { Bundle.main.bundleIdentifier }, defaults: .standard, client: { .shared })
 
-    static func gated(flags: @escaping () -> FeatureFlags, defaults: UserDefaults, client: @escaping () -> HostClient) -> HostBridgeFactory {
+    static func gated(bundleIdentifier: @escaping () -> String?, defaults: UserDefaults, client: @escaping () -> HostClient) -> HostBridgeFactory {
         HostBridgeFactory { tabID, inputs in
-            // The setting first, so a Tab with it turned off never resolves flags.
-            guard SettingsPreference.keepTerminalsRunning(defaults: defaults),
-                  SettingsPreference.ptyHostEnabled(flags: flags(), defaults: defaults) else { return nil }
+            guard SettingsPreference.hostTerminalsEnabled(defaults: defaults, bundleIdentifier: bundleIdentifier()) else { return nil }
             if defaults.bool(forKey: inProcessDebugKey) {
                 return HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs, transport: InProcessPTYTransport())
             }

@@ -40,8 +40,8 @@ nonisolated final class FakeDiscoveryHub: RemoteDiscoverySubscribing, @unchecked
 
 @MainActor
 struct RemoteDiscoveryModelTests {
-    static let flagOn = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: true)
-    static let flagOff = FeatureFlags(sharedProjectImages: false, ptyHost: false, remoteTerminals: false)
+    static let flagOn = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+    static let flagOff = FeatureFlags(sharedProjectImages: false, remoteTerminals: false)
     static let pin = "aa11bb22cc33dd44"
 
     static func bonjour(_ name: String, txt: GatewayDiscoveredTXT? = GatewayDiscoveredTXT(protocolMin: 1, protocolMax: 1, keyHashPrefix: "ff", variant: "prod", compatible: true),

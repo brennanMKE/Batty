@@ -9,7 +9,6 @@ import Testing
 struct HostLaunchRegistrationTests {
     private let testDefaults = TestDefaults()
     private var defaults: UserDefaults { testDefaults.defaults }
-    private let on = FeatureFlags(sharedProjectImages: false, ptyHost: true)
 
     private struct Outcome {
         var connected: Bool
@@ -17,10 +16,10 @@ struct HostLaunchRegistrationTests {
         var agentsMade: Int
     }
 
-    private func launch(_ agent: FakeHostAgent, flags: FeatureFlags? = nil) -> Outcome {
+    private func launch(_ agent: FakeHostAgent, bundleIdentifier: String? = ServiceNames.Variant.beta.appBundleIdentifier) -> Outcome {
         var connects = 0
         var agentsMade = 0
-        let connected = HostTerminalLifecycle.launch(flags: flags ?? on, defaults: defaults, agent: {
+        let connected = HostTerminalLifecycle.launch(bundleIdentifier: bundleIdentifier, defaults: defaults, agent: {
             agentsMade += 1
             return agent
         }) { connects += 1 }
@@ -74,10 +73,13 @@ struct HostLaunchRegistrationTests {
         #expect(!outcome.connected)
     }
 
-    @Test func launchNeverRegistersWithTheFlagOff() {
+    /// The setting key is unset, so it reads as on; the bundle check alone
+    /// keeps a non-Batty process from registering or connecting.
+    @Test func launchNeverRegistersOutsideABattyApp() {
         defer { testDefaults.tearDown() }
+        #expect(SettingsPreference.keepTerminalsRunning(defaults: defaults))
         let agent = FakeHostAgent()
-        let outcome = launch(agent, flags: FeatureFlags(sharedProjectImages: false, ptyHost: false))
+        let outcome = launch(agent, bundleIdentifier: "com.example.other")
         #expect(outcome.agentsMade == 0)
         #expect(agent.registerCount == 0)
         #expect(outcome.connects == 0)

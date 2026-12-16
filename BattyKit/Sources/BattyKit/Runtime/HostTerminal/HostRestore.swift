@@ -133,13 +133,13 @@ final class HostRestoreCoordinator {
 
 /// Keeps the layout snapshot current while the gate is on (a timer, plus
 /// final writes at quit and when the last Window closes), and reads it at
-/// launch. Nothing here reads or writes the file while the flag or the
-/// opt-in is off.
+/// launch. Nothing here reads or writes the file while Keep terminals
+/// running is off.
 @MainActor
 final class HostSessionPersistence {
     static let shared = HostSessionPersistence(
         file: HostLayoutFile.standard(),
-        gate: { SettingsPreference.ptyHostEnabled(flags: .resolved(), defaults: .standard) }
+        gate: { SettingsPreference.hostTerminalsEnabled(defaults: .standard) }
     )
 
     static let interval: TimeInterval = 2
@@ -229,9 +229,9 @@ extension PaneRuntime {
 public enum HostRestart {
     private(set) static var isRequested = false
 
-    /// The menu item exists only with the flag and the opt-in both on.
-    public static func isAvailable(flags: FeatureFlags, optIn: Bool) -> Bool {
-        flags.ptyHost && optIn
+    /// The menu item exists only with Keep terminals running on.
+    public static func isAvailable(defaults: UserDefaults) -> Bool {
+        SettingsPreference.keepTerminalsRunning(defaults: defaults)
     }
 
     private static var quitBegan = false
@@ -337,7 +337,7 @@ public enum HostRestart {
     /// asked.
     public static func prepareForQuit(store: AppStateStore = .shared) {
         HostTerminalLifecycle.markTerminating()
-        guard SettingsPreference.ptyHostEnabled(flags: store.featureFlags, defaults: .standard) else {
+        guard SettingsPreference.hostTerminalsEnabled(defaults: .standard) else {
             if isRequested { logger.notice("restart: dropped; keeping terminals running is off") }
             isRequested = false
             return
@@ -352,7 +352,7 @@ public enum HostRestart {
     /// The last content Window is closing, which quits Batty (U2): its
     /// Terminal Sessions detach like Cmd-Q and the layout is written first.
     public static func lastWindowWillClose(store: AppStateStore = .shared) {
-        guard SettingsPreference.ptyHostEnabled(flags: store.featureFlags, defaults: .standard) else { return }
+        guard SettingsPreference.hostTerminalsEnabled(defaults: .standard) else { return }
         HostSessionPersistence.shared.writeFinal(store: store)
         HostTerminalLifecycle.markTerminating()
     }

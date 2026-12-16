@@ -180,7 +180,7 @@ struct CapabilitiesInputSchemaTests {
         assertNamesAreInvocable(SessionRemindCommand.capabilitiesInputSchema, helpMessage: SessionRemindCommand.helpMessage())
     }
 
-    private static let remoteFlagsOn = FeatureFlags(sharedProjectImages: true, ptyHost: true, remoteTerminals: true, remoteViews: true)
+    private static let remoteFlagsOn = FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true)
 
     @Test func paneSplitCommandSchemaMatchesStoredProperties() throws {
         let instance = try PaneSplitCommand.parse([])

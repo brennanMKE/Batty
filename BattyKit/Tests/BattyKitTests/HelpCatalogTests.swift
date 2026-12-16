@@ -35,10 +35,10 @@ struct HelpCatalogTests {
             "07-themes", "11-backgrounds", "08-drag-and-drop", "10-projects", "12-ai-agents",
             "13-keep-terminals-running", "09-third-party-licenses",
         ]
-        let off = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, ptyHost: false)).map(\.id)
+        let off = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false)).map(\.id)
         #expect(off == expected)
 
-        let on = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, ptyHost: true)).map(\.id)
+        let on = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: true)).map(\.id)
         #expect(on == expected)
     }
 

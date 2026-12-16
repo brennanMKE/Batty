@@ -64,7 +64,7 @@ public enum QuitConfirmation {
     /// snapshot keeps comes back with its Session, so only the others count.
     static func alertText(store: AppStateStore) -> String? {
         guard SettingsPreference.resolvedConfirmQuit(defaults: store.preferences) else { return nil }
-        let keepsTerminals = SettingsPreference.ptyHostEnabled(flags: store.featureFlags, defaults: store.preferences)
+        let keepsTerminals = SettingsPreference.keepTerminalsRunning(defaults: store.preferences)
         return alertText(
             count: terminalCount(store: store),
             keepsTerminals: keepsTerminals,
