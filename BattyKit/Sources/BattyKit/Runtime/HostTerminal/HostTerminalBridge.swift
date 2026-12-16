@@ -349,6 +349,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             if restart {
                 restartAfterShownExit(status: status, sink: sink)
             } else {
+                logger.notice("exited tab=\(self.tabID, privacy: .public) status=\(status, privacy: .public)")
                 sink.finish(exitCode: UInt32(bitPattern: status), runtimeMilliseconds: runtimeMilliseconds)
             }
         case .unavailable(let message):
@@ -394,6 +395,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// say so once, drop the helper's record, and start a new shell in the
     /// same Tab so the layout stays whole.
     private func restartAfterShownExit(status: Int32, sink: any HostSurfaceSink) {
+        logger.notice("exited while away tab=\(self.tabID, privacy: .public) status=\(status, privacy: .public)")
         sink.receive(Self.dimmedLine(Self.exitedWhileAwayMessage(status: status)))
         lock.lock()
         guard !closed, let viewport else {

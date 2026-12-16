@@ -27,18 +27,34 @@
 #      format, write appcast.xml. A goes to the guest as A.zip.
 #   5. Sweep stale clones, wait for a free slot, disk, memory, lease (shared
 #      with the UI runner through tools/vm-lib.zsh).
-#   6. Per mode (relaunch, then onquit), a fresh clone: tools/vm-guest-sparkle.sh
-#      setup, launch, populate, snapshot baseline, trigger, collect; pull the
-#      results; tools/sparkle-update-check.py; stop and delete the clone.
+#   6. Per scenario (and, for `update`, per mode), a fresh clone: the
+#      scenario's tools/vm-guest-sparkle.sh steps, each with its own bound;
+#      pull the results; tools/sparkle-update-check.py --scenario; stop and
+#      delete the clone.
 #   7. Last line on every path: CHECK SPARKLE: PASSED|FAILED|ERROR [(detail)].
 #      Exit 0 passed, 1 a check failed, 2 could not run, 129/130/143 interrupted.
 #
+# Scenarios (#0726 D; --scenario takes a comma list, default `update`):
+#   update      the Sparkle update, per --mode, plus exit statuses (D6), a
+#               kept Reminder (#0808) and, onquit, no "Quit Batty?" (#0805)
+#   downgrade   B reads no handoff version A writes (D3); needs
+#               --b-handoff-version, which patches only the exported B tree
+#   protocol    the app pretends protocol v2 (D3); A only
+#   exec-fail   B installed by hand with a non-executable BattyHost (D4)
+#   host-crash  kill -9 of the app, then KILL and SEGV of BattyHost (D7); A only
+#   load        --load-tabs commanded Tabs, a --yes-minutes soak, then the
+#               update (D5)
+# Each scenario's step bounds must sum to at most 38 minutes, or the run is
+# refused before anything is built or cloned. --dry-run prints the plan.
+#
 # Usage:
 #   tools/run-sparkle-update-vm.sh [--ref <commit-ish>] [--merge <ref>]... \
-#       [--mode relaunch|onquit|both] [--clean] [--keep-packages] \
-#       [--reuse-packages <run-id>] [--dry-run]
+#       [--scenario <list>] [--mode relaunch|onquit|both] \
+#       [--b-handoff-version <n>] [--load-tabs <n>] [--yes-minutes <n>] \
+#       [--clean] [--keep-packages] [--reuse-packages <run-id>] [--dry-run]
 #
 #   tools/run-sparkle-update-vm.sh --ref issue/0696 --merge main
+#   tools/run-sparkle-update-vm.sh --reuse-packages <run-id> --scenario protocol,exec-fail
 #
 # Results: build/sparkle-tests/<run-id>/ (never the private key).
 
@@ -96,6 +112,8 @@ APP_NAME="Batty Beta.app"
 GUEST_TOOL="/bin/zsh '/Volumes/My Shared Files/run/tools/vm-guest-sparkle.sh'"
 
 REF="HEAD"; MERGES=(); MODE="both"; CLEAN=0; KEEP=0; REUSE=""; DRY=0
+SCENARIO_ARG="update"; B_HANDOFF=""; LOAD_TABS=40; YES_MINUTES=4
+BUDGET_SECS=$(( 38 * 60 ))
 while (( $# )); do
   case "$1" in
     --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
@@ -105,6 +123,10 @@ while (( $# )); do
     --keep-packages) KEEP=1; shift ;;
     --reuse-packages) REUSE="${2:?}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
+    --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
+    --b-handoff-version) B_HANDOFF="${2:?}"; shift 2 ;;
+    --load-tabs) LOAD_TABS="${2:?}"; shift 2 ;;
+    --yes-minutes) YES_MINUTES="${2:?}"; shift 2 ;;
     -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "unknown argument: $1" ;;
   esac
@@ -114,6 +136,53 @@ case "$MODE" in
   both) MODES=(relaunch onquit) ;;
   *) fail "--mode must be relaunch, onquit or both" ;;
 esac
+SCENARIOS=( ${(s:,:)SCENARIO_ARG} )
+(( ${#SCENARIOS} )) || fail "--scenario is empty"
+for sc in "${SCENARIOS[@]}"; do
+  case "$sc" in update|downgrade|protocol|exec-fail|host-crash|load) ;; *) fail "unknown scenario: $sc" ;; esac
+done
+[[ "$LOAD_TABS" == <2-> && "$YES_MINUTES" == <1-> ]] || fail "--load-tabs must be >= 2 and --yes-minutes >= 1"
+# A downgrade B must never be used for another scenario, and vice versa.
+if (( ${SCENARIOS[(Ie)downgrade]} )); then
+  [[ "$B_HANDOFF" == <0-> ]] || fail "downgrade needs --b-handoff-version <n>"
+  (( ${#SCENARIOS} == 1 )) || fail "downgrade builds its own B: run it on its own"
+  [[ "$B_HANDOFF" != 1 ]] || fail "--b-handoff-version 1 is what A writes: nothing to test"
+  B_PATCH="handoff-version=$B_HANDOFF"
+else
+  [[ -z "$B_HANDOFF" ]] || fail "--b-handoff-version applies only to --scenario downgrade"
+  B_PATCH=""
+fi
+
+# Clone list: "<scenario>|<mode>|<checker --after>|<step:secs>..." (bounds in seconds).
+plan_clone() {
+  local sc=$1 m=$2
+  case "$sc" in
+    update)     STEPS=("setup:300" "launch $m:150" "populate full:300" "snapshot baseline:120" "trigger $m:900" "collect:240") ;;
+    downgrade)  STEPS=("setup:300" "launch relaunch:150" "populate:240" "snapshot baseline:120" "trigger relaunch downgrade:900" "collect:240") ;;
+    protocol)   STEPS=("setup:300" "launch plain:150" "populate:240" "snapshot baseline:120" "mismatch:300" "recover:360" "collect:240") ;;
+    exec-fail)  STEPS=("setup:300" "launch plain:150" "populate:240" "snapshot baseline:120" "swap-unexec:540" "recover-exec:600" "collect:240") ;;
+    host-crash) STEPS=("setup:300" "launch plain:150" "populate:240" "snapshot baseline:120" "app-crash:420" "host-kill KILL:300" "host-kill SEGV:360" "collect:240") ;;
+    load)       STEPS=("setup:300" "launch relaunch:120" "populate:240" "populate-load $LOAD_TABS:420" "soak $YES_MINUTES:$(( YES_MINUTES * 60 + 60 ))" "snapshot baseline:150" "trigger relaunch:600" "collect:150") ;;
+  esac
+}
+CLONES=()   # "<scenario>|<mode>"
+for sc in "${SCENARIOS[@]}"; do
+  case "$sc" in
+    update) for m in "${MODES[@]}"; do CLONES+=("update|$m"); done ;;
+    downgrade|load) CLONES+=("$sc|relaunch") ;;
+    *) CLONES+=("$sc|none") ;;
+  esac
+done
+over=(); LABELS=()
+for cl in "${CLONES[@]}"; do
+  plan_clone "${cl%%|*}" "${cl#*|}"
+  sum=0; for st in "${STEPS[@]}"; do (( sum += ${st##*:} )); done
+  lbl="${cl%%|*}"; [[ "${cl#*|}" == none ]] || lbl+="-${cl#*|}"
+  LABELS+=("$lbl")
+  print -r -- "==> plan $lbl: ${(j:, :)STEPS} = ${sum}s ($(( sum / 60 ))m$(( sum % 60 ))s; limit $(( BUDGET_SECS / 60 ))m)"
+  (( sum <= BUDGET_SECS )) || over+=("$lbl: step bounds ${sum}s > ${BUDGET_SECS}s")
+done
+(( ${#over} == 0 )) || fail "over the per-clone budget: ${(j:; :)over}"
 
 RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 RESULTS_DIR="$REPO/build/sparkle-tests/$RUN_ID"
@@ -175,6 +244,7 @@ ST_SHA="$(git -C "$SLIDINGTABS_REPO" rev-parse HEAD)"
 {
   print "ref=$REF"; print "sha=$SHA"; print "parents=$PARENTS"; print "slidingtabs=$ST_SHA"
   print "feed=$FEED_URL"; print "golden=$GOLDEN"; print "modes=${MODES[*]}"
+  print "scenarios=${SCENARIOS[*]}"; print "b_patch=$B_PATCH"
 } > "$RESULTS_DIR/run.txt"
 
 if (( DRY )); then
@@ -186,7 +256,13 @@ if (( DRY )); then
   python3 -I "$REPO/tools/appcast-item-selftest.py" >/dev/null || fail "appcast-item selftest"
   xcrun swift "$REPO/tools/sparkle-test-key.swift" selftest >/dev/null || fail "sparkle-test-key selftest"
   log "Preflight: three self-tests OK"
-  log "Would build A and B from $SHA in $WORK/{A,B}, golden $GOLDEN, modes ${MODES[*]}"
+  if [[ -n "$B_HANDOFF" ]]; then
+    hs_src="$(git -C "$REPO" show "$SHA:BattyKit/Sources/BattyHostCore/HostHandoffState.swift")" || fail "ref has no HostHandoffState.swift"
+    [[ "$(print -r -- "$hs_src" | grep -c 'public static let current = 1$')" == 1 && "$(print -r -- "$hs_src" | grep -c 'public static let readable: Set<Int> = \[1\]$')" == 1 ]] \
+      || fail "B patch: HostHandoffVersion lines not found exactly once at $SHA"
+    log "Preflight: B patch target found exactly once"
+  fi
+  log "Would build A and B${B_PATCH:+ (B patched: $B_PATCH)} from $SHA in $WORK/{A,B}, golden $GOLDEN, clones ${LABELS[*]}"
   CHECK_LINE="CHECK SPARKLE: ERROR (dry run: nothing tested)"
   exit 2
 fi
@@ -197,6 +273,8 @@ PKG="$WORK/packages"
 if [[ -n "$REUSE" ]]; then
   PKG="$REPO/build/sparkle-tests/$REUSE/packages"
   [[ -f "$PKG/A.zip" && -f "$PKG/B.dmg" && -f "$PKG/appcast.xml" && -f "$PKG/packages.txt" ]] || fail "no packages in run $REUSE (was it run with --keep-packages?)"
+  have_patch="$(sed -n 's/^b_patch=//p' "$PKG/packages.txt" | head -1)"
+  [[ "$have_patch" == "$B_PATCH" ]] || fail "run $REUSE has B patch '${have_patch}', these scenarios need '${B_PATCH}'"
   cp "$PKG/appcast.xml" "$PKG/ed25519.pub" "$PKG/packages.txt" "$RESULTS_DIR/host/"
   log "Reusing packages from $REUSE"
 else
@@ -219,6 +297,18 @@ else
     rm -rf "$tree/SlidingTabs"; mkdir -p "$tree/SlidingTabs"
     git -C "$REPO" archive "$SHA" | tar -x -C "$tree/Batty"
     git -C "$SLIDINGTABS_REPO" archive HEAD | tar -x -C "$tree/SlidingTabs"
+    if [[ $v == B && -n "$B_HANDOFF" ]]; then
+      # Only this exported tree changes; each edit must match exactly once, so
+      # a refactor breaks the run loudly instead of testing nothing.
+      hs="$tree/Batty/BattyKit/Sources/BattyHostCore/HostHandoffState.swift"
+      [[ "$(grep -c 'public static let current = 1$' "$hs")" == 1 && "$(grep -c 'public static let readable: Set<Int> = \[1\]$' "$hs")" == 1 ]] \
+        || fail "B patch: HostHandoffVersion lines not found exactly once in $hs"
+      sed -i '' -e "s/public static let current = 1\$/public static let current = $B_HANDOFF/" \
+        -e "s/public static let readable: Set<Int> = \[1\]\$/public static let readable: Set<Int> = [$B_HANDOFF]/" "$hs"
+      [[ "$(grep -c "public static let current = $B_HANDOFF\$" "$hs")" == 1 && "$(grep -c "public static let readable: Set<Int> = \[$B_HANDOFF\]\$" "$hs")" == 1 ]] \
+        || fail "B patch did not apply to $hs"
+      log "B patched: HostHandoffVersion current = readable = $B_HANDOFF"
+    fi
     num=$BUILD_A; [[ $v == B ]] && num=$BUILD_B
     log "Building $v (build $num) in $tree/Batty -- ./build.sh package --sign (log: host/build-$v.log)"
     ( cd "$tree/Batty" && env BATTY_BETA_FEED_URL="$FEED_URL" BATTY_BETA_ED_PUBLIC_KEY="$PUB" \
@@ -233,6 +323,7 @@ else
   pl() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null; }
   hostinfo() { codesign -dvvv "$1/Contents/Resources/bin/BattyHost" 2>&1; }
   {
+    print "b_patch=$B_PATCH"
     for v in A B; do
       app="$WORK/$v/Batty/beta-build/Products/$APP_NAME"
       print "== $v: $app"
@@ -283,7 +374,9 @@ else
 fi
 B_BUILD="$(sed -n 's/.*sparkle:version="\([0-9]*\)".*/\1/p' "$PKG/appcast.xml" | head -1)"
 B_HASH="$(awk -F= '/^== B/ {b=1} b && /^CDHash=/ {print $2; exit}' "$PKG/packages.txt")"
-[[ -n "$B_BUILD" && -n "$B_HASH" ]] || fail "cannot read B's build or host cdhash from the packages"
+A_BUILD="$(awk -F= '/^== A/ {a=1} /^== B/ {a=0} a && /^CFBundleVersion=/ {print $2; exit}' "$PKG/packages.txt")"
+A_HASH="$(awk -F= '/^== A/ {a=1} /^== B/ {a=0} a && /^CDHash=/ {print $2; exit}' "$PKG/packages.txt")"
+[[ -n "$B_BUILD" && -n "$B_HASH" && -n "$A_BUILD" && -n "$A_HASH" ]] || fail "cannot read A's and B's builds and host cdhashes from the packages"
 
 # --- 5. Slot, disk, memory, lease ------------------------------------------------
 
@@ -308,9 +401,13 @@ print -r -- "lease=${LEASE_ID:-none}" > "$RESULTS_DIR/host/tart-lease.txt"
 
 # --- 6. One clone per mode ------------------------------------------------------
 
-MODE_RESULTS=()   # "<mode>|PASSED|FAILED|ERROR|<detail>"
+MODE_RESULTS=()   # "<label>|PASSED|FAILED|ERROR|<detail>"
+WARNS=()
 set +e
-for m in "${MODES[@]}"; do
+for cl in "${CLONES[@]}"; do
+  sc="${cl%%|*}"; cm="${cl#*|}"
+  plan_clone "$sc" "$cm"
+  m="$sc${${cm:#none}:+-$cm}"   # result folder and label: update-relaunch, protocol, ...
   out="$RESULTS_DIR/$m"; mkdir -p "$out/guest"
   CLONE="$PREFIX-$(date +%Y%m%d-%H%M%S)-$$"
   log "[$m] cloning $GOLDEN → $CLONE"
@@ -324,7 +421,7 @@ for m in "${MODES[@]}"; do
       TEST_PID=$!; vm_wait_bounded 180 "result pull"
       tar -x -C "$out/guest" -f "$SHARE/pull.tar" 2>/dev/null; rm -f "$SHARE/pull.tar"
     }
-    for st in "setup:300" "launch $m:150" "populate:240" "snapshot baseline:120" "trigger $m:900" "collect:240"; do
+    for st in "${STEPS[@]}"; do
       cmd="${st%:*}"; secs="${st##*:}"
       log "[$m] guest: $cmd"
       gout="$out/step-${cmd// /-}.out"
@@ -352,8 +449,13 @@ for m in "${MODES[@]}"; do
 
   if [[ -z "$mstatus" ]]; then
     g="$out/guest"
-    python3 -I "$REPO/tools/sparkle-update-check.py" --mode "$m" --baseline "$g/baseline" --after "$g/after" \
-      --logs "$g/logs" --crashes "$g/crashes" --expect-build "$B_BUILD" --b-host-cdhash "$B_HASH" \
+    exp_build="$B_BUILD"; exp_hash="$B_HASH"; after_dir="$g/after"
+    case "$sc" in
+      protocol) exp_build="$A_BUILD"; exp_hash="$A_HASH" ;;
+      host-crash) exp_build="$A_BUILD"; exp_hash="$A_HASH"; after_dir="$g/after-app" ;;
+    esac
+    python3 -I "$REPO/tools/sparkle-update-check.py" --scenario "$sc" --mode "$cm" --baseline "$g/baseline" --after "$after_dir" \
+      --logs "$g/logs" --crashes "$g/crashes" --guest "$g" --expect-build "$exp_build" --b-host-cdhash "$exp_hash" \
       --trigger-time "$(cat "$g/trigger-time.txt" 2>/dev/null)" --out "$out" > "$out/checker.out" 2>&1
     crc=$?
     cat "$out/checker.out" | sed "s/^/    [$m] /"
@@ -364,6 +466,7 @@ for m in "${MODES[@]}"; do
       *) mstatus=ERROR; detail="checker: $(tail -1 "$out/checker.out")" ;;
     esac
     [[ -f "$g/warnings.txt" ]] && log "[$m] WARNING: $(tr '\n' ' ' < "$g/warnings.txt")"
+    [[ -f "$out/warnings.txt" ]] && WARNS+=("$m: WARN $(tr '\n' ' ' < "$out/warnings.txt" | sed 's/ $//')")
   fi
   log "[$m] $mstatus${detail:+ ($detail)}"
   MODE_RESULTS+=("$m|$mstatus|$detail")
@@ -381,7 +484,7 @@ for r in "${MODE_RESULTS[@]}"; do
 done
 log "Results: $RESULTS_DIR"
 case $worst in
-  PASSED) CHECK_LINE="CHECK SPARKLE: PASSED (${MODES[*]})"; exit 0 ;;
+  PASSED) CHECK_LINE="CHECK SPARKLE: PASSED (${(j:, :)LABELS}${WARNS:+; ${(j:; :)WARNS}})"; exit 0 ;;
   FAILED) CHECK_LINE="CHECK SPARKLE: FAILED (${(j:; :)parts})"; exit 1 ;;
   *)      CHECK_LINE="CHECK SPARKLE: ERROR (${(j:; :)parts})"; exit 2 ;;
 esac

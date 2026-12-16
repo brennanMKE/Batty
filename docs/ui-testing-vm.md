@@ -761,6 +761,33 @@ the update without a broker restart, and the broker pid changed; #0719). If
 the ping fails, the guest marks `after/broker.txt` `broker-stale` and restarts
 the broker once, only so the `after` snapshot can still be taken.
 
+**Scenarios (#0726 D).** `--scenario <list>` (comma list, default `update`)
+runs one fresh clone per scenario, in order, under one lease; results go to
+`build/sparkle-tests/<run-id>/<scenario>[-<mode>]/` with `checks.txt`,
+`checks.json` and `metrics.json`, and the run ends with one combined `CHECK
+SPARKLE:` line.
+
+| Scenario | Rows | Guest steps after `setup`, launch, populate, `snapshot baseline` | Checks |
+|---|---|---|---|
+| `update` | D6, #0805, #0808 | `populate full` (Session s4 with exiter Tabs x42/x43 gated on `replacement detected` / `resumed from handoff`, a 24 h Reminder on s3), `trigger <mode>` | the 12 above, `exit-status`, `reminder-kept`, and onquit `quit-alert` (`confirmQuit` stays at its default) |
+| `downgrade` | D3 handoff | `trigger relaunch downgrade` (records B's `--handoff-versions` in `b-probe.txt`) | `incompatible-logged`, `no-exec`, `old-host-gone`, `old-shells-reaped`, `new-host`, `fresh-in-new-host`, `topology`, `project-link`, `app-version`, `crashes` |
+| `protocol` | D3 protocol | `mismatch` (`hostProtocolVersionOverride 2`, a new Tab `mm1`), `recover` | `mismatch-logged`, `no-crash`, `host-kept`, `new-tab-not-in-host`, `recovered/*` |
+| `exec-fail` | D4 | `swap-unexec` (B from the DMG, `chmod -x` BattyHost, swapped into `/Applications`), `recover-exec` (`chmod +x`, quit, reopen) | `refused-logged`, `no-exec-while-unexecutable`, `host-kept`, `probe-rate` (metric only), `recovered`, `crashes` |
+| `host-crash` | D7 | `app-crash` (`kill -9`, reopen), `host-kill KILL`, `host-kill SEGV` | `app-crash/*`, `kill/*` and `segv/*` (`no-hang`, `lost-helper-logged`, `no-orphans`, `no-zombies`, `fresh-host`, `next-tab-in-host`), `segv/crash-report`, `crashes` (app only) |
+| `load` | D5 | `populate-load <--load-tabs>` (fill Tabs past the 2 MiB ring, one background `yes`), `soak <--yes-minutes>`, `trigger relaunch` | the 12 above, `rss-bounded`; `metrics.json` has handoff bytes, `export_ms`, `exec_to_resume_ms`, `restore_ms` (over 1 s is a WARN) and the RSS series |
+
+`protocol` and `host-crash` check against A's build and BattyHost cdhash.
+Each scenario's step bounds must sum to at most 38 minutes, so a clone stays
+inside the guest's 40-minute bound; the runner refuses an over-budget plan
+before building (for example `load --yes-minutes 10`, hence the default of 4).
+`--dry-run` prints every clone's steps and bound sum.
+
+`--b-handoff-version <n>` (only with `downgrade`, alone) rewrites
+`HostHandoffVersion.current` and `.readable` in the exported B tree only; each
+line must match exactly once or the run is an ERROR. `packages.txt` and
+`run.txt` record `b_patch=`, and `--reuse-packages` refuses packages whose
+`b_patch` doesn't match the scenarios asked for.
+
 **Output.** `build/sparkle-tests/<run-id>/`: `run.txt`, `host/` (build logs,
 `packages.txt`, `appcast.xml`, `ed25519.pub`), `<mode>/` (`tart-run.log`,
 step outputs, `guest/` with `setup.log`, `baseline/`, `after/`, `logs/`,
