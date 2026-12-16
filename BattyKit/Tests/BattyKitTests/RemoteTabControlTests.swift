@@ -95,6 +95,16 @@ nonisolated struct RemoteTabControlTests {
             gateOpen: gateOpen, canControlOnServer: true)
     }
 
+    @Test func releasedOffersReconnectWithoutRemedy() {
+        #expect(RemoteTabControl.canRetry(.stopped(.released)))
+        let offered = offers(.stopped(.released))
+        #expect(offered.tryAgain)
+        #expect(offered.remedy == nil)
+        #expect(offered.control == nil)
+        #expect(RemoteTabControl.retryTitle(.stopped(.released)) == RemoteTerminalListStrings.reconnect)
+        #expect(RemoteTabControl.retryTitle(.stopped(.refused("x"))) != RemoteTerminalListStrings.reconnect)
+    }
+
     static let challenge = GatewayCallError.belfry(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil)))
 
     @Test(arguments: [RemoteConnectionState.reconnecting(attempt: 1), .unreachable, .stopped(.refused("x"))])

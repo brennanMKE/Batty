@@ -661,7 +661,8 @@ extension AppStateStore {
             // A known non-own terminal isn't reconnected; an unknown owner is
             // recorded, and the restore probe decides when it reopens.
             if remote.control?.creatorIsMine == false { continue }
-            let role: TerminalRole = connection == .live(.controller) ? .controller : .observer
+            // Nobody controls a released terminal, so Reconnect Last asks for control.
+            let role: TerminalRole = connection == .live(.controller) || connection == .stopped(.released) ? .controller : .observer
             record = ClosedRemoteTab(server: remote.server, terminalID: terminalID, role: role)
         }
         if let record, record != lastClosedRemoteTab { lastClosedRemoteTab = record }

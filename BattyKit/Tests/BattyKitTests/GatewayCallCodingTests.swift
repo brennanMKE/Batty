@@ -332,5 +332,15 @@ nonisolated struct GatewayCallCodingTests {
         #expect(GatewayCallError(BelfryStreamEnd.tryAgainLater(reason: "r")) == .transport(domain: "BelfryStream", code: 1013, message: "r"))
         #expect(GatewayCallError(BelfryStreamEnd.closed(code: 4999, reason: "x")) == .transport(domain: "BelfryStream", code: 4999, message: "x"))
         #expect(GatewayCallError(BelfryStreamEnd.controlled(reason: "c")) == .transport(domain: "BelfryStream", code: 4002, message: "c"))
+        #expect(GatewayCallError(BelfryStreamEnd.closed(code: BelfryCloseCode.detached, reason: BelfryCloseReason.detached))
+            == .transport(domain: "BelfryStream", code: 4003, message: "detached"))
+    }
+
+    @Test func isDetachedMatchesOnly4003OnTheBelfryStreamDomain() {
+        let domain = GatewayCallError.belfryStreamDomain
+        #expect(GatewayCallError.transport(domain: domain, code: 4003, message: "detached").isDetached)
+        #expect(!GatewayCallError.transport(domain: "Other", code: 4003, message: "detached").isDetached)
+        #expect(!GatewayCallError.transport(domain: domain, code: 1013, message: "r").isDetached)
+        #expect(!GatewayCallError.transport(domain: domain, code: 4002, message: "c").isDetached)
     }
 }

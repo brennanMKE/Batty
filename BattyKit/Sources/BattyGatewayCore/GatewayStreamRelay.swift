@@ -185,6 +185,12 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             end(.controlled, terminal: nil)
             return
         }
+        // Belfry sends an `error` frame before a 4003 close too; a release is
+        // a stop, not a refusal, and the terminal is known to still run.
+        if case .closed(BelfryCloseCode.detached, _)? = failure as? BelfryStreamEnd {
+            end(.failed(GatewayCallError(failure!)), terminal: nil)
+            return
+        }
         // A server restarting in place: the list lookup below would fail
         // during the switch and hide the close code the app reconnects on.
         if case .tryAgainLater? = failure as? BelfryStreamEnd, refusal == nil {

@@ -11,6 +11,7 @@ import Testing
 nonisolated extension RemoteTerminalBridgeTests {
     static let lost = GatewayStreamEnded.Reason.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost"))
     static let restarting = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.tryAgainLater, message: "server restarting"))
+    static let detached = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.detached, message: BelfryCloseReason.detached))
 
     /// A live controller whose server lists `list` and offers `capabilities`.
     static func liveController(listing list: [TerminalInfo] = [info()], capabilities: [String]? = nil, controls: RemoteControlRegistry? = nil) async throws -> (Harness, FakeRemoteChannel.Open) {
@@ -141,6 +142,33 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.controlClaim == Self.claim("t1"))
         #expect(harness.bridge.persistedRecord?.role == .controller)
         #expect(RemoteConnectionState.unreachable.isConnectedOrConnecting)
+    }
+
+    @Test func detachedControllerStopsAsReleasedWithoutRetry() async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(Self.detached, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .stopped(.released))
+        #expect(harness.clock.pendingCount == 0)
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(harness.bridge.controlClaim == nil)
+        #expect(harness.bridge.persistedRecord == nil)
+    }
+
+    @Test func releasedTabIgnoresNetworkBack() async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(Self.detached, terminal: nil))
+        harness.bridge.networkAvailable(trigger: .network)
+        #expect(harness.bridge.snapshot.connection == .stopped(.released))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func retryNowReconnectsAReleasedTab() async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(Self.detached, terminal: nil))
+        harness.bridge.retryNow()
+        let second = try await harness.nextOpen()
+        #expect(second.terminalID == "t1")
+        #expect(second.role == .controller)
     }
 
     @Test func serverRestarting1013ReconnectsWithoutWaiting() async throws {
@@ -540,6 +568,14 @@ nonisolated struct RemoteStopReasonClassifyTests {
     @Test func classifyOtherTransportIsRetry() {
         #expect(RemoteStopReason.classify(RemoteTerminalBridgeTests.lost) == .retry)
         #expect(RemoteStopReason.classify(.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.policy, message: "x"))) == .retry)
+    }
+
+    @Test func classify4003IsReleasedStop() {
+        #expect(RemoteStopReason.classify(RemoteTerminalBridgeTests.detached) == .stop(.released))
+    }
+
+    @Test func networkFailureExcludesDetached() {
+        #expect(!RemoteTerminalBridge.isNetworkFailure(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.detached, message: "detached")))
     }
 
     @Test func networkFailureExcludes1013AndAMissingHelper() {

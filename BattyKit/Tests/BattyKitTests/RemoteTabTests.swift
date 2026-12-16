@@ -529,6 +529,21 @@ struct RemoteTabModelTests {
         #expect(model.stripText == "Ended on gordon (exit 1)")
     }
 
+    @Test func stripNamesTheReleaseAtOnce() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        model.apply(snapshot(.stopped(.released)))
+        #expect(model.stripText == RemoteTerminalListStrings.releasedStrip(server: "gordon"))
+    }
+
+    @Test func releasedChipIsNotAWarningAndSaysReleased() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        model.apply(snapshot(.stopped(.released)))
+        let chip = model.chipIndicator(title: "zsh")
+        #expect(chip.tint == .secondary)
+        #expect(chip.help.contains(RemoteTerminalListStrings.releasedChipState))
+        #expect(chip.closeHelp != nil)
+    }
+
     @Test func stripClearsWhenLive() async {
         let clock = TestClock()
         let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)

@@ -677,7 +677,7 @@ public struct PaneView: View {
                     .disabled(!RemoteTerminalsMenu.canCreate(on: remote.server.pin, state: appStore.remoteMenuState()))
             }
             if remote.canRetry {
-                Button("Try Again") { appStore?.retryRemoteTab(tabID: tab.id) }
+                Button(remote.retryTitle) { appStore?.retryRemoteTab(tabID: tab.id) }
                     .accessibilityIdentifier("tab-context.try-again")
                 if let appStore, let remedy = appStore.remoteTabOffers(for: tab).remedy {
                     Button(remedy.title) { appStore.performRemoteRemedy(tabID: tab.id, openSettings: { openSettings() }) }

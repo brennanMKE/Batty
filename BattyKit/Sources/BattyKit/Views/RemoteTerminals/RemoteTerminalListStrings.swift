@@ -10,7 +10,15 @@ nonisolated enum RemoteTerminalListStrings {
     }
 
     static var reconnect: String {
-        String(localized: "Reconnect", comment: "Remote Terminals list: open a disconnected terminal in a Tab as its controller")
+        String(localized: "Reconnect", comment: "Remote Terminals list: open a disconnected terminal in a Tab as its controller; Remote Tab context menu: attach a released Tab again")
+    }
+
+    static func releasedStrip(server: String) -> String {
+        String(localized: "Released on \(server). The terminal keeps running; Reconnect to control it again.", comment: "Remote Tab strip: the terminal was released from this Tab on another app or Mac (belfry disconnect); it still runs")
+    }
+
+    static var releasedChipState: String {
+        String(localized: "released, still running", comment: "Remote Tab chip tooltip: state of a Tab whose terminal was released elsewhere")
     }
 
     static func reconnectAccessibilityLabel(name: String, host: String) -> String {

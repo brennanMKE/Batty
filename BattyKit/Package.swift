@@ -49,7 +49,7 @@ let package = Package(
         // Batty pins an exact Belfry release; a Belfry upgrade bumps this version (0.x minors may
         // change the wire protocol). BelfryClient brings BelfryPAKE and swift-crypto, which among
         // shipping targets only BattyGatewayCore links. The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", exact: "0.1.0"),
+        .package(url: "https://github.com/brennanMKE/Belfry", exact: "0.2.3"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)

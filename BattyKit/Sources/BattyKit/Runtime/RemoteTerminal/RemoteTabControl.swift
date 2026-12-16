@@ -145,9 +145,15 @@ public nonisolated enum RemoteTabControl {
     /// The states Try Again can fix.
     public static func canRetry(_ connection: RemoteConnectionState) -> Bool {
         switch connection {
-        case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused): true
+        case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released): true
         case .connecting, .live, .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .ended: false
         }
+    }
+
+    /// The Try Again action's title: Reconnect on a released Tab.
+    static func retryTitle(_ connection: RemoteConnectionState) -> String {
+        if case .stopped(.released) = connection { return RemoteTerminalListStrings.reconnect }
+        return String(localized: "Try Again")
     }
 
     /// While a live stream can end the terminal.

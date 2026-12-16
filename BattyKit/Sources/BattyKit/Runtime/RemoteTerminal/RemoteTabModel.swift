@@ -189,6 +189,7 @@ public final class RemoteTabModel {
 
     /// Try Again applies.
     public var canRetry: Bool { RemoteTabControl.canRetry(connection) }
+    var retryTitle: String { RemoteTabControl.retryTitle(connection) }
 
     /// Every per-Tab remote action that applies now.
     func offers(gateOpen: Bool, canControlOnServer: Bool) -> RemoteTabOffers {
@@ -204,13 +205,14 @@ public final class RemoteTabModel {
         case .live(.controller): (agent == nil ? "network" : "person.fill", false, false, false, .secondary)
         case .live(.observer): ("eye", false, false, false, .secondary)
         case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true, true, true, .secondary)
+        case .stopped(.released): ("network.slash", false, false, true, .secondary)
         case .stopped, .unreachable: ("network.slash", false, false, true, .warning)
         case .ended: ("stop.circle", true, false, true, .secondary)
         }
         return BattyTabChip.RemoteIndicator(
             systemImage: symbol, dimmed: dimmed, rotates: rotates, titleDimmed: titleDimmed, tint: tint,
             help: RemoteTabStatusText.chipHelp(title: title, connection: connection, server: server.name, control: control),
-            closeHelp: keepsRunningOnServer ? RemoteTabStatusText.closeHelp(server: server.name) : nil)
+            closeHelp: keepsRunningOnServer || connection == .stopped(.released) ? RemoteTabStatusText.closeHelp(server: server.name) : nil)
     }
 
     /// Whether the terminal still runs on its server once this Tab closes:

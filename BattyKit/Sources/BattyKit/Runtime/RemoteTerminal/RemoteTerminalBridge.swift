@@ -621,7 +621,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock {
             guard let terminalID else { return nil }
             switch connection {
-            case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .ended:
+            case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .stopped(.released), .ended:
                 return nil
             case .connecting, .live, .reconnecting, .unreachable, .stopped:
                 return (terminalID, keepsSavedController ? .controller : role)
@@ -1176,11 +1176,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// A transport failure that a changed network can explain. A 1013 is
-    /// the server restarting, and a helper that isn't connected is this
-    /// Mac's own, so neither is.
+    /// the server restarting, a 4003 is a release on the server, and a
+    /// helper that isn't connected is this Mac's own, so none of them is.
     static func isNetworkFailure(_ error: GatewayCallError) -> Bool {
         guard case .transport = error else { return false }
-        return !error.isServerRestarting
+        return !error.isServerRestarting && !error.isDetached
     }
 
     /// How to attach again after the server refused a stream's `since`.
@@ -1364,7 +1364,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let unresolvedSlot: ProjectSlotRequest? = if terminalID == nil, case .projectSlot(let slot) = request { slot } else { nil }
             guard !closed, terminalID != nil || unresolvedSlot != nil else { return nil }
             switch connection {
-            case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused):
+            case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released):
                 break
             default:
                 return nil

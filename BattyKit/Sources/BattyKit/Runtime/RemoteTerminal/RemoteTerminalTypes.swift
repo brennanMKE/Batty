@@ -219,6 +219,9 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
     case unavailable(GatewayCallError)
     /// A saved Tab on a terminal this app didn't create: not restored.
     case notOwn(RemoteSlotOrigin)
+    /// Released on the server (Belfry 4003): the terminal keeps running with
+    /// no controller. Not reconnected until the user asks.
+    case released
 
     /// The fix the stop's error names; `.none` when there isn't one.
     public func remedy(serverName: String) -> RemoteErrorRemedy {
@@ -226,7 +229,7 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
         case .notPaired: .openSettings
         case .unavailable(let error):
             RemoteTerminalError(error, operation: .info, serverName: serverName).remedy
-        case .refused, .gone, .createFailed, .notOwn: .none
+        case .refused, .gone, .createFailed, .notOwn, .released: .none
         }
     }
 }
@@ -287,6 +290,7 @@ extension RemoteStopReason {
         case .controlled:
             return .observe
         case .failed(let error):
+            if error.isDetached { return .stop(.released) }
             if error.isServerRestarting { return .reconnectNow }
             switch error {
             case .notPaired:
@@ -367,6 +371,7 @@ public nonisolated enum RemoteTabStatusText {
             }
         case .connecting: String(localized: "connecting")
         case .reconnecting: String(localized: "reconnecting")
+        case .stopped(.released): RemoteTerminalListStrings.releasedChipState
         case .unreachable, .stopped: String(localized: "can\u{2019}t connect")
         case .ended: String(localized: "ended")
         }
@@ -390,7 +395,7 @@ public nonisolated enum RemoteTabStatusText {
         switch reason {
         case .refused(let text): String(localized: "\(server) refused control: \(text)")
         case .createFailed(let error), .unavailable(let error): RemoteTerminalError(error, operation: .info, serverName: server).message
-        case .gone, .notPaired, .notOwn: strip(.stopped(reason), server: server)
+        case .gone, .notPaired, .notOwn, .released: strip(.stopped(reason), server: server)
         }
     }
 
@@ -407,6 +412,7 @@ public nonisolated enum RemoteTabStatusText {
         case .stopped(.notOwn(.server)): String(localized: "Started on \(server): open it again from Remote Terminals.")
         case .stopped(.createFailed(let error)): RemoteTerminalError(error, operation: .create, serverName: server).message
         case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).message
+        case .stopped(.released): RemoteTerminalListStrings.releasedStrip(server: server)
         case .ended(let code): String(localized: "Ended on \(server) (exit \(code))")
         }
     }

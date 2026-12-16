@@ -336,6 +336,39 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    @Test func detachedAfterReplayEndIsAStopNotARetry() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.closed(code: BelfryCloseCode.detached, reason: BelfryCloseReason.detached))
+        guard case (.failed(let error), nil)? = await ended(attached.events) else {
+            Issue.record("expected a failure")
+            harness.client.stop()
+            return
+        }
+        #expect(error.isDetached)
+        #expect(RemoteStopReason.classify(.failed(error)) == .stop(.released))
+        harness.client.stop()
+    }
+
+    @Test func detachedBeforeReplayEndSkipsTheRefusalAndTheListLookup() async throws {
+        let harness = try RelayHarness()
+        harness.fake.list = [Self.t1]
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.error(BelfryCloseReason.detached))
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.closed(code: BelfryCloseCode.detached, reason: BelfryCloseReason.detached))
+        guard case (.failed(let error), nil)? = await ended(attached.events) else {
+            Issue.record("expected a failure, not a refusal")
+            harness.client.stop()
+            return
+        }
+        #expect(error.isDetached)
+        #expect(!harness.fake.calls.contains(.terminals([:])))
+        harness.client.stop()
+    }
+
     @Test func tryAgainLaterAfterReplayEndsAsServerRestarting() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
