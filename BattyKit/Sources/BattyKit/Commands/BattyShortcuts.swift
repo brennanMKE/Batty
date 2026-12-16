@@ -125,6 +125,7 @@ public enum BattyShortcuts {
         switch action {
         case .newSession:
             window.addSession()
+            window.noteUserSelection()
         case .closeTab:
             // The confirm-routed close, the same one the Tab menu item and
             // the Command Palette use: a Tab whose `needsConfirmClose` is

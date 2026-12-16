@@ -19,6 +19,8 @@ Batty also renames sessions automatically. Once you've named a session in a part
 
 Drag a session up or down in the sidebar.
 
+To keep the sessions you use within reach of Cmd-1…5, turn on **Move sessions you work in into the top 5** in Settings → General → Keyboard. When you type in a session below the top 5, or keep it selected for 10 seconds while Batty is the active app, it takes the place of the top-5 session you used least recently, which moves to 6th. The other sessions keep their order, and selections made by `batty` or an agent don't count. Dragging still works: a session you drag stays where you put it until you select another session. The setting is off by default.
+
 ## Duplicating a session
 
 Right-click and choose **Duplicate**. You get a fresh session with the same name suffixed `Copy`. The new session starts with a single empty shell — tabs and scrollback aren't carried over.

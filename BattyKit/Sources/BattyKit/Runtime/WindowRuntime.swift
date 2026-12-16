@@ -57,7 +57,10 @@ public final class WindowRuntime {
     ///   `applySelectionVisibility`), and
     /// - the selection effects (`applySelectionEffects`): deny the previous
     ///   Session's pending clipboard request, focus the selected Session's
-    ///   focused Tab, mark it seen, and apply the Session's Theme.
+    ///   focused Tab, mark it seen, and apply the Session's Theme, and
+    /// - the Session-promotion reset (#0960, `resetWorkDwell`): cancel the
+    ///   pending 10 s dwell. Only the user's own selection paths re-arm it
+    ///   (`noteUserSelection`), never this property.
     ///
     /// Focus moves *within* the selected Session are requested by the model
     /// setters (`SplitTree.focusedPaneID`, `PaneRuntime.activeTabID`)
@@ -97,6 +100,7 @@ public final class WindowRuntime {
             applyTerminalVisibility(deselecting: oldValue, selecting: selectedSessionID)
             applySelectionVisibility(deselecting: oldValue, selecting: selectedSessionID)
             applySelectionEffects(deselecting: oldValue)
+            resetWorkDwell()
         }
     }
     public var pendingCloseRequest: PendingCloseRequest?
@@ -111,6 +115,27 @@ public final class WindowRuntime {
     @ObservationIgnored public private(set) var isWindowVisible = true
     /// Written only by `WindowDelegate`'s full-screen callbacks.
     public private(set) var isNativeFullScreen = false
+
+    // Session promotion (#0960). No view reads any of this, so none of it is
+    // observed. The hooks default to inert: a Window without
+    // `AppStateStore.installWindowHooks` never promotes.
+    @ObservationIgnored var sessionPromotionEnabled: () -> Bool = { false }
+    /// Whether this Window's dwell counts: Batty active, this the default
+    /// target Window, and visible.
+    @ObservationIgnored var isWorkTarget: () -> Bool = { true }
+    @ObservationIgnored var workClock: any SchedulingClock = SystemClock()
+    @ObservationIgnored private(set) var lastWorkedAt: [UUID: Date] = [:]
+    /// The pending dwell, exposed so tests can await it.
+    @ObservationIgnored private(set) var workDwellTask: Task<Void, Never>?
+    /// The Session the user selected whose dwell is armed. Survives a
+    /// suspension (Batty inactive, Window hidden) so `resumeWorkDwell`
+    /// restarts the full interval.
+    @ObservationIgnored private(set) var dwellSessionID: UUID?
+    /// Set by the Sidebar outline's drag-session callbacks.
+    @ObservationIgnored var isSidebarDragActive = false
+    /// The selected Session the user just dragged; not promoted until the
+    /// user selects another Session.
+    @ObservationIgnored private var manuallyPlacedSessionID: UUID?
 
     func setNativeFullScreen(_ isFullScreen: Bool) {
         guard isNativeFullScreen != isFullScreen else { return }
@@ -134,6 +159,7 @@ public final class WindowRuntime {
     public func setWindowVisible(_ visible: Bool) {
         guard isWindowVisible != visible else { return }
         isWindowVisible = visible
+        if visible { resumeWorkDwell() } else { suspendWorkDwell() }
         guard let selected = selectedSession else { return }
         for pane in selected.tree.allPanes where !pane.isHidden {
             pane.content?.setVisible(visible)
@@ -567,6 +593,8 @@ public final class WindowRuntime {
         // funnels through" is corrected below; it wasn't true of this one.
         tearDownNonTerminalContent(in: session.tree.allPanes)
         sessions.remove(at: index)
+        lastWorkedAt[id] = nil
+        if manuallyPlacedSessionID == id { manuallyPlacedSessionID = nil }
         if selectedSessionID == id {
             let newIndex = max(0, index - 1)
             selectedSessionID = sessions.indices.contains(newIndex) ? sessions[newIndex].id : nil
@@ -671,13 +699,22 @@ public final class WindowRuntime {
     }
 
     public func moveSessions(fromOffsets source: IndexSet, toOffset destination: Int) {
+        if let selectedSessionID,
+           source.contains(where: { sessions.indices.contains($0) && sessions[$0].id == selectedSessionID }) {
+            manuallyPlacedSessionID = selectedSessionID
+            workDwellTask?.cancel()
+            workDwellTask = nil
+            dwellSessionID = nil
+        }
         sessions.move(fromOffsets: source, toOffset: destination)
     }
 
+    /// Cmd-1..9 and the Window menu's Session items: always the user's own.
     public func selectSession(at index: Int) {
         guard sessions.indices.contains(index) else { return }
         selectedSessionID = sessions[index].id
         visitFocusedTab()
+        noteUserSelection()
     }
 
     /// The Sidebar outline's user selection (click, arrow key, type-select).
@@ -688,6 +725,7 @@ public final class WindowRuntime {
         setSelectedSession(id: id)
         if selectedSessionID != previous {
             visitFocusedTab()
+            noteUserSelection()
         }
     }
 
@@ -702,6 +740,75 @@ public final class WindowRuntime {
         focusPane(id: paneID)
         setSelectedSession(id: sessionID)
         visitFocusedTab()
+        noteUserSelection()
+    }
+
+    // MARK: - Session promotion (#0960)
+
+    /// The user's own selection of the selected Session (a Sidebar click,
+    /// Cmd-1..9, Open Quickly, a Bell Feed jump, a new Session): arms the
+    /// 10 s dwell that counts as working in it. CLI and MCP selections never
+    /// call this, so an agent switching Sessions never reorders the Sidebar.
+    /// Re-selecting the Session whose dwell is already armed keeps it running.
+    public func noteUserSelection() {
+        guard sessionPromotionEnabled(), let id = selectedSessionID, dwellSessionID != id else { return }
+        dwellSessionID = id
+        startWorkDwell()
+    }
+
+    /// The user worked in Session `id`: typed into it, or kept it selected
+    /// for the dwell interval. Records the time and, when it sits below the
+    /// top slots, moves it in (`SessionPromotion.reorder`).
+    func noteSessionWorked(id: UUID) {
+        guard sessionPromotionEnabled(), sessions.contains(where: { $0.id == id }) else { return }
+        lastWorkedAt[id] = workClock.now
+        guard !isSidebarDragActive, id != manuallyPlacedSessionID,
+              let order = SessionPromotion.reorder(sessions.map(\.id), promoting: id, lastWorked: lastWorkedAt) else { return }
+        let from = sessions.firstIndex { $0.id == id } ?? -1
+        let byID = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
+        sessions = order.compactMap { byID[$0] }
+        let to = sessions.firstIndex { $0.id == id } ?? -1
+        logger.info("promoteSession id=\(id, privacy: .public) from=\(from, privacy: .public) to=\(to, privacy: .public)")
+    }
+
+    /// Batty resigned active, or the Window was hidden: the dwell stops, and
+    /// restarts from zero on `resumeWorkDwell`.
+    func suspendWorkDwell() {
+        workDwellTask?.cancel()
+        workDwellTask = nil
+    }
+
+    func resumeWorkDwell() {
+        guard dwellSessionID != nil else { return }
+        startWorkDwell()
+    }
+
+    /// From `selectedSessionID`'s `didSet`: any selection change ends the
+    /// dwell, and a manual placement lasts only until the user selects
+    /// another Session.
+    private func resetWorkDwell() {
+        workDwellTask?.cancel()
+        workDwellTask = nil
+        dwellSessionID = nil
+        if manuallyPlacedSessionID != selectedSessionID { manuallyPlacedSessionID = nil }
+    }
+
+    /// The write after the sleep runs in the continuation of real timed work,
+    /// rechecking that the Session is still selected, the feature still on
+    /// and this Window still the work target. It writes only `sessions`,
+    /// never the selection or a responder.
+    private func startWorkDwell() {
+        workDwellTask?.cancel()
+        workDwellTask = nil
+        guard let id = dwellSessionID, id == selectedSessionID, sessionPromotionEnabled(), isWorkTarget() else { return }
+        let clock = workClock
+        workDwellTask = Task { [weak self] in
+            await clock.sleep(for: SessionPromotion.dwellInterval)
+            guard let self, !Task.isCancelled, self.dwellSessionID == id, self.selectedSessionID == id,
+                  self.isWorkTarget() else { return }
+            self.dwellSessionID = nil
+            self.noteSessionWorked(id: id)
+        }
     }
 
     /// Single entry point for Sidebar selection writes. Anything that isn't a

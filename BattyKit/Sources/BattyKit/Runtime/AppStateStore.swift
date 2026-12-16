@@ -78,6 +78,11 @@ public final class AppStateStore {
     /// Color and symbol pick on settle (#0924). Nil disables it.
     @ObservationIgnored public var appearanceSuggester: SessionAppearanceSuggesting?
     @ObservationIgnored var appearanceClock: SchedulingClock = SystemClock()
+    /// The clock every Window's Session-promotion dwell sleeps on (#0960);
+    /// a test's swap reaches the Windows that already exist.
+    @ObservationIgnored var sessionWorkClock: SchedulingClock = SystemClock() {
+        didSet { for window in windows { window.workClock = sessionWorkClock } }
+    }
     /// One settle timer, then model request, per Session, tagged with the
     /// cwd it waits on.
     @ObservationIgnored var appearanceSettleTasks: [UUID: (path: String, task: Task<Void, Never>)] = [:]
@@ -3053,6 +3058,7 @@ public final class AppStateStore {
             nsWindow.makeKeyAndOrderFront(nil)
         }
         owningWindow.jumpToBellEntry(entry)
+        owningWindow.noteUserSelection()
     }
 
     /// Visits the newest unread row the way a row click does (mark read, then
@@ -3406,6 +3412,7 @@ public final class AppStateStore {
             window.markActiveTabSeen()
         }
         window.remoteViewsGate = { [weak self] in self?.remoteViewsGateOpen ?? false }
+        installSessionPromotionHooks(on: window)
     }
 
     private func cancelAIWork(forClosingTabIDs tabIDs: Set<UUID>) {

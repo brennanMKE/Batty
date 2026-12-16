@@ -130,6 +130,7 @@ enum OpenQuicklyFilter {
             }
             logger.info("open quickly jumping to session \(result.sessionTitle, privacy: .public) tab \(result.tabTitle, privacy: .public)")
             windowRuntime.jumpToTab(sessionID: result.sessionID, tabID: result.tabID)
+            windowRuntime.noteUserSelection()
             return nil
         case .project(let row):
             return .openProject(row.id, optionHeld ? .openNew : .focusExistingOrOpen)

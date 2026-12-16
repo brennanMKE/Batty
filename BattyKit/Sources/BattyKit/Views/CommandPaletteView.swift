@@ -127,6 +127,7 @@ struct CommandPaletteView: View {
                 guard let w = store.keyWindowOrFirstRegistered() else { return }
                 if let id = w.selectedSessionID {
                     w.duplicateSession(id: id)
+                    w.noteUserSelection()
                 }
             }
         ))
@@ -472,6 +473,7 @@ struct CommandPaletteView: View {
         switch action {
         case .newSession:
             window.addSession()
+            window.noteUserSelection()
         case .closeTab:
             // `requestCloseFocusedTab()` itself branches on
             // `SessionRuntime.focusedTerminalPane` (#0315 review round 2,

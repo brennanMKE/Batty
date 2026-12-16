@@ -329,6 +329,15 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
     // MARK: - Drag reorder
 
+    /// Session promotion (#0960) holds off while a drag is in flight.
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        windowRuntime.isSidebarDragActive = true
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        windowRuntime.isSidebarDragActive = false
+    }
+
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let session = item as? SessionRuntime else { return nil }
         let pasteboardItem = NSPasteboardItem()

@@ -159,6 +159,19 @@ nonisolated final class SettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testGeneralSettingsShowsAutoPromoteSessionsToggleOffByDefault() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(",", modifierFlags: [.command])
+
+        let toggle = app.descendants(matching: .any)["settings.autoPromoteSessions"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "General must show Move sessions you work in into the top 5")
+        XCTAssertEqual("\(toggle.value ?? "")", "0", "Move sessions you work in into the top 5 must be off by default")
+    }
+
+    @MainActor
     func testAdvancedSettingsHidesRemoteTerminalsWhenFlagForcedOff() throws {
         let app = BattyUITestHarness.launchBatty(
             script: [],

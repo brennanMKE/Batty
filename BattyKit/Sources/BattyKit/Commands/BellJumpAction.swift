@@ -15,6 +15,7 @@ enum BellJumpAction {
             return nil
         }
         center.post(name: .battyCloseBellFeed, object: nil)
+        store.windows.first { $0.id.value == entry.windowID }?.noteUserSelection()
         return entry
     }
 }

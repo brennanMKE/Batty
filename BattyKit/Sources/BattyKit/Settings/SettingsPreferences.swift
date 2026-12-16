@@ -85,6 +85,8 @@ public enum SettingsPreference {
     public static let autoNameWithAIKey = "co.sstools.Batty.autoNameWithAI"
     public static let autoSymbolWithAIKey = "co.sstools.Batty.autoSymbolWithAI"
     public static let autoAppearanceWithAIKey = "co.sstools.Batty.autoAppearanceWithAI"
+    /// "Move sessions you work in into the top 5" (#0960). Off by default.
+    public static let autoPromoteSessionsKey = "co.sstools.Batty.autoPromoteSessions"
     public static let summarizeNotificationsWithAIKey = "co.sstools.Batty.summarizeNotificationsWithAI"
     public static let footprintSoftLimitGBKey = "co.sstools.Batty.footprintSoftLimitGB"
     public static let captureBellFeedDataKey = "co.sstools.Batty.captureBellFeedData"
@@ -110,6 +112,7 @@ public enum SettingsPreference {
     public static let defaultAutoNameWithAI: Bool = true
     public static let defaultAutoSymbolWithAI: Bool = false
     public static let defaultAutoAppearanceWithAI: Bool = true
+    public static let defaultAutoPromoteSessions: Bool = false
     public static let defaultSummarizeNotificationsWithAI: Bool = true
     public static let defaultCaptureBellFeedData: Bool = false
     public static let defaultBackgroundImageFit: String = BackgroundImageFit.cover.rawValue
@@ -293,6 +296,13 @@ public enum SettingsPreference {
             return defaultAutoAppearanceWithAI
         }
         return defaults.bool(forKey: autoAppearanceWithAIKey)
+    }
+
+    static func resolvedAutoPromoteSessions(defaults: UserDefaults) -> Bool {
+        if defaults.object(forKey: autoPromoteSessionsKey) == nil {
+            return defaultAutoPromoteSessions
+        }
+        return defaults.bool(forKey: autoPromoteSessionsKey)
     }
 
     static func resolvedSummarizeNotificationsWithAI(defaults: UserDefaults) -> Bool {

@@ -40,6 +40,7 @@ private struct GeneralSettingsView: View {
     @AppStorage(SettingsPreference.clipboardReadKey) private var clipboardRead: String = SettingsPreference.defaultClipboardRead
     @AppStorage(SettingsPreference.confirmQuitKey) private var confirmQuit: Bool = SettingsPreference.defaultConfirmQuit
     @AppStorage(SettingsPreference.cmdNumberTargetKey) private var cmdNumberTarget: String = SettingsPreference.defaultCmdNumberTarget
+    @AppStorage(SettingsPreference.autoPromoteSessionsKey) private var autoPromoteSessions: Bool = SettingsPreference.defaultAutoPromoteSessions
     @AppStorage(SettingsPreference.autoNameFromFilesKey) private var autoNameFromFiles: Bool = SettingsPreference.defaultAutoNameFromFiles
     @AppStorage(SettingsPreference.autoNameWithAIKey) private var autoNameWithAI: Bool = SettingsPreference.defaultAutoNameWithAI
     @AppStorage(SettingsPreference.autoSymbolWithAIKey) private var autoSymbolWithAI: Bool = SettingsPreference.defaultAutoSymbolWithAI
@@ -138,6 +139,11 @@ private struct GeneralSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text("Sessions: jump to session 1–9 with Cmd-1…9, tabs with Cmd-Option-1…9. Tabs: reversed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Move sessions you work in into the top 5", isOn: $autoPromoteSessions)
+                    .accessibilityIdentifier("settings.autoPromoteSessions")
+                Text("When you type in a session below the top 5, or keep it selected for 10 seconds, it takes the place of the top-5 session you used least recently, which moves to 6th. Reach the top 5 with Cmd-1…5, or Cmd-Option-1…5 when Cmd-1…9 switches tabs. Dragging a session still works.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

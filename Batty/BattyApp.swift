@@ -94,6 +94,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
                 return nil
             }
             RemoteInputCue.noteKeyDown(event)
+            SessionWorkCue.noteKeyDown(event)
             return PlainShellKeyRewrite.rewrite(event)
         }
         CloseAllAlternateGuard.install(store: AppStateStore.shared)
@@ -125,6 +126,14 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
             AppStateStore.shared.startBackgroundCatalogChecks()
             AppStateStore.shared.startAgentSetupCheck()
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        AppStateStore.shared.applicationActiveDidChange(true)
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        AppStateStore.shared.applicationActiveDidChange(false)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

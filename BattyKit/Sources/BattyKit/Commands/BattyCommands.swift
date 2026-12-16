@@ -255,7 +255,10 @@ public struct BattyCommands: Commands {
                         ProjectEditorWindowController.shared.newProjectFromMenu()
                     case .newSession(let id):
                         logger.info("Cmd-N action fired (File → New Session)")
-                        store.windows.first { $0.id == id }?.addSession()
+                        if let window = store.windows.first(where: { $0.id == id }) {
+                            window.addSession()
+                            window.noteUserSelection()
+                        }
                     case .none:
                         logger.info("Cmd-N action fired (File → New Session): no target window")
                     }
@@ -381,6 +384,7 @@ public struct BattyCommands: Commands {
         CommandMenu("Session") {
             Button {
                 actionWindow?.addSession()
+                actionWindow?.noteUserSelection()
             } label: {
                 Label("New Session", systemImage: "plus.square")
             }

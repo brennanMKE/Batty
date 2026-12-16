@@ -94,6 +94,7 @@ public struct SessionSidebarView: View {
     private var footerButtons: some View {
         Button {
             windowRuntime.addSession()
+            windowRuntime.noteUserSelection()
         } label: {
             Image(systemName: "plus")
                 .frame(width: 22, height: 22)
