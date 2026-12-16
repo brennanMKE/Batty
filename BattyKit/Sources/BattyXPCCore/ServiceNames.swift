@@ -172,6 +172,16 @@ public nonisolated enum ServiceNames {
     /// `hostCheckNotification(for:)` for `current`, what BattyHost listens for.
     public static var hostCheckNotification: String { hostCheckNotification(for: current) }
 
+    /// The Darwin notification BattyHost posts each time it starts
+    /// listening, including after an in-place re-exec (#0962). It carries no
+    /// data: an app still trying to connect retries at once.
+    public static func hostReadyNotification(for variant: Variant) -> String {
+        "\(hostLabel(for: variant)).ready"
+    }
+
+    /// `hostReadyNotification(for:)` for `current`, what BattyHost posts.
+    public static var hostReadyNotification: String { hostReadyNotification(for: current) }
+
     // MARK: - BattyGateway (#0827, #0838, Remote Terminals)
     //
     // The same four-string rule as the host. Each variant embeds its own

@@ -19,4 +19,7 @@ ArgvZeroGuard.enforce(
 // before NSApplication or any Batty thread exists, not at the first TabRuntime.
 GhosttyRuntimeBootstrap.initialize()
 
+// An update's BattyHost re-execs while the rest of the app launches (#0962).
+HostTerminalLifecycle.nudgeIfEnabled()
+
 BattyApp.main()

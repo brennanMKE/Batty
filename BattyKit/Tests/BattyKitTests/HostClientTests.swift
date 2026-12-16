@@ -360,6 +360,50 @@ nonisolated final class NudgeCounter: @unchecked Sendable {
     var value: Int { lock.withLock { count } }
 }
 
+/// Stands in for BattyHost's ready notification. `fire()` runs the handler
+/// on its queue even after a cancel, so a test can prove the client ignores it.
+nonisolated final class ManualHostReadySignal: HostReadySignaling, @unchecked Sendable {
+    private struct Observation: HostReadyObservation {
+        let owner: ManualHostReadySignal
+        func cancel() { owner.lock.withLock { owner.cancels += 1 } }
+    }
+
+    fileprivate let lock = NSLock()
+    fileprivate var cancels = 0
+    private var observes = 0
+    private var registered: (queue: DispatchQueue, handler: @Sendable () -> Void)?
+
+    var observeCount: Int { lock.withLock { observes } }
+    var cancelCount: Int { lock.withLock { cancels } }
+
+    func observe(on queue: DispatchQueue, _ handler: @escaping @Sendable () -> Void) -> any HostReadyObservation {
+        lock.withLock {
+            observes += 1
+            registered = (queue, handler)
+        }
+        return Observation(owner: self)
+    }
+
+    func fire() {
+        guard let registered = lock.withLock({ registered }) else { return }
+        registered.queue.async { registered.handler() }
+    }
+}
+
+/// Holds every open until the test fails it.
+nonisolated final class HeldOpener: HostChannelOpening, @unchecked Sendable {
+    let opens = AsyncMailbox<@Sendable (Int32?, String?) -> Void>()
+    private let lock = NSLock()
+    private var count = 0
+
+    var openCount: Int { lock.withLock { count } }
+
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        lock.withLock { count += 1 }
+        opens.put(completion)
+    }
+}
+
 /// The bounded connect retry while an updated helper restarts itself (#0716).
 nonisolated struct HostClientRetryTests {
     private static let ack = HostMessage.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242))
@@ -372,6 +416,108 @@ nonisolated struct HostClientRetryTests {
 
     private func client(_ opener: any HostChannelOpening, clock: TestClock, nudges: NudgeCounter = NudgeCounter()) -> HostClient {
         HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current, retry: .standard, nudge: { nudges.nudge() })
+    }
+
+    private func client(_ opener: any HostChannelOpening, clock: TestClock, ready: ManualHostReadySignal, retry: HostConnectRetryPolicy = .standard) -> HostClient {
+        HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current, retry: retry, ready: ready)
+    }
+
+    @Test func readyEventRetriesWithoutWaitingOutTheBackoff() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 1)
+        let ready = ManualHostReadySignal()
+        let client = client(opener, clock: clock, ready: ready)
+        let status = statuses(client)
+        client.start()
+        #expect(await clock.waitForSleepers(1))
+        ready.fire()
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else {
+            Issue.record("no attempt on the ready event")
+            return
+        }
+        helper.send(Self.ack)
+        #expect(await status.next { if case .connected = $0 { true } else { false } } != nil)
+        #expect(clock.pendingCount == 0)
+        #expect(opener.openCount == 2)
+        helper.close()
+    }
+
+    @Test func readyDuringAnAttemptRetriesAtOnceAfterItFails() async {
+        let clock = TestClock()
+        let opener = HeldOpener()
+        let ready = ManualHostReadySignal()
+        let client = client(opener, clock: clock, ready: ready)
+        client.start()
+        guard let first = await opener.opens.next() else {
+            Issue.record("no first attempt")
+            return
+        }
+        ready.fire()
+        client.queue.sync {}
+        first(nil, "rejected (-67065)")
+        guard let second = await opener.opens.next() else {
+            Issue.record("no retry after the failed attempt")
+            return
+        }
+        #expect(clock.pendingCount == 0)
+        #expect(opener.openCount == 2)
+        second(nil, "rejected (-67065)")
+        #expect(await clock.waitForSleepers(1))
+    }
+
+    @Test func readyIsIgnoredOnceConnected() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 0)
+        let ready = ManualHostReadySignal()
+        let client = client(opener, clock: clock, ready: ready)
+        let status = statuses(client)
+        client.start()
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else { return }
+        helper.send(Self.ack)
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        #expect(ready.cancelCount == 1)
+        ready.fire()
+        client.queue.sync {}
+        #expect(opener.openCount == 1)
+        helper.close()
+    }
+
+    @Test func readyIsObservedOnlyWhileConnecting() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: .max)
+        let ready = ManualHostReadySignal()
+        let client = client(opener, clock: clock, ready: ready, retry: HostConnectRetryPolicy(delays: [0.25], bound: 0.5))
+        let status = statuses(client)
+        client.start()
+        client.queue.sync {}
+        #expect(ready.observeCount == 1)
+        #expect(ready.cancelCount == 0)
+        for _ in 0..<2 {
+            #expect(await clock.waitForSleepers(1))
+            #expect(await clock.advance(by: .milliseconds(250)) == 1)
+        }
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } != nil)
+        #expect(ready.cancelCount == 1)
+        #expect(ready.observeCount == 1)
+    }
+
+    @Test func readyRetriesStillRespectTheBound() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: .max)
+        let ready = ManualHostReadySignal()
+        let client = client(opener, clock: clock, ready: ready, retry: HostConnectRetryPolicy(delays: [1], bound: 2))
+        let status = statuses(client)
+        client.start()
+        for _ in 0..<2 {
+            #expect(await clock.waitForSleepers(1))
+            ready.fire()
+            client.queue.sync {}
+            #expect(await clock.waitForSleepers(1))
+            #expect(await clock.advance(by: .seconds(1)) == 1)
+        }
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } == .unavailable("rejected (-67065)"))
+        #expect(opener.openCount == 5)
+        #expect(clock.pendingCount == 0)
     }
 
     @Test func unreachableHelperIsRetriedWithinTheBound() async {

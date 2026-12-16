@@ -121,13 +121,78 @@ nonisolated struct HostReplacementMonitorTests {
         #expect(rig.fake.inspectionCount == 1)
     }
 
-    @Test func clientConnectAndNudgeTrigger() async {
+    @Test func clientConnectAndNudgeCheckPromptly() async {
         let rig = Rig()
-        rig.check(.clientConnected)
-        #expect(await rig.decisions.next() == .keepRunning(.unchanged))
-        rig.check(.nudge)
-        #expect(await rig.decisions.next() == .keepRunning(.unchanged))
+        for trigger in [HostReplacementMonitor.Trigger.clientConnected, .nudge] {
+            rig.monitor.trigger(trigger)
+            rig.flush()
+            rig.scheduler.advance(by: 0)
+            rig.flush()
+            #expect(await rig.decisions.next() == .keepRunning(.unchanged))
+        }
         #expect(rig.fake.inspectionCount == 2)
+        #expect(rig.scheduler.pendingCount == 0)
+    }
+
+    @Test func laterTriggersDoNotPostponeAPendingCheck() async {
+        let rig = Rig()
+        rig.fake.fire()
+        rig.flush()
+        rig.scheduler.advance(by: 0.6)
+        rig.flush()
+        rig.fake.fire()
+        rig.flush()
+        #expect(rig.fake.inspectionCount == 0)
+        rig.scheduler.advance(by: 0.4)
+        rig.flush()
+        #expect(await rig.decisions.next() == .keepRunning(.unchanged))
+        #expect(rig.fake.inspectionCount == 1)
+        #expect(rig.scheduler.pendingCount == 0)
+    }
+
+    @Test func nudgeAdvancesAPendingFileEventCheck() async {
+        let rig = Rig()
+        rig.fake.fire()
+        rig.flush()
+        rig.scheduler.advance(by: 0.3)
+        rig.flush()
+        rig.monitor.trigger(.nudge)
+        rig.flush()
+        rig.scheduler.advance(by: 0)
+        rig.flush()
+        #expect(await rig.decisions.next() == .keepRunning(.unchanged))
+        rig.scheduler.advance(by: 1)
+        rig.flush()
+        #expect(rig.fake.inspectionCount == 1)
+        #expect(rig.scheduler.pendingCount == 0)
+    }
+
+    @Test func repeatedAppAttemptsDoNotDelayReplacementDetection() async {
+        let rig = Rig()
+        rig.fake.inspection = .replaced(cdhash: Data([2]))
+        rig.fake.readiness = HostSupervisor.HandoffReadiness(helloClients: false, isEmpty: false)
+        rig.fake.fire()
+        rig.flush()
+        rig.scheduler.advance(by: 0.25)
+        rig.flush()
+        rig.monitor.trigger(.clientConnected)
+        rig.monitor.trigger(.nudge)
+        rig.flush()
+        rig.scheduler.advance(by: 0)
+        rig.flush()
+        #expect(rig.fake.probeCount == 1)
+        rig.fake.answerProbe(Self.compatible)
+        #expect(await rig.decisions.next() == .exec(path: "/Applications/Batty Beta.app/Contents/Resources/bin/BattyHost"))
+        #expect(rig.scheduler.now.timeIntervalSince(Date(timeIntervalSince1970: 1_800_000_000)) < 0.3)
+        for at in [0.75, 1.75] {
+            rig.scheduler.advance(by: at - rig.scheduler.now.timeIntervalSince(Date(timeIntervalSince1970: 1_800_000_000)))
+            rig.monitor.trigger(.clientConnected)
+            rig.monitor.trigger(.nudge)
+            rig.flush()
+            rig.scheduler.advance(by: 0)
+            rig.flush()
+        }
+        #expect(rig.fake.probeCount == 1)
     }
 
     @Test func candidateFailingRequirementIsNotExecuted() async {

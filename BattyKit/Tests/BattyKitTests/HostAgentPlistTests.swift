@@ -73,6 +73,12 @@ nonisolated struct HostServiceNamesTests {
         #expect(ServiceNames.hostCheckNotification(for: .beta) != ServiceNames.hostMachService(for: .beta))
     }
 
+    @Test func hostReadyNotificationName() {
+        #expect(ServiceNames.hostReadyNotification(for: .beta) == "co.sstools.Batty.beta.host.ready")
+        #expect(ServiceNames.hostReadyNotification(for: .prod) == "co.sstools.Batty.host.ready")
+        #expect(ServiceNames.hostReadyNotification(for: .beta) != ServiceNames.hostCheckNotification(for: .beta))
+    }
+
     @Test func hostNamesNeverCollideWithTheBroker() {
         for variant in ServiceNames.Variant.allCases {
             #expect(ServiceNames.hostMachService(for: variant) != ServiceNames.broker(for: variant))

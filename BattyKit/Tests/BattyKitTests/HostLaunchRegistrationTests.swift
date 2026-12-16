@@ -26,6 +26,21 @@ struct HostLaunchRegistrationTests {
         return Outcome(connected: connected, connects: connects, agentsMade: agentsMade)
     }
 
+    @Test func earlyNudgePostsWhenTheHostIsEnabled() {
+        defer { testDefaults.tearDown() }
+        var nudges = 0
+        #expect(HostTerminalLifecycle.nudgeIfEnabled(defaults: defaults, bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier) { nudges += 1 })
+        #expect(nudges == 1)
+    }
+
+    @Test func earlyNudgeDoesNothingWhenKeepTerminalsRunningIsOff() {
+        defer { testDefaults.tearDown() }
+        defaults.set(false, forKey: SettingsPreference.keepTerminalsRunningKey)
+        var nudges = 0
+        #expect(!HostTerminalLifecycle.nudgeIfEnabled(defaults: defaults, bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier) { nudges += 1 })
+        #expect(nudges == 0)
+    }
+
     @Test func launchRegistersTheAgentWhenOnAndUnregistered() {
         defer { testDefaults.tearDown() }
         let agent = FakeHostAgent()

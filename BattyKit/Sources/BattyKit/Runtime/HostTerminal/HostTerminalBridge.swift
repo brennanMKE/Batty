@@ -50,6 +50,17 @@ public nonisolated enum HostTerminalLifecycle {
         }
     }
 
+    /// At the app's first line: asks a running helper to check now whether
+    /// its executable was replaced, so an update's re-exec overlaps the
+    /// app's launch (#0962). Same gate as ``connectIfEnabled(defaults:store:)``.
+    /// The notification never starts a helper. Returns whether it posted.
+    @MainActor @discardableResult
+    public static func nudgeIfEnabled(defaults: UserDefaults = .standard, bundleIdentifier: String? = Bundle.main.bundleIdentifier, nudge: (() -> Void)? = nil) -> Bool {
+        guard SettingsPreference.hostTerminalsEnabled(defaults: defaults, bundleIdentifier: bundleIdentifier) else { return false }
+        (nudge ?? HostClient.postCheckNudge)()
+        return true
+    }
+
     /// Registers the BattyHost agent once when the setting resolves on and
     /// macOS has no registration yet, then connects. Returns whether it
     /// connected. A failed or unapproved registration still connects: Tabs

@@ -70,6 +70,9 @@ public nonisolated struct LiveCandidateRequirementCheck: CandidateRequirementChe
 
 public nonisolated struct HostReplacementPolicy: Sendable {
     public var debounce: TimeInterval = 1
+    /// Delay for `.clientConnected` and `.nudge`: they come from a running
+    /// app, so the install that launched it is already complete.
+    public var promptDelay: TimeInterval = 0
     public var missingGrace: TimeInterval = 30
     public var probeTimeout: TimeInterval = 5
     public var execAttempts = 3
@@ -112,6 +115,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     private let onDecision: @Sendable (Decision) -> Void
 
     private var pendingCheck: HostScheduledWork?
+    private var pendingDeadline: Date?
     private var probing = false
     private var missingSince: Date?
     private var execPendingPath: String?
@@ -154,8 +158,10 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     public func trigger(_ trigger: Trigger) {
         queue.async { [self] in
             guard armed, !finished else { return }
-            logger.debug("trigger \(trigger.rawValue, privacy: .public)")
-            scheduleCheck()
+            let delay = trigger == .fileEvent ? policy.debounce : policy.promptDelay
+            if scheduleCheck(in: delay) {
+                logger.info("trigger \(trigger.rawValue, privacy: .public): check in \(delay, privacy: .public)s")
+            }
         }
     }
 
@@ -176,21 +182,30 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
             finished = true
             return
         }
-        scheduleCheck()
+        scheduleCheck(in: policy.debounce)
     }
 
-    private func scheduleCheck() {
+    /// Schedules a check `delay` from now unless one is already due no later,
+    /// so a later trigger never postpones a pending check. Returns whether
+    /// the deadline moved.
+    @discardableResult
+    private func scheduleCheck(in delay: TimeInterval) -> Bool {
+        let deadline = scheduler.now.addingTimeInterval(delay)
+        if pendingCheck != nil, let pendingDeadline, pendingDeadline <= deadline { return false }
         pendingCheck?.cancel()
-        pendingCheck = scheduler.schedule(after: policy.debounce, on: queue) { [weak self] in
+        pendingDeadline = deadline
+        pendingCheck = scheduler.schedule(after: delay, on: queue) { [weak self] in
             self?.check()
         }
+        return true
     }
 
     private func check() {
         pendingCheck = nil
+        pendingDeadline = nil
         guard armed, !finished else { return }
         guard !probing else {
-            scheduleCheck()
+            scheduleCheck(in: policy.debounce)
             return
         }
         // A deferred exec is only good for the candidate it probed; this
@@ -208,7 +223,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
                 logger.error("executable missing for \(self.policy.missingGrace, privacy: .public)s")
                 giveUp(new: nil)
             } else {
-                scheduleCheck()
+                scheduleCheck(in: policy.debounce)
             }
         case .replaced(let cdhash):
             missingSince = nil
@@ -241,7 +256,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         switch result {
         case .spawnFailed(let code):
             logger.notice("probe couldn't start (errno \(code, privacy: .public)); retrying")
-            scheduleCheck()
+            scheduleCheck(in: policy.debounce)
         case .noAnswer(let why):
             logger.error("replacement gave no handoff versions (\(why, privacy: .public)): treated as incompatible")
             giveUp(new: nil)
@@ -272,7 +287,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         }
         guard case .replaced(let cdhash) = inspector.inspect(identity), cdhash == probedCDHash else {
             logger.notice("executable changed since the probe; checking again")
-            scheduleCheck()
+            scheduleCheck(in: policy.debounce)
             return
         }
         let status = checker.check(path: path, requirement: identity.candidateRequirement ?? "")
@@ -292,6 +307,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         if case .keepRunning = decision {} else { finished = true }
         pendingCheck?.cancel()
         pendingCheck = nil
+        pendingDeadline = nil
         onDecision(decision)
     }
 }

@@ -123,5 +123,6 @@ if identity.candidateRequirement != nil {
 }
 
 logger.info("listening on \(ServiceNames.hostMachService, privacy: .public) pid=\(getpid(), privacy: .public) version=\(HostProtocolVersion.helperVersion, privacy: .public)")
+notify_post(ServiceNames.hostReadyNotification)
 
 RunLoop.main.run()

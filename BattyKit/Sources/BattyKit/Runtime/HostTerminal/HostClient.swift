@@ -16,6 +16,46 @@ nonisolated protocol HostChannelOpening: Sendable {
     func open(completion: @escaping @Sendable (_ fd: Int32?, _ reason: String?) -> Void)
 }
 
+/// Tells the client that BattyHost has started listening (#0962), so a
+/// connect waiting out its backoff can retry at once.
+nonisolated protocol HostReadySignaling: Sendable {
+    func observe(on queue: DispatchQueue, _ handler: @escaping @Sendable () -> Void) -> any HostReadyObservation
+}
+
+nonisolated protocol HostReadyObservation: Sendable {
+    func cancel()
+}
+
+nonisolated struct NoHostReadySignal: HostReadySignaling {
+    private struct Observation: HostReadyObservation {
+        func cancel() {}
+    }
+
+    func observe(on queue: DispatchQueue, _ handler: @escaping @Sendable () -> Void) -> any HostReadyObservation {
+        Observation()
+    }
+}
+
+/// BattyHost's `hostReadyNotification`, a Darwin notification.
+nonisolated struct DarwinHostReadySignal: HostReadySignaling {
+    let name: String
+
+    private struct Observation: HostReadyObservation {
+        let token: Int32
+        func cancel() { notify_cancel(token) }
+    }
+
+    func observe(on queue: DispatchQueue, _ handler: @escaping @Sendable () -> Void) -> any HostReadyObservation {
+        var token: Int32 = 0
+        let status = notify_register_dispatch(name, &token, queue) { _ in handler() }
+        if status != NOTIFY_STATUS_OK {
+            logger.error("can't observe \(name, privacy: .public) (status \(status, privacy: .public))")
+            return NoHostReadySignal().observe(on: queue, handler)
+        }
+        return Observation(token: token)
+    }
+}
+
 /// Looks up BattyHost's Mach service (launchd starts it on demand), checks
 /// its code signature and asks it for a socket.
 nonisolated struct XPCHostChannelOpener: HostChannelOpening {
@@ -124,14 +164,24 @@ nonisolated final class HostClient: @unchecked Sendable {
     typealias Handler = @Sendable (HostMessage) -> Void
 
     static let shared: HostClient = {
-        let variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
-        let notification = ServiceNames.hostCheckNotification(for: variant)
+        let variant = currentVariant
         return HostClient(
             opener: XPCHostChannelOpener(machServiceName: ServiceNames.hostMachService(for: variant)),
             retry: .standard,
-            nudge: { notify_post(notification) }
+            nudge: { postCheckNudge() },
+            ready: DarwinHostReadySignal(name: ServiceNames.hostReadyNotification(for: variant))
         )
     }()
+
+    private static var currentVariant: ServiceNames.Variant {
+        ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
+    }
+
+    /// Asks this variant's helper to check whether its executable was
+    /// replaced. Never starts a helper: the notification isn't a launch event.
+    static func postCheckNudge() {
+        notify_post(ServiceNames.hostCheckNotification(for: currentVariant))
+    }
 
     /// Debug: "Pretend protocol v2" in Settings › Advanced.
     static let protocolOverrideKey = "co.sstools.Batty.hostProtocolVersionOverride"
@@ -162,11 +212,16 @@ nonisolated final class HostClient: @unchecked Sendable {
     private var firstAttemptAt: Date?
     private var attempts = 0
     private var retryTask: Task<Void, Never>?
+    private let ready: any HostReadySignaling
+    private var readyObservation: (any HostReadyObservation)?
+    private var attemptInFlight = false
+    private var readySeen = false
 
-    init(opener: any HostChannelOpening, clock: any SchedulingClock = SystemClock(), heartbeatInterval: TimeInterval = 5, helloTimeout: TimeInterval = 5, protocolVersion: Int? = nil, retry: HostConnectRetryPolicy = .none, nudge: @escaping @Sendable () -> Void = {}) {
+    init(opener: any HostChannelOpening, clock: any SchedulingClock = SystemClock(), heartbeatInterval: TimeInterval = 5, helloTimeout: TimeInterval = 5, protocolVersion: Int? = nil, retry: HostConnectRetryPolicy = .none, nudge: @escaping @Sendable () -> Void = {}, ready: any HostReadySignaling = NoHostReadySignal()) {
         self.opener = opener
         self.retry = retry
         self.nudge = nudge
+        self.ready = ready
         self.clock = clock
         self.heartbeatInterval = heartbeatInterval
         self.helloTimeout = helloTimeout
@@ -204,12 +259,31 @@ nonisolated final class HostClient: @unchecked Sendable {
             setStatus(.connecting)
             firstAttemptAt = clock.now
             attempts = 0
+            readySeen = false
+            if readyObservation == nil, !retry.delays.isEmpty {
+                readyObservation = ready.observe(on: queue) { [weak self] in self?.helperReady() }
+            }
             logger.info("connecting to the terminal helper")
             attempt()
         }
     }
 
+    /// The helper posted that it is listening. While waiting out a retry
+    /// delay, try now; during an attempt, retry as soon as it fails.
+    private func helperReady() {
+        guard case .connecting = status else { return }
+        guard !attemptInFlight else {
+            readySeen = true
+            return
+        }
+        logger.info("terminal helper ready; retrying now")
+        retryTask?.cancel()
+        retryTask = nil
+        attempt()
+    }
+
     private func attempt() {
+        attemptInFlight = true
         generation += 1
         let current = generation
         opener.open { [weak self] fd, reason in
@@ -236,13 +310,21 @@ nonisolated final class HostClient: @unchecked Sendable {
     /// Queued frames and list requests stay queued meanwhile.
     private func attemptFailed(_ reason: String) {
         guard case .connecting = status else { return }
+        attemptInFlight = false
         closeSocket()
         nudge()
         let elapsed = clock.now.timeIntervalSince(firstAttemptAt ?? clock.now)
-        let delay = retry.delay(afterAttempt: attempts)
+        let retryNow = readySeen
+        readySeen = false
+        let delay = retryNow ? 0 : retry.delay(afterAttempt: attempts)
         attempts += 1
         guard !retry.delays.isEmpty, elapsed + delay <= retry.bound else {
             fail(.unavailable(reason))
+            return
+        }
+        if retryNow {
+            logger.notice("terminal helper attempt \(self.attempts, privacy: .public) failed (\(reason, privacy: .public)); it posted ready, retrying now")
+            attempt()
             return
         }
         logger.notice("terminal helper attempt \(self.attempts, privacy: .public) failed (\(reason, privacy: .public)); retrying in \(delay, privacy: .public)s")
@@ -379,6 +461,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         switch message {
         case .helloAck(let ack):
             guard case .connecting = status else { return }
+            attemptInFlight = false
             logger.info("connected to helper pid=\(ack.helperPID, privacy: .public) version=\(ack.helperVersion, privacy: .public)")
             setStatus(.connected(helperPID: ack.helperPID, helperVersion: ack.helperVersion, protocolVersion: ack.protocolVersion))
             let waiting = waitingForConnection
@@ -475,6 +558,12 @@ nonisolated final class HostClient: @unchecked Sendable {
 
     private func setStatus(_ newStatus: Status) {
         status = newStatus
+        if case .connecting = newStatus {} else {
+            readyObservation?.cancel()
+            readyObservation = nil
+            attemptInFlight = false
+            readySeen = false
+        }
         statusLock.withLock { publishedStatus = newStatus }
         if self === Self.shared {
             if case .connected(let pid, _, _) = newStatus {
