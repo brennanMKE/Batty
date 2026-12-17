@@ -6,7 +6,7 @@ Not in the preview: serving this Mac's Batty terminals to other Macs, a web page
 
 ## Set up the server
 
-Install **Belfry.app** on the Mac that will serve terminals. Belfry.app 0.1.0 download: coming with Batty 1.6.0. It is a menu bar app that runs `belfry-host`, the program that serves the terminals:
+Install **Belfry.app** on the Mac that will serve terminals. Download Belfry.app 0.2.5 or later from [belfry.sstools.co](https://belfry.sstools.co). It is a menu bar app that runs `belfry-host`, the program that serves the terminals:
 
 - **Settings…** › **Run belfry-host at login** keeps it running. **Start Server**, **Stop Server…** and **Restart Server** are in the menu; Restart keeps every shell running.
 - **Pair a Device…** opens the Pair a Device window, which opens pairing and shows the 4-digit PIN to type on the other Mac.
