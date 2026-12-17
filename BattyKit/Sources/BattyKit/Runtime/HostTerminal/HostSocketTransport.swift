@@ -33,14 +33,16 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     func start(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16, events: @escaping @Sendable (TransportEvent) -> Void) {
         bind(sessionID, events)
         let metadata = HostClientPlacement(spec: spec).encoded()
-        client.send(.create(HostCreate(sessionID: sessionID, spec: spec, xpixel: xpixel, ypixel: ypixel, clientMetadata: metadata))) {
+        client.send(.create(HostCreate(sessionID: sessionID, spec: spec, xpixel: xpixel, ypixel: ypixel, clientMetadata: metadata))) { [client] in
+            logger.notice("create not sent session=\(sessionID, privacy: .public) helper status=\(String(describing: client.currentStatus), privacy: .public)")
             events(.unavailable("Couldn't reach the terminal helper."))
         }
     }
 
     func attach(sessionID: UUID, events: @escaping @Sendable (TransportEvent) -> Void) {
         bind(sessionID, events)
-        client.send(.attach(sessionID: sessionID)) {
+        client.send(.attach(sessionID: sessionID)) { [client] in
+            logger.notice("attach not sent session=\(sessionID, privacy: .public) helper status=\(String(describing: client.currentStatus), privacy: .public)")
             events(.unavailable("Couldn't reach the terminal helper."))
         }
     }

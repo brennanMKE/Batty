@@ -22,6 +22,9 @@
 #                       make it executable again (#0726 D4)
 #   app-crash           kill -9 the app and reopen it
 #   host-kill <SIG>     kill the BattyHost with KILL or SEGV, then new Tabs
+#   stale-host          quit the app, put an ad-hoc signed copy of BattyHost
+#                       under the host label, reopen the app and let it
+#                       replace the copy (#0965)
 #   collect             split the log stream, crash reports, defaults
 #
 # Every command that can block is bounded (perl alarm) and every wait polls a
@@ -580,6 +583,43 @@ print(" ".join(map(str, out)))' "$hp") )
     until /bin/ls ~/Library/Logs/DiagnosticReports/BattyHost*.ips >/dev/null 2>&1; do (( SECONDS < deadline )) || break; sleep 2; done
   fi
   print -r -- "host-kill $sig done"
+  ;;
+
+stale-host)
+  # Keep terminals running: the quit leaves the layout to restore.
+  /usr/bin/defaults write "$BUNDLE_ID" co.sstools.Batty.confirmQuit -bool NO
+  app_quit 120 || err "quit A before the stale host"
+  /usr/bin/defaults delete "$BUNDLE_ID" co.sstools.Batty.confirmQuit 2>/dev/null
+  src=( "$APP"/Contents/Library/LaunchAgents/*.host.plist(N) )
+  (( ${#src} )) || err "no embedded host plist"
+  label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$src[1]")
+  services=$(/usr/bin/plutil -extract MachServices xml1 -o - "$src[1]" | /usr/bin/sed -n '/<dict>/,/<\/dict>/p')
+  stale="$S/stale/BattyHost"
+  /bin/mkdir -p "${stale:h}"
+  /bin/cp "$APP/Contents/Resources/bin/BattyHost" "$stale" || err "copy BattyHost"
+  tmo 60 /usr/bin/codesign --force -s - "$stale" || err "ad-hoc codesign of the copy"
+  tmo 30 /usr/bin/codesign -dvvv "$stale" > "$R/stale-codesign.txt" 2>&1
+  now > "$R/stale-time.txt"
+  # write_agent boots out the real host job first; its shells end with it.
+  write_agent "$label" "$AGENT_DIR/$label-stale.plist" \
+    "<key>MachServices</key>$services<key>ProcessType</key><string>Interactive</string><key>AbandonProcessGroup</key><true/>" \
+    "$stale" || err "stale host bootstrap failed"
+  tmo 20 /bin/launchctl kickstart "gui/$uid/$label" </dev/null || err "kickstart of the stale host failed"
+  deadline=$(( SECONDS + 30 ))
+  until sp=$(/usr/bin/pgrep -f "^$stale" | /usr/bin/head -1) && [[ -n "$sp" ]]; do
+    (( SECONDS < deadline )) || err "the stale host did not start"
+    sleep 1
+  done
+  print -r -- "pid=$sp
+path=$stale" > "$R/stale-host.txt"
+  off=$(stream_size)
+  reopen stale-reopen-time.txt
+  wait_log $off 90 "terminal helper replaced|terminal helper connection: " >/dev/null \
+    || print -r -- "WARNING: no replacement or connection outcome within 90s"
+  wait_log $off 60 "restore: " >/dev/null || print -r -- "WARNING: no restore line within 60s"
+  sleep 5
+  /bin/zsh "$SELF" snapshot after || err "snapshot after failed"
+  print -r -- "stale host done"
   ;;
 
 collect)

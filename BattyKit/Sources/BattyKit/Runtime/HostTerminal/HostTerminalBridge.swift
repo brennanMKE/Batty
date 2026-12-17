@@ -74,7 +74,9 @@ public nonisolated enum HostTerminalLifecycle {
     ) -> Bool {
         guard SettingsPreference.hostTerminalsEnabled(defaults: defaults, bundleIdentifier: bundleIdentifier) else { return false }
         let agent = makeAgent()
-        if agent.isEmbedded && agent.state == .notRegistered { agent.register() }
+        let registers = agent.isEmbedded && agent.state == .notRegistered
+        logger.notice("host agent status=\(String(describing: agent.state), privacy: .public) embedded=\(agent.isEmbedded, privacy: .public) action=\(registers ? "register" : "none", privacy: .public)")
+        if registers { agent.register() }
         connect()
         return true
     }
@@ -365,7 +367,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
         case .unavailable(let message):
             lock.withLock { pendingSnapshot = Data() }
-            if !fallBack(sink: sink) {
+            if !fallBack(sink: sink, reason: message) {
                 fail(message, sink: sink)
             }
         case .failed(let message):
@@ -433,7 +435,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// Moves to the in-process PTY when the helper couldn't be reached and
     /// nothing has run yet. Returns false when there is no fallback, it was
     /// already used, or the Terminal Session had already produced output.
-    private func fallBack(sink: any HostSurfaceSink) -> Bool {
+    private func fallBack(sink: any HostSurfaceSink, reason: String) -> Bool {
         lock.lock()
         guard let fallback, !fallbackUsed, !receivedOutput, !closed else {
             lock.unlock()
@@ -441,6 +443,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         }
         fallbackUsed = true
         let previous = transport
+        let mode = currentMode
         transport = fallback()
         currentMode = .start
         restoreOutcome = nil
@@ -450,7 +453,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         generation += 1
         lock.unlock()
         previous.detach()
-        logger.notice("helper unavailable; tab=\(self.tabID, privacy: .public) falls back to an in-process PTY")
+        logger.notice("helper unavailable (\(reason, privacy: .public)); tab=\(self.tabID, privacy: .public) mode=\(String(describing: mode), privacy: .public) falls back to an in-process PTY")
         sink.receive(Self.dimmedLine(Self.fallbackMessage))
         begin()
         return true

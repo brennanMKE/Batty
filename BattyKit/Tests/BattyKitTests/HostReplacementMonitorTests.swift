@@ -358,6 +358,86 @@ nonisolated struct HostReplacementMonitorTests {
         #expect(rig.fake.probeCount == 3)
     }
 
+    private static let hostPath = "/Applications/Batty Beta.app/Contents/Resources/bin/BattyHost"
+
+    /// Three failed execs leave the monitor finished (#0965).
+    private func finishByExecFailures(_ rig: Rig) async {
+        rig.fake.inspection = .replaced(cdhash: Data([2]))
+        rig.check()
+        for attempt in 1...3 {
+            rig.fake.answerProbe(Self.compatible)
+            #expect(await rig.decisions.next() == .exec(path: Self.hostPath))
+            rig.queue.sync { rig.monitor.execFailed() }
+            if attempt < 3 {
+                rig.scheduler.advance(by: 1)
+                rig.flush()
+            }
+        }
+        #expect(await rig.decisions.next() == .keepRunning(.execFailed))
+    }
+
+    @Test func refusedExitNowIsReconsidered() async {
+        let rig = Rig()
+        rig.fake.inspection = .replaced(cdhash: Data([2]))
+        rig.fake.readiness = .init(helloClients: false, isEmpty: true)
+        rig.check()
+        rig.fake.answerProbe(Self.compatible)
+        #expect(await rig.decisions.next() == .exitNow)
+        // A Terminal Session arrived, so the supervisor refused to exit.
+        rig.fake.readiness = .init(helloClients: false, isEmpty: false)
+        rig.queue.sync { rig.monitor.reconsider() }
+        rig.scheduler.advance(by: 1)
+        rig.flush()
+        #expect(rig.fake.probeCount == 2)
+        rig.fake.answerProbe(Self.compatible)
+        #expect(await rig.decisions.next() == .exec(path: Self.hostPath))
+    }
+
+    @Test func finishedAfterExecFailuresRetriesOnALateClientTrigger() async {
+        let rig = Rig()
+        await finishByExecFailures(rig)
+        rig.scheduler.advance(by: 60)
+        rig.flush()
+        rig.monitor.trigger(.clientConnected)
+        rig.flush()
+        #expect(rig.scheduler.pendingCount == 1)
+        rig.scheduler.advance(by: 0)
+        rig.flush()
+        #expect(rig.fake.probeCount == 4)
+    }
+
+    @Test func finishedIgnoresAnEarlyClientTrigger() async {
+        let rig = Rig()
+        await finishByExecFailures(rig)
+        rig.scheduler.advance(by: 30)
+        rig.flush()
+        rig.monitor.trigger(.clientConnected)
+        rig.flush()
+        #expect(rig.scheduler.pendingCount == 0)
+        #expect(rig.fake.probeCount == 3)
+    }
+
+    @Test func fileEventStaysIgnoredOnceFinished() async {
+        let rig = Rig()
+        await finishByExecFailures(rig)
+        rig.scheduler.advance(by: 60)
+        rig.flush()
+        rig.check(.fileEvent)
+        #expect(rig.scheduler.pendingCount == 0)
+        #expect(rig.fake.probeCount == 3)
+    }
+
+    @Test func stateDescriptionIsFinishedAfterThreeExecFailures() async {
+        let rig = Rig()
+        #expect(rig.queue.sync { rig.monitor.stateDescription } == "watching")
+        await finishByExecFailures(rig)
+        let state = rig.queue.sync { rig.monitor.stateDescription }
+        #expect(state.hasPrefix("finished ("))
+        #expect(state.contains("execFailed"))
+        let unarmed = Rig(team: nil)
+        #expect(unarmed.queue.sync { unarmed.monitor.stateDescription } == "unarmed")
+    }
+
     @Test func unsignedHostArmsNothing() {
         let rig = Rig(team: nil)
         #expect(!rig.monitor.isArmed)

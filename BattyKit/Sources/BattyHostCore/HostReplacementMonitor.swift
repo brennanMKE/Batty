@@ -76,6 +76,9 @@ public nonisolated struct HostReplacementPolicy: Sendable {
     public var missingGrace: TimeInterval = 30
     public var probeTimeout: TimeInterval = 5
     public var execAttempts = 3
+    /// After the monitor has finished without replacing this process, an
+    /// app trigger this long after it checks once more (#0965).
+    public var retryAfterFinish: TimeInterval = 60
 
     public init() {}
 }
@@ -122,7 +125,10 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     private var probedCDHash: Data?
     private var execFailures = 0
     private var finished = false
+    private var finishedAt: Date?
+    private var finishedBy: Decision?
     private var armed = false
+    private var lastIgnoredState: String?
 
     public init(identity: HostExecutableIdentity, queue: DispatchQueue, scheduler: any HostScheduling, inspector: any ReplacementInspecting = LiveReplacementInspector(), checker: any CandidateRequirementChecking = LiveCandidateRequirementCheck(), prober: any HandoffProbing, watcher: (any ReplacementWatching)?, policy: HostReplacementPolicy = HostReplacementPolicy(), readiness: @escaping @Sendable () -> HostSupervisor.HandoffReadiness, onDecision: @escaping @Sendable (Decision) -> Void) {
         self.identity = identity
@@ -143,6 +149,13 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         queue.sync { armed }
     }
 
+    /// For the log and tests. Call on `queue`.
+    public var stateDescription: String {
+        guard armed else { return "unarmed" }
+        guard finished else { return "watching" }
+        return "finished (\(finishedBy.map { String(describing: $0) } ?? "?"))"
+    }
+
     public func start() {
         queue.async { [self] in
             guard identity.candidateRequirement != nil else {
@@ -157,7 +170,18 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
 
     public func trigger(_ trigger: Trigger) {
         queue.async { [self] in
-            guard armed, !finished else { return }
+            if armed, finished, trigger != .fileEvent, canRetryAfterFinish() {
+                logger.notice("trigger \(trigger.rawValue, privacy: .public) \(self.policy.retryAfterFinish, privacy: .public)s or more after \(self.stateDescription, privacy: .public): checking again")
+                reopen()
+            }
+            guard armed, !finished else {
+                let state = stateDescription
+                if state != lastIgnoredState {
+                    lastIgnoredState = state
+                    logger.notice("trigger \(trigger.rawValue, privacy: .public) ignored: \(state, privacy: .public)")
+                }
+                return
+            }
             let delay = trigger == .fileEvent ? policy.debounce : policy.promptDelay
             if scheduleCheck(in: delay) {
                 logger.info("trigger \(trigger.rawValue, privacy: .public): check in \(delay, privacy: .public)s")
@@ -172,6 +196,30 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         decideExec(path: path)
     }
 
+    /// Call on `queue` when an `.exitNow` decision didn't exit because
+    /// something is held now: decide again from what is on disk.
+    public func reconsider() {
+        guard armed else { return }
+        logger.notice("exit refused; checking again")
+        reopen()
+        scheduleCheck(in: policy.debounce)
+    }
+
+    /// A successful exec replaces this process, so `.exec` is never reopened.
+    private func canRetryAfterFinish() -> Bool {
+        guard let finishedAt, finishedBy != nil else { return false }
+        if case .exec? = finishedBy { return false }
+        return scheduler.now.timeIntervalSince(finishedAt) >= policy.retryAfterFinish
+    }
+
+    private func reopen() {
+        finished = false
+        finishedAt = nil
+        finishedBy = nil
+        execFailures = 0
+        lastIgnoredState = nil
+    }
+
     /// Call on `queue` when an `exec` decision's exec returned.
     public func execFailed() {
         execFailures += 1
@@ -179,7 +227,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         if execFailures >= policy.execAttempts {
             logger.error("exec failed \(self.execFailures, privacy: .public) times; keeping running")
             finish(.keepRunning(.execFailed))
-            finished = true
+            markFinished(.keepRunning(.execFailed))
             return
         }
         scheduleCheck(in: policy.debounce)
@@ -303,8 +351,14 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         finish(readiness().isEmpty ? .exitNow : .shutdownIncompatible(old: HostHandoffVersion.current, new: new))
     }
 
+    private func markFinished(_ decision: Decision) {
+        finished = true
+        finishedAt = scheduler.now
+        finishedBy = decision
+    }
+
     private func finish(_ decision: Decision) {
-        if case .keepRunning = decision {} else { finished = true }
+        if case .keepRunning = decision {} else { markFinished(decision) }
         pendingCheck?.cancel()
         pendingCheck = nil
         pendingDeadline = nil

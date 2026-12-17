@@ -85,7 +85,11 @@ let monitor = HostReplacementMonitor(
                 monitorBox.monitor?.execFailed()
             }
         case .exitNow:
-            supervisor.exitForReplacement()
+            // A Terminal Session that arrived since the decision keeps this
+            // helper running: decide again from what is on disk.
+            if !supervisor.exitForReplacement() {
+                monitorBox.monitor?.reconsider()
+            }
         case .shutdownIncompatible(let old, let new):
             logger.error("replacement can't take this host's state (writes \(old, privacy: .public), it reads \(new.map { "\($0)" } ?? "nothing", privacy: .public)): shutting every Terminal Session down")
             supervisor.shutdownOnQueue()
@@ -97,7 +101,8 @@ let monitor = HostReplacementMonitor(
 monitorBox.monitor = monitor
 supervisor.clientClosedHandler = { monitor.clientClosed() }
 
-let bootstrap = HostBootstrap(supervisor: supervisor, onChannelOpened: { monitor.trigger(.clientConnected) })
+let identityLine = "pid=\(getpid()) path=\(identity.path) team=\(identity.teamIdentifier ?? "none") cdhash=\(identity.cdhash?.map { String(format: "%02x", $0) }.joined() ?? "none") version=\(HostProtocolVersion.helperVersion) monitor armed=\(identity.candidateRequirement != nil)"
+let bootstrap = HostBootstrap(supervisor: supervisor, identityLine: identityLine, onChannelOpened: { monitor.trigger(.clientConnected) })
 let delegate = HostListenerDelegate(bootstrap: bootstrap)
 let listener = NSXPCListener(machServiceName: ServiceNames.hostMachService)
 

@@ -700,6 +700,72 @@ code, out, checks, _ = scenario_run("host-crash", host_crash_lost(0), after="aft
 expect("host_kill_no_lost_helper_fails", code == 1 and failing(checks) == ["kill/lost-helper-logged"], out)
 
 
+STALE = 530
+
+
+def stale_host_ok(root):
+    (root / "logs" / "stream.log").write_text("")
+    for f in ("exittabs", "exitpids"):
+        for x in (root / f).iterdir():
+            x.unlink()
+    (root / "stale-host.txt").write_text(f"pid={STALE}\npath=/Users/admin/sparkle/stale/BattyHost\n")
+    (root / "stale-time.txt").write_text("2026-11-21 10:00:01\n")
+    add_stream(root, [
+        f"2026-11-21 10:00:20.000 E  Batty Beta[800:1] rejected helper pid={STALE} path=/Users/admin/sparkle/stale/BattyHost team=none cdhash=cc",
+        f"2026-11-21 10:00:20.010 N  Batty Beta[800:1] replacing the terminal helper (rejected; peers {STALE}; x x1)",
+        f"2026-11-21 10:00:21.000 N  Batty Beta[800:1] connected to helper pid={NEW_HOST} version=test"])
+    set_restore(root, "2026-11-21 10:00:22.000 I  Batty Beta[800:1] restore: tabs=5 attach=0 exited=0 fresh=5")
+    rewrite_ps(root / "after", DOWN_PS)
+    (root / "after" / "host.txt").write_text(f"pid={NEW_HOST}\nCDHash={A_HASH}\n")
+
+
+def stale_run(prep):
+    return scenario_run("stale-host", prep, expect_build="100", cdhash=A_HASH)
+
+
+code, out, checks, metrics = stale_run(stale_host_ok)
+expect("stale_host_passes", code == 0 and all(c["passed"] for c in checks) and metrics["stale_pid"] == STALE, out)
+
+
+def stale_host_not_replaced(root):
+    stale_host_ok(root)
+    lines = [l for l in (root / "logs" / "stream.log").read_text().splitlines() if "replacing the terminal helper" not in l]
+    (root / "logs" / "stream.log").write_text("\n".join(lines) + "\n")
+code, out, checks, _ = stale_run(stale_host_not_replaced)
+expect("stale_host_no_replacement_line_fails", code == 1 and failing(checks) == ["replacement-logged"], out)
+
+
+def stale_host_still_running(root):
+    stale_host_ok(root)
+    rewrite_ps(root / "after", DOWN_PS + [ps_row(STALE, 1, "Ss", "??", "/Users/admin/sparkle/stale/BattyHost")])
+code, out, checks, _ = stale_run(stale_host_still_running)
+expect("stale_host_still_running_fails_stale_gone", code == 1 and failing(checks) == ["stale-gone"], out)
+
+
+def stale_host_copy_serves(root):
+    stale_host_ok(root)
+    rewrite_ps(root / "after", [ps_row(1, 0, "Ss", "??", "/sbin/launchd"),
+                                ps_row(NEW_HOST, 1, "Ss", "??", "/Users/admin/sparkle/stale/BattyHost"),
+                                ps_row(611, NEW_HOST, "Ss", "ttys003", "/bin/zsh")])
+    (root / "after" / "host.txt").write_text(f"pid={NEW_HOST}\nCDHash=cccc\n")
+code, out, checks, _ = stale_run(stale_host_copy_serves)
+expect("stale_host_relaunched_copy_fails_new_host", code == 1 and failing(checks) == ["new-host"], out)
+
+
+def stale_host_fell_back(root):
+    stale_host_ok(root)
+    add_stream(root, ["2026-11-21 10:00:23.000 N  Batty Beta[800:1] helper unavailable (x); tab=T1 mode=restore falls back to an in-process PTY"])
+code, out, checks, _ = stale_run(stale_host_fell_back)
+expect("stale_host_fallback_fails_fresh_in_new_host", code == 1 and failing(checks) == ["fresh-in-new-host"], out)
+
+
+def stale_host_no_pid(root):
+    stale_host_ok(root)
+    (root / "stale-host.txt").write_text("path=/x\n")
+code, out, _, _ = stale_run(stale_host_no_pid)
+expect("stale_host_missing_pid_is_an_input_error", code == 2, out)
+
+
 def load_ok(root):
     (root / "rss.csv").write_text("epoch,host_kb,app_kb\n1000,50000,200000\n1030,60000,200000\n1060,70000,210000\n")
     add_stream(root, ["2026-11-21 10:00:02.000 N  BattyHost[500:1] replacement detected cdhash=bb; probing",

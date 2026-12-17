@@ -14,6 +14,64 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// pair in tests, with the test playing the helper.
 nonisolated protocol HostChannelOpening: Sendable {
     func open(completion: @escaping @Sendable (_ fd: Int32?, _ reason: String?) -> Void)
+    /// Like `open`, but a failure says whether a helper answered and was
+    /// rejected, and which process it was.
+    func openReportingPeer(completion: @escaping @Sendable (_ fd: Int32?, _ failure: HostChannelOpenFailure?) -> Void)
+}
+
+nonisolated extension HostChannelOpening {
+    func openReportingPeer(completion: @escaping @Sendable (Int32?, HostChannelOpenFailure?) -> Void) {
+        open { fd, reason in
+            completion(fd, fd == nil ? HostChannelOpenFailure(reason: reason ?? HostChannelOpenFailure.defaultReason) : nil)
+        }
+    }
+}
+
+/// Why an open produced no socket (#0965).
+nonisolated struct HostChannelOpenFailure: Sendable, Equatable {
+    static let defaultReason = "The terminal helper isn't available."
+
+    /// The short reason the status and the fallback show.
+    var reason: String
+    /// Domain, code and underlying error, for the log.
+    var detail: String?
+    /// The helper that answered, or 0 when none did.
+    var peerPID: pid_t = 0
+    /// A helper answered and failed this app's code-signing requirement.
+    var rejected = false
+}
+
+/// Logs an XPC failure with what `localizedDescription` hides: every
+/// NSXPC failure reads "Couldn't communicate with a helper application."
+nonisolated enum HostChannelFailure {
+    /// `NSXPCConnectionCodeSigningRequirementFailure` (FoundationErrors.h).
+    static let codeSigningRequirementFailure = 4102
+    static let interrupted = 4097
+    static let invalid = 4099
+
+    static func describe(_ error: (any Error)?, site: String, peerPID: pid_t, hostReason: String? = nil) -> String {
+        var parts = ["site=\(site)", "peer pid=\(peerPID)"]
+        if let error {
+            let nsError = error as NSError
+            parts.append("domain=\(nsError.domain) code=\(nsError.code)")
+            if let debug = nsError.userInfo["NSDebugDescription"] as? String {
+                parts.append("debug=\(debug)")
+            }
+            if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+                parts.append("underlying=\(underlying.domain) \(underlying.code) \(underlying.localizedDescription)")
+            }
+        }
+        if let hostReason { parts.append("helper reason=\(hostReason)") }
+        return parts.joined(separator: " ")
+    }
+
+    /// Whether `error` means a helper answered and this app refused it.
+    static func isRejection(_ error: any Error, peerPID: pid_t) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == NSCocoaErrorDomain else { return false }
+        if nsError.code == codeSigningRequirementFailure { return true }
+        return peerPID > 0 && (nsError.code == interrupted || nsError.code == invalid)
+    }
 }
 
 /// Tells the client that BattyHost has started listening (#0962), so a
@@ -62,28 +120,48 @@ nonisolated struct XPCHostChannelOpener: HostChannelOpening {
     let machServiceName: String
 
     func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        openReportingPeer { fd, failure in completion(fd, failure?.reason) }
+    }
+
+    func openReportingPeer(completion: @escaping @Sendable (Int32?, HostChannelOpenFailure?) -> Void) {
         nonisolated(unsafe) let connection = NSXPCConnection(machServiceName: machServiceName)
         connection.remoteObjectInterface = XPCInterfaces.hostBootstrap
         OutgoingCodeSigningEnforcement.apply(to: connection, context: "HostClient")
         let once = HostOnce()
+        // Every exit is logged, whether or not it is the one that reports.
         connection.invalidationHandler = { @Sendable in
-            if once.claim() { completion(nil, "The terminal helper isn't available.") }
+            let pid = connection.processIdentifier
+            logger.notice("helper channel invalidated: \(HostChannelFailure.describe(nil, site: "invalidation", peerPID: pid), privacy: .public)")
+            if once.claim() { completion(nil, HostChannelOpenFailure(reason: HostChannelOpenFailure.defaultReason, peerPID: pid)) }
+        }
+        connection.interruptionHandler = { @Sendable in
+            logger.notice("helper channel interrupted: \(HostChannelFailure.describe(nil, site: "interruption", peerPID: connection.processIdentifier), privacy: .public)")
         }
         connection.resume()
         let proxy = connection.remoteObjectProxyWithErrorHandler { error in
-            if once.claim() { completion(nil, error.localizedDescription) }
+            let pid = connection.processIdentifier
+            let detail = HostChannelFailure.describe(error, site: "error", peerPID: pid)
+            logger.notice("helper channel failed: \(detail, privacy: .public)")
+            if once.claim() {
+                completion(nil, HostChannelOpenFailure(reason: error.localizedDescription, detail: detail, peerPID: pid, rejected: HostChannelFailure.isRejection(error, peerPID: pid)))
+            }
             connection.invalidate()
         } as? BattyHostBootstrap
         guard let proxy else {
-            if once.claim() { completion(nil, "The terminal helper has the wrong interface.") }
+            if once.claim() { completion(nil, HostChannelOpenFailure(reason: "The terminal helper has the wrong interface.")) }
             connection.invalidate()
             return
         }
         proxy.openChannel(clientKind: "app") { handle, reason in
             // The handle owns its descriptor; keep a duplicate.
             let fd = handle.map { dup($0.fileDescriptor) }
+            let pid = connection.processIdentifier
+            if handle == nil {
+                logger.notice("helper channel refused: \(HostChannelFailure.describe(nil, site: "reply", peerPID: pid, hostReason: reason), privacy: .public)")
+            }
             if once.claim() {
-                completion(fd.flatMap { $0 >= 0 ? $0 : nil }, reason)
+                let usable = fd.flatMap { $0 >= 0 ? $0 : nil }
+                completion(usable, usable == nil ? HostChannelOpenFailure(reason: reason ?? HostChannelOpenFailure.defaultReason, peerPID: pid) : nil)
             } else if let fd, fd >= 0 {
                 Darwin.close(fd)
             }
@@ -110,6 +188,111 @@ nonisolated struct HostConnectRetryPolicy: Sendable {
     }
 }
 
+/// What the client hands its recovery when it can't reach a usable
+/// helper (#0965).
+nonisolated struct HostConnectFailure: Sendable, Equatable {
+    enum Kind: String, Sendable {
+        /// No helper answered.
+        case unreachable
+        /// A helper answered and failed this app's code-signing requirement.
+        case rejected
+        /// A helper passed the check and speaks another protocol. The client
+        /// never asks to replace it: that helper is team-signed, and the
+        /// helper's own replacement monitor handles an update.
+        case versionMismatch
+    }
+
+    var kind: Kind
+    var rejectedPeers: Set<pid_t> = []
+    /// Who each rejecting pid was when it was rejected, so a replacement
+    /// signals only that process and never one that reused its pid.
+    var rejectedIdentities: [pid_t: HostPeerRecord] = [:]
+    var lastReason: String
+    var reasonCounts: [String: Int] = [:]
+}
+
+/// Replaces a helper the client can't use, once per launch, before Tabs
+/// fall back to an in-process PTY (#0965). Called on the client's queue.
+nonisolated protocol HostConnectRecovering: Sendable {
+    /// For a rejection: true when it is final now, false when the helper
+    /// may still fix itself within the retry budget (a #0716 re-exec).
+    func replacesAtOnce(_ failure: HostConnectFailure) -> Bool
+    /// The rejecting process as it is now, recorded at each rejection.
+    func identify(_ pid: pid_t) -> HostPeerRecord?
+    /// Completes with whether another connect is worth trying. Once
+    /// `cancellation` is cancelled the recovery takes no further
+    /// destructive step.
+    func recover(_ failure: HostConnectFailure, cancellation: HostRecoveryCancellation, completion: @escaping @Sendable (Bool) -> Void)
+}
+
+nonisolated extension HostConnectRecovering {
+    func identify(_ pid: pid_t) -> HostPeerRecord? { nil }
+}
+
+/// A process, pinned by its start time so a reused pid doesn't match.
+nonisolated struct HostPeerRecord: Sendable, Equatable {
+    var pid: pid_t
+    var path: String
+    /// Microseconds since the epoch.
+    var startTime: UInt64
+}
+
+nonisolated final class HostRecoveryCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func cancel() {
+        lock.withLock { cancelled = true }
+    }
+}
+
+/// One connect cycle's failed attempts, for the log and the recovery.
+nonisolated struct HostConnectAttemptLog: Sendable, Equatable {
+    private(set) var attempts = 0
+    private(set) var reasonCounts: [String: Int] = [:]
+    private(set) var rejectedPeers: Set<pid_t> = []
+    private(set) var rejectedIdentities: [pid_t: HostPeerRecord] = [:]
+    private(set) var sawRejection = false
+    private(set) var lastReason: String?
+
+    /// Returns the rejecting peer when it is new to this cycle.
+    @discardableResult
+    mutating func record(_ failure: HostChannelOpenFailure) -> pid_t? {
+        attempts += 1
+        reasonCounts[failure.reason, default: 0] += 1
+        lastReason = failure.reason
+        guard failure.rejected else { return nil }
+        sawRejection = true
+        guard failure.peerPID > 0 else { return nil }
+        return rejectedPeers.insert(failure.peerPID).inserted ? failure.peerPID : nil
+    }
+
+    /// The latest identity of a rejecting pid wins.
+    mutating func note(_ identity: HostPeerRecord) {
+        guard rejectedPeers.contains(identity.pid) else { return }
+        rejectedIdentities[identity.pid] = identity
+    }
+
+    func failure(kind: HostConnectFailure.Kind? = nil) -> HostConnectFailure {
+        HostConnectFailure(
+            kind: kind ?? (sawRejection ? .rejected : .unreachable),
+            rejectedPeers: rejectedPeers,
+            rejectedIdentities: rejectedIdentities,
+            lastReason: lastReason ?? HostChannelOpenFailure.defaultReason,
+            reasonCounts: reasonCounts
+        )
+    }
+
+    func summary(elapsed: TimeInterval) -> String {
+        let reasons = reasonCounts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .map { "\($0.key) x\($0.value)" }
+            .joined(separator: ", ")
+        return "giving up after \(attempts) attempts in \(String(format: "%.1f", elapsed))s; reasons: \(reasons.isEmpty ? "none" : reasons)"
+    }
+}
+
 nonisolated final class HostFlushResult: @unchecked Sendable {
     private let lock = NSLock()
     private var stored = false
@@ -133,6 +316,8 @@ nonisolated final class HostOnce: @unchecked Sendable {
             return !claimed
         }
     }
+
+    var isClaimed: Bool { lock.withLock { claimed } }
 }
 
 /// The app's one connection to BattyHost (#0696). Frames are demultiplexed by
@@ -169,7 +354,8 @@ nonisolated final class HostClient: @unchecked Sendable {
             opener: XPCHostChannelOpener(machServiceName: ServiceNames.hostMachService(for: variant)),
             retry: .standard,
             nudge: { postCheckNudge() },
-            ready: DarwinHostReadySignal(name: ServiceNames.hostReadyNotification(for: variant))
+            ready: DarwinHostReadySignal(name: ServiceNames.hostReadyNotification(for: variant)),
+            recovery: HostHelperReplacement.live()
         )
     }()
 
@@ -216,9 +402,16 @@ nonisolated final class HostClient: @unchecked Sendable {
     private var readyObservation: (any HostReadyObservation)?
     private var attemptInFlight = false
     private var readySeen = false
+    private let recovery: (any HostConnectRecovering)?
+    /// Once per process: later `start()` calls retry but never replace again.
+    private var recoveryUsed = false
+    private var recovering = false
+    private var recoveryCancellation: HostRecoveryCancellation?
+    private var attemptLog = HostConnectAttemptLog()
 
-    init(opener: any HostChannelOpening, clock: any SchedulingClock = SystemClock(), heartbeatInterval: TimeInterval = 5, helloTimeout: TimeInterval = 5, protocolVersion: Int? = nil, retry: HostConnectRetryPolicy = .none, nudge: @escaping @Sendable () -> Void = {}, ready: any HostReadySignaling = NoHostReadySignal()) {
+    init(opener: any HostChannelOpening, clock: any SchedulingClock = SystemClock(), heartbeatInterval: TimeInterval = 5, helloTimeout: TimeInterval = 5, protocolVersion: Int? = nil, retry: HostConnectRetryPolicy = .none, nudge: @escaping @Sendable () -> Void = {}, ready: any HostReadySignaling = NoHostReadySignal(), recovery: (any HostConnectRecovering)? = nil) {
         self.opener = opener
+        self.recovery = recovery
         self.retry = retry
         self.nudge = nudge
         self.ready = ready
@@ -257,21 +450,32 @@ nonisolated final class HostClient: @unchecked Sendable {
             default: break
             }
             setStatus(.connecting)
-            firstAttemptAt = clock.now
-            attempts = 0
-            readySeen = false
-            if readyObservation == nil, !retry.delays.isEmpty {
-                readyObservation = ready.observe(on: queue) { [weak self] in self?.helperReady() }
-            }
+            beginCycle()
             logger.info("connecting to the terminal helper")
             attempt()
         }
     }
 
+    private func beginCycle() {
+        firstAttemptAt = clock.now
+        attempts = 0
+        readySeen = false
+        attemptLog = HostConnectAttemptLog()
+        if readyObservation == nil, !retry.delays.isEmpty {
+            readyObservation = ready.observe(on: queue) { [weak self] in self?.helperReady() }
+        }
+    }
+
     /// The helper posted that it is listening. While waiting out a retry
-    /// delay, try now; during an attempt, retry as soon as it fails.
+    /// delay, try now; during an attempt, retry as soon as it fails; during
+    /// a replacement, cancel it and connect normally, since a helper that
+    /// re-exec'd may now pass the check.
     private func helperReady() {
         guard case .connecting = status else { return }
+        if recovering {
+            cancelRecovery()
+            return
+        }
         guard !attemptInFlight else {
             readySeen = true
             return
@@ -286,7 +490,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         attemptInFlight = true
         generation += 1
         let current = generation
-        opener.open { [weak self] fd, reason in
+        opener.openReportingPeer { [weak self] fd, failure in
                 guard let self else {
                     if let fd { Darwin.close(fd) }
                     return
@@ -297,7 +501,7 @@ nonisolated final class HostClient: @unchecked Sendable {
                         return
                     }
                     guard let fd else {
-                        self.attemptFailed(reason ?? "The terminal helper isn't available.")
+                        self.attemptFailed(failure ?? HostChannelOpenFailure(reason: HostChannelOpenFailure.defaultReason))
                         return
                     }
                     self.adopt(fd: fd)
@@ -309,9 +513,24 @@ nonisolated final class HostClient: @unchecked Sendable {
     /// first attempt, nudging the helper to check whether it was replaced.
     /// Queued frames and list requests stay queued meanwhile.
     private func attemptFailed(_ reason: String) {
-        guard case .connecting = status else { return }
+        attemptFailed(HostChannelOpenFailure(reason: reason))
+    }
+
+    private func attemptFailed(_ failure: HostChannelOpenFailure) {
+        guard case .connecting = status, !recovering else { return }
+        let reason = failure.reason
         attemptInFlight = false
         closeSocket()
+        if let peer = attemptLog.record(failure) {
+            logger.error("rejected helper \(HostPeerIdentity.describe(pid: peer), privacy: .public); this app is \(HostPeerIdentity.describe(pid: getpid()), privacy: .public)")
+        }
+        if failure.rejected, failure.peerPID > 0, let identity = recovery?.identify(failure.peerPID) {
+            attemptLog.note(identity)
+        }
+        if failure.rejected, let recovery, !recoveryUsed, recovery.replacesAtOnce(attemptLog.failure()) {
+            beginRecovery(attemptLog.failure())
+            return
+        }
         nudge()
         let elapsed = clock.now.timeIntervalSince(firstAttemptAt ?? clock.now)
         let retryNow = readySeen
@@ -319,6 +538,8 @@ nonisolated final class HostClient: @unchecked Sendable {
         let delay = retryNow ? 0 : retry.delay(afterAttempt: attempts)
         attempts += 1
         guard !retry.delays.isEmpty, elapsed + delay <= retry.bound else {
+            logger.notice("terminal helper: \(self.attemptLog.summary(elapsed: elapsed), privacy: .public)")
+            if beginRecovery(attemptLog.failure()) { return }
             fail(.unavailable(reason))
             return
         }
@@ -339,6 +560,57 @@ nonisolated final class HostClient: @unchecked Sendable {
                 self.attempt()
             }
         }
+    }
+
+    /// Hands the failure to the recovery once per process. The status stays
+    /// `.connecting`, so queued frames and list requests keep waiting for
+    /// the helper that replaces this one.
+    @discardableResult
+    private func beginRecovery(_ failure: HostConnectFailure) -> Bool {
+        guard let recovery, !recoveryUsed else { return false }
+        recoveryUsed = true
+        recovering = true
+        attemptInFlight = false
+        closeSocket()
+        retryTask?.cancel()
+        retryTask = nil
+        generation += 1
+        let current = generation
+        let peers = failure.rejectedPeers.sorted().map(String.init).joined(separator: ",")
+        let reasons = failure.reasonCounts.sorted { $0.key < $1.key }.map { "\($0.key) x\($0.value)" }.joined(separator: ", ")
+        logger.notice("replacing the terminal helper (\(failure.kind.rawValue, privacy: .public); peers \(peers.isEmpty ? "none" : peers, privacy: .public); \(reasons, privacy: .public))")
+        let fallback: Status = .unavailable(failure.lastReason)
+        let cancellation = HostRecoveryCancellation()
+        recoveryCancellation = cancellation
+        recovery.recover(failure, cancellation: cancellation) { [weak self] replaced in
+            guard let self else { return }
+            queue.async { self.recovered(replaced, generation: current, fallback: fallback) }
+        }
+        return true
+    }
+
+    private func recovered(_ replaced: Bool, generation current: Int, fallback: Status) {
+        guard current == generation else { return }
+        recovering = false
+        recoveryCancellation = nil
+        guard case .connecting = status else { return }
+        guard replaced else {
+            fail(fallback)
+            return
+        }
+        logger.notice("terminal helper replaced; connecting again")
+        beginCycle()
+        attempt()
+    }
+
+    private func cancelRecovery() {
+        recoveryCancellation?.cancel()
+        recoveryCancellation = nil
+        recovering = false
+        generation += 1
+        logger.notice("terminal helper ready during its replacement; replacement cancelled, connecting again")
+        beginCycle()
+        attempt()
     }
 
     func register(_ sessionID: UUID, handler: @escaping Handler) {
@@ -470,6 +742,8 @@ nonisolated final class HostClient: @unchecked Sendable {
             startHeartbeat()
         case .error(let error) where error.code == .protocolMismatch:
             logger.error("helper protocol mismatch: \(error.message, privacy: .public)")
+            // This helper passed the code-signing check: never replace it from
+            // the app (#0965); its replacement monitor handles an update.
             fail(.versionMismatch(helper: nil, app: protocolVersion), closeNow: false)
         case .error(let error):
             if let id = error.sessionID {

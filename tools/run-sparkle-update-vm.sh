@@ -42,6 +42,8 @@
 #   protocol    the app pretends protocol v2 (D3); A only
 #   exec-fail   B installed by hand with a non-executable BattyHost (D4)
 #   host-crash  kill -9 of the app, then KILL and SEGV of BattyHost (D7); A only
+#   stale-host  an ad-hoc signed copy of BattyHost holds the host service; the
+#               app replaces it once at launch (#0965); A only
 #   load        --load-tabs commanded Tabs, a --yes-minutes soak, then the
 #               update (D5)
 # Each scenario's step bounds must sum to at most 38 minutes, or the run is
@@ -139,7 +141,7 @@ esac
 SCENARIOS=( ${(s:,:)SCENARIO_ARG} )
 (( ${#SCENARIOS} )) || fail "--scenario is empty"
 for sc in "${SCENARIOS[@]}"; do
-  case "$sc" in update|downgrade|protocol|exec-fail|host-crash|load) ;; *) fail "unknown scenario: $sc" ;; esac
+  case "$sc" in update|downgrade|protocol|exec-fail|host-crash|stale-host|load) ;; *) fail "unknown scenario: $sc" ;; esac
 done
 [[ "$LOAD_TABS" == <2-> && "$YES_MINUTES" == <1-> ]] || fail "--load-tabs must be >= 2 and --yes-minutes >= 1"
 # A downgrade B must never be used for another scenario, and vice versa.
@@ -162,6 +164,7 @@ plan_clone() {
     protocol)   STEPS=("setup:300" "launch plain:150" "populate:240" "snapshot baseline:120" "mismatch:300" "recover:360" "collect:240") ;;
     exec-fail)  STEPS=("setup:300" "launch plain:150" "populate:240" "snapshot baseline:120" "swap-unexec:540" "recover-exec:600" "collect:240") ;;
     host-crash) STEPS=("setup:300" "launch plain:150" "populate:240" "snapshot baseline:120" "app-crash:420" "host-kill KILL:300" "host-kill SEGV:360" "collect:240") ;;
+    stale-host) STEPS=("setup:300" "launch plain:150" "populate:240" "snapshot baseline:120" "stale-host:480" "collect:240") ;;
     load)       STEPS=("setup:300" "launch relaunch:120" "populate:240" "populate-load $LOAD_TABS:420" "soak $YES_MINUTES:$(( YES_MINUTES * 60 + 60 ))" "snapshot baseline:150" "trigger relaunch:600" "collect:150") ;;
   esac
 }
@@ -453,6 +456,7 @@ for cl in "${CLONES[@]}"; do
     case "$sc" in
       protocol) exp_build="$A_BUILD"; exp_hash="$A_HASH" ;;
       host-crash) exp_build="$A_BUILD"; exp_hash="$A_HASH"; after_dir="$g/after-app" ;;
+      stale-host) exp_build="$A_BUILD"; exp_hash="$A_HASH" ;;
     esac
     python3 -I "$REPO/tools/sparkle-update-check.py" --scenario "$sc" --mode "$cm" --baseline "$g/baseline" --after "$after_dir" \
       --logs "$g/logs" --crashes "$g/crashes" --guest "$g" --expect-build "$exp_build" --b-host-cdhash "$exp_hash" \

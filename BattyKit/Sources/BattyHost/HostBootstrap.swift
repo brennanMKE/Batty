@@ -15,9 +15,13 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 nonisolated final class HostBootstrap: NSObject, BattyHostBootstrap {
     private let supervisor: HostSupervisor
     private let onChannelOpened: @Sendable () -> Void
+    private let identityLine: String
+    private let lock = NSLock()
+    private var channelsOpened = 0
 
-    init(supervisor: HostSupervisor, onChannelOpened: @escaping @Sendable () -> Void = {}) {
+    init(supervisor: HostSupervisor, identityLine: String = "", onChannelOpened: @escaping @Sendable () -> Void = {}) {
         self.supervisor = supervisor
+        self.identityLine = identityLine
         self.onChannelOpened = onChannelOpened
     }
 
@@ -33,7 +37,16 @@ nonisolated final class HostBootstrap: NSObject, BattyHostBootstrap {
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             SIGPIPESuppression.apply(to: fd)
         }
-        logger.info("channel opened for \(clientKind, privacy: .public)")
+        let peer = NSXPCConnection.current()?.processIdentifier ?? 0
+        logger.info("channel opened for \(clientKind, privacy: .public) peer pid=\(peer, privacy: .public)")
+        let count = lock.withLock {
+            channelsOpened += 1
+            return channelsOpened
+        }
+        // A rejected app sees only a closed channel; this says which helper it reached.
+        if count == 1 || count % 10 == 0 {
+            logger.notice("channel \(count, privacy: .public): \(self.identityLine, privacy: .public)")
+        }
         supervisor.addClient(fd: fds[0])
         // An app failing its check against a replaced host still gets here
         // first, so each attempt is a cue to look at the file on disk.
@@ -52,8 +65,10 @@ nonisolated final class HostListenerDelegate: NSObject, NSXPCListenerDelegate {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
         newConnection.exportedInterface = XPCInterfaces.hostBootstrap
         newConnection.exportedObject = bootstrap as any BattyHostBootstrap
+        let pid = newConnection.processIdentifier
+        logger.info("bootstrap connection from pid=\(pid, privacy: .public)")
         newConnection.invalidationHandler = { @Sendable in
-            logger.debug("bootstrap connection invalidated")
+            logger.info("bootstrap connection from pid=\(pid, privacy: .public) invalidated")
         }
         newConnection.resume()
         return true

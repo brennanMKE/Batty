@@ -642,3 +642,363 @@ nonisolated struct HostClientRetryTests {
         #expect(opener.openCount == 1)
     }
 }
+
+/// Each open plays the next scripted outcome; the last one repeats.
+nonisolated final class ScriptedOpener: HostChannelOpening, @unchecked Sendable {
+    enum Outcome: Sendable {
+        case reject(peer: pid_t)
+        case unreachable
+        case connect
+    }
+
+    private let lock = NSLock()
+    private var script: [Outcome]
+    private var opens = 0
+    let helpers = AsyncMailbox<TestFrameClient>()
+
+    init(_ script: [Outcome]) {
+        self.script = script
+    }
+
+    var openCount: Int { lock.withLock { opens } }
+
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        openReportingPeer { fd, failure in completion(fd, failure?.reason) }
+    }
+
+    func openReportingPeer(completion: @escaping @Sendable (Int32?, HostChannelOpenFailure?) -> Void) {
+        let outcome = lock.withLock { () -> Outcome in
+            opens += 1
+            return script.count > 1 ? script.removeFirst() : script[0]
+        }
+        switch outcome {
+        case .reject(let peer):
+            completion(nil, HostChannelOpenFailure(reason: "Couldn't communicate with a helper application.", peerPID: peer, rejected: true))
+        case .unreachable:
+            completion(nil, HostChannelOpenFailure(reason: "Couldn't communicate with a helper application."))
+        case .connect:
+            let (helper, fd) = TestFrameClient.pair()
+            helpers.put(helper)
+            completion(fd, nil)
+        }
+    }
+}
+
+/// Records each failure; the test completes the recovery when it chooses.
+nonisolated final class FakeRecovery: HostConnectRecovering, @unchecked Sendable {
+    let failures = AsyncMailbox<HostConnectFailure>()
+    private let lock = NSLock()
+    private var completions: [@Sendable (Bool) -> Void] = []
+    private var tokens: [HostRecoveryCancellation] = []
+    private var calls = 0
+    private let atOnce: Bool
+
+    init(atOnce: Bool = false) {
+        self.atOnce = atOnce
+    }
+
+    var callCount: Int { lock.withLock { calls } }
+    var cancellations: [HostRecoveryCancellation] { lock.withLock { tokens } }
+
+    func replacesAtOnce(_ failure: HostConnectFailure) -> Bool {
+        atOnce
+    }
+
+    func identify(_ pid: pid_t) -> HostPeerRecord? {
+        HostPeerRecord(pid: pid, path: "/stale/BattyHost", startTime: 7)
+    }
+
+    func recover(_ failure: HostConnectFailure, cancellation: HostRecoveryCancellation, completion: @escaping @Sendable (Bool) -> Void) {
+        lock.withLock {
+            calls += 1
+            completions.append(completion)
+            tokens.append(cancellation)
+        }
+        failures.put(failure)
+    }
+
+    func complete(_ replaced: Bool) {
+        let completion = lock.withLock { completions.isEmpty ? nil : completions.removeFirst() }
+        completion?(replaced)
+    }
+}
+
+/// Replacing a rejected or unreachable helper once per launch (#0965).
+nonisolated struct HostClientRecoveryTests {
+    private static let ack = HostMessage.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242))
+    private static let rejectedTwice: [ScriptedOpener.Outcome] = Array(repeating: .reject(peer: 82523), count: 11)
+
+    private func statuses(_ client: HostClient) -> AsyncMailbox<HostClient.Status> {
+        let box = AsyncMailbox<HostClient.Status>()
+        client.observeStatus { box.put($0) }
+        return box
+    }
+
+    private func client(_ opener: ScriptedOpener, clock: TestClock, recovery: FakeRecovery, protocolVersion: Int = HostProtocolVersion.current, ready: any HostReadySignaling = NoHostReadySignal()) -> HostClient {
+        HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: protocolVersion, retry: .standard, ready: ready, recovery: recovery)
+    }
+
+    /// The ten retry sleeps of one 20 s budget.
+    private func runOutTheBudget(_ clock: TestClock) async {
+        for _ in 0..<10 {
+            #expect(await clock.waitForSleepers(1))
+            #expect(await clock.advance(by: .seconds(2)) == 1)
+        }
+    }
+
+    private func connectAfterRecovery(_ opener: ScriptedOpener, lists: AsyncMailbox<[HostSessionInfo]?>, failed: AsyncMailbox<Bool>, client: HostClient) async {
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else {
+            Issue.record("no attempt after the replacement")
+            return
+        }
+        helper.send(Self.ack)
+        guard case .listSessions? = await helper.next() else {
+            Issue.record("the queued list wasn't sent")
+            return
+        }
+        guard case .heartbeat? = await helper.next() else {
+            Issue.record("the queued frame wasn't sent")
+            return
+        }
+        helper.send(.sessions([]))
+        #expect(await lists.next() == .some([]))
+        #expect(client.flushPending())
+        #expect(failed.buffered.isEmpty)
+        helper.close()
+    }
+
+    @Test func rejectedThenReplacedThenConnected() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener(Self.rejectedTwice + [.connect])
+        let recovery = FakeRecovery()
+        let client = client(opener, clock: clock, recovery: recovery)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        await runOutTheBudget(clock)
+        guard let failure = await recovery.failures.next() else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(failure.kind == .rejected)
+        #expect(failure.rejectedPeers == [82523])
+        #expect(failure.rejectedIdentities == [82523: HostPeerRecord(pid: 82523, path: "/stale/BattyHost", startTime: 7)])
+        #expect(failure.reasonCounts["Couldn't communicate with a helper application."] == 11)
+        #expect(client.currentStatus == .connecting)
+        recovery.complete(true)
+        await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+        #expect(recovery.callCount == 1)
+    }
+
+    @Test func foreignRejectionIsReplacedWithoutWaitingOutTheBudget() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.reject(peer: 82523), .connect])
+        let recovery = FakeRecovery(atOnce: true)
+        let client = client(opener, clock: clock, recovery: recovery)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        guard let failure = await recovery.failures.next() else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(failure.kind == .rejected)
+        #expect(opener.openCount == 1)
+        #expect(clock.pendingCount == 0)
+        recovery.complete(true)
+        await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+    }
+
+    @Test func unreachableThenReplacedThenConnected() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener(Array(repeating: .unreachable, count: 11) + [.connect])
+        let recovery = FakeRecovery(atOnce: true)
+        let client = client(opener, clock: clock, recovery: recovery)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        // Unreachable is never final at once, whatever the recovery says.
+        await runOutTheBudget(clock)
+        guard let failure = await recovery.failures.next() else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(failure.kind == .unreachable)
+        #expect(failure.rejectedPeers.isEmpty)
+        #expect(opener.openCount == 11)
+        recovery.complete(true)
+        await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+    }
+
+    @Test func replacementFailsThenFallsBackOncePerLaunch() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.reject(peer: 82523)])
+        let recovery = FakeRecovery()
+        let client = client(opener, clock: clock, recovery: recovery)
+        let status = statuses(client)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        await runOutTheBudget(clock)
+        #expect(await recovery.failures.next() != nil)
+        recovery.complete(false)
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } == .unavailable("Couldn't communicate with a helper application."))
+        #expect(await failed.next() == true)
+        #expect(await lists.next() == .some(nil))
+        client.start()
+        await runOutTheBudget(clock)
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } != nil)
+        #expect(recovery.callCount == 1)
+        #expect(opener.openCount == 22)
+    }
+
+    @Test func replacedButStillRejectedFallsBackWithoutASecondReplacement() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.reject(peer: 82523)])
+        let recovery = FakeRecovery()
+        let client = client(opener, clock: clock, recovery: recovery)
+        let status = statuses(client)
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.send(.heartbeat) { failed.put(true) }
+        await runOutTheBudget(clock)
+        #expect(await recovery.failures.next() != nil)
+        recovery.complete(true)
+        await runOutTheBudget(clock)
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } != nil)
+        #expect(await failed.next() == true)
+        #expect(failed.buffered.isEmpty)
+        #expect(recovery.callCount == 1)
+    }
+
+    /// A protocol mismatch means the helper passed the code-signing check:
+    /// the app never replaces it.
+    @Test func versionMismatchIsNeverReplaced() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.connect])
+        let recovery = FakeRecovery(atOnce: true)
+        let client = client(opener, clock: clock, recovery: recovery)
+        let status = statuses(client)
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.send(.heartbeat) { failed.put(true) }
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else { return }
+        helper.send(.error(HostErrorReply(code: .protocolMismatch, message: "v2 helper")))
+        #expect(await status.next { if case .versionMismatch = $0 { true } else { false } } != nil)
+        #expect(await failed.next() == true)
+        helper.close()
+        #expect(recovery.callCount == 0)
+        #expect(opener.openCount == 1)
+    }
+
+    /// The ready signal during a replacement (a helper that re-exec'd and
+    /// passes) cancels it, and the client connects normally.
+    @Test func readyDuringAReplacementCancelsItAndConnects() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.reject(peer: 82523), .connect])
+        let recovery = FakeRecovery(atOnce: true)
+        let ready = ManualHostReadySignal()
+        let client = client(opener, clock: clock, recovery: recovery, ready: ready)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        #expect(await recovery.failures.next() != nil)
+        #expect(recovery.cancellations.first?.isCancelled == false)
+        ready.fire()
+        await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+        #expect(recovery.cancellations.first?.isCancelled == true)
+        // The cancelled recovery's late completion starts nothing.
+        recovery.complete(true)
+        // The completion hops onto the client's queue; this runs after it.
+        _ = client.flushPending()
+        #expect(opener.openCount == 2)
+        #expect(recovery.callCount == 1)
+    }
+
+    @Test func pretendProtocolMismatchIsNotReplaced() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.connect])
+        let recovery = FakeRecovery()
+        let client = client(opener, clock: clock, recovery: recovery, protocolVersion: HostProtocolVersion.current + 1)
+        let status = statuses(client)
+        client.start()
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else { return }
+        helper.send(.error(HostErrorReply(code: .protocolMismatch, message: "v1 helper")))
+        helper.close()
+        #expect(await status.next { if case .versionMismatch = $0 { true } else { false } } != nil)
+        #expect(recovery.callCount == 0)
+    }
+
+    @Test func aDropAfterHelloAckNeverReplaces() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.connect])
+        let recovery = FakeRecovery(atOnce: true)
+        let client = client(opener, clock: clock, recovery: recovery)
+        let status = statuses(client)
+        client.start()
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else { return }
+        helper.send(Self.ack)
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        helper.close()
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } != nil)
+        #expect(recovery.callCount == 0)
+        #expect(opener.openCount == 1)
+    }
+}
+
+nonisolated struct HostConnectAttemptLogTests {
+    @Test func countsReasonsAndRejectingPeers() {
+        var log = HostConnectAttemptLog()
+        #expect(log.record(HostChannelOpenFailure(reason: "a", peerPID: 7, rejected: true)) == 7)
+        #expect(log.record(HostChannelOpenFailure(reason: "a", peerPID: 7, rejected: true)) == nil)
+        #expect(log.record(HostChannelOpenFailure(reason: "b")) == nil)
+        let failure = log.failure()
+        #expect(failure.kind == .rejected)
+        #expect(failure.rejectedPeers == [7])
+        #expect(failure.reasonCounts == ["a": 2, "b": 1])
+        #expect(failure.lastReason == "b")
+        #expect(log.summary(elapsed: 20) == "giving up after 3 attempts in 20.0s; reasons: a x2, b x1")
+    }
+
+    @Test func noRejectionIsUnreachable() {
+        var log = HostConnectAttemptLog()
+        log.record(HostChannelOpenFailure(reason: "gone"))
+        #expect(log.failure().kind == .unreachable)
+        #expect(log.failure(kind: .versionMismatch).kind == .versionMismatch)
+        #expect(HostConnectAttemptLog().summary(elapsed: 0) == "giving up after 0 attempts in 0.0s; reasons: none")
+    }
+}
+
+nonisolated struct HostChannelFailureTests {
+    @Test func describesDomainCodeDebugAndUnderlying() {
+        let underlying = NSError(domain: NSPOSIXErrorDomain, code: 3)
+        let error = NSError(domain: NSCocoaErrorDomain, code: 4099, userInfo: ["NSDebugDescription": "failed at lookup with error 3", NSUnderlyingErrorKey: underlying])
+        let line = HostChannelFailure.describe(error, site: "error", peerPID: 0)
+        #expect(line.contains("site=error"))
+        #expect(line.contains("domain=\(NSCocoaErrorDomain) code=4099"))
+        #expect(line.contains("debug=failed at lookup with error 3"))
+        #expect(line.contains("underlying=\(NSPOSIXErrorDomain) 3"))
+    }
+
+    @Test func codeSigningFailureIsARejection() {
+        let error = NSError(domain: NSCocoaErrorDomain, code: HostChannelFailure.codeSigningRequirementFailure)
+        #expect(HostChannelFailure.isRejection(error, peerPID: 0))
+    }
+
+    @Test func invalidWithAPeerIsARejectionAndWithoutOneIsNot() {
+        let error = NSError(domain: NSCocoaErrorDomain, code: HostChannelFailure.invalid)
+        #expect(HostChannelFailure.isRejection(error, peerPID: 82523))
+        #expect(!HostChannelFailure.isRejection(error, peerPID: 0))
+        #expect(!HostChannelFailure.isRejection(NSError(domain: NSPOSIXErrorDomain, code: 4099), peerPID: 82523))
+    }
+}

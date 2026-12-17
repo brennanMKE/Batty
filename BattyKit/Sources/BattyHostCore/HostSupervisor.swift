@@ -557,12 +557,18 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
     }
 
     /// Exit at once, holding nothing: launchd starts the replacement on the
-    /// next lookup. Call on `queue`.
-    public func exitForReplacement() {
+    /// next lookup. Call on `queue`. False, without exiting, when a Terminal
+    /// Session or termination appeared since the decision.
+    @discardableResult
+    public func exitForReplacement() -> Bool {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard sessions.isEmpty, terminations.isEmpty else { return }
+        guard sessions.isEmpty, terminations.isEmpty else {
+            logger.notice("replaced on disk, but something is held now; not exiting")
+            return false
+        }
         logger.notice("replaced on disk with nothing held")
         exitNow()
+        return true
     }
 
     // MARK: - Lifetime

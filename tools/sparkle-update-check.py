@@ -6,10 +6,11 @@
         --expect-build <B> --b-host-cdhash <hash> --trigger-time 'YYYY-MM-DD HH:MM:SS' \\
         [--crashes <guest>/crashes] [--guest <guest>] [--out <dir>]
 
-Scenarios: update (default), downgrade, protocol, exec-fail, host-crash, load.
+Scenarios: update (default), downgrade, protocol, exec-fail, host-crash,
+stale-host, load.
 --guest is the pulled guest results folder (default: the baseline's parent);
 the non-update scenarios read their extra snapshots and time files from it.
-For the A-only scenarios (protocol, host-crash) the runner passes A's build
+For the A-only scenarios (protocol, host-crash, stale-host) the runner passes A's build
 and BattyHost cdhash as --expect-build and --b-host-cdhash.
 
 Each snapshot folder is what tools/vm-guest-sparkle.sh `snapshot` writes:
@@ -680,6 +681,45 @@ def host_crash_checks(a):
     return r, metrics, []
 
 
+# --- stale-host (#0965) -------------------------------------------------------------
+
+def stale_host_checks(a):
+    base = Snap(a.baseline)
+    g = Path(a.guest) if a.guest else Path(a.baseline).parent
+    after = Snap(a.after, final=True)
+    stale = read_kv(g / "stale-host.txt")
+    stale_pid = int(stale.get("pid", "0") or 0)
+    if not stale_pid:
+        raise InputError("missing stale-host.txt pid")
+    since = read_optional(g / "stale-time.txt") or a.trigger_time
+    c = Ctx(a, base, after, since, a.expect_build, a.b_host_cdhash, "stale/")
+    r = []
+    logged = any("replacing the terminal helper (rejected" in l for l in c.stream)
+    r.append(("replacement-logged", None if logged else
+              "replacement-logged: no `replacing the terminal helper (rejected` line"))
+    r.append(("stale-gone", None if stale_pid not in after.procs else
+              f"stale-gone: stale host {stale_pid} still running"))
+    h = after.hosts
+    bad = []
+    if len(h) != 1:
+        bad.append(f"{len(h)} BattyHost processes")
+    else:
+        pid, cdhash = h[0]
+        if pid in (stale_pid, base.host_pid):
+            bad.append(f"host pid {pid} is the stale or baseline host")
+        if cdhash != c.cdhash:
+            bad.append(f"cdhash {cdhash} != the app's BattyHost {c.cdhash}")
+        comm = after.procs.get(pid, (0, "", "", ""))[3]
+        if not comm.endswith(".app/Contents/Resources/bin/BattyHost"):
+            bad.append(f"executable {comm or '?'} is not the app's BattyHost")
+        if not any(f"connected to helper pid={pid}" in l for l in c.stream):
+            bad.append(f"no `connected to helper pid={pid}`")
+    r.append(("new-host", None if not bad else "new-host: " + "; ".join(bad)))
+    r.append(("fresh-in-new-host", chk_fresh_in_new_host(c)))
+    r.append(("crashes", chk_crashes(c)))
+    return r, {"stale_pid": stale_pid}, []
+
+
 # --- load (D5) --------------------------------------------------------------------
 
 def load_extras(c):
@@ -725,7 +765,7 @@ def load_extras(c):
     return detail, metrics, warn
 
 
-SCENARIOS = ("update", "downgrade", "protocol", "exec-fail", "host-crash", "load")
+SCENARIOS = ("update", "downgrade", "protocol", "exec-fail", "host-crash", "stale-host", "load")
 
 
 def run_checks(a):
@@ -739,6 +779,8 @@ def run_checks(a):
         return exec_fail_checks(a)
     if sc == "host-crash":
         return host_crash_checks(a)
+    if sc == "stale-host":
+        return stale_host_checks(a)
     base, after = Snap(a.baseline), Snap(a.after, final=True)
     c = Ctx(a, base, after, a.trigger_time, a.expect_build, a.b_host_cdhash)
     if sc == "downgrade":
