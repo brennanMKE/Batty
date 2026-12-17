@@ -337,8 +337,16 @@ struct ProjectPickerView: View {
     /// chord. The check that Command-N creates no Session and Command-E adds
     /// no Pane is manual
     /// (`docs/ui-features.md`, Open Project picker).
+    ///
+    /// Control-Return needs the same route: AppKit offers a Control chord as
+    /// a key equivalent first, and the filter field's editor then consumes
+    /// it, so the field's `onKeyPress(.return)` never sees it.
     private var shortcutButtons: some View {
         HStack {
+            Button("Open on Server") {
+                if let action = model.openAction(optionHeld: false, controlHeld: true) { onAction(action) }
+            }
+            .keyboardShortcut(.return, modifiers: .control)
             Button("Edit Project") {
                 if let action = model.editAction() { onAction(action) }
             }
