@@ -219,6 +219,9 @@ nonisolated protocol HostConnectRecovering: Sendable {
     func replacesAtOnce(_ failure: HostConnectFailure) -> Bool
     /// The rejecting process as it is now, recorded at each rejection.
     func identify(_ pid: pid_t) -> HostPeerRecord?
+    /// The helper that rejected us when XPC didn't say (4102 reports pid
+    /// 0), or nil when it can't be found.
+    func locateRejectingHelper() -> pid_t?
     /// Completes with whether another connect is worth trying. Once
     /// `cancellation` is cancelled the recovery takes no further
     /// destructive step.
@@ -227,6 +230,7 @@ nonisolated protocol HostConnectRecovering: Sendable {
 
 nonisolated extension HostConnectRecovering {
     func identify(_ pid: pid_t) -> HostPeerRecord? { nil }
+    func locateRejectingHelper() -> pid_t? { nil }
 }
 
 /// A process, pinned by its start time so a reused pid doesn't match.
@@ -408,6 +412,8 @@ nonisolated final class HostClient: @unchecked Sendable {
     private var recovering = false
     private var recoveryCancellation: HostRecoveryCancellation?
     private var attemptLog = HostConnectAttemptLog()
+    /// Looked up once per cycle; `.some(nil)` means looked up, not found.
+    private var locatedRejectingPeer: pid_t??
 
     init(opener: any HostChannelOpening, clock: any SchedulingClock = SystemClock(), heartbeatInterval: TimeInterval = 5, helloTimeout: TimeInterval = 5, protocolVersion: Int? = nil, retry: HostConnectRetryPolicy = .none, nudge: @escaping @Sendable () -> Void = {}, ready: any HostReadySignaling = NoHostReadySignal(), recovery: (any HostConnectRecovering)? = nil) {
         self.opener = opener
@@ -461,6 +467,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         attempts = 0
         readySeen = false
         attemptLog = HostConnectAttemptLog()
+        locatedRejectingPeer = nil
         if readyObservation == nil, !retry.delays.isEmpty {
             readyObservation = ready.observe(on: queue) { [weak self] in self?.helperReady() }
         }
@@ -509,6 +516,16 @@ nonisolated final class HostClient: @unchecked Sendable {
             }
     }
 
+    /// Runs synchronously on `queue`, bounded by the lookup's timeout. That
+    /// is acceptable only while `.connecting`: no Tab is attached to a helper
+    /// and no frame is parsed on the queue.
+    private func locatedPeer() -> pid_t? {
+        if let located = locatedRejectingPeer { return located }
+        let located = recovery?.locateRejectingHelper()
+        locatedRejectingPeer = .some(located)
+        return located
+    }
+
     /// While connecting: try again after a delay, until the bound from the
     /// first attempt, nudging the helper to check whether it was replaced.
     /// Queued frames and list requests stay queued meanwhile.
@@ -518,6 +535,10 @@ nonisolated final class HostClient: @unchecked Sendable {
 
     private func attemptFailed(_ failure: HostChannelOpenFailure) {
         guard case .connecting = status, !recovering else { return }
+        var failure = failure
+        if failure.rejected, failure.peerPID == 0, let located = locatedPeer() {
+            failure.peerPID = located
+        }
         let reason = failure.reason
         attemptInFlight = false
         closeSocket()

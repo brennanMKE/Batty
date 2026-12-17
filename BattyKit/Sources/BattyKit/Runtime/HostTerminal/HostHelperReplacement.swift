@@ -94,6 +94,50 @@ nonisolated struct LiveHostPeerCheck: HostPeerChecking {
     }
 }
 
+/// The pid of a running launchd job in this user's GUI domain.
+nonisolated enum LaunchdJob {
+    /// The job's own `pid = N` line sits one tab in; nested blocks
+    /// (endpoints, spawn info) are indented deeper. No such line means the
+    /// job isn't running.
+    static func pid(fromPrint output: String) -> pid_t? {
+        for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard line.hasPrefix("\tpid = "), !line.hasPrefix("\t\t") else { continue }
+            return pid_t(line.dropFirst("\tpid = ".count).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+
+    /// Read-only: `launchctl print`, terminated after `timeout`.
+    static func runningPID(label: String, timeout: TimeInterval = 2) -> pid_t? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["print", "gui/\(getuid())/\(label)"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            logger.error("launchctl print failed to start: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        // Read off this thread so a hung launchctl can't block past the timeout.
+        let read = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var data = Data()
+        let handle = pipe.fileHandleForReading
+        DispatchQueue.global(qos: .userInitiated).async {
+            data = handle.readDataToEndOfFile()
+            read.signal()
+        }
+        guard read.wait(timeout: .now() + timeout) == .success else {
+            _ = ProcessSignal.send(SIGTERM, to: process)
+            logger.error("launchctl print timed out")
+            return nil
+        }
+        return pid(fromPrint: String(decoding: data, as: UTF8.self))
+    }
+}
+
 /// Ends a process: SIGTERM, then SIGKILL after a grace. `stillTarget` is
 /// asked right before each signal; when it says no, nothing is sent.
 nonisolated protocol HostProcessTerminating: Sendable {
@@ -182,8 +226,11 @@ nonisolated final class HostHelperReplacement: HostConnectRecovering, @unchecked
     private let ownHelperPath: String
     /// nil when this app's BattyHost can be started; otherwise why not.
     private let launchProblem: @Sendable () -> String?
+    /// The running pid of this variant's helper job, from launchd.
+    private let jobPID: @Sendable () -> pid_t?
 
-    init(makeAgent: @escaping @MainActor () -> any HostAgentControlling, terminator: any HostProcessTerminating, peers: any HostPeerChecking, ownHelperPath: String, launchProblem: @escaping @Sendable () -> String?) {
+    init(makeAgent: @escaping @MainActor () -> any HostAgentControlling, terminator: any HostProcessTerminating, peers: any HostPeerChecking, ownHelperPath: String, launchProblem: @escaping @Sendable () -> String?, jobPID: @escaping @Sendable () -> pid_t? = { nil }) {
+        self.jobPID = jobPID
         self.makeAgent = makeAgent
         self.terminator = terminator
         self.peers = peers
@@ -194,12 +241,15 @@ nonisolated final class HostHelperReplacement: HostConnectRecovering, @unchecked
     static func live(bundleURL: URL = Bundle.main.bundleURL) -> HostHelperReplacement {
         let requirement = PeerCodeSigningRequirement.requirement(forTeamIdentifier: OwnCodeSigningIdentity.currentTeamIdentifier())
         let path = bundleURL.appendingPathComponent(ServiceNames.hostBundleProgram).path
+        let variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
+        let label = ServiceNames.hostLabel(for: variant)
         return HostHelperReplacement(
             makeAgent: { HostAgentController() },
             terminator: HostProcessTerminator(),
             peers: LiveHostPeerCheck(requirement: requirement),
             ownHelperPath: path,
-            launchProblem: { launchProblem(path: path, requirement: requirement) }
+            launchProblem: { launchProblem(path: path, requirement: requirement) },
+            jobPID: { LaunchdJob.runningPID(label: label) }
         )
     }
 
@@ -232,6 +282,26 @@ nonisolated final class HostHelperReplacement: HostConnectRecovering, @unchecked
 
     func identify(_ pid: pid_t) -> HostPeerRecord? {
         peers.record(pid: pid)
+    }
+
+    /// A pid-0 rejection (4102) is pinned on the job's running BattyHost
+    /// only if that process fails the requirement; one that passes isn't
+    /// what rejected us. The #0965 rules then apply as for any known pid.
+    func locateRejectingHelper() -> pid_t? {
+        guard let pid = jobPID() else {
+            logger.notice("couldn't locate the rejecting helper (launchd has no running job)")
+            return nil
+        }
+        guard let path = peers.path(pid: pid), (path as NSString).lastPathComponent == "BattyHost" else {
+            logger.notice("couldn't locate the rejecting helper (pid=\(pid, privacy: .public) isn't BattyHost)")
+            return nil
+        }
+        guard !peers.passesRequirement(pid: pid) else {
+            logger.notice("couldn't locate the rejecting helper (pid=\(pid, privacy: .public) passes the code-signing requirement)")
+            return nil
+        }
+        logger.notice("rejecting helper located through launchd: pid=\(pid, privacy: .public) path=\(path, privacy: .public)")
+        return pid
     }
 
     static func normalized(_ path: String) -> String {
