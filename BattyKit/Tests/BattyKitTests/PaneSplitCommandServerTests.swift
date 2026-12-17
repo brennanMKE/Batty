@@ -60,10 +60,9 @@ nonisolated struct PaneSplitCommandServerTests {
         #expect(PaneSplitCommand.wirePath("/opt/repo", server: nil, currentDirectory: "/Users/x") == "/opt/repo")
     }
 
-    @Test func serverIsHiddenFromHelpWithFlagsOff() {
-        // `swift test` builds the CLI with the flags off.
-        #expect(!PaneSplitCommand.listsServer(flags: .current))
-        #expect(!PaneSplitCommand.helpMessage().contains("--server"))
-        #expect(PaneSplitCommand.helpMessage(includeHidden: true).contains("--server"))
+    @Test func serverIsListedInHelpWithProdFlags() {
+        #expect(PaneSplitCommand.listsServer(flags: .current))
+        #expect(PaneSplitCommand.helpMessage().contains("--server"))
+        #expect(!PaneSplitCommand.listsServer(flags: FeatureFlags(sharedProjectImages: true, remoteTerminals: true)))
     }
 }

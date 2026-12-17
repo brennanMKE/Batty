@@ -57,7 +57,15 @@ struct RemoteTerminalsProdGateTests {
 
     @Test func prodFlagsAreTheOnesUnderTest() {
         #expect(Self.prod.remoteTerminals)
-        #expect(!Self.prod.remoteViews)
+        #expect(Self.prod.remoteViews)
+    }
+
+    @Test func remoteViewsGateClosedInProdWithoutOptInOrServer() {
+        for (optIn, paired, expected) in [(false, true, false), (true, false, false), (false, false, false), (true, true, true)] {
+            let f = RemoteCreateFixture(flags: Self.prod, optIn: optIn, servers: [])
+            defer { f.tearDown() }
+            #expect(SettingsPreference.remoteViewsEnabled(flags: Self.prod, defaults: f.defaults, hasPairedServer: paired) == expected)
+        }
     }
 
     @Test func settingsSectionShowsInProd() {

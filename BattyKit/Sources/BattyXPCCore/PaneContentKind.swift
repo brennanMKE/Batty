@@ -40,7 +40,8 @@ public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, Ca
     /// #0314 — `docs/design/system-metrics-view.md` (not yet approved).
     case systemMetrics = "system-metrics"
     /// #0885 — this Mac's unified log, filtered by a predicate. Offered only
-    /// with the `remoteViews` flag until 1.7.0 ships (`isOffered(flags:)`).
+    /// with the `remoteViews` flag, on in both variants since 1.6.1
+    /// (`isOffered(flags:)`).
     case logs
     /// Stands in for a stored Pane kind this build doesn't know, which the
     /// Project keeps as it was read. No user or CLI can choose or create it:

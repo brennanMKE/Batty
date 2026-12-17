@@ -84,19 +84,33 @@ struct HelpCatalogTests {
 
         let on = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true)).map(\.id)
         #expect(on.contains("14-remote-terminals"))
-        #expect(!on.contains("15-remote-views"))
+        #expect(on.contains("15-remote-views"))
         #expect(on.last == "09-third-party-licenses")
     }
 
-    @Test func remoteViewsPageNeedsTheRemoteViewsFlag() throws {
-        let preview = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: false)).map(\.id)
-        #expect(!preview.contains("15-remote-views"))
+    @Test func remoteViewsPageNeedsTheRemoteTerminalsFlag() throws {
+        let off = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false)).map(\.id)
+        #expect(!off.contains("14-remote-terminals"))
+        #expect(!off.contains("15-remote-views"))
 
-        let both = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true)).map(\.id)
-        let terminals = try #require(both.firstIndex(of: "14-remote-terminals"))
-        #expect(both[terminals + 1] == "15-remote-views")
-        #expect(both[terminals + 2] == "09-third-party-licenses")
-        #expect(both.last == "09-third-party-licenses")
+        let preview = HelpCatalog.sections(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: false)).map(\.id)
+        let previewTerminals = try #require(preview.firstIndex(of: "14-remote-terminals"))
+        #expect(preview[previewTerminals + 1] == "15-remote-views")
+
+        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:])
+        let listed = HelpCatalog.sections(flags: prod).map(\.id)
+        let terminals = try #require(listed.firstIndex(of: "14-remote-terminals"))
+        #expect(listed[terminals + 1] == "15-remote-views")
+        #expect(listed[terminals + 2] == "09-third-party-licenses")
+        #expect(listed.last == "09-third-party-licenses")
+    }
+
+    @Test func panesPageDescribesTheLogsPane() throws {
+        let file = Self.helpFolder().appending(path: "03-panes.md", directoryHint: .notDirectory)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(text.contains("## Logs"))
+        #expect(text.contains("Load Earlier Records"))
+        #expect(text.contains("Load Records in Between"))
     }
 
     @Test func remoteTerminalsPageDoesNotLinkTheRemoteViewsPage() throws {

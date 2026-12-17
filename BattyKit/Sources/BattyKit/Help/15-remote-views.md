@@ -2,6 +2,8 @@
 
 Git Status, Process Status, System Metrics and Logs Panes can read a Paired Server instead of this Mac. Remote views need [Remote Terminals](14-remote-terminals.md) turned on and at least one server paired; until then every view reads this Mac, as it always has.
 
+The server needs Belfry 0.2.0 or later. Some items need a newer Belfry: Load Earlier Records on a server says so, and a server Git Status shows no refresh button.
+
 ## Which machine a view reads
 
 A view that reads a server shows a network symbol in its header; hover over it to see the server, for example *on gordon*. Nothing about it goes in the Sidebar.
