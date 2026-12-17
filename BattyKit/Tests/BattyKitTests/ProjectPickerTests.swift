@@ -769,8 +769,8 @@ extension ProjectPickerModelTests {
         let a = project("Alpha")
         let m = onServerModel([a], offered: true, mode: true)
         #expect(m.openAction(optionHeld: false) == .openOnServer(a.id))
-        #expect(m.title == "Open a Project on a Server")
-        #expect(m.hint == "\u{21A9} Open Alpha on a server")
+        #expect(m.title == "Open a Project on a Remote")
+        #expect(m.hint == "\u{21A9} Open Alpha on a remote")
     }
 
     @Test func optionReturnStillOpensAnotherCopy() {
@@ -780,7 +780,7 @@ extension ProjectPickerModelTests {
 
     @Test func onServerHintShownOnlyWhenOffered() {
         let a = project("Alpha")
-        #expect(onServerModel([a], offered: true).onServerKeyHint == "\u{2303}\u{21A9} Open on a server")
+        #expect(onServerModel([a], offered: true).onServerKeyHint == "\u{2303}\u{21A9} Open on a remote")
         #expect(onServerModel([a], offered: false).onServerKeyHint == nil)
         #expect(onServerModel([a], offered: true, mode: true).onServerKeyHint == nil)
         #expect(onServerModel([a], offered: false).title == "Open a Project")
@@ -788,12 +788,27 @@ extension ProjectPickerModelTests {
 }
 
 extension ProjectFileMenuModelTests {
-    @Test func onServerItemsListProjectsByRecencyWithoutEditorItems() {
-        let a = project("Zulu"), b = project("Alpha", lastOpenedAt: 50)
-        #expect(ProjectFileMenuModel.onServerItems(projects: [a, b], openProjectIDs: [a.id]) == [
-            .project(id: b.id, name: "Alpha", symbol: .folder, isOpen: false),
-            .project(id: a.id, name: "Zulu", symbol: .folder, isOpen: true),
+    @Test func onServerItemsListProjectsByNameWithoutEditorItems() {
+        let zulu = project("Zulu", lastOpenedAt: 90)
+        let proj10 = project("proj10", lastOpenedAt: 50)
+        let proj2 = project("Proj2")
+        let alpha = project("alpha", lastOpenedAt: 95)
+        #expect(ProjectFileMenuModel.onServerItems(projects: [zulu, proj10, proj2, alpha], openProjectIDs: [alpha.id]) == [
+            .project(id: alpha.id, name: "alpha", symbol: .folder, isOpen: true),
+            .project(id: proj2.id, name: "Proj2", symbol: .folder, isOpen: false),
+            .project(id: proj10.id, name: "proj10", symbol: .folder, isOpen: false),
+            .project(id: zulu.id, name: "Zulu", symbol: .folder, isOpen: false),
         ])
         #expect(ProjectFileMenuModel.onServerItems(projects: [], openProjectIDs: []).isEmpty)
+    }
+
+    @Test func onServerItemsKeepRecencyOrderForEqualNames() {
+        let older = project("Batty", lastOpenedAt: 10), newer = project("Batty", lastOpenedAt: 80)
+        let expected: [ProjectFileMenuModel.Item] = [
+            .project(id: newer.id, name: "Batty", symbol: .folder, isOpen: false),
+            .project(id: older.id, name: "Batty", symbol: .folder, isOpen: false),
+        ]
+        #expect(ProjectFileMenuModel.onServerItems(projects: [older, newer], openProjectIDs: []) == expected)
+        #expect(ProjectFileMenuModel.onServerItems(projects: [newer, older], openProjectIDs: []) == expected)
     }
 }

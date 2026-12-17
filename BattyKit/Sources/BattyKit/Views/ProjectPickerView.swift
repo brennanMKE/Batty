@@ -343,7 +343,7 @@ struct ProjectPickerView: View {
     /// it, so the field's `onKeyPress(.return)` never sees it.
     private var shortcutButtons: some View {
         HStack {
-            Button("Open on Server") {
+            Button("Open on Remote") {
                 if let action = model.openAction(optionHeld: false, controlHeld: true) { onAction(action) }
             }
             .keyboardShortcut(.return, modifiers: .control)
