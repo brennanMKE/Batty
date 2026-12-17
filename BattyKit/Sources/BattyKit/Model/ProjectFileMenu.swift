@@ -31,13 +31,21 @@ struct ProjectFileMenuModel: Equatable {
         return ProjectFileMenuModel(items: items)
     }
 
-    /// File › Open Project on Server's Projects, by recency, without the
-    /// editor items.
+    /// File › Open Project on Remote's Projects, by name
+    /// (`localizedStandardCompare`), without the editor items; ties keep
+    /// recency order.
     static func onServerItems(projects: [Project], openProjectIDs: Set<UUID>) -> [Item] {
-        make(projects: projects, openProjectIDs: openProjectIDs).items.filter {
-            if case .project = $0 { return true }
-            return false
+        let ranked: [(name: String, item: Item)] = make(projects: projects, openProjectIDs: openProjectIDs).items.compactMap {
+            if case .project(_, let name, _, _, _) = $0 { return (name, $0) }
+            return nil
         }
+        return ranked.enumerated().sorted { lhs, rhs in
+            switch lhs.element.name.localizedStandardCompare(rhs.element.name) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return lhs.offset < rhs.offset
+            }
+        }.map(\.element.item)
     }
 
     /// The Project the Projects… item selects in the editor: the Session's

@@ -12,7 +12,7 @@ nonisolated final class RemoteTerminalsMenuTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    static let fileMenuRemoteTitles = ["New Remote Terminal", "New Remote Terminal\u{2026}", "Open Project on Server", "End Remote Terminal"]
+    static let fileMenuRemoteTitles = ["New Remote Terminal", "New Remote Terminal\u{2026}", "Open Project on Remote", "End Remote Terminal"]
     static let showRemoteTerminalsTitle = "Show Remote Terminals"
 
     @MainActor

@@ -1247,7 +1247,7 @@ Not in the preview: serving this Mac's Batty terminals to other Macs, a web page
 
 ## Set up the server
 
-Install **Belfry.app** on the Mac that will serve terminals. Belfry.app 0.1.0 download: coming with Batty 1.6.0. It is a menu bar app that runs `belfry-host`, the program that serves the terminals:
+Install **Belfry.app** on the Mac that will serve terminals. Download Belfry.app 0.2.5 or later from [belfry.sstools.co](https://belfry.sstools.co). It is a menu bar app that runs `belfry-host`, the program that serves the terminals:
 
 - **Settings…** › **Run belfry-host at login** keeps it running. **Start Server**, **Stop Server…** and **Restart Server** are in the menu; Restart keeps every shell running.
 - **Pair a Device…** opens the Pair a Device window, which opens pairing and shows the 4-digit PIN to type on the other Mac.
@@ -1333,7 +1333,7 @@ With Remote Terminals on and a server paired, the Project Editor shows **Remote*
 - In that Session, ⌘T, the Tab bar's **+**, ⌘D and ⌘⇧D make new terminals on the server. **Tab › New Local Tab** (no shortcut until you set one in Settings › Shortcuts) makes a Tab on this Mac. Full-height and full-width splits, and Duplicate Tab of a local Tab, stay on this Mac.
 - The local root folder doesn't have to exist on this Mac. A Git Status Pane that reads this Mac says “This needs ~/Developer/batty on this Mac.” when the folder isn't here.
 - A Shared Project carries its server and folder to your other Macs. A Mac paired with the server opens it there; the server Mac itself opens it locally; a Mac that isn't paired shows each Tab as not paired. Share remote Projects from Batty 1.6 or later: an older Batty doesn't sync them, and keeps its own copy as a local Project.
-- **Open on Server** opens any Project on a server this one time, without changing it. Press ⌃Return in the Open Project picker, choose **File › Open Project on Server**, **Open Project on Server…** in the Command Palette, or **Open on Server…** on a Project in the Project Editor's list. With one server it opens there at once; with several you choose one, with the Project's own server or the default selected. The Tabs open in the Project's remote folder on its own server, or else in the Project's folder written from `~`. Startup commands ask first, and that approval isn't remembered. The Session keeps that server after a relaunch.
+- **Open on Remote** opens any Project on a server this one time, without changing it. Press ⌃Return in the Open Project picker, choose **File › Open Project on Remote**, which lists Projects by name, **Open Project on Remote…** in the Command Palette, or **Open on Remote…** on a Project in the Project Editor's list. With one server it opens there at once; with several you choose one, with the Project's own server or the default selected. The Tabs open in the Project's remote folder on its own server, or else in the Project's folder written from `~`. Startup commands ask first, and that approval isn't remembered. The Session keeps that server after a relaunch.
 - With Remote Terminals off, the Project opens on this Mac if its folder is here, and otherwise says to turn Remote Terminals on.
 
 ## Limits and permissions

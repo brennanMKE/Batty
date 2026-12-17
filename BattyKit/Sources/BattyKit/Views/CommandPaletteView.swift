@@ -50,7 +50,7 @@ struct CommandPaletteView: View {
     /// guaranteed to be the content window while this sheet's `onDismiss`
     /// runs. nil does nothing.
     var presentProjectPicker: (@MainActor () -> Void)?
-    /// Presents the picker for Open Project on Server…; nil does nothing.
+    /// Presents the picker for Open Project on Remote…; nil does nothing.
     var presentProjectPickerOnServer: (@MainActor () -> Void)?
     /// Test seam for the "Open Project: <name>" commands; nil opens through
     /// `ProjectOpenPresenter`.
@@ -228,7 +228,7 @@ struct CommandPaletteView: View {
             if state.offersProjectOnServer {
                 cmds.append(PaletteCommand(
                     id: "project.openOnServer",
-                    title: String(localized: "Open Project on Server\u{2026}"),
+                    title: String(localized: "Open Project on Remote\u{2026}"),
                     keyHint: nil,
                     action: { runAfterDismiss { presentProjectPickerOnServer?() } }
                 ))

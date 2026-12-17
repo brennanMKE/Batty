@@ -2,7 +2,7 @@
 
 import SwiftUI
 
-/// Open on Server's selector: one of several paired servers, preselected.
+/// Open on Remote's selector: one of several paired servers, preselected.
 struct OpenProjectOnServerSheet: View {
     let projectName: String
     let servers: [RemoteServerRef]
@@ -23,7 +23,7 @@ struct OpenProjectOnServerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Open \u{201C}\(projectName)\u{201D} on a Server")
+            Text("Open \u{201C}\(projectName)\u{201D} on a Remote")
                 .font(.headline)
             Picker("Server", selection: $selectedPin) {
                 ForEach(servers, id: \.pin) { server in

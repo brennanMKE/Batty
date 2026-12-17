@@ -1475,7 +1475,7 @@ Accessibility:
 | Read-only cue | none (no element) | announcement *Read-only* once per burst; the one-time hint is announced once and has identifier `tab-remote-readonly-hint` |
 | Observer terminal | existing terminal identifier | adds *read-only, controlled from MacBook Pro* |
 | Close sheet | `end-remote-terminal.sheet`, `.confirm-button`, `.cancel-button` | titles as written |
-| File and Window items | none (menu-bar items are found by title) | File › "New Remote Terminal…", "New Remote Terminal" (per-server submenu), "Open Project on Server", "End Remote Terminal"; Window › "Show Remote Terminals" |
+| File and Window items | none (menu-bar items are found by title) | File › "New Remote Terminal…", "New Remote Terminal" (per-server submenu), "Open Project on Remote", "End Remote Terminal"; Window › "Show Remote Terminals" |
 | Tab items | none (menu-bar items are found by title) | Tab › "Take Control", "Observe Only", "Try Again", "Forget", "Reconnect Last Remote Terminal", "New Local Tab" |
 | Toolbar icon | `toolbar.remote-terminals` | *Remote Terminals*; value *3 active, 1 needs you* |
 | Popover | `remote-terminals.popover`, rows `remote-terminals.row.<terminalID>`, `remote-terminals.show-all`, `remote-terminals.forget-ended`, `remote-terminals.new` | row: *ios-build. Run the iOS build while I keep editing. claude in control, started 8 minutes ago, on gordon* |

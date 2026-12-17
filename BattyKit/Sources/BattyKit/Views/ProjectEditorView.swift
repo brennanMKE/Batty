@@ -286,7 +286,7 @@ private struct ProjectListColumn: View {
                         .tag(entry.id)
                         .contextMenu {
                             if model.offersOnServer {
-                                Button("Open on Server\u{2026}") { model.openOnServer(entry.id) }
+                                Button("Open on Remote\u{2026}") { model.openOnServer(entry.id) }
                                     .disabled(!model.canOpenOnServer(entry.id))
                                 Divider()
                             }

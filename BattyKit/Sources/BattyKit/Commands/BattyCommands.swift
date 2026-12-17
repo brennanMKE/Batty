@@ -154,7 +154,7 @@ public struct BattyCommands: Commands {
         }
     }
 
-    /// File › Open Project on Server: each Project opens at once on the one
+    /// File › Open Project on Remote: each Project opens at once on the one
     /// server that can create, or is a submenu of servers with the Project's
     /// own first and the default marked.
     @ViewBuilder
@@ -162,7 +162,7 @@ public struct BattyCommands: Commands {
         let items = ProjectFileMenuModel.onServerItems(projects: store.projectStore.projects, openProjectIDs: store.openProjectIDs)
         if creatable.isEmpty {
             Button {} label: {
-                Text("Open Project on Server")
+                Text("Open Project on Remote")
                 Text("No server lets this Mac create terminals")
             }
             .disabled(true)
@@ -173,7 +173,7 @@ public struct BattyCommands: Commands {
                         let label = Label(name, systemImage: ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName))
                         if creatable.count == 1 {
                             Button {
-                                logger.notice("File → Open Project on Server")
+                                logger.notice("File → Open Project on Remote")
                                 store.openProjectOnServer(id: id, server: creatable[0])
                             } label: { label }
                         } else {
@@ -185,12 +185,12 @@ public struct BattyCommands: Commands {
                                     lastUsedPin: lastRemoteServerPin
                                 ), id: \.pin) { server in
                                     Button {
-                                        logger.notice("File → Open Project on Server")
+                                        logger.notice("File → Open Project on Remote")
                                         store.openProjectOnServer(id: id, server: server)
                                     } label: {
                                         Text(server.name)
                                         if server.pin == defaultPin {
-                                            Text("Default", comment: "File › Open Project on Server submenu: subtitle on the default server")
+                                            Text("Default", comment: "File › Open Project on Remote submenu: subtitle on the default server")
                                         }
                                     }
                                 }
@@ -199,7 +199,7 @@ public struct BattyCommands: Commands {
                     }
                 }
             } label: {
-                Label("Open Project on Server", systemImage: "network")
+                Label("Open Project on Remote", systemImage: "network")
             }
             .disabled(items.isEmpty || keyWindow == nil)
         }

@@ -99,7 +99,7 @@ struct ProjectPickerModel: Equatable {
     private let localServerKeyHashes: Set<String>
     /// Open on Server's gate is open: ⌃Return opens on a server.
     let offersOnServer: Bool
-    /// Presented by Open Project on Server…: Return opens on a server.
+    /// Presented by Open Project on Remote…: Return opens on a server.
     let onServerMode: Bool
 
     /// Answers whether a root folder exists, once per root, and shares the
@@ -329,21 +329,21 @@ struct ProjectPickerModel: Equatable {
     var hint: String {
         guard let card = selectedCard else { return "" }
         if onServerMode {
-            return String(localized: "\u{21A9} Open \(card.name) on a server", comment: "Open Project picker: hint in Open Project on Server mode")
+            return String(localized: "\u{21A9} Open \(card.name) on a remote", comment: "Open Project picker: hint in Open Project on Remote mode")
         }
         return Self.hint(name: card.name, isOpen: card.isOpen)
     }
 
     var title: String {
         onServerMode
-            ? String(localized: "Open a Project on a Server", comment: "Open Project picker: title in Open Project on Server mode")
+            ? String(localized: "Open a Project on a Remote", comment: "Open Project picker: title in Open Project on Remote mode")
             : String(localized: "Open a Project", comment: "Open Project picker: title")
     }
 
-    /// The footer's ⌃Return key hint, only while Open on Server is offered.
+    /// The footer's ⌃Return key hint, only while Open on Remote is offered.
     var onServerKeyHint: String? {
         offersOnServer && !onServerMode
-            ? String(localized: "\u{2303}\u{21A9} Open on a server", comment: "Open Project picker: Control-Return key hint")
+            ? String(localized: "\u{2303}\u{21A9} Open on a remote", comment: "Open Project picker: Control-Return key hint")
             : nil
     }
 
