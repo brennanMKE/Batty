@@ -18,7 +18,7 @@ Status: **final plan, 2026-12-10**. Reviewed and finalized from the orchestrator
    - **Data services** are typed, versioned and deterministic. Host, processes and files are read in-process with system APIs. Git and logs run a **fixed command that the server chooses** (`git`, `/usr/bin/log`); the client supplies parameters, never an argv.
    - **Run/repeat** is the escape hatch: a client asks the server to run a command and gets its output. It is designed here and **built only when a view needs it** (see R6). Command-line tools can't supply `phys_footprint`, interval CPU or the thermal state, so the three existing views could not be built on it anyway.
 3. **Not Mac-only.** Payloads are platform-neutral; a field a platform can't measure is optional and absent there. `ServerInfo.platform` says which OS answered. Shared types build on Linux (Belfry's `scripts/linux-compile-check.sh`). The macOS implementations sit behind protocols the Linux ones implement later. Where the platforms really differ (logs), the query is a tagged union of platform dialects, not a lowest common denominator.
-4. **Progressive disclosure.** In Batty everything sits behind a new `FeatureFlags.remoteViews` (on in Beta, off in Prod until the release that ships it), which also requires `remoteTerminals`, the Settings opt-in and a paired server. With any of those off, every view is local and looks as it does today, and nothing touches the network.
+4. **Progressive disclosure.** In Batty everything sits behind a new `FeatureFlags.remoteViews` (on in Beta, off in Prod until the release that ships it; moved to 1.6.1 by user directive 2026-12-17, #0972), which also requires `remoteTerminals`, the Settings opt-in and a paired server. With any of those off, every view is local and looks as it does today, and nothing touches the network.
 5. **Data never delays terminal output.** Terminals keep their own connections. A state subscription holds at most one pending payload, newest wins. Logs hold a bounded queue that drops the oldest and counts what it dropped. Subscriptions pause when the Pane isn't visible and resume with one fresh snapshot.
 6. **The server checks everything.** Batty only hides what it can't use. Every subscribe and request is checked against the device's permissions and limits on the server.
 
@@ -261,7 +261,7 @@ Track L in the Belfry doc (PhotonHTTP mutual TLS, swift-crypto identity, the PTY
 
 Each has a recommended default; the plan assumes it.
 
-1. **Target release.** Remote views, remote-Project views and Logs ship in Batty 1.7.0 with Belfry 0.2.0, not 2.0 as `docs/release-plan-1.6-2.0.md` lists them. *Recommended: yes.*
+1. **Target release.** Remote views, remote-Project views and Logs ship in Batty 1.7.0 with Belfry 0.2.0, not 2.0 as `docs/release-plan-1.6-2.0.md` lists them (moved to 1.6.1 by user directive 2026-12-17, #0972). *Recommended: yes.*
 2. **A separate `remoteViews` flag,** on in Beta and off in Prod until 1.7.0 ships, so unfinished views never show in a Prod build that has the remote terminals preview on. *Recommended: yes.*
 3. **Permissions.** controlOwn gets every data service; `logs` and later `exec` are separate bits, on by default with controlOwn and removable per device; observers get host aggregates only; no `inspect` bit. *Recommended: yes.*
 4. **Run/repeat waits** until a view needs it. *Recommended: yes.*

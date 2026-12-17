@@ -22,8 +22,8 @@ nonisolated struct PaneSplitCommandCwdTests {
         #expect(PaneSplitCommand.cwdValidationError(cwd: nil, view: view) == nil)
     }
 
-    @Test func viewLogsIsAnUnknownValueWithFlagsOff() {
-        #expect(!FeatureFlags.current.remoteViews)
-        #expect(throws: (any Error).self) { try PaneSplitCommand.parse(["--view", "logs"]) }
+    @Test func viewLogsParsesWithProdFlags() throws {
+        #expect(FeatureFlags.current.remoteViews)
+        #expect(try PaneSplitCommand.parse(["--view", "logs"]).view == .logs)
     }
 }

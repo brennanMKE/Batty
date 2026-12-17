@@ -32,10 +32,10 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.current.remoteTerminals)
     }
 
-    @Test func remoteViewsStaysOffInProdWithRemoteTerminalsOn() {
+    @Test func remoteViewsOnInProdWithRemoteTerminals() {
         let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:])
         #expect(prod.remoteTerminals)
-        #expect(!prod.remoteViews)
+        #expect(prod.remoteViews)
     }
 
     @Test func remoteTerminalsOffForUnknownBundle() {
@@ -67,10 +67,10 @@ struct FeatureFlagsTests {
         }
     }
 
-    @Test func remoteViewsOnInBetaOffInProd() {
+    @Test func remoteViewsOnInBothVariants() {
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).remoteViews)
-        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).remoteViews)
-        #expect(!FeatureFlags.current.remoteViews)
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).remoteViews)
+        #expect(FeatureFlags.current.remoteViews)
     }
 
     @Test func remoteViewsOffForUnknownBundle() {
@@ -90,11 +90,17 @@ struct FeatureFlagsTests {
     }
 
     @Test func uiTestOverrideCannotForceRemoteViewsOn() {
-        let prod = ServiceNames.Variant.prod.appBundleIdentifier
         for value in ["0", "1"] {
             let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForceRemoteViewsOffVar: value]
-            #expect(!FeatureFlags.resolved(bundleIdentifier: prod, environment: env).remoteViews)
+            #expect(!FeatureFlags.resolved(bundleIdentifier: "com.example.other", environment: env).remoteViews)
         }
+    }
+
+    @Test func uiTestOverrideForcesRemoteViewsOffInProd() {
+        let prod = ServiceNames.Variant.prod.appBundleIdentifier
+        let env = [FeatureFlags.uiTestEnvironmentVar: "x", FeatureFlags.uiTestForceRemoteViewsOffVar: "1"]
+        #expect(!FeatureFlags.resolved(bundleIdentifier: prod, environment: env).remoteViews)
+        #expect(FeatureFlags.resolved(bundleIdentifier: prod, environment: [FeatureFlags.uiTestForceRemoteViewsOffVar: "1"]).remoteViews)
     }
 
     @Test func remoteTerminalsOverrideLeavesRemoteViewsFlagOn() {

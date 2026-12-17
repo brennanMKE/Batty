@@ -432,7 +432,7 @@ struct CapabilitiesInputSchemaTests {
         #expect((try #require(on.properties["view"]).enumValues ?? []).contains("logs"))
         let unique = try #require(on.conflicts.first { $0.parameter == "unique" })
         #expect(unique.allowedValues?.contains("logs") == true)
-        #expect(!PaneSplitCommand.capabilitiesInputSchema.properties["view"]!.enumValues!.contains("logs"))
+        #expect(PaneSplitCommand.capabilitiesInputSchema.properties["view"]!.enumValues!.contains("logs"))
     }
 
     @Test func paneSplitListsPredicateAndLevelOnlyWithTheFlag() throws {
@@ -532,14 +532,55 @@ struct CapabilitiesInputSchemaTests {
     }
 
     @Test func paneSplitConflictsCoverEveryImperativeRule() throws {
-        let conflicts = PaneSplitCommand.capabilitiesInputSchema.conflicts
+        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:])
+        #expect(prod.remoteTerminals && prod.remoteViews && !prod.sharedProjectImages)
+        for conflicts in [PaneSplitCommand.capabilitiesInputSchema(flags: prod).conflicts, PaneSplitCommand.capabilitiesInputSchema(flags: .current).conflicts] {
+            #expect(conflicts.count == 11)
+            let byParameter = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.parameter, $0) })
+            try Self.expectBaseImperativeRules(byParameter, uniqueKinds: ["git-status", "process-status", "lm-studio-dashboard", "system-metrics", "logs"])
+
+            let server = try #require(byParameter["server"])
+            #expect(server.kind == .requires)
+            #expect(server.requiresParameter == "view")
+            #expect(Set(server.allowedValues ?? []) == ["git-status", "process-status", "system-metrics", "logs"])
+            #expect(server.allowsOmission == false)
+
+            let predicate = try #require(byParameter["predicate"])
+            #expect(predicate.kind == .requires)
+            #expect(predicate.requiresParameter == "view")
+            #expect(predicate.allowedValues == ["logs"])
+            #expect(predicate.allowsOmission == false)
+
+            let level = try #require(byParameter["level"])
+            #expect(level.kind == .requires)
+            #expect(level.requiresParameter == "predicate")
+            #expect(level.allowedValues == nil)
+            #expect(level.allowsOmission == false)
+
+            for conflict in conflicts {
+                #expect(!conflict.description.isEmpty)
+            }
+        }
+    }
+
+    @Test func paneSplitConflictsWithRemoteViewsOffLeaveOutLogsRules() throws {
+        let conflicts = PaneSplitCommand.capabilitiesInputSchema(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true)).conflicts
         #expect(conflicts.count == 8)
         let byParameter = Dictionary(uniqueKeysWithValues: conflicts.map { ($0.parameter, $0) })
+        try Self.expectBaseImperativeRules(byParameter, uniqueKinds: ["git-status", "process-status", "lm-studio-dashboard", "system-metrics"])
+        #expect(byParameter["server"] == nil)
+        #expect(byParameter["predicate"] == nil)
+        #expect(byParameter["level"] == nil)
+        for conflict in conflicts {
+            #expect(!conflict.description.isEmpty)
+        }
+    }
 
+    private static func expectBaseImperativeRules(_ byParameter: [String?: CapabilitiesConstraintPayload], uniqueKinds: Set<String>) throws {
         let unique = try #require(byParameter["unique"])
         #expect(unique.kind == .requires)
         #expect(unique.requiresParameter == "view")
-        #expect(Set(unique.allowedValues ?? []) == ["git-status", "process-status", "lm-studio-dashboard", "system-metrics"])
+        #expect(Set(unique.allowedValues ?? []) == uniqueKinds)
         #expect(unique.allowsOmission == false)
 
         let command = try #require(byParameter["command"])
@@ -577,10 +618,6 @@ struct CapabilitiesInputSchemaTests {
         let notify = try #require(byParameter["notify"])
         #expect(notify.requiresParameter == "command")
         #expect(notify.allowsOmission == false)
-
-        for conflict in conflicts {
-            #expect(!conflict.description.isEmpty)
-        }
     }
 
     @Test func tabNewConflictsTieTimeoutToWaitAndWaitToCommand() throws {

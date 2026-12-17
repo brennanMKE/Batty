@@ -7,15 +7,16 @@ import Foundation
 
 /// The layout document, for `--help` and the capabilities descriptions.
 nonisolated let projectLayoutSchemaText = """
-A layout document is JSON: {"preset": NAME, "panes": [PANE...], "focusedPane": N} \
-fills a preset's slots in order (omit "panes" for all terminals), or \
-{"root": NODE} gives a tree, where NODE is a PANE or {"split": "horizontal"|"vertical", \
-"children": [NODE, NODE...]}. A PANE is {"kind": "terminal"|"git-status"|"process-status"|"system-metrics"|"lm-studio-dashboard", \
+A layout is JSON: {"preset": NAME, "panes": [PANE...], "focusedPane": N} \
+fills a preset's slots in order (no "panes": all terminals), or \
+{"root": NODE} gives a tree; NODE is a PANE or {"split": "horizontal"|"vertical", \
+"children": [NODE, NODE...]}. A PANE is {"kind": "terminal"|"git-status"|"process-status"|"system-metrics"|"lm-studio-dashboard"|"logs", \
 "tabs": [TAB...] (terminal only), "repository": DIR (git-status only), \
+"predicate", "level" (logs), \
 "background": BG, "hidden": BOOL, "activeTab": N}. A TAB is {"title", "cwd" (relative to the \
 Project root), "command", "background": BG}. A BG is one of {"id": URL from `batty background list`}, \
-{"set": SET, "image": TITLE}, {"digest": D (My Images)} or {"file": PATH (relative to the current folder)}, \
-plus "opacity" and "terminalOpacity" in percent (0-100). Unknown keys are errors.
+{"set": SET, "image": TITLE}, {"digest": D (My Images)} or {"file": PATH (relative to cwd)}, \
+plus "opacity" and "terminalOpacity" in percent. Unknown keys are errors.
 """
 
 /// The options `project create` and `project edit` share.

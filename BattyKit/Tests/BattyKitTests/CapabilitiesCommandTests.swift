@@ -65,6 +65,17 @@ struct CapabilitiesCommandTests {
         }
     }
 
+    @Test func prodPayloadListsRemoteViewOptions() throws {
+        let prod = FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:])
+        for payload in [CapabilitiesCommand.buildPayload(flags: prod), CapabilitiesCommand.buildPayload()] {
+            let split = try #require(payload.verbs.first { $0.name == "pane split" })
+            #expect(split.inputSchema.properties["server"] != nil)
+            #expect(split.inputSchema.properties["predicate"] != nil)
+            #expect(split.inputSchema.properties["level"] != nil)
+            #expect((try #require(split.inputSchema.properties["view"]).enumValues ?? []).contains("logs"))
+        }
+    }
+
     @Test func stopAndRestartAreDestructive() {
         #expect(CapabilitiesCommand.annotations(forVerbPath: "server stop").destructiveHint)
         #expect(CapabilitiesCommand.annotations(forVerbPath: "server restart").destructiveHint)

@@ -16,8 +16,9 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// remote terminals leave preview.
     public var remoteTerminals: Bool
     /// #0866: remote Git Status, Process Status, System Metrics and Logs
-    /// views. Also needs `remoteTerminals`, its opt-in and a paired server,
-    /// see `SettingsPreference.remoteViewsEnabled`.
+    /// views. On in both variants since #0972 (1.6.1); still needs
+    /// `remoteTerminals`, its opt-in and a paired server, see
+    /// `SettingsPreference.remoteViewsEnabled`. Deleted in a later release.
     public var remoteViews: Bool
 
     public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false) {
@@ -53,19 +54,19 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
         }
         let isBeta = variant == .beta
         return applyingUITestOverride(
-            FeatureFlags(sharedProjectImages: isBeta, remoteTerminals: true, remoteViews: isBeta),
+            FeatureFlags(sharedProjectImages: isBeta, remoteTerminals: true, remoteViews: true),
             environment: environment
         )
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from
     /// the compile-time `ServiceNames.current`. Off under `swift test` (except
-    /// `remoteTerminals`, on in both variants), so code branching
+    /// `remoteTerminals` and `remoteViews`, on in both variants), so code branching
     /// on it takes the flags as a parameter. The app never reads this; it uses
     /// `resolved(bundleIdentifier:)`.
     public static var current: FeatureFlags {
         let isBeta = ServiceNames.current == .beta
-        return FeatureFlags(sharedProjectImages: isBeta, remoteTerminals: true, remoteViews: isBeta)
+        return FeatureFlags(sharedProjectImages: isBeta, remoteTerminals: true, remoteViews: true)
     }
 
     public static func applyingUITestOverride(_ flags: FeatureFlags, environment: [String: String]) -> FeatureFlags {

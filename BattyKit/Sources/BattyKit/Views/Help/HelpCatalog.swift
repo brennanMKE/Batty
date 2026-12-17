@@ -21,7 +21,7 @@ enum HelpCatalog {
         .init(id: "12-ai-agents",     title: String(localized: "AI Agents and Servers"), resourceName: "12-ai-agents"),
         .init(id: keepTerminalsRunningSectionID, title: String(localized: "Keep Terminals Running"), resourceName: "13-keep-terminals-running"),
         .init(id: remoteTerminalsSectionID, title: String(localized: "Remote Terminals (Preview)"), resourceName: "14-remote-terminals", requiredFlag: \.remoteTerminals),
-        .init(id: "15-remote-views", title: String(localized: "Remote Views"), resourceName: "15-remote-views", requiredFlag: \.remoteViews),
+        .init(id: "15-remote-views", title: String(localized: "Remote Views"), resourceName: "15-remote-views", requiredFlag: \.remoteTerminals),
         .init(id: "09-third-party-licenses", title: String(localized: "Third-Party Licenses"), resourceName: "09-third-party-licenses"),
     ]
 
