@@ -1,5 +1,5 @@
 {
-  "cliVersion" : "1.6.0",
+  "cliVersion" : "1.6.1",
   "exitCodes" : [
     {
       "code" : 0,
@@ -946,7 +946,8 @@
               "git-status",
               "process-status",
               "lm-studio-dashboard",
-              "system-metrics"
+              "system-metrics",
+              "logs"
             ],
             "allowsOmission" : false,
             "description" : "--unique requires a non-terminal --view <kind>",
@@ -1017,6 +1018,36 @@
             "kind" : "requires",
             "parameter" : "notify",
             "requiresParameter" : "command"
+          },
+          {
+            "allowedValues" : [
+              "logs"
+            ],
+            "allowsOmission" : false,
+            "description" : "--predicate is only valid with --view logs",
+            "kind" : "requires",
+            "parameter" : "predicate",
+            "requiresParameter" : "view"
+          },
+          {
+            "allowsOmission" : false,
+            "description" : "--level needs --predicate",
+            "kind" : "requires",
+            "parameter" : "level",
+            "requiresParameter" : "predicate"
+          },
+          {
+            "allowedValues" : [
+              "git-status",
+              "process-status",
+              "system-metrics",
+              "logs"
+            ],
+            "allowsOmission" : false,
+            "description" : "--server needs --view system-metrics, git-status, process-status or logs",
+            "kind" : "requires",
+            "parameter" : "server",
+            "requiresParameter" : "view"
           }
         ],
         "properties" : {
@@ -1073,6 +1104,21 @@
             ],
             "type" : "boolean"
           },
+          "level" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "default" : "default",
+            "description" : "The least severe level the Logs Pane shows: default, info or debug (only with --predicate). debug needs a predicate naming a process or subsystem.",
+            "enum" : [
+              "default",
+              "info",
+              "debug"
+            ],
+            "names" : [
+              "--level"
+            ],
+            "type" : "string"
+          },
           "notify" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -1111,6 +1157,24 @@
             ],
             "type" : "integer"
           },
+          "predicate" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "The Logs Pane's `log` predicate, passed to `log` unparsed (only with --view logs; with --server, the server's `log`). Refused before the Pane opens if empty, over 2,048 bytes or holding a NUL. --unique ignores it.",
+            "names" : [
+              "--predicate"
+            ],
+            "type" : "string"
+          },
+          "server" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status, process-status or logs. --path is then a path on that server, sent as typed, and --pid a process on that server.",
+            "names" : [
+              "--server"
+            ],
+            "type" : "string"
+          },
           "timeout" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -1142,7 +1206,8 @@
               "git-status",
               "process-status",
               "lm-studio-dashboard",
-              "system-metrics"
+              "system-metrics",
+              "logs"
             ],
             "names" : [
               "--view"
@@ -2144,7 +2209,7 @@
           "layout-json" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "A layout document as inline JSON. A layout document is JSON: {\"preset\": NAME, \"panes\": [PANE...], \"focusedPane\": N} fills a preset's slots in order (omit \"panes\" for all terminals), or {\"root\": NODE} gives a tree, where NODE is a PANE or {\"split\": \"horizontal\"|\"vertical\", \"children\": [NODE, NODE...]}. A PANE is {\"kind\": \"terminal\"|\"git-status\"|\"process-status\"|\"system-metrics\"|\"lm-studio-dashboard\", \"tabs\": [TAB...] (terminal only), \"repository\": DIR (git-status only), \"background\": BG, \"hidden\": BOOL, \"activeTab\": N}. A TAB is {\"title\", \"cwd\" (relative to the Project root), \"command\", \"background\": BG}. A BG is one of {\"id\": URL from `batty background list`}, {\"set\": SET, \"image\": TITLE}, {\"digest\": D (My Images)} or {\"file\": PATH (relative to the current folder)}, plus \"opacity\" and \"terminalOpacity\" in percent (0-100). Unknown keys are errors.",
+            "description" : "A layout document as inline JSON. A layout is JSON: {\"preset\": NAME, \"panes\": [PANE...], \"focusedPane\": N} fills a preset's slots in order (no \"panes\": all terminals), or {\"root\": NODE} gives a tree; NODE is a PANE or {\"split\": \"horizontal\"|\"vertical\", \"children\": [NODE, NODE...]}. A PANE is {\"kind\": \"terminal\"|\"git-status\"|\"process-status\"|\"system-metrics\"|\"lm-studio-dashboard\"|\"logs\", \"tabs\": [TAB...] (terminal only), \"repository\": DIR (git-status only), \"predicate\", \"level\" (logs), \"background\": BG, \"hidden\": BOOL, \"activeTab\": N}. A TAB is {\"title\", \"cwd\" (relative to the Project root), \"command\", \"background\": BG}. A BG is one of {\"id\": URL from `batty background list`}, {\"set\": SET, \"image\": TITLE}, {\"digest\": D (My Images)} or {\"file\": PATH (relative to cwd)}, plus \"opacity\" and \"terminalOpacity\" in percent. Unknown keys are errors.",
             "names" : [
               "--layout-json"
             ],
@@ -2611,7 +2676,7 @@
           "layout-json" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "A layout document as inline JSON. A layout document is JSON: {\"preset\": NAME, \"panes\": [PANE...], \"focusedPane\": N} fills a preset's slots in order (omit \"panes\" for all terminals), or {\"root\": NODE} gives a tree, where NODE is a PANE or {\"split\": \"horizontal\"|\"vertical\", \"children\": [NODE, NODE...]}. A PANE is {\"kind\": \"terminal\"|\"git-status\"|\"process-status\"|\"system-metrics\"|\"lm-studio-dashboard\", \"tabs\": [TAB...] (terminal only), \"repository\": DIR (git-status only), \"background\": BG, \"hidden\": BOOL, \"activeTab\": N}. A TAB is {\"title\", \"cwd\" (relative to the Project root), \"command\", \"background\": BG}. A BG is one of {\"id\": URL from `batty background list`}, {\"set\": SET, \"image\": TITLE}, {\"digest\": D (My Images)} or {\"file\": PATH (relative to the current folder)}, plus \"opacity\" and \"terminalOpacity\" in percent (0-100). Unknown keys are errors.",
+            "description" : "A layout document as inline JSON. A layout is JSON: {\"preset\": NAME, \"panes\": [PANE...], \"focusedPane\": N} fills a preset's slots in order (no \"panes\": all terminals), or {\"root\": NODE} gives a tree; NODE is a PANE or {\"split\": \"horizontal\"|\"vertical\", \"children\": [NODE, NODE...]}. A PANE is {\"kind\": \"terminal\"|\"git-status\"|\"process-status\"|\"system-metrics\"|\"lm-studio-dashboard\"|\"logs\", \"tabs\": [TAB...] (terminal only), \"repository\": DIR (git-status only), \"predicate\", \"level\" (logs), \"background\": BG, \"hidden\": BOOL, \"activeTab\": N}. A TAB is {\"title\", \"cwd\" (relative to the Project root), \"command\", \"background\": BG}. A BG is one of {\"id\": URL from `batty background list`}, {\"set\": SET, \"image\": TITLE}, {\"digest\": D (My Images)} or {\"file\": PATH (relative to cwd)}, plus \"opacity\" and \"terminalOpacity\" in percent. Unknown keys are errors.",
             "names" : [
               "--layout-json"
             ],

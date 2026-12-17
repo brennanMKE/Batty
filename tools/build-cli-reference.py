@@ -6,8 +6,8 @@
 
 Default: render index.md and index.html from the committed capabilities.json.
 --refresh-json first replaces capabilities.json with the CLI's own --json
-stdout, byte for byte: from a SwiftPM build of the batty target with every
-release flag on (needs --cli-version, which replaces the "unknown" a bare
+stdout, byte for byte: from a SwiftPM build of the batty target, the Prod
+CLI with the flags Prod ships (needs --cli-version, which replaces the "unknown" a bare
 binary reports), or from an installed CLI given with --cli.
 --check renders in memory, writes nothing, and exits 1 when a page differs.
 """
@@ -283,7 +283,6 @@ def fetch_json(cli, version):
             "swift", "run", "-q",
             "--package-path", str(ROOT / "BattyKit"),
             "--scratch-path", str(ROOT / "BattyKit" / ".build" / "cli-reference"),
-            "-Xswiftc", "-DBATTY_VARIANT_BETA",
             "batty", "capabilities", "--json",
         ]
     result = subprocess.run(cmd, check=False, capture_output=True, text=True)

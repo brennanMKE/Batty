@@ -26,6 +26,12 @@ struct FeatureFlagsTests {
         #expect(!FeatureFlags.current.sharedProjectImages)
     }
 
+    @Test func resolvedAndCurrentUseTheShippingFlags() {
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]) == .shipping(.prod))
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]) == .shipping(.beta))
+        #expect(FeatureFlags.current == .shipping(.prod))
+    }
+
     @Test func remoteTerminalsOnInBothVariants() {
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).remoteTerminals)
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).remoteTerminals)
