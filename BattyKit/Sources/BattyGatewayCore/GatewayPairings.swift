@@ -31,12 +31,16 @@ public nonisolated final class GatewayPairings: @unchecked Sendable {
 
     private let startPairing: BelfryPINPairingStarter
     private let now: @Sendable () -> Date
+    /// Other addresses of a server just paired at an address, saved with it.
+    private let otherAddresses: @Sendable (KeyPin, GatewayServerAddress) -> [GatewayServerAddress]
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
 
-    public init(startPairing: @escaping BelfryPINPairingStarter, now: @escaping @Sendable () -> Date = Date.init) {
+    public init(startPairing: @escaping BelfryPINPairingStarter, now: @escaping @Sendable () -> Date = Date.init,
+                otherAddresses: @escaping @Sendable (KeyPin, GatewayServerAddress) -> [GatewayServerAddress] = { _, _ in [] }) {
         self.startPairing = startPairing
         self.now = now
+        self.otherAddresses = otherAddresses
     }
 
     var count: Int { lock.withLock { entries.count } }
@@ -144,6 +148,15 @@ public nonisolated final class GatewayPairings: @unchecked Sendable {
         } catch {
             logger.error("paired \(prefix, privacy: .public) but couldn't save it: \(Self.summary(error), privacy: .public)")
             return .failure(error)
+        }
+        let others = otherAddresses(pin, entry.address)
+        if !others.isEmpty {
+            do throws(GatewayCallError) {
+                try store.addAddresses(pin: pin, others)
+                logger.notice("paired \(prefix, privacy: .public): \(others.count, privacy: .public) more addresses saved")
+            } catch {
+                logger.error("paired \(prefix, privacy: .public) but couldn't save its other addresses: \(Self.summary(error), privacy: .public)")
+            }
         }
         logger.notice("paired \(prefix, privacy: .public) as \(shortName ?? "(no short name)", privacy: .public)")
         guard let server = store.server(pinHex: pin.hex) else { return .failure(.notPaired(pin: pin.hex)) }

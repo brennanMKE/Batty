@@ -247,6 +247,40 @@ nonisolated struct GatewayDiscoveryTests {
         #expect(await browser.stops.next() == 1)
         harness.client.stop()
     }
+
+    @Test func tailnetCandidatesCallTeachesTheGatewayTailnetAddresses() async throws {
+        let harness = try RelayHarness(seedAddress: GatewayServerAddress(kind: .bonjour, host: "gordon.local", port: 7622, serviceName: "gordon"))
+        try await harness.connect()
+        _ = try await harness.call(.tailnetCandidates(statusJSON: Data(TailscaleFixtures.withPeers.utf8), port: 7632)).get()
+        #expect(harness.service.discovery.liveAddresses(pin: RelayHarness.serverPin) == [
+            GatewayServerAddress(kind: .tailnet, host: "gordon.tailnet.ts.net", port: 7622),
+        ])
+        harness.client.stop()
+    }
+
+    @Test func liveAddressesAddLearnedTailnetAfterBonjour() async {
+        let browser = FakeBonjourBrowser()
+        let discovery = make(browser)
+        let servers = [GatewayPairedServer(pin: Self.pin, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000), lastConnectedAt: nil,
+                                           addresses: [GatewayServerAddress(kind: .bonjour, host: "gordon.local", port: 7632, serviceName: "gordon")],
+                                           lastWorkingAddress: nil)]
+        let tailnet = GatewayServerAddress(kind: .tailnet, host: "gordon.tailnet.ts.net", port: 7632)
+        discovery.learnTailnet(statusJSON: Data(TailscaleFixtures.withPeers.utf8), servers: servers)
+        #expect(discovery.liveAddresses(pin: KeyPin(hex: Self.pin)) == [tailnet])
+
+        let box = inbox(discovery, client: 1)
+        browser.yield(.found(Self.gordon()))
+        _ = await box.next()
+        #expect(discovery.liveAddresses(pin: KeyPin(hex: Self.pin)) == [
+            GatewayServerAddress(kind: .bonjour, host: "gordon.local", port: 7632, serviceName: "gordon"), tailnet,
+        ])
+        discovery.removeInterest(clientID: 1)
+        #expect(await browser.stops.next() == 1)
+        #expect(discovery.liveAddresses(pin: KeyPin(hex: Self.pin)) == [tailnet])
+
+        discovery.learnTailnet(statusJSON: Data(TailscaleFixtures.stopped.utf8), servers: servers)
+        #expect(discovery.liveAddresses(pin: KeyPin(hex: Self.pin)).isEmpty)
+    }
 }
 
 nonisolated struct GatewayDiscoveryTailnetTests {
@@ -290,5 +324,45 @@ nonisolated struct GatewayDiscoveryTailnetTests {
             return
         }
         #expect(list.first?.matchedPins == ["aa11"])
+    }
+
+    private static func server(_ pin: String, _ host: String, port: UInt16 = 7622, kind: GatewayServerAddress.Kind = .bonjour) -> GatewayPairedServer {
+        GatewayPairedServer(pin: pin, name: host, pairedAt: date, lastConnectedAt: nil,
+                            addresses: [GatewayServerAddress(kind: kind, host: host, port: port)], lastWorkingAddress: nil)
+    }
+
+    private func learned(_ json: String, _ servers: [GatewayPairedServer]) -> [String: [GatewayServerAddress]] {
+        GatewayDiscovery.tailnetAddresses(statusJSON: Data(json.utf8), servers: servers)
+    }
+
+    @Test func bonjourPairedServerLearnsItsTailnetAddressByName() {
+        #expect(learned(TailscaleFixtures.withPeers, [Self.server("aa11", "gordon.local")]) == [
+            "aa11": [GatewayServerAddress(kind: .tailnet, host: "gordon.tailnet.ts.net", port: 7622)],
+        ])
+    }
+
+    @Test func tailnetAddressesSkipOfflineAndOtherUsersPeers() {
+        #expect(learned(TailscaleFixtures.withPeers, [Self.server("bb22", "pi.local"), Self.server("cc33", "shared.local")]).isEmpty)
+    }
+
+    @Test func tailnetAddressesMatchRecordedHostToo() {
+        #expect(learned(TailscaleFixtures.withPeers, [Self.server("aa11", "Gordon.Tailnet.ts.net", port: 7632, kind: .manual)]) == [
+            "aa11": [GatewayServerAddress(kind: .tailnet, host: "gordon.tailnet.ts.net", port: 7632)],
+        ])
+    }
+
+    @Test func tailnetAddressesAreEmptyWithoutARunningTailscale() {
+        let servers = [Self.server("aa11", "gordon.local")]
+        for json in [TailscaleFixtures.stopped, TailscaleFixtures.loggedOut, TailscaleFixtures.malformed, ""] {
+            #expect(learned(json, servers).isEmpty)
+        }
+    }
+
+    @Test func settingsMatchingIsUnchangedForBonjourPairedServers() {
+        guard case .candidates(let list) = candidates(TailscaleFixtures.withPeers, servers: [Self.server("aa11", "gordon.local")]) else {
+            Issue.record("expected candidates")
+            return
+        }
+        #expect(list.first?.matchedPins == [])
     }
 }
