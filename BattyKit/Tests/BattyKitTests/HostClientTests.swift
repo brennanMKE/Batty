@@ -691,17 +691,31 @@ nonisolated final class FakeRecovery: HostConnectRecovering, @unchecked Sendable
     private var completions: [@Sendable (Bool) -> Void] = []
     private var tokens: [HostRecoveryCancellation] = []
     private var calls = 0
+    private var locates = 0
     private let atOnce: Bool
+    private let located: pid_t?
+    private let foreign: Set<pid_t>
 
-    init(atOnce: Bool = false) {
+    /// `located` is what launchd reports for a pid-0 rejection; a rejection
+    /// whose peers are all in `foreign` is replaced at once.
+    init(atOnce: Bool = false, located: pid_t? = nil, foreign: Set<pid_t> = []) {
         self.atOnce = atOnce
+        self.located = located
+        self.foreign = foreign
+    }
+
+    var locateCalls: Int { lock.withLock { locates } }
+
+    func locateRejectingHelper() -> pid_t? {
+        lock.withLock { locates += 1 }
+        return located
     }
 
     var callCount: Int { lock.withLock { calls } }
     var cancellations: [HostRecoveryCancellation] { lock.withLock { tokens } }
 
     func replacesAtOnce(_ failure: HostConnectFailure) -> Bool {
-        atOnce
+        atOnce || (!failure.rejectedPeers.isEmpty && failure.rejectedPeers.isSubset(of: foreign))
     }
 
     func identify(_ pid: pid_t) -> HostPeerRecord? {
@@ -811,6 +825,96 @@ nonisolated struct HostClientRecoveryTests {
         #expect(clock.pendingCount == 0)
         recovery.complete(true)
         await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+    }
+
+    @Test func aPidZeroRejectionUsesTheLaunchdPidAndReplacesAForeignHelperAtOnce() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.reject(peer: 0), .connect])
+        let recovery = FakeRecovery(located: 82523, foreign: [82523])
+        let client = client(opener, clock: clock, recovery: recovery)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        guard let failure = await recovery.failures.next() else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(failure.kind == .rejected)
+        #expect(failure.rejectedPeers == [82523])
+        #expect(failure.rejectedIdentities[82523] != nil)
+        #expect(opener.openCount == 1)
+        #expect(clock.pendingCount == 0)
+        recovery.complete(true)
+        await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+    }
+
+    @Test func aPidZeroRejectionFromTheOwnPathStillWaitsOutTheBudget() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener(Array(repeating: .reject(peer: 0), count: 11) + [.connect])
+        let recovery = FakeRecovery(located: 82523)
+        let client = client(opener, clock: clock, recovery: recovery)
+        client.start()
+        await runOutTheBudget(clock)
+        guard let failure = await recovery.failures.next() else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(failure.kind == .rejected)
+        #expect(failure.rejectedPeers == [82523])
+        #expect(opener.openCount == 11)
+        recovery.complete(false)
+    }
+
+    @Test func aPidZeroRejectionWithNoLaunchdPidWaitsAsBefore() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener(Array(repeating: .reject(peer: 0), count: 11) + [.connect])
+        let recovery = FakeRecovery(located: nil, foreign: [82523])
+        let client = client(opener, clock: clock, recovery: recovery)
+        client.start()
+        await runOutTheBudget(clock)
+        guard let failure = await recovery.failures.next() else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(failure.kind == .rejected)
+        #expect(failure.rejectedPeers.isEmpty)
+        #expect(opener.openCount == 11)
+        recovery.complete(false)
+    }
+
+    @Test func theRejectingHelperIsLocatedOncePerCycle() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener(Array(repeating: .reject(peer: 0), count: 11) + Array(repeating: .reject(peer: 0), count: 2) + [.connect])
+        let recovery = FakeRecovery(located: 82523)
+        let client = client(opener, clock: clock, recovery: recovery)
+        client.start()
+        await runOutTheBudget(clock)
+        guard await recovery.failures.next() != nil else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(recovery.locateCalls == 1)
+        recovery.complete(true)
+        #expect(await clock.waitForSleepers(1))
+        #expect(recovery.locateCalls == 2)
+    }
+
+    @Test func anUnreachableHelperIsNeverLocated() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener(Array(repeating: .unreachable, count: 11) + [.connect])
+        let recovery = FakeRecovery(located: 82523, foreign: [82523])
+        let client = client(opener, clock: clock, recovery: recovery)
+        client.start()
+        await runOutTheBudget(clock)
+        guard let failure = await recovery.failures.next() else {
+            Issue.record("no recovery")
+            return
+        }
+        #expect(failure.kind == .unreachable)
+        #expect(recovery.locateCalls == 0)
+        recovery.complete(false)
     }
 
     @Test func unreachableThenReplacedThenConnected() async {

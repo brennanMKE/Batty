@@ -257,6 +257,19 @@ struct HostHelperReplacementTests {
         #expect(!r.replacesAtOnce(failure(.unreachable, [])))
     }
 
+    @Test func locatesOnlyAFailingBattyHost() {
+        let agent = enabledAgent()
+        let peers = FakePeerCheck(paths: [1: Self.stale, 2: "/usr/bin/other", 3: Self.own], passing: [3])
+        func locate(_ pid: pid_t?) -> pid_t? {
+            HostHelperReplacement(makeAgent: { agent }, terminator: FakeTerminator(), peers: peers, ownHelperPath: Self.own, launchProblem: { nil }, jobPID: { pid }).locateRejectingHelper()
+        }
+        #expect(locate(1) == 1)
+        #expect(locate(2) == nil)
+        #expect(locate(3) == nil)
+        #expect(locate(nil) == nil)
+        #expect(locate(99) == nil)
+    }
+
     @Test func launchProblemNamesAMissingHelper() {
         #expect(HostHelperReplacement.launchProblem(path: "/nonexistent/BattyHost", requirement: nil) != nil)
         #expect(HostHelperReplacement.launchProblem(path: "/bin/ls", requirement: nil) == nil)
@@ -378,5 +391,43 @@ nonisolated struct HostProcessTerminatorTests {
         #expect(await done.next() == true)
         #expect(log.signals == [0, SIGTERM, 0])
         #expect(process.isRunning)
+    }
+}
+
+nonisolated struct LaunchdJobTests {
+    private static let running = """
+    gui/501/co.sstools.Batty.beta.host = {
+    \tactive count = 1
+    \tpath = /Applications/Batty Beta.app/Contents/Library/LaunchAgents/co.sstools.Batty.beta.host.plist
+    \tstate = running
+    \tprogram = /Applications/Batty Beta.app/Contents/Resources/bin/BattyHost
+    \tendpoints = {
+    \t\t"co.sstools.Batty.beta.host.xpc" = {
+    \t\t\tport = 0x1234
+    \t\t\tpid = 999
+    \t\t}
+    \t}
+    \tspawn type = interactive (4)
+    \tpid = 82523
+    \timmediate reason = ipc (mach)
+    }
+    """
+
+    @Test func parsesTheTopLevelPid() {
+        #expect(LaunchdJob.pid(fromPrint: Self.running) == 82523)
+    }
+
+    @Test func noPidWhenTheJobIsNotRunning() {
+        let stopped = Self.running.replacingOccurrences(of: "\tpid = 82523\n", with: "")
+        #expect(LaunchdJob.pid(fromPrint: stopped) == nil)
+    }
+
+    @Test func ignoresIndentedPidLines() {
+        #expect(LaunchdJob.pid(fromPrint: "job = {\n\t\tpid = 5\n\t\t\tpid = 6\n}\n") == nil)
+    }
+
+    @Test func nilForEmptyOrErrorOutput() {
+        #expect(LaunchdJob.pid(fromPrint: "") == nil)
+        #expect(LaunchdJob.pid(fromPrint: "Could not find service \"co.sstools.Batty.beta.host\" in domain for user gui: 501\n") == nil)
     }
 }
