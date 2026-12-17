@@ -136,7 +136,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     ) {
         let openedStore = OpenedStore()
         self.openedStore = openedStore
-        discovery = GatewayDiscovery(browse: browse, pairedPins: { openedStore.value?.servers().map(\.pin) ?? [] })
+        let discovery = GatewayDiscovery(browse: browse, pairedPins: { openedStore.value?.servers().map(\.pin) ?? [] })
+        self.discovery = discovery
         self.onStreamPaused = onStreamPaused
         self.dataClock = dataClock
         self.tokenAskClock = tokenAskClock
@@ -153,7 +154,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         self.makeClient = makeClient
         let broker = GatewayTokenBroker(now: now)
         tokenBroker = broker
-        pairings = GatewayPairings(startPairing: startPairing, now: now)
+        pairings = GatewayPairings(startPairing: startPairing, now: now,
+                                   otherAddresses: { discovery.pairingAddresses(pin: $0, pairedAt: $1) })
         self.now = now
         self.maxResponseLength = maxResponseLength
         self.onIdle = onIdle
@@ -289,6 +291,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 respond(request.id, .success(.done), to: client)
             case .tailnetCandidates(let json, let port):
                 let servers = (try? currentStore().get())?.servers() ?? []
+                discovery.learnTailnet(statusJSON: json, servers: servers)
                 respond(request.id, .success(.tailnet(GatewayDiscovery.tailnetCandidates(statusJSON: json, port: port, servers: servers))), to: client)
             default:
                 start(request, for: client)

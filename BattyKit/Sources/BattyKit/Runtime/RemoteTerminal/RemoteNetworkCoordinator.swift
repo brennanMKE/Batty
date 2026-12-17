@@ -1,5 +1,6 @@
 // RemoteNetworkCoordinator.swift
 
+import BattyXPCCore
 import Foundation
 import GatewayProtocol
 import OSLog
@@ -26,6 +27,9 @@ nonisolated protocol RemoteNetworkFollower: AnyObject, Sendable {
 /// current state every time the connection comes up.
 nonisolated protocol RemoteNetworkGatewayNotifying: Sendable {
     func networkChanged(online: Bool) async
+    /// Has the gateway learn paired servers' tailnet addresses from the
+    /// Tailscale status, so a Bonjour-paired server is reachable off its LAN.
+    func refreshTailnetAddresses() async
     /// Calls `handler` each time the connection comes up. Never connects.
     func observeConnected(_ handler: @escaping @Sendable () -> Void)
 }
@@ -35,6 +39,13 @@ nonisolated extension GatewayClient: RemoteNetworkGatewayNotifying {
     /// starts the helper for this. A lost notice is re-sent on the next connect.
     func networkChanged(online: Bool) async {
         _ = try? await call(.networkChanged(online: online))
+    }
+
+    /// The candidates are ignored: the call's effect is the gateway learning
+    /// the addresses. Runs nothing when Tailscale isn't installed.
+    func refreshTailnetAddresses() async {
+        let variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod
+        _ = await RemoteTailnetDiscovery.make(calls: self).candidates(port: RemoteServerDefaults.apiPort(for: variant))
     }
 
     /// Once per connection: a `.status` update re-sets `.connected` and is
@@ -294,6 +305,7 @@ nonisolated final class RemoteNetworkCoordinator: @unchecked Sendable {
         let previous = gatewayTail
         gatewayTail = Task {
             await previous?.value
+            if online { await gateway.refreshTailnetAddresses() }
             await gateway.networkChanged(online: online)
         }
     }

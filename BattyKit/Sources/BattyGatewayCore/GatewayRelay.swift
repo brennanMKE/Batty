@@ -11,8 +11,8 @@ import os
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "GatewayRelay")
 
 /// Runs one app call against a paired server. It tries the server's recorded
-/// addresses (the one that worked last first), then any Bonjour address
-/// discovery has seen for its pin. Whether a failed attempt moves on to the
+/// addresses (the one that worked last first), then any Bonjour or tailnet
+/// address discovery has seen for its pin. Whether a failed attempt moves on to the
 /// next address depends on the call (`fallback(for:)`): a read moves on after
 /// any connection error, but `create`, `terminate` and `forget` move on only
 /// after an error that proves the request never reached the server, so a

@@ -64,6 +64,63 @@ nonisolated extension GatewayRelayTests {
         #expect(relay.store.server(pinHex: Self.pin.hex)?.lastWorkingAddress == Self.tail)
     }
 
+    private static let gordonLocal = GatewayServerAddress(kind: .bonjour, host: "gordon.local", port: 7622, serviceName: "gordon")
+
+    private func tailnetDiscovery(_ statuses: String...) -> GatewayDiscovery {
+        let discovery = GatewayDiscovery(pairedPins: { [] })
+        let server = GatewayPairedServer(pin: Self.pin.hex, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000), lastConnectedAt: nil,
+                                         addresses: [Self.gordonLocal], lastWorkingAddress: nil)
+        for json in statuses {
+            discovery.learnTailnet(statusJSON: Data(json.utf8), servers: [server])
+        }
+        return discovery
+    }
+
+    private func makeRelay(_ folder: PairedServerFolder, _ servers: AddressedServers, discovery: GatewayDiscovery) throws -> GatewayRelay {
+        let store = try folder.store()
+        try store.save(PairedDevice(pin: Self.pin, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: Self.gordonLocal)
+        return GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: servers.factory,
+                            now: { RelayHarness.now }, liveAddresses: { discovery.liveAddresses(pin: $0) })
+    }
+
+    @Test func bonjourOnlyPinFallsBackToLearnedTailnetAndRecordsIt() async throws {
+        let tailnet = GatewayServerAddress(kind: .tailnet, host: "gordon.tailnet.ts.net", port: 7622)
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay = try makeRelay(folder, servers, discovery: tailnetDiscovery(TailscaleFixtures.withPeers))
+        servers.server(Self.gordonLocal.host).fail(with: URLError(.cannotFindHost))
+        let result = await relay.perform(.info(GatewayServerTarget(pin: Self.pin.hex)))
+        #expect(result == .success(.info(servers.server(tailnet.host).serverInfo)))
+        #expect(servers.attempts == [Self.gordonLocal.host, tailnet.host])
+        let stored = relay.store.server(pinHex: Self.pin.hex)
+        #expect(stored?.lastWorkingAddress == tailnet)
+        #expect(stored?.addresses.contains(tailnet) == true)
+
+        let createFolder = PairedServerFolder()
+        let createServers = AddressedServers()
+        let createRelay = try makeRelay(createFolder, createServers, discovery: tailnetDiscovery(TailscaleFixtures.withPeers))
+        createServers.server(Self.gordonLocal.host).fail(with: URLError(.cannotFindHost))
+        guard case .success = await createRelay.perform(.create(GatewayServerTarget(pin: Self.pin.hex), CreateTerminalRequest())) else {
+            Issue.record("expected create to fall back to the tailnet address")
+            return
+        }
+        #expect(createServers.attempts == [Self.gordonLocal.host, tailnet.host])
+    }
+
+    @Test func bonjourOnlyPinWithoutTailscaleStatusTriesOnlyTheLocalName() async throws {
+        for discovery in [tailnetDiscovery(), tailnetDiscovery(TailscaleFixtures.withPeers, TailscaleFixtures.stopped)] {
+            let folder = PairedServerFolder()
+            let servers = AddressedServers()
+            let relay = try makeRelay(folder, servers, discovery: discovery)
+            servers.server(Self.gordonLocal.host).fail(with: URLError(.cannotFindHost))
+            guard case .failure(.transport) = await relay.perform(.info(GatewayServerTarget(pin: Self.pin.hex))) else {
+                Issue.record("expected a transport failure")
+                continue
+            }
+            #expect(servers.attempts == [Self.gordonLocal.host])
+        }
+    }
+
     @Test func serverRefusalDoesNotFallBack() async throws {
         let folder = PairedServerFolder()
         let servers = AddressedServers()

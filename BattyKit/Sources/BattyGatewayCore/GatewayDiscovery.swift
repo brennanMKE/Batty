@@ -33,6 +33,10 @@ public nonisolated final class GatewayDiscovery: @unchecked Sendable {
     /// Bumped on every start and stop, so a late event from an earlier browse is dropped.
     private var run = 0
     private var found: [String: DiscoveredServer] = [:]
+    /// Tailnet addresses learned from the app's last Tailscale status, by pin
+    /// hex. Not tied to the Bonjour browse, so stopping it keeps them.
+    private var tailnet: [String: [GatewayServerAddress]] = [:]
+    private var tailnetStatus: Data?
 
     /// `pairedPins` gives the hex pins of the paired servers, to fill `matchedPins`.
     public init(browse: @escaping Browse = { BelfryBrowser.browse() }, pairedPins: @escaping @Sendable () -> [String]) {
@@ -67,14 +71,81 @@ public nonisolated final class GatewayDiscovery: @unchecked Sendable {
         }
     }
 
-    /// The Bonjour addresses of services whose TXT could be `pin`, for a call's fallback.
+    /// The Bonjour addresses of services whose TXT could be `pin`, then the
+    /// tailnet addresses learned for it from the app's last Tailscale status,
+    /// for a call's fallback.
     public func liveAddresses(pin: KeyPin) -> [GatewayServerAddress] {
         lock.withLock {
-            found.values
+            var addresses = found.values
                 .filter { $0.txt?.mayMatch(keyHash: pin.hex) ?? false }
                 .sorted { $0.name < $1.name }
                 .map { Self.wire($0, pairedPins: []).address }
+            for address in tailnet[pin.hex] ?? [] where !addresses.contains(address) {
+                addresses.append(address)
+            }
+            return addresses
         }
+    }
+
+    /// Replaces the learned tailnet addresses with those in `statusJSON`; a
+    /// stopped or unreadable status clears them.
+    public func learnTailnet(statusJSON: Data, servers: [GatewayPairedServer]) {
+        let learned = Self.tailnetAddresses(statusJSON: statusJSON, servers: servers)
+        lock.withLock {
+            tailnet = learned
+            tailnetStatus = (try? TailnetStatus(json: statusJSON)) == nil ? nil : statusJSON
+        }
+        logger.info("tailnet addresses for \(learned.count, privacy: .public) pins: \(learned.keys.map { String($0.prefix(8)) }.sorted().joined(separator: ","), privacy: .public)")
+    }
+
+    /// Other addresses for a server just paired at `address`: what discovery
+    /// sees live for `pin` (Bonjour, learned tailnet) and the tailnet peer
+    /// the app's last Tailscale status matches to `address` by name. Empty
+    /// without a Bonjour find or a running Tailscale. The pin check on
+    /// connect still guards each one.
+    public func pairingAddresses(pin: KeyPin, pairedAt address: GatewayServerAddress) -> [GatewayServerAddress] {
+        let status = lock.withLock { tailnetStatus }
+        var addresses = liveAddresses(pin: pin)
+        if let status {
+            let server = GatewayPairedServer(pin: pin.hex, name: "", pairedAt: Date(timeIntervalSince1970: 0), lastConnectedAt: nil,
+                                             addresses: [address], lastWorkingAddress: nil)
+            for learned in Self.tailnetAddresses(statusJSON: status, servers: [server])[pin.hex] ?? [] where !addresses.contains(learned) {
+                addresses.append(learned)
+            }
+        }
+        return addresses.filter { $0.host.lowercased() != address.host.lowercased() || $0.port != address.port }
+    }
+
+    /// Tailnet addresses for paired servers, keyed by pin hex. A peer matches
+    /// a server when a recorded host equals the peer's host, or when a
+    /// recorded `.local` host's first label equals the peer's Tailscale host
+    /// name or its MagicDNS name's first label. A name match is only a hint
+    /// of where to try: the pin check on connect decides trust.
+    public static func tailnetAddresses(statusJSON: Data, servers: [GatewayPairedServer]) -> [String: [GatewayServerAddress]] {
+        guard let status = try? TailnetStatus(json: statusJSON) else { return [:] }
+        var result: [String: [GatewayServerAddress]] = [:]
+        for candidate in status.candidates(port: 0) {
+            let host = candidate.host.lowercased()
+            let names: Set<String> = [candidate.name.lowercased(), firstLabel(host)]
+            for server in servers {
+                let match = server.addresses.first { address in
+                    let recorded = address.host.lowercased()
+                    if recorded == host { return true }
+                    guard recorded.hasSuffix(".local") || recorded.hasSuffix(".local.") else { return false }
+                    return names.contains(firstLabel(recorded))
+                }
+                guard let match else { continue }
+                let learned = GatewayServerAddress(kind: .tailnet, host: candidate.host, port: match.port)
+                if !(result[server.pin]?.contains(learned) ?? false) {
+                    result[server.pin, default: []].append(learned)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func firstLabel(_ host: String) -> String {
+        String(host.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
     }
 
     /// Call with `lock` held.

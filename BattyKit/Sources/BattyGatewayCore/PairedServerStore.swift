@@ -226,6 +226,18 @@ public nonisolated final class PairedServerStore: @unchecked Sendable {
         return names.contains { $0.lowercased() == lowered }
     }
 
+    /// Appends addresses for a paired server to Batty's address file only:
+    /// the shared store's URL and `lastWorking` are untouched.
+    public func addAddresses(pin: KeyPin, _ addresses: [GatewayServerAddress]) throws(GatewayCallError) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var entry = book.servers[pin.hex] else { return }
+        let added = addresses.filter { !entry.addresses.contains($0) }
+        guard !added.isEmpty else { return }
+        entry.addresses += added
+        try update(pin.hex, entry)
+    }
+
     /// Makes the server the default for every client of this variant on this Mac, or clears the default.
     public func setDefault(pin: KeyPin?) throws(GatewayCallError) {
         lock.lock()

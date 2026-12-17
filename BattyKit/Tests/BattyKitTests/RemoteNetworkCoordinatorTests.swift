@@ -85,7 +85,14 @@ nonisolated final class RecordingNetworkFollower: RemoteNetworkFollower, @unchec
 /// `dropNext` loses the next notice, as `call` does while the helper isn't
 /// connected: it shows in `attempted` but not in `sent`.
 nonisolated final class RecordingGatewayNotifier: RemoteNetworkGatewayNotifying, @unchecked Sendable {
+    enum Event: Equatable {
+        case refresh
+        case online(Bool)
+    }
+
     private let lock = NSLock()
+    private var log: [Event] = []
+    var events: [Event] { lock.withLock { log } }
     private var recorded: [Bool] = []
     private var attempts: [Bool] = []
     private var drop = false
@@ -126,9 +133,14 @@ nonisolated final class RecordingGatewayNotifier: RemoteNetworkGatewayNotifying,
         }?.resume()
     }
 
+    func refreshTailnetAddresses() async {
+        lock.withLock { log.append(.refresh) }
+    }
+
     func networkChanged(online: Bool) async {
         let wait = lock.withLock { () -> Bool in
             attempts.append(online)
+            log.append(.online(online))
             guard hold else { return false }
             hold = false
             return true
@@ -217,6 +229,29 @@ nonisolated struct RemoteNetworkCoordinatorTests {
         #expect(!harness.coordinator.isOnline)
         await harness.coordinator.pendingGatewayNotice?.value
         #expect(harness.gateway.sent == [false])
+    }
+
+    @Test func onlineNoticeRefreshesTailnetFirst() async {
+        let harness = Harness()
+        harness.source.emit(.path(Self.none))
+        harness.source.emit(.path(Self.wifi))
+        await harness.settle()
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.events == [.online(false), .refresh, .online(true)])
+    }
+
+    @Test func offlineNoticeDoesNotRefreshTailnet() async {
+        let harness = Harness()
+        harness.source.emit(.path(Self.none))
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.events == [.online(false)])
+    }
+
+    @Test func gatewayConnectResendRefreshesTailnet() async {
+        let harness = Harness()
+        harness.gateway.simulateConnected()
+        await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.gateway.events == [.refresh, .online(true)])
     }
 
     @Test func willSleepTellsFollowersAtOnce() {
