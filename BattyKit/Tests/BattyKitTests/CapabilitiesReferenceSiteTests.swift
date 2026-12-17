@@ -6,8 +6,8 @@ import BattyXPCCore
 @testable import batty
 
 nonisolated struct CapabilitiesReferenceSiteTests {
-    // The flags as they will be in the 1.5.0 Prod build.
-    static let releaseFlags = FeatureFlags(sharedProjectImages: true)
+    // The Prod CLI's flags; tools/build-cli-reference.py's SwiftPM build is the Prod CLI too.
+    static let releaseFlags = FeatureFlags.shipping(.prod)
 
     private static func cliURL() -> URL {
         URL(fileURLWithPath: #filePath)
@@ -24,7 +24,7 @@ nonisolated struct CapabilitiesReferenceSiteTests {
     }
 
     private static func regenerate(_ version: String) -> String {
-        "website/docs/cli is stale: run python3 -I tools/build-cli-reference.py --refresh-json --cli-version \(version)"
+        "website/docs/cli is stale: run python3 -I tools/build-cli-reference.py --refresh-json --cli-version X.Y.Z (the release that ships this CLI; committed file says \(version))"
     }
 
     @Test func committedCapabilitiesJSONMatchesTheCLI() throws {

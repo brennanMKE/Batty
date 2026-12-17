@@ -52,11 +52,12 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
             logger.error("feature flags off: bundle identifier \(bundleIdentifier ?? "<nil>", privacy: .public) is no known Batty variant")
             return FeatureFlags(sharedProjectImages: false, remoteTerminals: false, remoteViews: false)
         }
-        let isBeta = variant == .beta
-        return applyingUITestOverride(
-            FeatureFlags(sharedProjectImages: isBeta, remoteTerminals: true, remoteViews: true),
-            environment: environment
-        )
+        return applyingUITestOverride(shipping(variant), environment: environment)
+    }
+
+    /// The flags each variant ships with, before the UI-test override.
+    public static func shipping(_ variant: ServiceNames.Variant) -> FeatureFlags {
+        FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true)
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from
@@ -65,8 +66,7 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// on it takes the flags as a parameter. The app never reads this; it uses
     /// `resolved(bundleIdentifier:)`.
     public static var current: FeatureFlags {
-        let isBeta = ServiceNames.current == .beta
-        return FeatureFlags(sharedProjectImages: isBeta, remoteTerminals: true, remoteViews: true)
+        shipping(ServiceNames.current)
     }
 
     public static func applyingUITestOverride(_ flags: FeatureFlags, environment: [String: String]) -> FeatureFlags {

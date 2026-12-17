@@ -553,7 +553,7 @@ Renders `website/docs/cli/index.md` and `website/docs/cli/index.html` from `webs
 
 - default: render both pages from the committed JSON;
 - `--check`: write nothing, exit 1 when a page differs (never builds Swift);
-- `--refresh-json` first replaces the JSON with the CLI's own stdout, byte for byte. With `--cli-version X.Y.Z` it runs `swift run` on the `batty` target with `-DBATTY_VARIANT_BETA` (every release flag on) in its own scratch path, `BattyKit/.build/cli-reference`, so it never forces a rebuild of `BattyKit/.build`; that binary reports `"unknown"`, and the script stamps the given version on that one line. With `--cli PATH` (the installed release build, at release time) the output is kept verbatim and `--cli-version` is refused.
+- `--refresh-json` first replaces the JSON with the CLI's own stdout, byte for byte. With `--cli-version X.Y.Z` it runs `swift run` on the `batty` target without `-DBATTY_VARIANT_BETA`, which is the Prod CLI with `FeatureFlags.shipping(.prod)` (never a Beta build), in its own scratch path, `BattyKit/.build/cli-reference`, so it never forces a rebuild of `BattyKit/.build`; that binary reports `"unknown"`, and the script stamps the given version on that one line. `CapabilitiesReferenceSiteTests` builds its expected payload from the same `FeatureFlags.shipping(.prod)`. With `--cli PATH` (the installed release build, at release time) the output is kept verbatim and `--cli-version` is refused.
 
 `CapabilitiesReferenceSiteTests` fails until the JSON is refreshed after any change to a verb's name, abstract, aliases, schema or annotations. `build-cli-reference-selftest.py` covers the script offline.
 
