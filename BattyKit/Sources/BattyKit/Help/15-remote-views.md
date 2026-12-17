@@ -4,7 +4,7 @@ Git Status, Process Status, System Metrics and Logs Panes can read a Paired Serv
 
 ## Which machine a view reads
 
-A view that reads a server says so in its header, for example *on gordon*. Nothing about it goes in the Sidebar.
+A view that reads a server shows a network symbol in its header; hover over it to see the server, for example *on gordon*. Nothing about it goes in the Sidebar.
 
 - Right-click the view's header and choose **Read from** to switch the view between **This Mac** and each Paired Server, in place. System Metrics, Process Status and Logs can switch. A Process Status pinned to one process, or showing a dev server, stays where it is.
 - `batty pane split --view <kind> --server <name>` opens a Git Status, Process Status, System Metrics or Logs Pane that reads a server. `<name>` is a short name, a full host name, or at least 8 characters of the server's key pin. In Batty Beta the command is `batty-beta`.
