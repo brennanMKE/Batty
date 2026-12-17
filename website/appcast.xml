@@ -27,6 +27,24 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.0</title>
+      <pubDate>Thu, 17 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-0</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Terminals keep running when Batty quits</h2>
+        <p>Quitting Batty, a crash or an update no longer ends your terminals. When Batty opens again your Windows, Sessions, splits and Tabs come back, reconnected to the terminals that kept running, along with status views and pending Reminders. It is on by default; turn it off in Settings &rarr; Advanced &rarr; Terminals.</p>
+        <p>Also new: an optional Remote Terminals preview that opens terminals on another Mac running Belfry 0.2.5 or later (turn it on in Settings &rarr; Advanced), a color and symbol for each Session, an option to keep the Sessions you work in within &#8984;1&hellip;5, more detail in System Metrics, Process Status and Git Status, and fixes.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.0.dmg"
+        sparkle:version="202612170802"
+        sparkle:shortVersionString="1.6.0"
+        sparkle:edSignature="91Y6wRHLLt8bgDdxjB+7QvU2Smil4HJTnGv5HH408yZMyk2uZYqWLziLifZ8h0m9r0PpcTcAUCkj9U23eELIDA=="
+        length="52258274"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.5.2</title>
       <pubDate>Sun, 13 Dec 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>

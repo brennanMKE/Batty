@@ -89,9 +89,9 @@ with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
     code = cwh.main(["--site", str(REAL_SITE)])
 assert code == 0, f"real_repo_passes: exit {code}\n{err.getvalue()}"
 # A change that holds a file adds it here too, and the release that ships it
-# removes it: the Remote Terminals preview page (#0840) and release drafts (#0839).
+# removes it. Empty since 1.6.0 shipped the Remote Terminals page (#0840).
 real = {e.raw for e in cwh.parse_hold((REAL_SITE / ".deploy-hold").read_text())}
-expected = {"/docs/remote-terminals.md", "/docs/remote-terminals.html", "/drafts/"}
+expected = set()
 assert real == expected, f"real_repo_passes: hold entries {real}"
 cases += 1
 

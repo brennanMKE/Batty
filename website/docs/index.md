@@ -224,6 +224,7 @@ If those variables are not set, you are not in Batty; ignore this section.
 
 ## Versions
 
+- 1.6.0: `remote` (Remote Terminals, Preview).
 - 1.5.0: `agent context`, `agent install`, `mcp`, `tab new`, `--wait`, `server` and the Servers list.
 - 1.4.0: `session remind`.
 - 1.3.0: Projects.
@@ -232,6 +233,7 @@ If those variables are not set, you are not in Batty; ignore this section.
 ## More
 
 - [CLI reference](cli/index.md)
+- [Remote Terminals (Preview)](remote-terminals.md)
 - [Batty skill](skill/batty-cli-skill-latest.zip)
 - [Claude Code plugin marketplace](https://github.com/brennanMKE/batty-plugins)
 - [Changelog](../changelog.html)

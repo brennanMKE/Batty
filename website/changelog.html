@@ -15,6 +15,125 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-0">
+            <h2>1.6.0 — 2026-12-17</h2>
+            <p class="meta">Terminals that keep running when Batty quits, crashes or updates, on by default and switchable in Settings, and an optional preview of Remote Terminals, off until you turn it on, which opens terminals running on another Mac in Tabs beside your own. Plus color and symbol picks for Sessions, and fixes.</p>
+            <h3>Keep terminals running when Batty quits (on by default)</h3>
+            <ul>
+                <li><strong>Terminals that outlive Batty.</strong> New Tabs run in a background helper.
+                Quitting Batty, a crash, an update or File &rarr; Restart no longer ends them. When Batty opens again it
+                brings back your Windows, Sessions, splits and Tabs, reconnected to the terminals that kept running. It is
+                on by default; turn off <strong>Keep terminals running when Batty quits</strong> in Settings &rarr;
+                Advanced &rarr; Terminals to keep Tabs inside Batty. That setting is the only switch. (#0696, #0716, #0798, #0837, #0954, #0961)</li>
+                <li><strong>Back quickly after an update.</strong> When Batty installs an update and relaunches, your
+                terminals are back and usable in about a second, even with dozens of Tabs. (#0962)</li>
+                <li><strong>Status views and Reminders come back too.</strong> Git Status, Process Status and System Metrics
+                Panes return in place with their folder, target and sort. Pending Reminders return with their Sessions, and
+                one that came due while Batty was closed shows as a missed Reminder. (#0870, #0808)</li>
+                <li><strong>A quieter quit question.</strong> With the setting on, "Quit Batty?" counts only the terminals
+                that will close, and isn't asked at all when every terminal keeps running, unless pending Reminders would be
+                cancelled. (#0805)</li>
+                <li><strong>Approval and turning it off.</strong> The first time Batty 1.6.0 opens, macOS shows a
+                notification that a background item was added for Batty, and may ask you to allow it in System Settings &rarr; General &rarr; Login Items; Settings says
+                so and has an Open Login Items button. Turning the setting off makes new Tabs run inside Batty again;
+                terminals already in the helper keep running until you close them. Settings links to the new Help page,
+                Keep Terminals Running. (#0839, #0954)</li>
+            </ul>
+            <h3>Remote Terminals (Preview, optional)</h3>
+            <ul>
+                <li><strong>Terminals on another Mac.</strong> Nothing appears until you turn on Settings &rarr; Advanced
+                &rarr; Remote Terminals (Preview) and pair with a Mac that runs <a href="https://belfry.sstools.co">Belfry</a> 0.2.5 or later. Add Server&hellip; pairs by typing
+                the 4-digit PIN the server shows, like AirPlay, and Find Nearby looks for servers on your network and your tailnet.
+                Each Paired Server gets a short name of your choosing and can be the default server. Its row shows its
+                Belfry version and what this Mac may do there. (#0830, #0831, #0843, #0857, #0862, #0867, #0838, #0936)</li>
+                <li><strong>Pair once per Mac.</strong> Batty and the <code>belfry</code> command-line tool share one
+                pairing, so a server you pair in either works in both. Batty Beta keeps its own pairing, separate from
+                Batty, shared with <code>belfry-beta</code>. Servers you paired before are kept. (#0957, #0959)</li>
+                <li><strong>Remote Tabs beside local ones.</strong> File &rarr; New Remote Terminal (&#8963;&#8984;T) opens
+                one at once, and New Remote Terminal&hellip; (&#8997;&#8984;T, or Option-click the Tab bar's +) lets you
+                choose the server and folder. They are also in the + button's menu, the Command Palette and Duplicate Tab.
+                A remote Tab is named after its folder on the server; hover its chip to see the server, role and
+                connection. (#0832, #0833, #0852, #0858, #0860, #0939, #0941)</li>
+                <li><strong>Disconnect or End.</strong> &#8984;W disconnects: the terminal keeps running on the server.
+                File &rarr; End Remote Terminal (&#8997;&#8984;W) ends it, and asks first when another Mac or an agent is
+                attached. Forget, Try Again and Reconnect Last Remote Terminal are in the Tab menu; Reconnect Last also
+                works after a relaunch, and the Command Palette lists disconnected terminals to reconnect. Quitting Batty
+                only disconnects. (#0848, #0853, #0946)</li>
+                <li><strong>Your disconnected terminals, in one place.</strong> The Remote Terminals list shows the
+                terminals you started from this app that nothing is attached to under Disconnected, with Reconnect.
+                Reconnect opens a terminal where it belongs: its Project's Session, else the Pane it was in, else the
+                focused Pane. Batty reconnects on its own only to terminals this app started, never to another
+                Mac's. Terminals lost when a server restarted stay under Ended as "Stopped when
+                <em>server</em> restarted" until you Forget them. (#0943, #0944, #0945, #0950)</li>
+                <li><strong>Say what a terminal is for.</strong> Renaming a remote Tab you started also gives its terminal
+                a description on the server, shown in the Remote Terminals list and on your other Macs. A Project's Tab
+                titles name its terminals the same way. (#0948)</li>
+                <li><strong>Control and observe.</strong> One client types into a terminal at a time; others watch it at
+                the controller's size. Take Control and Observe Only switch roles. When control of a Tab's terminal is
+                released on the server, the Tab stops and offers Reconnect rather than taking control back by itself. (#0844, #0845, #0958)</li>
+                <li><strong>Remote Terminals in the toolbar.</strong> While a remote terminal you started is running, a
+                globe button beside Reminders, &#8984;U or Window &rarr; Show Remote Terminals lists them by server, with
+                the terminals that need you first. (#0851)</li>
+                <li><strong>Reconnects on its own.</strong> Remote Tabs reconnect when the network comes back or the Mac
+                wakes, and say when output was missed while disconnected. With Keep terminals running on, they come back
+                after Batty relaunches, in the role they had. A reconnect no longer prints stray characters into the
+                terminal. (#0846, #0847, #0912, #0919, #0922, #0940)</li>
+                <li><strong>Projects on a server.</strong> A Project can open its Tabs on a Paired Server, and Open Project
+                on Server opens any Project there once, without changing it. A Git Status or Process Status Pane split from
+                a remote Tab says it can't read the server yet, rather than reading this Mac. (#0855, #0910, #0913, #0930,
+                #0932, #0863)</li>
+                <li><strong>Sign-in, limits and errors.</strong> Batty signs in to a server bound to its owner's account.
+                When a server refuses, Batty shows the server's reason in plain words, such as how many terminals this Mac
+                may run there. (#0829, #0835)</li>
+                <li><strong>From the command line and agents.</strong> <code>batty remote</code> lists servers and
+                terminals, reads output, and opens, attaches to and ends remote terminals, with matching MCP tools.
+                <code>remote list</code> filters by <code>--disconnected</code>, <code>--own</code> and <code>--tag</code>,
+                <code>remote attach --last</code> reconnects the terminal you used most recently, <code>remote open</code>
+                takes <code>--tag</code> and <code>--description</code>, and <code>remote set</code> changes a terminal's
+                tags or description. Terminals are tagged with the agent or Project that made them. An agent's
+                terminal shows its name and reason, opens observing, and offers Take Over and Hand Back. A blank
+                <code>--name</code> is refused. <code>batty project create</code> and <code>edit</code> set where a Project
+                opens. (#0834, #0854, #0911, #0925, #0942, #0947, #0949)</li>
+                <li><strong>Help and feedback.</strong> The Remote Terminals (Preview) Help page covers setup and links a
+                feedback form on GitHub. (#0840)</li>
+            </ul>
+            <h3>Sessions and Projects</h3>
+            <ul>
+                <li><strong>Keep the sessions you use within Cmd-1&hellip;5.</strong> When you type in a session below the
+                top 5, or keep it selected for ten seconds, it takes the place of the top-5 session you used least
+                recently. Off by default; turn on <strong>Move sessions you work in into the top 5</strong> in Settings
+                &rarr; General &rarr; Keyboard. (#0960)</li>
+                <li><strong>A color and symbol for each Session.</strong> On macOS 26, once a Session stays in a project
+                folder for ten seconds, Batty picks a color no other open Session uses and a fitting symbol for it, once.
+                The pick stays with that Session and is never remembered for the folder; colors and symbols you choose
+                always win. It is on by default; turn off <strong>Use Apple Intelligence to pick a color and symbol for
+                each session</strong> in Settings &rarr; General &rarr; Session Naming to stop it. (#0924, #0928)</li>
+            </ul>
+            <h3>Status views</h3>
+            <ul>
+                <li><strong>System Metrics shows swap and uptime.</strong> (#0934)</li>
+                <li><strong>Process Status shows more.</strong> Open files are labelled by kind, so sockets and pipes read
+                as such, a running process shows its folder, and Watch this instead can no longer follow a reused process
+                id. (#0935)</li>
+                <li><strong>Git Status diffs.</strong> Renames are paired, binary files are marked, and very large diffs
+                are cut off at a line end. (#0933)</li>
+            </ul>
+            <h3>Agents and the command line</h3>
+            <ul>
+                <li><strong>Backgrounds in <code>list</code>.</strong> <code>batty list --json</code>, <code>session info
+                --json</code> and the MCP <code>list</code> and <code>session_info</code> tools report the background of
+                each Session, terminal Pane and Tab that doesn't follow Settings. (#0799)</li>
+            </ul>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Server Stop stops the right shell.</strong> Stop refuses once a server Tab's own shell has
+                exited, so it can no longer stop a newer Tab's job. (#0749, #0927)</li>
+                <li><strong>The quit question is translated.</strong> Its pending-Reminder sentences no longer show in
+                English in every language. (#0807)</li>
+                <li><strong>Control-Return in the Project picker.</strong> It opens the Project on a server, or acts like
+                Return with Remote Terminals off. (#0971)</li>
+            </ul>
+        </article>
         <article id="v1-5-2">
             <h2>1.5.2 — 2026-12-13</h2>
             <p class="meta">Copy works reliably, terminals no longer turn see-through under memory pressure, and Projects are safe to share with Macs running Batty 1.6.</p>
@@ -862,6 +981,7 @@
         <nav>
             <a href="demo.html">Demo</a>
             <a href="docs/index.html">Docs</a>
+            <a href="docs/remote-terminals.html">Remote Terminals</a>
             <a href="backgrounds.html">Backgrounds</a>
             <a href="changelog.html">Changelog</a>
             <a href="privacy.html">Privacy</a>

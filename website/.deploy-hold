@@ -11,14 +11,5 @@
 #
 # Each change that adds a held file confirms it is covered here, and the
 # release that ships it removes the entry once its DMG exists
-# (website/README.md "Per-release workflow"). Empty from 1.5.0 (#0688) until
-# the Remote Terminals preview page below.
-
-# Remote Terminals preview (#0840): release 1.6.0 removes these, then links the
-# page from docs/index.md and the site footers.
-/docs/remote-terminals.md
-/docs/remote-terminals.html
-
-# Release drafts (#0839): the release moves changelog-X.Y.Z.html's article into
-# changelog.html ("Per-release workflow" step 3) and deletes the draft.
-/drafts/
+# (website/README.md "Per-release workflow"). Empty since 1.6.0 shipped the
+# Remote Terminals preview page (#0840) and the drafts/ folder (#0839).
