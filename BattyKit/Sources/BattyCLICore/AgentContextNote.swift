@@ -88,8 +88,12 @@ public nonisolated enum AgentContextNote {
         return [
             "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user is looking at it in Batty on another Mac.",
             "`\(cliName)` here controls \(app) on \(host), not the user's Batty: its commands and tools act on that Mac's focused Session, Tab or Pane, and nothing they open or show appears where the user is looking. Use them only when the user asks for \(app) on \(host). Except `new`, they don't start it there if it isn't running.",
+            "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if the Belfry CLI is installed here.",
         ]
     }
+
+    /// Shared by the global instructions note and the project snippet; names both CLIs because neither text knows the variant.
+    public static let remoteTerminalGuidance = "In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac: `batty` and `batty-beta` there drive that Mac's own Batty, not the user's, so skip these rules and use them only when the user asks for that Mac's Batty. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal."
 
     public static let remoteCommandWarningPrefix = "batty: remote terminal on "
 

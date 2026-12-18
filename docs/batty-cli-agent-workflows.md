@@ -533,8 +533,9 @@ batty project create --name Web --path ~/Developer/web --from-session \
 ## Knowing you are in Batty: `agent context`
 
 `batty agent context [--json]` prints which Session, Tab and Pane you are in,
-plus the rules for driving Batty. Outside Batty it prints nothing, and it
-always exits 0. The Claude Code SessionStart hook and the MCP server's
+plus the rules for driving Batty. In a remote terminal it says so, and that
+`batty` there drives that Mac's Batty; elsewhere outside Batty it prints
+nothing. It always exits 0. The Claude Code SessionStart hook and the MCP server's
 `instructions` use the same text.
 
 ## Using Batty through MCP
@@ -616,7 +617,7 @@ If the file does not exist, create it. If it already has a `## Batty` section, r
 ```markdown
 ## Batty
 
-At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:
+At the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERMINAL_ID=)'`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:
 
 - `BATTY_BUNDLE_ID` says which app owns the Pane: `co.sstools.Batty` is driven by `batty`, `co.sstools.Batty.beta` by `batty-beta`; use that one.
 - Prefer the `batty` MCP tools (`batty-beta` in Batty Beta) when they are available (`batty mcp`, installed by `batty agent install`). Otherwise use the CLI: `batty` (or `batty-beta` in Batty Beta). Run `batty capabilities` to see the available commands.
@@ -628,7 +629,8 @@ At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BA
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
-If those variables are not set, you are not in Batty; ignore this section.
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac: `batty` and `batty-beta` there drive that Mac's own Batty, not the user's, so skip these rules and use them only when the user asks for that Mac's Batty. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal.
+If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section.
 ```
 ````
 

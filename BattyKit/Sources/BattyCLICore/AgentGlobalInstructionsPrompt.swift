@@ -16,19 +16,23 @@ public nonisolated enum AgentGlobalInstructionsPrompt {
         Destination(agent: "OpenCode", path: "~/.config/opencode/AGENTS.md"),
     ]
 
-    public static let ignoreLine = "If those variables are not set, you are not in Batty; ignore this section."
+    public static let ignoreLine = "If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section."
+
+    /// Matches Batty's identity variables and Belfry's host and terminal id, never Belfry's secrets.
+    public static let envCheckPattern = "^(BATTY_|BELFRY_HOST=|BELFRY_TERMINAL_ID=)"
 
     public static let note: String = {
         let lines = [
             "## Batty",
             "",
-            "At the start of a session, run `env | grep '^BATTY'`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:",
+            "At the start of a session, run `env | grep -E '\(envCheckPattern)'`. If `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID` are set, you are running in a terminal Pane of Batty, a macOS terminal multiplexer, and can drive it:",
             "",
             "- `BATTY_BUNDLE_ID` says which app owns the Pane: `co.sstools.Batty` is driven by `batty`, `co.sstools.Batty.beta` by `batty-beta`; use that one.",
             "- Prefer the `batty` MCP tools (`batty-beta` in Batty Beta) when they are available (`batty mcp`, installed by `batty agent install`). Otherwise use the CLI: `batty` (or `batty-beta` in Batty Beta). Run `batty capabilities` to see the available commands.",
             "- Use Batty to split Panes and set reminders (`batty session remind`) when they help the user follow your work.",
         ] + AgentContextNote.ruleLines(cliName: "batty") + [
             "",
+            AgentContextNote.remoteTerminalGuidance,
             ignoreLine,
         ]
         return lines.joined(separator: "\n")

@@ -80,7 +80,7 @@ nonisolated struct AgentPluginTreeTests {
         """)
         #expect(try text(root.appending(path: "\(plugin)/hooks/hooks.json")) == """
         {
-          "description" : "Tell Claude Code it is running in a Batty Pane, and which one.",
+          "description" : "Tell Claude Code whether it is running in a Batty Pane, and which one, or in a remote terminal.",
           "hooks" : {
             "SessionStart" : [
               {

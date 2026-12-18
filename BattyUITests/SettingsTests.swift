@@ -276,7 +276,8 @@ nonisolated final class SettingsTests: XCTestCase {
         XCTAssertNotEqual(copied, sentinel)
         XCTAssertFalse(copied.isEmpty)
         XCTAssertTrue(copied.contains("~/.codex/AGENTS.md"))
-        XCTAssertTrue(copied.contains("If those variables are not set, you are not in Batty; ignore this section."))
+        XCTAssertTrue(copied.contains("If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section."))
+        XCTAssertTrue(copied.contains("`belfry context`"))
     }
 
     // MARK: - Helpers

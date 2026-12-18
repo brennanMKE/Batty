@@ -4,7 +4,7 @@ Everything on this page is optional and stays off until you set it up; Batty wor
 
 ## What an agent knows
 
-Every terminal Pane sets `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID`, plus `BATTY_BUNDLE_ID`, which names the app that owns the Pane. In a Pane of the other app (Batty or Batty Beta), the CLI and MCP server ignore those ids and say which CLI drives that Pane. `batty agent context` prints which Session, Tab and Pane the agent is in, plus the rules for driving Batty; outside Batty it prints nothing. The MCP server's instructions name the same Pane, and a command or tool given no target acts on the caller's own Pane. For Claude Code, the plugin's SessionStart hook adds this note to every new session started in a Pane, so you don't need a Batty note in `CLAUDE.md`; other agents get the Pane and the key rules from the MCP server's instructions.
+Every terminal Pane sets `BATTY_SESSION_ID`, `BATTY_TAB_ID` and `BATTY_PANE_ID`, plus `BATTY_BUNDLE_ID`, which names the app that owns the Pane. In a Pane of the other app (Batty or Batty Beta), the CLI and MCP server ignore those ids and say which CLI drives that Pane. `batty agent context` prints which Session, Tab and Pane the agent is in, plus the rules for driving Batty; in a remote terminal it says so and that `batty` there drives that Mac's Batty; elsewhere outside Batty it prints nothing. The MCP server's instructions name the same Pane, and a command or tool given no target acts on the caller's own Pane. For Claude Code, the plugin's SessionStart hook adds this note to every new session started in a Pane, so you don't need a Batty note in `CLAUDE.md`; other agents get the Pane and the key rules from the MCP server's instructions.
 
 ## Setting it up
 
@@ -21,7 +21,7 @@ Open **Settings → Advanced → Command Line and AI Agents**. There you can ins
 
 ## Instructions files (optional)
 
-In **Agent Instructions (optional)**, **Add to Project…** adds a marked Batty section to a project's `AGENTS.md` or `CLAUDE.md` after showing a preview. **Copy Prompt** copies a prompt to give your agent; the agent then adds or updates a Batty section in its own global instructions file. Batty never edits those global files itself.
+In **Agent Instructions (optional)**, **Add to Project…** adds a marked Batty section to a project's `AGENTS.md` or `CLAUDE.md` after showing a preview. **Copy Prompt** copies a prompt to give your agent; the agent then adds or updates a Batty section in its own global instructions file. Batty never edits those global files itself. Both sections also tell an agent in a remote terminal not to drive that Mac's Batty unless you ask.
 
 ## Removing it
 
