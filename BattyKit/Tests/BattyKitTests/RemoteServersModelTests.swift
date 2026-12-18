@@ -51,6 +51,11 @@ struct RemoteServersModelTests {
         addresses: [GatewayServerAddress(kind: .manual, host: "::1", port: 7632)], lastWorkingAddress: nil
     )
 
+    static let cameronLocal = GatewayPairedServer(
+        pin: "cc33", name: "Cameron's Mac mini", pairedAt: date, lastConnectedAt: date,
+        addresses: [GatewayServerAddress(kind: .bonjour, host: "brennan-mac-mini-m4.local", port: 7622)], lastWorkingAddress: nil, shortName: "cameron"
+    )
+
     let calls = FakeGatewayCalls()
     let pairing = FakePairing()
     private let testDefaults = TestDefaults()
@@ -71,6 +76,48 @@ struct RemoteServersModelTests {
     private func model(variant: ServiceNames.Variant = .beta) -> RemoteServersModel {
         calls.answer("servers", with: .success(.servers([Self.gordon, Self.joe])))
         return RemoteServersModel(calls: calls, pairing: pairing, variant: variant, localHostName: "Cameron", directory: directory, defaults: testDefaults.defaults)
+    }
+
+    private func model(servers: [GatewayPairedServer], tailscaleInstalled: Bool) -> RemoteServersModel {
+        calls.answer("servers", with: .success(.servers(servers)))
+        return RemoteServersModel(calls: calls, pairing: pairing, variant: .beta, localHostName: "Cameron", directory: directory,
+                                  defaults: testDefaults.defaults, tailscaleInstalled: { tailscaleInstalled })
+    }
+
+    static let localReason = "Can't reach cameron. Its address, brennan-mac-mini-m4.local, works only on the same local network."
+    static let refused = GatewayCallError.transport(domain: NSURLErrorDomain, code: -1004, message: "refused")
+
+    @Test func checkExplainsAServerKnownOnlyByALocalName() async {
+        let model = model(servers: [Self.cameronLocal], tailscaleInstalled: false)
+        await model.reload()
+        calls.answer("info", with: .failure(Self.refused))
+        await model.check(pin: "cc33")
+        #expect(model.checkResults["cc33"] == .failed(Self.localReason))
+    }
+
+    @Test func checkSuggestsTailscaleWhenItIsInstalled() async {
+        let model = model(servers: [Self.cameronLocal], tailscaleInstalled: true)
+        await model.reload()
+        calls.answer("info", with: .failure(Self.refused))
+        await model.check(pin: "cc33")
+        #expect(model.checkResults["cc33"] == .failed(
+            "\(Self.localReason) If both Macs use Tailscale, pair again using its Tailscale name in Settings \u{203A} Remote Terminals."))
+    }
+
+    @Test func checkOfAServerWithATailnetAddressKeepsCantReach() async {
+        let model = model(servers: [Self.gordon], tailscaleInstalled: true)
+        await model.reload()
+        calls.answer("info", with: .failure(Self.refused))
+        await model.check(pin: "aa11")
+        #expect(model.checkResults["aa11"] == .failed("Can't reach gordon."))
+    }
+
+    @Test func loadAccessFailureExplainsALocalOnlyAddress() async {
+        let model = model(servers: [Self.cameronLocal], tailscaleInstalled: false)
+        await model.reload()
+        calls.answer("device", with: .failure(Self.refused))
+        await model.loadAccess()
+        #expect(model.accessLine(pin: "cc33") == Self.localReason)
     }
 
     @Test func reloadListsServersWithShortNamesAndAddresses() async {

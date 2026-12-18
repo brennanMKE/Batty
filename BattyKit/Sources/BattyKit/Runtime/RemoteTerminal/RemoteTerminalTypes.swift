@@ -318,7 +318,8 @@ public nonisolated enum RemoteTabStatusText {
     /// is a refused Forget, shown while the Tab stays ended.
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
-        takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil
+        takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil,
+        hint: RemoteLocalNetworkHint? = nil
     ) -> String {
         if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
         if case .live(.observer) = state {
@@ -343,7 +344,7 @@ public nonisolated enum RemoteTabStatusText {
                 return String(localized: "Observing · \(agent.agent) in control")
             }
             return String(localized: "Observing · no one in control")
-        default: return strip(state, server: server)
+        default: return strip(state, server: server, hint: hint)
         }
     }
 
@@ -399,8 +400,15 @@ public nonisolated enum RemoteTabStatusText {
         }
     }
 
-    public static func strip(_ state: RemoteConnectionState, server: String) -> String {
-        switch state {
+    /// `hint` explains an unreachable server known only by a `.local` name.
+    public static func strip(_ state: RemoteConnectionState, server: String, hint: RemoteLocalNetworkHint? = nil) -> String {
+        if case .unreachable = state, let hint {
+            let parked = String(localized: "\(server) isn't reachable on this network. \(hint.reason) Batty will reconnect when the network changes.",
+                                comment: "Remote Tab strip: parked Tab whose server is known only by a .local name")
+            guard let suggestion = hint.suggestion else { return parked }
+            return "\(parked) \(suggestion)"
+        }
+        return switch state {
         case .connecting: String(localized: "Connecting to \(server)…")
         case .live: ""
         case .reconnecting: String(localized: "Reconnecting to \(server)…")
@@ -410,8 +418,8 @@ public nonisolated enum RemoteTabStatusText {
         case .stopped(.notPaired): String(localized: "This Mac isn't paired with \(server).")
         case .stopped(.notOwn(.device(let name))): String(localized: "Started from \(name): open it again from Remote Terminals.")
         case .stopped(.notOwn(.server)): String(localized: "Started on \(server): open it again from Remote Terminals.")
-        case .stopped(.createFailed(let error)): RemoteTerminalError(error, operation: .create, serverName: server).message
-        case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).message
+        case .stopped(.createFailed(let error)): RemoteTerminalError(error, operation: .create, serverName: server).explaining(hint, serverName: server).message
+        case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).explaining(hint, serverName: server).message
         case .stopped(.released): RemoteTerminalListStrings.releasedStrip(server: server)
         case .ended(let code): String(localized: "Ended on \(server) (exit \(code))")
         }

@@ -174,6 +174,16 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                             detail: detail, usage: usage, serverMessage: text, serverReason: reason, serverCode: code)
     }
 
+    /// An unreachable error that says why, when the server is known only by a `.local` name;
+    /// every other error, or no hint, is returned unchanged.
+    public func explaining(_ hint: RemoteLocalNetworkHint?, serverName: String) -> RemoteTerminalError {
+        guard let hint, kind == .unreachable else { return self }
+        let text = String(localized: "Can't reach \(serverName). \(hint.text)",
+                          comment: "Remote terminal errors: an unreachable server followed by why")
+        return RemoteTerminalError(kind: kind, category: category, message: text, remedy: remedy, retry: retry, detail: detail,
+                                   usage: usage, serverMessage: serverMessage, serverReason: serverReason, serverCode: serverCode)
+    }
+
     public init(_ error: GatewayCallError, operation: RemoteOperation, serverName: String,
                 workingDirectory: String? = nil) {
         let server = serverName
