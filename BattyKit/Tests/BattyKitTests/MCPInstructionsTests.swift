@@ -326,4 +326,35 @@ extension MCPInstructionsTests {
         #expect(message.contains("`batty id`"))
         #expect(IDCommand.foreignMessage(bundleID: "com.example.Other", own: .beta).contains("another Batty app"))
     }
+
+    private static let belfry: [String: String] = [
+        "TERM_PROGRAM": "Belfry",
+        "BELFRY_TERMINAL_ID": "t-0988abcd",
+        "BELFRY_HOST": "cameron",
+        "BELFRY_SOCKET": "/tmp/x.sock",
+    ]
+
+    @Test func remoteTerminalInstructionsNameTheHostAndNoPane() {
+        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
+        #expect(text.contains("remote terminal"))
+        #expect(text.contains("cameron"))
+        #expect(text.contains("Batty Beta"))
+        #expect(!text.contains("You are not running in a Batty Pane"))
+        #expect(!text.contains("act on this Pane"))
+    }
+
+    @Test(arguments: [false, true])
+    func remoteTerminalBacktickedNamesAreKnown(allGroups: Bool) {
+        let catalog = catalog()
+        let listing = allGroups ? Self.all(catalog) : Self.core(catalog)
+        let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
+        let known = Set(catalog.tools.map(\.name)).union(catalog.tools.flatMap { $0.verb.inputSchema.properties.keys }).union(Self.battyToolsNames)
+        let parts = text.components(separatedBy: "`")
+        let tokens = stride(from: 1, to: parts.count, by: 2).map { parts[$0] }
+        let names = tokens.filter { !["batty", "batty-beta"].contains($0) && $0.range(of: "^[a-z][a-z_]*$", options: .regularExpression) != nil }
+        #expect(!names.isEmpty)
+        for name in names {
+            #expect(known.contains(name), "unknown name \(name)")
+        }
+    }
 }

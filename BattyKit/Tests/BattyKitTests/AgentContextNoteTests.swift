@@ -190,3 +190,115 @@ extension AgentContextNoteTests {
         #expect(output.stdout == AgentContextNote.text(context: context, cliName: "batty"))
     }
 }
+
+private enum NoteBelfryFixture {
+    static let env: [String: String] = [
+        "TERM_PROGRAM": "Belfry",
+        "BELFRY_TERMINAL_ID": "t-0988abcd",
+        "BELFRY_HOST": "cameron",
+        "BELFRY_SOCKET": "/tmp/x.sock",
+    ]
+    static let context = BelfryTerminalContext(terminalID: "t-0988abcd", host: "cameron")
+    static func merged(_ other: [String: String]) -> [String: String] {
+        env.merging(other) { _, new in new }
+    }
+}
+
+extension AgentContextNoteTests {
+    @Test func belfryTerminalResolvesRemote() {
+        #expect(AgentContextNote.resolve(environment: NoteBelfryFixture.env) == .remoteTerminal(NoteBelfryFixture.context))
+    }
+
+    @Test func belfryTerminalIDAloneIsRemote() throws {
+        let env = ["TERM_PROGRAM": "tmux", "BELFRY_TERMINAL_ID": "t-0988abcd"]
+        #expect(AgentContextNote.resolve(environment: env) == .remoteTerminal(BelfryTerminalContext(terminalID: "t-0988abcd", host: nil)))
+        let note = try #require(AgentContextNote.render(environment: env, cliName: "batty", json: false).stdout)
+        #expect(note.contains("this server"))
+    }
+
+    @Test func termProgramBelfryAloneIsNotRemote() {
+        #expect(AgentContextNote.resolve(environment: ["TERM_PROGRAM": "Belfry", "BELFRY_HOST": "cameron"]) == .notInBatty)
+    }
+
+    @Test func emptyBelfryTerminalIDIsNotRemote() {
+        #expect(AgentContextNote.resolve(environment: ["BELFRY_TERMINAL_ID": "", "BELFRY_HOST": "cameron"]) == .notInBatty)
+    }
+
+    @Test func battyPaneInsideBelfryKeepsTheBattyNote() {
+        let env = NoteBelfryFixture.merged(Self.full)
+        #expect(AgentContextNote.resolve(environment: env) == .inBatty(Self.context))
+        for json in [false, true] {
+            #expect(AgentContextNote.render(environment: env, cliName: "batty", json: json) == AgentContextNote.render(environment: Self.full, cliName: "batty", json: json))
+        }
+    }
+
+    @Test func foreignPaneInsideBelfryStaysOtherApp() {
+        let foreign = NoteForeignFixture.env(bundleID: ServiceNames.Variant.prod.appBundleIdentifier)
+        let env = NoteBelfryFixture.merged(foreign)
+        #expect(AgentContextNote.resolve(environment: env, own: .beta) == .otherApp(bundleID: ServiceNames.Variant.prod.appBundleIdentifier))
+        for json in [false, true] {
+            #expect(AgentContextNote.render(environment: env, cliName: "batty-beta", json: json, own: .beta) == AgentContextNote.render(environment: foreign, cliName: "batty-beta", json: json, own: .beta))
+        }
+    }
+
+    @Test func incompleteBattyInsideBelfryStaysIncomplete() {
+        let partial = ["BATTY_PANE_ID": Self.paneID.uuidString]
+        let env = NoteBelfryFixture.merged(partial)
+        guard case .incomplete = AgentContextNote.resolve(environment: env) else {
+            Issue.record("expected .incomplete")
+            return
+        }
+        #expect(AgentContextNote.render(environment: env, cliName: "batty", json: false) == AgentContextNote.render(environment: partial, cliName: "batty", json: false))
+    }
+
+    @Test(arguments: [(ServiceNames.Variant.prod, "batty"), (.beta, "batty-beta")])
+    func remoteNoteNamesHostTerminalAndCLI(own: ServiceNames.Variant, cliName: String) throws {
+        let output = AgentContextNote.render(environment: NoteBelfryFixture.env, cliName: cliName, json: false, own: own)
+        let note = try #require(output.stdout)
+        for present in ["cameron", "t-0988abcd", "`\(cliName)`", own.appProductName, "another Mac"] {
+            #expect(note.contains(present))
+        }
+        for absent in ["Session: ", "Pane: "] {
+            #expect(!note.contains(absent))
+        }
+        #expect(output.stderr == nil)
+    }
+
+    @Test func remoteJSONHasRemoteFields() throws {
+        let output = AgentContextNote.render(environment: NoteBelfryFixture.env, cliName: "batty", json: true)
+        let object = try keys(output.stdout)
+        #expect(Set(object.keys) == ["cli", "inBatty", "note", "remoteTerminal", "belfryHost", "belfryTerminalID"])
+        #expect(object["inBatty"] as? Bool == false)
+        #expect(object["remoteTerminal"] as? Bool == true)
+        #expect(object["belfryHost"] as? String == "cameron")
+        #expect(object["belfryTerminalID"] as? String == "t-0988abcd")
+        #expect(output.stderr == nil)
+    }
+
+    @Test func remoteNoteStaysShort() {
+        let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty-beta", own: .beta).joined(separator: "\n")
+        #expect(note.count < 700)
+    }
+
+    @Test func remoteNoteSaysNewStillStartsTheApp() {
+        let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty", own: .prod).joined(separator: "\n")
+        #expect(note.contains("Except `new`, they don't start it there if it isn't running."))
+    }
+
+    @Test func remoteMessagesNameTheHost() {
+        let named = NoteBelfryFixture.context
+        let unnamed = BelfryTerminalContext(terminalID: "t-0988abcd", host: nil)
+        for (context, label) in [(named, "cameron"), (unnamed, "this server")] {
+            let messages = [
+                AgentContextNote.remoteCommandWarning(context: context),
+                AgentContextNote.remoteNotRunningMessage(context: context),
+                AgentContextNote.remoteIDMessage(context: context),
+            ]
+            for message in messages {
+                #expect(message.hasPrefix("batty: "))
+                #expect(message.contains(label))
+            }
+        }
+        #expect(AgentContextNote.remoteIDMessage(context: named).contains("t-0988abcd"))
+    }
+}

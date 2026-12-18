@@ -22,8 +22,13 @@ struct IDCommand: ParsableCommand {
     var json = false
 
     nonisolated func run() throws {
-        if case let .other(bundleID) = BattyContextEnvironment.ownership(in: ProcessInfo.processInfo.environment) {
+        let environment = ProcessInfo.processInfo.environment
+        if case let .other(bundleID) = BattyContextEnvironment.ownership(in: environment) {
             fputs(Self.foreignMessage(bundleID: bundleID) + "\n", stderr)
+            throw ExitCode.failure
+        }
+        if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) {
+            fputs(AgentContextNote.remoteIDMessage(context: context) + "\n", stderr)
             throw ExitCode.failure
         }
         switch BattyIdentityContext.resolve() {
