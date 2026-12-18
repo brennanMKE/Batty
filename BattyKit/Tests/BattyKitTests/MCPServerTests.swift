@@ -818,3 +818,40 @@ nonisolated extension MCPServerTests {
         }
     }
 }
+
+nonisolated struct MCPServerSuccessTextsTests {
+    static let warning = AgentContextNote.remoteCommandWarning(context: BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron"))
+
+    @Test func successTextsWithoutTheRemoteWarningIsStdoutAlone() {
+        #expect(MCPServer.successTexts(stdout: "{\"pid\":1}\n", stderr: "batty: warning: catalog is stale\n") == ["{\"pid\":1}\n"])
+        #expect(MCPServer.successTexts(stdout: "", stderr: "") == [""])
+    }
+
+    @Test func successTextsAddsTheRemoteWarning() throws {
+        let texts = MCPServer.successTexts(stdout: "{\"pid\":1}\n", stderr: Self.warning + "\n")
+        #expect(texts.count == 2)
+        #expect(texts.first == "{\"pid\":1}\n")
+        let second = try #require(texts.last)
+        #expect(!second.hasPrefix("batty: "))
+        #expect(second.contains("cameron"))
+    }
+
+    @Test func successTextsWithOnlyTheWarning() {
+        #expect(MCPServer.successTexts(stdout: "", stderr: Self.warning + "\n") == [String(Self.warning.dropFirst("batty: ".count))])
+    }
+
+    @Test func successfulCallInARemoteTerminalCarriesTheWarning() async throws {
+        let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: 0, stdout: "{\"pid\":1}\n", stderr: Self.warning + "\n"))
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"status","arguments":{}}}"#)
+            let reply = try await harness.reply("tools/call status")
+            #expect(reply["result"]?["isError"] == .bool(false))
+            guard case let .array(content)? = reply["result"]?["content"] else {
+                Issue.record("no content")
+                return
+            }
+            let texts = content.compactMap { $0["text"]?.stringValue }
+            #expect(texts == ["{\"pid\":1}\n", String(Self.warning.dropFirst("batty: ".count))])
+        }
+    }
+}

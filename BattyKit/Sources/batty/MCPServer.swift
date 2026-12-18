@@ -1,5 +1,6 @@
 // MCPServer.swift
 
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 import os
@@ -300,7 +301,7 @@ actor MCPServer {
         // A cancelled request gets no reply (MCP cancellation).
         guard !cancelled else { return }
         if result.exitCode == 0 {
-            send(result: Self.toolResult(text: result.stdout, isError: false), id: id, output: output)
+            send(result: Self.toolResult(texts: Self.successTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
         } else if Self.resultExitCodes.contains(result.exitCode) {
             send(result: Self.toolResult(texts: Self.waitResultTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
         } else if result.exitCode == XPCExitCode.requestFailed, let text = Self.refusalText(stderr: result.stderr, stdout: result.stdout) {
@@ -311,6 +312,18 @@ actor MCPServer {
             if !result.stdout.isEmpty { text += "\n" + result.stdout }
             send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
         }
+    }
+
+    /// A successful reply: stdout, plus the remote-terminal warning (without
+    /// `batty: `) when the CLI printed it, so an agent sees which Mac answered.
+    nonisolated static func successTexts(stdout: String, stderr: String) -> [String] {
+        let warnings = stderr.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix(AgentContextNote.remoteCommandWarningPrefix) }
+            .map { String($0.dropFirst("batty: ".count)) }
+        guard !warnings.isEmpty else { return [stdout] }
+        let warning = warnings.joined(separator: "\n")
+        return stdout.isEmpty ? [warning] : [stdout, warning]
     }
 
     /// An exit-4 refusal as the app's message alone: each stderr line without

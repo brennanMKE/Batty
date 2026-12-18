@@ -91,12 +91,48 @@ public nonisolated enum AgentContextNote {
         ]
     }
 
+    public static let remoteCommandWarningPrefix = "batty: remote terminal on "
+
     public static func remoteCommandWarning(context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
-        "batty: remote terminal on \(context.hostLabel): this acts on \(own.appProductName) on \(context.hostLabel), not on the Mac you are looking at"
+        "\(remoteCommandWarningPrefix)\(context.hostLabel): this acts on \(own.appProductName) on \(context.hostLabel), not on the Mac you are looking at"
     }
 
     public static func remoteNotRunningMessage(context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
         "batty: \(own.appProductName) isn't running on \(context.hostLabel), and a remote terminal doesn't start it; open it on \(context.hostLabel) if you meant that Mac"
+    }
+
+    public enum RemoteRefusedCommand: Sendable {
+        case list
+        case background
+    }
+
+    public static func remoteRefusalMessage(_ command: RemoteRefusedCommand, context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
+        let cli = own.cliCommandName
+        let host = context.hostLabel
+        switch command {
+        case .list:
+            return "batty: `\(cli) list` is refused in a remote terminal on \(host): it would list \(own.appProductName)'s Sessions on \(host), not the ones the user is looking at in Batty on another Mac"
+        case .background:
+            return "batty: `\(cli) background` is refused in a remote terminal on \(host): backgrounds belong to the Batty the user is looking at on another Mac; set them there (Set Session Background…, a Pane's gear in the sidebar, or a Tab's Background…)"
+        }
+    }
+
+    /// No default environment, so a test can never read the runner's own.
+    public static func remoteRefusal(_ command: RemoteRefusedCommand, environment: [String: String], own: ServiceNames.Variant = ServiceNames.current) -> String? {
+        guard case let .remoteTerminal(context) = resolve(environment: environment, own: own) else { return nil }
+        return remoteRefusalMessage(command, context: context, own: own)
+    }
+
+    /// `batty ping`'s line; outside a remote terminal it is the historical text.
+    public static func pingLine(reachable: Bool, message: String?, environment: [String: String], own: ServiceNames.Variant = ServiceNames.current) -> String {
+        guard case let .remoteTerminal(context) = resolve(environment: environment, own: own) else {
+            guard reachable else { return "batty: broker unreachable" }
+            return message.map { "batty: broker reachable — \($0)" } ?? "batty: broker reachable"
+        }
+        let head = "batty: \(own.appProductName)'s broker on \(context.hostLabel)"
+        guard reachable else { return "\(head) is unreachable (remote terminal)" }
+        let line = "\(head) is reachable (remote terminal: not the Batty the user is looking at on another Mac)"
+        return message.map { "\(line) — \($0)" } ?? line
     }
 
     public static func remoteIDMessage(context: BelfryTerminalContext) -> String {

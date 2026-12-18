@@ -302,3 +302,65 @@ extension AgentContextNoteTests {
         #expect(AgentContextNote.remoteIDMessage(context: named).contains("t-0988abcd"))
     }
 }
+
+nonisolated struct AgentContextNoteRemoteRefusalTests {
+    static let belfry: [String: String] = ["TERM_PROGRAM": "Belfry", "BELFRY_TERMINAL_ID": "t-0996abcd", "BELFRY_HOST": "cameron", "BELFRY_SOCKET": "/tmp/x.sock"]
+    static let battyPane = AgentContextNoteTests.full.merging(belfry) { $1 }
+
+    @Test(arguments: [(ServiceNames.Variant.prod, "batty"), (.beta, "batty-beta")])
+    func remoteRefusalNamesTheHostAndTheCommand(own: ServiceNames.Variant, cli: String) throws {
+        let list = try #require(AgentContextNote.remoteRefusal(.list, environment: Self.belfry, own: own))
+        let background = try #require(AgentContextNote.remoteRefusal(.background, environment: Self.belfry, own: own))
+        for (message, verb) in [(list, "list"), (background, "background")] {
+            #expect(message.hasPrefix("batty: "))
+            #expect(message.contains("cameron"))
+            #expect(message.contains("`\(cli) \(verb)`"))
+            #expect(message.contains("another Mac"))
+        }
+        #expect(list.contains(own.appProductName))
+    }
+
+    @Test func remoteRefusalSaysThisServerWithoutAHost() throws {
+        let message = try #require(AgentContextNote.remoteRefusal(.list, environment: ["BELFRY_TERMINAL_ID": "t-0996abcd"]))
+        #expect(message.contains("this server"))
+    }
+
+    @Test func remoteRefusalIsNilOutsideARemoteTerminal() {
+        let foreign = Self.battyPane.merging([BattyContextEnvironment.bundleIDKey: "com.example.other"]) { $1 }
+        let environments: [[String: String]] = [[:], AgentContextNoteTests.full, Self.battyPane, foreign, ["TERM_PROGRAM": "Belfry"]]
+        for environment in environments {
+            #expect(AgentContextNote.remoteRefusal(.list, environment: environment) == nil)
+            #expect(AgentContextNote.remoteRefusal(.background, environment: environment) == nil)
+        }
+    }
+
+    @Test func remoteCommandWarningStartsWithItsPrefix() {
+        let context = BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")
+        let warning = AgentContextNote.remoteCommandWarning(context: context, own: .prod)
+        #expect(warning.hasPrefix(AgentContextNote.remoteCommandWarningPrefix))
+        #expect(warning == "batty: remote terminal on cameron: this acts on Batty on cameron, not on the Mac you are looking at")
+    }
+
+    @Test func pingLineUnchangedOutsideARemoteTerminal() {
+        for environment in [Self.battyPane, [:]] {
+            #expect(AgentContextNote.pingLine(reachable: true, message: "pong 1.6", environment: environment) == "batty: broker reachable — pong 1.6")
+            #expect(AgentContextNote.pingLine(reachable: true, message: nil, environment: environment) == "batty: broker reachable")
+            #expect(AgentContextNote.pingLine(reachable: false, message: nil, environment: environment) == "batty: broker unreachable")
+        }
+    }
+
+    @Test func pingLineNamesTheHostInARemoteTerminal() {
+        let own = ServiceNames.Variant.beta
+        let withMessage = AgentContextNote.pingLine(reachable: true, message: "pong 1.6", environment: Self.belfry, own: own)
+        let bare = AgentContextNote.pingLine(reachable: true, message: nil, environment: Self.belfry, own: own)
+        for line in [withMessage, bare] {
+            #expect(line.contains("cameron"))
+            #expect(line.contains(own.appProductName))
+            #expect(line.contains("remote terminal"))
+        }
+        #expect(withMessage.hasSuffix(" — pong 1.6"))
+        let unreachable = AgentContextNote.pingLine(reachable: false, message: nil, environment: Self.belfry, own: own)
+        #expect(unreachable.contains("cameron"))
+        #expect(unreachable.contains("unreachable"))
+    }
+}
