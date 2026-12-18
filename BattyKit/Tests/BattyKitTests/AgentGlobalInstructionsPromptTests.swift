@@ -17,14 +17,33 @@ nonisolated struct AgentGlobalInstructionsPromptTests {
 
     @Test func noteStartsWithTheHeadingAndTheEnvCheck() {
         let note = AgentGlobalInstructionsPrompt.note
-        #expect(note.hasPrefix("## Batty\n\nAt the start of a session, run `env | grep '^BATTY'`."))
+        #expect(note.hasPrefix("## Batty\n\nAt the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERMINAL_ID=)'`."))
         for key in ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID"] {
             #expect(note.contains(key))
         }
     }
 
     @Test func noteEndsWithTheIgnoreLine() {
-        #expect(AgentGlobalInstructionsPrompt.note.hasSuffix("If those variables are not set, you are not in Batty; ignore this section."))
+        #expect(AgentGlobalInstructionsPrompt.note.hasSuffix("If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section."))
+    }
+
+    @Test func envCheckPatternMatchesIdentityButNoSecrets() throws {
+        let regex = try NSRegularExpression(pattern: AgentGlobalInstructionsPrompt.envCheckPattern)
+        let lines = ["BATTY_PANE_ID=x", "BATTY_BUNDLE_ID=x", "BELFRY_HOST=cameron", "BELFRY_TERMINAL_ID=t1", "BELFRY_STATUS_SECRET=s", "BELFRY_CONTROL_SECRET=s", "BELFRY_SOCKET=/tmp/x", "TERM_PROGRAM=Belfry"]
+        let matched = lines.filter { regex.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+        #expect(matched == Array(lines.prefix(4)))
+    }
+
+    @Test func noteTellsARemoteTerminalAgentNotToDriveThatMacsBatty() throws {
+        let note = AgentGlobalInstructionsPrompt.note
+        let lines = note.components(separatedBy: "\n")
+        let guidance = try #require(lines.firstIndex(of: AgentContextNote.remoteTerminalGuidance))
+        let lastRule = try #require(lines.lastIndex { AgentContextNote.ruleLines(cliName: "batty").contains($0) })
+        let ignore = try #require(lines.firstIndex(of: AgentGlobalInstructionsPrompt.ignoreLine))
+        #expect(lastRule < guidance)
+        #expect(guidance < ignore)
+        #expect(note.contains("BELFRY_TERMINAL_ID"))
+        #expect(note.contains("belfry context"))
     }
 
     @Test func noteCarriesEverySharedRuleLine() {

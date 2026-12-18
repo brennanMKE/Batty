@@ -71,7 +71,7 @@ public nonisolated enum AgentPluginTree {
                 "mcpServers": [pluginName: AgentMCPConfigSnippets.mcpServersEntry(command: cliCommand).foundation],
             ])),
             File(path: "\(pluginName)/hooks/hooks.json", data: try jsonData([
-                "description": "Tell Claude Code it is running in a Batty Pane, and which one.",
+                "description": "Tell Claude Code whether it is running in a Batty Pane, and which one, or in a remote terminal.",
                 "hooks": ["SessionStart": [[
                     "hooks": [[
                         "type": "command",

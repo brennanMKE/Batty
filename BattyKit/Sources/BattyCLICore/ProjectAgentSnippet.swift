@@ -14,6 +14,8 @@ public nonisolated enum ProjectAgentSnippet {
 
         This project is often worked on inside Batty (macOS terminal multiplexer). When `BATTY_PANE_ID` is set you are in a Batty Pane; drive Batty with `batty` (`batty-beta` in Batty Beta) — run `batty capabilities` first.
 
+        \(AgentContextNote.remoteTerminalGuidance)
+
         \(AgentContextNote.ruleLines(cliName: "batty").joined(separator: "\n"))
         \(endMarker)
         """

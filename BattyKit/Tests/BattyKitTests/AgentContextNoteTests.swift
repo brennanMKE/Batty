@@ -280,6 +280,20 @@ extension AgentContextNoteTests {
         #expect(note.count < 700)
     }
 
+    @Test(arguments: [(ServiceNames.Variant.prod, "batty"), (.beta, "batty-beta")])
+    func remoteNotePointsAtBelfryContext(own: ServiceNames.Variant, cliName: String) throws {
+        let plain = try #require(AgentContextNote.render(environment: NoteBelfryFixture.env, cliName: cliName, json: false, own: own).stdout)
+        #expect(plain.contains("belfry context"))
+        let object = try keys(AgentContextNote.render(environment: NoteBelfryFixture.env, cliName: cliName, json: true, own: own).stdout)
+        #expect((object["note"] as? String)?.contains("belfry context") == true)
+    }
+
+    @Test func inBattyNoteNeverMentionsBelfry() throws {
+        let note = try #require(AgentContextNote.render(environment: NoteBelfryFixture.merged(Self.full), cliName: "batty", json: false).stdout)
+        #expect(!note.contains("belfry context"))
+        #expect(!note.contains("remote terminal"))
+    }
+
     @Test func remoteNoteSaysNewStillStartsTheApp() {
         let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty", own: .prod).joined(separator: "\n")
         #expect(note.contains("Except `new`, they don't start it there if it isn't running."))

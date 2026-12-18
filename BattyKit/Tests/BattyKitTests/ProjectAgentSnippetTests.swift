@@ -94,4 +94,21 @@ nonisolated struct ProjectAgentSnippetTests {
         #expect(ProjectAgentSnippet.block.hasPrefix(ProjectAgentSnippet.beginMarker))
         #expect(ProjectAgentSnippet.block.hasSuffix(ProjectAgentSnippet.endMarker))
     }
+
+    @Test func blockCarriesTheRemoteTerminalGuidance() throws {
+        let block = ProjectAgentSnippet.block
+        let guidance = try #require(block.range(of: AgentContextNote.remoteTerminalGuidance))
+        let firstRule = try #require(block.range(of: AgentContextNote.ruleLines(cliName: "batty")[0]))
+        #expect(guidance.upperBound <= firstRule.lowerBound)
+    }
+
+    @Test func rerunUpgradesAnOldBlockToTheRemoteAwareOne() throws {
+        let before = "# Project\n\nUser rules stay.\n\n"
+        let after = "\n\n## Later\nMore user text\n"
+        let oldBlock = ProjectAgentSnippet.beginMarker + "\n## Batty\n\nThis project is often worked on inside Batty (macOS terminal multiplexer). When `BATTY_PANE_ID` is set you are in a Batty Pane; drive Batty with `batty` (`batty-beta` in Batty Beta) — run `batty capabilities` first.\n\n- Use `batty notify` to get the user's attention.\n" + ProjectAgentSnippet.endMarker
+        #expect(!oldBlock.contains(AgentContextNote.remoteTerminalGuidance))
+        let result = try ProjectAgentSnippet.apply(to: before + oldBlock + after)
+        #expect(result == before + ProjectAgentSnippet.block + after)
+        #expect(result.contains(AgentContextNote.remoteTerminalGuidance))
+    }
 }

@@ -343,6 +343,11 @@ extension MCPInstructionsTests {
         #expect(!text.contains("act on this Pane"))
     }
 
+    @Test func remoteTerminalInstructionsPointAtBelfryContext() {
+        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
+        #expect(text.contains("belfry context"))
+    }
+
     @Test(arguments: [false, true])
     func remoteTerminalBacktickedNamesAreKnown(allGroups: Bool) {
         let catalog = catalog()
