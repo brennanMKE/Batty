@@ -94,6 +94,9 @@ public final class RemoteTabModel {
     /// Called from `apply` when `observedGrid` changes.
     @ObservationIgnored var onObservedGridChange: (@MainActor (TerminalGrid?) -> Void)?
     @ObservationIgnored private var displaysAsObserver = false
+    @ObservationIgnored private let localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint?
+    /// Read only, never computed, from `statusLine` and the strip: those run in view bodies.
+    @ObservationIgnored private(set) var currentHint: RemoteLocalNetworkHint?
     @ObservationIgnored private var slotResolutionWaiters: [@MainActor (SlotResolution?) -> Void] = []
 
     /// `terminalID` is the terminal an attach or restore already names, so a
@@ -101,8 +104,10 @@ public final class RemoteTabModel {
     /// `knownDescription` is the terminal's description as the Remote
     /// Terminals list knows it, so a Reconnect Tab is titled at once.
     init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, terminalID: String? = nil, clock: any SchedulingClock = SystemClock(),
-         knownDescription: String? = nil) {
+         knownDescription: String? = nil,
+         localNetworkHint: @escaping @MainActor (String) -> RemoteLocalNetworkHint? = { _ in nil }) {
         self.server = server
+        self.localNetworkHint = localNetworkHint
         self.requestedWorkingDirectory = requestedWorkingDirectory
         self.terminalID = terminalID
         self.clock = clock
@@ -123,7 +128,7 @@ public final class RemoteTabModel {
     /// The strip for `state`; an ended Tab whose Forget failed says why.
     private func strip(for state: RemoteConnectionState) -> String {
         if case .ended = state, let forgetError { return RemoteTabStatusText.forgetText(forgetError, server: server.name) }
-        return RemoteTabStatusText.strip(state, server: server.name)
+        return RemoteTabStatusText.strip(state, server: server.name, hint: currentHint)
     }
 
     /// Calls `body` once with the server-reported folder, once the stream is
@@ -164,7 +169,7 @@ public final class RemoteTabModel {
     public var statusLine: String {
         RemoteTabStatusText.statusLine(
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
-            takeControlError: takeControlError, control: control, forgetError: forgetError)
+            takeControlError: takeControlError, control: control, forgetError: forgetError, hint: currentHint)
     }
 
     /// What the terminal is for (its Belfry description), ready to show; nil
@@ -311,6 +316,10 @@ public final class RemoteTabModel {
         let missedOutput = snapshot.missedOutput.flatMap { $0 != lastMissedOutput ? $0 : nil }
         if let missedOutput { lastMissedOutput = missedOutput }
         if connection != snapshot.connection {
+            switch snapshot.connection {
+            case .unreachable, .stopped: currentHint = localNetworkHint(server.pin)
+            default: currentHint = nil
+            }
             connection = snapshot.connection
             updateStrip()
             if case .stopped(.createFailed(let error)) = connection,

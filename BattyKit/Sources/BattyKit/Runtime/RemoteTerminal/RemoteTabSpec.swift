@@ -16,6 +16,7 @@ public struct RemoteTabSpec {
     /// The description the Remote Terminals list knows for an attach or
     /// restore, so the Tab is titled before any frame arrives.
     var knownDescription: String? = nil
+    var localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint? = { RemoteLocalNetworkHint.forServer(pin: $0) }
 
     public init(server: RemoteServerRef, request: RemoteTerminalRequest) {
         self.server = server

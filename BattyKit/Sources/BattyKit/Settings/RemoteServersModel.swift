@@ -92,6 +92,7 @@ final class RemoteServersModel {
     @ObservationIgnored private let directory: RemoteServerDirectory
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored let signIn: AccountSignInStore
+    @ObservationIgnored private let tailscaleInstalled: () -> Bool
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
@@ -100,9 +101,11 @@ final class RemoteServersModel {
         localHostName: String? = nil,
         directory: RemoteServerDirectory = .shared,
         defaults: UserDefaults = .standard,
-        signIn: AccountSignInStore = .shared
+        signIn: AccountSignInStore = .shared,
+        tailscaleInstalled: @escaping () -> Bool = { TailscaleExecutableLocator.locate() != nil }
     ) {
         self.signIn = signIn
+        self.tailscaleInstalled = tailscaleInstalled
         self.directory = directory
         self.defaults = defaults
         self.defaultPin = RemoteCreateMemory.defaultServerPin(defaults)
@@ -178,7 +181,7 @@ final class RemoteServersModel {
             case .failure(let error):
                 access[pin] = nil
                 usage[pin] = nil
-                errors[pin] = Self.message(for: error, call: .device(GatewayServerTarget(pin: pin)), serverName: name)
+                errors[pin] = Self.message(for: error, call: .device(GatewayServerTarget(pin: pin)), serverName: name, hint: hint(pin: pin))
             }
         }
         if self.access != access { self.access = access }
@@ -306,7 +309,7 @@ final class RemoteServersModel {
                 checkResults[pin] = .failed("The background helper sent an unexpected reply.")
             }
         } catch {
-            checkResults[pin] = .failed(Self.message(for: error, call: call, serverName: shortName(pin: pin)))
+            checkResults[pin] = .failed(Self.message(for: error, call: call, serverName: shortName(pin: pin), hint: hint(pin: pin)))
         }
     }
 
@@ -360,7 +363,11 @@ final class RemoteServersModel {
         servers.first { $0.pin == pin }?.shortName ?? RemoteTerminalError.genericServerName
     }
 
-    static func message(for error: GatewayCallError, call: GatewayCall, serverName: String) -> String {
-        RemoteTerminalError(error, operation: RemoteOperation(call), serverName: serverName).message
+    static func message(for error: GatewayCallError, call: GatewayCall, serverName: String, hint: RemoteLocalNetworkHint? = nil) -> String {
+        RemoteTerminalError(error, operation: RemoteOperation(call), serverName: serverName).explaining(hint, serverName: serverName).message
+    }
+
+    private func hint(pin: String) -> RemoteLocalNetworkHint? {
+        RemoteLocalNetworkHint.forServer(pin: pin, directory: directory, tailscaleInstalled: tailscaleInstalled)
     }
 }

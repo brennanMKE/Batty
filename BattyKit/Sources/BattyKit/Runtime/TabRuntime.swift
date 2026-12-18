@@ -305,7 +305,7 @@ public final class TabRuntime: Identifiable {
             case .create, .projectSlot: nil
             }
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock,
-                                       knownDescription: remote.knownDescription)
+                                       knownDescription: remote.knownDescription, localNetworkHint: remote.localNetworkHint)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
                 knownDescription: remote.knownDescription

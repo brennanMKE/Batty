@@ -880,3 +880,33 @@ struct RemoteTabModelTests {
         #expect(gone.dimsScreen)
     }
 }
+
+@MainActor
+struct RemoteTabLocalNetworkHintTests {
+    static let hint = RemoteLocalNetworkHint(host: "brennan-mac-mini-m4.local", suggestsTailscale: false)
+
+    private func snapshot(_ connection: RemoteConnectionState) -> RemoteTerminalSnapshot {
+        RemoteTerminalSnapshot(terminalID: "t1", connection: connection)
+    }
+
+    @Test func unreachableStripExplainsTheServersLocalOnlyAddress() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock(),
+                                   localNetworkHint: { $0 == "aa" ? Self.hint : nil })
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        model.apply(snapshot(.unreachable))
+        let parked = "gordon isn't reachable on this network. Its address, brennan-mac-mini-m4.local, works only on the same local network. Batty will reconnect when the network changes."
+        #expect(model.stripText == parked)
+        #expect(model.statusLine == parked)
+    }
+
+    @Test func liveTabDoesNotAskForAHint() {
+        var asks = 0
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock(),
+                                   localNetworkHint: { _ in asks += 1; return Self.hint })
+        model.apply(snapshot(.connecting))
+        model.apply(snapshot(.live(.controller)))
+        #expect(asks == 0)
+        model.apply(snapshot(.unreachable))
+        #expect(asks == 1)
+    }
+}

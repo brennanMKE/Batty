@@ -463,3 +463,38 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect((0...7).map(RemoteRetryPolicy.backoffDelay(attempt:)) == [1, 2, 4, 8, 16, 30, 30, 30])
     }
 }
+
+extension RemoteTerminalErrorTests {
+    static let localHint = RemoteLocalNetworkHint(host: "brennan-mac-mini-m4.local", suggestsTailscale: false)
+
+    @Test func unreachableExplainsALocalOnlyAddress() {
+        let plain = RemoteTerminalError(.transport(domain: NSURLErrorDomain, code: -1004, message: "refused"), operation: .info, serverName: "cameron")
+        let explained = plain.explaining(Self.localHint, serverName: "cameron")
+        #expect(explained.message == "Can't reach cameron. Its address, brennan-mac-mini-m4.local, works only on the same local network.")
+        #expect(explained.kind == plain.kind)
+        #expect(explained.category == plain.category)
+        #expect(explained.remedy == plain.remedy)
+        #expect(explained.retry == plain.retry)
+        #expect(explained.detail == plain.detail)
+    }
+
+    @Test func unreachablePOSIXErrorIsExplainedToo() {
+        let explained = map(.transport(domain: NSPOSIXErrorDomain, code: Int(ECONNRESET), message: "")).explaining(Self.localHint, serverName: "gordon")
+        #expect(explained.message == "Can't reach gordon. Its address, brennan-mac-mini-m4.local, works only on the same local network.")
+    }
+
+    @Test func explainingLeavesOtherKindsUnchanged() {
+        let identity = map(.transport(domain: NSURLErrorDomain, code: -1202, message: ""))
+        #expect(identity.kind == .serverIdentity)
+        #expect(identity.explaining(Self.localHint, serverName: "gordon") == identity)
+        let notPaired = map(.notPaired(pin: "aa"))
+        #expect(notPaired.kind == .notPaired)
+        #expect(notPaired.explaining(Self.localHint, serverName: "gordon") == notPaired)
+    }
+
+    @Test func explainingWithoutAHintKeepsCantReach() {
+        let plain = map(.transport(domain: NSURLErrorDomain, code: -1004, message: ""))
+        #expect(plain.explaining(nil, serverName: "gordon") == plain)
+        #expect(plain.message == "Can't reach gordon.")
+    }
+}
