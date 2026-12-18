@@ -15,6 +15,25 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-1">
+            <h2>1.6.1 — 2026-12-17</h2>
+            <p class="meta">Status views work for remote terminals, remote terminals reconnect over Tailscale away from home, and Open Project on Remote is easier to use.</p>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Status views for remote terminals.</strong> With the Remote Terminals preview on and a server paired, Git
+                Status and Process Status split from a remote Tab now show that Mac's data instead of "Can't Read &hellip; Yet". A new
+                Logs Pane shows a Mac's unified log as it is written, on this Mac or a server (Open View &rarr; Logs). Some items need a
+                newer Belfry: Load Earlier Records says so, and a server's Git Status has no refresh button. (#0972)</li>
+                <li><strong>Remote terminals reconnect over Tailscale.</strong> A server paired over Bonjour was known only by its
+                <code>.local</code> name, so away from that network its terminals never reconnected, even when Tailscale could reach
+                it. When Tailscale is running, Batty now also tries the server's Tailscale address, and pairing saves both addresses.
+                Every address still has to pass the pairing check. (#0982)</li>
+                <li><strong>Open Project on Remote.</strong> File &rarr; Open Project on Server is now Open Project on Remote, and its
+                submenu lists Projects by name. (#0977)</li>
+                <li><strong>Faster recovery after an update.</strong> When a stale terminal helper from another copy of Batty blocked
+                the connection, Batty waited about 19 seconds before replacing it. It now replaces it right away. (#0970)</li>
+            </ul>
+        </article>
         <article id="v1-6-0">
             <h2>1.6.0 — 2026-12-17</h2>
             <p class="meta">Terminals that keep running when Batty quits, crashes or updates, on by default and switchable in Settings, and an optional preview of Remote Terminals, off until you turn it on, which opens terminals running on another Mac in Tabs beside your own. Plus color and symbol picks for Sessions, and fixes.</p>
