@@ -1,5 +1,6 @@
 // AppConnectDance.swift
 
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 import os
@@ -111,7 +112,9 @@ nonisolated enum AppConnectDance {
     /// `resolveAppBundle`/`launch`/`isAppRunning` (#0361): without them, no
     /// test can drive this past the initial broker round trip without a
     /// live `BattyBroker` Mach service, or without actually sleeping out
-    /// the poll bound (#0365).
+    /// the poll bound (#0365). `environment` and `warn` let a test drive the
+    /// remote-terminal path (a Belfry shell warns, and never launches the
+    /// app) without reading the runner's own environment or writing stderr.
     static func resolveEndpoint(
         brokerTimeout: TimeInterval = 3.0,
         pollTimeout: TimeInterval = 1.0,
@@ -124,8 +127,16 @@ nonisolated enum AppConnectDance {
         resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolveTarget() },
         launch: (URL) -> Bool = { AppLauncher.launch(bundleURL: $0) },
         isAppRunning: (URL) -> Bool = { RunningAppChecker.isRunning(atBundleURL: $0) },
-        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        warn: (String) -> Void = { fputs($0 + "\n", stderr) }
     ) -> Swift.Result<NSXPCListenerEndpoint, Failure> {
+        var remote: BelfryTerminalContext?
+        if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) {
+            remote = context
+            logger.notice("resolveEndpoint: remote terminal on \(context.hostLabel, privacy: .public)")
+            warn(AgentContextNote.remoteCommandWarning(context: context))
+        }
         switch fetchEndpoint(brokerTimeout) {
         case .unreachable:
             logger.notice("resolveEndpoint -> broker unreachable")
@@ -171,6 +182,11 @@ nonisolated enum AppConnectDance {
         let appAlreadyRunning = isAppRunning(bundleURL)
         switch NoEndpointRegisteredDecision.action(isAppRunning: appAlreadyRunning) {
         case .launchAndPoll:
+            if let remote {
+                logger.notice("resolveEndpoint -> remote terminal, not launching the app")
+                warn(AgentContextNote.remoteNotRunningMessage(context: remote))
+                return .failure(.appUnavailable)
+            }
             logger.info("resolveEndpoint: no app registered and none running at \(bundleURL.path, privacy: .public), launching")
             guard launch(bundleURL) else {
                 // Short-circuits rather than burning the full poll bound: a

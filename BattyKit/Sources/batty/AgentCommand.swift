@@ -120,7 +120,7 @@ extension AgentInstallCommand: CapabilitiesDescribable {
     }
 }
 
-/// `batty agent context`: tells an AI agent it is in a Batty Pane, from `BATTY_*` alone.
+/// `batty agent context`: tells an AI agent it is in a Batty Pane, from `BATTY_*` alone, or in a remote terminal, from `BELFRY_*`.
 struct AgentContextCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "context",

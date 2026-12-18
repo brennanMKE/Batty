@@ -1,5 +1,6 @@
 // AppConnectDanceTests.swift
 
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 import Testing
@@ -78,7 +79,8 @@ struct AppConnectDanceTests {
                 isAppRunningCalls += 1
                 return false
             },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         expectFailure(result, .brokerUnreachable)
@@ -99,7 +101,8 @@ struct AppConnectDanceTests {
                 launchCalls += 1
                 return true
             },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         expectSuccess(result, isIdenticalTo: endpoint)
@@ -123,7 +126,8 @@ struct AppConnectDanceTests {
                 return true
             },
             isAppRunning: { _ in true },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         #expect(launchCalls == 0)
@@ -151,7 +155,8 @@ struct AppConnectDanceTests {
                 return true
             },
             isAppRunning: { _ in true },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         #expect(launchCalls == 0)
@@ -178,7 +183,8 @@ struct AppConnectDanceTests {
                 return true
             },
             isAppRunning: { _ in false },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         #expect(launchedURLs == [fakeBundleURL])
@@ -193,7 +199,8 @@ struct AppConnectDanceTests {
             resolveAppBundle: { .success(fakeBundleURL) },
             launch: { _ in true },
             isAppRunning: { _ in false },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         expectFailure(result, .appUnavailable)
@@ -217,7 +224,8 @@ struct AppConnectDanceTests {
                 isAppRunningCalls += 1
                 return false
             },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         #expect(isAppRunningCalls == 0)
@@ -244,7 +252,8 @@ struct AppConnectDanceTests {
             resolveAppBundle: { .success(fakeBundleURL) },
             launch: { _ in false },
             isAppRunning: { _ in false },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         #expect(fetchCallCount == 1)
@@ -273,7 +282,8 @@ struct AppConnectDanceTests {
             resolveAppBundle: { .success(fakeBundleURL) },
             launch: { _ in true },
             isAppRunning: { _ in false },
-            sleep: { sleepsSeen.append($0) }
+            sleep: { sleepsSeen.append($0) },
+            environment: [:]
         )
 
         expectFailure(result, .appUnavailable)
@@ -315,7 +325,8 @@ struct AppConnectDanceTests {
                 return true
             },
             isAppRunning: { _ in true },
-            sleep: { sleepsSeen.append($0) }
+            sleep: { sleepsSeen.append($0) },
+            environment: [:]
         )
 
         expectFailure(result, .appRunningUnregistered)
@@ -359,7 +370,8 @@ struct AppConnectDanceTests {
             resolveAppBundle: { .success(fakeBundleURL) },
             launch: { _ in true },
             isAppRunning: { _ in true },
-            sleep: { _ in }
+            sleep: { _ in },
+            environment: [:]
         )
 
         expectSuccess(result, isIdenticalTo: endpoint)
@@ -387,11 +399,130 @@ struct AppConnectDanceTests {
                 checkedURLs.append(url)
                 return url.path == runningURL.path
             },
-            sleep: neverSleeps
+            sleep: neverSleeps,
+            environment: [:]
         )
 
         #expect(launchCalls == 0)
         #expect(checkedURLs.map(\.path) == [runningURL.path])
         expectFailure(result, .appRunningUnregistered)
+    }
+
+    // MARK: - Remote terminal (#0988)
+
+    private static let belfry: [String: String] = [
+        "TERM_PROGRAM": "Belfry",
+        "BELFRY_TERMINAL_ID": "t-0988abcd",
+        "BELFRY_HOST": "cameron",
+        "BELFRY_SOCKET": "/tmp/x.sock",
+    ]
+    private static let remote = BelfryTerminalContext(terminalID: "t-0988abcd", host: "cameron")
+
+    @Test func remoteTerminalNeverLaunchesWhenAppNotRunning() {
+        var launchedURLs: [URL] = []
+        var fetchCalls = 0
+        var warnings: [String] = []
+
+        let result = AppConnectDance.resolveEndpoint(
+            pollMaxAttempts: 5,
+            pollInterval: 0,
+            fetchEndpoint: { _ in
+                fetchCalls += 1
+                return .endpoint(nil)
+            },
+            resolveAppBundle: { .success(fakeBundleURL) },
+            launch: { url in
+                launchedURLs.append(url)
+                return true
+            },
+            isAppRunning: { _ in false },
+            sleep: neverSleeps,
+            environment: Self.belfry,
+            warn: { warnings.append($0) }
+        )
+
+        expectFailure(result, .appUnavailable)
+        #expect(launchedURLs.isEmpty)
+        #expect(fetchCalls == 1)
+        #expect(warnings == [AgentContextNote.remoteCommandWarning(context: Self.remote), AgentContextNote.remoteNotRunningMessage(context: Self.remote)])
+    }
+
+    @Test func remoteTerminalWarnsAndUsesARegisteredEndpoint() {
+        let endpoint = Self.fakeEndpoint()
+        var warnings: [String] = []
+
+        let result = AppConnectDance.resolveEndpoint(
+            fetchEndpoint: { _ in .endpoint(endpoint) },
+            launch: { _ in
+                Issue.record("must not launch")
+                return true
+            },
+            sleep: neverSleeps,
+            environment: Self.belfry,
+            warn: { warnings.append($0) }
+        )
+
+        expectSuccess(result, isIdenticalTo: endpoint)
+        #expect(warnings == [AgentContextNote.remoteCommandWarning(context: Self.remote)])
+    }
+
+    @Test func remoteTerminalStillWaitsForARunningUnregisteredApp() {
+        let endpoint = Self.fakeEndpoint()
+        var fetchCalls = 0
+        var launchCalls = 0
+
+        let result = AppConnectDance.resolveEndpoint(
+            reregistrationPollMaxAttempts: 3,
+            reregistrationPollInterval: 0,
+            fetchEndpoint: { _ in
+                fetchCalls += 1
+                return fetchCalls <= 1 ? .endpoint(nil) : .endpoint(endpoint)
+            },
+            resolveAppBundle: { .success(fakeBundleURL) },
+            launch: { _ in
+                launchCalls += 1
+                return true
+            },
+            isAppRunning: { _ in true },
+            sleep: neverSleeps,
+            environment: Self.belfry,
+            warn: { _ in }
+        )
+
+        expectSuccess(result, isIdenticalTo: endpoint)
+        #expect(launchCalls == 0)
+    }
+
+    @Test func battyPaneInsideBelfryStillLaunches() {
+        var launchedURLs: [URL] = []
+        let endpoint = Self.fakeEndpoint()
+        var fetchCalls = 0
+        var warnings: [String] = []
+        var environment = Self.belfry
+        environment["BATTY_SESSION_ID"] = "11111111-1111-1111-1111-111111111111"
+        environment["BATTY_TAB_ID"] = "22222222-2222-2222-2222-222222222222"
+        environment["BATTY_PANE_ID"] = "33333333-3333-3333-3333-333333333333"
+
+        let result = AppConnectDance.resolveEndpoint(
+            pollMaxAttempts: 5,
+            pollInterval: 0,
+            fetchEndpoint: { _ in
+                fetchCalls += 1
+                return fetchCalls <= 1 ? .endpoint(nil) : .endpoint(endpoint)
+            },
+            resolveAppBundle: { .success(fakeBundleURL) },
+            launch: { url in
+                launchedURLs.append(url)
+                return true
+            },
+            isAppRunning: { _ in false },
+            sleep: neverSleeps,
+            environment: environment,
+            warn: { warnings.append($0) }
+        )
+
+        #expect(launchedURLs == [fakeBundleURL])
+        expectSuccess(result, isIdenticalTo: endpoint)
+        #expect(warnings.isEmpty)
     }
 }

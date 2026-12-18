@@ -99,6 +99,8 @@ nonisolated enum MCPInstructions {
             lines.append("Tools given no Session, Tab or Pane act on this Pane, except the close tools, which need an id or `self: true`.")
         case .notInBatty:
             lines = [outside]
+        case let .remoteTerminal(context):
+            lines = AgentContextNote.remoteTerminalLines(context: context, cliName: cliName, own: own)
         case let .incomplete(description):
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }

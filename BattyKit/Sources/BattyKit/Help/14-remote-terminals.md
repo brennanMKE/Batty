@@ -138,6 +138,7 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.
 - `batty tab close` and `batty pane close` on a remote Tab disconnect; the terminal keeps running.
+- Inside a remote terminal, `batty` (if installed on the server) controls the server's Batty, not yours. `batty agent context` and the MCP server's instructions tell an agent it is in a remote terminal, `batty id` says it has no Batty ids, and commands that talk to Batty print a warning naming the server and don't start Batty there. `batty new` (and `batty <path>`) still opens Batty on the server without a warning, and `batty ping` doesn't warn.
 
 Every command takes `--server` with a short name, a full host name, or at least 8 characters of the server's key pin. Without it, `list` and `usage` cover every server, `open` picks the server New Remote Terminal would, and the others find the terminal on any server.
 

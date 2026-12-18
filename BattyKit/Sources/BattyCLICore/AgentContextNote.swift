@@ -40,6 +40,7 @@ public nonisolated enum AgentContextNote {
         case inBatty(BattyIdentityContext)
         case otherApp(bundleID: String)
         case notInBatty
+        case remoteTerminal(BelfryTerminalContext)
         case incomplete(String)
     }
 
@@ -53,6 +54,9 @@ public nonisolated enum AgentContextNote {
             return .inBatty(context)
         case let .failure(error):
             if case let .missing(keys) = error, Set(keys) == Set(BattyContextEnvironmentKey.allCases) {
+                if let remote = BelfryTerminalContext.detect(in: environment) {
+                    return .remoteTerminal(remote)
+                }
                 return .notInBatty
             }
             return .incomplete(error.description)
@@ -76,6 +80,29 @@ public nonisolated enum AgentContextNote {
         ]
     }
 
+    /// The note for a remote terminal Belfry spawned: this CLI drives the
+    /// server's app, not the Batty the user is looking at.
+    public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
+        let host = context.hostLabel
+        let app = own.appProductName
+        return [
+            "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user is looking at it in Batty on another Mac.",
+            "`\(cliName)` here controls \(app) on \(host), not the user's Batty: its commands and tools act on that Mac's focused Session, Tab or Pane, and nothing they open or show appears where the user is looking. Use them only when the user asks for \(app) on \(host). Except `new`, they don't start it there if it isn't running.",
+        ]
+    }
+
+    public static func remoteCommandWarning(context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
+        "batty: remote terminal on \(context.hostLabel): this acts on \(own.appProductName) on \(context.hostLabel), not on the Mac you are looking at"
+    }
+
+    public static func remoteNotRunningMessage(context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
+        "batty: \(own.appProductName) isn't running on \(context.hostLabel), and a remote terminal doesn't start it; open it on \(context.hostLabel) if you meant that Mac"
+    }
+
+    public static func remoteIDMessage(context: BelfryTerminalContext) -> String {
+        "batty: this is a remote terminal on \(context.hostLabel) (BELFRY_TERMINAL_ID \(context.terminalID)), not a Batty Pane, so it has no Batty ids"
+    }
+
     public struct Payload: Codable, Equatable, Sendable {
         public var inBatty: Bool
         public var otherApp: String?
@@ -85,6 +112,9 @@ public nonisolated enum AgentContextNote {
         public var paneID: UUID?
         public var cli: String?
         public var note: String?
+        public var remoteTerminal: Bool?
+        public var belfryHost: String?
+        public var belfryTerminalID: String?
     }
 
     public struct Output: Equatable, Sendable {
@@ -110,6 +140,10 @@ public nonisolated enum AgentContextNote {
         case let .inBatty(context):
             if !json { return Output(stdout: text(context: context, cliName: cliName), stderr: nil) }
             payload = Payload(inBatty: true, sessionID: context.sessionID, tabID: context.tabID, paneID: context.paneID, cli: cliName, note: text(context: context, cliName: cliName))
+        case let .remoteTerminal(context):
+            let note = remoteTerminalLines(context: context, cliName: cliName, own: own).joined(separator: "\n")
+            if !json { return Output(stdout: note, stderr: nil) }
+            payload = Payload(inBatty: false, cli: cliName, note: note, remoteTerminal: true, belfryHost: context.host, belfryTerminalID: context.terminalID)
         case .notInBatty:
             if !json { return Output(stdout: nil, stderr: nil) }
             payload = Payload(inBatty: false)
