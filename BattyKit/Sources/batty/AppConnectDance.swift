@@ -1,5 +1,6 @@
 // AppConnectDance.swift
 
+import ArgumentParser
 import BattyCLICore
 import BattyXPCCore
 import Foundation
@@ -13,6 +14,19 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// back the endpoint for the caller to connect to directly. The broker is
 /// out of the path after this returns.
 nonisolated enum AppConnectDance {
+    /// Throws `ExitCode.failure` after reporting why, when a verb that would
+    /// mislead from a remote terminal runs in one.
+    static func refuseInRemoteTerminal(
+        _ command: AgentContextNote.RemoteRefusedCommand,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        report: (String) -> Void = { fputs($0 + "\n", stderr) }
+    ) throws {
+        guard let message = AgentContextNote.remoteRefusal(command, environment: environment) else { return }
+        logger.notice("refuseInRemoteTerminal: refused \(String(describing: command), privacy: .public)")
+        report(message)
+        throw ExitCode.failure
+    }
+
     enum Failure: Error, Equatable {
         /// The broker's own Mach service didn't answer — agent not
         /// registered, or `SMAppService`'s `requiresApproval` state.

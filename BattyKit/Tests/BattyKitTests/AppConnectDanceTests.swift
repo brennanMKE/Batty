@@ -1,5 +1,6 @@
 // AppConnectDanceTests.swift
 
+import ArgumentParser
 import BattyCLICore
 import BattyXPCCore
 import Foundation
@@ -524,5 +525,28 @@ struct AppConnectDanceTests {
         #expect(launchedURLs == [fakeBundleURL])
         expectSuccess(result, isIdenticalTo: endpoint)
         #expect(warnings.isEmpty)
+    }
+}
+
+extension AppConnectDanceTests {
+    @Test func refuseInRemoteTerminalThrowsAndReports() {
+        var reports: [String] = []
+        #expect(throws: ExitCode.failure) {
+            try AppConnectDance.refuseInRemoteTerminal(.list, environment: AgentContextNoteRemoteRefusalTests.belfry) { reports.append($0) }
+        }
+        let context = BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")
+        #expect(reports == [AgentContextNote.remoteRefusalMessage(.list, context: context)])
+    }
+
+    @Test func refuseInRemoteTerminalPassesABattyPane() throws {
+        var reports: [String] = []
+        try AppConnectDance.refuseInRemoteTerminal(.list, environment: AgentContextNoteRemoteRefusalTests.battyPane) { reports.append($0) }
+        #expect(reports.isEmpty)
+    }
+
+    @Test func refuseInRemoteTerminalPassesOutsideBelfry() throws {
+        var reports: [String] = []
+        try AppConnectDance.refuseInRemoteTerminal(.background, environment: [:]) { reports.append($0) }
+        #expect(reports.isEmpty)
     }
 }

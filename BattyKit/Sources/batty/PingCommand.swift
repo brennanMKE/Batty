@@ -1,6 +1,7 @@
 // PingCommand.swift
 
 import ArgumentParser
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 
@@ -12,15 +13,13 @@ struct PingCommand: ParsableCommand {
 
     nonisolated func run() throws {
         let outcome = BrokerPingClient.ping(timeout: 3.0)
+        let environment = ProcessInfo.processInfo.environment
+        let line = AgentContextNote.pingLine(reachable: outcome.reachable, message: outcome.message, environment: environment)
         guard outcome.reachable else {
-            fputs("batty: broker unreachable\n", stderr)
+            fputs(line + "\n", stderr)
             throw ExitCode(XPCExitCode.brokerUnreachable)
         }
-        if let message = outcome.message {
-            print("batty: broker reachable — \(message)")
-        } else {
-            print("batty: broker reachable")
-        }
+        print(line)
     }
 }
 
