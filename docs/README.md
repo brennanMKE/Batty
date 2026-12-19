@@ -14,6 +14,10 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
 - [`beta-diagnostics.md`](beta-diagnostics.md) — the user-facing guide to
   `tools/collect-beta-diagnostics.sh` (#0842): how to collect a redacted Batty
   Beta diagnostics archive after a bug, what it collects and never collects.
+- [`release-credentials-backup.md`](release-credentials-backup.md) — runbook
+  for backing up the release credentials from cameron
+  (`export-release-credentials.sh`), where each credential lives today, how
+  to check a notary profile, and fixing the pre-#0816 `Batty-notary` name.
 - [`ui-testing-vm.md`](ui-testing-vm.md) — why `BattyUITests` only ever runs
   inside a disposable Tart VM (#0412, mitigating #0409's external-XCUITest
   crash of the user's running Prod Batty), the golden image and its
