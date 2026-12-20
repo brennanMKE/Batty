@@ -54,7 +54,7 @@ public enum SettingsPreference {
         defaults.bool(forKey: remoteAgentControlKey)
     }
 
-    /// The single gate every remote-views site checks: the Beta-only
+    /// The single gate every remote-views site checks: the
     /// `remoteViews` flag, the remote terminals gate (its flag and opt-in) and
     /// at least one paired server. With it closed every view is local.
     public static func remoteViewsEnabled(flags: FeatureFlags, defaults: UserDefaults, hasPairedServer: Bool) -> Bool {

@@ -93,7 +93,7 @@ struct ProjectWriteOptions: ParsableArguments {
     @Option(name: .long, help: "A startup command for the next terminal Tab in slot order. Repeatable. Commands still need the user's approval at the first open.")
     var startupCommand: [String] = []
 
-    /// #0911. Listed only where `batty remote` is (Beta); the app still
+    /// #0911. Listed only where `batty remote` is; the app still
     /// refuses them while the Remote Terminals opt-in is off.
     @Option(name: .long, help: ArgumentHelp(Self.remoteDescription, visibility: Self.remoteOptionVisibility))
     var remote: String?

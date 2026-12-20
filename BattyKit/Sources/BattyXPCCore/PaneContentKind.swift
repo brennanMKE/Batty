@@ -20,11 +20,9 @@ import Foundation
 /// conformance already comes from the standard library's unisolated
 /// extension regardless of this package's `.defaultIsolation(MainActor.self)`.
 ///
-/// `.terminal` is the only kind that renders real content today. Every
-/// other case renders as a deliberately provisional placeholder
-/// (`PaneView`'s non-terminal arm) until its own design is approved under
-/// #0301's design-first gate — see `docs/design/*.md` for the (not yet
-/// approved) designs these identifiers are reserved for.
+/// Every kind renders its own view (`PaneView`'s non-terminal arm);
+/// `.unavailable` stands in for a stored kind this build doesn't know.
+/// Designs are in `docs/design/*.md`.
 public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, CaseIterable {
     case terminal
     /// #0304 — `docs/design/git-status-view.md` (not yet approved).
