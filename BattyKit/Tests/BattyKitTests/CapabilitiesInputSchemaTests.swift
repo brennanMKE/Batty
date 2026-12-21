@@ -306,6 +306,16 @@ struct CapabilitiesInputSchemaTests {
         #expect(ProjectEditCommand.capabilitiesInputSchema.required == ["target"])
     }
 
+    @Test func projectEditListsSharedConflict() {
+        let edit = ProjectEditCommand.capabilitiesInputSchema
+        #expect(edit.conflicts.contains { $0.kind == .mutuallyExclusive && $0.parameters == ["shared", "no-shared"] })
+        #expect(edit.properties["shared"]?.cliKind == .flag && edit.properties["no-shared"]?.cliKind == .flag)
+        let create = ProjectCreateCommand.capabilitiesInputSchema
+        #expect(create.properties["shared"]?.cliKind == .flag)
+        #expect(create.properties["no-shared"] == nil)
+        #expect(!create.conflicts.contains { ($0.parameters ?? []).contains("shared") })
+    }
+
     private static let projectRemoteKeys: Set<String> = ["remote", "remote-root", "opens-on", "no-remote"]
 
     @Test func projectCreateAndEditListRemoteOptionsOnlyWithTheFlag() throws {

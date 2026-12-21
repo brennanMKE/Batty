@@ -406,6 +406,114 @@ struct ProjectWriteXPCTests {
         #expect(store.projectStore.project(named: "Shared")?.isShared == true)
     }
 
+    private func switchableBackend(_ store: AppStateStore) -> SwitchableProjectSyncBackend {
+        let backend = SwitchableProjectSyncBackend()
+        store.projectSyncBackendFactory = { backend }
+        return backend
+    }
+
+    @Test func createWithSharedSavesASharedProjectAndPublishesIt() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let backend = switchableBackend(store)
+        let made = try #require(reply(await create(store, ProjectWriteRequest(name: "Demo", rootPath: f.root.path, shared: true))))
+        let saved = try #require(store.projectStore.project(named: "Demo"))
+        #expect(saved.isShared)
+        #expect(backend.published.last?.id == saved.id)
+        #expect(made.shared == true)
+    }
+
+    @Test func createFromSessionWithSharedSavesASharedProject() async throws {
+        let f = try ProjectBackgroundFixture()
+        let session = f.session(2)
+        let store = f.appStore(sessions: [session])
+        let backend = switchableBackend(store)
+        let made = try #require(reply(await create(store, ProjectWriteRequest(name: "Captured", rootPath: f.root.path, layout: .fromSession(nil), callerSessionID: session.id, shared: true))))
+        let saved = try #require(store.projectStore.project(named: "Captured"))
+        #expect(saved.isShared && saved.layout.paneCount == 2)
+        #expect(backend.published.last?.id == saved.id)
+        #expect(made.shared == true)
+    }
+
+    @Test func createWithoutSharedStaysLocal() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let backend = switchableBackend(store)
+        let made = try #require(reply(await create(store, ProjectWriteRequest(name: "Demo", rootPath: f.root.path))))
+        #expect(store.projectStore.project(named: "Demo")?.isShared == false)
+        #expect(backend.published.isEmpty)
+        #expect(made.shared == false)
+    }
+
+    @Test func editSharedSharesAStoredLocalProject() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let backend = switchableBackend(store)
+        let local = f.project(name: "Demo", background: nil)
+        try store.projectStore.upsert(local)
+        #expect(backend.published.isEmpty)
+        let edited = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Demo", shared: true))))
+        #expect(store.projectStore.project(named: "Demo")?.isShared == true)
+        #expect(backend.published.map(\.id) == [local.id])
+        #expect(edited.shared == true)
+    }
+
+    @Test func editNoSharedWithdrawsASharedProject() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let backend = switchableBackend(store)
+        var shared = f.project(name: "Demo", background: nil)
+        shared.isShared = true
+        try store.projectStore.upsert(shared)
+        #expect(backend.withdrawn.isEmpty)
+        let edited = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Demo", shared: false))))
+        #expect(store.projectStore.project(named: "Demo")?.isShared == false)
+        #expect(backend.withdrawn == [shared.id])
+        #expect(edited.shared == false)
+    }
+
+    @Test func editWithoutSharedKeepsTheStoredValue() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let backend = switchableBackend(store)
+        var shared = f.project(name: "Demo", background: nil)
+        shared.isShared = true
+        try store.projectStore.upsert(shared)
+        let edited = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Demo", color: "red"))))
+        let saved = try #require(store.projectStore.project(named: "Demo"))
+        #expect(saved.isShared && saved.color == .red)
+        #expect(backend.withdrawn.isEmpty)
+        #expect(edited.shared == true)
+    }
+
+    @Test func createWithSharedOverTheICloudQuotaFailsAndSavesNothing() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let backend = switchableBackend(store)
+        try store.projectStore.upsert(f.project(name: "Other", background: nil))
+        let before = try Data(contentsOf: f.projectsFile)
+        let refusal = ProjectSyncError.quotaExceeded(reason: .totalTooLarge)
+        backend.refusal = refusal
+        let message = failure(await create(store, ProjectWriteRequest(name: "Demo", rootPath: f.root.path, shared: true)))
+        #expect(message == refusal.localizedDescription)
+        #expect(store.projectStore.project(named: "Demo") == nil)
+        #expect(try Data(contentsOf: f.projectsFile) == before)
+    }
+
+    @Test func editSharedOverTheICloudQuotaLeavesTheProjectLocal() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let backend = switchableBackend(store)
+        try store.projectStore.upsert(f.project(name: "Demo", background: nil))
+        let before = try Data(contentsOf: f.projectsFile)
+        let refusal = ProjectSyncError.quotaExceeded(reason: .totalTooLarge)
+        backend.refusal = refusal
+        let message = failure(await store.editProjectForXPC(ProjectWriteRequest(target: "Demo", shared: true)))
+        #expect(message == refusal.localizedDescription)
+        #expect(store.projectStore.project(named: "Demo")?.isShared == false)
+        #expect(try Data(contentsOf: f.projectsFile) == before)
+    }
+
     @Test func fromSessionCapturesTheCallersSession() async throws {
         let f = try ProjectBackgroundFixture()
         let session = f.session(2)

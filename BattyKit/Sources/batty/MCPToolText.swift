@@ -83,6 +83,7 @@ nonisolated enum MCPToolText {
             "symbol-name": "Any SF Symbol name (e.g. hammer.fill); an unknown one saves with a warning and shows a folder.",
             "startup-command": "One command per terminal Tab, in slot order; the user approves them at first open.",
             "opacity": "Image opacity in percent; a first image gets 30, less for a dark image under a light Theme. Needs an image.",
+            "shared": "Sync to the user's other Macs through iCloud; only if asked.",
             "color": "", "theme-dark": "", "theme-light": "",
         ],
         "project_edit": projectEdit,
@@ -96,11 +97,12 @@ nonisolated enum MCPToolText {
             "path": "The Project's new root folder, an existing directory.",
             "color": "", "theme-dark": "", "theme-light": "",
             "no-remote": "Clear the remote; opens on this Mac.",
+            "no-shared": "Stop sharing.",
         ]
         for key in ["background-digest", "background-file", "background-id", "background-image", "background-set",
                     "color-hex", "from-session", "opacity", "startup-command", "symbol-name", "terminal-opacity",
                     "no-theme", "theme", "no-background", "session", "symbol",
-                    "remote", "remote-root", "opens-on"] {
+                    "remote", "remote-root", "opens-on", "shared"] {
             text[key] = asInCreate
         }
         return text

@@ -699,7 +699,7 @@ struct MCPToolCatalogTests {
         let tools = catalog().tools
         let total = tools.reduce(0) { $0 + $1.description.count }
         print("MCP tool descriptions total: \(total) characters")
-        #expect(total <= 9_900, "\(total) characters")
+        #expect(total <= 9_949, "\(total) characters")
         for tool in tools {
             #expect((tool.verb.agentNotes?.count ?? 0) <= 300, "\(tool.name)")
         }
@@ -711,7 +711,7 @@ struct MCPToolCatalogTests {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let bytes = try encoder.encode(MCPJSONValue.array(catalog(flags).tools.map(\.listEntry))).count
         print("MCP tools/list tools array: \(bytes) bytes")
-        #expect(bytes <= 38_800, "\(bytes) bytes")
+        #expect(bytes <= 39_082, "\(bytes) bytes")
     }
 
     @Test func listedAnnotationsDecodeToTheCapabilitiesHints() throws {
@@ -803,5 +803,17 @@ extension MCPToolCatalogTests {
         #expect(properties(on)["server"] != nil)
         let arguments = try catalog(MCPToolGroupsTests.remoteOn).arguments(forToolName: "project_open", callArguments: ["name": .string("Batty"), "server": .string("gordon")])
         #expect(arguments.contains("--server=gordon"))
+    }
+
+    @Test(arguments: [flagOn, flagOff])
+    func projectWriteToolsExposeShared(_ flags: FeatureFlags) throws {
+        let create = properties(try #require(catalog(flags).tool(named: "project_create")))
+        #expect(create["shared"]?["type"] == .string("boolean"))
+        #expect(create["no-shared"] == nil)
+        let edit = properties(try #require(catalog(flags).tool(named: "project_edit")))
+        #expect(edit["shared"]?["type"] == .string("boolean"))
+        #expect(edit["no-shared"]?["type"] == .string("boolean"))
+        let arguments = try catalog(flags).arguments(forToolName: "project_edit", callArguments: ["target": .string("Demo"), "no-shared": .bool(true)])
+        #expect(arguments.contains("--no-shared") && !arguments.contains("--shared"))
     }
 }

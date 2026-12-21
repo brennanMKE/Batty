@@ -162,7 +162,8 @@ extension AppStateStore {
             id: saved.id, name: saved.name, rootPath: saved.rootPath,
             paneCount: saved.layout.paneCount, tabCount: saved.layout.tabCount,
             created: stored == nil, warnings: warnings, appliesOnNextOpen: appliesOnNextOpen,
-            look: projectLooksBuilder()(saved), remote: remote.remote, opensOn: opensOn))
+            look: projectLooksBuilder()(saved), remote: remote.remote, opensOn: opensOn,
+            shared: saved.isShared))
     }
 
     private static func lines(_ messages: [ProjectEditorField: String]) -> [String] {

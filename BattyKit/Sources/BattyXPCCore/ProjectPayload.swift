@@ -21,10 +21,12 @@ public nonisolated struct ProjectListEntry: Codable, Sendable, Equatable {
     public let remote: ProjectRemotePayload?
     /// A `ProjectOpensOnOption` raw value.
     public let opensOn: String?
+    /// The saved `isShared`; nil from an app older than the field.
+    public let shared: Bool?
 
     public init(
         id: UUID, name: String, rootPath: String, paneCount: Int, isOpen: Bool, look: ProjectLookPayload? = nil,
-        remote: ProjectRemotePayload? = nil, opensOn: String? = nil
+        remote: ProjectRemotePayload? = nil, opensOn: String? = nil, shared: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -34,6 +36,7 @@ public nonisolated struct ProjectListEntry: Codable, Sendable, Equatable {
         self.look = look
         self.remote = remote
         self.opensOn = opensOn
+        self.shared = shared
     }
 }
 
@@ -237,6 +240,9 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
     public var remoteRoot: String?
     /// A `ProjectOpensOnOption` raw value.
     public var opensOn: String?
+    /// nil keeps the stored value on edit and means local on create.
+    /// Optional so a request without it keeps its bytes.
+    public var shared: Bool?
 
     /// Whether the request sets or clears any remote field.
     public var hasRemoteFields: Bool { remoteServer != nil || clearRemote == true || remoteRoot != nil || opensOn != nil }
@@ -251,7 +257,8 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
         layout: LayoutSource? = nil, background: BackgroundChoice? = nil,
         imageOpacityPercent: Int? = nil, terminalOpacityPercent: Int? = nil,
         startupCommands: [String]? = nil, callerSessionID: UUID? = nil,
-        remoteServer: String? = nil, clearRemote: Bool? = nil, remoteRoot: String? = nil, opensOn: String? = nil
+        remoteServer: String? = nil, clearRemote: Bool? = nil, remoteRoot: String? = nil, opensOn: String? = nil,
+        shared: Bool? = nil
     ) {
         self.target = target
         self.name = name
@@ -273,6 +280,7 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
         self.clearRemote = clearRemote
         self.remoteRoot = remoteRoot
         self.opensOn = opensOn
+        self.shared = shared
     }
 }
 
@@ -292,11 +300,13 @@ public nonisolated struct ProjectWriteReply: Codable, Sendable, Equatable {
     /// As in `ProjectListEntry`.
     public let remote: ProjectRemotePayload?
     public let opensOn: String?
+    /// The saved `isShared`; nil from an app older than the field.
+    public let shared: Bool?
 
     public init(
         id: UUID, name: String, rootPath: String, paneCount: Int, tabCount: Int, created: Bool,
         warnings: [String], appliesOnNextOpen: [String], look: ProjectLookPayload? = nil,
-        remote: ProjectRemotePayload? = nil, opensOn: String? = nil
+        remote: ProjectRemotePayload? = nil, opensOn: String? = nil, shared: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -309,5 +319,6 @@ public nonisolated struct ProjectWriteReply: Codable, Sendable, Equatable {
         self.look = look
         self.remote = remote
         self.opensOn = opensOn
+        self.shared = shared
     }
 }

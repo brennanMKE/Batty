@@ -689,6 +689,18 @@ struct ProjectXPCTests {
         #expect(roundTripped.1 == opened)
         #expect(roundTripped.2 == waiting)
     }
+
+    @Test func listEntriesCarryShared() throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        var shared = fixture.project("Everywhere")
+        shared.isShared = true
+        try store.projectStore.upsert(shared)
+        try store.projectStore.upsert(fixture.project("Here"))
+        let entries = store.projectListReplyForXPC().projects
+        #expect(entries.first { $0.name == "Everywhere" }?.shared == true)
+        #expect(entries.first { $0.name == "Here" }?.shared == false)
+    }
 }
 
 struct ProjectNameMatchingTests {

@@ -308,6 +308,21 @@ every paired server (an id on two servers is an error naming them).
   A request without remote fields never touches the gate, so a plain edit of
   a remote Project works with the opt-in off. MCP: the same parameters on
   `project_create` and `project_edit`.
+- **Shared Projects (#1013).** `project create` and `project edit` take
+  `--shared`, which sets the Project Editor's Shared checkbox; `edit` also takes
+  `--no-shared`, which clears it and withdraws the Project from iCloud, so other
+  Macs keep their copy as a local Project. The two together are a usage error
+  (exit `64`), and either alone is a change for `edit`. The request carries
+  `shared: Bool?`: nil keeps the stored value on edit and means local on create,
+  so a new Project is never Shared unless asked. Sharing publishes before the
+  local save, so a Project iCloud refuses (over its quota) exits `4` with the
+  reason and nothing is saved. The create/edit `--json` reply and `project list
+  --json` always carry `shared`; the `project list` table doesn't change, and
+  the create/edit sentence says `Shared Project`. When the reply to a request
+  with either option lacks `shared`, the app is older than the options and saved
+  without them: the CLI says so and exits `1`. `--shared` doesn't change
+  `opensOn`. Not gated. MCP: `shared` on `project_create` and `project_edit`,
+  `no-shared` on `project_edit`.
 - **`project open --server <name>` (#0930).** Opens the Project on a paired
   server for this open only; the saved Project, its `opensOn` and its
   approval are never written. The folder is the Project's remote folder when

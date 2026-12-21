@@ -104,13 +104,19 @@ struct ProjectWriteOptions: ParsableArguments {
     @Option(name: .long, help: ArgumentHelp(Self.opensOnDescription, visibility: Self.remoteOptionVisibility))
     var opensOn: String?
 
-    @Flag(name: .long, help: "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.")
+    @Flag(name: .long, help: ArgumentHelp(Self.sharedDescription))
+    var shared = false
+
+    @Flag(name: .long, help: "Emit JSON (id, name, rootPath, paneCount, tabCount, created, shared, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.")
     var json = false
 
     nonisolated static let remoteDescription = "A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin."
     nonisolated static let remoteRootDescription = "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative."
     nonisolated static let opensOnDescription = "Where the Project's terminals open: this-mac (default) or remote (needs a remote)."
     nonisolated static let noRemoteDescription = "Remove the Project's remote; it opens on this Mac."
+
+    nonisolated static let sharedDescription = "Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks."
+    nonisolated static let noSharedDescription = "Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project."
 
     nonisolated static var remoteOptionVisibility: ArgumentVisibility {
         FeatureFlags.current.listsRemoteCLI ? .default : .hidden
@@ -179,7 +185,7 @@ struct ProjectWriteOptions: ParsableArguments {
         name != nil || path != nil || color != nil || colorHex != nil || symbol != nil || symbolName != nil
             || theme != nil || themeDark != nil || themeLight != nil || noTheme || layoutSourceCount > 0
             || imageSourceCount > 0 || opacity != nil || terminalOpacity != nil || !startupCommand.isEmpty
-            || !remoteOptionsUsed().isEmpty
+            || !remoteOptionsUsed().isEmpty || shared
     }
 
     nonisolated func validateCommon() throws {
@@ -229,7 +235,7 @@ struct ProjectWriteOptions: ParsableArguments {
         return data
     }
 
-    nonisolated func request(target: String?, cwd: String, environment: [String: String], standardInput: FileHandle, noRemote: Bool = false) throws(ProjectWriteCLIError) -> ProjectWriteRequest {
+    nonisolated func request(target: String?, cwd: String, environment: [String: String], standardInput: FileHandle, noRemote: Bool = false, noShared: Bool = false) throws(ProjectWriteCLIError) -> ProjectWriteRequest {
         var layoutSource: ProjectWriteRequest.LayoutSource?
         if let preset { layoutSource = .preset(preset) }
         let documentData: Data? = if let layout {
@@ -262,10 +268,11 @@ struct ProjectWriteOptions: ParsableArguments {
             imageOpacityPercent: opacity, terminalOpacityPercent: terminalOpacity,
             startupCommands: startupCommand.isEmpty ? nil : startupCommand,
             callerSessionID: sessionID,
-            remoteServer: remote?.trimmingCharacters(in: .whitespacesAndNewlines), clearRemote: noRemote ? true : nil, remoteRoot: remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines), opensOn: opensOn)
+            remoteServer: remote?.trimmingCharacters(in: .whitespacesAndNewlines), clearRemote: noRemote ? true : nil, remoteRoot: remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines), opensOn: opensOn,
+            shared: shared ? true : (noShared ? false : nil))
     }
 
-    nonisolated func run(verb: String, target: String?, noRemote: Bool = false) throws {
+    nonisolated func run(verb: String, target: String?, noRemote: Bool = false, noShared: Bool = false) throws {
         if let message = Self.remoteOptionsError(used: remoteOptionsUsed(noRemote: noRemote), flags: .current) {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
@@ -274,7 +281,7 @@ struct ProjectWriteOptions: ParsableArguments {
         do {
             request = try self.request(
                 target: target, cwd: FileManager.default.currentDirectoryPath,
-                environment: ProcessInfo.processInfo.environment, standardInput: .standardInput, noRemote: noRemote)
+                environment: ProcessInfo.processInfo.environment, standardInput: .standardInput, noRemote: noRemote, noShared: noShared)
         } catch {
             fputs("batty: \(error.message)\n", stderr)
             throw ExitCode(XPCExitCode.requestFailed)
@@ -284,6 +291,10 @@ struct ProjectWriteOptions: ParsableArguments {
         case .success(let reply):
             for warning in reply.warnings { fputs("batty: warning: \(warning)\n", stderr) }
             if let message = Self.ignoredRemoteError(request: request, reply: reply) {
+                fputs("batty: \(message)\n", stderr)
+                throw ExitCode.failure
+            }
+            if let message = Self.ignoredSharedError(request: request, reply: reply) {
                 fputs("batty: \(message)\n", stderr)
                 throw ExitCode.failure
             }
@@ -320,8 +331,14 @@ struct ProjectWriteOptions: ParsableArguments {
         return "this Batty ignored \(option); update Batty"
     }
 
+    /// An app older than `shared` saves without it and never answers with it.
+    nonisolated static func ignoredSharedError(request: ProjectWriteRequest, reply: ProjectWriteReply) -> String? {
+        guard let shared = request.shared, reply.shared == nil else { return nil }
+        return "this Batty ignored \(shared ? "--shared" : "--no-shared"), but saved the Project; update Batty"
+    }
+
     nonisolated static func sentence(for reply: ProjectWriteReply) -> String {
-        var text = "\(reply.created ? "Created" : "Updated") Project \"\(reply.name)\""
+        var text = "\(reply.created ? "Created" : "Updated") \(reply.shared == true ? "Shared " : "")Project \"\(reply.name)\""
         if !reply.appliesOnNextOpen.isEmpty {
             text += " (\(reply.appliesOnNextOpen.joined(separator: ", ")) applies the next time the Project opens)"
         }
@@ -360,7 +377,8 @@ struct ProjectWriteOptions: ParsableArguments {
             "opacity": option("opacity", "The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image.", type: "integer", minimum: 0, maximum: 100),
             "terminal-opacity": option("terminal-opacity", "The terminal's opacity over the background in percent. Default 100.", type: "integer", minimum: 0, maximum: 100),
             "startup-command": CapabilitiesPropertyPayload(cliKind: .option, names: ["--startup-command"], type: "array", description: "Startup commands, one per terminal Tab in slot order. They still need the user's approval at the first open.", required: false),
-            "json": flag("json", "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it."),
+            "shared": flag("shared", sharedDescription),
+            "json": flag("json", "Emit JSON (id, name, rootPath, paneCount, tabCount, created, shared, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it."),
         ]
     }
 
@@ -433,7 +451,8 @@ struct ProjectCreateCommand: ParsableCommand {
         Errors name the field and exit 4; warnings (a Tab folder that doesn't \
         exist yet, an unknown Theme) go to stderr and don't stop the save. \
         Startup commands are never approved here: the first `batty project \
-        open` asks the user.
+        open` asks the user. --shared syncs the Project through iCloud to \
+        the user's other Macs.
 
         \(projectLayoutSchemaText)
         """
@@ -480,17 +499,21 @@ struct ProjectEditCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noRemoteDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
     var noRemote = false
 
+    @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noSharedDescription))
+    var noShared = false
+
     nonisolated func validate() throws {
         if target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ValidationError("the Project name must not be empty")
         }
         try options.validateCommon()
         try options.validateRemote(flags: .current, creating: false, noRemote: noRemote)
-        if !options.changesSomething, !noRemote { throw ValidationError("give at least one field to change") }
+        if options.shared, noShared { throw ValidationError("--shared and --no-shared can't be used together") }
+        if !options.changesSomething, !noRemote, !noShared { throw ValidationError("give at least one field to change") }
     }
 
     nonisolated func run() throws {
-        try options.run(verb: XPCVerb.projectEdit, target: target, noRemote: noRemote)
+        try options.run(verb: XPCVerb.projectEdit, target: target, noRemote: noRemote, noShared: noShared)
     }
 }
 
@@ -513,7 +536,10 @@ extension ProjectEditCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         var properties = ProjectWriteOptions.properties(edit: true)
         properties["target"] = CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "The saved Project's name (case-insensitive) or id.", required: true)
-        return CapabilitiesInputSchemaPayload(properties: properties, required: ["target"], conflicts: ProjectWriteOptions.conflicts)
+        properties["no-shared"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-shared"], type: "boolean", description: ProjectWriteOptions.noSharedDescription, required: false, defaultValue: "false")
+        return CapabilitiesInputSchemaPayload(
+            properties: properties, required: ["target"],
+            conflicts: ProjectWriteOptions.conflicts + [.mutuallyExclusive(["shared", "no-shared"], description: "--shared and --no-shared can't be used together")])
     }
 
     /// Adds the remote options only where `batty remote` is listed (#0911).

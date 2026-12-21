@@ -1,6 +1,6 @@
 # Batty command-line reference
 
-Generated from `batty capabilities --json`, Batty 1.6.1. Machine-readable copy: [capabilities.json](capabilities.json).
+Generated from `batty capabilities --json`, Batty 1.6.3. Machine-readable copy: [capabilities.json](capabilities.json).
 
 Run `batty capabilities --json` (`batty-beta` in Batty Beta) for the exact surface of the build you have installed. Back to [Docs](../index.md).
 
@@ -473,7 +473,7 @@ Hints: none
 | `--color` | option | string | no |  | blue, orange, green, pink, teal, red, violet, amber, cyan, brown |  | A palette color. |
 | `--color-hex` | option | string | no |  |  |  | A custom color as #RRGGBB. Derive it from the folder's accent color (an asset catalog AccentColor, a CSS/Tailwind brand color, a logo); leave it out if none is clear. |
 | `--from-session` | flag | boolean | no | false |  |  | Take the layout from a live Session, as Save Session as Project does; the Session becomes a Session of the Project and shows its symbol, color and background at once. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (id, name, rootPath, paneCount, tabCount, created, shared, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it. |
 | `--layout` | option | string | no |  |  |  | A layout document file path, or - for standard input (not available over MCP; use layout-json). |
 | `--layout-json` | option | string | no |  |  |  | A layout document as inline JSON. A layout is JSON: {"preset": NAME, "panes": [PANE...], "focusedPane": N} fills a preset's slots in order (no "panes": all terminals), or {"root": NODE} gives a tree; NODE is a PANE or {"split": "horizontal"\|"vertical", "children": [NODE, NODE...]}. A PANE is {"kind": "terminal"\|"git-status"\|"process-status"\|"system-metrics"\|"lm-studio-dashboard"\|"logs", "tabs": [TAB...] (terminal only), "repository": DIR (git-status only), "predicate", "level" (logs), "background": BG, "hidden": BOOL, "activeTab": N}. A TAB is {"title", "cwd" (relative to the Project root), "command", "background": BG}. A BG is one of {"id": URL from `batty background list`}, {"set": SET, "image": TITLE}, {"digest": D (My Images)} or {"file": PATH (relative to cwd)}, plus "opacity" and "terminalOpacity" in percent. Unknown keys are errors. |
 | `--name` | option | string | no |  |  |  | The Project's name (required unless from-session). Names are unique, ignoring case. |
@@ -486,6 +486,7 @@ Hints: none
 | `--remote` | option | string | no |  |  |  | A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin. |
 | `--remote-root` | option | string | no |  |  |  | The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative. |
 | `--session` | option | string | no |  |  |  | The Session id for from-session. Falls back to BATTY_SESSION_ID, then the focused Session. |
+| `--shared` | flag | boolean | no | false |  |  | Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks. |
 | `--startup-command` | option | array | no |  |  |  | Startup commands, one per terminal Tab in slot order. They still need the user's approval at the first open. |
 | `--symbol` | option | string | no |  | folder, terminal, code, hammer, tools, package, branch, checklist, extension, macApp, iPhoneApp, web, server, cloud, network, security, link, qrCode, chip, wireless, light, home, art, grid, craft, video, game, document, learning, chart, calendar, social, community, ai, model, map, music |  | A curated Project symbol. |
 | `--symbol-name` | option | string | no |  |  |  | Any SF Symbol name, exactly as Apple's SF Symbols app shows it (e.g. hammer.fill). An unknown name saves with a warning and shows a folder. |
@@ -522,12 +523,13 @@ Hints: idempotent
 | `--color` | option | string | no |  | blue, orange, green, pink, teal, red, violet, amber, cyan, brown |  | A palette color. |
 | `--color-hex` | option | string | no |  |  |  | A custom color as #RRGGBB. Derive it from the folder's accent color (an asset catalog AccentColor, a CSS/Tailwind brand color, a logo); leave it out if none is clear. |
 | `--from-session` | flag | boolean | no | false |  |  | Take the layout from a live Session, as Save Session as Project does; the Session becomes a Session of the Project and shows its symbol, color and background at once. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (id, name, rootPath, paneCount, tabCount, created, shared, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it. |
 | `--layout` | option | string | no |  |  |  | A layout document file path, or - for standard input (not available over MCP; use layout-json). |
 | `--layout-json` | option | string | no |  |  |  | A layout document as inline JSON. A layout is JSON: {"preset": NAME, "panes": [PANE...], "focusedPane": N} fills a preset's slots in order (no "panes": all terminals), or {"root": NODE} gives a tree; NODE is a PANE or {"split": "horizontal"\|"vertical", "children": [NODE, NODE...]}. A PANE is {"kind": "terminal"\|"git-status"\|"process-status"\|"system-metrics"\|"lm-studio-dashboard"\|"logs", "tabs": [TAB...] (terminal only), "repository": DIR (git-status only), "predicate", "level" (logs), "background": BG, "hidden": BOOL, "activeTab": N}. A TAB is {"title", "cwd" (relative to the Project root), "command", "background": BG}. A BG is one of {"id": URL from `batty background list`}, {"set": SET, "image": TITLE}, {"digest": D (My Images)} or {"file": PATH (relative to cwd)}, plus "opacity" and "terminalOpacity" in percent. Unknown keys are errors. |
 | `--name` | option | string | no |  |  |  | Rename the Project. Names are unique, ignoring case. |
 | `--no-background` | flag | boolean | no | false |  |  | Remove the Project's background. |
 | `--no-remote` | flag | boolean | no | false |  |  | Remove the Project's remote; it opens on this Mac. |
+| `--no-shared` | flag | boolean | no | false |  |  | Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the Project's Theme). |
 | `--opacity` | option | integer | no |  |  | 0–100 | The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image. |
 | `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac (default) or remote (needs a remote). |
@@ -536,6 +538,7 @@ Hints: idempotent
 | `--remote` | option | string | no |  |  |  | A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin. |
 | `--remote-root` | option | string | no |  |  |  | The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative. |
 | `--session` | option | string | no |  |  |  | The Session id for from-session. Falls back to BATTY_SESSION_ID, then the focused Session. |
+| `--shared` | flag | boolean | no | false |  |  | Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks. |
 | `--startup-command` | option | array | no |  |  |  | Startup commands, one per terminal Tab in slot order. They still need the user's approval at the first open. |
 | `--symbol` | option | string | no |  | folder, terminal, code, hammer, tools, package, branch, checklist, extension, macApp, iPhoneApp, web, server, cloud, network, security, link, qrCode, chip, wireless, light, home, art, grid, craft, video, game, document, learning, chart, calendar, social, community, ai, model, map, music |  | A curated Project symbol. |
 | `--symbol-name` | option | string | no |  |  |  | Any SF Symbol name, exactly as Apple's SF Symbols app shows it (e.g. hammer.fill). An unknown name saves with a warning and shows a folder. |
@@ -553,6 +556,7 @@ Hints: idempotent
 - --no-background can't be used with --opacity or --terminal-opacity
 - --background-set and --background-image go together
 - --session needs --from-session
+- --shared and --no-shared can't be used together
 - --no-remote can't be used with --remote, --remote-root or --opens-on
 
 ## `background`
