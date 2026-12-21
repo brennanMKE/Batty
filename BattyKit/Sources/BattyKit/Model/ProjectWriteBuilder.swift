@@ -63,6 +63,7 @@ enum ProjectWriteBuilder {
         }
         project.background = try background(request, current: project.background, imagePath: imagePath)
         if project.background?.imagePath == nil { project.sharedImage = nil }
+        if let shared = request.shared { project.isShared = shared }
         return project
     }
 

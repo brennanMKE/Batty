@@ -106,6 +106,7 @@ struct ProjectSharingModelTests {
 final class SwitchableProjectSyncBackend: ProjectSyncBackend {
     var refusal: ProjectSyncError?
     private(set) var published: [ProjectSyncRecord] = []
+    private(set) var withdrawn: [UUID] = []
     let isAvailable = true
     let snapshotIsAuthoritative = true
     let snapshotSkippedEntries = false
@@ -117,7 +118,7 @@ final class SwitchableProjectSyncBackend: ProjectSyncBackend {
         if let refusal { throw refusal }
         published.append(record)
     }
-    func withdraw(id: UUID) {}
+    func withdraw(id: UUID) { withdrawn.append(id) }
     func tombstone(id: UUID, deletedAt: Date) {}
 }
 

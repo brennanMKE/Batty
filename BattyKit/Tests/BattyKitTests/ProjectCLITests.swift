@@ -293,4 +293,81 @@ struct ProjectCLITests {
         let request = try command.options.request(target: nil, cwd: "/", environment: ["BATTY_SESSION_ID": id.uuidString], standardInput: .nullDevice)
         #expect(request.layout == .fromSession(nil) && request.callerSessionID == id)
     }
+
+    // MARK: - Shared (#1013)
+
+    private func request(_ options: ProjectWriteOptions, target: String? = nil, noShared: Bool = false) throws -> ProjectWriteRequest {
+        try options.request(target: target, cwd: "/work", environment: [:], standardInput: .nullDevice, noShared: noShared)
+    }
+
+    private func writeReply(created: Bool = true, shared: Bool?) -> ProjectWriteReply {
+        ProjectWriteReply(id: UUID(), name: "A", rootPath: "/tmp", paneCount: 1, tabCount: 1, created: created, warnings: [], appliesOnNextOpen: [], shared: shared)
+    }
+
+    @Test func createSharedSetsSharedOnTheRequest() throws {
+        let command = try ProjectCreateCommand.parse(["--name", "A", "--path", "/tmp", "--shared"])
+        #expect(try request(command.options).shared == true)
+    }
+
+    @Test func createWithoutSharedLeavesSharedNil() throws {
+        let command = try ProjectCreateCommand.parse(["--name", "A", "--path", "/tmp"])
+        #expect(try request(command.options).shared == nil)
+    }
+
+    @Test func createFromSessionWithSharedSetsBoth() throws {
+        let command = try ProjectCreateCommand.parse(["--from-session", "--shared"])
+        let request = try request(command.options)
+        #expect(request.layout == .fromSession(nil) && request.shared == true)
+    }
+
+    @Test func editSharedAloneIsAChange() throws {
+        #expect(!validationFails(ProjectEditCommand.self, ["Foo", "--shared"]))
+        let command = try ProjectEditCommand.parse(["Foo", "--shared"])
+        #expect(try request(command.options, target: "Foo", noShared: command.noShared).shared == true)
+    }
+
+    @Test func editNoSharedAloneIsAChange() throws {
+        #expect(!validationFails(ProjectEditCommand.self, ["Foo", "--no-shared"]))
+        let command = try ProjectEditCommand.parse(["Foo", "--no-shared"])
+        #expect(try request(command.options, target: "Foo", noShared: command.noShared).shared == false)
+    }
+
+    @Test func editSharedAndNoSharedTogetherFails() {
+        do {
+            _ = try ProjectEditCommand.parse(["Foo", "--shared", "--no-shared"])
+            Issue.record("--shared with --no-shared must fail validation")
+        } catch {
+            #expect(ProjectEditCommand.exitCode(for: error) == ExitCode.validationFailure)
+            #expect(ProjectEditCommand.message(for: error).contains("--shared and --no-shared can't be used together"))
+        }
+    }
+
+    @Test func createNoSharedIsAUsageError() {
+        #expect(validationFails(ProjectCreateCommand.self, ["--name", "A", "--path", "/tmp", "--no-shared"]))
+    }
+
+    @Test func olderAppIgnoringSharedIsAnError() {
+        let old = writeReply(shared: nil)
+        #expect(ProjectWriteOptions.ignoredSharedError(request: ProjectWriteRequest(shared: true), reply: old)
+            == "this Batty ignored --shared, but saved the Project; update Batty")
+        #expect(ProjectWriteOptions.ignoredSharedError(request: ProjectWriteRequest(shared: false), reply: old)
+            == "this Batty ignored --no-shared, but saved the Project; update Batty")
+        #expect(ProjectWriteOptions.ignoredSharedError(request: ProjectWriteRequest(color: "red"), reply: old) == nil)
+        #expect(ProjectWriteOptions.ignoredSharedError(request: ProjectWriteRequest(shared: true), reply: writeReply(shared: true)) == nil)
+        #expect(ProjectWriteOptions.ignoredSharedError(request: ProjectWriteRequest(shared: false), reply: writeReply(shared: false)) == nil)
+    }
+
+    @Test func sentenceNamesASharedProject() {
+        #expect(ProjectWriteOptions.sentence(for: writeReply(shared: true)) == "Created Shared Project \"A\"")
+        #expect(ProjectWriteOptions.sentence(for: writeReply(created: false, shared: true)) == "Updated Shared Project \"A\"")
+        #expect(ProjectWriteOptions.sentence(for: writeReply(shared: false)) == "Created Project \"A\"")
+        #expect(ProjectWriteOptions.sentence(for: writeReply(shared: nil)) == "Created Project \"A\"")
+    }
+
+    @Test func requestWithoutSharedEncodesNoSharedKey() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let text = String(decoding: try encoder.encode(ProjectWriteRequest(name: "A", rootPath: "/tmp")), as: UTF8.self)
+        #expect(!text.contains("\"shared\""))
+    }
 }

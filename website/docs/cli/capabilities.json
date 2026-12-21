@@ -1,5 +1,5 @@
 {
-  "cliVersion" : "1.6.1",
+  "cliVersion" : "1.6.3",
   "exitCodes" : [
     {
       "code" : 0,
@@ -2191,7 +2191,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.",
+            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, shared, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.",
             "names" : [
               "--json"
             ],
@@ -2324,6 +2324,16 @@
               "--session"
             ],
             "type" : "string"
+          },
+          "shared" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks.",
+            "names" : [
+              "--shared"
+            ],
+            "type" : "boolean"
           },
           "startup-command" : {
             "cliKind" : "option",
@@ -2544,6 +2554,14 @@
             "requiresParameter" : "from-session"
           },
           {
+            "description" : "--shared and --no-shared can't be used together",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "shared",
+              "no-shared"
+            ]
+          },
+          {
             "description" : "--no-remote can't be used with --remote, --remote-root or --opens-on",
             "kind" : "mutuallyExclusive",
             "parameters" : [
@@ -2658,7 +2676,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.",
+            "description" : "Emit JSON (id, name, rootPath, paneCount, tabCount, created, shared, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.",
             "names" : [
               "--json"
             ],
@@ -2708,6 +2726,16 @@
             "description" : "Remove the Project's remote; it opens on this Mac.",
             "names" : [
               "--no-remote"
+            ],
+            "type" : "boolean"
+          },
+          "no-shared" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project.",
+            "names" : [
+              "--no-shared"
             ],
             "type" : "boolean"
           },
@@ -2801,6 +2829,16 @@
               "--session"
             ],
             "type" : "string"
+          },
+          "shared" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks.",
+            "names" : [
+              "--shared"
+            ],
+            "type" : "boolean"
           },
           "startup-command" : {
             "cliKind" : "option",

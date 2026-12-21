@@ -25,7 +25,7 @@ extension AppStateStore {
             return ProjectListEntry(
                 id: $0.id, name: $0.name, rootPath: $0.rootPath,
                 paneCount: $0.layout.paneCount, isOpen: open.contains($0.id), look: look($0),
-                remote: remote.remote, opensOn: remote.opensOn)
+                remote: remote.remote, opensOn: remote.opensOn, shared: $0.isShared)
         })
     }
 
