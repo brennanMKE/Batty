@@ -15,6 +15,26 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-2">
+            <h2>1.6.2 — 2026-12-20</h2>
+            <p class="meta">Remote terminals stop repeating old bells and notifications, and File &rarr; Open Project lists Projects by name.</p>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Old alerts no longer ring again.</strong> When a remote Tab reconnected, for example after the Mac woke
+                from sleep, Batty showed the terminal's earlier bells and notifications again as new ones, often in a burst across
+                every remote Session. Restoring terminals after a relaunch could do the same. Bells and notifications in output Batty
+                had already shown are now ignored; new output still rings. (#1006)</li>
+                <li><strong>Alerts from while you were away.</strong> Bells and notifications a remote terminal raised while its Tab
+                was disconnected ring once when the Tab reconnects: one bell and the latest notification. (#1007)</li>
+                <li><strong>Open Project lists Projects by name.</strong> File &rarr; Open Project now sorts its Projects by name,
+                the same way Open Project on Remote does. (#1011)</li>
+                <li><strong>Agents in remote terminals.</strong> <code>batty agent context</code>, the CLI and the MCP server detect a
+                remote Belfry terminal, say that their information comes from the server's Batty, and agent setup there says it
+                drives the server's Batty, not yours. (#0988, #0995, #0996)</li>
+                <li><strong>Clearer reconnect errors.</strong> A failed reconnect to a server known only by its <code>.local</code>
+                name says why. (#0983)</li>
+            </ul>
+        </article>
         <article id="v1-6-1">
             <h2>1.6.1 — 2026-12-17</h2>
             <p class="meta">Status views work for remote terminals, remote terminals reconnect over Tailscale away from home, and Open Project on Remote is easier to use.</p>

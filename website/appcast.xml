@@ -27,6 +27,24 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.2</title>
+      <pubDate>Mon, 21 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-2</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Quieter remote terminals</h2>
+        <p>Old bells and notifications no longer ring again when a remote Tab reconnects or Batty restores its terminals. Alerts that arrived while a remote Tab was disconnected ring once when it reconnects.</p>
+        <p>Also: File &rarr; Open Project lists Projects by name, agents and the batty CLI recognize a remote terminal, and a failed reconnect to a <code>.local</code> server says why.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.2.dmg"
+        sparkle:version="202612210419"
+        sparkle:shortVersionString="1.6.2"
+        sparkle:edSignature="+80MFSu/ZnouyiGqwin68CcJINzszAX/ISmuHAxsU6Gpe5hmq3lSjELF8bahn9YOhFP7T/4XhKengb8C2fHmDA=="
+        length="52381607"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.6.1</title>
       <pubDate>Fri, 18 Dec 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
