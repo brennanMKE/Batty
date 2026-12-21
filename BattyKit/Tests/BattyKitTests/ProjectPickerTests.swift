@@ -434,13 +434,13 @@ struct ProjectFileMenuModelTests {
         #expect(model.items == [.projects, .newProject])
     }
 
-    @Test func listsProjectsInRankedOrderThenDividerProjectsAndNew() {
+    @Test func listsProjectsByNameThenDividerProjectsAndNew() {
         let a = project("Zulu"), b = project("Alpha", lastOpenedAt: 50), c = project("Mike", lastOpenedAt: 90)
         let model = ProjectFileMenuModel.make(projects: [a, b, c], openProjectIDs: [c.id])
         #expect(model.items == [
             .project(id: b.id, name: "Alpha", symbol: .folder, isOpen: false),
-            .project(id: a.id, name: "Zulu", symbol: .folder, isOpen: false),
             .project(id: c.id, name: "Mike", symbol: .folder, isOpen: true),
+            .project(id: a.id, name: "Zulu", symbol: .folder, isOpen: false),
             .divider,
             .projects,
             .newProject,
@@ -810,5 +810,41 @@ extension ProjectFileMenuModelTests {
         ]
         #expect(ProjectFileMenuModel.onServerItems(projects: [older, newer], openProjectIDs: []) == expected)
         #expect(ProjectFileMenuModel.onServerItems(projects: [newer, older], openProjectIDs: []) == expected)
+    }
+
+    @Test func makeSortsNamesIgnoringCaseAndNumbersByValue() {
+        let zulu = project("zulu", lastOpenedAt: 95), proj10 = project("proj10", lastOpenedAt: 90)
+        let proj2 = project("proj2", lastOpenedAt: 50), alpha = project("Alpha")
+        #expect(ProjectFileMenuModel.make(projects: [zulu, proj10, proj2, alpha], openProjectIDs: []).items == [
+            .project(id: alpha.id, name: "Alpha", symbol: .folder, isOpen: false),
+            .project(id: proj2.id, name: "proj2", symbol: .folder, isOpen: false),
+            .project(id: proj10.id, name: "proj10", symbol: .folder, isOpen: false),
+            .project(id: zulu.id, name: "zulu", symbol: .folder, isOpen: false),
+            .divider,
+            .projects,
+            .newProject,
+        ])
+    }
+
+    @Test func makeKeepsRecencyOrderForEqualNames() {
+        let older = project("Batty", lastOpenedAt: 10), newer = project("Batty", lastOpenedAt: 80)
+        let expected: [ProjectFileMenuModel.Item] = [
+            .project(id: newer.id, name: "Batty", symbol: .folder, isOpen: false),
+            .project(id: older.id, name: "Batty", symbol: .folder, isOpen: false),
+        ]
+        #expect(Array(ProjectFileMenuModel.make(projects: [older, newer], openProjectIDs: []).items.prefix(2)) == expected)
+        #expect(Array(ProjectFileMenuModel.make(projects: [newer, older], openProjectIDs: []).items.prefix(2)) == expected)
+    }
+
+    @Test func onServerItemsAreMakesProjectItems() {
+        let zulu = project("zulu", lastOpenedAt: 95), proj10 = project("proj10", lastOpenedAt: 90)
+        let proj2 = project("proj2", lastOpenedAt: 50), alpha = project("Alpha")
+        let projects = [zulu, proj10, proj2, alpha]
+        let made = ProjectFileMenuModel.make(projects: projects, openProjectIDs: [proj10.id]).items.filter {
+            if case .project = $0 { return true }
+            return false
+        }
+        #expect(ProjectFileMenuModel.onServerItems(projects: projects, openProjectIDs: [proj10.id]) == made)
+        #expect(made.count == 4)
     }
 }
