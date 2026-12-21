@@ -421,12 +421,12 @@ final class RemoteTerminalRegistry {
             guard createdHere || (myKeyHash == nil && known[terminal.id] != nil) else { continue }
             let shownHere = open.contains { $0.pin == pin && $0.terminalID == terminal.id }
             var record = known[terminal.id] ?? OwnRemoteTerminal(
-                id: terminal.id, name: "", wasRunning: terminal.state == .running, exitCode: nil, endedUnseen: false, lastOutputAt: nil)
+                id: terminal.id, name: "", wasRunning: terminal.isLive, exitCode: nil, endedUnseen: false, lastOutputAt: nil)
             record.name = Self.name(of: terminal)
             record.lastOutputAt = terminal.lastOutputAt
             record.lostAt = nil
             switch terminal.state {
-            case .running:
+            case .running, .unknown:
                 record.wasRunning = true
                 record.exitCode = nil
                 record.endedUnseen = false

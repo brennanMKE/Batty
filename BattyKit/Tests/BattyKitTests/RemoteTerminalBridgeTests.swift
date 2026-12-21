@@ -23,6 +23,7 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
         var role: TerminalRole
         var ifUncontrolled: Bool
         var since: UInt64? = nil
+        var advertisement: ClientAdvertisement? = nil
         var events: @Sendable (GatewayStreamEvent) -> Void
         var handle: FakeRemoteHandle
     }
@@ -38,9 +39,9 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
 
     func awaitConnected() async -> GatewayClient.Status { lock.withLock { currentStatus } }
 
-    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, advertisement: ClientAdvertisement?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
         let handle = FakeRemoteHandle()
-        opens.put(Open(terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, events: events, handle: handle))
+        opens.put(Open(terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, advertisement: advertisement, events: events, handle: handle))
         return handle
     }
 

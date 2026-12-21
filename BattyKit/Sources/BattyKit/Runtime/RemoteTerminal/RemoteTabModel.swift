@@ -1,5 +1,6 @@
 // RemoteTabModel.swift
 
+import AppKit
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -21,6 +22,15 @@ public final class RemoteTabModel {
     static let missedOutputDuration: Duration = .seconds(10)
     /// A demotion this soon after a key interrupted typing.
     static let typingWindow: TimeInterval = 10
+    /// An unanswered link offer is declined after this long: under
+    /// Belfry's 10 s wait for an `open/1` answer, after which the server
+    /// answers no-answer itself and the program gives up.
+    static let linkAskTimeout: Duration = .seconds(8)
+    /// Where link answers go; set once by `TabRuntime`.
+    @ObservationIgnored weak var linkBridge: RemoteTerminalBridge?
+    /// Links opened without asking, per Tab, within `linkRateWindow`.
+    static let linkRateLimit = 5
+    static let linkRateWindow: TimeInterval = 60
 
     public private(set) var server: RemoteServerRef
     /// The create request's folder on the server; nil for an attach.
@@ -62,8 +72,16 @@ public final class RemoteTabModel {
     /// The last screen is dimmed: reconnecting, can't connect or gone, once
     /// the strip shows, so a quick reconnect doesn't flash. Clears with it.
     public private(set) var dimsScreen = false
+    /// A link a remote program asked to open, waiting for the user.
+    private(set) var pendingLinkOffer: RemoteLinkOffer?
 
     @ObservationIgnored private let clock: any SchedulingClock
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let linkOpener: any URLOpening
+    @ObservationIgnored private var linkOfferAnswer: (@MainActor (RemoteLinkAnswer) -> Void)?
+    /// Declines the offer when it times out; tests await it.
+    @ObservationIgnored private(set) var linkOfferTask: Task<Void, Never>?
+    @ObservationIgnored private var recentLinkOpens: [Date] = []
     /// The pending delayed strip write; tests await it.
     @ObservationIgnored private(set) var stripTask: Task<Void, Never>?
     /// Called once the server refuses to let this Mac create the terminal.
@@ -105,13 +123,70 @@ public final class RemoteTabModel {
     /// Terminals list knows it, so a Reconnect Tab is titled at once.
     init(server: RemoteServerRef, requestedWorkingDirectory: String? = nil, terminalID: String? = nil, clock: any SchedulingClock = SystemClock(),
          knownDescription: String? = nil,
-         localNetworkHint: @escaping @MainActor (String) -> RemoteLocalNetworkHint? = { _ in nil }) {
+         localNetworkHint: @escaping @MainActor (String) -> RemoteLocalNetworkHint? = { _ in nil },
+         defaults: UserDefaults = .standard,
+         linkOpener: any URLOpening = NSWorkspace.shared) {
         self.server = server
+        self.defaults = defaults
+        self.linkOpener = linkOpener
         self.localNetworkHint = localNetworkHint
         self.requestedWorkingDirectory = requestedWorkingDirectory
         self.terminalID = terminalID
         self.clock = clock
         if let knownDescription { metadata = TerminalMetadata(description: knownDescription) }
+    }
+
+    /// A link request from the server, decided by the server's policy.
+    /// `answer` is called exactly once. Event-origin only.
+    func receiveLinkRequest(_ request: RemoteLinkRequest, answer: @escaping @MainActor (RemoteLinkAnswer) -> Void) {
+        switch RemoteHostRequestPolicyStore.policy(.openLink, pin: server.pin, defaults: defaults) {
+        case .never:
+            answer(.declined)
+        case .open:
+            let now = clock.now
+            recentLinkOpens.removeAll { now.timeIntervalSince($0) >= Self.linkRateWindow }
+            guard recentLinkOpens.count < Self.linkRateLimit else {
+                answer(.declined)
+                return
+            }
+            recentLinkOpens.append(now)
+            answer(HyperlinkOpener.openRemoteLink(request.url, workspace: linkOpener) ? .opened : .declined)
+        case .ask:
+            guard pendingLinkOffer == nil else {
+                answer(.declined)
+                return
+            }
+            pendingLinkOffer = RemoteLinkOffer(id: request.id, url: request.url, serverName: server.name)
+            linkOfferAnswer = answer
+            let clock = clock
+            let id = request.id
+            linkOfferTask = Task { [weak self] in
+                await clock.sleep(for: Self.linkAskTimeout)
+                guard !Task.isCancelled, let self, pendingLinkOffer?.id == id else { return }
+                finishLinkOffer(.declined)
+            }
+        }
+    }
+
+    /// The user's choice on the offer popover, or its dismissal. Event-origin only.
+    func resolveLinkOffer(open: Bool) {
+        guard let offer = pendingLinkOffer else { return }
+        let opened = open && HyperlinkOpener.openRemoteLink(offer.url, workspace: linkOpener)
+        finishLinkOffer(opened ? .opened : .declined)
+    }
+
+    /// Declines a waiting offer, for a Tab closing or a stream going away.
+    func cancelLinkOffer() {
+        guard pendingLinkOffer != nil else { return }
+        finishLinkOffer(.declined)
+    }
+
+    private func finishLinkOffer(_ result: RemoteLinkAnswer) {
+        linkOfferTask?.cancel()
+        let answer = linkOfferAnswer
+        linkOfferAnswer = nil
+        pendingLinkOffer = nil
+        answer?(result)
     }
 
     /// A restored Tab knows only its server's pin until the paired servers
@@ -208,16 +283,16 @@ public final class RemoteTabModel {
     public func chipIndicator(title: String) -> BattyTabChip.RemoteIndicator {
         let (symbol, dimmed, rotates, titleDimmed, tint): (String, Bool, Bool, Bool, BattyTabChip.RemoteIndicator.Tint) = switch connection {
         case .live(.controller): (agent == nil ? "network" : "person.fill", false, false, false, .secondary)
-        case .live(.observer): ("eye", false, false, false, .secondary)
+        case .live(.observer), .live(.unknown): ("eye", false, false, false, .secondary)
         case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true, true, true, .secondary)
-        case .stopped(.released): ("network.slash", false, false, true, .secondary)
+        case .stopped(.released), .stopped(.displaced): ("network.slash", false, false, true, .secondary)
         case .stopped, .unreachable: ("network.slash", false, false, true, .warning)
         case .ended: ("stop.circle", true, false, true, .secondary)
         }
         return BattyTabChip.RemoteIndicator(
             systemImage: symbol, dimmed: dimmed, rotates: rotates, titleDimmed: titleDimmed, tint: tint,
             help: RemoteTabStatusText.chipHelp(title: title, connection: connection, server: server.name, control: control),
-            closeHelp: keepsRunningOnServer || connection == .stopped(.released) ? RemoteTabStatusText.closeHelp(server: server.name) : nil)
+            closeHelp: keepsRunningOnServer || connection == .stopped(.released) || connection == .stopped(.displaced) ? RemoteTabStatusText.closeHelp(server: server.name) : nil)
     }
 
     /// Whether the terminal still runs on its server once this Tab closes:
@@ -322,6 +397,7 @@ public final class RemoteTabModel {
             }
             connection = snapshot.connection
             updateStrip()
+            if case .live = connection {} else { cancelLinkOffer() }
             if case .stopped(.createFailed(let error)) = connection,
                RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
                 onCreateRefused?(server)

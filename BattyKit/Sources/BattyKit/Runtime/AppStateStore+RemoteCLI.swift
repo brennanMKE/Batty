@@ -384,6 +384,9 @@ extension AppStateStore {
     }
 
     private func remoteCLIAttach(server: RemoteServerRef, info: TerminalInfo, request: RemoteAttachRequest) async -> Result<RemoteTabReply, RemoteErrorPayload> {
+        guard info.isAttachable else {
+            return .failure(.local(RemoteErrorPayload.notAttachableKind, "terminal \(info.id) is a kind or state this Batty doesn't know (newer Belfry on \(server.name)): it can't be attached"))
+        }
         // Every control claim on an agent terminal must be the person's:
         // the input owner is derived from them.
         if !request.observe, let agent = RemoteAgentLabels.of(info) {
@@ -634,6 +637,7 @@ extension AppStateStore {
         switch state {
         case .running: ("running", nil)
         case .exited(let code): ("exited", Int(code))
+        case .unknown(let name): (name, nil)
         }
     }
 
@@ -647,6 +651,7 @@ extension AppStateStore {
         let creator: String? = switch terminal.creator {
         case .device(let name, _)?: name
         case .local(let client)?: client
+        case .unknown(let type)?: type
         case nil: nil
         }
         return RemoteTerminalPayload(

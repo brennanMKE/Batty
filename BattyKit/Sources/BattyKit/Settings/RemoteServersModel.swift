@@ -266,6 +266,8 @@ final class RemoteServersModel {
         do {
             _ = try await calls.call(.remove(pin: pin))
             checkResults[pin] = nil
+            RemoteHostRequestPolicyStore.removeAll(pin: pin, defaults: defaults)
+            linkPolicyChanges.removeValue(forKey: pin)
         } catch {
             loadError = Self.message(for: error, call: .remove(pin: pin), serverName: shortName(pin: pin))
             return
@@ -285,6 +287,25 @@ final class RemoteServersModel {
         RemoteCreateMemory.setDefaultServerPin(pin, defaults: defaults)
         publishDefault()
         await reload()
+    }
+
+    /// Set links, so the picker redraws; reads fall back to the store.
+    private(set) var linkPolicyChanges: [String: RemoteHostRequestPolicy] = [:]
+
+    /// What Batty does with links programs on server `pin` open.
+    func linkPolicy(pin: String) -> RemoteHostRequestPolicy {
+        linkPolicyChanges[pin] ?? RemoteHostRequestPolicyStore.policy(.openLink, pin: pin, defaults: defaults)
+    }
+
+    /// Event-origin only (the Settings picker).
+    func setLinkPolicy(_ policy: RemoteHostRequestPolicy, pin: String) {
+        RemoteHostRequestPolicyStore.setPolicy(policy, kind: .openLink, pin: pin, defaults: defaults)
+        if linkPolicyChanges[pin] != policy { linkPolicyChanges[pin] = policy }
+    }
+
+    /// Whether the server can ask this Mac to open links (Belfry `open/1`).
+    nonisolated static func offersLinkRequests(_ row: Row) -> Bool {
+        row.details?.capabilities?.contains(ServerCapability.openLink) ?? false
     }
 
     private func publishDefault() {

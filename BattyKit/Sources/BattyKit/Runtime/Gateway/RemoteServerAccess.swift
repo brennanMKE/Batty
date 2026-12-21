@@ -72,10 +72,11 @@ public nonisolated struct RemoteServerAccess: Equatable, Sendable {
     public func offers(_ action: RemoteTerminalAction, on terminal: TerminalInfo) -> Bool {
         guard let deviceKeyHash, action != .create else { return false }
         if action == .control, !RemoteTerminalOwnership.isOwn(terminal, myKeyHash: deviceKeyHash, myClient: clientName) { return false }
+        if action == .control || action == .observe, !terminal.isAttachable { return false }
         switch terminal.creator {
         case .device(_, let keyHash) where keyHash == deviceKeyHash:
             return action == .observe || permissions.contains(.controlOwn)
-        case .device:
+        case .device, .unknown:
             return action == .observe && permissions.contains(.observeOthers)
         case .local, nil:
             return action == .observe && permissions.contains(.observeLocal)

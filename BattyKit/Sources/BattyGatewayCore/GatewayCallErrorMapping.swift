@@ -9,7 +9,7 @@ import GatewayProtocol
 extension GatewayBelfryError {
     public nonisolated init(_ error: BelfryClientError) {
         switch error {
-        case .http(let status, let message): self = .http(status: status, message: message)
+        case .http(let status, let message, _): self = .http(status: status, message: message)
         case .invalidResponse: self = .invalidResponse
         case .protocolMismatch(let server): self = .protocolMismatch(serverMin: server.lowerBound, serverMax: server.upperBound)
         case .unauthorized(let challenge): self = .unauthorized(GatewayAuthChallenge(challenge))

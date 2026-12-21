@@ -352,6 +352,16 @@ nonisolated struct GatewayCallCodingTests {
             == .transport(domain: "BelfryStream", code: 4003, message: "detached"))
     }
 
+    @Test func isDisplacedMatchesOnly4004OnTheBelfryStreamDomain() {
+        let domain = GatewayCallError.belfryStreamDomain
+        #expect(GatewayCallError(BelfryStreamEnd.closed(code: BelfryCloseCode.displaced, reason: BelfryCloseReason.displaced))
+            == .transport(domain: domain, code: 4004, message: BelfryCloseReason.displaced))
+        #expect(GatewayCallError.transport(domain: domain, code: 4004, message: "x").isDisplaced)
+        #expect(!GatewayCallError.transport(domain: "Other", code: 4004, message: "x").isDisplaced)
+        #expect(!GatewayCallError.transport(domain: domain, code: 4003, message: "detached").isDisplaced)
+        #expect(!GatewayCallError.transport(domain: domain, code: 4004, message: "x").isDetached)
+    }
+
     @Test func isDetachedMatchesOnly4003OnTheBelfryStreamDomain() {
         let domain = GatewayCallError.belfryStreamDomain
         #expect(GatewayCallError.transport(domain: domain, code: 4003, message: "detached").isDetached)

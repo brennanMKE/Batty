@@ -4,6 +4,24 @@ import BelfryProtocol
 import Foundation
 import GatewayProtocol
 
+nonisolated extension TerminalInfo {
+    /// Running, or in a state this build doesn't know from a newer Belfry: neither is known to
+    /// have exited, so the terminal lists as running.
+    var isLive: Bool {
+        switch state {
+        case .running, .unknown: true
+        case .exited: false
+        }
+    }
+
+    /// A kind or state this build doesn't know lists, but is never offered Control or Observe.
+    var isAttachable: Bool {
+        if case .unknown = kind { return false }
+        if case .unknown = state { return false }
+        return true
+    }
+}
+
 /// A paired Belfry server, as a remote Tab names it.
 public nonisolated struct RemoteServerRef: Sendable, Hashable {
     /// Hex `KeyPin` of the server.
@@ -135,7 +153,7 @@ nonisolated enum RemoteTerminalOwnership {
             return info.client == nil || info.client == myClient
         case .local(let client):
             return client == myClient
-        case nil:
+        case .unknown, nil:
             return false
         }
     }
@@ -222,6 +240,10 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
     /// Released on the server (Belfry 4003): the terminal keeps running with
     /// no controller. Not reconnected until the user asks.
     case released
+    /// Another client took control while the terminal had its most
+    /// observers (Belfry 4004): it keeps running. Not reconnected until the
+    /// user asks.
+    case displaced
 
     /// The fix the stop's error names; `.none` when there isn't one.
     public func remedy(serverName: String) -> RemoteErrorRemedy {
@@ -229,7 +251,7 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
         case .notPaired: .openSettings
         case .unavailable(let error):
             RemoteTerminalError(error, operation: .info, serverName: serverName).remedy
-        case .refused, .gone, .createFailed, .notOwn, .released: .none
+        case .refused, .gone, .createFailed, .notOwn, .released, .displaced: .none
         }
     }
 }
@@ -291,6 +313,7 @@ extension RemoteStopReason {
             return .observe
         case .failed(let error):
             if error.isDetached { return .stop(.released) }
+            if error.isDisplaced { return .stop(.displaced) }
             if error.isServerRestarting { return .reconnectNow }
             switch error {
             case .notPaired:
@@ -360,7 +383,7 @@ public nonisolated enum RemoteTabStatusText {
         let state: String = switch connection {
         case .live(.controller):
             if let agent { String(localized: "you took over from \(agent.agent)") } else { String(localized: "controller, connected") }
-        case .live(.observer):
+        case .live(.observer), .live(.unknown):
             if let control, control.heldByThisMac {
                 String(localized: "observing, another Tab here in control")
             } else if let name = control?.controllerName {
@@ -373,6 +396,7 @@ public nonisolated enum RemoteTabStatusText {
         case .connecting: String(localized: "connecting")
         case .reconnecting: String(localized: "reconnecting")
         case .stopped(.released): RemoteTerminalListStrings.releasedChipState
+        case .stopped(.displaced): RemoteTerminalListStrings.displacedChipState
         case .unreachable, .stopped: String(localized: "can\u{2019}t connect")
         case .ended: String(localized: "ended")
         }
@@ -396,7 +420,7 @@ public nonisolated enum RemoteTabStatusText {
         switch reason {
         case .refused(let text): String(localized: "\(server) refused control: \(text)")
         case .createFailed(let error), .unavailable(let error): RemoteTerminalError(error, operation: .info, serverName: server).message
-        case .gone, .notPaired, .notOwn, .released: strip(.stopped(reason), server: server)
+        case .gone, .notPaired, .notOwn, .released, .displaced: strip(.stopped(reason), server: server)
         }
     }
 
@@ -421,6 +445,7 @@ public nonisolated enum RemoteTabStatusText {
         case .stopped(.createFailed(let error)): RemoteTerminalError(error, operation: .create, serverName: server).explaining(hint, serverName: server).message
         case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).explaining(hint, serverName: server).message
         case .stopped(.released): RemoteTerminalListStrings.releasedStrip(server: server)
+        case .stopped(.displaced): RemoteTerminalListStrings.displacedStrip(server: server)
         case .ended(let code): String(localized: "Ended on \(server) (exit \(code))")
         }
     }

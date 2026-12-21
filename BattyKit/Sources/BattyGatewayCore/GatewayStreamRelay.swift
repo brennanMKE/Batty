@@ -54,7 +54,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             // Belfry refuses the flag with an observer attach.
             let ifUncontrolled = open.ifUncontrolled && open.role == .controller
             let replay = open.since.flatMap { since in offersReplayTruncation(resolved) ? StreamReplayRequest(since: since) : nil }
-            let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled, replay: replay)
+            let advertisement = advertisement(resolved)
+            let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement)
             let started = lock.withLock { () -> Bool in
                 guard !closed else { return false }
                 self.stream = stream
@@ -64,7 +65,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 stream.close()
                 return
             }
-            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public)\(ifUncontrolled ? " ifUncontrolled" : "", privacy: .public)\(replay != nil ? " since" : "", privacy: .public) at \(resolved.address.host, privacy: .public)")
+            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public)\(ifUncontrolled ? " ifUncontrolled" : "", privacy: .public)\(replay != nil ? " since" : "", privacy: .public)\(advertisement != nil ? " accepts" : "", privacy: .public) at \(resolved.address.host, privacy: .public)")
             let task = Task { [self] in await run(stream, resolved: resolved) }
             lock.withLock { pump = task }
         }
@@ -76,6 +77,16 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     /// where it is known to be taken; unknown details count as absent.
     private func offersReplayTruncation(_ resolved: GatewayRelay.Resolved) -> Bool {
         relay.store.server(pinHex: resolved.pin.hex)?.details?.capabilities?.contains(ServerCapability.streamReplayTruncation) ?? false
+    }
+
+    /// The app's accepted client-request tokens, for a controller attach,
+    /// limited to those the server's last known `ServerInfo` lists; nil when
+    /// none remain (an observer never advertises).
+    private func advertisement(_ resolved: GatewayRelay.Resolved) -> ClientAdvertisement? {
+        guard open.role == .controller, !open.accepts.isEmpty else { return nil }
+        let offered = relay.store.server(pinHex: resolved.pin.hex)?.details?.capabilities ?? []
+        let accepts = open.accepts.filter(offered.contains)
+        return accepts.isEmpty ? nil : ClientAdvertisement(accepts: accepts, app: open.app)
     }
 
     /// One `StreamFrame` from the app, sent in arrival order.
@@ -185,9 +196,11 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             end(.controlled, terminal: nil)
             return
         }
-        // Belfry sends an `error` frame before a 4003 close too; a release is
-        // a stop, not a refusal, and the terminal is known to still run.
-        if case .closed(BelfryCloseCode.detached, _)? = failure as? BelfryStreamEnd {
+        // Belfry sends an `error` frame before a 4003 or 4004 close too; a
+        // release or a displacement is a stop, not a refusal, and the
+        // terminal is known to still run.
+        if case .closed(let code, _)? = failure as? BelfryStreamEnd,
+           code == BelfryCloseCode.detached || code == BelfryCloseCode.displaced {
             end(.failed(GatewayCallError(failure!)), terminal: nil)
             return
         }

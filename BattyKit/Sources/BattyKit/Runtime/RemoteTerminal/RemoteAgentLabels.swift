@@ -39,7 +39,7 @@ public nonisolated struct RemoteAgentLabels: Sendable, Equatable {
         guard let agent = labels[agentKey], !agent.isEmpty,
               let name = trimmed(labels[nameKey].map(strippingControls)) else { return nil }
         let reason = trimmed(labels[reasonKey].map(strippingControls))
-        return RemoteAgentLabels(name: name, reason: reason, agent: agent, creatorOnly: controllerPolicy == .creatorOnly)
+        return RemoteAgentLabels(name: name, reason: reason, agent: agent, creatorOnly: controllerPolicy.restrictsControlToCreator)
     }
 
     /// The labels for a create; the values must already be normalized.

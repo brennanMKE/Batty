@@ -544,6 +544,19 @@ struct RemoteTabModelTests {
         #expect(chip.closeHelp != nil)
     }
 
+    @Test func displacedStripAndChipSayControlWasTaken() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        model.apply(snapshot(.stopped(.displaced)))
+        #expect(model.stripText == RemoteTerminalListStrings.displacedStrip(server: "gordon"))
+        #expect(model.stripText?.contains("Another client took control") == true)
+        let chip = model.chipIndicator(title: "zsh")
+        #expect(chip.tint == .secondary)
+        #expect(chip.help.contains(RemoteTerminalListStrings.displacedChipState))
+        #expect(chip.closeHelp != nil)
+        #expect(RemoteTabControl.canRetry(.stopped(.displaced)))
+        #expect(RemoteTabControl.retryTitle(.stopped(.displaced)) == RemoteTerminalListStrings.reconnect)
+    }
+
     @Test func stripClearsWhenLive() async {
         let clock = TestClock()
         let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)

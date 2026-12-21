@@ -12,6 +12,7 @@ nonisolated extension RemoteTerminalBridgeTests {
     static let lost = GatewayStreamEnded.Reason.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost"))
     static let restarting = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.tryAgainLater, message: "server restarting"))
     static let detached = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.detached, message: BelfryCloseReason.detached))
+    static let displaced = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.displaced, message: BelfryCloseReason.displaced))
 
     /// A live controller whose server lists `list` and offers `capabilities`.
     static func liveController(listing list: [TerminalInfo] = [info()], capabilities: [String]? = nil, controls: RemoteControlRegistry? = nil) async throws -> (Harness, FakeRemoteChannel.Open) {
@@ -169,6 +170,70 @@ nonisolated extension RemoteTerminalBridgeTests {
         let second = try await harness.nextOpen()
         #expect(second.terminalID == "t1")
         #expect(second.role == .controller)
+    }
+
+    // MARK: - #1003: 4004 displaced, 1013 hand-off
+
+    @Test func displacedControllerStopsWithoutRetry() async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(Self.displaced, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .stopped(.displaced))
+        #expect(harness.clock.pendingCount == 0)
+        #expect(await harness.clock.advance(by: .seconds(60)) == 0)
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(harness.bridge.controlClaim == nil)
+        #expect(harness.bridge.persistedRecord == nil)
+    }
+
+    @Test func displacedTabIgnoresNetworkBack() async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(Self.displaced, terminal: nil))
+        harness.bridge.networkAvailable(trigger: .network)
+        #expect(harness.bridge.snapshot.connection == .stopped(.displaced))
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func retryNowReconnectsADisplacedTab() async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(Self.displaced, terminal: nil))
+        harness.bridge.retryNow()
+        let second = try await harness.nextOpen()
+        #expect(second.terminalID == "t1")
+        #expect(second.role == .controller)
+    }
+
+    @Test func displacedIsNotANetworkFailure() {
+        guard case .failed(let error) = Self.displaced else { Issue.record("expected a failure"); return }
+        #expect(!RemoteTerminalBridge.isNetworkFailure(error))
+        #expect(RemoteStopReason.classify(Self.displaced) == .stop(.displaced))
+    }
+
+    /// Belfry's exec hand-off: 1013, then an attach in the swap window is
+    /// refused (1008 before replay), then the new image serves. Every attach
+    /// resumes from the saved offset, never a full reset.
+    @Test func handOffRefusalDuringTheSwapRetriesWithTheSavedOffset() async throws {
+        let harness = Harness()
+        harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 3, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replay(Data("abc".utf8))))
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.output(Data("hello".utf8))))
+        open.events(.ended(Self.restarting, terminal: nil))
+        let second = try await harness.nextOpen()
+        #expect(second.since == 8)
+        #expect(harness.clock.pendingCount == 0)
+        second.events(.ended(.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.policy, message: "server restarting")), terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 1))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let third = try await harness.nextOpen()
+        #expect(third.since == 8)
+        #expect(third.role == .controller)
+        third.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 8, truncated: false, droppedBytes: 0))))
+        third.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.bridge.snapshot.missedOutput == nil)
     }
 
     @Test func serverRestarting1013ReconnectsWithoutWaiting() async throws {

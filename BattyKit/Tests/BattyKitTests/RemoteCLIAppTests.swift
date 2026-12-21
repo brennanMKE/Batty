@@ -585,6 +585,28 @@ struct RemoteCLIAppTests {
         }
     }
 
+    @Test func attachRefusesAnUnknownKindTerminal() async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        var terminal = RemoteCLIFixture.terminal("t1", purpose: .interactive)
+        terminal.kind = .unknown("service")
+        f.list([terminal])
+        f.device()
+        let refusal = await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).failure
+        #expect(refusal?.kind == RemoteErrorPayload.notAttachableKind)
+        #expect(refusal?.exitCode == 4)
+        #expect(f.specs.isEmpty)
+    }
+
+    @Test func attachObserveRefusesAnUnknownStateTerminal() async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        f.list([RemoteCLIFixture.terminal("t1", state: .unknown("suspended"), purpose: .interactive)])
+        let refusal = await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: true, paneID: f.pane.id)).failure
+        #expect(refusal?.kind == RemoteErrorPayload.notAttachableKind)
+        #expect(f.specs.isEmpty)
+    }
+
     @Test func attachAsControllerAcceptsOwnNilClientTerminal() async throws {
         let f = RemoteCLIFixture(agentControl: true)
         defer { f.tearDown() }

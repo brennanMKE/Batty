@@ -417,6 +417,8 @@ public nonisolated struct RemoteErrorPayload: Codable, Sendable, Equatable, Erro
     public static let noTerminalPaneKind = "no-terminal-pane"
     /// A controller attach or a change on a terminal this app didn't create.
     public static let notOwnTerminalKind = "not-own-terminal"
+    /// An attach, controller or `--observe`, on a terminal whose kind or state this build doesn't know.
+    public static let notAttachableKind = "not-attachable"
     /// The paired server's Belfry lacks the capability the change needs.
     public static let notSupportedKind = "not-supported"
     /// `remote attach --last` found no disconnected terminal.
