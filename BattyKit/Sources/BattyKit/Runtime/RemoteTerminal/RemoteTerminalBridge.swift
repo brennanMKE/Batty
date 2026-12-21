@@ -13,6 +13,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// from a new replay, so pending output must be droppable first.
 nonisolated protocol RemoteSurfaceSink: HostSurfaceSink {
     @discardableResult func discardPendingOutput() -> Int
+    /// Bytes from `offset` on are output this Tab never saw: their bells and
+    /// notifications ring once the replay is parsed.
+    func receiveReplay(_ data: Data, unseenFrom offset: Int)
 }
 
 nonisolated extension InMemoryTerminalSession: RemoteSurfaceSink {}
@@ -83,7 +86,9 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
 /// Replay chunks collect until `replayEnd` and go to the surface in one
 /// `receiveReplay`; every attach after the first puts a reset (RIS) in front,
 /// so a reconnect rebuilds the screen rather than appending to it. Surface
-/// writes are dropped until then, and always as an observer.
+/// writes are dropped until then, and always as an observer. Replay bytes
+/// past the offset this Tab last drew are marked unseen, so the bells and
+/// notifications raised while it was away ring once.
 ///
 /// An observer's replay is held at `replayEnd` until its surface has the
 /// controller's grid (`geometry`), so a full-screen program's screen isn't
@@ -149,6 +154,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// An observer's replay waiting for its surface to have `grid`, and the
     /// output that arrived meanwhile; nil when nothing is held.
     private var heldReplay: Data?
+    private var heldUnseenFrom: Int?
     private var heldOutput: [Data] = []
     /// A release is feeding the surface; output keeps queueing behind it,
     /// and counts into `outputOffset` once the release loop takes it.
@@ -210,6 +216,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The current stream's offset past the last replay byte received, once
     /// it reported its `replayPosition`.
     private var streamOffset: UInt64?
+    /// The current stream's `replayPosition` start.
+    private var streamStart: UInt64?
     /// The current stream's `refusal` frame, read by the `ended` that follows.
     private var streamRefusal: StreamRefusal?
     private var streamSentSavedOffset = false
@@ -808,6 +816,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             streamStartsMidStream = false
             streamDroppedBytes = nil
             streamOffset = nil
+            streamStart = nil
             streamRefusal = nil
             if role == .controller {
                 // Controlling the terminal: nothing is observed any more.
@@ -875,9 +884,33 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return viewport.columns == grid.columns && viewport.rows == grid.rows
     }
 
+    private func deliverReplay(_ replay: Data, unseenFrom: Int?, to sink: any RemoteSurfaceSink) {
+        guard !replay.isEmpty else { return }
+        if let unseenFrom {
+            logger.notice("\(self.logLabel, privacy: .public) replay has \(replay.count - unseenFrom, privacy: .public) unseen bytes")
+            sink.receiveReplay(replay, unseenFrom: unseenFrom)
+        } else {
+            sink.receiveReplay(replay)
+        }
+    }
+
+    /// Where, in a replay of `prefix` reset bytes followed by `received`
+    /// stream bytes less the `skipped` ones at their front, the output this
+    /// Tab never drew begins; nil when all of it was drawn or which part was
+    /// can't be told. Only a `since` taken from this Tab's own offset, on a
+    /// stream that reports its position, separates the two: a buffer that
+    /// wrapped past it (`since <= start`) is all unseen.
+    static func unseenStart(since: UInt64?, sentSavedOffset: Bool, positionKnown: Bool, start: UInt64?, received: Int, skipped: Int, prefix: Int) -> Int? {
+        guard sentSavedOffset, positionKnown, let since, let start else { return nil }
+        let relative = since > start ? Int(clamping: since - start) : 0
+        let index = prefix + max(0, relative - skipped)
+        return index < prefix + received - skipped ? index : nil
+    }
+
     /// Under the lock: forgets a held replay, for a new stream, a stop or a close.
     private func dropHeldLocked() {
         heldReplay = nil
+        heldUnseenFrom = nil
         heldOutput = []
         heldBytes = 0
         heldOffset = nil
@@ -890,9 +923,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// whatever arrived while it was feeding. Output that arrives meanwhile
     /// queues, so nothing overtakes the replay.
     private func releaseHeldReplay() {
-        let taken = lock.withLock { () -> (Data, [Data], Int, any RemoteSurfaceSink)? in
+        let taken = lock.withLock { () -> (Data, Int?, [Data], Int, any RemoteSurfaceSink)? in
             guard !closed, let replay = heldReplay, !releasingHeld, heldGeneration == generation, let sink else { return nil }
             heldReplay = nil
+            let unseenFrom = heldUnseenFrom
+            heldUnseenFrom = nil
             releasingHeld = true
             let output = heldOutput
             heldOutput = []
@@ -901,12 +936,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             heldOffset = nil
             heldFallback?.cancel()
             heldFallback = nil
-            return (replay, output, generation, sink)
+            return (replay, unseenFrom, output, generation, sink)
         }
-        guard let (replay, output, releasing, sink) = taken else { return }
+        guard let (replay, unseenFrom, output, releasing, sink) = taken else { return }
         logger.notice("\(self.logLabel, privacy: .public) observer replay released")
         sink.discardPendingOutput()
-        if !replay.isEmpty { sink.receiveReplay(replay) }
+        deliverReplay(replay, unseenFrom: unseenFrom, to: sink)
         var batch = output
         while true {
             for chunk in batch { sink.receive(chunk) }
@@ -973,6 +1008,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 streamPositionKnown = true
                 streamStartsMidStream = position.start > 0
                 streamOffset = position.start
+                streamStart = position.start
                 // Only an offset this Tab saw can be missed; a first attach's 0 can't.
                 streamDroppedBytes = streamSentSavedOffset && position.truncated ? position.droppedBytes : nil
             }
@@ -983,9 +1019,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if streamPositionKnown { streamOffset? += UInt64(data.count) }
             }
         case .replayEnd:
-            let ready = lock.withLock { () -> (Data?, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot, Int)? in
+            let ready = lock.withLock { () -> (Data?, Int?, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot, Int)? in
                 guard isCurrentLocked(generation) else { return nil }
                 var replay = hasAttached ? Self.reset : Data()
+                let prefix = replay.count
+                let received = pendingReplay.count
                 // A server that cut its buffer at any byte (Belfry before
                 // 642e03a) can start inside a string payload, which would
                 // print as text. Only the string rule: a server that already
@@ -994,11 +1032,21 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 let skipped = streamStartsMidStream ? ReplayBoundary.dropCount(pendingReplay, newlineFallback: false) : 0
                 replay.append(pendingReplay.dropFirst(skipped))
                 pendingReplay = Data()
+                let unseenFrom = Self.unseenStart(
+                    since: streamSince,
+                    sentSavedOffset: streamSentSavedOffset,
+                    positionKnown: streamPositionKnown,
+                    start: streamStart,
+                    received: received,
+                    skipped: skipped,
+                    prefix: prefix,
+                )
                 // The surface must have the controller's grid first; a
                 // controller's own grid is the surface's.
                 let holds = role == .observer && !Self.sameCells(viewport, grid)
                 if holds {
                     heldReplay = replay
+                    heldUnseenFrom = unseenFrom
                     heldOutput = []
                     heldGeneration = generation
                 }
@@ -1031,15 +1079,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 takingControl = false
                 if role == .observer { lookUpControlLocked(generation: generation) }
                 let resize = role == .controller ? viewport.flatMap { grid in streamHandle.map { (grid, $0) } } : nil
-                return (holds ? nil : replay, resize, snapshotLocked(), skipped)
+                return (holds ? nil : replay, unseenFrom, resize, snapshotLocked(), skipped)
             }
-            guard let (replay, resize, snapshot, skipped) = ready else { return }
+            guard let (replay, unseenFrom, resize, snapshot, skipped) = ready else { return }
             if skipped > 0 {
                 logger.notice("\(self.logLabel, privacy: .public) replay started inside a string payload; skipped \(skipped, privacy: .public) bytes")
             }
             if let replay {
                 sink.discardPendingOutput()
-                if !replay.isEmpty { sink.receiveReplay(replay) }
+                deliverReplay(replay, unseenFrom: unseenFrom, to: sink)
             } else {
                 logger.notice("\(self.logLabel, privacy: .public) observer replay held for the grid")
             }

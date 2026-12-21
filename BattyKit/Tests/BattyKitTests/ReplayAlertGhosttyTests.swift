@@ -91,4 +91,19 @@ struct ReplayAlertGhosttyTests {
         #expect(hosted.state.lastDesktopNotificationBody == "live")
         #expect(hosted.state.bellCount == 0)
     }
+
+    @Test func unseenNotificationAndBellInAReplayPublishOnce() async throws {
+        let hosted = try await host()
+        defer { tearDown(hosted) }
+
+        let seen = "\u{07}\u{1B}]9;old\u{07}"
+        let data = Data((seen + "\u{1B}]9;new\u{07}\u{07}").utf8)
+        hosted.session.receiveReplay(data, unseenFrom: seen.utf8.count)
+        #expect(hosted.session.waitForPendingOutput())
+        hosted.state.controller.tick()
+        await awaitTerminalStatePublish { hosted.state.bellCount == 1 && hosted.state.lastDesktopNotificationBody == "new" }
+
+        #expect(hosted.state.bellCount == 1)
+        #expect(hosted.state.lastDesktopNotificationBody == "new")
+    }
 }
