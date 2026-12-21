@@ -57,6 +57,7 @@ nonisolated final class RecordingRemoteSink: RemoteSurfaceSink, @unchecked Senda
     enum Call: Equatable, Sendable {
         case receive(Data)
         case replay(Data)
+        case unseenReplay(Data, from: Int)
         case discard
         case finish(UInt32)
         case wait
@@ -79,6 +80,13 @@ nonisolated final class RecordingRemoteSink: RemoteSurfaceSink, @unchecked Senda
     func receiveReplay(_ data: Data) {
         let hook = lock.withLock { () -> (@Sendable (Data) -> Void)? in
             recorded.append(.replay(data))
+            return replayHook
+        }
+        hook?(data)
+    }
+    func receiveReplay(_ data: Data, unseenFrom offset: Int) {
+        let hook = lock.withLock { () -> (@Sendable (Data) -> Void)? in
+            recorded.append(.unseenReplay(data, from: offset))
             return replayHook
         }
         hook?(data)
@@ -2018,7 +2026,8 @@ nonisolated extension RemoteTerminalBridgeTests {
         second.events(.frame(.replayPosition(ReplayPosition(start: 8, end: 8 + UInt64(payload.count), truncated: true, droppedBytes: 8))))
         second.events(.frame(.replay(payload)))
         second.events(.frame(.replayEnd))
-        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Self.afterPayload)])
+        // The buffer wrapped past the saved offset 0: all of it is unseen.
+        #expect(harness.sink.calls == [.discard, .unseenReplay(RemoteTerminalBridge.reset + Self.afterPayload, from: RemoteTerminalBridge.reset.count)])
         _ = first
     }
 

@@ -324,4 +324,25 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
         #expect(harness.sink.calls.isEmpty)
         #expect(harness.bridge.snapshot.connection == .connecting)
     }
+
+    @Test func heldObserverReplayKeepsItsUnseenStart() async throws {
+        let (harness, first) = try await Self.observer()
+        first.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 2, truncated: false, droppedBytes: 0))))
+        first.events(.frame(.replay(Data("ab".utf8))))
+        first.events(.frame(.replayEnd))
+        first.events(.frame(.geometry(Self.pane)))
+        first.events(.frame(.output(Data("cd".utf8))))
+        harness.bridge.reattach(role: .observer)
+        let second = try await harness.nextOpen()
+        #expect(second.since == 4)
+        harness.sink.reset()
+        second.events(.frame(.geometry(Self.controller)))
+        second.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 6, truncated: false, droppedBytes: 0))))
+        second.events(.frame(.replay(Data("abcd\u{07}!".utf8))))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls.isEmpty)
+        harness.bridge.handleResize(Self.controller)
+        let reset = RemoteTerminalBridge.reset
+        #expect(harness.sink.calls == [.discard, .unseenReplay(reset + Data("abcd\u{07}!".utf8), from: reset.count + 4)])
+    }
 }

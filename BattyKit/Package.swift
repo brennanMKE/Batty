@@ -37,7 +37,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/brennanMKE/libghostty-spm",
-            revision: "b7974864c78e25e60f9733271910fc3bd7079cb9"
+            revision: "93eb876ec7d509192d4a0f55d3eac19b67586987"
         ),
         .package(path: "../../SlidingTabs"),
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
