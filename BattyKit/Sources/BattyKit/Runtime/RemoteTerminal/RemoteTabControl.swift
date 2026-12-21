@@ -31,13 +31,14 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
         let creatorIsMine: Bool? = switch info.creator {
         case .device: myKeyHash == nil ? nil : RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
         case .local: RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
+        case .unknown: false
         case nil: nil
         }
         return RemoteControlInfo(
             controllerName: info.controller,
             heldByThisMac: RemoteAttachRole.control(of: info, myKeyHash: myKeyHash) == .mine,
             creatorIsMine: creatorIsMine,
-            creatorOnlyByOther: info.controllerPolicy == .creatorOnly && creatorIsMine != true,
+            creatorOnlyByOther: info.controllerPolicy.restrictsControlToCreator && creatorIsMine != true,
             agent: RemoteAgentLabels.of(info)
         )
     }
@@ -133,7 +134,7 @@ public nonisolated enum RemoteTabControl {
         switch connection {
         case .live(.controller):
             return .observeOnly
-        case .live(.observer):
+        case .live(.observer), .live(.unknown):
             guard observedSlot == nil, canControlOnServer else { return nil }
             if control?.creatorIsMine == false || control?.creatorOnlyByOther == true { return nil }
             return .takeControl
@@ -145,14 +146,15 @@ public nonisolated enum RemoteTabControl {
     /// The states Try Again can fix.
     public static func canRetry(_ connection: RemoteConnectionState) -> Bool {
         switch connection {
-        case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released): true
+        case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released), .stopped(.displaced): true
         case .connecting, .live, .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .ended: false
         }
     }
 
-    /// The Try Again action's title: Reconnect on a released Tab.
+    /// The Try Again action's title: Reconnect on a released or displaced Tab.
     static func retryTitle(_ connection: RemoteConnectionState) -> String {
         if case .stopped(.released) = connection { return RemoteTerminalListStrings.reconnect }
+        if case .stopped(.displaced) = connection { return RemoteTerminalListStrings.reconnect }
         return String(localized: "Try Again")
     }
 
@@ -210,7 +212,7 @@ public nonisolated enum RemoteAttachedClients {
     public static func others(observerCount: Int, controller: String?, thisTabRole: TerminalRole) -> Int {
         let count: Int = switch thisTabRole {
         case .controller: observerCount
-        case .observer: observerCount - 1 + (controller != nil ? 1 : 0)
+        case .observer, .unknown: observerCount - 1 + (controller != nil ? 1 : 0)
         }
         return max(0, count)
     }

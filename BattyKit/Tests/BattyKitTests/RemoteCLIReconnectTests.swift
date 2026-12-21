@@ -148,6 +148,20 @@ struct RemoteCLIAttachTests {
         #expect(f.specs.isEmpty)
     }
 
+    @Test func lastRefusesAnUnknownKindTerminal() async {
+        let f = fixture(agentControl: true)
+        defer { f.tearDown() }
+        var terminal = F.terminal("svc", purpose: .interactive, lastInputAt: F.now)
+        terminal.kind = .unknown("service")
+        f.list([terminal])
+        f.list([], on: F.joe)
+        f.device()
+        f.device(on: F.joe)
+        let refusal = await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: nil, observe: false, paneID: f.pane.id, last: true)).failure
+        #expect(refusal?.kind == RemoteErrorPayload.notAttachableKind)
+        #expect(f.specs.isEmpty)
+    }
+
     @Test func lastRespectsServer() async throws {
         let f = fixture(agentControl: true)
         defer { f.tearDown() }

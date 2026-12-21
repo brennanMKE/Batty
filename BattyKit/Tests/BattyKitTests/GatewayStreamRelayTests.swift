@@ -18,9 +18,9 @@ nonisolated struct GatewayStreamRelayTests {
         var opened: OpenedStream
     }
 
-    private func attach(_ harness: RelayHarness, target: GatewayServerTarget = RelayHarness.target, role: TerminalRole = .controller, ifUncontrolled: Bool = false, since: UInt64? = nil) async throws -> Attached {
+    private func attach(_ harness: RelayHarness, target: GatewayServerTarget = RelayHarness.target, role: TerminalRole = .controller, ifUncontrolled: Bool = false, since: UInt64? = nil, accepts: [String] = [], app: String? = nil) async throws -> Attached {
         let events = AsyncMailbox<GatewayStreamEvent>()
-        let handle = harness.client.openStream(target: target, terminalID: "t1", role: role, ifUncontrolled: ifUncontrolled, since: since) { events.put($0) }
+        let handle = harness.client.openStream(target: target, terminalID: "t1", role: role, ifUncontrolled: ifUncontrolled, since: since, accepts: accepts, app: app) { events.put($0) }
         let opened = try #require(await harness.fake.openedStreams.next())
         return Attached(handle: handle, events: events, opened: opened)
     }
@@ -369,6 +369,39 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    @Test func displacedAfterReplayEndIsAStopNotARetry() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.closed(code: BelfryCloseCode.displaced, reason: BelfryCloseReason.displaced))
+        guard case (.failed(let error), nil)? = await ended(attached.events) else {
+            Issue.record("expected a failure")
+            harness.client.stop()
+            return
+        }
+        #expect(error.isDisplaced)
+        #expect(RemoteStopReason.classify(.failed(error)) == .stop(.displaced))
+        harness.client.stop()
+    }
+
+    @Test func displacedBeforeReplayEndSkipsTheRefusalAndTheListLookup() async throws {
+        let harness = try RelayHarness()
+        harness.fake.list = [Self.t1]
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.error(BelfryCloseReason.displaced))
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.closed(code: BelfryCloseCode.displaced, reason: BelfryCloseReason.displaced))
+        guard case (.failed(let error), nil)? = await ended(attached.events) else {
+            Issue.record("expected a failure, not a refusal")
+            harness.client.stop()
+            return
+        }
+        #expect(error.isDisplaced)
+        #expect(!harness.fake.calls.contains(.terminals([:])))
+        harness.client.stop()
+    }
+
     @Test func tryAgainLaterAfterReplayEndsAsServerRestarting() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
@@ -413,6 +446,51 @@ nonisolated struct GatewayStreamRelayTests {
         try await harness.connect()
         let attached = try await attach(harness, since: 0)
         #expect(attached.opened.replay == nil)
+        harness.client.stop()
+    }
+
+    @Test func controllerOpenPassesAcceptsToAServerThatListsOpen1() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, accepts: ["open/1", "show/1"], app: "Batty/1.7.0")
+        #expect(attached.opened.advertisement == ClientAdvertisement(accepts: ["open/1"], app: "Batty/1.7.0"))
+        harness.client.stop()
+    }
+
+    @Test func acceptsAreDroppedForAServerWithoutOpen1() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.streamIfUncontrolled]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, accepts: ["open/1"], app: "Batty/1.7.0")
+        #expect(attached.opened.advertisement == nil)
+        harness.client.stop()
+    }
+
+    @Test func observerOpenSendsNoAccepts() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, role: .observer, accepts: ["open/1"])
+        #expect(attached.opened.advertisement == nil)
+        harness.client.stop()
+    }
+
+    @Test func linkRequestAndReplyRelayBothWays() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, accepts: ["open/1"])
+        let request = ClientRequest(id: "r1", token: ClientRequestToken.open, url: "https://example.com/")
+        attached.opened.stream.yield(.replayEnd, .clientRequest(request))
+        #expect(await attached.events.next() == .frame(.replayEnd))
+        #expect(await attached.events.next() == .frame(.clientRequest(request)))
+        attached.handle.send(.clientReply(ClientRequestReply(id: "r1", answer: .opened)))
+        #expect(await attached.opened.stream.sent.next() == .clientReply(ClientRequestReply(id: "r1", answer: .opened)))
         harness.client.stop()
     }
 }

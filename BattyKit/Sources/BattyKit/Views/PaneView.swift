@@ -206,6 +206,13 @@ public struct PaneView: View {
                     .accessibilityIdentifier("tab-chip.\(chipTitle(for: tab))")
                     .accessibilityValue(isActive ? "active" : "inactive")
                     .contextMenu { tabContextMenu(for: tab) }
+                    .popover(isPresented: linkOfferBinding(for: tab), arrowEdge: .bottom) {
+                        if let offer = tab.remote?.pendingLinkOffer {
+                            RemoteLinkOfferView(offer: offer, paneID: pane.id) { open in
+                                tab.remote?.resolveLinkOffer(open: open)
+                            }
+                        }
+                    }
                 }
 
                 if hasSiblingPanes {
@@ -301,6 +308,17 @@ public struct PaneView: View {
                 triggerBellFlash()
             }
         }
+    }
+
+    /// Shown while the Tab's remote model holds an offer; a dismissal
+    /// (click outside, Escape) is Don't Open, written from that event.
+    private func linkOfferBinding(for tab: TabRuntime) -> Binding<Bool> {
+        Binding(
+            get: { tab.remote?.pendingLinkOffer != nil },
+            set: { presented in
+                if !presented { tab.remote?.resolveLinkOffer(open: false) }
+            }
+        )
     }
 
     /// The Theme background while the active Tab observes a remote

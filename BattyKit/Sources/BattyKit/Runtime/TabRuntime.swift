@@ -311,7 +311,17 @@ public final class TabRuntime: Identifiable {
                 knownDescription: remote.knownDescription
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
+            } onLinkRequest: { [weak model] request in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let model else { return }
+                        model.receiveLinkRequest(request) { [weak bridge = model.linkBridge] answer in
+                            bridge?.answerLinkRequest(request.id, answer)
+                        }
+                    }
+                }
             }
+            model.linkBridge = bridge
             self.remote = model
             self.remoteBridge = bridge
             self.hostBridge = nil

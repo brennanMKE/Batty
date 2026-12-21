@@ -26,7 +26,7 @@ Belfry Beta runs beside Belfry with its own port and paired devices. Batty pairs
 
 Below Paired Servers, click **Find Nearby** to look for Belfry servers on your network (by Bonjour) and on your tailnet. The first time, macOS may ask whether Batty can find devices on your local network. After that, Batty looks whenever this section is open and stops when you leave it. Click **Add…** next to a server to open Add Server… with its address filled in. A server running Belfry Beta shows "(Beta)". A server this Mac can't talk to says why instead of offering Add…. A server you already paired shows where it was found on its own row, and Batty also tries that address when the recorded one doesn't answer. If Local Network access is off, Settings says how to turn it on in System Settings › Privacy & Security › Local Network. **On Your Tailnet** lists your own Macs that are online on your tailnet; if Tailscale isn't installed or running, it says so in one line.
 
-Each paired server's row shows what this Mac may do there (for example "Can create terminals") and how many terminals it has running there, such as "gordon: 3 of 16 agent terminals, 5 of 32 total".
+Each paired server's row shows what this Mac may do there (for example "Can create terminals") and how many terminals it has running there, such as "gordon: 3 of 16 agent terminals, 5 of 64 total".
 
 Each Paired Server has a **short name**, shown in menus, Tab chips and lists. It is never sent to the server: 1 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit. Batty suggests one from the address, and you can change it while pairing.
 
@@ -111,9 +111,19 @@ With Remote Terminals on and a server paired, the Project Editor shows **Remote*
 - **Open on Remote** opens any Project on a server this one time, without changing it. Press ⌃Return in the Open Project picker, choose **File › Open Project on Remote**, which lists Projects by name, **Open Project on Remote…** in the Command Palette, or **Open on Remote…** on a Project in the Project Editor's list. With one server it opens there at once; with several you choose one, with the Project's own server or the default selected. The Tabs open in the Project's remote folder on its own server, or else in the Project's folder written from `~`. Startup commands ask first, and that approval isn't remembered. The Session keeps that server after a relaunch.
 - With Remote Terminals off, the Project opens on this Mac if its folder is here, and otherwise says to turn Remote Terminals on.
 
+## Links in remote terminals
+
+- **⌘-click a link** to open it on this Mac. Batty opens it, not the server.
+- Inside a program that captures the mouse (Claude Code, Codex, vim with the mouse on), hold **Shift** so the click stays with Batty instead of going to the program.
+- With a server whose Belfry supports it, links a program opens itself, through `belfry open` or `$BROWSER`, open in this Mac's browser. Each server's setting in Settings → Remote Terminals chooses **Open Automatically** (the default), **Ask First** or **Never**. Only web links (`http` and `https`) open, and only from a terminal this Mac controls; a burst of links opens only the first few.
+- With **Ask First**, Batty asks on the Tab that wants the link. Answer within a few seconds: after 8 seconds the link is declined, because the program stops waiting soon after.
+- The program learns whether the link opened, was declined, or isn't supported. If Batty doesn't answer in time, the server answers for it and nothing opens.
+- macOS `open <url>` run directly on the server still opens on the server.
+- A sign-in that redirects to `localhost` on the server can't finish on this Mac. Use the tool's paste-the-code option instead.
+
 ## Limits and permissions
 
-The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server's reason in the Tab's strip, in Settings or in the command's error, for example "gordon already has 32 of 32 terminals from this Mac running. End one to start another." or "Too many new terminals on gordon. Try again in 20 seconds."
+The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server's reason in the Tab's strip, in Settings or in the command's error, for example "gordon already has 64 of 64 terminals from this Mac running. End one to start another." or "Too many new terminals on gordon. Try again in 20 seconds."
 
 ## Signing in to a server bound to an account
 

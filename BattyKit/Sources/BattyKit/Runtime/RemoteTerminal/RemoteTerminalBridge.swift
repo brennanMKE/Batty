@@ -32,13 +32,13 @@ nonisolated extension GatewayStreamHandle: RemoteStreamHandle {}
 /// production, a scripted fake in tests.
 nonisolated protocol RemoteGatewayChannel: Sendable {
     func awaitConnected() async -> GatewayClient.Status
-    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, advertisement: ClientAdvertisement?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply
 }
 
 nonisolated extension GatewayClient: RemoteGatewayChannel {
-    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
-        openStream(target: target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, events: events)
+    func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, advertisement: ClientAdvertisement?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
+        openStream(target: target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, accepts: advertisement?.accepts ?? [], app: advertisement?.app, events: events)
     }
 }
 
@@ -128,6 +128,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private let channel: any RemoteGatewayChannel
     private let clock: any SchedulingClock
     private let onStateChange: @Sendable (RemoteTerminalSnapshot) -> Void
+    private let onLinkRequest: @Sendable (RemoteLinkRequest) -> Void
+    /// The link request waiting for an answer, and the stream it came on.
+    private var pendingLinkRequest: (id: String, generation: Int)?
+    /// What a controller attach advertises (Belfry 0168).
+    static let controllerAdvertisement = ClientAdvertisement(accepts: [RemoteLinkRequest.token], app: appName)
+    private static var appName: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return "Batty/\(version ?? "0")"
+    }
     private let controls: RemoteControlRegistry?
     private let network: RemoteNetworkCoordinator?
     private let lock = NSLock()
@@ -272,8 +281,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The last description update started, so tests can await it.
     var pendingDescriptionUpdate: Task<Void, Never>? { lock.withLock { descriptionTask } }
 
-    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }) {
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }) {
         self.tabID = tabID
+        self.onLinkRequest = onLinkRequest
         if let knownDescription { metadata = TerminalMetadata(description: knownDescription) }
         self.clientName = clientName
         self.server = server
@@ -310,8 +320,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         streamHandle?.close()
     }
 
-    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
-        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, onStateChange: onStateChange)
+    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
+        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, onStateChange: onStateChange, onLinkRequest: onLinkRequest)
         let session = InMemoryTerminalSession(
             write: { [weak bridge] data in bridge?.handleWrite(data) },
             resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
@@ -629,7 +639,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock {
             guard let terminalID else { return nil }
             switch connection {
-            case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .stopped(.released), .ended:
+            case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .stopped(.released), .stopped(.displaced), .ended:
                 return nil
             case .connecting, .live, .reconnecting, .unreachable, .stopped:
                 return (terminalID, keepsSavedController ? .controller : role)
@@ -693,6 +703,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .exited(let code):
             logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) state=exited")
             return .exited(code)
+        case .unknown(let name):
+            logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): state=\(name, privacy: .public) (unknown), not attaching")
+            return .stop(.unavailable(.other(String(localized: "The terminal is in a state this version of Batty doesn't know (\(name)), so it can't be shown here."))))
         case .running:
             if restoring, controlInfo.agent != nil {
                 logger.notice("\(self.logLabel, privacy: .public) restore probe: agent terminal, observing")
@@ -806,6 +819,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func open(role: TerminalRole, ifUncontrolled: Bool, connected: Bool) {
         let opened = lock.withLock { () -> (Int, String, UInt64?)? in
             guard !closed, let terminalID else { return nil }
+            declinePendingLinkLocked()
             generation += 1
             self.role = role
             lastIfUncontrolled = ifUncontrolled
@@ -837,7 +851,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return
         }
         logger.notice("\(self.logLabel, privacy: .public) opening as \(role.rawValue, privacy: .public)\(ifUncontrolled ? " (ifUncontrolled)" : "", privacy: .public)")
-        let newHandle = channel.openRemoteStream(target: server.target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since) { [weak self] event in
+        let newHandle = channel.openRemoteStream(target: server.target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, advertisement: role == .controller ? Self.controllerAdvertisement : nil) { [weak self] event in
             self?.handle(event, generation: current)
         }
         let stale = lock.withLock { () -> Bool in
@@ -1175,8 +1189,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
         case .error(let text):
             logger.notice("\(self.logLabel, privacy: .public) server error: \(text, privacy: .private)")
-        case .input, .resize, .sequencedInput, .inputAck, .closeInput:
+        case .input, .resize, .sequencedInput, .inputAck, .closeInput, .clientReply:
             break
+        case .clientRequest(let request):
+            receive(request, generation: generation)
         case .refusal(let refusal):
             // Changes nothing on its own; the `ended` that follows reads its reason.
             lock.withLock {
@@ -1184,6 +1200,61 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 streamRefusal = refusal
             }
         }
+    }
+
+    /// A client request (Belfry 0168): answered here when it can't be
+    /// handled, else handed to `onLinkRequest`, which answers through
+    /// `answerLinkRequest`. One request waits at a time.
+    private func receive(_ request: ClientRequest, generation: Int) {
+        enum Decision { case ignore, reply(any RemoteStreamHandle, ClientRequestAnswer), handle(RemoteLinkRequest) }
+        let decision = lock.withLock { () -> Decision in
+            guard isCurrentLocked(generation), let handle = streamHandle else { return .ignore }
+            guard request.token == RemoteLinkRequest.token else { return .reply(handle, .unsupported) }
+            guard role == .controller, pendingLinkRequest == nil,
+                  let url = request.url, OpenLink.isAllowed(url),
+                  let link = RemoteLinkRequest(id: request.id, urlString: url)
+            else { return .reply(handle, .declined) }
+            pendingLinkRequest = (request.id, generation)
+            return .handle(link)
+        }
+        switch decision {
+        case .ignore:
+            break
+        case .reply(let handle, let answer):
+            logger.notice("\(self.logLabel, privacy: .public) client request \(request.token, privacy: .public) answered \(answer.rawValue, privacy: .public)")
+            handle.send(.clientReply(ClientRequestReply(id: request.id, answer: answer)))
+        case .handle(let link):
+            logger.notice("\(self.logLabel, privacy: .public) link request for \(OpenLink.logSummary(link.url.absoluteString), privacy: .public)")
+            onLinkRequest(link)
+        }
+    }
+
+    /// Answers the waiting link request `id` once; a stale id, or one from
+    /// an earlier stream, sends nothing.
+    func answerLinkRequest(_ id: String, _ answer: RemoteLinkAnswer) {
+        let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
+            guard !closed, let pending = pendingLinkRequest, pending.id == id, pending.generation == generation else { return nil }
+            pendingLinkRequest = nil
+            return streamHandle
+        }
+        handle?.send(.clientReply(ClientRequestReply(id: id, answer: Self.belfryAnswer(answer))))
+    }
+
+    private static func belfryAnswer(_ answer: RemoteLinkAnswer) -> ClientRequestAnswer {
+        switch answer {
+        case .opened: .opened
+        case .declined: .declined
+        case .unsupported: .unsupported
+        }
+    }
+
+    /// Under the lock, before the stream handle goes: declines a waiting
+    /// link request on the stream it came on.
+    private func declinePendingLinkLocked() {
+        guard let pending = pendingLinkRequest else { return }
+        pendingLinkRequest = nil
+        guard pending.generation == generation else { return }
+        streamHandle?.send(.clientReply(ClientRequestReply(id: pending.id, answer: .declined)))
     }
 
     private func update(generation: Int, _ change: (RemoteTerminalBridge) -> Void) {
@@ -1224,11 +1295,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// A transport failure that a changed network can explain. A 1013 is
-    /// the server restarting, a 4003 is a release on the server, and a
-    /// helper that isn't connected is this Mac's own, so none of them is.
+    /// the server restarting, a 4003 is a release on the server, a 4004 is
+    /// another client taking control, and a helper that isn't connected is
+    /// this Mac's own, so none of them is.
     static func isNetworkFailure(_ error: GatewayCallError) -> Bool {
         guard case .transport = error else { return false }
-        return !error.isServerRestarting && !error.isDetached
+        return !error.isServerRestarting && !error.isDetached && !error.isDisplaced
     }
 
     /// How to attach again after the server refused a stream's `since`.
@@ -1344,6 +1416,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard isCurrentLocked(generation) else { return nil }
             retryTask?.cancel()
             retryTask = nil
+            declinePendingLinkLocked()
             streamHandle?.close()
             streamHandle = nil
             replayDone = false
@@ -1412,7 +1485,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let unresolvedSlot: ProjectSlotRequest? = if terminalID == nil, case .projectSlot(let slot) = request { slot } else { nil }
             guard !closed, terminalID != nil || unresolvedSlot != nil else { return nil }
             switch connection {
-            case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released):
+            case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released), .stopped(.displaced):
                 break
             default:
                 return nil
@@ -1447,6 +1520,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard !closed, let observed = observedSlot, let observedID = terminalID else { return nil }
             retryTask?.cancel()
             retryTask = nil
+            declinePendingLinkLocked()
             let handle = streamHandle
             streamHandle = nil
             generation += 1
@@ -1838,6 +1912,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             controlLookup?.cancel()
             descriptionTask?.cancel()
             dropHeldLocked()
+            declinePendingLinkLocked()
             defer { streamHandle = nil }
             // Started under the lock, so `closeForget` is set before `close()` returns.
             if exitedAsController && !forgotten, let id = terminalID {

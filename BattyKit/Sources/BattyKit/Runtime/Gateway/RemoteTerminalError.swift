@@ -526,6 +526,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             case .device: (.terminalLimit, String(localized: "\(server) already has \(active) of \(limit) terminals from this Mac running. End one to start another."))
             case .agent: (.agentTerminalLimit, String(localized: "Agents on this Mac already have \(active) of \(limit) terminals running on \(server)."))
             case .server: (.serverTerminalLimit, String(localized: "\(server) is running its limit of \(limit) terminals."))
+            case .unknown: (.serverTerminalLimit, String(localized: "\(server) reached a limit of \(limit) terminals. End one to start another."))
             }
             return RemoteTerminalError(kind: kind, category: .limitReached, message: message, detail: refusal.description, usage: usage)
         case .rateLimited(let seconds, let usage):

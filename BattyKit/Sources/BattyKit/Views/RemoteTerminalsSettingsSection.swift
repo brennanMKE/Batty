@@ -159,6 +159,9 @@ struct RemoteServersList: View {
                 onCheck: { Task { await servers.check(pin: row.pin) } },
                 onSignIn: { Task { await servers.signIn(pin: row.pin) } },
                 onSignOut: { Task { await servers.signOut(pin: row.pin) } },
+                linkPolicy: RemoteServersModel.offersLinkRequests(row)
+                    ? Binding(get: { servers.linkPolicy(pin: row.pin) }, set: { servers.setLinkPolicy($0, pin: row.pin) })
+                    : nil,
                 onRemove: { removing = row }
             )
         }
@@ -304,6 +307,8 @@ private struct RemoteServerRow: View {
     let onCheck: () -> Void
     let onSignIn: () -> Void
     let onSignOut: () -> Void
+    /// Set only for a server that lists `open/1`.
+    let linkPolicy: Binding<RemoteHostRequestPolicy>?
     let onRemove: () -> Void
 
     var body: some View {
@@ -341,6 +346,18 @@ private struct RemoteServerRow: View {
                     Text(line).font(.caption).foregroundStyle(.red)
                 case nil:
                     EmptyView()
+                }
+                if let linkPolicy {
+                    Picker("Links from programs", selection: linkPolicy) {
+                        Text("Open Automatically").tag(RemoteHostRequestPolicy.open)
+                        Text("Ask First").tag(RemoteHostRequestPolicy.ask)
+                        Text("Never").tag(RemoteHostRequestPolicy.never)
+                    }
+                    .fixedSize()
+                    .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).links")
+                    Text("When a program in a remote terminal on this server opens a web link, Batty can open it in this Mac's browser.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer()

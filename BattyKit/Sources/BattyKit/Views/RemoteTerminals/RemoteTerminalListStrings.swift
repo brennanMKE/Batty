@@ -17,6 +17,14 @@ nonisolated enum RemoteTerminalListStrings {
         String(localized: "Released on \(server). The terminal keeps running; Reconnect to control it again.", comment: "Remote Tab strip: the terminal was released from this Tab on another app or Mac (belfry disconnect); it still runs")
     }
 
+    static func displacedStrip(server: String) -> String {
+        String(localized: "Another client took control on \(server), and the terminal had no room left for this Tab to keep watching. The terminal keeps running; Reconnect to take control back.", comment: "Remote Tab strip: another client took control of a terminal that already had its most observers, so this Tab was detached (Belfry close 4004); it still runs")
+    }
+
+    static var displacedChipState: String {
+        String(localized: "control taken, still running", comment: "Remote Tab chip tooltip: state of a Tab whose control another client took while the terminal had no room for another observer")
+    }
+
     static var releasedChipState: String {
         String(localized: "released, still running", comment: "Remote Tab chip tooltip: state of a Tab whose terminal was released elsewhere")
     }

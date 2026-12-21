@@ -6,6 +6,12 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "HyperlinkOpener")
 
+protocol URLOpening {
+    func open(_ url: URL) -> Bool
+}
+
+extension NSWorkspace: URLOpening {}
+
 enum HyperlinkOpener {
     static let allowedSchemes: Set<String> = ["http", "https", "file", "mailto", "ftp"]
 
@@ -20,6 +26,16 @@ enum HyperlinkOpener {
             return
         }
         NSWorkspace.shared.open(url)
+    }
+
+    /// Opens a link a remote program asked for; only http and https.
+    static func openRemoteLink(_ url: URL, workspace: some URLOpening = NSWorkspace.shared) -> Bool {
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" else {
+            logger.warning("rejected remote link with disallowed scheme \(scheme, privacy: .public)")
+            return false
+        }
+        return workspace.open(url)
     }
 
     static func copyToPasteboard(_ urlString: String) {

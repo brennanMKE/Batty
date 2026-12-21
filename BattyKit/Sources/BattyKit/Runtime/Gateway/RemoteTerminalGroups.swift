@@ -62,7 +62,7 @@ nonisolated enum RemoteTerminalGroups {
     static func classify(_ terminal: TerminalInfo, mine: Bool, openHere: Bool, endedUnseen: Bool,
                          promotesAttention: Bool = false) -> RemoteTerminalGroup {
         if openHere { return .openHere }
-        let running = terminal.state == .running
+        let running = terminal.isLive
         if mine && running { return .startedHere }
         if mine && !running && endedUnseen { return .endedUnseen }
         if promotesAttention && running && needsYou(terminal) { return .startedHere }
@@ -84,7 +84,7 @@ nonisolated enum RemoteTerminalGroups {
         guard group.isActive else { return showAll ? .others : nil }
         if needsYou(terminal) { return .needsYou }
         if disconnected { return .disconnected }
-        guard terminal.state == .running else { return .ended }
+        guard terminal.isLive else { return .ended }
         return isAgent(terminal) ? .agents : .running
     }
 

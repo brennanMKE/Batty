@@ -183,7 +183,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// replace the configured `capabilities`.
     static let servedCapabilities = [
         ServerCapability.streamGeometryFirst, ServerCapability.terminalStatus,
-        ServerCapability.terminalTags, ServerCapability.terminalClient, ServerCapability.terminalDescription,
+        ServerCapability.terminalTags, ServerCapability.terminalClient, ServerCapability.terminalDescription, ServerCapability.openLink,
     ]
 
     let gateway: DeviceIdentity

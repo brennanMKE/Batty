@@ -561,7 +561,7 @@ nonisolated final class BoundFakeServer: @unchecked Sendable {
             return add
         }
 
-        func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?) -> any BelfryStreaming {
+        func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?) -> any BelfryStreaming {
             FakeBelfryStream()
         }
 

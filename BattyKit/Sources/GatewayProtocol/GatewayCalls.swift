@@ -384,6 +384,13 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
         if case .transport(Self.belfryStreamDomain, BelfryCloseCode.detached, _) = self { return true }
         return false
     }
+    /// Belfry's 4004 close: another client took control of a terminal that
+    /// already had its most observers, so this controller was detached
+    /// instead of demoted. The terminal keeps running; don't reconnect.
+    public var isDisplaced: Bool {
+        if case .transport(Self.belfryStreamDomain, BelfryCloseCode.displaced, _) = self { return true }
+        return false
+    }
 }
 
 public nonisolated enum GatewayResult: Codable, Sendable, Equatable {

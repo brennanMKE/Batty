@@ -322,6 +322,8 @@ final class RemoteTerminalListModel {
             return String(localized: "Started from \(name)", comment: "Remote Terminals list: another paired device started the terminal")
         case .local(let client):
             return String(localized: "Started on \(server.name) (\(client))", comment: "Remote Terminals list: a program on the server started the terminal")
+        case .unknown(let type):
+            return String(localized: "Started by a \(type) client", comment: "Remote Terminals list: a kind of creator this version doesn't know started the terminal")
         case .device, nil:
             return nil
         }

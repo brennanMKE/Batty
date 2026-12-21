@@ -346,6 +346,9 @@ every paired server (an id on two servers is an error naming them).
   `remote attach` without `--observe` on a terminal this app didn't create
   (another device's key, or our key with another `client`) is refused (exit
   `4`, kind `not-own-terminal`); `--observe` still attaches to it.
+  `remote attach`, with or without `--observe` or `--last`, on a terminal whose
+  kind or state this Batty doesn't know (from a newer Belfry) is refused (exit
+  `4`, kind `not-attachable`).
 - **Disconnected terminals (#0947).** `remote list --json` adds `client`,
   `tags`, `own` and `disconnected` to each terminal, each left out when unset
   (`own` and `disconnected` are present only when true), so a plain terminal

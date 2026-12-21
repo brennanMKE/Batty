@@ -161,6 +161,37 @@ struct RemoteServersModelTests {
         #expect(await model.rename(pin: "bb22", to: "mini") == "Another server is already called mini.")
     }
 
+    @Test func removingAServerForgetsItsPolicy() async {
+        let d = testDefaults.defaults
+        RemoteHostRequestPolicyStore.setPolicy(.never, kind: .openLink, pin: "bb22", defaults: d)
+        RemoteHostRequestPolicyStore.setPolicy(.ask, kind: .openLink, pin: "aa11", defaults: d)
+        let model = model()
+        await model.reload()
+        await model.remove(pin: "bb22")
+        #expect(RemoteHostRequestPolicyStore.policy(.openLink, pin: "bb22", defaults: d) == .default)
+        #expect(RemoteHostRequestPolicyStore.policy(.openLink, pin: "aa11", defaults: d) == .ask)
+    }
+
+    @Test func linkPolicyPickerOnlyForAServerListingOpen1() {
+        func row(_ capabilities: [String]?) -> RemoteServersModel.Row {
+            RemoteServersModel.Row(pin: "aa11", shortName: "gordon", advertisedName: "gordon",
+                                   details: capabilities.map { GatewayServerDetails(serverVersion: "0.3.0", platform: nil, capabilities: $0, learnedAt: Date()) })
+        }
+        #expect(RemoteServersModel.offersLinkRequests(row(["open/1"])))
+        #expect(!RemoteServersModel.offersLinkRequests(row(["stream.ifUncontrolled"])))
+        #expect(!RemoteServersModel.offersLinkRequests(row(nil)))
+    }
+
+    @Test func setLinkPolicyStoresForThatPin() {
+        let model = model()
+        model.setLinkPolicy(.never, pin: "aa11")
+        model.setLinkPolicy(.ask, pin: "bb22")
+        #expect(model.linkPolicy(pin: "aa11") == .never)
+        #expect(model.linkPolicy(pin: "bb22") == .ask)
+        #expect(RemoteHostRequestPolicyStore.policy(.openLink, pin: "aa11", defaults: testDefaults.defaults) == .never)
+        #expect(model.linkPolicy(pin: "cc33") == .default)
+    }
+
     @Test func removeSendsRemoveAndReloads() async {
         let model = model()
         await model.reload()
