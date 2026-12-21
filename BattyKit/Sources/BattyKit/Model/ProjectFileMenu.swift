@@ -23,23 +23,32 @@ struct ProjectFileMenuModel: Equatable {
 
     let items: [Item]
 
+    /// Projects by name (`localizedStandardCompare`), ties in recency order,
+    /// open Projects check-marked in place; then the editor items.
     static func make(projects: [Project], openProjectIDs: Set<UUID>) -> ProjectFileMenuModel {
-        var items: [Item] = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs).map { .project(id: $0.id, name: $0.name, symbol: $0.symbol, isOpen: openProjectIDs.contains($0.id), customSymbolName: $0.customSymbolName) }
+        let ranked: [Item] = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs).map { .project(id: $0.id, name: $0.name, symbol: $0.symbol, isOpen: openProjectIDs.contains($0.id), customSymbolName: $0.customSymbolName) }
+        var items = byName(ranked)
         if !items.isEmpty { items.append(.divider) }
         items.append(.projects)
         items.append(.newProject)
         return ProjectFileMenuModel(items: items)
     }
 
-    /// File › Open Project on Remote's Projects, by name
-    /// (`localizedStandardCompare`), without the editor items; ties keep
-    /// recency order.
+    /// File › Open Project on Remote's Projects: `make`'s Project items
+    /// without the editor items.
     static func onServerItems(projects: [Project], openProjectIDs: Set<UUID>) -> [Item] {
-        let ranked: [(name: String, item: Item)] = make(projects: projects, openProjectIDs: openProjectIDs).items.compactMap {
+        make(projects: projects, openProjectIDs: openProjectIDs).items.filter {
+            if case .project = $0 { return true }
+            return false
+        }
+    }
+
+    private static func byName(_ items: [Item]) -> [Item] {
+        let named: [(name: String, item: Item)] = items.compactMap {
             if case .project(_, let name, _, _, _) = $0 { return (name, $0) }
             return nil
         }
-        return ranked.enumerated().sorted { lhs, rhs in
+        return named.enumerated().sorted { lhs, rhs in
             switch lhs.element.name.localizedStandardCompare(rhs.element.name) {
             case .orderedAscending: return true
             case .orderedDescending: return false

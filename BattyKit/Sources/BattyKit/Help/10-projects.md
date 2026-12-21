@@ -13,7 +13,7 @@ In the editor, set the name, the **Root folder**, the **Session color** and **Sy
 
 ## Opening a Project
 
-- **File ▸ Open Project ▸ *name*** opens that Project. **Projects…** and **New Project…** sit below your Projects in the submenu. To pick a Project from the keyboard, use **Open Project…** in the Command Palette or the Sidebar's Open Project button.
+- **File ▸ Open Project ▸ *name*** opens that Project; the submenu lists your Projects by name. **Projects…** and **New Project…** sit below your Projects in the submenu. To pick a Project from the keyboard, use **Open Project…** in the Command Palette or the Sidebar's Open Project button.
 - The briefcase button at the bottom of the sidebar, next to `+`, opens the same picker.
 - The Command Palette lists **Open Project…** and one **Open Project: *name*** row per Project.
 - [Open Quickly](05-shortcuts.md) lists your Projects too (see below).

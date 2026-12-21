@@ -2,7 +2,10 @@
 
 import Foundation
 
-/// The single sorter behind every Projects list except the Project Editor's.
+/// The sorter behind the Projects lists ordered by recency (the Open Project
+/// picker, the Command Palette's Open Project rows, the ⌘U popover and
+/// `batty project list`). The File menu's Open Project lists sort by name and
+/// use it only for ties; the Project Editor keeps stored order.
 enum ProjectRecency {
     enum OpenPlacement: Sendable { case last, inPlace, first }
 
