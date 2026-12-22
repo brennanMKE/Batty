@@ -4,12 +4,14 @@ import Foundation
 import GatewayProtocol
 
 /// The server and folder last used to create a remote terminal from this
-/// Mac, and the default server. Device state: never synced. The default
+/// Mac, the default server, and whether any server was paired. Device state: never synced. The default
 /// server's pin mirrors the default in this Mac's shared Belfry client
 /// store, written from each `.servers` reply that says which it is.
 nonisolated enum RemoteCreateMemory {
     static let lastServerPinKey = "co.sstools.Batty.remoteTerminals.lastServerPin"
     static let lastFolderByServerKey = "co.sstools.Batty.remoteTerminals.lastFolderByServer"
+
+    static let hadPairedServersKey = "co.sstools.Batty.remoteTerminals.hadPairedServers"
 
     static let defaultServerPinKey = GatewayPairedServer.defaultServerPinKey
 
@@ -33,6 +35,16 @@ nonisolated enum RemoteCreateMemory {
     static func mirrorDefault(from list: [GatewayPairedServer], defaults: UserDefaults) {
         guard list.contains(where: { $0.isDefault != nil }) else { return }
         setDefaultServerPin(list.first { $0.isDefault == true }?.pin, defaults: defaults)
+    }
+
+    /// Whether the last list of paired servers this Mac loaded had any; nil
+    /// when it never loaded one.
+    static func hadPairedServers(_ defaults: UserDefaults) -> Bool? {
+        defaults.object(forKey: hadPairedServersKey) as? Bool
+    }
+
+    static func setHadPairedServers(_ had: Bool, defaults: UserDefaults) {
+        if hadPairedServers(defaults) != had { defaults.set(had, forKey: hadPairedServersKey) }
     }
 
     static func lastServerPin(_ defaults: UserDefaults) -> String? {

@@ -615,16 +615,90 @@ struct RemoteGitStatusSourceTests {
         #expect(recorder.statuses.last == .live)
     }
 
-    @Test(arguments: [RemoteErrorKind.unsupportedService, .notPaired])
-    func endedIsFinal(kind: RemoteErrorKind) throws {
+    @Test(arguments: [(RemoteErrorKind.unsupportedService, RemoteErrorCategory.serverProblem), (.notPaired, .notPermitted)])
+    func endedIsFinal(kind: RemoteErrorKind, category: RemoteErrorCategory) throws {
         let (source, data, recorder) = makeSource()
         let git = try #require(data.subscriptions.first)
-        let error = RemoteDataFixtures.error(kind)
+        let error = RemoteDataFixtures.error(kind, category: category)
         git.send(.ended(error))
         #expect(recorder.statuses.last == .stopped(error))
         source.setPaused(true)
         source.setPaused(false)
         #expect(data.subscribes.count == 1)
+    }
+
+    @Test func aRetryableEndReopensOnRefreshAndWhenShownAgain() async throws {
+        // No capabilities known: subscribing again doesn't need `git.rescan`.
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let gone = RemoteDataFixtures.error(.gatewayUnavailable)
+        try #require(data.subscriptions.first).send(.ended(gone))
+        #expect(recorder.statuses.last == .stopped(gone))
+        await source.refresh()
+        #expect(data.subscribes.count == 2)
+        #expect(recorder.statuses.last == .connecting)
+        try #require(data.subscriptions.last).send(.ended(gone))
+        source.setPaused(true)
+        await source.refresh()
+        #expect(data.subscribes.count == 2)
+        source.setPaused(false)
+        #expect(data.subscribes.count == 3)
+        #expect(data.subscribes.allSatisfy { $0 == data.subscribes[0] })
+    }
+
+    @Test func aFinalEndIgnoresRefresh() async throws {
+        let (source, data, recorder) = makeSource(capabilities: offersRescan)
+        defer { source.stop() }
+        let error = RemoteDataFixtures.error(.notPaired, category: .notPermitted)
+        let git = try #require(data.subscriptions.first)
+        git.send(.ended(error))
+        await source.refresh()
+        #expect(data.subscribes.count == 1)
+        #expect(git.requests.isEmpty)
+        #expect(recorder.statuses.last == .stopped(error))
+    }
+
+    @Test func aStatWaitsForFilesToReopen() async throws {
+        let (source, data, _) = makeSource(path: "~/Developer/Gone")
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(GitStatusUpdate(state: .notARepository), seq: 1))
+        let files = try #require(data.subscription(service: "files"))
+        files.send(filesOpened)
+        await source.statTaskForTesting?.value
+        #expect(files.requests.count == 1)
+
+        let dropped = RemoteDataEvent.interrupted(RemoteDataFixtures.error(.gatewayUnavailable), attempt: 1, retrying: true)
+        git.send(dropped)
+        files.send(dropped)
+        git.send(opened)
+        git.send(try update(GitStatusUpdate(state: .notARepository), seq: 1))
+        await source.statTaskForTesting?.value
+        #expect(files.requests.count == 1)
+        files.send(filesOpened)
+        await source.statTaskForTesting?.value
+        #expect(files.requests.count == 2)
+        #expect(data.subscribes(service: "files").count == 1)
+    }
+
+    /// The stat's subscription would keep the connection wanted for a view nobody sees.
+    @Test func hidingClosesTheStatSubscription() async throws {
+        let (source, data, _) = makeSource(path: "~/Developer/Gone")
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(GitStatusUpdate(state: .notARepository), seq: 1))
+        let files = try #require(data.subscription(service: "files"))
+        source.setPaused(true)
+        #expect(files.cancelCount == 1)
+        #expect(git.cancelCount == 0)
+        source.setPaused(false)
+        // The stat never answered, so it is asked again.
+        #expect(data.subscribes(service: "files").count == 2)
+        try #require(data.subscription(service: "files")).send(filesOpened)
+        await source.statTaskForTesting?.value
+        #expect(data.subscription(service: "files")?.requests.count == 1)
     }
 
     @Test func notPermittedStopsThenGoesLiveOnOpened() throws {

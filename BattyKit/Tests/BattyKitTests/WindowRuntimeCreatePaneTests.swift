@@ -223,7 +223,7 @@ struct WindowRuntimeCreatePaneTests {
         let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
         let session = SessionRuntime(tree: SplitTree(root: .leaf(pane)))
         let store = AppStateStore(sessions: [session], preferences: testDefaults.defaults, featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true))
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         directory.replace(with: [GatewayPairedServer(pin: "aa11", name: "Gordon's Mac mini", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")])
         store.remoteServerDirectory = directory
         let window = try #require(store.windows.first { $0.sessions.contains { $0 === session } })

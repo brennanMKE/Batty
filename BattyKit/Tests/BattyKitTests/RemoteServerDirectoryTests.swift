@@ -21,7 +21,7 @@ struct RemoteServerDirectoryTests {
 
     private func directory(gate: Gate = Gate(), status: GatewayClient.Status = connected) -> RemoteServerDirectory {
         calls.answer("servers", with: .success(.servers([Self.joe, Self.gordon])))
-        return RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { gate.on }, localHostName: "Cameron")
+        return RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { gate.on }, localHostName: "Cameron", defaults: TestDefaults().defaults, clock: TestClock())
     }
 
     private func access(_ permissions: [String]) -> RemoteServerAccess {
@@ -75,7 +75,7 @@ struct RemoteServerDirectoryTests {
         let gate = Gate()
         gate.on = false
         let ready = Self.connected
-        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { ready }, gateOn: { gate.on }, localHostName: "x",
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { ready }, gateOn: { gate.on }, localHostName: "x", defaults: TestDefaults().defaults,
                                               observeConnected: { connections.handlers.append($0) })
         directory.connectIfEnabled()
         #expect(connections.handlers.isEmpty, "no observer installed")
@@ -89,7 +89,7 @@ struct RemoteServerDirectoryTests {
         let connections = Connections()
         let status = Status()
         calls.answer("servers", with: .success(.servers([Self.gordon])))
-        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { status.value }, gateOn: { true }, localHostName: "x",
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { status.value }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults, clock: TestClock(),
                                               observeConnected: { connections.handlers.append($0) })
         var loaded = 0
         directory.onLoaded = { loaded += 1 }
@@ -135,7 +135,7 @@ struct RemoteServerDirectoryTests {
     @Test func reloadWhileGatewayUnavailableKeepsTheLastList() async {
         let directory = directory()
         directory.replace(with: [Self.gordon])
-        let unavailable = RemoteServerDirectory(calls: calls, awaitConnected: { .unavailable("no") }, gateOn: { true }, localHostName: "Cameron")
+        let unavailable = RemoteServerDirectory(calls: calls, awaitConnected: { .unavailable("no") }, gateOn: { true }, localHostName: "Cameron", defaults: TestDefaults().defaults, clock: TestClock())
         unavailable.replace(with: [Self.gordon])
         await unavailable.reload()
         #expect(unavailable.servers == [RemoteServerRef(pin: "aa11", name: "gordon")])
@@ -204,6 +204,204 @@ struct RemoteServerDirectoryTests {
     }
 }
 
+// MARK: - Loading the list again by itself (#1074)
+
+@MainActor
+struct RemoteServerDirectoryRetryTests {
+    private final class Gate {
+        var on = true
+    }
+
+    /// Answers `awaitConnected` with `value` and reports each time it is asked.
+    private nonisolated final class Gateway: @unchecked Sendable {
+        let asked = AsyncMailbox<Int>()
+        private let lock = NSLock()
+        private var status: GatewayClient.Status
+        private var count = 0
+
+        init(_ status: GatewayClient.Status) { self.status = status }
+
+        var askedCount: Int { lock.withLock { count } }
+        func set(_ status: GatewayClient.Status) { lock.withLock { self.status = status } }
+
+        func connect() -> GatewayClient.Status {
+            let (status, count) = lock.withLock { () -> (GatewayClient.Status, Int) in
+                self.count += 1
+                return (self.status, self.count)
+            }
+            asked.put(count)
+            return status
+        }
+    }
+
+    private struct Setup {
+        let directory: RemoteServerDirectory
+        let gateway: Gateway
+        let calls = FakeGatewayCalls()
+        let clock = TestClock()
+        let gate = Gate()
+        let testDefaults = TestDefaults()
+        let loaded = AsyncMailbox<Bool>()
+
+        @MainActor init(_ status: GatewayClient.Status = .unavailable("down"), hadServers: Bool? = nil) {
+            let gateway = Gateway(status)
+            self.gateway = gateway
+            if let hadServers { RemoteCreateMemory.setHadPairedServers(hadServers, defaults: testDefaults.defaults) }
+            let gate = gate
+            directory = RemoteServerDirectory(calls: calls, awaitConnected: { gateway.connect() }, gateOn: { gate.on }, localHostName: "x",
+                                              defaults: testDefaults.defaults, clock: clock, observeConnected: { _ in })
+            directory.onLoaded = { [loaded] in loaded.put(true) }
+            calls.answer("servers", with: .success(.servers([RemoteServerDirectoryTests.gordon])))
+        }
+
+        /// The clock alone can't say so: a retry registers its sleep only
+        /// once its task runs.
+        @MainActor var hasNoRetry: Bool { !directory.isRetryScheduled && clock.pendingCount == 0 }
+
+        /// Waits for the retry and releases it, if it is due after `seconds`
+        /// and not before.
+        func fireRetry(after seconds: Int) async -> Bool {
+            guard await clock.waitForSleepers(1), clock.pendingCount == 1 else { return false }
+            guard await clock.advance(by: .milliseconds(seconds * 1000 - 1)) == 0 else { return false }
+            return await clock.advance(by: .milliseconds(1)) == 1
+        }
+    }
+
+    @Test func aFailedFirstLoadIsRetriedUntilItLoads() async {
+        let s = Setup()
+        s.directory.connectIfEnabled()
+        for (attempt, delay) in [1, 2, 4, 8, 16, 30, 30].enumerated() {
+            #expect(await s.gateway.asked.next() == attempt + 1)
+            if delay == 30 { s.gateway.set(RemoteServerDirectoryTests.connected) }
+            #expect(await s.fireRetry(after: delay))
+            if delay == 30 { break }
+        }
+        #expect(await s.loaded.next() == true)
+        #expect(s.directory.servers.map(\.pin) == ["aa11"])
+        #expect(s.directory.hasLoaded)
+        await awaitTaskBounded(s.directory.connectionReload)
+        #expect(s.hasNoRetry)
+        #expect(s.gateway.askedCount == 7)
+    }
+
+    @Test func aFailedServersCallIsRetried() async {
+        let s = Setup(RemoteServerDirectoryTests.connected)
+        s.calls.answer("servers", with: .failure(.gatewayUnavailable(reason: "down")))
+        s.directory.connectIfEnabled()
+        await awaitTaskBounded(s.directory.connectionReload)
+        #expect(!s.directory.hasLoaded)
+        s.calls.answer("servers", with: .success(.servers([RemoteServerDirectoryTests.gordon])))
+        #expect(await s.fireRetry(after: 1))
+        #expect(await s.loaded.next() == true)
+        #expect(s.hasNoRetry)
+    }
+
+    @Test func turningRemoteTerminalsOffStopsTheRetries() async {
+        let s = Setup()
+        s.directory.connectIfEnabled()
+        await awaitTaskBounded(s.directory.connectionReload)
+        #expect(await s.clock.waitForSleepers(1))
+        s.gate.on = false
+        s.directory.clear()
+        #expect(s.hasNoRetry)
+        _ = await s.clock.advance(by: .seconds(60))
+        await s.directory.reload()
+        #expect(s.gateway.askedCount == 1)
+        #expect(s.hasNoRetry)
+
+        // On again: it starts over, at 1 s.
+        s.gate.on = true
+        await s.directory.reload()
+        #expect(s.gateway.askedCount == 2)
+        #expect(await s.fireRetry(after: 1))
+        #expect(await s.gateway.asked.next { $0 == 3 } == 3)
+        s.directory.clear()
+    }
+
+    /// Asking the gateway would start the helper again.
+    @Test func turningOffWhileThisMacsKeyIsReadDoesNotConnect() async {
+        let gate = Gate()
+        let gateway = Gateway(RemoteServerDirectoryTests.connected)
+        let testDefaults = TestDefaults()
+        let clock = TestClock()
+        let directory = RemoteServerDirectory(
+            calls: FakeGatewayCalls(), awaitConnected: { gateway.connect() }, gateOn: { gate.on }, localHostName: "x",
+            defaults: testDefaults.defaults, clock: clock,
+            localKeyHashes: {
+                await MainActor.run { gate.on = false }
+                return []
+            })
+        await directory.reload()
+        #expect(gateway.askedCount == 0)
+        #expect(!directory.isRetryScheduled)
+    }
+
+    @Test func anEmptyListEndsTheRetries() async {
+        let s = Setup()
+        s.directory.connectIfEnabled()
+        await awaitTaskBounded(s.directory.connectionReload)
+        s.gateway.set(RemoteServerDirectoryTests.connected)
+        s.calls.answer("servers", with: .success(.servers([])))
+        #expect(await s.fireRetry(after: 1))
+        #expect(await s.loaded.next() == true)
+        #expect(s.directory.hasLoaded)
+        #expect(s.directory.servers.isEmpty)
+        #expect(s.hasNoRetry)
+        #expect(RemoteCreateMemory.hadPairedServers(s.testDefaults.defaults) == false)
+    }
+
+    @Test func nothingPairedLastTimeIsNotRetried() async {
+        let s = Setup(hadServers: false)
+        s.directory.connectIfEnabled()
+        await awaitTaskBounded(s.directory.connectionReload)
+        #expect(s.gateway.askedCount == 1)
+        #expect(s.hasNoRetry)
+
+        let paired = Setup(hadServers: true)
+        paired.directory.connectIfEnabled()
+        #expect(await paired.clock.waitForSleepers(1))
+        paired.directory.clear()
+    }
+
+    @Test func aVersionMismatchOrFailedKeyIsNotRetried() async {
+        let failedKey = GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: .failed(reason: "locked"))
+        for status in [GatewayClient.Status.versionMismatch(gateway: 9, app: 1), .connected(failedKey), .disabled] {
+            let s = Setup(status, hadServers: true)
+            s.directory.connectIfEnabled()
+            await awaitTaskBounded(s.directory.connectionReload)
+            #expect(s.hasNoRetry)
+        }
+        let s = Setup(RemoteServerDirectoryTests.connected, hadServers: true)
+        s.calls.answer("servers", with: .failure(.keyUnavailable(reason: "locked")))
+        s.directory.connectIfEnabled()
+        await awaitTaskBounded(s.directory.connectionReload)
+        #expect(s.hasNoRetry)
+    }
+
+    @Test func aLaterConnectionReloadsAtOnceAndCancelsTheTimer() async {
+        let s = Setup()
+        s.directory.connectIfEnabled()
+        #expect(await s.clock.waitForSleepers(1))
+        await awaitTaskBounded(s.directory.connectionReload)
+        s.gateway.set(RemoteServerDirectoryTests.connected)
+        s.directory.noteGatewayConnected()
+        await awaitTaskBounded(s.directory.connectionReload)
+        #expect(s.directory.hasLoaded)
+        #expect(s.hasNoRetry)
+        _ = await s.clock.advance(by: .seconds(60))
+        #expect(s.gateway.askedCount == 2)
+    }
+
+    /// Once loaded, a failure keeps the list and waits for the next connection.
+    @Test func aFailureAfterLoadingIsNotRetried() async {
+        let s = Setup()
+        s.directory.replace(with: [RemoteServerDirectoryTests.gordon])
+        await s.directory.reload()
+        #expect(s.directory.servers.count == 1)
+        #expect(s.hasNoRetry)
+    }
+}
+
 // MARK: - This Mac's own Belfry key (#0910)
 
 nonisolated final class LocalKeyAnswers: @unchecked Sendable {
@@ -236,7 +434,7 @@ struct RemoteServerDirectoryLocalKeyTests {
         let connected = RemoteServerDirectoryTests.connected
         let status = status ?? connected
         calls.answer("servers", with: .success(.servers([RemoteServerDirectoryTests.gordon])))
-        return RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { gate.on }, localHostName: "Cameron",
+        return RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { gate.on }, localHostName: "Cameron", defaults: TestDefaults().defaults, clock: TestClock(),
                                      localKeyHashes: { answers.ask() })
     }
 
@@ -284,7 +482,7 @@ struct RemoteServerDirectoryLocalKeyTests {
 
     @Test func aDirectoryMadeWithoutAProbeNeverAsks() async {
         let connected = RemoteServerDirectoryTests.connected
-        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { connected }, gateOn: { true }, localHostName: "Cameron")
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { connected }, gateOn: { true }, localHostName: "Cameron", defaults: TestDefaults().defaults)
         await directory.refreshLocalServerKeys()
         #expect(directory.localServerKeyHashes.isEmpty)
     }

@@ -16,8 +16,8 @@ struct ProjectOpenTargetTests {
             opensOn: opensOn)
     }
 
-    private func resolve(_ project: Project, flag: Bool = true, gate: Bool = true, paired: [RemoteServerRef] = [gordon], existing: Set<String> = [], localKeys: Set<String> = []) throws -> ProjectOpenTarget {
-        try ProjectOpenTarget.resolve(project: project, remoteFlag: flag, gateOpen: gate, pairedServers: paired, directoryExists: { existing.contains($0) }, home: home,
+    private func resolve(_ project: Project, flag: Bool = true, gate: Bool = true, paired: [RemoteServerRef] = [gordon], loaded: Bool = true, existing: Set<String> = [], localKeys: Set<String> = []) throws -> ProjectOpenTarget {
+        try ProjectOpenTarget.resolve(project: project, remoteFlag: flag, gateOpen: gate, pairedServers: paired, serversLoaded: loaded, directoryExists: { existing.contains($0) }, home: home,
                                       localServerKeyHashes: localKeys)
     }
 
@@ -77,6 +77,36 @@ struct ProjectOpenTargetTests {
     @Test func noLocalKeyFallsBackToTheFolderRule() throws {
         let target = try resolve(project(remoteRoot: "~/Code/Batty"), paired: [], existing: ["/Users/test/Code/Batty"], localKeys: [])
         #expect(target == .thisMac(root: "/Users/test/Code/Batty"))
+    }
+
+    // MARK: The paired servers not loaded yet (#1074)
+
+    @Test func unloadedServersWithTheFolderHereOpenOnTheServer() throws {
+        let target = try resolve(project(remoteRoot: "~/Code/Batty"), paired: [], loaded: false, existing: ["/Users/test/Code/Batty"])
+        #expect(target == .remote(server: RemoteServerRef(pin: "aa11", name: "gordon.local"), root: "~/Code/Batty", localRoot: nil))
+    }
+
+    @Test func unloadedServersOnTheServerMacOpenHere() throws {
+        let target = try resolve(project(remoteRoot: "~/Code/Batty"), paired: [], loaded: false, existing: ["/Users/test/Code/Batty"], localKeys: ["aa11"])
+        #expect(target == .thisMac(root: "/Users/test/Code/Batty"))
+    }
+
+    @Test func needsServerListOnlyWhenTheFolderIsHere() {
+        func needs(_ project: Project, flag: Bool = true, gate: Bool = true, loaded: Bool = false,
+                   existing: Set<String> = ["/Users/test/Code/Batty"], localKeys: Set<String> = []) -> Bool {
+            ProjectOpenTarget.needsServerList(project: project, remoteFlag: flag, gateOpen: gate, serversLoaded: loaded,
+                                              directoryExists: { existing.contains($0) }, home: home, localServerKeyHashes: localKeys)
+        }
+        let here = project(remoteRoot: "~/Code/Batty")
+        #expect(needs(here))
+        #expect(!needs(here, existing: []))
+        #expect(!needs(here, existing: ["/Users/test/Developer/Batty"]), "only the server's folder counts")
+        #expect(!needs(here, loaded: true))
+        #expect(!needs(here, flag: false))
+        #expect(!needs(here, gate: false))
+        #expect(!needs(project(opensOn: .thisMac, remoteRoot: "~/Code/Batty")))
+        #expect(!needs(here, localKeys: ["aa11"]), "this Mac is the server")
+        #expect(!needs(here, localKeys: ["ffee"]), "this Mac is another server")
     }
 
     @Test func gateClosedIgnoresTheLocalKey() throws {

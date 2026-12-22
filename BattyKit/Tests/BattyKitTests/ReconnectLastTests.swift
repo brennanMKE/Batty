@@ -97,7 +97,7 @@ struct ReconnectLastTests {
         let (f, _) = await R.fixture(listing: [R.own("new", inputAt: 90)])
         defer { f.tearDown() }
         #expect(f.store.reconnectLastTarget() != nil)
-        f.store.remoteServerDirectory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        f.store.remoteServerDirectory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         #expect(f.store.reconnectLastTarget() == nil)
         #expect(f.store.reconnectLastRemoteTerminal(in: f.window) == nil)
         #expect(f.store.remotePaletteReconnects().isEmpty)

@@ -26,7 +26,7 @@ final class RemoteCreateFixture {
         let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)])
         store = AppStateStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], preferences: defaults, featureFlags: flags)
         store.isBattyActiveProvider = { false }
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         directory.replace(with: servers)
         store.remoteServerDirectory = directory
         store.remoteTabSpecFactory = { [unowned self] server, request in

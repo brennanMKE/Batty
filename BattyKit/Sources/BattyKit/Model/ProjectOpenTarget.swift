@@ -17,16 +17,18 @@ enum ProjectOpenTarget: Equatable, Sendable {
     /// 3. The Project's server is this Mac (its key hash is one of
     ///    `localServerKeyHashes`, paired or not): this Mac, in the remote
     ///    folder read here (with `~` expanded against `home`).
-    /// 4. Only when this Mac can't tell (`localServerKeyHashes` empty): a
-    ///    server this Mac isn't paired with whose folder is here: this Mac,
-    ///    in that folder.
-    /// 5. Otherwise remote, on the paired server or, unpaired, on the
-    ///    Project's stored server, whose Tabs then stop as not paired.
+    /// 4. Only when this Mac can't tell (`localServerKeyHashes` empty) and
+    ///    the paired servers have loaded: a server this Mac isn't paired with
+    ///    whose folder is here: this Mac, in that folder.
+    /// 5. Otherwise remote, on the paired server or, when it isn't listed, on
+    ///    the Project's stored server. Its Tabs stop as not paired if it
+    ///    isn't, and keep connecting while the list hasn't loaded.
     static func resolve(
         project: Project,
         remoteFlag: Bool,
         gateOpen: Bool,
         pairedServers: [RemoteServerRef],
+        serversLoaded: Bool,
         directoryExists: (String) -> Bool,
         home: String,
         localServerKeyHashes: Set<String> = []
@@ -44,9 +46,25 @@ enum ProjectOpenTarget: Equatable, Sendable {
             return .thisMac(root: remote.rootPathOnThisMac(home: home) ?? localRoot ?? project.rootPath)
         }
         let paired = pairedServers.first { $0.pin == remote.serverKeyHash }
-        if paired == nil, localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home), directoryExists(expanded) {
+        if serversLoaded, paired == nil, localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home), directoryExists(expanded) {
             return .thisMac(root: expanded)
         }
         return .remote(server: paired ?? remote.label, root: remote.rootPath, localRoot: localExists ? localRoot : nil)
+    }
+
+    /// Whether loading the paired servers could still move `project` to this
+    /// Mac: rule 4 would apply but for `serversLoaded`.
+    static func needsServerList(
+        project: Project,
+        remoteFlag: Bool,
+        gateOpen: Bool,
+        serversLoaded: Bool,
+        directoryExists: (String) -> Bool,
+        home: String,
+        localServerKeyHashes: Set<String>
+    ) -> Bool {
+        guard remoteFlag, gateOpen, !serversLoaded, project.opensRemotely, let remote = project.remote,
+              localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home) else { return false }
+        return directoryExists(expanded)
     }
 }

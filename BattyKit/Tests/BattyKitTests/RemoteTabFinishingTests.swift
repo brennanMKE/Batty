@@ -481,7 +481,7 @@ struct RemoteTabReconnectLastTests {
         defer { f.tearDown() }
         let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
         f.store.closeTab(id: tab.id)
-        f.store.remoteServerDirectory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        f.store.remoteServerDirectory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         #expect(f.store.reconnectLastRemoteTerminal(in: f.window) == nil)
         #expect(f.requests.isEmpty)
     }

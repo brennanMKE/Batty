@@ -36,7 +36,9 @@ public final class RemoteGitStatusSource: GitStatusSource {
     private var onState: (@MainActor (GitStatusPaneState) -> Void)?
     private var isPaused = true
     private var isStopped = false
-    /// The git subscription ended; nothing resubscribes until a retarget.
+    /// The git subscription ended for good; nothing resubscribes until a
+    /// retarget. A retryable end leaves this false, so showing the Pane again
+    /// or a refresh subscribes again.
     private var isEnded = false
     /// Protected folders the person said to read, for this source's lifetime.
     private var confirmedPaths: Set<String> = []
@@ -103,6 +105,8 @@ public final class RemoteGitStatusSource: GitStatusSource {
         if paused {
             generation += 1
             cancelStat()
+            // Held open, it would keep the connection wanted while hidden.
+            closeFiles()
             git?.setPaused(true)
         } else if let git {
             git.setPaused(false)
@@ -116,8 +120,15 @@ public final class RemoteGitStatusSource: GitStatusSource {
 
     /// Asks the server to rescan, and returns once it answers. The result, if
     /// any, arrives as a normal status update; an error changes nothing here.
+    /// Without a subscription it subscribes instead, unless the last one ended
+    /// for good.
     public func refresh() async {
-        guard !isStopped, !isPaused, offersRescan, let git else { return }
+        guard !isStopped, !isPaused else { return }
+        guard let git else {
+            begin()
+            return
+        }
+        guard offersRescan else { return }
         do throws(RemoteTerminalError) {
             _ = try await git.request(DataRequest(name: GitService.Request.rescan, params: nil))
         } catch {
@@ -148,8 +159,7 @@ public final class RemoteGitStatusSource: GitStatusSource {
         cancelStat()
         git?.cancel()
         git = nil
-        files?.cancel()
-        files = nil
+        closeFiles()
         onState = nil
         onStatus = nil
     }
@@ -264,7 +274,7 @@ public final class RemoteGitStatusSource: GitStatusSource {
             onStatus?(.stopped(error))
         case .ended(let error):
             git = nil
-            isEnded = true
+            isEnded = error.category != .retryable
             onStatus?(.stopped(error))
         }
     }
@@ -332,9 +342,18 @@ public final class RemoteGitStatusSource: GitStatusSource {
             files = nil
             filesOpened = false
             pendingStatPath = nil
-        case .snapshot, .events, .interrupted:
+        case .interrupted:
+            // `opened` follows; a stat before it would be refused.
+            filesOpened = false
+        case .snapshot, .events:
             break
         }
+    }
+
+    private func closeFiles() {
+        files?.cancel()
+        files = nil
+        filesOpened = false
     }
 
     private func sendStat() {

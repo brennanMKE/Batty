@@ -54,5 +54,14 @@
                 <li><strong>Ask First links need a click.</strong> With a server's links set to Ask First, the question
                 opened while you typed, and Return opened the link. Now only clicking <strong>Open</strong> does. Escape
                 still declines. (#1068)</li>
+                <li><strong>Server views reconnect by themselves.</strong> If Batty's background helper stopped, for example
+                during an update, Git Status, System Metrics, Process Status and Logs Panes that read a server stayed
+                stopped until you reopened them. They now go on by themselves. (#1074)</li>
+                <li><strong>Projects that open on a server.</strong> Just after launch, a Project that opens on a server could
+                open on your Mac instead, because the list of Paired Servers hadn't loaded. It now waits up to 3 seconds for the
+                list, then opens on the server. (#1074)</li>
+                <li><strong>The list of Paired Servers loads by itself.</strong> If Batty's background helper wasn't ready when
+                Batty started, New Remote Terminal, Open on Remote and Read from stayed missing. Batty now tries again until the
+                list loads. (#1074)</li>
             </ul>
         </article>

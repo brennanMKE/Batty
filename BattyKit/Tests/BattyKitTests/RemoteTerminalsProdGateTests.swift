@@ -110,7 +110,7 @@ struct RemoteTerminalsProdGateTests {
         let flags = Self.prod
         let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { Self.connected },
                                               gateOn: { SettingsPreference.remoteTerminalsEnabled(flags: flags, defaults: defaults) },
-                                              localHostName: "Cameron")
+                                              localHostName: "Cameron", defaults: TestDefaults().defaults)
         let model = RemoteTerminalsSettingsModel(
             agent: agent,
             statusModel: GatewayClientStatusModel(client: GatewayClient(opener: FailingGatewayOpener(), clock: TestClock())),
@@ -136,7 +136,7 @@ struct RemoteTerminalsProdGateTests {
         let flags = Self.prod
         let directory = RemoteServerDirectory(calls: gateway, awaitConnected: { Self.connected },
                                               gateOn: { SettingsPreference.remoteTerminalsEnabled(flags: flags, defaults: defaults) },
-                                              localHostName: "Cameron")
+                                              localHostName: "Cameron", defaults: TestDefaults().defaults)
         await directory.reload()
         #expect(gateway.calls.isEmpty)
         #expect(directory.servers.isEmpty)

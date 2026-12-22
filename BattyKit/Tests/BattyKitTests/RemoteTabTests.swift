@@ -135,7 +135,7 @@ struct RemoteTabTests {
     @Test func takeControlCallsTheBridgeOnlyWhenOffered() async throws {
         defer { testDefaults.tearDown() }
         let store = makeStore()
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         directory.replace(with: [GatewayPairedServer(pin: Self.server.pin, name: "gordon", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")])
         store.remoteServerDirectory = directory
         let pane = store.sessions[0].tree.allPanes[0]
@@ -157,7 +157,7 @@ struct RemoteTabTests {
     }
 
     private func pairGordon(_ store: AppStateStore) {
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         directory.replace(with: [GatewayPairedServer(pin: Self.server.pin, name: "gordon", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")])
         store.remoteServerDirectory = directory
     }

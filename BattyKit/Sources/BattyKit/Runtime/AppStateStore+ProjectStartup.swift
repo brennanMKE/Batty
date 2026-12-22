@@ -65,9 +65,7 @@ extension AppStateStore {
         }
         let onServer = Self.remoteOverride(requested, for: project)
         let effective = onServer.map(project.opening(on:)) ?? project
-        let alreadyOpen = mode == .focusExistingOrOpen && windows.contains { window in
-            window.sessions.contains { Self.isFocusable($0, projectID: projectID, onServerPin: requested?.serverKeyHash) }
-        }
+        let alreadyOpen = focusesOpenSession(projectID: projectID, mode: mode, requestedServer: requested)
         let decision = alreadyOpen ? ProjectStartupDecision.skip : ProjectStartupTrust.decide(effective)
         switch decision {
         case .skip:
@@ -148,7 +146,57 @@ extension AppStateStore {
         return request
     }
 
+    private func focusesOpenSession(projectID: UUID, mode: ProjectOpenMode, requestedServer: ProjectRemote?) -> Bool {
+        mode == .focusExistingOrOpen && windows.contains { window in
+            window.sessions.contains { Self.isFocusable($0, projectID: projectID, onServerPin: requestedServer?.serverKeyHash) }
+        }
+    }
+
+    /// How long an open waits for the paired servers.
+    static let serverListWaitLimit: Duration = .seconds(3)
+
+    /// Opens now, unless the paired servers haven't loaded and could still say
+    /// this Project belongs on this Mac. Then it waits for them, briefly; if
+    /// they don't come, it opens on its server.
     private func finishOpen(
+        _ project: Project,
+        mode: ProjectOpenMode,
+        requestedServer: ProjectRemote?,
+        contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?,
+        fromCli: Bool,
+        outcome: ProjectStartupOutcome,
+        completion: ((Result<ProjectOpenResult, Error>) -> Void)?
+    ) {
+        func effective(_ project: Project) -> Project {
+            Self.remoteOverride(requestedServer, for: project).map(project.opening(on:)) ?? project
+        }
+        let asked = effective(project)
+        guard !focusesOpenSession(projectID: project.id, mode: mode, requestedServer: requestedServer),
+              projectNeedsServerList(asked) else {
+            completeOpen(project, mode: mode, requestedServer: requestedServer, contentFactory: contentFactory, fromCli: fromCli,
+                         outcome: outcome, completion: completion)
+            return
+        }
+        logger.notice("finishOpen: waiting for the paired servers before opening project=\(project.id, privacy: .public)")
+        let directory = remoteServerDirectory
+        let clock = remoteListWaitClock
+        projectServerListWait = Task {
+            await directory.waitUntilLoaded(atMost: Self.serverListWaitLimit, clock: clock)
+            logger.notice("finishOpen: paired servers loaded=\(directory.hasLoaded, privacy: .public)")
+            // Deleted meanwhile, the open below fails as unknown.
+            let current = projectStore.project(id: project.id) ?? project
+            if outcome.runCommands,
+               effective(current).startupCommandsHash != asked.startupCommandsHash || !current.runStartupCommandsOnOpen {
+                requestOpenProject(id: project.id, mode: mode, onServer: requestedServer, contentFactory: contentFactory,
+                                   fromCli: fromCli, completion: completion)
+                return
+            }
+            completeOpen(current, mode: mode, requestedServer: requestedServer, contentFactory: contentFactory, fromCli: fromCli,
+                         outcome: outcome, completion: completion)
+        }
+    }
+
+    private func completeOpen(
         _ project: Project,
         mode: ProjectOpenMode,
         requestedServer: ProjectRemote?,

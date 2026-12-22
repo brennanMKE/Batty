@@ -57,12 +57,18 @@ public final class RemoteServerDirectory {
     @ObservationIgnored private let gateOn: @MainActor () -> Bool
     @ObservationIgnored private let localHostName: String
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let clock: any SchedulingClock
     @ObservationIgnored private let localKeyHashes: @Sendable () async -> Set<String>
     @ObservationIgnored private let observeConnected: (@escaping @Sendable () -> Void) -> Void
     @ObservationIgnored private var observesConnections = false
     @ObservationIgnored private var isConnectionReloading = false
     /// The reload the last gateway connection started, for tests to await.
     @ObservationIgnored private(set) var connectionReload: Task<Void, Never>?
+    /// The wait before the list is asked for again, only while it hasn't loaded.
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var failedLoads = 0
+    /// Resumed by `replace(with:)` and `clear()`.
+    @ObservationIgnored private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
@@ -72,6 +78,7 @@ public final class RemoteServerDirectory {
         },
         localHostName: String? = nil,
         defaults: UserDefaults = .standard,
+        clock: any SchedulingClock = SystemClock(),
         localKeyHashes: @escaping @Sendable () async -> Set<String> = { [] },
         observeConnected: @escaping (@escaping @Sendable () -> Void) -> Void = { handler in
             GatewayClient.shared.observeStatus { status in
@@ -79,6 +86,7 @@ public final class RemoteServerDirectory {
             }
         }
     ) {
+        self.clock = clock
         self.observeConnected = observeConnected
         self.localKeyHashes = localKeyHashes
         self.calls = calls
@@ -88,29 +96,68 @@ public final class RemoteServerDirectory {
         self.defaults = defaults
     }
 
+    /// Asks the gateway for the list, connecting if needed. Until it has
+    /// loaded once, a failure that can pass is tried again by itself.
     public func reload() async {
         guard gateOn() else {
             clear()
             return
         }
+        cancelRetry()
         await refreshLocalServerKeys()
-        guard RemoteTerminalsSettingsModel.isGatewayConnected(await awaitConnected()) else {
+        // Turned off meanwhile: asking now would connect again.
+        guard gateOn() else { return }
+        let status = await awaitConnected()
+        guard RemoteTerminalsSettingsModel.isGatewayConnected(status) else {
             logger.notice("gateway not connected; keeping \(self.servers.count, privacy: .public) servers")
+            // A failed key is pushed again by the gateway, which reloads. A
+            // version mismatch lasts until Batty relaunches.
+            if case .unavailable = status { scheduleRetryIfNotLoaded() }
             return
         }
         do {
-            guard case .servers(let list) = try await calls.call(.servers) else { return }
+            guard case .servers(let list) = try await calls.call(.servers), gateOn() else { return }
             replace(with: list)
             setDenied([])
         } catch {
             logger.error("servers call failed: \(String(describing: error), privacy: .public)")
+            if case .keyUnavailable = error { return }
+            scheduleRetryIfNotLoaded()
         }
+    }
+
+    /// Not when the last list this Mac loaded was empty: nothing is paired,
+    /// so nothing needs the helper.
+    private func scheduleRetryIfNotLoaded() {
+        guard gateOn(), !hasLoaded, retryTask == nil, RemoteCreateMemory.hadPairedServers(defaults) != false else { return }
+        let delay = RemoteRetryPolicy.backoffDelay(attempt: failedLoads)
+        failedLoads += 1
+        logger.notice("paired servers not loaded; trying again in \(delay, privacy: .public) s")
+        let clock = clock
+        retryTask = Task { [weak self] in
+            await clock.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            retryTask = nil
+            guard gateOn(), !hasLoaded, !isConnectionReloading else { return }
+            startConnectionReload()
+        }
+    }
+
+    /// For tests: a retry just scheduled may not have reached the clock yet.
+    var isRetryScheduled: Bool { retryTask != nil }
+
+    private func cancelRetry() {
+        retryTask?.cancel()
+        retryTask = nil
     }
 
     /// The Paired Servers list in Settings pushes its result here. Mirrors the
     /// shared store's default into the app's default-server pin.
     func replace(with list: [GatewayPairedServer]) {
+        cancelRetry()
+        failedLoads = 0
         RemoteCreateMemory.mirrorDefault(from: list, defaults: defaults)
+        RemoteCreateMemory.setHadPairedServers(!list.isEmpty, defaults: defaults)
         let names = ServerShortName.displayNames(for: list, localHostName: localHostName, betaPort: RemoteServerDefaults.betaAPIPort)
         let refs = list
             .map { RemoteServerRef(pin: $0.pin, name: names[$0.pin] ?? $0.name) }
@@ -126,6 +173,41 @@ public final class RemoteServerDirectory {
         hasLoaded = true
         onServersReplaced?(refs)
         onLoaded?()
+        resumeLoadWaiters()
+    }
+
+    /// Returns once the servers are loaded, `clear()` ran, or `limit` passed,
+    /// whichever comes first. Starts a load unless one is running.
+    func waitUntilLoaded(atMost limit: Duration, clock: any SchedulingClock) async {
+        guard !hasLoaded, gateOn() else { return }
+        if !isConnectionReloading { startConnectionReload() }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.loadedOrCleared() }
+            group.addTask { await clock.sleep(for: limit) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private func loadedOrCleared() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if hasLoaded || !gateOn() || Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    loadWaiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.loadWaiters.removeValue(forKey: id)?.resume() }
+        }
+    }
+
+    private func resumeLoadWaiters() {
+        let waiters = loadWaiters.values
+        loadWaiters = [:]
+        waiters.forEach { $0.resume() }
     }
 
     /// Asks this Mac's Belfry servers for their key hashes; only with the
@@ -148,6 +230,8 @@ public final class RemoteServerDirectory {
     }
 
     func clear() {
+        cancelRetry()
+        failedLoads = 0
         hasLoaded = false
         setLocalServerKeyHashes([])
         hostnames = [:]
@@ -156,6 +240,7 @@ public final class RemoteServerDirectory {
         if !servers.isEmpty { servers = [] }
         setDenied([])
         onCleared?()
+        resumeLoadWaiters()
     }
 
     /// The account a bound server names; nil for one that isn't bound, or not known yet.
@@ -180,7 +265,7 @@ public final class RemoteServerDirectory {
 
     /// At launch: only for a user who already opted in. Never registers.
     /// Also reloads each time the gateway connects later, so a gateway that
-    /// wasn't up at launch still brings the menus.
+    /// wasn't up at launch still brings the menus, whoever connects it.
     public func connectIfEnabled() {
         guard gateOn() else { return }
         startConnectionReload()
