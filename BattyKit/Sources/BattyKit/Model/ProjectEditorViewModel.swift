@@ -858,9 +858,12 @@ final class ProjectEditorViewModel {
             return .needsConfirmation
         }
         saveError = nil
-        applyLayout(capture.layout)
+        let layout = capture.identifiedLayout(forProject: current.id)
+        applyLayout(layout)
         draft?.captureNotes = capture.notes
-        draft?.sessionSource = nil
+        // Only a Session of this Project stays its source, so its terminals
+        // follow the Tabs they were copied from.
+        draft?.sessionSource = capture.sessionProjectID == current.id ? capture.source(for: layout) : nil
         if !root.hasPrefix("/") {
             draft?.rootPath = capture.rootPath
             draft?.rootNeedsChoosing = capture.rootIsFallback
@@ -1005,7 +1008,13 @@ final class ProjectEditorViewModel {
             project.sharedImage = stored.sharedImage
         }
         if project.rootPath == baseline.rootPath, stored.rootPath != baseline.rootPath { project.rootPath = stored.rootPath }
-        if project.layout == baseline.layout, stored.layout != baseline.layout { project.layout = stored.layout }
+        if project.layout == baseline.layout {
+            project.layout = stored.layout
+        } else if project.layout.removingTabIDs == baseline.layout.removingTabIDs, stored.layout.removingTabIDs != baseline.layout.removingTabIDs {
+            // New ids alone aren't an edit: a capture of a Session restored
+            // from before Tabs had ids gives its Tabs new ones.
+            project.layout = stored.layout
+        }
         if project.runStartupCommandsOnOpen == baseline.runStartupCommandsOnOpen,
            stored.runStartupCommandsOnOpen != baseline.runStartupCommandsOnOpen {
             project.runStartupCommandsOnOpen = stored.runStartupCommandsOnOpen

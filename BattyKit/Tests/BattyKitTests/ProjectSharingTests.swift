@@ -475,6 +475,8 @@ struct ProjectSharingStoreTests {
         let projects = [project("Alpha"), project("Beta")].map { p -> Project in
             var p = p
             p.modifiedAt = nil
+            // A save writes the ids a load derives, so give the file its own.
+            p.layout = p.layout.fillingTabIDs()
             return p
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

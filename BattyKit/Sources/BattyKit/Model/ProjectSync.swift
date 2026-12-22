@@ -197,7 +197,8 @@ extension Project {
         self.init(
             id: record.id, name: record.name,
             rootPath: decoded.hasPrefix("/") ? decoded : "/" + decoded,
-            color: record.color, symbol: record.symbol, layout: record.layout.mappingTabBackgrounds { $0.withImagePath(nil) },
+            color: record.color, symbol: record.symbol,
+            layout: record.layout.mappingTabBackgrounds { $0.withImagePath(nil) }.derivingTabIDs(projectID: record.id, modifiedAt: record.modifiedAt),
             runStartupCommandsOnOpen: record.runStartupCommandsOnOpen,
             approvedCommandsHash: nil, lastOpenedAt: nil,
             isShared: true, modifiedAt: record.modifiedAt,
@@ -212,6 +213,10 @@ extension Project {
     }
 
     fileprivate func replacingDefinition(with record: ProjectSyncRecord, name: String, home: String, honorsSharedImages: Bool) -> Project {
+        // An older Batty drops Tab ids when it saves; a Tab it left alone
+        // keeps this Mac's.
+        var record = record
+        record.layout = record.layout.carryingTabIDs(from: layout)
         var merged = Project(syncRecord: record, home: home)
         merged.name = name
         merged.approvedCommandsHash = approvedCommandsHash

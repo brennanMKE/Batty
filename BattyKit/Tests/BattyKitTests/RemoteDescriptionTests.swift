@@ -189,7 +189,7 @@ nonisolated struct RemoteDescriptionTests {
     }
 
     @Test func projectSlotFindingItsTerminalSendsNoUpdate() async throws {
-        let slot = ProjectSlotRequest(labels: ["batty.project": "p1", "batty.slot": "0.0"], workingDirectory: nil, terminalDescription: "web")
+        let slot = ProjectSlotRequest(labels: ["batty.project": "p1", "batty.slot": "0.0"], workingDirectory: nil, terminalDescription: "web", layoutModifiedAt: .distantPast)
         var running = B.owned()
         running.labels = slot.labels
         let harness = B.Harness(request: .projectSlot(slot))

@@ -88,7 +88,7 @@ struct ProjectStoreTests {
         let store = store(url)
         let a = project("Alpha"), b = project("Beta"), c = project("Gamma")
         try store.upsert(a); try store.upsert(b); try store.upsert(c)
-        #expect(ProjectStore(fileURL: url).projects == [a, b, c])
+        #expect(ProjectStore(fileURL: url).projects.map(\.withoutTabIDs) == [a, b, c])
 
         var renamed = b
         renamed.name = "Beta Two"
@@ -119,7 +119,7 @@ struct ProjectStoreTests {
         #expect(store.project(named: "my app")?.id == a.id)
         #expect(store.project(named: "MY APP ")?.id == a.id)
         #expect(store.project(named: "My") == nil)
-        #expect(store.project(id: a.id) == a)
+        #expect(store.project(id: a.id)?.withoutTabIDs == a)
     }
 
     @Test func duplicateNamesAreRejectedCaseInsensitivelyAndChangeNothing() throws {
@@ -172,7 +172,7 @@ struct ProjectStoreTests {
         try original.write(to: url)
 
         let store = ProjectStore(fileURL: url)
-        #expect(store.projects == [good])
+        #expect(store.projects.map(\.withoutTabIDs) == [good])
         try store.upsert(project("Other"))
         let bak = url.deletingLastPathComponent().appendingPathComponent("projects.json.bak")
         #expect(try Data(contentsOf: bak) == original)
@@ -218,7 +218,7 @@ struct ProjectStoreTests {
         let original = Data(#"{"version":2,"future":true,"projects":[\#(goodJSON)]}"#.utf8)
         try original.write(to: url)
         let store = ProjectStore(fileURL: url)
-        #expect(store.projects == [good])
+        #expect(store.projects.map(\.withoutTabIDs) == [good])
         try store.upsert(project("Other"))
         let bak = url.deletingLastPathComponent().appendingPathComponent("projects.json.bak")
         #expect(try Data(contentsOf: bak) == original)
@@ -235,7 +235,7 @@ struct ProjectStoreTests {
         let original = Data(#"{"version":1,"projects":[\#(try json(first)),\#(try json(sameName)),\#(try json(sameID))]}"#.utf8)
         try original.write(to: url)
         let store = ProjectStore(fileURL: url)
-        #expect(store.projects == [first])
+        #expect(store.projects.map(\.withoutTabIDs) == [first])
         try store.upsert(project("Beta"))
         let bak = url.deletingLastPathComponent().appendingPathComponent("projects.json.bak")
         #expect(try Data(contentsOf: bak) == original)

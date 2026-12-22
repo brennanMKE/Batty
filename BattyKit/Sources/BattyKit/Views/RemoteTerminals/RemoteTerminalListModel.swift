@@ -247,7 +247,8 @@ final class RemoteTerminalListModel {
     /// Id, tags and client: what tells two terminals apart beyond the name.
     static func identityLines(_ terminal: TerminalInfo) -> [String] {
         var lines = [RemoteTerminalListStrings.tooltipID(terminal.id)]
-        if !terminal.tags.isEmpty { lines.append(RemoteTerminalListStrings.tooltipTags(terminal.tags.joined(separator: ", "))) }
+        let tags = BelfryTerminalTags.visible(terminal.tags)
+        if !tags.isEmpty { lines.append(RemoteTerminalListStrings.tooltipTags(tags.joined(separator: ", "))) }
         if let client = terminal.client, !client.isEmpty { lines.append(RemoteTerminalListStrings.tooltipClient(client)) }
         return lines
     }
@@ -443,7 +444,7 @@ extension RemoteTerminalListModel {
         RemoteTerminalListModel(registry: store.remoteTerminalRegistry, hooks: Hooks(
             open: { server, terminal, role in
                 store.reattachRemoteTerminal(
-                    on: server, terminalID: terminal.id, labels: terminal.labels,
+                    on: server, terminalID: terminal.id, listed: terminal,
                     request: .attach(terminalID: terminal.id, role: role), in: window) != nil
             },
             openInSplit: { server, request in store.openRemoteTerminalInSplit(on: server, request, in: window) != nil },

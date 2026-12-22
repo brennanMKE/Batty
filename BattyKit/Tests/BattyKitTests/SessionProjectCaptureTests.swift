@@ -387,7 +387,7 @@ struct SessionProjectUpdateDraftTests {
         let node = split(.horizontal, .leaf(pane(tabs: [tab(root + "/src"), tab(root), tab(root + "/new")])), .leaf(pane(tabs: [tab(root)])))
         let captured = capture(node, root: root)
         let draft = captured.updateDraft(of: project)
-        #expect(draft.layout == captured.layout)
+        #expect(draft.layout.removingTabIDs == captured.layout)
         #expect(draft.makeProject().layout.panes[0].tabs.map(\.startupCommand) == [nil, nil, nil], "commands come from the Tabs, not the old slots")
         #expect(draft.id == project.id)
         #expect(draft.name == "Stored")

@@ -48,7 +48,7 @@ struct ProjectWriteXPCTests {
         #expect(made.created && made.paneCount == 1 && made.tabCount == 1)
         let saved = try #require(store.projectStore.project(named: "Demo"))
         #expect(saved.color == .blue && saved.symbol == .folder)
-        #expect(saved.layout == .preset(.singlePane))
+        #expect(saved.layout.removingTabIDs == .preset(.singlePane))
         #expect(!saved.isShared && saved.approvedCommandsHash == nil && saved.runStartupCommandsOnOpen)
         #expect(saved.background == nil && saved.theme == nil)
     }
@@ -202,7 +202,7 @@ struct ProjectWriteXPCTests {
         let panesBefore = session.tree.allPanes.count
         let made = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: stored.id.uuidString, layout: .preset("twoByTwoGrid")))))
         #expect(made.appliesOnNextOpen == ["layout"] && made.paneCount == 4)
-        #expect(store.projectStore.project(id: stored.id)?.layout == .preset(.twoByTwoGrid))
+        #expect(store.projectStore.project(id: stored.id)?.layout.removingTabIDs == .preset(.twoByTwoGrid))
         #expect(session.tree.allPanes.count == panesBefore)
     }
 

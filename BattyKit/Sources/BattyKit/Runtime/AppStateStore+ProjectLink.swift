@@ -5,7 +5,9 @@ import AppKit
 extension AppStateStore {
     /// Makes the live Session `source` names a Session of `project` without
     /// touching its terminals: link, symbol, name, color, Theme, mute and
-    /// every background level. Nil when that Session has closed.
+    /// every background level. Each live Tab becomes the saved Tab it was
+    /// captured as, so its terminal is found again. Nil when that Session
+    /// has closed.
     @discardableResult
     func linkSession(_ source: ProjectSessionSource, to project: Project) -> SessionRuntime? {
         linkSession(source, to: project, isDark: NSApp?.effectiveAppearance.isDark ?? true)
@@ -16,6 +18,7 @@ extension AppStateStore {
         guard let window = windowOwning(sessionID: source.sessionID),
               let session = window.sessions.first(where: { $0.id == source.sessionID })
         else { return nil }
+        noteSavedTabs(of: source, in: session, project: project)
         // Already linked: `applyProjectSave` brought it up to date.
         guard session.projectID != project.id else { return session }
         let resolution = project.tabImages.isEmpty ? (project: project, cachedDigests: Set<String>()) : resolveTabImages(of: project)

@@ -7,6 +7,12 @@ import Foundation
 import GhosttyTerminal
 import Observation
 
+/// A Tab saved in a Project's layout (`ProjectTab.stableID`).
+nonisolated struct ProjectTabRef: Codable, Sendable, Hashable {
+    var projectID: UUID
+    var tabID: UUID
+}
+
 @Observable
 public final class TabRuntime: Identifiable {
     static let appBundleIdentifier: String? = Bundle.main.bundleIdentifier
@@ -109,6 +115,11 @@ public final class TabRuntime: Identifiable {
     /// have none.
     @ObservationIgnored
     public internal(set) var projectStartupCommand: String?
+
+    /// The saved Project Tab this Tab is, wherever it moves in the Session.
+    /// A new remote Tab in a Project's Session has one from the start, which
+    /// names nothing until a save.
+    @ObservationIgnored var projectTab: ProjectTabRef?
 
     /// Observation-tracked mirror of `terminal.workingDirectory`. That
     /// property is Combine `@Published` on an `ObservableObject`
@@ -307,7 +318,7 @@ public final class TabRuntime: Identifiable {
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock,
                                        knownDescription: remote.knownDescription, localNetworkHint: remote.localNetworkHint)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
-                tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
+                tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, tabMemory: remote.tabMemory, network: remote.network,
                 knownDescription: remote.knownDescription
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }

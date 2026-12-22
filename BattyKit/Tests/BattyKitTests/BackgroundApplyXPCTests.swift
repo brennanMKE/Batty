@@ -146,7 +146,7 @@ struct BackgroundApplyXPCTests {
         _ = EditVerbsTestSupport.reply(await apply(store, .pane(pane.id), nil, terminal: 40))
         #expect(pane.projectBackgroundSeed == paneSeed)
         #expect(tab.projectBackgroundSeed == tabSeed)
-        #expect(store.projectStore.projects.map(\.layout) == [project.layout])
+        #expect(store.projectStore.projects.map(\.layout.removingTabIDs) == [project.layout])
     }
 
     @Test func cliAppliedTabBackgroundSurvivesAProjectSave() async throws {

@@ -333,7 +333,10 @@ extension SessionRuntime {
         if projectBackgroundImageProblem != nil { projectBackgroundImageProblem = nil }
         for pane in tree.allPanes {
             pane.projectBackgroundSeed = nil
-            for tab in pane.tabs { tab.projectBackgroundSeed = nil }
+            for tab in pane.tabs {
+                tab.projectBackgroundSeed = nil
+                tab.projectTab = nil
+            }
         }
     }
 }

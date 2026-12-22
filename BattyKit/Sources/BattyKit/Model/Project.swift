@@ -1,6 +1,7 @@
 // Project.swift
 
 import BattyXPCCore
+import CryptoKit
 import Foundation
 import os
 import SwiftUI
@@ -21,8 +22,13 @@ public struct ProjectTab: Codable, Sendable, Hashable {
     /// Which image `background` shows, in a form another Mac can find. Set only
     /// with a background; the path in `background` is this Mac's copy of it.
     public var image: ProjectTabImage?
+    /// Names this Tab across saves, edits and moves (JSON key `id`), so its
+    /// terminal on a server is found again wherever the Tab sits. Older Batty
+    /// versions ignore and, on their next save, drop it.
+    public var stableID: UUID?
 
-    public init(title: String? = nil, workingDirectory: String = ".", startupCommand: String? = nil, background: TerminalBackgroundSettings? = nil, image: ProjectTabImage? = nil) {
+    public init(title: String? = nil, workingDirectory: String = ".", startupCommand: String? = nil, background: TerminalBackgroundSettings? = nil, image: ProjectTabImage? = nil, stableID: UUID? = nil) {
+        self.stableID = stableID
         self.title = title
         self.workingDirectory = workingDirectory
         self.startupCommand = startupCommand
@@ -32,6 +38,7 @@ public struct ProjectTab: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case title, workingDirectory, startupCommand, background, image
+        case stableID = "id"
     }
 
     /// Optional keys are written only when set, so a Tab with no background
@@ -43,9 +50,11 @@ public struct ProjectTab: Codable, Sendable, Hashable {
         try c.encodeIfPresent(startupCommand, forKey: .startupCommand)
         try c.encodeIfPresent(background, forKey: .background)
         try c.encodeIfPresent(background == nil ? nil : image, forKey: .image)
+        try c.encodeIfPresent(stableID, forKey: .stableID)
     }
 
-    /// A bad `background` costs only this Tab its background.
+    /// A bad `background` costs only this Tab its background, and a bad `id`
+    /// only its id.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = try c.decodeIfPresent(String.self, forKey: .title)
@@ -58,6 +67,7 @@ public struct ProjectTab: Codable, Sendable, Hashable {
             background = nil
         }
         image = background == nil ? nil : ProjectTabImage.decodeTolerantly(from: c, forKey: .image)
+        stableID = (try? c.decodeIfPresent(UUID.self, forKey: .stableID)) ?? nil
     }
 }
 
@@ -311,6 +321,94 @@ extension ProjectLayout {
             var mapped = pane
             mapped.tabs = pane.tabs.map(transform)
             return mapped
+        }
+        return copy
+    }
+
+    /// Every Tab's id, in slot order.
+    var tabIDs: [UUID] { panes.flatMap(\.tabs).compactMap(\.stableID) }
+
+    /// Where the Tab with this id sits.
+    func position(ofTab id: UUID) -> (pane: Int, tab: Int)? {
+        for (paneIndex, pane) in panes.enumerated() {
+            if let tabIndex = pane.tabs.firstIndex(where: { $0.stableID == id }) { return (paneIndex, tabIndex) }
+        }
+        return nil
+    }
+
+    func hasTab(at position: (pane: Int, tab: Int)) -> Bool {
+        let panes = panes
+        return panes.indices.contains(position.pane) && panes[position.pane].kind == .terminal
+            && panes[position.pane].tabs.indices.contains(position.tab)
+    }
+
+    var removingTabIDs: ProjectLayout {
+        mappingTabs { tab in
+            var tab = tab
+            tab.stableID = nil
+            return tab
+        }
+    }
+
+    /// Gives each Tab with no id, or with one an earlier Tab holds, the id
+    /// `make` returns for its Pane and Tab indices.
+    func fillingTabIDs(_ make: (_ pane: Int, _ tab: Int) -> UUID = { _, _ in UUID() }) -> ProjectLayout {
+        var seen = Set<UUID>()
+        var copy = self
+        copy.root = root.mappingPanes { paneIndex, pane in
+            var filled = pane
+            for index in filled.tabs.indices {
+                if let id = filled.tabs[index].stableID, seen.insert(id).inserted { continue }
+                let id = make(paneIndex, index)
+                seen.insert(id)
+                filled.tabs[index].stableID = id
+            }
+            return filled
+        }
+        return copy
+    }
+
+    /// Ids for a layout read without them, the same on every Mac that reads
+    /// it: a hash of the Project's id, `modifiedAt` in milliseconds and the
+    /// Tab's position. `modifiedAt` must be a decoded date; one still in
+    /// memory has more precision than its stored form.
+    func derivingTabIDs(projectID: UUID, modifiedAt: Date?) -> ProjectLayout {
+        let stamp = modifiedAt.map { String(Int64(($0.timeIntervalSince1970 * 1000).rounded())) } ?? "-"
+        return fillingTabIDs { pane, tab in
+            let digest = SHA256.hash(data: Data("\(projectID.uuidString.lowercased())|\(stamp)|\(pane).\(tab)".utf8))
+            return digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+        }
+    }
+
+    /// Gives Tabs with no id the id of the Tab they clearly are in `other`:
+    /// by position when the layouts differ only in ids and backgrounds, else
+    /// by title, folder and command together, when that names one Tab in each.
+    /// The rest stay without one.
+    func carryingTabIDs(from other: ProjectLayout) -> ProjectLayout {
+        func plain(_ layout: ProjectLayout) -> ProjectLayout {
+            layout.removingTabIDs.mappingBackgroundEntries { _ in ProjectBackgroundEntry() }
+        }
+        func key(_ tab: ProjectTab) -> [String?] { [tab.title, tab.workingDirectory, tab.startupCommand] }
+        let theirs = other.panes
+        let samePlaces = plain(self) == plain(other)
+        let mineByKey = Dictionary(grouping: panes.flatMap(\.tabs), by: key)
+        let theirsByKey = Dictionary(grouping: theirs.flatMap(\.tabs), by: key)
+        var used = Set(tabIDs)
+        var copy = self
+        copy.root = root.mappingPanes { paneIndex, pane in
+            var carried = pane
+            for index in carried.tabs.indices where carried.tabs[index].stableID == nil {
+                let match: ProjectTab?
+                if samePlaces {
+                    match = theirs[paneIndex].tabs[index]
+                } else {
+                    let key = key(carried.tabs[index])
+                    match = mineByKey[key]?.count == 1 && theirsByKey[key]?.count == 1 ? theirsByKey[key]?.first : nil
+                }
+                guard let id = match?.stableID, used.insert(id).inserted else { continue }
+                carried.tabs[index].stableID = id
+            }
+            return carried
         }
         return copy
     }

@@ -1035,7 +1035,11 @@ nonisolated extension RemoteTerminalBridgeTests {
     /// The device call's key hash: this Mac's key, the same one the hello
     /// ack reports, so a slot's reconnect probe sees the terminal as own.
     static let myKey = ackKeyHash
-    static let slot = ProjectSlotRequest(projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src")
+    /// Saved long before any fixture terminal, so position labels are trusted.
+    static let slot = ProjectSlotRequest(
+        projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src",
+        tabID: slotTabID, layoutModifiedAt: .distantPast)
+    static let slotTabID = UUID(uuidString: "AAAAAAAA-2222-3333-4444-555555555555")!
 
     static func slotInfo(_ id: String, creatorKey: String? = myKey, client: String? = "batty", controller: String? = nil, state: TerminalState = .running, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
         TerminalInfo(
@@ -1072,7 +1076,7 @@ nonisolated extension RemoteTerminalBridgeTests {
             Issue.record("expected a labeled terminal list")
             return
         }
-        #expect(labels == Self.slot.labels)
+        #expect(labels == ["batty.project": "11111111-2222-3333-4444-555555555555"])
     }
 
     @Test func projectSlotObservesWhenAnotherClientControls() async throws {
@@ -1118,7 +1122,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(body.workingDirectory == "~/Developer/Batty/src")
     }
 
-    static let taggedSlot = ProjectSlotRequest(projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src", projectName: "Batty App")
+    static let taggedSlot = ProjectSlotRequest(projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src", projectName: "Batty App", tabID: slotTabID)
 
     @Test func projectSlotCreateSendsClientNameAndProjectTag() async throws {
         #expect(Self.taggedSlot.labels == Self.slot.labels)
@@ -1131,7 +1135,7 @@ nonisolated extension RemoteTerminalBridgeTests {
             return
         }
         #expect(body.client == "batty-beta")
-        #expect(body.tags == ["project.batty-app"])
+        #expect(body.tags == ["batty-tab.aaaaaaaa-2222-3333-4444-555555555555", "project.batty-app"])
         #expect(body.labels == Self.taggedSlot.labels)
     }
 
@@ -1463,7 +1467,7 @@ nonisolated extension RemoteTerminalBridgeTests {
     }
 
     static let theirs = deviceSlotInfo("theirs", name: "MacBook Pro", key: "ffee")
-    static let observedTheirs = ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: "11111111-2222-3333-4444-555555555555", slot: "1.0")
+    static let observedTheirs = ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: "11111111-2222-3333-4444-555555555555", slot: "1.0", createdAt: Date(timeIntervalSince1970: 0))
 
     /// Observes `theirs` live, so a later replay is not the first.
     static func observingTheirs(created: TerminalInfo? = slotInfo("own1"), createError: GatewayCallError? = nil, controls: RemoteControlRegistry? = nil) async throws -> (Harness, FakeRemoteChannel.Open) {
@@ -1548,7 +1552,7 @@ nonisolated extension RemoteTerminalBridgeTests {
             return
         }
         #expect(body.client == "batty")
-        #expect(body.tags == ["project.batty-app"])
+        #expect(body.tags == ["batty-tab.aaaaaaaa-2222-3333-4444-555555555555", "project.batty-app"])
         #expect(body.labels == Self.slot.labels)
     }
 
@@ -1690,7 +1694,7 @@ nonisolated struct ObservedSlotTests {
     @Test func observedSlotNeedsBothSlotLabels() {
         #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.project": "p1"]), myKeyHash: "k", myClient: "batty") == nil)
         #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.slot": "0.1"]), myKeyHash: "k", myClient: "batty") == nil)
-        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff")), myKeyHash: "k", myClient: "batty") == ObservedSlot(origin: .device(name: "MBP"), projectID: "p1", slot: "0.1"))
+        #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff")), myKeyHash: "k", myClient: "batty") == ObservedSlot(origin: .device(name: "MBP"), projectID: "p1", slot: "0.1", createdAt: Date(timeIntervalSince1970: 0)))
     }
 
     @Test func observedSlotIsNilForThisMacsKey() {

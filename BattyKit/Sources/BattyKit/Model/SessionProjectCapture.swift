@@ -41,6 +41,29 @@ struct SessionProjectCapture: Equatable {
     var tabIDs: [Int: [UUID]] = [:]
     /// The runtime Pane behind each slot.
     var paneIDs: [Int: UUID] = [:]
+    var sessionID: UUID? = nil
+    /// The Project the Session belongs to. `layout` holds only the Tab ids
+    /// saved in it.
+    var sessionProjectID: UUID? = nil
+
+    /// The Session as a Save's source, once every Tab in `layout`, still laid
+    /// out as captured, has its id.
+    func source(for layout: ProjectLayout) -> ProjectSessionSource? {
+        guard let sessionID else { return nil }
+        var liveTabs: [UUID: UUID] = [:]
+        for (slot, pane) in layout.panes.enumerated() {
+            for (tab, live) in zip(pane.tabs, tabIDs[slot] ?? []) {
+                if let id = tab.stableID { liveTabs[id] = live }
+            }
+        }
+        return ProjectSessionSource(sessionID: sessionID, paneIDs: paneIDs, tabIDs: tabIDs, liveTabs: liveTabs)
+    }
+
+    /// `layout` as Project `id` stores it: Tab ids are kept only for the
+    /// Project the Session belongs to, and every other Tab gets a new one.
+    func identifiedLayout(forProject id: UUID?) -> ProjectLayout {
+        (id != nil && id == sessionProjectID ? layout : layout.removingTabIDs).fillingTabIDs()
+    }
 
     /// Reads the working directory a Tab is in right now, or nil when it has
     /// none that is absolute. The live value is read on purpose: this runs
@@ -138,7 +161,8 @@ struct SessionProjectCapture: Equatable {
                         }
                     }
                     let title = tab.titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return ProjectTab(title: title?.isEmpty == false ? title : nil, workingDirectory: directory, startupCommand: tab.projectStartupCommand)
+                    let saved = tab.projectTab.flatMap { $0.projectID == session.projectID ? $0.tabID : nil }
+                    return ProjectTab(title: title?.isEmpty == false ? title : nil, workingDirectory: directory, startupCommand: tab.projectStartupCommand, stableID: saved)
                 }
                 let active = pane.tabs.firstIndex { $0.id == pane.activeTabID } ?? 0
                 return ProjectPane(kind: .terminal, tabs: tabs, activeTab: active)
@@ -247,7 +271,9 @@ struct SessionProjectCapture: Equatable {
             color: session.sessionColor,
             notes: notes,
             tabIDs: tabIDs,
-            paneIDs: paneIDs
+            paneIDs: paneIDs,
+            sessionID: session.id,
+            sessionProjectID: session.projectID
         )
     }
 
@@ -382,7 +408,7 @@ struct SessionProjectCapture: Equatable {
             name: Self.uniqueName(name, among: existingNames),
             rootPath: rootPath,
             color: color,
-            layout: layout
+            layout: identifiedLayout(forProject: nil)
         )
         draft.captureNotes = notes
         draft.rootNeedsChoosing = rootIsFallback
@@ -396,7 +422,7 @@ struct SessionProjectCapture: Equatable {
     /// `project.rootPath`.
     func updateDraft(of project: Project) -> ProjectDraft {
         var draft = ProjectDraft(project: project)
-        draft.layout = layout
+        draft.layout = identifiedLayout(forProject: project.id)
         draft.captureNotes = notes
         return draft
     }

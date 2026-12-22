@@ -56,7 +56,7 @@ struct ProjectSyncMergeTests {
         #expect(result.name == "Site Renamed")
         #expect(result.layout.panes.count == 2)
         #expect(result.layout.panes.last?.unrecognized?.kind == "future-view")
-        #expect(result.layout == mine.layout)
+        #expect(result.layout.removingTabIDs == mine.layout)
         #expect(result.approvedCommandsHash == "approved-Site")
         #expect(result.lastOpenedAt == opened)
     }
@@ -80,7 +80,7 @@ struct ProjectSyncMergeTests {
         #expect(result.name == "Site Renamed")
         #expect(result.color == .violet)
         #expect(result.symbol == .chip)
-        #expect(result.layout == .preset(.mainLeftTwoRight))
+        #expect(result.layout.removingTabIDs == .preset(.mainLeftTwoRight))
         #expect(result.rootPath == "/Users/test/Remote/Site Renamed")
         #expect(!result.runStartupCommandsOnOpen)
         #expect(result.modifiedAt == base.addingTimeInterval(10))

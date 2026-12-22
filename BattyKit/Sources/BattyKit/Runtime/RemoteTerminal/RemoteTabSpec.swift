@@ -10,6 +10,8 @@ public struct RemoteTabSpec {
     var channel: any RemoteGatewayChannel = GatewayClient.shared
     var clock: any SchedulingClock = SystemClock()
     var controls: RemoteControlRegistry? = nil
+    /// This Mac's record of each terminal's saved Project Tab.
+    var tabMemory: RemoteProjectTabMemory? = nil
     /// Reconnects the Tab when the network changes; nil in tests that don't
     /// script the network.
     var network: RemoteNetworkCoordinator?

@@ -142,7 +142,8 @@ struct ProjectDraft: Equatable {
                             workingDirectory: Self.normalizedRelativePath($0.workingDirectory),
                             startupCommand: Self.trimmedOrNil($0.startupCommand),
                             background: $0.background,
-                            image: $0.image
+                            image: $0.image,
+                            stableID: $0.stableID
                         )
                     }
                     normalized.tabs = tabs.isEmpty ? [ProjectTab()] : tabs
@@ -215,4 +216,7 @@ struct ProjectSessionSource: Equatable {
     let sessionID: UUID
     let paneIDs: [Int: UUID]
     let tabIDs: [Int: [UUID]]
+    /// The live Tab behind each saved Tab id, so an edit made before the Save
+    /// that moves Tabs doesn't shift it.
+    var liveTabs: [UUID: UUID] = [:]
 }

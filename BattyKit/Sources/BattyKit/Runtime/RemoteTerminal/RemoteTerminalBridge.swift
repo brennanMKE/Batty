@@ -138,6 +138,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return "Batty/\(version ?? "0")"
     }
     private let controls: RemoteControlRegistry?
+    private let tabMemory: RemoteProjectTabMemory?
     private let network: RemoteNetworkCoordinator?
     private let lock = NSLock()
     private var sink: (any RemoteSurfaceSink)?
@@ -260,6 +261,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var pendingDescription: String??
     /// The description update in flight; each waits for the one before.
     private var descriptionTask: Task<Void, Never>?
+    private var tabTagTask: Task<Void, Never>?
     /// The value the last queued update sends, while updates are queued or
     /// in flight; nil once the last one queued finishes, sent or not, so the
     /// next rename is compared with `serverDescription` again. An earlier
@@ -280,8 +282,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     var closeForget: Task<Void, Never>? { lock.withLock { closeForgetTask } }
     /// The last description update started, so tests can await it.
     var pendingDescriptionUpdate: Task<Void, Never>? { lock.withLock { descriptionTask } }
+    /// The Tab tag update a match started, which a later one waits for.
+    var pendingTabTagUpdate: Task<Void, Never>? { lock.withLock { tabTagTask } }
 
-    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }) {
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, tabMemory: RemoteProjectTabMemory? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }) {
         self.tabID = tabID
         self.onLinkRequest = onLinkRequest
         if let knownDescription { metadata = TerminalMetadata(description: knownDescription) }
@@ -292,6 +296,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         self.clock = clock
         self.onStateChange = onStateChange
         self.controls = controls
+        self.tabMemory = tabMemory
         self.network = network
         switch request {
         case .create:
@@ -320,8 +325,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         streamHandle?.close()
     }
 
-    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
-        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, onStateChange: onStateChange, onLinkRequest: onLinkRequest)
+    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, tabMemory: RemoteProjectTabMemory? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
+        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, tabMemory: tabMemory, network: network, knownDescription: knownDescription, onStateChange: onStateChange, onLinkRequest: onLinkRequest)
         let session = InMemoryTerminalSession(
             write: { [weak bridge] data in bridge?.handleWrite(data) },
             resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
@@ -494,15 +499,20 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             result = .failure(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected."))
         }
         switch result {
-        case .success(.created(let terminal, _)): return .success(terminal)
+        case .success(.created(let terminal, _)):
+            if let tabID = BelfryTerminalTags.tabID(in: tags) { tabMemory?.remember(tabID, pin: server.pin, terminalID: terminal.id) }
+            return .success(terminal)
         case .success: return .failure(.other("The server answered a create with something else."))
         case .failure(let error): return .failure(error)
         }
     }
 
-    /// Finds the slot's terminal: this Mac's own running one (controller
+    /// Finds the saved Tab's terminal: this Mac's own running one (controller
     /// unless another client, or another Tab here, holds control), else one another device made
     /// (observer), else a new one. False when the Tab stopped instead.
+    /// A terminal with a Tab id matches only that Tab. One without, from an
+    /// older version, matches by its slot label, and only while its position
+    /// is known to be current; otherwise it is left running.
     private func resolveSlot(_ slot: ProjectSlotRequest) async -> Bool {
         guard case .connected = await channel.awaitConnected() else {
             scheduleSlotRetry(slot, networkFailure: false)
@@ -516,7 +526,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 return false
             }
             myKeyHash = device.keyHash
-            guard case .terminals(let terminals) = try await channel.call(.terminals(server.target, labels: slot.labels)) else {
+            guard case .terminals(let terminals) = try await channel.call(.terminals(server.target, labels: slot.labels.filter { $0.key == ProjectSlotRequest.projectLabel })) else {
                 stop(.unavailable(.other("The server answered a terminal list with something else.")))
                 return false
             }
@@ -532,25 +542,36 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let running = list
             .filter { info in
                 guard case .running = info.state else { return false }
-                return slot.labels.allSatisfy { info.labels[$0.key] == $0.value }
+                return info.labels[ProjectSlotRequest.projectLabel] == slot.labels[ProjectSlotRequest.projectLabel]
             }
             .sorted { $0.createdAt > $1.createdAt }
         let clientName = clientName
-        let mine = running.first { RemoteTerminalOwnership.isOwn($0, myKeyHash: myKeyHash, myClient: clientName) }
+        let isOwn = { (info: TerminalInfo) in RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: clientName) }
+        let tabMemory = tabMemory, pin = server.pin
+        let tabIDs = Dictionary(running.map { ($0.id, tabMemory?.tabID(pin: pin, terminalID: $0.id) ?? BelfryTerminalTags.tabID(in: $0.tags)) }, uniquingKeysWith: { first, _ in first })
+        let tabID = { (info: TerminalInfo) in tabIDs[info.id] ?? nil }
+        let isSafe = { (info: TerminalInfo) in ProjectSlotRequest.positionIsSafe(createdAt: info.createdAt, layoutModifiedAt: slot.layoutModifiedAt) }
+        var matches = running.filter { slot.tabID != nil && tabID($0) == slot.tabID }
+        if matches.isEmpty {
+            matches = running.filter { info in
+                tabID(info) == nil && isSafe(info) && slot.labels.allSatisfy { info.labels[$0.key] == $0.value }
+            }
+        }
+        let mine = matches.first(where: isOwn)
         let outcome: (String, TerminalRole, SlotResolution)?
         var mayBeHeldHere = false
         if let mine {
             let role = RemoteAttachRole.choose(preferred: .controller, info: mine, myKeyHash: myKeyHash)
             outcome = (mine.id, role, role == .controller ? .reconnected : .observing)
             mayBeHeldHere = role == .controller
-        } else if let other = running.first {
+        } else if let other = matches.first {
             outcome = (other.id, .observer, .observing)
         } else {
             outcome = nil
         }
-        let observed = outcome != nil && mine == nil ? running.first.flatMap { ObservedSlot.of($0, myKeyHash: myKeyHash, myClient: clientName) } : nil
-        let controlInfo = (mine ?? running.first).map { RemoteControlInfo.of($0, myKeyHash: myKeyHash, myClient: clientName) }
-        let found = mine ?? running.first
+        let observed = outcome != nil && mine == nil ? matches.first.flatMap { ObservedSlot.of($0, myKeyHash: myKeyHash, myClient: clientName) } : nil
+        let controlInfo = (mine ?? matches.first).map { RemoteControlInfo.of($0, myKeyHash: myKeyHash, myClient: clientName) }
+        let found = mine ?? matches.first
         if let (id, role, resolution) = outcome {
             let commit = { (heldHere: Bool) -> (RemoteTerminalSnapshot, Bool)? in
                 self.lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
@@ -573,6 +594,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 commit(false)
             }
             guard let (snapshot, heldHere) = committed else { return false }
+            if let mine, let tabID = slot.tabID { noteTab(tabID, of: mine) }
             if heldHere {
                 logger.notice("\(self.logLabel, privacy: .public) project slot observing (held by a Tab here)")
             } else {
@@ -581,8 +603,41 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             onStateChange(snapshot)
             return true
         }
-        lock.withLock { slotResolution = .created }
+        let earlier = running.filter { tabID($0) == nil && !isSafe($0) }
+        if !earlier.isEmpty {
+            logger.notice("\(self.logLabel, privacy: .public) project slot: \(earlier.count, privacy: .public) earlier terminal(s) can't be matched to a Tab; starting a new one")
+        }
+        lock.withLock { slotResolution = earlier.isEmpty ? .created : .createdBesideEarlier(own: earlier.contains(where: isOwn)) }
         return await create(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags, terminalDescription: slot.terminalDescription)
+    }
+
+    /// Records the saved Tab an own terminal belongs to, here first and then
+    /// as its tag. Best effort: this Mac's record finds it without the tag.
+    private func noteTab(_ tabID: UUID, of info: TerminalInfo) {
+        tabMemory?.remember(tabID, pin: server.pin, terminalID: info.id)
+        guard let change = BelfryTerminalTags.tabChange(from: info.tags, to: tabID) else { return }
+        let (channel, target, label) = (channel, server.target, logLabel)
+        lock.withLock {
+            tabTagTask = Task {
+                do throws(GatewayCallError) {
+                    guard case .info(let server) = try await channel.call(.info(target)), server.offers(ServerCapability.terminalTags) else {
+                        logger.info("\(label, privacy: .public) Tab tag not sent: server lacks terminals.tags")
+                        return
+                    }
+                    _ = try await channel.call(.updateTags(target, id: info.id, add: change.add, remove: change.remove))
+                    logger.info("\(label, privacy: .public) Tab tag sent")
+                } catch {
+                    logger.notice("\(label, privacy: .public) Tab tag update failed: \(Self.logSummary(error), privacy: .public)")
+                }
+            }
+        }
+    }
+
+    /// `ObservedSlot.of`, for a terminal that names its slot or that this
+    /// Tab found as a saved Project Tab's.
+    private func observedSlot(of info: TerminalInfo, myKeyHash: String?) -> ObservedSlot? {
+        guard projectSlot != nil || info.labels[ProjectSlotRequest.slotLabel] != nil else { return nil }
+        return ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
     }
 
     /// Looks for the slot's terminal again after the backoff, or waits for
@@ -709,14 +764,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .running:
             if restoring, controlInfo.agent != nil {
                 logger.notice("\(self.logLabel, privacy: .public) restore probe: agent terminal, observing")
-                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
+                let observed = observedSlot(of: info, myKeyHash: myKeyHash)
                 lock.withLock { observedSlot = observed }
                 return .observeAgent
             }
             let mayControl = own || myKeyHash == nil
             guard mayControl, RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
                 logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) own=\(own, privacy: .public) state=running")
-                let observed = ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
+                let observed = observedSlot(of: info, myKeyHash: myKeyHash)
                 lock.withLock { observedSlot = observed }
                 return .attach(.observer)
             }

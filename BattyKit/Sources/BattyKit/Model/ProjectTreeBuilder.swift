@@ -132,7 +132,8 @@ enum ProjectTreeBuilder {
             }
             let request = ProjectSlotRequest(
                 projectID: project.id, paneIndex: paneIndex, tabIndex: tabIndex,
-                workingDirectory: remote.directory(tab.workingDirectory), projectName: project.name, terminalDescription: title)
+                workingDirectory: remote.directory(tab.workingDirectory), projectName: project.name, terminalDescription: title,
+                tabID: tab.stableID, layoutModifiedAt: project.modifiedAt)
             let spec = remoteTab(remoteTarget.server, .projectSlot(request))
             return TabRuntime(titleOverride: title, backgroundOverride: background, remote: spec)
         }
@@ -189,6 +190,7 @@ enum ProjectTreeBuilder {
                         tab, paneIndex: paneIndex, tabIndex: tabIndex,
                         title: (title?.isEmpty ?? true) ? nil : title, background: background)
                     runtime.projectStartupCommand = tab.startupCommand
+                    runtime.projectTab = tab.stableID.map { ProjectTabRef(projectID: project.id, tabID: $0) }
                     if background != nil, background?.imagePath == nil { runtime.pendingTabImage = tab.image }
                     return runtime
                 }

@@ -496,7 +496,7 @@ extension AppStateStore {
             do {
                 if case .terminalTags(let answer) = try await remoteCalls.call(.updateTags(server.target, id: info.id, add: TerminalTags.normalized(add),
                                                                                            remove: remove)) {
-                    tags = answer
+                    tags = BelfryTerminalTags.visible(answer)
                 }
             } catch {
                 return .failure(remoteError(error, .tag, server))
@@ -648,6 +648,7 @@ extension AppStateStore {
     static func remoteTerminalPayload(_ terminal: TerminalInfo, server: RemoteServerRef, controlledHere: Bool, openTabID: UUID?,
                                       myKeyHash: String?, myClient: String) -> RemoteTerminalPayload {
         let (state, exitCode) = stateFields(terminal.state)
+        let tags = BelfryTerminalTags.visible(terminal.tags)
         let creator: String? = switch terminal.creator {
         case .device(let name, _)?: name
         case .local(let client)?: client
@@ -662,7 +663,7 @@ extension AppStateStore {
             lastOutputAt: terminal.lastOutputAt.map(iso8601), lastInputAt: terminal.lastInputAt.map(iso8601),
             lastAttentionAt: terminal.lastAttentionAt.map(iso8601), attention: terminal.attention.level.rawValue,
             labels: terminal.labels, openTabID: openTabID,
-            client: terminal.client, tags: terminal.tags.isEmpty ? nil : terminal.tags,
+            client: terminal.client, tags: tags.isEmpty ? nil : tags,
             own: RemoteTerminalOwnership.isOwn(terminal, myKeyHash: myKeyHash, myClient: myClient) ? true : nil,
             disconnected: RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKeyHash, myClient: myClient, shownHere: openTabID != nil) ? true : nil,
             terminalDescription: terminal.description

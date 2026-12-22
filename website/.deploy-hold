@@ -13,3 +13,4 @@
 # release that ships it removes the entry once its DMG exists
 # (website/README.md "Per-release workflow").
 
+/drafts/

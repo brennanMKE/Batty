@@ -108,6 +108,7 @@ extension AppStateStore {
             if let commands = request.startupCommands {
                 project.layout = try ProjectWriteBuilder.assign(startupCommands: commands, to: project.layout)
             }
+            if let stored { project.layout = project.layout.carryingTabIDs(from: stored.layout) }
         } catch let error as ProjectWriteError {
             return .failure(error.message)
         } catch let error as ProjectLayoutMappingError {
@@ -143,7 +144,7 @@ extension AppStateStore {
         var appliesOnNextOpen: [String] = []
         if let stored {
             applyProjectSave(previous: stored, saved: saved)
-            if stored.layout != saved.layout { appliesOnNextOpen.append("layout") }
+            if stored.layout.removingTabIDs != saved.layout.removingTabIDs { appliesOnNextOpen.append("layout") }
             if stored.remote != saved.remote || stored.opensOn != saved.opensOn { appliesOnNextOpen.append("remote") }
         }
         if let sessionSource { linkSession(sessionSource, to: saved) }

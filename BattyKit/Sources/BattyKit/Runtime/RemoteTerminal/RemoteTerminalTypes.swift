@@ -49,25 +49,34 @@ public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
     /// attaches as controller only when `savedRole` is controller and no
     /// other client holds control.
     case restore(terminalID: String, savedRole: TerminalRole)
-    /// A Project's slot: reconnects to this Mac's running terminal with the
-    /// slot's labels, observes one another device made, else creates one.
+    /// A Project's saved Tab: reconnects to this Mac's running terminal for
+    /// it, observes one another device made, else creates one.
     case projectSlot(ProjectSlotRequest)
 }
 
-/// A Project Tab's terminal on its server, found again by labels.
+/// A Project Tab's terminal on its server, found again by its Tab id, or by
+/// its position while that is known to be the one it was created at.
 public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
     public static let projectLabel = "batty.project"
     public static let slotLabel = "batty.slot"
 
     public var labels: [String: String]
     public var workingDirectory: String?
-    /// Sent on create only (`BelfryTerminalTags`); slots are matched by labels.
+    /// The saved Tab's id, also in `tags`.
+    public var tabID: UUID?
+    /// The Project's `modifiedAt`: a terminal's position label can be trusted
+    /// only when the terminal is newer.
+    public var layoutModifiedAt: Date?
+    /// Sent on create only (`BelfryTerminalTags`).
     public var tags: [String]
     /// The Tab's saved title, sent on create only as the terminal's
     /// description (normalized when sent).
     public var terminalDescription: String?
 
-    public init(labels: [String: String], workingDirectory: String?, tags: [String] = [], terminalDescription: String? = nil) {
+    public init(labels: [String: String], workingDirectory: String?, tags: [String] = [], terminalDescription: String? = nil,
+                tabID: UUID? = nil, layoutModifiedAt: Date? = nil) {
+        self.tabID = tabID
+        self.layoutModifiedAt = layoutModifiedAt
         self.labels = labels
         self.workingDirectory = workingDirectory
         self.tags = tags
@@ -75,12 +84,22 @@ public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
     }
 
     public init(projectID: UUID, paneIndex: Int, tabIndex: Int, workingDirectory: String?, projectName: String? = nil,
-                terminalDescription: String? = nil) {
+                terminalDescription: String? = nil, tabID: UUID? = nil, layoutModifiedAt: Date? = nil) {
         self.init(
             labels: [Self.projectLabel: projectID.uuidString.lowercased(), Self.slotLabel: "\(paneIndex).\(tabIndex)"],
             workingDirectory: workingDirectory,
-            tags: projectName.map(BelfryTerminalTags.project(named:)) ?? [],
-            terminalDescription: terminalDescription)
+            tags: (projectName.map(BelfryTerminalTags.project(named:)) ?? []) + (tabID.map { [BelfryTerminalTags.tab($0)] } ?? []),
+            terminalDescription: terminalDescription, tabID: tabID, layoutModifiedAt: layoutModifiedAt)
+    }
+
+    /// Covers the difference between a server's clock and this Mac's.
+    static let positionMargin: TimeInterval = 60
+
+    /// Whether a terminal's `batty.slot` still names its place in a layout
+    /// saved at `modifiedAt`. An unknown time is a guess, so false.
+    static func positionIsSafe(createdAt: Date?, layoutModifiedAt: Date?) -> Bool {
+        guard let createdAt, let layoutModifiedAt else { return false }
+        return createdAt.timeIntervalSince(layoutModifiedAt) > positionMargin
     }
 
     /// The Pane and Tab indices of a `batty.slot` value (`"<pane>.<tab>"`).
@@ -108,25 +127,33 @@ public nonisolated enum RemoteSlotOrigin: Sendable, Equatable {
 /// which this Mac observes and may replace with its own (Start My Own).
 public nonisolated struct ObservedSlot: Sendable, Equatable {
     public var origin: RemoteSlotOrigin
-    /// The `batty.project` and `batty.slot` label values.
+    /// The `batty.project` and `batty.slot` label values; a terminal ⌘T
+    /// started has no slot.
     public var projectID: String
-    public var slot: String
+    public var slot: String?
+    /// The saved Tab the terminal is tagged for.
+    public var tabID: UUID?
+    public var createdAt: Date?
 
-    public init(origin: RemoteSlotOrigin, projectID: String, slot: String) {
+    public init(origin: RemoteSlotOrigin, projectID: String, slot: String?, tabID: UUID? = nil, createdAt: Date? = nil) {
         self.origin = origin
         self.projectID = projectID
         self.slot = slot
+        self.tabID = tabID
+        self.createdAt = createdAt
     }
 
-    /// Nil unless `info` carries both slot labels and isn't this app's own
+    /// Nil unless `info` carries the Project label and a slot label or Tab
+    /// tag, and isn't this app's own
     /// (`RemoteTerminalOwnership.isOwn`); with no key hash to compare,
     /// nothing is offered.
     static func of(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> ObservedSlot? {
         guard let myKeyHash,
               let projectID = info.labels[ProjectSlotRequest.projectLabel],
-              let slot = info.labels[ProjectSlotRequest.slotLabel],
+              case let (slot, tabID) = (info.labels[ProjectSlotRequest.slotLabel], BelfryTerminalTags.tabID(in: info.tags)),
+              slot != nil || tabID != nil,
               !RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient) else { return nil }
-        return ObservedSlot(origin: RemoteSlotOrigin.of(info.creator), projectID: projectID, slot: slot)
+        return ObservedSlot(origin: RemoteSlotOrigin.of(info.creator), projectID: projectID, slot: slot, tabID: tabID, createdAt: info.createdAt)
     }
 }
 
@@ -137,6 +164,11 @@ public nonisolated enum SlotResolution: Sendable, Equatable {
     /// A terminal another client controls, or another device made.
     case observing
     case created
+    /// Created although the Project has a running terminal that may be this
+    /// Tab's: it has no Tab id and its position can't be trusted. `own` is
+    /// false when another device started every such terminal. The startup
+    /// command isn't typed, since it may still be running there.
+    case createdBesideEarlier(own: Bool)
 }
 
 /// Which terminals are this app's own, and which of them nobody holds.
@@ -342,7 +374,7 @@ public nonisolated enum RemoteTabStatusText {
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
         takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil,
-        hint: RemoteLocalNetworkHint? = nil
+        hint: RemoteLocalNetworkHint? = nil, slotResolution: SlotResolution? = nil
     ) -> String {
         if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
         if case .live(.observer) = state {
@@ -352,6 +384,11 @@ public nonisolated enum RemoteTabStatusText {
         switch state {
         case .live(.controller):
             if let agent = control?.agent { return String(localized: "You took over from \(agent.agent)") }
+            if case .createdBesideEarlier(let own) = slotResolution {
+                return own
+                    ? String(localized: "On \(server) · you control · an earlier terminal is under Disconnected", comment: "Remote Tab status line: a Project's Tab got a new terminal because Batty couldn't tell whether an older one of this Mac's belongs to it")
+                    : String(localized: "On \(server) · you control · an earlier terminal is still running", comment: "Remote Tab status line: a Project's Tab got a new terminal because Batty couldn't tell whether another device's older one belongs to it")
+            }
             return String(localized: "On \(server) · you control")
         case .live(.observer):
             switch observedSlot?.origin {

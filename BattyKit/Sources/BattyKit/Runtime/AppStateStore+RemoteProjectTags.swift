@@ -19,17 +19,67 @@ extension AppStateStore {
         guard oldTags != newTags, featureFlags.remoteTerminals, remoteTerminalsEnabled else { return nil }
         let servers = remoteServerDirectory.servers
         guard !servers.isEmpty else { return nil }
+        let remove = oldTags.filter { !newTags.contains($0) }
+        return retagProjectTerminals(projectID: projectID, on: servers) { _, terminal in
+            let needsChange = remove.contains(where: terminal.tags.contains) || newTags.contains { !terminal.tags.contains($0) }
+            return needsChange ? (newTags, remove) : nil
+        }
+    }
+
+    /// After a save, records which saved Tab each live Tab of `source` now
+    /// is: on the Tab, in this Mac's memory, and as the tag of a running
+    /// terminal this app started for the Project. A Tab whose create is still
+    /// in flight is recorded once its terminal is known.
+    func noteSavedTabs(of source: ProjectSessionSource, in session: SessionRuntime, project: Project) {
+        let live = Dictionary(session.tree.allPanes.flatMap(\.tabs).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var known: [RemoteServerRef: [String: UUID]] = [:]
+        for tabID in project.layout.tabIDs {
+            guard let tab = source.liveTabs[tabID].flatMap({ live[$0] }) else { continue }
+            tab.projectTab = ProjectTabRef(projectID: project.id, tabID: tabID)
+            guard let remote = tab.remote else { continue }
+            let server = remote.server
+            if let terminalID = remote.terminalID {
+                remoteProjectTabMemory.remember(tabID, pin: server.pin, terminalID: terminalID)
+                known[server, default: [:]][terminalID] = tabID
+            } else if !remote.hasStoppedOrEnded {
+                _ = remote.whenTerminalIDKnown { [weak self, weak tab] terminalID in
+                    // Read when it runs: a later save may have changed it.
+                    guard let self, let terminalID, let saved = tab?.projectTab, saved.projectID == project.id else { return }
+                    let tabID = saved.tabID
+                    remoteProjectTabMemory.remember(tabID, pin: server.pin, terminalID: terminalID)
+                    tagSavedTabs([server: [terminalID: tabID]], projectID: project.id, after: [])
+                }
+            }
+        }
+        let matching = live.values.compactMap { $0.remoteBridge?.pendingTabTagUpdate }
+        tagSavedTabs(known, projectID: project.id, after: matching)
+    }
+
+    private func tagSavedTabs(_ terminals: [RemoteServerRef: [String: UUID]], projectID: UUID, after earlier: [Task<Void, Never>]) {
+        guard !terminals.isEmpty, featureFlags.remoteTerminals, remoteTerminalsEnabled else { return }
+        retagProjectTerminals(projectID: projectID, on: Array(terminals.keys), after: earlier) { server, terminal in
+            terminals[server]?[terminal.id].flatMap { BelfryTerminalTags.tabChange(from: terminal.tags, to: $0) }
+        }
+    }
+
+    typealias RetagChange = @Sendable (RemoteServerRef, TerminalInfo) -> (add: [String], remove: [String])?
+
+    /// One pass over the Project's running terminals that this app started,
+    /// after the pass before it.
+    @discardableResult
+    private func retagProjectTerminals(projectID: UUID, on servers: [RemoteServerRef], after earlier: [Task<Void, Never>] = [],
+                                       change: @escaping RetagChange) -> Task<Void, Never> {
         let calls = remoteCalls
         let client = belfryClientName
         let label = projectID.uuidString.lowercased()
-        let remove = oldTags.filter { !newTags.contains($0) }
         let previous = remoteProjectRetagTask
         let task = Task { @MainActor in
             await previous?.value
+            for task in earlier { await task.value }
             await withTaskGroup(of: Void.self) { group in
                 for server in servers {
                     group.addTask {
-                        await Self.retagProjectTerminals(on: server, calls: calls, client: client, label: label, add: newTags, remove: remove)
+                        await Self.retagProjectTerminals(on: server, calls: calls, client: client, label: label, change: change)
                     }
                 }
             }
@@ -39,7 +89,7 @@ extension AppStateStore {
     }
 
     private nonisolated static func retagProjectTerminals(on server: RemoteServerRef, calls: any GatewayCalling, client: String, label: String,
-                                                          add: [String], remove: [String]) async {
+                                                          change: RetagChange) async {
         let target = server.target
         do {
             guard case .info(let info) = try await calls.call(.info(target)), info.offers(ServerCapability.terminalTags) else {
@@ -67,8 +117,7 @@ extension AppStateStore {
             return
         }
         for terminal in terminals where terminal.state == .running && RemoteTerminalOwnership.isOwn(terminal, myKeyHash: keyHash, myClient: client) {
-            let needsChange = remove.contains(where: terminal.tags.contains) || add.contains { !terminal.tags.contains($0) }
-            guard needsChange else { continue }
+            guard let (add, remove) = change(server, terminal) else { continue }
             do {
                 _ = try await calls.call(.updateTags(target, id: terminal.id, add: add, remove: remove))
                 logger.info("project retag: \(terminal.id, privacy: .public) on \(server.logLabel, privacy: .public)")

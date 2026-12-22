@@ -244,7 +244,8 @@ public final class RemoteTabModel {
     public var statusLine: String {
         RemoteTabStatusText.statusLine(
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
-            takeControlError: takeControlError, control: control, forgetError: forgetError, hint: currentHint)
+            takeControlError: takeControlError, control: control, forgetError: forgetError, hint: currentHint,
+            slotResolution: slotResolution)
     }
 
     /// What the terminal is for (its Belfry description), ready to show; nil

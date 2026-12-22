@@ -188,7 +188,7 @@ struct ProjectEditorSaveTests {
 
         #expect(model.isDirty)
         #expect(try Data(contentsOf: fixture.projectsFile) == before)
-        #expect(fixture.reloaded().project(id: target.id) == target)
+        #expect(fixture.reloaded().project(id: target.id)?.withoutTabIDs == target)
 
         let saved = try #require(model.save())
 
@@ -205,10 +205,10 @@ struct ProjectEditorSaveTests {
             if slot == 1 { edited.repositoryPath = "docs" }
             return edited
         }
-        #expect(saved == expected)
+        #expect(saved.withoutTabIDs == expected)
         let reloaded = fixture.reloaded()
-        #expect(reloaded.project(id: target.id) == expected)
-        #expect(reloaded.project(id: neighbour.id) == neighbour)
+        #expect(reloaded.project(id: target.id)?.withoutTabIDs == expected)
+        #expect(reloaded.project(id: neighbour.id)?.withoutTabIDs == neighbour)
         #expect(reloaded.projects.map(\.id) == [target.id, neighbour.id])
         #expect(reloaded.project(id: target.id)?.approvedCommandsHash == "approved-hash")
         #expect(reloaded.project(id: target.id)?.lastOpenedAt == target.lastOpenedAt)
@@ -257,7 +257,7 @@ struct ProjectEditorSaveTests {
 
         #expect(closed == 0)
         #expect(try Data(contentsOf: fixture.projectsFile) == before)
-        #expect(fixture.reloaded().project(id: project.id) == project)
+        #expect(fixture.reloaded().project(id: project.id)?.withoutTabIDs == project)
         #expect(model.draft?.name == "Rich")
         #expect(!model.isDirty)
         #expect(!model.canRevert)
@@ -316,7 +316,7 @@ struct ProjectEditorSaveTests {
         #expect(!model.canOpen)
         model.openSelected()
         #expect(events.isEmpty)
-        #expect(fixture.reloaded().project(id: project.id) == project)
+        #expect(fixture.reloaded().project(id: project.id)?.withoutTabIDs == project)
 
         model.revert()
         model.requestNewProject()
@@ -626,7 +626,7 @@ struct ProjectEditorNavigationTests {
         #expect(closed == 0)
         model.resolveUnsaved(.discard)
         #expect(closed == 1)
-        #expect(fixture.reloaded().project(id: project.id) == project)
+        #expect(fixture.reloaded().project(id: project.id)?.withoutTabIDs == project)
 
         let clean = fixture.model(store: store, selecting: project.id)
         clean.closeWindow = { closed += 1 }
@@ -915,7 +915,7 @@ struct ProjectEditorNavigationTests {
         let model = fixture.model(store: store, selecting: project.id)
         try FileManager.default.removeItem(at: fixture.projectsFile)
 
-        #expect(model.save() == project)
+        #expect(model.save()?.withoutTabIDs == project)
         #expect(!FileManager.default.fileExists(atPath: fixture.projectsFile.path))
     }
 

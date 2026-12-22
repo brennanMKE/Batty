@@ -330,6 +330,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var workingDirectory: String?
         var background: TerminalBackgroundSettings?
         var projectSeed: Seed?
+        var projectTab: ProjectTabRef? = nil
         /// Present only in `windowsWithRemote`. A Tab with this key is
         /// remote, even when the record can't be read: it is then dropped,
         /// never built as a local shell.
@@ -442,6 +443,7 @@ nonisolated extension HostLayoutSnapshot.Tab {
         workingDirectory = try container.decodeIfPresent(String.self, forKey: .workingDirectory)
         background = try container.decodeIfPresent(TerminalBackgroundSettings.self, forKey: .background)
         projectSeed = try container.decodeIfPresent(HostLayoutSnapshot.Seed.self, forKey: .projectSeed)
+        projectTab = (try? container.decodeIfPresent(ProjectTabRef.self, forKey: .projectTab)) ?? nil
         if container.contains(.remote) {
             remote = (try? container.decode(HostLayoutSnapshot.RemoteTab.self, forKey: .remote))
                 ?? HostLayoutSnapshot.RemoteTab(serverPin: nil, terminalID: nil, role: nil)
@@ -646,7 +648,8 @@ extension HostLayoutSnapshot {
                 titleOverride: tab.titleOverride,
                 workingDirectory: tab.workingDirectory ?? tab.terminal.configuration.workingDirectory,
                 background: tab.backgroundOverride,
-                projectSeed: tab.projectBackgroundSeed.map(Seed.init)
+                projectSeed: tab.projectBackgroundSeed.map(Seed.init),
+                projectTab: tab.projectTab
             )
         }
         guard includeRemote, let bridge = tab.remoteBridge, let record = bridge.persistedRecord else { return nil }
@@ -656,6 +659,7 @@ extension HostLayoutSnapshot {
             workingDirectory: nil,
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
+            projectTab: tab.projectTab,
             remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue)
         )
     }
@@ -1300,6 +1304,7 @@ enum HostLayoutRestorer {
                     tab.restoreBackgroundOverride(context.checkBackground(background).settings, pendingImage: nil)
                 }
                 tab.projectBackgroundSeed = context.seed(stored.projectSeed)
+                if context.keepsSeeds { tab.projectTab = stored.projectTab }
                 return tab
             }
             // Every Tab was a remote one that can't be built: a Pane with no

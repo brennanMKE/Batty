@@ -1,0 +1,17 @@
+<!-- Held draft (website/.deploy-hold). At the 1.6.4 release, paste the
+     article below at the top of changelog.html's list, set the date in its
+     <h2>, and delete this file ("Per-release workflow" step 3 in
+     website/README.md). -->
+        <article id="v1-6-4">
+            <h2>1.6.4 — unreleased</h2>
+            <p class="meta">Remote Projects keep each Tab's terminal when their layout changes.</p>
+            <h3>Remote Terminals (Preview)</h3>
+            <ul>
+                <li><strong>Each Tab keeps its own terminal.</strong> After you added, removed or reordered the Tabs or Panes of a
+                Project that opens on a server, reopening it could show another Tab's terminal or start a second one. Batty now
+                remembers which terminal belongs to which Tab. If a terminal was started before this update and the Project has
+                been saved since, Batty can't tell where it belongs: the Tab gets a new terminal without running its startup
+                command, and the earlier one stays under Disconnected in the Remote Terminals list. Update Batty on all your
+                Macs: an older version still finds terminals by position and can show the wrong one. (#1023)</li>
+            </ul>
+        </article>

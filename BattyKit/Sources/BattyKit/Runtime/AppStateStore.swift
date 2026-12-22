@@ -270,6 +270,8 @@ public final class AppStateStore {
     /// Every live remote Tab's bridge, so a Tab doesn't take this Mac's own
     /// control from another Tab here.
     @ObservationIgnored let remoteControl: RemoteControlRegistry
+    /// Which saved Project Tab each of this Mac's remote terminals belongs to.
+    @ObservationIgnored let remoteProjectTabMemory: RemoteProjectTabMemory
 
     /// Every tracked server, app-wide (#0691).
     public let servers = ServerRegistry()
@@ -1728,6 +1730,8 @@ public final class AppStateStore {
         self.remoteViewData = remoteViewData
         let remoteControl = RemoteControlRegistry()
         self.remoteControl = remoteControl
+        let remoteProjectTabMemory = RemoteProjectTabMemory(defaults: preferences)
+        self.remoteProjectTabMemory = remoteProjectTabMemory
         self.backgroundGate = backgroundGate
         self.appWideTerminalOpacity = backgroundGate.storedSettings().terminalOpacity
         self.projectsFileURL = projectsFileURL ?? UITestDriver.projectsFileOverride()
@@ -1784,6 +1788,7 @@ public final class AppStateStore {
                 let server = RemoteServerRef(pin: record.pin, name: String(localized: "server"))
                 var spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
                 if spec.controls == nil { spec.controls = remoteControl }
+                if spec.tabMemory == nil { spec.tabMemory = remoteProjectTabMemory }
                 return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
             }
             return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
@@ -2110,9 +2115,10 @@ public final class AppStateStore {
                 return checked.settings
             },
             target: openTarget,
-            remoteTab: { [remoteTabSpecFactory, remoteControl] server, request in
+            remoteTab: { [remoteTabSpecFactory, remoteControl, remoteProjectTabMemory] server, request in
                 var spec = remoteTabSpecFactory(server, request)
                 if spec.controls == nil { spec.controls = remoteControl }
+                if spec.tabMemory == nil { spec.tabMemory = remoteProjectTabMemory }
                 return spec
             },
             remoteViews: projectRemoteViews(for: openTarget)

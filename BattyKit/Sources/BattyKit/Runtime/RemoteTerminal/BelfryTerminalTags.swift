@@ -54,6 +54,30 @@ public nonisolated enum BelfryTerminalTags {
         return sanitized([projectPrefix + slug])
     }
 
+    /// `batty-tab.<uuid>`: the saved Project Tab a terminal belongs to. Batty
+    /// matches on it and never shows it.
+    public static let tabPrefix = "batty-tab."
+
+    static func tab(_ id: UUID) -> String { tabPrefix + id.uuidString.lowercased() }
+
+    static func tabID(in tags: [String]) -> UUID? {
+        tags.lazy.filter { $0.hasPrefix(tabPrefix) }.compactMap { UUID(uuidString: String($0.dropFirst(tabPrefix.count))) }.first
+    }
+
+    /// The `updateTags` change that leaves `id`'s as the only Tab tag; nil
+    /// when `tags` already has just that.
+    static func tabChange(from tags: [String], to id: UUID) -> (add: [String], remove: [String])? {
+        let wanted = tab(id)
+        let remove = tags.filter { $0.hasPrefix(tabPrefix) && $0 != wanted }
+        let add = tags.contains(wanted) ? [] : [wanted]
+        return add.isEmpty && remove.isEmpty ? nil : (add, remove)
+    }
+
+    /// The tags to show a person.
+    static func visible(_ tags: [String]) -> [String] {
+        tags.filter { !$0.hasPrefix(tabPrefix) }
+    }
+
     /// Why the tags a person typed can't be sent beside the tags Batty adds
     /// (`own`), or nil. Batty's tags count toward the 32-tag limit, so a
     /// tag past it is refused rather than dropped.

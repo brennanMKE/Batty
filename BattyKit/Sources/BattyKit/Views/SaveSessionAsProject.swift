@@ -42,7 +42,7 @@ enum SaveSessionAsProject {
             let captured = capture(root: project.rootPath, remote: session.remoteOverride ?? (project.opensRemotely ? project.remote : nil))
             var draft = captured.updateDraft(of: project)
             captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
-            draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
+            draft.sessionSource = captured.source(for: draft.layout)
             let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty, title != project.name { draft.name = title }
             if session.sessionColor != project.color {
@@ -60,7 +60,7 @@ enum SaveSessionAsProject {
             draft.customSymbolName = resolved.customName
         }
         captureState(of: session, capture: captured, into: &draft, stored: nil, store: store)
-        draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
+        draft.sessionSource = captured.source(for: draft.layout)
         return draft
     }
 

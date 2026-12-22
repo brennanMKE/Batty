@@ -57,7 +57,7 @@ No new surface. In order of reach:
 2. **Toolbar globe.** Unchanged. It already appears while a terminal this Mac started is running, so a disconnected one keeps it visible; it does not turn accent for it (accent stays for Needs You and a failed agent). Its accessibility value gains the count ("3 active, 2 disconnected").
 3. **Tab › Reconnect Last Remote Terminal** (and the palette entry). First the last remote Tab closed in this launch, as today. With none, it now falls back to the disconnected terminal with the newest `lastInputAt` (else `lastOutputAt`) across all servers, so it works after a relaunch. Disabled when there is neither (decision 5).
 4. **Command Palette.** While at least one terminal is disconnected: **Reconnect *name* on *server*** for each, newest first, at most 8; past 8, one **Show Remote Terminals** entry covers the rest. None are listed when nothing is disconnected.
-5. **Opening a Project.** Unchanged: its slots find their terminals by label. That is already "reconnect all" for a Project.
+5. **Opening a Project.** Unchanged: its Tabs find their terminals by Tab id (§6). That is already "reconnect all" for a Project.
 6. **CLI and MCP.** §12.
 
 Rejected: a launch sheet or banner ("3 terminals are still running"), a Sidebar section, a count on the Session row, a Tab-chip badge, a second toolbar item, a notification. Each pushes the feature at the user or grows a surface AGENTS.md says to keep small. The globe plus ⌘U already answers "is anything still running?".
@@ -83,21 +83,24 @@ Three lines, as today (`RemoteTerminalRow`); no fourth line, no chips.
 
 **Client** (#0942): `batty` from Prod, `batty-beta` from Beta, sent on every create. Used only in the ownership predicate and shown in the tooltip and the CLI. Never a permission.
 
-**Tags Batty writes.** Tags are for people and filters (Belfry's web UI chips and End all, `?tag=`, the CLI). Identity stays in labels, which Batty already writes and matches exactly. Every tag is built by Batty, never copied from typed text, and a tag that doesn't fit Belfry's rules (`[a-z0-9._-]`, 1–64 bytes, 32 at most) is dropped; it never fails a create.
+**Tags Batty writes.** Tags are for people and filters (Belfry's web UI chips and End all, `?tag=`, the CLI). Identity stays in labels, which Batty already writes and matches exactly, with one exception: `batty-tab.<uuid>` (#1023), because a label can't change after the create and a saved Tab can move. Every tag is built by Batty, never copied from typed text, and a tag that doesn't fit Belfry's rules (`[a-z0-9._-]`, 1–64 bytes, 32 at most) is dropped; it never fails a create.
 
 | Tag | When | Purpose |
 |---|---|---|
 | `agent`, `agent.<name>` | Agent terminals (`batty remote open --name`); `<name>` from `batty.agent`, lowercased | #0942. Web UI grouping and End all. |
 | `project.<slug>` | A terminal created in a Project's Session (slot or extra Tab) | Readable Project grouping outside Batty; the fallback Project name on a Mac that doesn't have the Project. |
+| `batty-tab.<uuid>` | A terminal created in a Project's Session; after a match or a save, on this app's own terminals | The saved Tab (`ProjectTab.stableID`) the terminal belongs to. Batty matches on it and hides it from the tooltip and `batty remote list`. |
 | user tags | `batty remote open --tag`, `batty remote set --add-tag` | Free for scripts and agents. |
 
 `<slug>` is the Project's name lowercased, runs of other characters replaced by `-`, trimmed of `-`, cut to 56 bytes; dropped when empty. A Project rename patches the tag on its running own terminals (`PATCH …/tags`, remove old, add new) when the server has `terminals.tags`; a failed patch is logged and ignored.
 
-Not written: a `slot` tag (the `batty.slot` label already says it and Batty matches on the label), `project.<uuid>` (unreadable as a chip), a Session tag (decision 4), and no tag at all on a plain Tab outside a Project.
+**Finding a Project Tab's terminal** (#1023). By Tab id first: this Mac's own record (`RemoteProjectTabMemory`, for a tag that couldn't be written), else the tag. A terminal with another Tab's id never matches. One with no id, from an older version, matches by `batty.slot` only when it was created more than 60 s after the Project's `modifiedAt`; otherwise its position is a guess, so the Tab gets a new terminal, its startup command isn't typed, and the status line points to the earlier one. Own terminals attach as controller, another device's as observer.
+
+Not written: a `slot` tag (the `batty.slot` label already says it), `project.<uuid>` (unreadable as a chip), a Session tag (decision 4), and no tag at all on a plain Tab outside a Project.
 
 **Where Reconnect opens the Tab.** First match:
 
-1. The terminal has `batty.project` and `batty.slot`, that Project has a Session open here, and that slot's Tab is missing or stopped: it fills the slot.
+1. The terminal belongs to a Tab saved in a Project (by Tab id, else by `batty.slot` under the 60 s rule above), that Project has a Session open here, and that Tab is missing or stopped there: it takes the Tab's place, or opens beside Tabs of the same saved Pane.
 2. It has `batty.project` and that Project has a Session open here: a new Tab in that Session's focused terminal Pane.
 3. This app remembers the Pane it was last shown in, and that Pane still exists: a new Tab there. The registry's `OwnRemoteTerminal` record gains `lastPaneID` (device state, never sent to the server; own terminals are by definition from this Mac and this app, so local memory is exact).
 4. The focused terminal Pane, as today.

@@ -109,12 +109,16 @@ extension AppStateStore {
             serverPin: pick.pin, source: src, project: home,
             lastFolder: RemoteCreateMemory.lastFolder(forPin: pick.pin, defaults: preferences)
         )
-        // A Tab made in a Project's Session carries the Project but no slot.
+        // A Tab made in a Project's Session carries the Project but no slot,
+        // and a Tab id that a later save stores.
         var labels: [String: String] = [:]
         var tags: [String] = []
+        var projectTab: ProjectTabRef?
         if let projectID = session?.projectID, home?.pin == pick.pin {
             labels[ProjectSlotRequest.projectLabel] = projectID.uuidString.lowercased()
-            tags = projectStore.project(id: projectID).map { BelfryTerminalTags.project(named: $0.name) } ?? []
+            let ref = ProjectTabRef(projectID: projectID, tabID: UUID())
+            projectTab = ref
+            tags = (projectStore.project(id: projectID).map { BelfryTerminalTags.project(named: $0.name) } ?? []) + [BelfryTerminalTags.tab(ref.tabID)]
         }
         let spec = remoteTabSpecFactory(pick, .create(workingDirectory: folder, command: nil, labels: labels, tags: tags))
         let tab: TabRuntime?
@@ -125,6 +129,7 @@ extension AppStateStore {
             tab = splitRemoteTerminal(spec, from: pane.id, direction: direction)
         }
         guard let tab else { return .unavailable }
+        tab.projectTab = projectTab
         RemoteCreateMemory.record(pin: pick.pin, folder: folder, defaults: preferences)
         logger.notice("created remote tab in pane \(pane.id, privacy: .public) (\(String(describing: placement), privacy: .public)) on \(pick.logLabel, privacy: .public)")
         return .created(tabID: tab.id)
@@ -218,6 +223,7 @@ extension AppStateStore {
     func stampingRemoteControl(_ spec: RemoteTabSpec) -> RemoteTabSpec {
         var spec = spec
         if spec.controls == nil { spec.controls = remoteControl }
+        if spec.tabMemory == nil { spec.tabMemory = remoteProjectTabMemory }
         if spec.knownDescription == nil {
             switch spec.request {
             case .attach(let id, _), .restore(let id, _):
@@ -702,16 +708,27 @@ extension AppStateStore {
                       let saved = projectStore.project(id: projectID),
                       case let project = effectiveProject(saved, for: session),
                       project.opensRemotely, let remote = project.remote,
-                      let (paneIndex, tabIndex) = ProjectSlotRequest.parseSlot(observed.slot),
-                      project.layout.panes.indices.contains(paneIndex),
-                      project.layout.panes[paneIndex].kind == .terminal,
-                      project.layout.panes[paneIndex].tabs.indices.contains(tabIndex) else { return nil }
-                let folder = remote.directory(project.layout.panes[paneIndex].tabs[tabIndex].workingDirectory)
-                let request = ProjectSlotRequest(projectID: projectID, paneIndex: paneIndex, tabIndex: tabIndex, workingDirectory: folder, projectName: project.name)
+                      let (paneIndex, tabIndex) = savedPosition(of: observed, shownIn: tab, project: project) else { return nil }
+                let savedTab = project.layout.panes[paneIndex].tabs[tabIndex]
+                let request = ProjectSlotRequest(
+                    projectID: projectID, paneIndex: paneIndex, tabIndex: tabIndex, workingDirectory: remote.directory(savedTab.workingDirectory),
+                    projectName: project.name, tabID: savedTab.stableID, layoutModifiedAt: project.modifiedAt)
                 return (tab, session, project, request)
             }
         }
         return nil
+    }
+
+    /// Which saved Tab an observed terminal stands in for: by its Tab id, else
+    /// the Tab showing it, else its slot label while that can be trusted.
+    private func savedPosition(of observed: ObservedSlot, shownIn tab: TabRuntime, project: Project) -> (pane: Int, tab: Int)? {
+        let shown = tab.projectTab.flatMap { $0.projectID == project.id ? $0.tabID : nil }
+        for id in [observed.tabID, shown] {
+            if let position = id.flatMap(project.layout.position(ofTab:)) { return position }
+        }
+        guard observed.tabID == nil,
+              ProjectSlotRequest.positionIsSafe(createdAt: observed.createdAt, layoutModifiedAt: project.modifiedAt) else { return nil }
+        return observed.slot.flatMap(ProjectSlotRequest.parseSlot).flatMap { project.layout.hasTab(at: $0) ? $0 : nil }
     }
 
     /// The remote Tab chip's Start My Own: this Mac's own terminal in the
@@ -731,6 +748,7 @@ extension AppStateStore {
             project.startupCommands.first { $0.paneIndex == indices.pane && $0.tabIndex == indices.tab }?.command
         }
         let runs = command != nil && ProjectStartupTrust.runsOnStartMyOwn(project, hashRunThisOpen: session.startupCommandsHashRun)
+        if let tabID = request.tabID { tab.projectTab = ProjectTabRef(projectID: project.id, tabID: tabID) }
         bridge.startOwn(request) { [weak self, weak tab] terminalID in
             // After the bridge's own state hop for the create, so the model
             // already holds the new terminal and none of the old one's folder.

@@ -268,7 +268,8 @@ public final class ProjectStore {
         return projects.first { Self.nameKey($0.name) == key }
     }
 
-    /// Replaces the Project with the same id in place, or appends it. Throws
+    /// Replaces the Project with the same id in place, or appends it. The one
+    /// place Tabs get new ids: any without one, or repeating another's. Throws
     /// `emptyName` / `duplicateName` (names are unique case-insensitively,
     /// since the CLI opens by name) without changing anything. A failed write
     /// rolls the in-memory list back and rethrows.
@@ -282,6 +283,7 @@ public final class ProjectStore {
             throw ProjectStoreError.duplicateName(project.name)
         }
         project.modifiedAt = clock()
+        project.layout = project.layout.fillingTabIDs()
         if sharedImagesEnabled {
             project.sharedImage = project.isShared
                 ? ProjectSharedImage.forSave(draft: project, stored: self.project(id: project.id))
@@ -649,13 +651,14 @@ public final class ProjectStore {
         var projects: [Project] = []
         var dropped = 0
         for element in file.elements {
-            guard let project = element.project,
+            guard var project = element.project,
                   seen.insert(project.id).inserted,
                   names.insert(nameKey(project.name)).inserted,
                   !nameKey(project.name).isEmpty else {
                 dropped += 1
                 continue
             }
+            project.layout = project.layout.derivingTabIDs(projectID: project.id, modifiedAt: project.modifiedAt)
             projects.append(project)
         }
         let version = file.version ?? 0

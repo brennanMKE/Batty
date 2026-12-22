@@ -243,9 +243,9 @@ final class RemoteTerminalRegistry {
         own[pin]?.first { $0.id == terminalID }?.lastPaneID
     }
 
-    /// The labels from the server's last listing of this terminal.
-    func labels(pin: String, terminalID: String) -> [String: String]? {
-        snapshots[pin]?.terminals.first { $0.id == terminalID }?.labels
+    /// The server's last listing of this terminal.
+    func listed(pin: String, terminalID: String) -> TerminalInfo? {
+        snapshots[pin]?.terminals.first { $0.id == terminalID }
     }
 
     /// After a disconnect, close, End or Forget this Mac performed.
