@@ -487,7 +487,9 @@ batty project create --name Web --path ~/Developer/web --from-session \
 ```
 
 Tab folders are saved relative to `--path`; without it, the first Tab's folder
-is the root. A Tab outside the root is saved as `.`, with a warning.
+is the root. A Tab outside the root is saved as `.`, with a warning. In a
+Project that opens on this Mac, so is every Tab that is on a server, unless all
+the Session's terminals are on one paired server.
 
 When every terminal in that Session is on one paired server, the new Project
 takes that server, the Session's folder there and `--opens-on remote`, also
@@ -496,6 +498,11 @@ without it to the folder the Tabs share there; `--path` is only the folder on
 this Mac. An explicit `--remote`, `--remote-root` or
 `--opens-on` wins; to keep the new Project on this Mac, pass
 `--remote <server> --opens-on this-mac`.
+
+Without `--name`, a Session the user named gives its name. Otherwise the name
+comes from the project files in the root, or the root's own name. For a Session
+whose terminals are all on one paired server it is the last part of the folder
+there, also with `--path`; no file on this Mac is read for it.
 
 In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create`
 and `project edit` are refused: ask the user to choose **Projects > Save

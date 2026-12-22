@@ -1352,7 +1352,15 @@ the root, a Tab's title only when the user set one (`titleOverride`), a Git
 Status Pane's folder relative to the root, and the Session's color. The root is
 the first leaf Pane's first Tab's folder, else the first Terminal Tab that has
 one, else `$HOME` (then the editor reports the root as an error until one is
-chosen). The preset marker is set when the topology equals a `PaneLayout`
+chosen). A remote Tab's folder is never compared with that root or looked up on
+this Mac: it is measured from the Project's Remote folder when the Project opens
+there, or from the folder the Session's terminals share or opened in on a
+server. With neither, in a Project that opens on this Mac, the Tab is the root,
+with a note; only Copy from current Session also measures from the Remote folder
+of a Project that opens on this Mac. The suggested name of a Session whose
+terminals are all on one server is the last part of the folder there, or the
+untitled name for the server's home and top-level folders; no file on this Mac
+is read for it. The preset marker is set when the topology equals a `PaneLayout`
 preset's, otherwise the editor shows Custom.
 
 **Not captured:** split ratios and every other size (a reopened Project opens at

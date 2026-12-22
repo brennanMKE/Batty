@@ -697,6 +697,54 @@ struct ProjectStartupCommandKeepTests {
         }
     }
 
+    // MARK: - A remote Tab in a Project that opens on this Mac
+
+    /// A Project that opens here with `saved`, and its Session with a remote
+    /// Tab and then a local one in `folder`, restored without commands.
+    private func mixedSession(_ f: RemoteProjectFixture, saved: [ProjectTab], remote reported: String?, local folder: String) throws -> (Project, SessionRuntime) {
+        var project = f.project
+        project.rootPath = f.base.path
+        project.layout = layout(saved)
+        project.remote = nil
+        project.opensOn = .thisMac
+        try f.store.projectStore.upsert(project)
+        let session = try #require(f.store.windows.first?.sessions.first)
+        let remote = TabRuntime(remote: RemoteTabSpec(
+            server: RemoteServerRef(pin: "aa11", name: "gordon"),
+            request: .create(workingDirectory: nil, command: nil, labels: [:], tags: []), channel: FakeRemoteChannel(), clock: TestClock()))
+        if let reported { remote.applyReportedWorkingDirectory(reported) }
+        let pane = PaneRuntime(tabs: [remote, TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)])
+        session.tree.root = .leaf(pane)
+        session.tree.focusedPaneID = pane.id
+        session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        forgetCommandsAndPlaces(session)
+        return (try #require(f.store.projectStore.project(id: project.id)), session)
+    }
+
+    @Test func commandsSettleInALocalProjectWithARemoteTab() throws {
+        let f = try RemoteProjectFixture(plainSession: true)
+        defer { f.tearDown() }
+        let (project, session) = try mixedSession(
+            f, saved: [ProjectTab(startupCommand: "make serve"), ProjectTab(workingDirectory: "src", startupCommand: "make src")],
+            remote: nil, local: f.base.path + "/src")
+        f.store.settleRestoredStartupCommands(of: session, from: project)
+        #expect(tabs(session).map(\.projectStartupCommand) == ["make serve", "make src"])
+        #expect(tabs(session).allSatisfy { $0.startupCommandRecord == .sure })
+    }
+
+    /// The remote Tab opened at `web`'s place, but a save gives it the
+    /// Project's folder, which is the other saved Tab.
+    @Test func aMovedRemoteTabIsNotGivenACommand() throws {
+        let f = try RemoteProjectFixture(plainSession: true)
+        defer { f.tearDown() }
+        let (project, session) = try mixedSession(
+            f, saved: [ProjectTab(workingDirectory: "web", startupCommand: "make web"), ProjectTab(startupCommand: "make root")],
+            remote: nil, local: f.base.path)
+        for (index, tab) in tabs(session).enumerated() { tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: 0, tab: index, value: nil) }
+        f.store.settleRestoredStartupCommands(of: session, from: project)
+        #expect(tabs(session).map(\.projectStartupCommand) == [nil, "make root"])
+    }
+
     // MARK: - Approvals
 
     private func approved(_ f: ProjectBackgroundFixture) throws -> (AppStateStore, SessionRuntime) {

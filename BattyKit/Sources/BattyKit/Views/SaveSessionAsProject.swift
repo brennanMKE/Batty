@@ -71,7 +71,13 @@ enum SaveSessionAsProject {
         } else {
             capture(session, root: place.root, remote: place.opening(nil), sessionRemote: nil, store: store, gitDirectory: gitDirectory)
         }
-        let name = SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot)
+        let name = if case .server(let remote, _) = home {
+            SessionProjectCapture.suggestedName(
+                session: session, remoteFolder: remote.rootPath,
+                serverHome: SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree)))
+        } else {
+            SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot)
+        }
         var draft = captured.newDraft(name: name, existingNames: projectStore.projects.map(\.name))
         switch home {
         case .thisMac: break
