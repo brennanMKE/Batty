@@ -8,7 +8,15 @@ block, a counts line, a duration/log line and a final ALL-CAPS line:
     CHECK <STAGE>: PASSED|FAILED|ERROR [(detail)]
 
 Exit codes: 0 passed, 1 build or test failure, 2 could not run (no tests ran,
-no test summary, interrupted).
+no test summary, interrupted, cut off by a time limit, selected tests that
+never finished).
+
+For ui, --expected names a file of the selected `Class/test` names
+(tools/ui-test-list.py). Those with no result are printed and written to
+<log>.unfinished.txt as filters for a new run, and such a run never passes.
+--guest-limit and --host-limit are the bounds, in seconds, of the step being
+reported; with them, exit 142 (SIGALRM in the guest) and 124 (the host's
+bound) are reported as a cut-off.
 
 The outcome comes only from the tool's exit status and, for unit/ui, the
 .xcresult test counts. Log patterns only label the failure and build the
@@ -27,6 +35,8 @@ the final line never depend on that summary.
 
     tools/check-report.py --stage {build,unit,ui-typecheck,ui} --log PATH --rc N
                           [--xcresult PATH] [--duration SECS] [--missing NAME ...]
+                          [--expected PATH] [--guest-limit SECS] [--host-limit SECS]
+                          [--step NAME]
 """
 
 import argparse
@@ -58,6 +68,8 @@ ST_RUN = re.compile(r"^[✔✘] Test run with (\d+) tests?.*?(passed|failed)")
 # skipped and ", or anything else xcodebuild adds there) so the count is kept.
 XC_EXECUTED = re.compile(r"Executed (\d+) tests?, with (.*?)(\d+) failures? \((\d+) unexpected\)")
 XC_SKIPPED = re.compile(r"(\d+) tests? skipped")
+XC_CASE = re.compile(r"Test Case '-\[(?:\w+\.)?(\w+) (\w+)\]' (started|passed|failed|skipped)")
+XC_WHOLE_RUN = re.compile(r"Test Suite '(?:Selected tests|All tests)' (?:passed|failed)")
 XC_CASE_FAILED = re.compile(r"Test Case '(.+?)' failed")
 FALLBACK_HINT = re.compile(r"error|failed|cannot|unable|denied|not found", re.I)
 # Simulator and Xcode-internal chatter that matches FALLBACK_HINT on every run.
@@ -134,6 +146,86 @@ def read_xcresult(path):
         return json.loads(out.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         return None
+
+
+def read_xcresult_finished(path):
+    """`Class/test` names with a result in the bundle; empty when it can't be read."""
+    try:
+        out = subprocess.run(
+            ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", path, "--compact"],
+            capture_output=True, text=True, timeout=120,
+        )
+        nodes = json.loads(out.stdout).get("testNodes", []) if out.returncode == 0 else []
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return set()
+    finished = set()
+    while nodes:
+        node = nodes.pop()
+        nodes += node.get("children") or []
+        if (node.get("nodeType") == "Test Case"
+                and node.get("result") in ("Passed", "Failed", "Skipped", "Expected Failure")):
+            finished.add((node.get("nodeIdentifier") or "").removesuffix("()"))
+    return finished
+
+
+def read_cases(log_lines):
+    """({`Class/test`: last result}, [`Class/test` in the order they started]) from an XCTest log."""
+    results, started = {}, []
+    for line in log_lines:
+        for cls, test, state in XC_CASE.findall(line):
+            if state == "started":
+                started.append(f"{cls}/{test}")
+            else:
+                results[f"{cls}/{test}"] = state
+    return results, started
+
+
+def whole_run_summary(log_lines):
+    """parse_executed() of the total xcodebuild prints for the whole run, or None if it never did."""
+    total, after_whole_run = None, False
+    for line in log_lines:
+        if "Test Suite '" in line:
+            after_whole_run = bool(XC_WHOLE_RUN.search(line))
+            continue
+        parsed = parse_executed(line)
+        if parsed and after_whole_run:
+            total, after_whole_run = parsed, False
+    return total
+
+
+class Selection:
+    """The selected tests compared with those that finished."""
+
+    def __init__(self, expected, finished, started, have_log):
+        self.expected = expected
+        self.unfinished = sorted(expected - finished)
+        self.unlisted = sorted(finished - expected)
+        self.states = {}
+        for test in self.unfinished:
+            if not have_log:
+                self.states[test] = "no result"
+            elif test not in started:
+                self.states[test] = "never started"
+            elif test == started[-1]:
+                self.states[test] = "was running"
+            else:
+                self.states[test] = "started, no result"
+
+    def lines(self):
+        """The unfinished tests; a class of several that never started takes one line."""
+        out, by_class = [], {}
+        for test in self.expected:
+            by_class.setdefault(test.split("/")[0], []).append(test)
+        for test in self.unfinished:
+            cls = test.split("/")[0]
+            group = by_class[cls]
+            if len(group) > 1 and all(self.states.get(t) == "never started" for t in group):
+                line = f"BattyUITests/{cls} ({len(group)} tests, never started)"
+                if line not in out:
+                    out.append(line)
+            else:
+                out.append(f"BattyUITests/{test} ({self.states[test]})")
+        return out
 
 
 TIMEOUT_TEXT = "exceeded execution time allowance"
@@ -243,6 +335,16 @@ def parse(log_lines, stage, xcresult, root, rc):
                 parsed = parse_executed(line)
                 if parsed:
                     executed = parsed
+            if stage == "ui":
+                # A run that was stopped has printed only per-class totals, so
+                # the last one says nothing about the run.
+                results, _ = read_cases(log_lines)
+                whole = whole_run_summary(log_lines)
+                if whole:
+                    executed = whole
+                elif results:
+                    states = list(results.values())
+                    executed = (len(states), states.count("skipped"), states.count("failed"), 0)
             if executed:
                 if tests["total"] is None:
                     tests["total"] = executed[0]
@@ -276,6 +378,53 @@ def parse(log_lines, stage, xcresult, root, rc):
     warnings = dedupe(warnings)
 
     return compile_errors, failed_commands, tests, st_issues, warnings, build_failed
+
+
+def minutes(secs):
+    return f"{secs // 60}-minute" if secs % 60 == 0 else f"{secs}-second"
+
+
+def cut_off(rc, step, guest_limit, host_limit, selection, log_missing):
+    """The detail for a step ended by its time limit, or None."""
+    if rc == 142 and guest_limit:
+        limit = f"the {minutes(guest_limit)} time limit"
+    elif rc == 124 and host_limit:
+        limit = f"the host's {minutes(host_limit)} time limit"
+    else:
+        return None
+    detail = f"cut off by {limit}" if step == "test step" else f"{step} cut off by {limit}"
+    if log_missing:
+        return f"{detail}; results not retrieved from guest: {log_missing}"
+    if selection is None:
+        return detail
+    if not selection.unfinished:
+        return f"{detail}; all {plural(len(selection.expected), 'selected test')} finished"
+    return f"{detail}; {len(selection.unfinished)} of {plural(len(selection.expected), 'test')} didn't finish"
+
+
+def classify_ui_run(rc, compile_errors, tests, build_failed, missing, selection, cut, results_lost):
+    """classify() for ui, plus the time limit and the selected tests that have no result."""
+    if cut:
+        return "ERROR", cut, 2
+    if rc in (129, 130, 143) and not compile_errors:
+        return "ERROR", "interrupted", 2
+    outcome = classify("ui", rc, compile_errors, tests, build_failed, missing)
+    if selection is None:
+        return outcome
+    if results_lost:
+        if outcome[0] == "PASSED":
+            return "ERROR", f"results not retrieved from guest: {', '.join(missing)}", 2
+        return outcome
+    n, of = len(selection.unfinished), len(selection.expected)
+    if tests["failed"] and outcome[0] == "FAILED":
+        if n:
+            return "FAILED", f"{outcome[1]}; {n} of {plural(of, 'test')} didn't finish", 1
+        return outcome
+    if n:
+        return "ERROR", f"{n} of {plural(of, 'selected test')} didn't finish", 2
+    if selection.unlisted and outcome[0] == "PASSED":
+        return "ERROR", f"{plural(len(selection.unlisted), 'test')} ran that ui-test-list.py doesn't list", 2
+    return outcome
 
 
 def classify(stage, rc, compile_errors, tests, build_failed=False, missing=()):
@@ -435,7 +584,16 @@ def main():
     ap.add_argument("--duration", type=float)
     ap.add_argument("--missing", action="append", default=[],
                     help="a result file the caller could not retrieve (repeatable)")
+    ap.add_argument("--expected", help="file of the selected Class/test names, one per line (ui)")
+    ap.add_argument("--guest-limit", type=int, help="the step's time limit in the guest, in seconds (ui)")
+    ap.add_argument("--host-limit", type=int, help="the step's time limit on the host, in seconds (ui)")
+    ap.add_argument("--step", default="test step", help="what the limits apply to, e.g. 'build step' (ui)")
     args = ap.parse_args()
+    expected = set()
+    if args.expected:
+        expected = set(Path(args.expected).read_text().split())
+        if not expected:
+            sys.exit(f"{args.expected} lists no tests")
 
     log_path = Path(args.log)
     try:
@@ -456,7 +614,24 @@ def main():
         xcresult = None
     compile_errors, failed_commands, tests, st_issues, warnings, build_failed = parse(
         log_lines, args.stage, xcresult, root, args.rc)
-    outcome, detail, code = classify(args.stage, args.rc, compile_errors, tests, build_failed, missing)
+    selection, cut = None, None
+    if args.stage == "ui":
+        log_lost = log_path.name in missing
+        results_lost = log_lost and not tests["from_xcresult"]
+        if expected:
+            results, started = read_cases(log_lines)
+            finished = set(results)
+            if tests["from_xcresult"]:
+                finished |= read_xcresult_finished(xcresult)
+            selection = Selection(expected, finished, started, not log_lost)
+        cut = cut_off(args.rc, args.step, args.guest_limit, args.host_limit, selection,
+                      log_path.name if results_lost else None)
+        outcome, detail, code = classify_ui_run(
+            args.rc, compile_errors, tests, build_failed, missing, selection, cut, results_lost)
+        if results_lost:
+            selection = None
+    else:
+        outcome, detail, code = classify(args.stage, args.rc, compile_errors, tests, build_failed, missing)
 
     def rel(p):
         try:
@@ -474,6 +649,8 @@ def main():
                              "see the runner's pull messages above.")
         elif detail == "no tests ran":
             digest.insert(0, "No tests ran: the test filter matched nothing, or the test bundle never executed.")
+        elif not digest and (cut or (selection and args.rc == 0)):
+            digest = ["No failed test or compile error in the log."]
         elif not digest:
             digest = fallback_digest(log_lines)
         try:
@@ -501,6 +678,24 @@ def main():
         kept = keep_timeout_evidence(xcresult, log_path, failures_path)
         for ident in tests["timed_out"]:
             out.append(f"==> test timeout: {ident} (spindump kept in {rel(kept)}/)")
+    unfinished_path = Path(str(log_path) + ".unfinished.txt")
+    if selection and selection.unfinished:
+        shown = selection.lines()
+        try:
+            unfinished_path.write_text("".join(f"BattyUITests/{t}\n" for t in selection.unfinished))
+        except OSError:
+            pass
+        out.append(f"==> selected tests that didn't finish: {len(selection.unfinished)} of "
+                   f"{len(selection.expected)} (as filters: {rel(unfinished_path)})")
+        out += shown[:DIGEST_PRINT_CAP]
+        if len(shown) > DIGEST_PRINT_CAP:
+            out.append(f"… {len(shown) - DIGEST_PRINT_CAP} more lines; every test is in {rel(unfinished_path)}")
+    if selection and selection.unlisted:
+        out.append("==> ran, but not in the list from ui-test-list.py: "
+                   + ", ".join(selection.unlisted[:DIGEST_PRINT_CAP]))
+    if args.stage == "ui" and xcresult and Path(xcresult).exists() and not tests["from_xcresult"]:
+        out.append(f"==> {Path(xcresult).name} can't be read (the run didn't finish it); "
+                   "counts come from the log")
     if missing:
         out.append(f"==> not retrieved from the guest: {', '.join(missing)}")
     warn = f"{plural(len(warnings), 'warning')} in changed files"

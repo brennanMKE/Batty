@@ -48,6 +48,15 @@ It exports a clean `git archive HEAD` of both this repo and the sibling
 into a fresh temp directory — never the live working copy — so **commit
 first**. Results land in `build/ui-tests/<run-id>/`.
 
+`ui-test-list.py` lists the tests the filters select, read from the exported source, and
+`check-report.py --expected` compares them with the tests that finished (#1062). Their offline
+checks (`fixtures/` holds the log of a run its time limit cut off):
+
+```bash
+python3 tools/ui-test-list-selftest.py
+python3 tools/check-report-selftest.py
+```
+
 ### Keeping recordings (#0448)
 
 XCTest records every UI test but deletes the recording when the test passes.

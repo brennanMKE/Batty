@@ -3,6 +3,9 @@
 
     python3 tools/check-report-selftest.py
 
+The cut-off cases replay tools/fixtures/ui-run-cut-off.log, the test lines of
+a real run its time limit stopped, and the 87 tests that run had selected.
+
 Each case writes a tiny log, stubs the .xcresult summary, runs check-report's
 main() and checks the exit code and the final CHECK line. No Xcode, no git, no
 network (the Haiku summary is disabled).
@@ -154,6 +157,107 @@ UI_CASES = [
 ]
 
 
+FIXTURES = HERE / "fixtures"
+CUT_OFF_LOG = (FIXTURES / "ui-run-cut-off.log").read_text().splitlines()
+CUT_OFF_EXPECTED = (FIXTURES / "ui-run-cut-off.expected.txt").read_text().split()
+FAILED_CASE = "PhotonSettingsTests testServersSettingsShowsPhotonNotInstalledAndInstallButton]' failed"
+CUT_OFF_NO_FAILURE = [l.replace("]' failed", "]' passed") for l in CUT_OFF_LOG if " error: " not in l]
+CUT_OFF_UNFINISHED = [
+    t for t in CUT_OFF_EXPECTED
+    if t.split("/")[0] in ("SidebarSessionSymbolTests", "TerminalPersistenceTests", "WindowRegistrationRaceTests")
+    or t in ("SessionReminderTests/testRemoveReminderRowCancelsIt",)
+    or (t.startswith("SessionReminderTests/") and not any(t.split("/")[1] + "]" in l for l in CUT_OFF_LOG))]
+TEST_LIMITS = ["--step", "test step", "--guest-limit", "2400", "--host-limit", "2700"]
+BUILD_LIMITS = ["--step", "build step", "--guest-limit", "1200", "--host-limit", "1500"]
+
+
+def case(cls, test, state):
+    tail = "started." if state == "started" else f"{state} (1.000 seconds)."
+    return f"Test Case '-[BattyUITests.{cls} {test}]' {tail}"
+
+
+def ran(cls, test, state):
+    return [case(cls, test, "started"), case(cls, test, state)]
+
+
+THREE = ["ATests/testOne", "ATests/testTwo", "BTests/testThree"]
+FINISHED_THREE = (ran("ATests", "testOne", "passed") + ran("ATests", "testTwo", "skipped")
+                  + ran("BTests", "testThree", "passed")
+                  + ["Test Suite 'Selected tests' passed at 2026-12-22 15:28:57.319.",
+                     "\t Executed 3 tests, with 1 test skipped and 0 failures (0 unexpected) in 3.0 (3.0) seconds"])
+MISSING_ONE = (ran("ATests", "testOne", "passed") + ran("ATests", "testTwo", "passed")
+               + ["Test Suite 'Selected tests' passed at 2026-12-22 15:28:57.319.",
+                  "\t Executed 2 tests, with 0 failures (0 unexpected) in 2.0 (2.0) seconds"])
+RESTART = "Restarting after unexpected exit, crash, or test timeout in ATests/testOne()"
+CRASHED = ([case("ATests", "testOne", "started"), RESTART]
+           + ran("ATests", "testTwo", "passed") + ran("BTests", "testThree", "passed"))
+CRASH_SUMMARY = {"totalTestCount": 3, "failedTests": 1, "skippedTests": 0,
+                 "testFailures": [{"testName": "testOne()", "testIdentifierString": "ATests/testOne()",
+                                   "targetName": "BattyUITests", "failureText": "Crash: Batty Beta"}]}
+
+# Cases that compare the selected tests with those that finished.
+# (name, rc, log lines or None, selected tests or None, extra argv,
+#  expected code, expected last line, substrings the output must contain,
+#  substrings it must not contain, expected .unfinished.txt tests,
+#  xcresult summary or None, tests with a result in the bundle, an unreadable bundle exists)
+SELECTION_CASES = [
+    ("cut off by the guest limit, one failure", 142, CUT_OFF_LOG, CUT_OFF_EXPECTED, TEST_LIMITS,
+     2, "CHECK UI: ERROR (cut off by the 40-minute time limit; 14 of 87 tests didn't finish)",
+     ["==> ui: 73 tests, 1 failed, 0 skipped", FAILED_CASE,
+      "BattyUITests/SessionReminderTests/testRemoveReminderRowCancelsIt (was running)",
+      "BattyUITests/SidebarSessionSymbolTests (4 tests, never started)"], [], CUT_OFF_UNFINISHED, None, (), False),
+    ("cut off by the guest limit, no failure", 142, CUT_OFF_NO_FAILURE, CUT_OFF_EXPECTED, TEST_LIMITS,
+     2, "CHECK UI: ERROR (cut off by the 40-minute time limit; 14 of 87 tests didn't finish)",
+     ["==> ui: 73 tests, 0 failed, 0 skipped"], [], CUT_OFF_UNFINISHED, None, (), False),
+    ("cut off by the host limit", 124, CUT_OFF_LOG, CUT_OFF_EXPECTED, TEST_LIMITS,
+     2, "CHECK UI: ERROR (cut off by the host's 45-minute time limit; 14 of 87 tests didn't finish)",
+     [FAILED_CASE], [], CUT_OFF_UNFINISHED, None, (), False),
+    ("cut off, unreadable bundle", 142, CUT_OFF_LOG, CUT_OFF_EXPECTED, TEST_LIMITS,
+     2, "CHECK UI: ERROR (cut off by the 40-minute time limit; 14 of 87 tests didn't finish)",
+     ["==> UITests.xcresult can't be read"], [], CUT_OFF_UNFINISHED, None, (), True),
+    ("cut off, log not retrieved", 142, None, CUT_OFF_EXPECTED,
+     TEST_LIMITS + ["--missing", "xcodebuild.log", "--missing", "UITests.xcresult"],
+     2, "CHECK UI: ERROR (cut off by the 40-minute time limit; results not retrieved from guest: xcodebuild.log)",
+     [], ["didn't finish"], [], None, (), False),
+    ("cut off after the last test", 142, FINISHED_THREE, THREE, TEST_LIMITS,
+     2, "CHECK UI: ERROR (cut off by the 40-minute time limit; all 3 selected tests finished)", [], [], [],
+     None, (), False),
+    ("build step cut off by the guest limit", 142, ["CompileSwift normal arm64"], None, BUILD_LIMITS,
+     2, "CHECK UI: ERROR (build step cut off by the 20-minute time limit)", [], ["No tests ran"], [], None, (), False),
+    ("build step cut off by the host limit", 124, ["CompileSwift normal arm64"], None, BUILD_LIMITS,
+     2, "CHECK UI: ERROR (build step cut off by the host's 25-minute time limit)", [], [], [], None, (), False),
+    ("rc 0, a selected test missing", 0, MISSING_ONE, THREE, TEST_LIMITS,
+     2, "CHECK UI: ERROR (1 of 3 selected tests didn't finish)",
+     ["BattyUITests/BTests/testThree (never started)"], [], THREE[2:], None, (), False),
+    ("rc 65, a failure and a missing test", 65,
+     ran("ATests", "testOne", "failed") + ran("ATests", "testTwo", "passed"), THREE, TEST_LIMITS,
+     1, "CHECK UI: FAILED (1 test, 0 compile errors; 1 of 3 tests didn't finish)",
+     ["==> ui: 2 tests, 1 failed"], [], THREE[2:], None, (), False),
+    ("rc 130, interrupted", 130, MISSING_ONE, THREE, TEST_LIMITS,
+     2, "CHECK UI: ERROR (interrupted)", ["(never started)"], [], THREE[2:], None, (), False),
+    ("finished run, a skipped test isn't missing", 0, FINISHED_THREE, THREE, TEST_LIMITS,
+     0, "CHECK UI: PASSED (3 tests)", ["1 skipped"], ["didn't finish"], [], None, (), False),
+    ("the same run without a selected list", 0, FINISHED_THREE, None, [],
+     0, "CHECK UI: PASSED (3 tests)", ["1 skipped"], [], [], None, (), False),
+    ("a result line behind other output on its line", 0,
+     ["app output " + l for l in FINISHED_THREE], THREE, TEST_LIMITS,
+     0, "CHECK UI: PASSED (3 tests)", [], [], [], None, (), False),
+    ("crash and restart, the bundle has the crashed test", 65, CRASHED, THREE, TEST_LIMITS,
+     1, "CHECK UI: FAILED (1 test, 0 compile errors)", ["ATests/testOne(): Crash"], ["didn't finish"], [],
+     CRASH_SUMMARY, THREE, False),
+    ("crash and restart, no bundle", 65, CRASHED, THREE, TEST_LIMITS + ["--missing", "UITests.xcresult"],
+     2, "CHECK UI: ERROR (1 of 3 selected tests didn't finish)",
+     ["BattyUITests/ATests/testOne (started, no result)"], [], THREE[:1], None, (), False),
+    ("a test ran that isn't in the list", 0, FINISHED_THREE, THREE[:2], TEST_LIMITS,
+     2, "CHECK UI: ERROR (1 test ran that ui-test-list.py doesn't list)", ["BTests/testThree"], [], [],
+     None, (), False),
+    ("rc 0, partial log, bundle not retrieved", 0, MISSING_ONE, THREE,
+     TEST_LIMITS + ["--missing", "ui-case.log", "--missing", "UITests.xcresult"],
+     2, "CHECK UI: ERROR (results not retrieved from guest: ui-case.log, UITests.xcresult)", [],
+     ["didn't finish"], [], None, (), False),
+]
+
+
 TIMEOUT_IDENT = "ProjectStartupReadinessTests/armingAfterTheSurfaceAttachedStartsTheDeadline()"
 
 
@@ -218,6 +322,34 @@ def main():
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}" +
               ("" if ok else f": got exit {code}, {last!r}; want exit {want_code}, {want_last!r}\n{text}"))
+    ok = len(CUT_OFF_UNFINISHED) == 14
+    failures += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} the fixture has 14 unfinished tests"
+          + ("" if ok else f": got {len(CUT_OFF_UNFINISHED)}"))
+    real_finished = cr.read_xcresult_finished
+    for (name, rc, lines, expected, extra, want_code, want_last, must, must_not, want_unfinished,
+         summary, bundle_finished, unreadable) in SELECTION_CASES:
+        cr.read_xcresult_finished = lambda path: set(bundle_finished)
+        with tempfile.TemporaryDirectory() as workdir:
+            extra = list(extra)
+            if expected is not None:
+                path = Path(workdir) / "expected-tests.txt"
+                path.write_text("\n".join(expected) + "\n")
+                extra += ["--expected", str(path)]
+            if unreadable:
+                (Path(workdir) / "UITests.xcresult").mkdir()
+                extra += ["--xcresult", str(Path(workdir) / "UITests.xcresult")]
+            code, out = run("ui", rc, lines, summary, workdir, extra)
+            unfinished = [l for p in Path(workdir).glob("*.unfinished.txt") for l in p.read_text().split()]
+        last = out[-1] if out else ""
+        text = "\n".join(out)
+        ok = (code == want_code and last == want_last
+              and all(m in text for m in must) and not any(m in text for m in must_not)
+              and unfinished == [f"BattyUITests/{t}" for t in want_unfinished])
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} ui {name}" +
+              ("" if ok else f": got exit {code}, {last!r}; want exit {want_code}, {want_last!r}\n{text}"))
+    cr.read_xcresult_finished = real_finished
     real_export = cr.export_attachments
     for name, summary, want_timeout in TIMEOUT_CASES:
         calls = []
@@ -240,7 +372,7 @@ def main():
     ok = got == []
     failures += not ok
     print(f"{'ok  ' if ok else 'FAIL'} timed_out_tests with no testFailures key" + ("" if ok else f": got {got}"))
-    total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES) + len(TIMEOUT_CASES) + 1
+    total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES) + len(SELECTION_CASES) + len(TIMEOUT_CASES) + 2
     print(f"{total - failures}/{total} passed")
     return 1 if failures else 0
 
