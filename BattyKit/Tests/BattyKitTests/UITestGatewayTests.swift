@@ -193,6 +193,7 @@ nonisolated struct UITestGatewayTests {
             return
         }
         #expect(String(decoding: replay, as: UTF8.self).contains("uitest-remote-ready"))
+        #expect(String(decoding: replay, as: UTF8.self).contains("\u{1B}]8;;file:///srv/uitest/a%20b.txt\u{1B}\\"))
         #expect(await events.next() == .frame(.replayEnd))
         guard case .frame(.metadata(let metadata))? = await events.next() else {
             Issue.record("no metadata")

@@ -315,7 +315,7 @@ public final class TabRuntime: Identifiable {
             case .create, .projectSlot: nil
             }
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock,
-                                       knownDescription: remote.knownDescription, localNetworkHint: remote.localNetworkHint)
+                                       knownDescription: remote.knownDescription, localNetworkHint: remote.localNetworkHint, linkOpener: remote.linkOpener)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
                 knownDescription: remote.knownDescription
@@ -385,6 +385,9 @@ public final class TabRuntime: Identifiable {
             self?.notifyCommandFinishedObservers(exitCode: exitCode, durationNanos: durationNanos)
         }
         if let model = self.remote {
+            // With the model gone a link does nothing: the local opener
+            // would open the server's path on this Mac.
+            terminalDelegate.onOpenURL = { [weak model] text, kind in model?.openLink(text, kind: kind) }
             model.onObservedGridChange = { [weak self] grid in self?.observedGridChanged(grid) }
             model.onDimsScreenChange = { [id] dimmed in TerminalHostStore.shared.setRemoteDimmed(dimmed, forTabID: id) }
             // Published from libghostty's delegate a main-queue turn later,

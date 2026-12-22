@@ -20,7 +20,9 @@ nonisolated enum UITestGateway {
     /// `QuitConfirmation.testModeEnvVar`, readable off the main actor.
     static let testModeEnvVar = "BATTY_UI_TEST_MODE"
     static let readyTitle = "uitest-remote-ready"
-    static let replayScreen = "\u{1B}]2;uitest-remote-ready\u{07}uitest-remote-ready\r\n$ "
+    /// The first row ends in an OSC 8 file link, columns 20 to 59.
+    static let replayScreen = "\u{1B}]2;uitest-remote-ready\u{07}uitest-remote-ready "
+        + "\u{1B}]8;;file:///srv/uitest/a%20b.txt\u{1B}\\\(String(repeating: "osc8-link-", count: 4))\u{1B}]8;;\u{1B}\\\r\n$ "
 
     /// Both variables are needed; anything else is nil.
     static func scenario(in environment: [String: String]) -> UITestGatewayScenario? {

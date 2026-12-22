@@ -65,6 +65,11 @@ final class TerminalDelegateProxy: NSObject,
     /// The surface attached: the PTY and a `-c` Tab's command have spawned.
     var onSurfaceAttached: (() -> Void)?
 
+    /// Takes every link the user activates in place of `HyperlinkOpener`,
+    /// for a Tab whose paths aren't on this Mac.
+    var onOpenURL: ((String, TerminalOpenURLKind) -> Void)?
+    var urlOpener: any URLOpening = NSWorkspace.shared
+
     /// Fires when a terminal program in this tab's Session needs the user's
     /// permission for a clipboard operation (unsafe paste, or a protected
     /// OSC 52 read/write). Wired by `PaneView` (which has the owning
@@ -289,7 +294,11 @@ final class TerminalDelegateProxy: NSObject,
     }
 
     func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
-        HyperlinkOpener.open(url)
+        if let onOpenURL {
+            onOpenURL(url, kind)
+            return
+        }
+        HyperlinkOpener.open(url, workspace: urlOpener)
     }
 
     func terminalDidRequestClipboardConfirmation(

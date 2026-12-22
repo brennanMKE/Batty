@@ -97,6 +97,11 @@ With Remote Terminals on and a server paired, the Project Editor shows **Remote*
 - **Open on Remote** opens any Project on a server this one time, without changing it. Press ⌃Return in the Open Project picker, choose **File › Open Project on Remote**, which lists Projects by name, **Open Project on Remote…** in the Command Palette, or **Open on Remote…** on a Project in the Project Editor's list. With one server it opens there at once; with several you choose one, with the Project's own server or the default selected. The Tabs open in the Project's remote folder on its own server, or else in the Project's folder written from `~`. Startup commands ask first, and that approval isn't remembered. The Session keeps that server after a relaunch.
 - With Remote Terminals off, the Project opens on this Mac if its folder is here, and otherwise says to turn Remote Terminals on.
 
+## Links
+
+- **⌘-click a web link** to open it on this Mac. Batty opens it, not the server.
+- **⌘-click a file link or a path** to copy the path. The file is on the server, so Batty never opens it on this Mac. A label at the bottom of the Pane says "Path on cameron copied".
+
 ## Limits and permissions
 
 The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server's reason in the Tab's strip, in Settings or in the command's error, for example "gordon already has 32 of 32 terminals from this Mac running. End one to start another." or "Too many new terminals on gordon. Try again in 20 seconds."

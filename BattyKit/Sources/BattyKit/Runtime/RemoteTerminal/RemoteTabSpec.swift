@@ -1,5 +1,6 @@
 // RemoteTabSpec.swift
 
+import AppKit
 import Foundation
 
 /// What a remote Tab is built from. `channel`, `clock` and `network` are seams for
@@ -17,6 +18,8 @@ public struct RemoteTabSpec {
     /// restore, so the Tab is titled before any frame arrives.
     var knownDescription: String? = nil
     var localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint? = { RemoteLocalNetworkHint.forServer(pin: $0) }
+    /// Opens web links on this Mac; a seam for tests.
+    var linkOpener: any URLOpening = NSWorkspace.shared
 
     public init(server: RemoteServerRef, request: RemoteTerminalRequest) {
         self.server = server

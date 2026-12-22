@@ -4,8 +4,12 @@ import AppKit
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
+import GhosttyTerminal
 import Observation
+import OSLog
 import SwiftUI
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteTabModel")
 
 /// A remote Tab's connection as the UI reads it. Written only from the
 /// bridge's state changes (event-origin), hopped to the main actor.
@@ -18,6 +22,7 @@ public final class RemoteTabModel {
     /// Refused input closes its burst after this long without more.
     static let burstQuiet: Duration = .seconds(3)
     static let readOnlyHintDuration: Duration = .seconds(4)
+    static let linkNoticeDuration: Duration = .seconds(4)
     /// How long the missed-output sentence stays after a reconnect.
     static let missedOutputDuration: Duration = .seconds(10)
     /// A demotion this soon after a key interrupted typing.
@@ -74,6 +79,8 @@ public final class RemoteTabModel {
     public private(set) var dimsScreen = false
     /// A link a remote program asked to open, waiting for the user.
     private(set) var pendingLinkOffer: RemoteLinkOffer?
+    /// Says a ⌘-clicked path was copied, for `linkNoticeDuration`.
+    private(set) var linkNotice: String?
 
     @ObservationIgnored private let clock: any SchedulingClock
     @ObservationIgnored private let defaults: UserDefaults
@@ -100,6 +107,12 @@ public final class RemoteTabModel {
     @ObservationIgnored private(set) var burstTask: Task<Void, Never>?
     /// Hides the read-only callout; tests await it.
     @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
+    /// Hides the link notice; tests await it.
+    @ObservationIgnored private(set) var linkNoticeTask: Task<Void, Never>?
+    @ObservationIgnored var copyPath: @MainActor (String) -> Void = { HyperlinkOpener.copyToPasteboard($0) }
+    @ObservationIgnored var announceLinkNotice: @MainActor (String) -> Void = {
+        AccessibilityNotification.Announcement($0).post()
+    }
     /// Another client took control while the user was typing here; gets
     /// who took it, when the server said.
     @ObservationIgnored var onDemotionWhileTyping: (@MainActor (String?) -> Void)?
@@ -187,6 +200,32 @@ public final class RemoteTabModel {
         linkOfferAnswer = nil
         pendingLinkOffer = nil
         answer?(result)
+    }
+
+    /// A link the user ⌘-clicked: web links open on this Mac, a path is
+    /// copied because its file is on the server. Event-origin only.
+    func openLink(_ text: String, kind: TerminalOpenURLKind) {
+        switch RemoteTabLink.remoteTabLink(text, kind: kind) {
+        case .open(let url):
+            _ = linkOpener.open(url)
+        case .copyPath(let path):
+            copyPath(path)
+            showLinkNotice(RemoteTabStatusText.pathCopied(server: server.name))
+        case .refuse:
+            logger.warning("refused a link in a remote Tab")
+        }
+    }
+
+    private func showLinkNotice(_ text: String) {
+        linkNotice = text
+        announceLinkNotice(text)
+        linkNoticeTask?.cancel()
+        let clock = clock
+        linkNoticeTask = Task { [weak self] in
+            await clock.sleep(for: Self.linkNoticeDuration)
+            guard !Task.isCancelled, let self else { return }
+            linkNotice = nil
+        }
     }
 
     /// A restored Tab knows only its server's pin until the paired servers
