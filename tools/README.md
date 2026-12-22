@@ -56,7 +56,7 @@ tests too (off by default; bundles grow to hundreds of MB), then
 `export-ui-recordings.sh` turns the bundle into clips:
 
 ```bash
-tools/export-ui-recordings.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir] [prefix]
+tools/export-ui-recordings.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir]
 # -> <Class>.<testMethod>.mp4 + <Class>.<testMethod>.poster.png per test
 ```
 
@@ -68,7 +68,7 @@ See `docs/ui-testing-vm.md` for how the switch works.
 non-terminal view Pane; `export-ui-screenshots.sh` writes them out:
 
 ```bash
-tools/export-ui-screenshots.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir]
+tools/export-ui-screenshots.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir] [prefix]
 # -> <run-id>/screenshots/gallery.<view>.<large|narrow>.<light|dark>.png
 ```
 

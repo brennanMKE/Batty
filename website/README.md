@@ -178,7 +178,7 @@ Pulled from the repo's `Artwork/` directory:
 | `batty-icon-glow.png` | `Artwork/AppIcon-glow1.png` |
 | `batty-logo.png`      | `Artwork/BattyLogo.png` |
 | `batty-projects-icons.jpg` | The home page picture with the symbols-only Sidebar, 1800x1155; also the repo README screenshot |
-| `batty-projects-names.jpg` | The same window with Session names, same size; the home page's other option |
+| `batty-projects-names-2.jpg` | The same window with Session names, same size; the home page's other option. `make-hero.sh build` writes it as `batty-projects-names.jpg`; rename it when the deployed picture changes |
 | `batty-projects-phone.jpg` | A narrower window, 880x1020, shown on screens up to 600 px wide |
 | `batty-social-projects.jpg` | 1280x640; the home page's link preview (`og:image`) |
 | `batty-social.png`    | The user's earlier social image, 1280x640. Unused by the site; kept until GitHub's social preview, which the user uploads by hand, is replaced |
