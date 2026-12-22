@@ -176,6 +176,31 @@ Every open Batty issue about Belfry, remote terminals, paired servers or remote 
 Not in it: #0931 (TUI views, its own 1.8.0 track, which works on a server too), and the 1.6.0
 Prod packaging (#0837, #0838, #0839), already resolved.
 
+## Milestone: Remote parity (2026-12-22)
+
+User direction (2026-12-22): a channel that passes data both ways, so a remote terminal behaves as
+if it ran on the Mac the user is looking at, and a change made from it (such as saving the Session
+as a Project) shows there at once. Plan: `docs/design/remote-parity.md`. Umbrella: #1035. Issues
+carry `| **Milestone** | Belfry remote terminals / Remote parity |`, so both lists find them
+(`grep -l 'Remote parity |' issues/*.md`).
+
+The rule: what you see belongs to the Mac you are looking at; what runs belongs to the computer it
+runs on. In a remote terminal `batty` talks to the Batty showing that terminal, or it fails and
+says why.
+
+| Step | Issues, in order | Needs Belfry | Notes |
+|---|---|---|---|
+| P0 Stop the wrong Mac (1.6.x) | #1036, #1037, #1038, #1040, then #1039 | no | #1036, #1037, #1038 and #1040 can run in parallel; #1039 lands after #1036 and #1037 (same files). Cherry-pick to `release/1.6`. |
+| P1 Channel, against fakes (1.7.0) | #1041, then #1042 and #1043, then #1044; #1045 after #1039 and #1041 | no | Invisible and inert until a server lists `batty/1` |
+| P2 Verbs (1.7.0) | #1046, #1047, #1048, #1049, #1050, #0986 | no | Each after #1044 and #1045; parallel with care in the handler file |
+| P3 Belfry binding (1.7.0) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
+| P4 Two-Mac tests | #0989, #0990, #0991, #0993, #0994, #0997, and the checklist in #1054 | Belfry 0187 for the channel rows | The user runs them with Beta builds |
+| Later (1.8.0) | #1055, the client side of #0992 | not filed | |
+
+Belfry (its repo): 0187 is the channel, waiting for the user's confirmation there; the changes
+Batty asks to its outline are in the design, section 7. 0182's change events serve #1021's live
+updates. If 0187 slips, 1.7.0 ships P0 and whatever of P1 and P2 is ready, inert.
+
 ## Milestone: Bring your own server (2026-12-21)
 
 User decision, for 1.8.0: a developer without a spare Mac rents a Linux or macOS server directly

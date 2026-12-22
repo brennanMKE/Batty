@@ -1,0 +1,358 @@
+# Remote parity: a remote terminal behaves as if it ran on the Mac you are looking at
+
+Status: **plan, 2026-12-22.** Milestone "Remote parity" (issues #1036 to #1055, with #1035 as its umbrella). The Belfry side is Belfry issue 0187, which waits for the user's confirmation in the Belfry session. Nothing here is built. Code was read at Batty `4f2e9ce3b8` and Belfry `d4c1d59`; nothing was run.
+
+## What the user asked for (2026-12-22)
+
+- "We need the `batty` command to know when it is run from a Belfry remote terminal. Then we need to be able to pass data between the client and host."
+- "If we define a channel to pass the data back and forth that can make the client running a remote terminal behave like it is running directly on the host. The BROWSER fix was one way to go. But there are more actions which need to be adapted, like saving a session as a project and having the change immediately reflected in Batty like an edit on a project done locally also shows that change right away."
+
+**The goal.** For the person and for an agent, a remote terminal in Batty behaves as if it ran on the Mac they are looking at, wherever that is safe, and it never silently acts on the wrong Mac.
+
+**Words.** The **client** is the Batty the user is looking at (in `Concepts.md`: this Mac). The **host** is the computer the terminal runs on (a Paired Server). A **remote terminal** is a shell with `BELFRY_TERMINAL_ID` set and no `BATTY_*` (`BelfryTerminalContext`, #0988). The **controller** is the one client that may type into a terminal; other clients watch.
+
+## 1. The model
+
+### One rule
+
+> **What you see belongs to the Mac you are looking at. What runs belongs to the computer it runs on.**
+
+- **Seen:** Sessions, Tabs, Panes and views; names, colors, symbols, backgrounds and themes; notifications, bells and Reminders; the Project list and the Project Editor; the browser and the clipboard. These belong to the client.
+- **Runs:** processes, files, folders, git, dev servers, the agent's own configuration. These belong to the host.
+
+A second rule follows from it and has no exceptions:
+
+> **In a remote terminal `batty` talks to the Batty that controls that terminal, or it fails and says why. It never falls back to another Batty.**
+
+Acting on the host's own Batty is still possible, but only when asked for by name (`--on host`, 1.7.0).
+
+### Which Mac each action belongs to
+
+| Kind of action | Belongs to | How it gets there |
+|---|---|---|
+| Who and where am I: `id`, `list`, `session info` | Client, for this terminal's own Session only | The channel |
+| Tell the user: `notify`, bells, Reminders | Client | The terminal's own output today; the channel from 1.7.0 |
+| The Session's look and names: rename, color, symbol, background, theme | Client | The channel, confirmed by the user |
+| Save or change a Project from this Session | Client (which writes to wherever the Project is stored) | The channel; the Project Editor opens and the user saves |
+| Show something: a status view, a new Pane or Tab for a terminal | Client shows it; the data or the terminal stays on the host | The channel; views read the host through Belfry's data services (#0972), terminals are created on the host |
+| Open a link | Client's browser | `open/1` (done, #1000) |
+| Run something: dev servers, commands, files, `agent install` | Host | Nothing to relay. Replies name the host. |
+| Batty's own state on the host (its Projects, its Sessions) | Host, only with `--on host` | The host's Batty, as today |
+| Close, focus, read other terminals, the Bell Feed, Settings, pairing | Nobody from a remote terminal | Refused with one sentence naming what to use |
+
+### How the CLI and MCP choose
+
+One mechanism, three parts:
+
+1. **One table.** Every verb has one entry in a single table in `BattyCLICore` (#1039): `client`, `host`, `local` (needs no app) or `refused` (with the sentence to print). Today this is spread over five places (`AppConnectDance.resolveEndpoint`, `refuseInRemoteTerminal`, `IDCommand`, `pingLine`, and `new`, which checks nothing). A test fails when a verb in `batty capabilities` has no entry.
+2. **One router.** Before a verb contacts anything, the router reads the table. Outside a remote terminal nothing changes. Inside one, `client` verbs go to the channel, `host` verbs go to the host's Batty with the existing warning line, `refused` verbs exit 1.
+3. **One channel.** A `client` verb becomes one request with one answer (section 2). There is one transport, Belfry's `batty/1` request. One verb, `notify`, also has a one-way route that needs no Belfry change (section 5).
+
+The MCP server runs each tool as a child `batty`, so it gets the same behavior with no second implementation. In a remote terminal it lists only the tools whose verbs work there (#1039, #1052), which also removes the hints that contradict the remote note.
+
+**Until the channel exists, a `client` verb is refused** (the rule #0987 already set). The table makes that one line per verb, and turning a verb on later is a one-line change.
+
+## 2. The channel
+
+### How a request travels
+
+```
+agent or person            host                          client (the Mac you look at)
+batty <verb>  ──► Belfry local socket ──► belfry-host ──► the controller's stream ──► Batty
+  (remote terminal)   POST …/request        kind batty/1      clientRequest              the Tab it arrived on
+       ◄── exit code, text or --json ◄── answer ◄────────── clientReply ◄──────────── check, ask, do, answer
+```
+
+1. The CLI sees a remote terminal and a `client` verb. It builds a request and sends it to the host's Belfry over `BELFRY_SOCKET`, for the terminal in `BELFRY_TERMINAL_ID`. The host needs no running Batty.
+2. Belfry passes it, unread, to the one client that controls the terminal and listed `batty/1` when it attached.
+3. Batty receives it **on the stream of one Tab.** That Tab, its Session and its server are the target. The request can't name another.
+4. Batty checks the request against its allowlist, asks the user if the verb needs it, performs it with the same code a local `batty` uses, and answers.
+5. The CLI prints the usual text or `--json` and exits with the usual codes. Every reply says which Mac answered.
+
+### Wire format (Batty's part; Belfry carries it unread)
+
+Belfry's kind is `batty/1`. The body is JSON of at most 16 KiB each way.
+
+Request:
+
+```json
+{"v": 1, "id": "5F0C…", "verb": "project.create", "args": {"fromSession": true, "name": "FamilyHelpDesk", "color": "teal"}, "cli": "1.7.0"}
+```
+
+Answer:
+
+```json
+{"v": 1, "id": "5F0C…", "status": "ok", "result": {…}, "message": "Saved as Project FamilyHelpDesk.", "app": "Batty/1.7.0", "mac": "MacBook"}
+```
+
+- `verb` is the CLI verb path with dots (`session.rename`, `pane.split`, `notify`, `id`). `args` uses the same names as the verb's `--json` and MCP parameters.
+- `status` is one of `ok`, `declined`, `waiting`, `unsupported` (this client doesn't know the verb), `invalid` (a field was refused; `message` names the field, never its value), `off` (the per-server setting is Never), `failed`.
+- `result` is the same JSON the verb prints locally with `--json`, less the fields the trust rules remove.
+- `hello` is a verb that returns the verbs this client accepts and whether each one asks. The CLI and `batty capabilities` use it to say what works here.
+
+**Versioning** follows Belfry's compatibility rule (#0998):
+
+- `batty/1` names the envelope. New verbs, new `args` and new `result` fields are additive; both sides ignore fields they don't know. An unknown verb answers `unsupported` for that verb only.
+- A change that breaks the envelope is `batty/2`, served beside `batty/1`.
+- Nothing compares app versions. `cli` and `app` are for messages to people.
+
+### Trust
+
+**The host is untrusted.** Any program in the terminal can send a request: the agent, a build script, something the agent was tricked into running, or an intruder on the host. Belfry can prove the request came from a process in that terminal's session, not which program it was. So the client decides everything.
+
+- **An allowlist, not a relay.** Batty accepts only verbs and fields it lists, each with a type and a limit. A request is never handed to `AppXPCService.perform` or any general handler. The handler is new code that calls the same store methods the local verbs call.
+- **The target is fixed.** The Session is the one holding the Tab the request arrived on. Ids in a request are accepted only if they belong to that Session.
+- **Three classes of verb:**
+
+| Class | Verbs | Under Ask First (default) |
+|---|---|---|
+| **Tell** | `hello`, `id`, `list`, `session info`, `notify` | Done without asking. `notify` gives a program nothing new: it can already ring through its terminal's output. |
+| **Show** | `pane split --view`, showing a terminal of the same host in a new Pane or Tab | Asked each time (see decision 3) |
+| **Change** | `session rename`, `session set`, `tab rename`, `background apply`, `session remind`, `session mute`, `project create --from-session`, `project edit` of this Session's own Project | Asked each time. Saving a Project opens the Project Editor, and nothing is stored until the user clicks Save. |
+
+- **Never, whatever the setting:** run a command on the client; read or send its files, terminal contents, clipboard or Bell Feed; accept a file path or image URL from the request; type into a terminal; change Settings or pairing; close or focus anything; see or change another Session, or Tabs that aren't on this server; accept startup commands for a Project.
+- **Answers reveal little.** `id`, `list` and `session info` cover this Session only. Tabs of this Mac or of another server appear as a count, without titles, folders or ids. `off`, a dismissal and a timeout all read as "declined" to the program. Messages name no path on the client.
+- **Limits.** Batty enforces its own size and rate limits as well as Belfry's, strips control and bidi characters from every string it will display, and never logs request contents (the verb, the Tab and the status only).
+- **A switch per server.** Settings › Remote Terminals, on the server's row beside **Links from programs**: **Requests from programs**, with **Ask First** (default) and **Never**. The row shows only for a server that lists `batty/1`.
+
+### Confirmation
+
+- **The offer** is a small popover on the requesting Tab's chip, like the link offer (`RemoteLinkOfferView`). It names the server and the action in plain words, shows what will change (old and new name, the color, the picture), and shows the program's name as a claim: "cameron: a program (claude) wants to rename this Session to "Help Desk". **Allow** / **Don't Allow**."
+- It never takes focus, never opens a window by itself and never covers the terminal. A Tab that isn't visible shows a mark on its chip; the offer opens when the user goes there.
+- **One offer per Tab at a time.** A second Change request while one is waiting is answered `waiting` at once.
+- **Saving a Project:** the offer's button is **Review…**, which opens the Project Editor on a draft. Save stores it; Cancel declines. Shared is shown as requested, not applied until Save.
+- **Progressive disclosure.** Nothing appears unless a program in the user's own remote terminal asks, the server offers `batty/1`, and Remote Terminals is on. The setting lives in Settings; there is no prompt to turn anything on.
+
+### Timeouts
+
+| Stage | Limit | Result |
+|---|---|---|
+| Client says `received` | 10 s (Belfry) | `noAnswer`: "the Batty showing this terminal didn't answer" |
+| Tell verbs | Answered at once | |
+| The user decides | Batty answers `waiting` after 100 s, inside Belfry's 120 s | "Waiting for the user in Batty on MacBook." The offer or editor stays open; the CLI never claims it was done. |
+| The CLI or MCP call is cancelled | Belfry tells the client (asked of Belfry, section 7) | The offer is withdrawn |
+
+### Errors
+
+Every failure is one line on stderr, a non-zero exit, and the same fields in `--json`. The CLI does not retry and does not fall back.
+
+| Case | What the CLI says |
+|---|---|
+| No client controls the terminal, or it only watches | "No Batty controls this terminal." |
+| The client's Batty doesn't list `batty/1` | "Batty on the Mac showing this terminal can't take requests (it lacks batty/1). Update it, or ask the user to …" with the menu item for that verb |
+| The host's Belfry doesn't have the route | "Belfry on cameron can't pass requests to Batty (it lacks batty/1). Update it." |
+| The setting is Never, the user said no, or the offer timed out | "Declined in Batty on the Mac showing this terminal." |
+| The client doesn't know the verb | Fails for that verb only, naming it |
+| Belfry's limit (one pending, 20 a minute) | "Another request from this terminal is waiting for the user." or "Too many requests; try again in N s." |
+| The connection drops before the answer | "No answer; it may have been done." Each request carries an id, and the client keeps recent ids so a repeat with the same id isn't done twice. |
+| `batty` on the host is older than the channel | Behaves as 1.6.x: refuses or warns (#1036) |
+| The host has no Batty, or runs Linux | `belfry request batty/1` can send the same JSON; `batty` isn't needed (1.8.0 documents it) |
+
+### Observers, two Macs, reconnects
+
+- **Only the controller gets requests.** A Mac that is watching never does, and its Batty doesn't list `batty/1` on an observer attach (as for `open/1`).
+- **Two Macs.** The request goes to whichever controls the terminal now. Take Control on the other Mac moves later requests there.
+- **Control moves or the stream drops while an offer is open.** Batty withdraws the offer and Belfry answers the program `noAnswer`. If the user already clicked Review…, the Project Editor stays and Save still works, because it is now the user's own action; the program just isn't told.
+- **Reconnect.** A new attach lists `batty/1` again. Belfry never replays a request, so nothing is asked twice. Batty forgets pending offers when a Tab's connection leaves live.
+- **The host Mac's own Batty** controlling a Belfry terminal on the same Mac (#1034) is simply the controller. The rule gives the right answer with no special case.
+
+## 3. Live results
+
+**The change is made by the Batty the user is looking at, through the same code as a local change, so it shows at once.** There is nothing to sync and nothing to poll.
+
+| Change asked from the remote terminal | Code path on the client | Shows |
+|---|---|---|
+| Project saved from the Session | Project Editor Save → `ProjectStore` → `applyProjectSave` and `linkSession` | Sidebar, pickers and the open Session at once, as a menu save does |
+| Project edited | `applyProjectSave(previous:saved:)` | Symbol, name, color, background and theme of every open Session of that Project at once; layout on the next open, as locally |
+| Session renamed, color, symbol, background, theme | The same `AppStateStore` mutators the local verbs call | At once |
+| Tab renamed | The Tab's title, and the terminal's `description` on the host as today | At once, and on other Macs watching |
+| `notify`, Reminders | Bell Feed row and Reminder on the requesting Tab and Session | At once |
+| Pane or view opened | The Session's layout | At once; a view reads the host over the data connection |
+
+The answer carries the resulting state (for a Project, its look and where it is stored), so the agent can check what it got without a second call.
+
+**Where a Project is stored** decides who else sees the change:
+
+- **This Mac:** only this Mac.
+- **Shared:** other Macs through iCloud, as today.
+- **On the host (#1021, 1.7.0):** the client writes it to Belfry's store; other Macs, and the client itself after `belfry project` changes it on the host (#1025), learn through the store's change events (Belfry 0182) while a picker or a Session of that Project is open. #1021 gains that acceptance criterion.
+
+**Already live without the channel:** a Tab's name follows the terminal's `description`, `belfry attention` shows under Needs You, and bells and OSC 9 notifications in the terminal's output reach the client's Tab.
+
+## 4. Every verb, tool, variable, hook and terminal behavior
+
+MCP tool names are the verb paths with underscores and behave as their verbs. "Refused" always means exit 1 with one sentence naming what to use.
+
+### Verbs
+
+| Verb | Today in a remote terminal (verified in code) | Target | Issue |
+|---|---|---|---|
+| `id` | Refused, no alternative named | Client: this Tab's ids, the server's name and the Mac that answered | #1042 |
+| `list` | Refused | Client: this Session's Panes and Tabs; others as a count | #1042 |
+| `session info` | Warns, host's focused Session | Client: this Session | #1042 |
+| `notify` | Warns, host's Bell Feed | Client. 1.6.x: through the terminal's output. 1.7.0: the channel, falling back to the output | #1037, #1046 |
+| `session remind`, `reminder list`, `reminder cancel` | Warns, host's Reminders | Client: this Session's Reminders only | #1050 |
+| `session mute`, `unmute` | Warns, host | Client: this Session | #1050 |
+| `bell list`, `clear`, `jump` | Warns, host's Bell Feed | Refused (the Bell Feed shows other Sessions) | #1039 |
+| `session rename`, `session set` | Warns, host's focused Session | Client, asked | #1048 |
+| `tab rename` | Warns, host | Client, asked | #1048 |
+| `background list` | Refused | Client: the picture sets' names only | #1048 |
+| `background apply` | Refused | Client, asked | #1048 |
+| `project create --from-session` | Warns, saves the **host's focused Session** and links it | 1.6.x: refused, naming the menu item. 1.7.0: client, in the Project Editor | #1036, #1047 |
+| `project create` (other forms), `project edit` | Warns, host's Projects | 1.6.x: refused. 1.7.0: `edit` of this Session's own Project on the client, asked; anything else only with `--on host` | #1036, #1047, #1045 |
+| `project list`, `project open` | Warns, host's Projects; opens on the host's screen | Refused; `--on host` for the host's own. Listing the client's Projects is never allowed. | #1039, #1045, #0994 |
+| `pane split --view` | Warns, a local view in the host's Batty | Client: a view beside this Tab that reads the host | #1049 |
+| `pane split`, `tab new` (a terminal) | Warns, host's Batty | Client shows a new terminal created on the host | #0986 |
+| `pane split --command`, `--wait`, `--notify` | Warns, a Pane the user can't see | Client shows it; the command runs on the host; waiting and output through `belfry wait` and `belfry output` | #0986, #0993 |
+| `pane wait`, `state`, `output` | Warns, needs a host Pane id | For terminals this terminal opened through the channel: forwarded to the `belfry` verbs on the host. Otherwise refused. | #0993 |
+| `pane close`, `tab close` | Warns, host | Refused, except what this terminal opened (later) | #1039, #0989 |
+| `pane focus`, `hide`, `show`, `tab focus`, `session focus`, `session close` | Warns, host | Refused (`notify` is how to get attention) | #1039, #0989 |
+| `new`, bare `batty <path>` | **No warning; starts Batty on the host** | 1.6.x: warns and never starts Batty. Then refused, with `--on host` | #1036, #1039 |
+| `server …` | Warns, host's Batty | Host (the process belongs there). The reply gives a URL the client can open. | #0992 |
+| `remote …` | Warns, the host Batty's own Paired Servers | Refused, naming the `belfry` verb | #1039, #0997 |
+| `status`, `ping` | Labeled as the host's | Host; with the channel they also say whether a client answers | #1045 |
+| `capabilities` | Local | Local; marks each verb `client`, `host` or `refused` in a remote terminal | #1039 |
+| `agent context`, `agent install`, `mcp` | Local | Local; texts follow the table | #1039, #1052 |
+
+### Environment, hooks and guidance
+
+| Item | Today | Target | Issue |
+|---|---|---|---|
+| `BELFRY_TERMINAL_ID`, `BELFRY_HOST` | Read for detection (#0988) | Unchanged | |
+| `BELFRY_SOCKET`, `BELFRY_STATUS_SECRET` | Not read by Batty | Read by the CLI's transport only | #1051 |
+| `BATTY_SESSION_ID`, `BATTY_TAB_ID`, `BATTY_PANE_ID` | Never set in a remote terminal | **Stay unset.** Ids come from `batty id`; a variable would be stale after Take Control on another Mac. | |
+| `BROWSER` | Set by belfry-host to its CLI (`open/1`) | Unchanged | #1000 (closed) |
+| SessionStart hook, `batty agent context` | Prints the remote note; names nothing to do instead | Names what works here, from the table | #1036, #1052 |
+| MCP instructions | Remote note, then every usual hint, including two that are wrong there | Only hints for tools that work in a remote terminal; a size test for the remote text | #1036, #1039 |
+| `SKILL.md`, Help, website | Recommend `project create --from-session`; exception far below | The rule in one paragraph, then the table | #1036, #1054 |
+
+### Terminal behaviors
+
+| Behavior | Today | Target | Issue |
+|---|---|---|---|
+| ⌘-click a web link | Opens in this Mac's browser | Right | |
+| A program opens a link (`$BROWSER`) | This Mac, per server setting (default Open Automatically) | Right. macOS `open <url>` on the host ignores `BROWSER` and still opens there; documented. | #1000 (closed) |
+| A sign-in that redirects to the host's `localhost` | Can't finish on this Mac | Not in this milestone (needs port forwarding); documented | |
+| ⌘-click a `file:` link or a path | **Opens the same path on this Mac**, which is the wrong file or none | Never open a local file from a remote Tab. Copy the path instead; later, reveal it in a remote view. | #1040 |
+| Clipboard write by a program (OSC 52) | This Mac's clipboard, with the same confirmation as a local Tab | Right | #0974 covers copying out of Codex |
+| Bell, OSC 9 and OSC 777 notifications | Reach the client's Tab and Bell Feed like a local Tab's | Right; `batty notify` uses this in 1.6.x | #1037, #1008 |
+| Title, working folder (OSC 7) | Applied to the Tab; the folder is the host's path | Right. Used to fill in the server's folder when saving a Project. | #1038 |
+| Drop a file from this Mac on a remote Tab | Pastes this Mac's path, which doesn't exist on the host | Say so instead of pasting a wrong path; copying the file there is a later decision | #1055 |
+| Dev server started in the terminal | Runs on the host; this Mac has no list and often no route | Host; the client can open a tailnet or LAN URL. Listing on the client is later. | #0992 |
+| Save Session as Project from the menu | Right Session, but no server filled in, so the Project opens local shells | Fills in Remote, Remote folder and Open on | #1038 |
+
+## 5. What ships when
+
+### 1.6.x, with no Belfry change (start now)
+
+| Issue | What | Why first |
+|---|---|---|
+| #1036 | Refuse `project create` and `edit`; `new` warns and never starts Batty; correct the hints | Stops the one case that silently saved and changed the wrong Session |
+| #1037 | `batty notify` reaches the Mac you are looking at | The first verb that works as if local, within days, with any Belfry |
+| #1038 | Save Session as Project fills in the server | Makes the menu route (what refusals point to) produce a working Project |
+| #1040 | ⌘-click on a file path in a remote Tab no longer opens a local file | A wrong-Mac action by the person, not an agent |
+| #1039 | One table for every verb; MCP lists only what works | The base for everything later; ends the conflicting texts |
+
+**How `notify` works without the channel.** In a remote terminal the CLI writes an OSC 777 (title and body) or OSC 9 notification to its controlling terminal (`/dev/tty`). It travels in the terminal's output to the client, which already handles it as it would from any program: a Bell Feed row on the right Tab and a system notification under the user's settings. It is one way, so the CLI reports "sent", not "shown". It needs no new trust: any program can already do this.
+
+### Buildable now on `main` for 1.7.0, tested with a fake channel
+
+#1041 (request and answer types), #1042 (Tell verbs), #1043 (the per-server setting), #1044 (the offer), #1045 (the CLI router and `--on host`), then the verbs: #1046, #1047, #1048, #1049, #1050, #0986. None of these needs Belfry 0187 to be written or unit-tested: the app handler takes a request and a Tab, and the CLI talks to a transport protocol with a fake behind it. With no server listing `batty/1`, all of it is invisible and inert, so no feature flag is needed beyond the existing remote gate.
+
+### Needs a Belfry release with 0187
+
+#1051 binds both ends to Belfry: the gateway lists `batty/1` on a controller attach and relays the frames, the CLI sends over the local socket, and Batty re-pins Belfry. Then #1052 (MCP), #1053 (UI tests through the scripted gateway), #1054 (docs and the two-Mac checklist) and the re-scoped test issues #0989 to #0994 and #0997.
+
+### 1.7.0 and later
+
+- **1.7.0:** the channel with the Tell verbs, `notify`, `project create --from-session`, the look and names, status views, Reminders, and showing a terminal. Remote terminals are on by default in 1.7.0 (#1001), so every Project verb must be right by then.
+- **Later (1.8.0):** `server` verbs listing on the client (#0992), file drops (#1055), requests from a Linux host without `batty` (`belfry request`, with #1025), closing what a terminal opened.
+
+## 6. Risks, tests, and what to cut
+
+### Risks
+
+| Risk | Answer |
+|---|---|
+| A program on the host abuses the channel | The allowlist, the fixed target, asking for every change, the Never switch, and no verb that reads the client. The worst a Tell verb gives is this Session's own layout and names. |
+| Offer fatigue: an agent that renames and recolors asks five times | One offer can carry one request only. If dog-fooding shows it is too much, decision 3 adds "Allow for this Session". Not in the first cut. |
+| The user wants more than the limits allow | Listed under "Where the goal needs more". |
+| Belfry 0187 isn't approved or slips | 1.6.x work and the refusals stand alone; 1.7.0 can ship without the channel (as #1035 question 8) |
+| MCP size budgets are at their caps | No new parameters on existing tools except `on` on the few with a real choice; the remote list is shorter than the local one and gets its own budget test |
+| An MCP host that gives up before 120 s | Batty answers `waiting` at 100 s; #1052 measures the common hosts and lowers it if needed |
+| `/dev/tty` unavailable, or `tmux` on the host swallowing the notification | `notify` says it couldn't reach the terminal and exits non-zero; Help names tmux passthrough |
+| Two wrong-Mac classes remain | `--on host` is the only way to the host's Batty, and the table test keeps new verbs from skipping the decision |
+
+### Where the goal needs more than the offered limits
+
+1. **Reminders and mute** change something on the client. They are classed Change and asked each time, which makes a Reminder clumsy. They could be Tell, since a Reminder is a notification with a delay.
+2. **Status views** are asked each time under the default. "Allow views from cameron" would match local use, where an agent splits Git Status freely.
+3. **`pane wait`, `state` and `output`** for terminals the request opened are answered by the host's `belfry` verbs, not by the client, so the client never sends terminal contents back.
+4. **Focus** is never given. An agent that wants the user to look uses `notify`.
+5. **Listing or opening the client's Projects** stays refused. An agent can save and edit this Session's own Project only.
+
+### Tests
+
+- **Unit, with a fake channel.**
+  - The table: every capabilities verb has an entry; each class behaves as declared with and without `BELFRY_*` and `BATTY_*`.
+  - The allowlist: unknown verbs and fields, oversized values, control characters, paths, URLs and startup commands are refused or dropped.
+  - The target is the requesting Tab's Session even when another is selected; ids from another Session are refused.
+  - `list` shows nothing about local Tabs beyond a count.
+  - Nothing is stored before Save; one answer per request, also when the Tab closes, control moves or the stream drops.
+  - Never, watching-only and an old client refuse; the CLI never contacts the host's Batty after a failed client request.
+  - Timeouts and rate limits run through the injected clock (no sleeps, `AGENTS.md`).
+  - End to end in process against `BelfryServer` (as `GatewayBelfryEndToEndTests` does for `open/1`) once 0187 is pinned.
+- **VM UI tests** (#1053): `UITestGateway` gains a scripted request frame, missing since #1000. Tests cover the offer on the chip, Allow and Don't Allow, the withdrawn offer, and Review… opening the Project Editor with the draft and the Sidebar showing the Project after Save.
+- **Two-Mac checklist for the user** (#1054), MacBook looking at cameron:
+  1. `batty id` prints this Tab, and names the MacBook.
+  2. `batty notify "done"` rings on the MacBook's Tab.
+  3. Ask the agent to save the Session as a Project with a color and a picture: the offer appears, Review… opens the editor with cameron filled in, Save shows it in the Sidebar at once.
+  4. `batty session rename X`: the offer, then the Sidebar changes.
+  5. `batty pane split --view git-status`: a view of cameron's repository opens beside the Tab.
+  6. Set the server to Never: each of the above is declined, and nothing happens on cameron's Batty.
+  7. Watch from a second Mac: it gets no offers. Take Control there: it does.
+  8. Quit Batty on the MacBook and run `batty id`: "No Batty controls this terminal."
+
+### What I would cut, in this order
+
+1. Remembering request ids to avoid doing a repeat twice (the CLI never retries by itself).
+2. `background list` and `apply` over the channel (the Project Editor already offers pictures).
+3. `session mute` and Reminder listing.
+4. `--on host`: keep the host's Batty unreachable from a remote terminal until someone needs it.
+5. Showing a terminal (#0986) if Belfry's `show/1` comes first.
+
+Not to cut: #1036 to #1039, the Tell verbs, `notify`, and saving a Project. They are the field report.
+
+## 7. Belfry work (sent to its agent; nothing here changes Belfry)
+
+Belfry 0187 is the channel. Changes asked to its outline:
+
+1. **Accept the status secret as well as the control secret,** as `open/1` does, and tell the client which was used. Shells get `BELFRY_STATUS_SECRET` by default and the control secret only when the creator exports it, so with control only, `batty` would fail in almost every terminal. The session check (`getsid`) is the real gate.
+2. **Frames.** Reuse `clientRequest` (17) and `clientReply` (18): the request gains `body` (JSON) and `requester {pid, name, secret}`; the reply gains `body`, and the answers `received` and `done`. Batty's own status travels inside `body`.
+3. **Tell the caller which stage failed:** no `received` within 10 s (`noAnswer`), or received but no final answer within `wait` (a new answer, `pending`), so the CLI can say "waiting for the user" truthfully.
+4. **Cancel.** When the caller goes away (the CLI is interrupted, an MCP call is cancelled) or `wait` runs out, send the client a cancel for that id, so the offer is withdrawn.
+5. **Pending limit.** One request waiting for `received` at a time, and up to four that the client has acknowledged. With one in total, an agent can't run `batty id` while an offer is open.
+6. **The controller route** (`GET …/controller`) as outlined, so the CLI can say which side lacks `batty/1` before sending.
+7. **Ask the user:** `show/1` (0160) or a `batty/1` verb for showing a terminal. Batty can do it either way; one built path is enough for 1.7.0 (decision 5).
+
+Already filed in Belfry and still needed here: 0182 (the store's change events, for live Host Projects), 0160 if decision 5 goes that way. No Belfry change is needed for the 1.6.x issues.
+
+## 8. Decisions for the user (recommended defaults in bold)
+
+1. **Confirm in the Belfry session that the channel replaces "show a terminal or open a link, and nothing else"** (Belfry 0187). **Yes, within the trust rules of section 2.** Building #1051 waits for this; nothing else does.
+2. **Per-server default: Ask First or Never?** **Ask First.** With Never the feature looks broken, and Tell verbs change nothing.
+3. **Should views, Reminders and look changes be allowed without asking, per server?** **Not in the first cut; ask each time,** then add "Allow for this Session" if dog-fooding shows the offers are too many.
+4. **Should filling in the server when saving (#1038) ship in 1.6.x?** **Yes.** #1035 recommended 1.7.0, but a Project saved from a remote Session today opens local shells, which is a bug, and #1036's refusal sends agents to that menu item. It follows #1033 question 8 where they meet.
+5. **Showing a terminal: Belfry's `show/1` or a `batty/1` verb?** **A `batty/1` verb first,** so 1.7.0 needs one Belfry feature, and `show/1` later for other clients.
+6. **`--on host`: in 1.7.0 or not at all for now?** **1.7.0, with the channel,** for `project list`, `open`, `create`, `edit` and `new`.
+7. **May `batty notify` ring without asking?** **Yes.** A program can already do it through the terminal.
+8. **Milestone row.** Issues here carry `Belfry remote terminals / Remote parity`, so both lists find them. **Keep both.**
+
+## Defaults chosen without asking
+
+- The milestone is named Remote parity, and #1035 is its umbrella; #0987 stays the umbrella for dog-fooding.
+- `BATTY_*` is never set in a remote terminal.
+- Verb names on the wire are the CLI paths with dots; `hello` lists them.
+- Batty answers `waiting` at 100 s.
+- The offer never opens a window; Review… does.
+- Issues were filed by this session at the user's request, not by an Opus filer.
