@@ -52,7 +52,14 @@ public final class AgentIntegrationModel {
     }
 
     @Sendable nonisolated static func liveInstaller() -> AgentGuidanceInstaller {
-        let environment = ProcessInfo.processInfo.environment
+        var environment = ProcessInfo.processInfo.environment
+        guard UserDataFolders.isBatty() else {
+            let home = UserDataFolders.home()
+            environment["HOME"] = home.path
+            // Each of these can point an agent's folder back at the user's own.
+            for key in ["XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"] { environment[key] = nil }
+            return AgentGuidanceInstaller(homeDirectory: home, environment: environment, commandRunner: AgentGuidanceInstaller.processRunner)
+        }
         let home = environment["HOME"].map { URL(filePath: $0, directoryHint: .isDirectory) } ?? FileManager.default.homeDirectoryForCurrentUser
         return AgentGuidanceInstaller(homeDirectory: home, environment: environment, commandRunner: AgentGuidanceInstaller.processRunner)
     }

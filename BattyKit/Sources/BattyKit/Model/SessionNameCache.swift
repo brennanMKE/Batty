@@ -101,6 +101,8 @@ public final class SessionNameCache {
     private let temporaryDirectory: String
     @ObservationIgnored private var pendingSaveTask: Task<Void, Never>?
 
+    /// Without a `fileURL` nothing is loaded or saved. The app passes
+    /// `canonicalFileURL()`.
     public init(
         fileURL: URL? = nil,
         fileManager: FileManager = .default,
@@ -114,14 +116,9 @@ public final class SessionNameCache {
         self.temporaryDirectory = temporaryDirectory
         self.debounce = debounce
         self.clock = clock
-        let resolvedURL: URL?
-        if let fileURL {
-            resolvedURL = fileURL
-        } else {
-            resolvedURL = try? Self.canonicalFileURL(fileManager: fileManager)
-        }
-        self.fileURL = resolvedURL
-        self.entriesByPath = Self.loadFromDisk(fileURL: resolvedURL, fileManager: fileManager, home: homeDirectory, temporaryDirectory: temporaryDirectory)
+        UserDataFolders.checkNotRealUserData(fileURL, "SessionNameCache")
+        self.fileURL = fileURL
+        self.entriesByPath = Self.loadFromDisk(fileURL: fileURL, fileManager: fileManager, home: homeDirectory, temporaryDirectory: temporaryDirectory)
     }
 
     /// This app's own Application Support directory name, derived from
@@ -147,9 +144,10 @@ public final class SessionNameCache {
 
     public static func canonicalFileURL(
         fileManager: FileManager = .default,
-        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        processBundleIdentifier: String? = Bundle.main.bundleIdentifier
     ) throws -> URL {
-        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+        guard let appSupport = UserDataFolders.applicationSupport(fileManager: fileManager, processBundleIdentifier: processBundleIdentifier) else {
             throw SessionNameCacheError.applicationSupportUnavailable
         }
         let dir = appSupport.appendingPathComponent(resolvedDirectoryName(bundleIdentifier: bundleIdentifier), isDirectory: true)

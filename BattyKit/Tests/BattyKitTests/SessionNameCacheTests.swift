@@ -590,4 +590,25 @@ struct SessionNameCacheSymbolTests {
         #expect(cache.hasRememberedSymbol(forPath: widget))
         #expect(cache.snapshot().first?.lastUsedAt == before)
     }
+
+    @Test func nilMeansNoFile() {
+        let path = "/Users/test/Developer/NoFile-\(UUID().uuidString)"
+        let cache = SessionNameCache(fileURL: nil, debounce: .zero)
+        cache.record(path: path, name: "NoFile")
+        cache.save()
+        #expect(cache.url == nil)
+        #expect(cache.lookup(path: path) == "NoFile")
+        #expect(SessionNameCache(fileURL: nil).entryCount == 0)
+        #expect(SessionNameCache().entryCount == 0)
+    }
+
+    @Test func aDefaultAppStateStoreHasNoNameFile() {
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let store = AppStateStore(preferences: testDefaults.defaults)
+        store.nameCache.record(path: "/Users/test/Developer/DefaultStore", name: "Default store")
+        store.nameCache.save()
+        #expect(store.nameCache.url == nil)
+        #expect(AppStateStore(preferences: testDefaults.defaults).nameCache.entryCount == 0)
+    }
 }

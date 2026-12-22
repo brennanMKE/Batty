@@ -42,12 +42,13 @@ actor BackgroundCatalogCache {
     nonisolated let root: URL
 
     init(root: URL) {
+        UserDataFolders.checkNotRealUserData(root, "BackgroundCatalogCache")
         self.root = root
     }
 
-    nonisolated static func defaultRoot() -> URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let bundleID = Bundle.main.bundleIdentifier ?? ServiceNames.appBundleIdentifier
+    nonisolated static func defaultRoot(processBundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URL {
+        let caches = UserDataFolders.caches(processBundleIdentifier: processBundleIdentifier)
+        let bundleID = processBundleIdentifier ?? ServiceNames.appBundleIdentifier
         return caches
             .appendingPathComponent(bundleID, isDirectory: true)
             .appendingPathComponent("BackgroundCatalogs", isDirectory: true)

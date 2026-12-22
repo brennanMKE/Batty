@@ -11,9 +11,16 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 @Observable
 public final class AppStateStore {
-    public static let shared = AppStateStore(layoutSnapshot: HostSessionPersistence.launchSnapshot(
-        gateOn: SettingsPreference.hostTerminalsEnabled(defaults: .standard)
-    ))
+    /// The one store that uses the user's own files: a store built without them
+    /// has none. The UI-test override comes first, or a UI test would open the
+    /// real `projects.json`.
+    public static let shared = AppStateStore(
+        nameCache: SessionNameCache(fileURL: try? SessionNameCache.canonicalFileURL()),
+        projectsFileURL: UITestDriver.projectsFileOverride() ?? (try? ProjectStore.canonicalFileURL()),
+        layoutSnapshot: HostSessionPersistence.launchSnapshot(
+            gateOn: SettingsPreference.hostTerminalsEnabled(defaults: .standard)
+        )
+    )
 
     // MARK: - Global services (cross-window)
 

@@ -119,6 +119,8 @@ public final class ProjectStore {
     /// on an image is marked when the image pass runs.
     @ObservationIgnored var onRemoteMerge: (@MainActor ([ProjectRemoteChange]) -> Void)?
 
+    /// Without a `fileURL` nothing is loaded and every write throws
+    /// `noFileURL`. The app passes `canonicalFileURL()`.
     public init(
         fileURL: URL? = nil,
         fileManager: FileManager = .default,
@@ -134,9 +136,9 @@ public final class ProjectStore {
         self.backend = backend
         self.home = home
         self.readFile = readFile
-        let resolved = fileURL ?? (try? Self.canonicalFileURL(fileManager: fileManager))
-        self.fileURL = resolved
-        let loaded = Self.load(fileURL: resolved, readFile: readFile, isRetry: false)
+        UserDataFolders.checkNotRealUserData(fileURL, "ProjectStore")
+        self.fileURL = fileURL
+        let loaded = Self.load(fileURL: fileURL, readFile: readFile, isRetry: false)
         self.projects = loaded.projects
         self.unreadableOriginal = loaded.unreadableOriginal
         self.fileState = loaded.state
@@ -156,9 +158,10 @@ public final class ProjectStore {
 
     public static func canonicalFileURL(
         fileManager: FileManager = .default,
-        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        processBundleIdentifier: String? = Bundle.main.bundleIdentifier
     ) throws -> URL {
-        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+        guard let appSupport = UserDataFolders.applicationSupport(fileManager: fileManager, processBundleIdentifier: processBundleIdentifier) else {
             throw ProjectStoreError.applicationSupportUnavailable
         }
         return appSupport
