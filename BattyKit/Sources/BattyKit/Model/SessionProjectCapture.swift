@@ -22,7 +22,7 @@ import Foundation
 /// scrollback, non-Terminal Panes' placeholder Tab, view Panes that read a
 /// server other than the Project's own (`remote`; a Project has no per-Pane
 /// source yet, and one must never come back as a local view, while a view
-/// reading the Project's server reopens on it, so Update Project keeps it),
+/// reading the Project's server reopens on it, so it is kept),
 /// and the backgrounds: `SaveSessionAsProject` reads the Session's, Panes' and Tabs' overrides
 /// through `paneIDs` and `tabIDs`, because it has to copy files.
 struct SessionProjectCapture: Equatable {
@@ -57,7 +57,8 @@ struct SessionProjectCapture: Equatable {
     /// `root` is the folder Tabs are made relative to. Nil derives it from
     /// the Session: the anchor Tab's folder (the first leaf Pane's first Tab,
     /// as auto-naming does), else the first Terminal Tab that has one, else
-    /// `homeDirectory`.
+    /// `homeDirectory`. A remote Tab's folder is on its server, so it is
+    /// never the root.
     ///
     /// `gitDirectory` reads a Git Status Pane's folder; the default reads the
     /// live content, and tests supply their own so no real watcher starts.
@@ -91,6 +92,9 @@ struct SessionProjectCapture: Equatable {
             rootIsFallback = true
         }
 
+        let serverHome = remote.flatMap { remote in
+            SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: tree).filter { $0.remote?.server.pin == remote.serverKeyHash })
+        }
         var slot = 0
         var notes: [ProjectEditorField: String] = [:]
         var tabIDs: [Int: [UUID]] = [:]
@@ -117,11 +121,10 @@ struct SessionProjectCapture: Equatable {
                     // In a Session of a Project that opens on a server, a
                     // remote Tab's folder is relative to the server folder.
                     if let remote, tab.isRemote {
-                        let cwd = tab.workingDirectory ?? tab.remote?.metadata?.workingDirectory
-                        if tab.remote?.server.pin == remote.serverKeyHash, let cwd,
-                           let relative = remoteRelativePath(of: cwd, in: remote.rootPath) {
+                        if tab.remote?.server.pin == remote.serverKeyHash, let cwd = SessionTerminalHome.remoteFolder(of: tab),
+                           let relative = remoteRelativePath(of: cwd, in: remote.rootPath, home: serverHome) {
                             directory = relative
-                        } else {
+                        } else if !remote.rootPath.isEmpty {
                             notes[.tabDirectory(slot: slot, tab: index)] = String(
                                 localized: "This Tab was working on another server or outside the Project's folder there, so it is set to that folder.",
                                 comment: "Project Editor: a captured remote Tab whose folder is outside the Project's remote folder"
@@ -146,7 +149,7 @@ struct SessionProjectCapture: Equatable {
                 var repository: String?
                 if let remote, pane.source.server != nil, let path = gitDirectory(pane) {
                     // A kept server view: its folder is on the Project's server.
-                    if let relative = remoteRelativePath(of: path, in: remote.rootPath) {
+                    if let relative = remoteRelativePath(of: path, in: remote.rootPath, home: serverHome) {
                         repository = relative == "." ? nil : relative
                     } else {
                         notes[.repository(slot: slot)] = String(
@@ -279,11 +282,11 @@ struct SessionProjectCapture: Equatable {
     @MainActor
     private static func derivedRoot(of tree: SplitTree) -> String? {
         let anchor = tree.root.firstLeafPane
-        if anchor.kind == .terminal, let first = anchor.tabs.first, let cwd = workingDirectory(of: first) {
+        if anchor.kind == .terminal, let first = anchor.tabs.first, !first.isRemote, let cwd = workingDirectory(of: first) {
             return cwd
         }
         for pane in tree.allPanes where pane.kind == .terminal {
-            for tab in pane.tabs {
+            for tab in pane.tabs where !tab.isRemote {
                 if let cwd = workingDirectory(of: tab) { return cwd }
             }
         }
@@ -323,21 +326,26 @@ struct SessionProjectCapture: Equatable {
 
     /// `path` relative to a folder on a server, lexically. A `~/…` root
     /// also matches an absolute path under a `/Users/<name>` or
-    /// `/home/<name>` home, since a server reports absolute folders.
-    static func remoteRelativePath(of path: String, in root: String) -> String? {
-        func standardized(_ value: String) -> String {
-            guard value == "~" || value.hasPrefix("~/") else { return Project.standardizedRoot(value) }
-            let rest = Project.standardizedRoot("/" + value.dropFirst())
-            return rest == "/" ? "~" : "~" + rest
-        }
-        let base = standardized(root)
-        let candidate = standardized(path)
+    /// `/home/<name>` home, since a server reports absolute folders, and a
+    /// `~/…` path matches an absolute root when the server's `home` is known.
+    static func remoteRelativePath(of path: String, in root: String, home: String? = nil) -> String? {
+        guard !root.isEmpty else { return nil }
+        let base = standardizedServerPath(root)
+        var candidate = standardizedServerPath(path)
+        if let home, base.hasPrefix("/") { candidate = SessionTerminalHome.expanding(candidate, home: home) }
         if let relative = lexicalRelativePath(candidate, in: base) { return relative }
         guard base.hasPrefix("~"), candidate.hasPrefix("/") else { return nil }
         let parts = candidate.split(separator: "/")
         guard parts.count >= 2, parts[0] == "Users" || parts[0] == "home" else { return nil }
         let rest = parts.dropFirst(2).joined(separator: "/")
         return lexicalRelativePath(rest.isEmpty ? "~" : "~/" + rest, in: base)
+    }
+
+    /// A folder on a server without `.` and `..` parts, keeping a leading `~`.
+    static func standardizedServerPath(_ path: String) -> String {
+        guard path == "~" || path.hasPrefix("~/") else { return Project.standardizedRoot(path) }
+        let rest = Project.standardizedRoot("/" + path.dropFirst())
+        return rest == "/" ? "~" : "~" + rest
     }
 
     private static func lexicalRelativePath(_ path: String, in root: String) -> String? {

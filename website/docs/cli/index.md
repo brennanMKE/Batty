@@ -480,11 +480,11 @@ Hints: none
 | `--no-background` | flag | boolean | no | false |  |  | Remove the Project's background. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the Project's Theme). |
 | `--opacity` | option | integer | no |  |  | 0–100 | The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image. |
-| `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac (default) or remote (needs a remote). |
+| `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote. |
 | `--path` | option | string | no |  |  |  | The Project's root folder: an absolute path to an existing directory (a relative one is resolved against the CLI's current folder). Required on create unless from-session. |
 | `--preset` | option | string | no |  | singlePane, horizontalSplit, verticalSplit, threeColumns, threeRows, mainLeftTwoRight, mainRightTwoLeft, mainTopTwoBottom, mainBottomTwoTop, twoByTwoGrid |  | A layout preset, every Pane a terminal. |
 | `--remote` | option | string | no |  |  |  | A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin. |
-| `--remote-root` | option | string | no |  |  |  | The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative. |
+| `--remote-root` | option | string | no |  |  |  | The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative or, on create from a Session whose terminals are all on one paired server, its folder there. |
 | `--session` | option | string | no |  |  |  | The Session id for from-session. Falls back to BATTY_SESSION_ID, then the focused Session. |
 | `--shared` | flag | boolean | no | false |  |  | Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks. |
 | `--startup-command` | option | array | no |  |  |  | Startup commands, one per terminal Tab in slot order. They still need the user's approval at the first open. |
@@ -532,11 +532,11 @@ Hints: idempotent
 | `--no-shared` | flag | boolean | no | false |  |  | Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the Project's Theme). |
 | `--opacity` | option | integer | no |  |  | 0–100 | The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image. |
-| `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac (default) or remote (needs a remote). |
+| `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote. |
 | `--path` | option | string | no |  |  |  | The Project's root folder: an absolute path to an existing directory (a relative one is resolved against the CLI's current folder). Required on create unless from-session. |
 | `--preset` | option | string | no |  | singlePane, horizontalSplit, verticalSplit, threeColumns, threeRows, mainLeftTwoRight, mainRightTwoLeft, mainTopTwoBottom, mainBottomTwoTop, twoByTwoGrid |  | A layout preset, every Pane a terminal; replaces the layout, which open Sessions pick up at the next open. |
 | `--remote` | option | string | no |  |  |  | A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin. |
-| `--remote-root` | option | string | no |  |  |  | The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative. |
+| `--remote-root` | option | string | no |  |  |  | The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative or, on create from a Session whose terminals are all on one paired server, its folder there. |
 | `--session` | option | string | no |  |  |  | The Session id for from-session. Falls back to BATTY_SESSION_ID, then the focused Session. |
 | `--shared` | flag | boolean | no | false |  |  | Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks. |
 | `--startup-command` | option | array | no |  |  |  | Startup commands, one per terminal Tab in slot order. They still need the user's approval at the first open. |

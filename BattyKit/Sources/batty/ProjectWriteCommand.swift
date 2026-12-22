@@ -111,8 +111,8 @@ struct ProjectWriteOptions: ParsableArguments {
     var json = false
 
     nonisolated static let remoteDescription = "A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin."
-    nonisolated static let remoteRootDescription = "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative."
-    nonisolated static let opensOnDescription = "Where the Project's terminals open: this-mac (default) or remote (needs a remote)."
+    nonisolated static let remoteRootDescription = "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative or, on create from a Session whose terminals are all on one paired server, its folder there."
+    nonisolated static let opensOnDescription = "Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote."
     nonisolated static let noRemoteDescription = "Remove the Project's remote; it opens on this Mac."
 
     nonisolated static let sharedDescription = "Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks."

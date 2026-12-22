@@ -186,6 +186,7 @@ extension ProjectEditorField {
         case .tabBackground(let slot, let tab): "layout.panes[\(slot)].tabs[\(tab)].background"
         case .paneBackground(let slot): "layout.panes[\(slot)].background"
         case .theme: "theme"
+        case .remoteServer: "remote"
         case .remoteFolder: "remote-root"
         case .startupCommands: "startup-commands"
         }

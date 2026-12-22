@@ -29,22 +29,8 @@ enum SaveSessionAsProject {
         nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
     ) -> ProjectDraft {
         let projectStore = store.projectStore
-        func capture(root: String?, remote: ProjectRemote? = nil) -> SessionProjectCapture {
-            let captured = if let gitDirectory {
-                SessionProjectCapture.capture(session: session, root: root, remote: remote, gitDirectory: gitDirectory)
-            } else {
-                SessionProjectCapture.capture(session: session, root: root, remote: remote)
-            }
-            return store.droppingStaleStartupCommands(captured, of: session)
-        }
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
-            // A one-off Open on Server's Tabs are relative to its own root; the
-            // draft still starts from the stored Project, so its saved remote
-            // and Open on are kept and the one-off server is never written.
-            let captured = capture(root: project.rootPath, remote: session.remoteOverride ?? (project.opensRemotely ? project.remote : nil))
-            var draft = captured.updateDraft(of: project)
-            captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
-            draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
+            var draft = draft(for: session, onto: project, store: store, gitDirectory: gitDirectory)
             let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty, title != project.name { draft.name = title }
             if session.sessionColor != project.color {
@@ -53,9 +39,19 @@ enum SaveSessionAsProject {
             }
             return draft
         }
-        let captured = capture(root: nil)
+        let servers = store.remoteServerDirectory
+        let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled)
+        let captured = if case .server(let remote, let localRoot) = home { capture(session, root: localRoot, remote: remote, store: store, gitDirectory: gitDirectory) } else { capture(session, root: nil, remote: nil, store: store, gitDirectory: gitDirectory) }
         let name = SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot)
         var draft = captured.newDraft(name: name, existingNames: projectStore.projects.map(\.name))
+        switch home {
+        case .thisMac: break
+        case .server(let remote, _):
+            draft.remote = remote
+            draft.opensOn = .remote
+        case .mixed:
+            draft.captureNotes[.remoteServer] = String(localized: "This Session has terminals on more than one computer, so no server is filled in and its Tabs open on this Mac. To open them all on one server, choose it here.", comment: "Project Editor: Save Session as Project for a Session with terminals on more than one computer")
+        }
         if session.projectID == nil, let symbolName = session.sessionSymbolName, !symbolName.isEmpty {
             let resolved = ProjectAppearance.resolve(symbol: draft.symbol, customName: symbolName)
             draft.symbol = resolved.symbol
@@ -64,6 +60,40 @@ enum SaveSessionAsProject {
         captureState(of: session, capture: captured, into: &draft, stored: nil, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
         return draft
+    }
+
+    /// `project` with its layout replaced by `session`'s, measured from the
+    /// folders `project` opens in. The Session need not be one of `project`'s:
+    /// `batty project edit --from-session` takes any. Remote, Remote folder,
+    /// Open on and the root are kept.
+    static func draft(
+        for session: SessionRuntime,
+        onto project: Project,
+        store: AppStateStore,
+        gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
+    ) -> ProjectDraft {
+        // A one-off Open on Server's Tabs are relative to its own root. Another
+        // Project's one-off says nothing about this one.
+        let override = session.projectID == project.id ? session.remoteOverride : nil
+        let captured = capture(
+            session, root: project.rootPath, remote: override ?? (project.opensRemotely ? project.remote : nil),
+            store: store, gitDirectory: gitDirectory)
+        var draft = captured.updateDraft(of: project)
+        captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
+        draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
+        return draft
+    }
+
+    private static func capture(
+        _ session: SessionRuntime, root: String?, remote: ProjectRemote?,
+        store: AppStateStore, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
+    ) -> SessionProjectCapture {
+        let captured = if let gitDirectory {
+            SessionProjectCapture.capture(session: session, root: root, remote: remote, gitDirectory: gitDirectory)
+        } else {
+            SessionProjectCapture.capture(session: session, root: root, remote: remote)
+        }
+        return store.droppingStaleStartupCommands(captured, of: session)
     }
 
     /// Everything the Session shows that the layout capture doesn't: the

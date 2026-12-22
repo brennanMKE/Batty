@@ -629,6 +629,7 @@ private struct ProjectRemoteRows: View {
                         .accessibilityIdentifier("project-editor.remote.pair")
                 }
             }
+            FieldMessages(error: validation.errors[.remoteServer], warning: validation.warnings[.remoteServer], identifier: "project-editor.remote.server")
             if let name = model.remoteServerName {
                 HStack(spacing: 8) {
                     Text("Remote folder").font(.caption).foregroundStyle(.secondary)

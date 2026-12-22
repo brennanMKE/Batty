@@ -20,6 +20,7 @@ enum ProjectEditorField: Hashable {
     case tabBackground(slot: Int, tab: Int)
     case paneBackground(slot: Int)
     case theme
+    case remoteServer
     case remoteFolder
     case startupCommands
 }
@@ -470,6 +471,7 @@ final class ProjectEditorViewModel {
             guard current.remote != nil || current.opensOn != .thisMac else { return }
             current.remote = nil
             current.opensOn = .thisMac
+            current.captureNotes[.remoteServer] = nil
             draft = current
             return
         }
@@ -486,6 +488,7 @@ final class ProjectEditorViewModel {
             current.remote = ProjectRemote(serverKeyHash: pin, serverName: name, rootPath: folder)
             if current.isShared { current.opensOn = .remote }
         }
+        current.captureNotes[.remoteServer] = nil
         draft = current
     }
 

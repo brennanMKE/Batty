@@ -1,0 +1,88 @@
+// SessionTerminalHome.swift
+
+import Foundation
+
+/// The computer a Session's terminals run on, as a new Project drafted from
+/// the Session needs it. Reads the Tabs and writes nothing.
+enum SessionTerminalHome: Equatable {
+    case thisMac
+    /// Terminals on this Mac and a server, or on more than one server.
+    case mixed
+    /// Every terminal is on this server. `localRoot` is the same folder on
+    /// this Mac, which need not exist.
+    case server(ProjectRemote, localRoot: String)
+
+    /// `pairedServers` is nil until the paired list has loaded; the Tab's own
+    /// server is trusted until then. A loaded list without that server hides
+    /// the editor's Remote choice for it, so nothing is filled in.
+    @MainActor
+    static func of(_ tree: SplitTree, pairedServers: [RemoteServerRef]?, gateOpen: Bool, localHome: String = NSHomeDirectory()) -> SessionTerminalHome {
+        let tabs = terminalTabs(of: tree)
+        let servers = tabs.compactMap { $0.remote?.server }
+        guard gateOpen, let server = servers.first, pairedServers?.isEmpty != true else { return .thisMac }
+        guard servers.count == tabs.count, servers.allSatisfy({ $0.pin == server.pin }) else { return .mixed }
+        let paired = pairedServers?.first { $0.pin == server.pin }
+        guard pairedServers == nil || paired != nil else { return .thisMac }
+
+        let home = serverHome(of: tabs)
+        let folder = commonFolder(of: tabs.compactMap(remoteFolder(of:)), home: home)
+        return .server(
+            ProjectRemote(serverKeyHash: server.pin, serverName: (paired ?? server).name, rootPath: folder ?? ""),
+            localRoot: folder.map { localFolder(for: $0, serverHome: home, localHome: localHome) } ?? localHome)
+    }
+
+    @MainActor
+    static func terminalTabs(of tree: SplitTree) -> [TabRuntime] {
+        tree.allPanes.filter { $0.kind == .terminal }.flatMap(\.tabs)
+    }
+
+    /// The folder a remote Tab is in on its server: the one its terminal
+    /// reported, else the one Belfry reports, else the one it was created in.
+    @MainActor
+    static func remoteFolder(of tab: TabRuntime) -> String? {
+        [tab.workingDirectory, tab.remote?.metadata?.workingDirectory, tab.remote?.requestedWorkingDirectory]
+            .compactMap { $0 }
+            .first(where: ProjectValidator.isRemoteFolderShape)
+    }
+
+    /// The home of the user on the server `tabs` run on, when one of them shows it.
+    @MainActor
+    static func serverHome(of tabs: [TabRuntime]) -> String? {
+        tabs.lazy.compactMap { $0.remote?.home }.first { $0.hasPrefix("/") }.map(Project.standardizedRoot)
+            ?? tabs.lazy.compactMap(remoteFolder(of:)).compactMap(homePrefix(of:)).first
+    }
+
+    /// The `/Users/<name>` or `/home/<name>` start of an absolute folder.
+    private static func homePrefix(of folder: String) -> String? {
+        let parts = Project.standardizedRoot(folder).split(separator: "/")
+        guard folder.hasPrefix("/"), parts.count >= 2, parts[0] == "Users" || parts[0] == "home", parts[1] != "Shared" else { return nil }
+        return "/\(parts[0])/\(parts[1])"
+    }
+
+    /// The longest common parent, by path component. Folders written from `~`
+    /// stay that way when all are; otherwise they are expanded with `home`,
+    /// and without one the first folder is the answer.
+    static func commonFolder(of folders: [String], home: String?) -> String? {
+        var folders = folders.map(SessionProjectCapture.standardizedServerPath)
+        guard let first = folders.first else { return nil }
+        if folders.contains(where: { $0.hasPrefix("/") }), folders.contains(where: { $0.hasPrefix("~") }) {
+            guard let home else { return first }
+            folders = folders.map { expanding($0, home: home) }
+        }
+        let common = folders.map { $0.split(separator: "/") }.reduce(folders[0].split(separator: "/")) { common, parts in
+            zip(common, parts).prefix { $0 == $1 }.map(\.0)
+        }
+        return (folders[0].hasPrefix("/") ? "/" : "") + common.joined(separator: "/")
+    }
+
+    static func expanding(_ folder: String, home: String) -> String {
+        folder.hasPrefix("~") ? Project.standardizedRoot(home + folder.dropFirst()) : folder
+    }
+
+    /// The same place on this Mac: the server's home is this Mac's home.
+    static func localFolder(for folder: String, serverHome: String?, localHome: String) -> String {
+        if folder.hasPrefix("~") { return expanding(folder, home: localHome) }
+        guard let home = serverHome, home != "/", folder == home || folder.hasPrefix(home + "/") else { return folder }
+        return Project.standardizedRoot(localHome + folder.dropFirst(home.count))
+    }
+}

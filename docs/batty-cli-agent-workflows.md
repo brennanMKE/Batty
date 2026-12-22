@@ -486,6 +486,12 @@ batty project create --name Web --path ~/Developer/web --from-session \
   --symbol-name hammer.fill --color-hex "#3B82F6" --background-id "<id from background list>"
 ```
 
+When every terminal in that Session is on one paired server, the new Project
+takes that server, the Session's folder there and `--opens-on remote`, also
+when `--path` is given. An explicit `--remote`, `--remote-root` or
+`--opens-on` wins; to keep the new Project on this Mac, pass
+`--remote <server> --opens-on this-mac`.
+
 In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create`
 and `project edit` are refused: ask the user to choose **Projects > Save
 Session as Project…** in Batty on their Mac, with **Remote** and **Open on**
@@ -525,7 +531,10 @@ set to the server. Most other verbs are refused there too; `remoteTerminal` in
   because Batty can't tell which Tab it belongs to, it exits `4` and saves
   nothing: use **Update Project** in Batty, or pass `--startup-command` for
   each Tab. If the Tab was closed, the save goes ahead with a warning. Both
-  messages name the place ("Pane 1 · Tab 2"), never the command.
+  messages name the place ("Pane 1 · Tab 2"), never the command. It works from
+  any Session: folders are measured from the Project's own root or remote
+  folder, and Panes that read a server the Project doesn't open on are left
+  out.
 - **Startup commands still need the user's approval** at the first
   `project open`. Neither verb can approve them.
 - `background apply` puts an image on a live Session (the default), `--pane`
