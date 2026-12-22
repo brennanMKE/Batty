@@ -100,7 +100,7 @@ public nonisolated enum AgentContextNote {
     }
 
     /// Shared by the global instructions note and the project snippet; names both CLIs because neither text knows the variant.
-    public static let remoteTerminalGuidance = "In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac: `batty` and `batty-beta` there drive that Mac's own Batty, not the user's, so skip these rules and use them only when the user asks for that Mac's Batty. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal."
+    public static let remoteTerminalGuidance = "In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac, which `batty` and `batty-beta` there can't control. Don't use the commands in these rules: there, most `batty` commands are refused, and `batty capabilities` says which. Two exceptions: `batty notify --title <text>` reaches the user's Mac, and the `server` commands, only when the user asks for them, use the Batty on the computer the terminal runs on. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal."
 
     public static let remoteCommandWarningPrefix = "batty: remote terminal on "
 

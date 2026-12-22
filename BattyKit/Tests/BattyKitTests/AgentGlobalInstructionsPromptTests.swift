@@ -74,7 +74,7 @@ nonisolated struct AgentGlobalInstructionsPromptTests {
         #expect(text.contains("do not add a second one"))
     }
 
-    @Test(arguments: [".claude/skills/batty-cli/SKILL.md", "docs/batty-cli-agent-workflows.md"])
+    @Test(arguments: [".claude/skills/batty-cli/SKILL.md", "docs/batty-cli-agent-workflows.md", "website/docs/index.md", "website/llms-full.txt"])
     func documentsCarryThePrompt(relativePath: String) throws {
         // #filePath: .../BattyKit/Tests/BattyKitTests/AgentGlobalInstructionsPromptTests.swift
         let url = URL(fileURLWithPath: #filePath)
