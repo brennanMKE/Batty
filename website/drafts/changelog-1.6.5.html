@@ -9,12 +9,18 @@
                 <li><strong>batty in a remote terminal.</strong> In a terminal open on another Mac,
                 <code>batty project create</code> and <code>batty project edit</code> saved or changed a Project, and
                 could restyle a Session, in that Mac's Batty instead of yours. They are now refused, and say which menu
-                item to use on your Mac. <code>batty new</code> no longer starts Batty on the other Mac, and warns before
-                opening a Session there. If you use Codex on that Mac, run <code>batty agent install</code> there again after
+                item to use on your Mac. <code>batty new</code> no longer starts Batty on the other Mac. If you use Codex on that Mac, run <code>batty agent install</code> there again after
                 updating and start a new Codex session, so Batty's tools in Codex know they are in a remote terminal.
                 (#1036)</li>
                 <li><strong>batty notify in a remote terminal.</strong> It rang in the other Mac's Batty, where nobody was
                 looking. It now rings on the Mac showing the terminal, as a Bell Feed row on that Tab. In
                 <code>tmux</code> it needs <code>tmux set -g allow-passthrough all</code> on the other Mac. (#1037)</li>
+                <li><strong>Other batty commands in a remote terminal.</strong> Commands that acted on the other Mac's
+                Batty, where nobody was looking, are now refused there, with a line saying what to do on your Mac:
+                <code>batty new</code>, <code>batty pane split</code>, <code>batty session rename</code> and most others.
+                A script in a remote terminal that used them now gets exit code 1. <code>batty notify</code>,
+                <code>batty server</code>, <code>batty status</code> and <code>batty ping</code> still work.
+                <code>batty capabilities</code> says which commands work there, and Batty's MCP server lists only those
+                tools. (#1039)</li>
             </ul>
         </article>

@@ -489,7 +489,8 @@ batty project create --name Web --path ~/Developer/web --from-session \
 In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create`
 and `project edit` are refused: ask the user to choose **Projects > Save
 Session as Project…** in Batty on their Mac, with **Remote** and **Open on**
-set to the server.
+set to the server. Most other verbs are refused there too; `remoteTerminal` in
+`batty capabilities --json` says what each one does.
 
 - **The layout document** is either `{"preset", "panes", "focusedPane"}`,
   where `preset` is a `PaneLayout` name and `panes` fills its slots in order
@@ -545,8 +546,8 @@ set to the server.
 
 `batty agent context [--json]` prints which Session, Tab and Pane you are in,
 plus the rules for driving Batty. In a remote terminal it says so, and that
-`batty` there drives that Mac's Batty; elsewhere outside Batty it prints
-nothing. It always exits 0. The Claude Code SessionStart hook and the MCP server's
+`batty` there can't reach the user's Batty, so most verbs are refused;
+elsewhere outside Batty it prints nothing. It always exits 0. The Claude Code SessionStart hook and the MCP server's
 `instructions` use the same text.
 
 ## Using Batty through MCP

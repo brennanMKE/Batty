@@ -146,4 +146,44 @@ struct MCPToolGroupsTests {
         print("MCP core tools/list tools array, remote on: \(bytes) bytes")
         #expect(bytes <= 20_500, "\(bytes) bytes")
     }
+
+    // MARK: - In a remote terminal
+
+    private func remoteListing(_ groups: Set<MCPToolGroup> = []) -> MCPToolListing {
+        MCPToolListing(catalog: catalog(Self.remoteOn), loaded: groups, remoteTerminal: true)
+    }
+
+    private static let serverTools: Set<String> = [
+        "server_start", "server_restart", "server_stop", "server_list", "server_wait",
+        "server_serve", "server_share", "server_unshare", "server_tailnet",
+    ]
+
+    @Test func remoteTerminalListsOnlyWorkingTools() {
+        let core: Set<String> = ["capabilities", "ping", "status", "notify"]
+        #expect(Set(remoteListing().listedTools.map(\.name)) == core)
+        #expect(Set(remoteListing(Set(MCPToolGroup.allCases)).listedTools.map(\.name)) == core.union(Self.serverTools))
+        #expect(remoteListing().loading([.servers]).listedTools.count == core.count + Self.serverTools.count)
+    }
+
+    @Test func remoteTerminalOffersOnlyServers() {
+        let listing = remoteListing()
+        #expect(listing.offered == [.servers])
+        #expect(!listing.allLoaded)
+        #expect(listing.listEntries.last?["inputSchema"]?["properties"]?["enable"]?["items"]?["enum"] == .array([.string("servers")]))
+        #expect(listing.loading([.servers]).allLoaded)
+        #expect(!listing.loading([.servers]).listEntries.contains { $0["name"] == .string(MCPToolGroup.metaToolName) })
+        for group in MCPToolGroup.allCases where group != .servers {
+            #expect(listing.toolNames(in: group).isEmpty)
+        }
+    }
+
+    /// Measured 1,782 and 9,736 bytes.
+    @Test(arguments: [(false, 1_800), (true, 9_800)])
+    func remoteTerminalListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let entries = remoteListing(allGroups ? Set(MCPToolGroup.allCases) : []).listEntries
+        let bytes = try encoder.encode(MCPJSONValue.array(entries)).count
+        #expect(bytes <= budget, "\(bytes) bytes")
+    }
 }

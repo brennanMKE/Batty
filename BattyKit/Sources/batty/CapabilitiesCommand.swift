@@ -1,6 +1,7 @@
 // CapabilitiesCommand.swift
 
 import ArgumentParser
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 
@@ -137,7 +138,8 @@ struct CapabilitiesCommand: ParsableCommand {
                 aliases: config.aliases,
                 inputSchema: (type as? CapabilitiesDescribable.Type)?.capabilitiesInputSchema(flags: flags) ?? .empty,
                 annotations: Self.annotations(forVerbPath: verbPath),
-                agentNotes: (type as? CapabilitiesDescribable.Type)?.agentNotes
+                agentNotes: (type as? CapabilitiesDescribable.Type)?.agentNotes,
+                remoteTerminal: RemoteVerbTable.place(for: verbPath)
             )]
         }
         return config.subcommands.flatMap { collectVerbs(from: $0, prefix: path, flags: flags) }
@@ -307,7 +309,9 @@ struct CapabilitiesCommand: ParsableCommand {
     }
 
     private static func printPlainText(_ payload: CapabilitiesPayload) {
-        print(Self.plainTextSummary(payload))
+        var remote: BelfryTerminalContext?
+        if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: ProcessInfo.processInfo.environment) { remote = context }
+        print(Self.plainTextSummary(payload, remote: remote))
     }
 
     /// The human-readable `capabilities` body, including the agent-skill
@@ -318,13 +322,24 @@ struct CapabilitiesCommand: ParsableCommand {
     /// skill pointer text structurally cannot leak into `--json`'s stdout
     /// (also asserted by `CapabilitiesCommandTests
     /// .payloadJSONTopLevelKeysAreStable`'s exact key-set check).
-    static func plainTextSummary(_ payload: CapabilitiesPayload) -> String {
+    ///
+    /// Only in a `remote` terminal, a verb that is refused or acts on the
+    /// server says so.
+    static func plainTextSummary(_ payload: CapabilitiesPayload, remote: BelfryTerminalContext? = nil, own: ServiceNames.Variant = ServiceNames.current) -> String {
         var lines: [String] = []
         lines.append("batty \(payload.cliVersion) capabilities")
         lines.append("verbs:")
         for verb in payload.verbs {
             let aliasText = verb.aliases.isEmpty ? "" : " (alias: \(verb.aliases.joined(separator: ", ")))"
-            lines.append("  \(verb.name)\(aliasText) — \(verb.abstract)")
+            var remoteText = ""
+            if let remote {
+                switch verb.remoteTerminal {
+                case .refused: remoteText = " (refused here)"
+                case .host: remoteText = " (acts on \(own.appProductName) on \(remote.hostLabel))"
+                case .client, .local: break
+                }
+            }
+            lines.append("  \(verb.name)\(aliasText)\(remoteText) — \(verb.abstract)")
         }
         lines.append("exit codes:")
         for exitCode in payload.exitCodes {

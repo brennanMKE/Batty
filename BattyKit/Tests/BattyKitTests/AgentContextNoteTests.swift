@@ -296,7 +296,7 @@ extension AgentContextNoteTests {
 
     @Test func remoteNoteSaysNothingStartsTheApp() {
         let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty", own: .prod).joined(separator: "\n")
-        #expect(note.contains("Use them only when the user asks for Batty on cameron; they don't start it there."))
+        #expect(note.contains("`batty` can't reach the user's Batty from here, so most of its commands are refused; `batty capabilities` says which. `batty server` uses Batty on cameron, if it runs there: only when the user asks for that."))
         #expect(!note.contains("Except `new`"))
         #expect(note.contains("To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Remote and Open on set to cameron."))
     }
@@ -313,79 +313,18 @@ extension AgentContextNoteTests {
             let messages = [
                 AgentContextNote.remoteCommandWarning(context: context),
                 AgentContextNote.remoteNotRunningMessage(context: context),
-                AgentContextNote.remoteIDMessage(context: context),
             ]
             for message in messages {
                 #expect(message.hasPrefix("batty: "))
                 #expect(message.contains(label))
             }
         }
-        #expect(AgentContextNote.remoteIDMessage(context: named).contains("t-0988abcd"))
     }
 }
 
 nonisolated struct AgentContextNoteRemoteRefusalTests {
     static let belfry: [String: String] = ["TERM_PROGRAM": "Belfry", "BELFRY_TERMINAL_ID": "t-0996abcd", "BELFRY_HOST": "cameron", "BELFRY_SOCKET": "/tmp/x.sock"]
     static let battyPane = AgentContextNoteTests.full.merging(belfry) { $1 }
-
-    @Test(arguments: [(ServiceNames.Variant.prod, "batty"), (.beta, "batty-beta")])
-    func remoteRefusalNamesTheHostAndTheCommand(own: ServiceNames.Variant, cli: String) throws {
-        let list = try #require(AgentContextNote.remoteRefusal(.list, environment: Self.belfry, own: own))
-        let background = try #require(AgentContextNote.remoteRefusal(.background, environment: Self.belfry, own: own))
-        for (message, verb) in [(list, "list"), (background, "background")] {
-            #expect(message.hasPrefix("batty: "))
-            #expect(message.contains("cameron"))
-            #expect(message.contains("`\(cli) \(verb)`"))
-            #expect(message.contains("another Mac"))
-        }
-        #expect(list.contains(own.appProductName))
-    }
-
-    @Test func remoteRefusalSaysThisServerWithoutAHost() throws {
-        let message = try #require(AgentContextNote.remoteRefusal(.list, environment: ["BELFRY_TERMINAL_ID": "t-0996abcd"]))
-        #expect(message.contains("this server"))
-    }
-
-    @Test func remoteRefusalIsNilOutsideARemoteTerminal() {
-        let foreign = Self.battyPane.merging([BattyContextEnvironment.bundleIDKey: "com.example.other"]) { $1 }
-        let environments: [[String: String]] = [[:], AgentContextNoteTests.full, Self.battyPane, foreign, ["TERM_PROGRAM": "Belfry"]]
-        for environment in environments {
-            #expect(AgentContextNote.remoteRefusal(.list, environment: environment) == nil)
-            #expect(AgentContextNote.remoteRefusal(.background, environment: environment) == nil)
-        }
-    }
-
-    static let projectCommands: [AgentContextNote.RemoteRefusedCommand] = [
-        .projectCreate(fromSession: true), .projectCreate(fromSession: false),
-        .projectEdit(fromSession: true), .projectEdit(fromSession: false),
-    ]
-
-    @Test(arguments: [(ServiceNames.Variant.prod, "batty", "Batty"), (.beta, "batty-beta", "Batty Beta")])
-    func projectRefusalsNameTheHostTheCommandAndTheMenuItem(own: ServiceNames.Variant, cli: String, app: String) {
-        let save = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a Project), check that Remote and Open on are cameron and Remote folder is this Session's folder there, and click Save."
-        let expected = [
-            "batty: `\(cli) project create --from-session` is refused in a remote terminal on cameron: it would save a Session of \(app) on cameron, not the one the user is looking at. \(save)",
-            "batty: `\(cli) project create` is refused in a remote terminal on cameron: the Project would belong to \(app) on cameron, not to the Batty the user is looking at. \(save)",
-            "batty: `\(cli) project edit --from-session` is refused in a remote terminal on cameron: it would replace the layout of a Project on cameron with a Session of \(app) there, not the one the user is looking at. Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save.",
-            "batty: `\(cli) project edit` is refused in a remote terminal on cameron: it would change a Project of \(app) on cameron, not one in the Batty the user is looking at. Ask the user to choose File > Open Project > Projects… in Batty on their Mac, select the Project, make the change and click Save.",
-        ]
-        #expect(Self.projectCommands.map { AgentContextNote.remoteRefusal($0, environment: Self.belfry, own: own) } == expected)
-    }
-
-    @Test func projectRefusalsSayThisServerWithoutAHost() throws {
-        for command in Self.projectCommands {
-            let message = try #require(AgentContextNote.remoteRefusal(command, environment: ["BELFRY_TERMINAL_ID": "t-0996abcd"]))
-            #expect(message.contains("in a remote terminal on this server: "))
-        }
-    }
-
-    @Test func projectRefusalsAreNilOutsideARemoteTerminal() {
-        for environment in [[:], AgentContextNoteTests.full, Self.battyPane] {
-            for command in Self.projectCommands {
-                #expect(AgentContextNote.remoteRefusal(command, environment: environment) == nil)
-            }
-        }
-    }
 
     @Test func remoteCommandWarningStartsWithItsPrefix() {
         let context = BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")

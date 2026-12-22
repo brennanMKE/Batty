@@ -37,11 +37,6 @@ struct BackgroundListCommand: ParsableCommand {
     var json = false
 
     nonisolated func run() throws {
-        try run(environment: ProcessInfo.processInfo.environment)
-    }
-
-    nonisolated func run(environment: [String: String], report: (String) -> Void = { fputs($0 + "\n", stderr) }) throws {
-        try AppConnectDance.refuseInRemoteTerminal(.background, environment: environment, report: report)
         let endpoint = try resolveProjectAppEndpoint()
         switch AppServiceClient.backgroundList(endpoint: endpoint, request: BackgroundListRequest(set: set), timeout: TimeInterval(BackgroundListRequest.timeoutSeconds + 5)) {
         case .success(let reply):
@@ -195,11 +190,6 @@ struct BackgroundApplyCommand: ParsableCommand {
     }
 
     nonisolated func run() throws {
-        try run(environment: ProcessInfo.processInfo.environment)
-    }
-
-    nonisolated func run(environment: [String: String], report: (String) -> Void = { fputs($0 + "\n", stderr) }) throws {
-        try AppConnectDance.refuseInRemoteTerminal(.background, environment: environment, report: report)
         let paneID = try parseUUIDFlag(pane, name: "pane")
         let tabID = try parseUUIDFlag(tab, name: "tab")
         let sessionID = paneID == nil && tabID == nil ? try resolveTargetSessionID(flag: session) : nil

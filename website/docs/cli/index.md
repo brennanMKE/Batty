@@ -1,6 +1,6 @@
 # Batty command-line reference
 
-Generated from `batty capabilities --json`, Batty 1.6.4. Machine-readable copy: [capabilities.json](capabilities.json).
+Generated from `batty capabilities --json`, Batty 1.6.5. Machine-readable copy: [capabilities.json](capabilities.json).
 
 Run `batty capabilities --json` (`batty-beta` in Batty Beta) for the exact surface of the build you have installed. Back to [Docs](../index.md).
 
@@ -993,7 +993,7 @@ Hints: read-only, idempotent
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | CLI-side failure — invalid path, malformed id, or a bad option combination. |
+| 1 | CLI-side failure — invalid path, malformed id, a bad option combination, or a verb refused in a remote terminal. |
 | 2 | Broker unreachable — agent not registered, or awaiting SMAppService approval. |
 | 3 | Broker answered but no app endpoint was registered, and the app could not be started. |
 | 4 | Delivered to the app, which replied with a failure. |

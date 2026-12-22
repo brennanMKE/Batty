@@ -89,19 +89,36 @@ nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
     }
 }
 
-/// The tools `tools/list` serves for a set of loaded groups.
+/// The tools `tools/list` serves for a set of loaded groups. In a remote
+/// terminal it leaves out the tools whose verbs are refused there.
 nonisolated struct MCPToolListing: Sendable {
     let catalog: MCPToolCatalog
     let loaded: Set<MCPToolGroup>
+    var remoteTerminal = false
 
-    var offered: [MCPToolGroup] { MCPToolGroup.offered(in: catalog) }
+    func loading(_ groups: some Sequence<MCPToolGroup>) -> MCPToolListing {
+        MCPToolListing(catalog: catalog, loaded: loaded.union(groups), remoteTerminal: remoteTerminal)
+    }
+
+    /// The groups with a tool to list.
+    var offered: [MCPToolGroup] { MCPToolGroup.offered(in: catalog).filter { !toolNames(in: $0).isEmpty } }
 
     var allLoaded: Bool { Set(offered).isSubset(of: loaded) }
 
     var unloadedGroups: [MCPToolGroup] { offered.filter { !loaded.contains($0) } }
 
+    /// The tools that loading `group` lists, in `membership`'s order.
+    func toolNames(in group: MCPToolGroup) -> [String] {
+        MCPToolGroup.membership[group, default: []].filter(isAvailable)
+    }
+
+    private func isAvailable(_ name: String) -> Bool {
+        guard let tool = catalog.tool(named: name) else { return false }
+        return !remoteTerminal || RemoteVerbTable.works(tool.verb.name)
+    }
+
     func isListed(_ name: String) -> Bool {
-        guard catalog.tool(named: name) != nil else { return false }
+        guard isAvailable(name) else { return false }
         guard let group = MCPToolGroup.group(ofTool: name) else { return true }
         return loaded.contains(group)
     }

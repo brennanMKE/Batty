@@ -1,0 +1,212 @@
+// RemoteVerbTable.swift
+
+import BattyXPCCore
+import Foundation
+
+/// Why a verb is refused in a remote terminal and what to do instead. The
+/// texts may hold `{app}`, `{cli}`, `{host}` and `{terminal}`.
+public nonisolated struct RemoteRefusal: Equatable, Sendable {
+    public struct Text: Equatable, Sendable {
+        /// No final period.
+        public var because: String
+        public var instead: String?
+
+        public init(because: String, instead: String?) {
+            self.because = because
+            self.instead = instead
+        }
+    }
+
+    public var text: Text
+    /// Used with `--from-session`, which the message then names.
+    public var fromSession: Text?
+
+    public init(_ because: String, instead: String?, fromSession: Text? = nil) {
+        text = Text(because: because, instead: instead)
+        self.fromSession = fromSession
+    }
+}
+
+/// What a verb does in a remote terminal (``BelfryTerminalContext``).
+public nonisolated enum RemoteVerbRule: Equatable, Sendable {
+    /// Belongs to the Batty showing the terminal.
+    case client(ClientRoute)
+    /// Acts on the server's Batty, with a warning.
+    case host
+    /// Needs no app.
+    case local
+    case refused(RemoteRefusal)
+
+    public enum ClientRoute: Equatable, Sendable {
+        /// No way to reach that Batty yet, so the verb is refused.
+        case notBuilt(RemoteRefusal)
+        case terminalOutput
+    }
+}
+
+/// The one place that says what each `batty` verb does in a remote terminal,
+/// keyed by verb path as in `batty capabilities`. A verb without an entry is refused.
+public nonisolated enum RemoteVerbTable {
+    public static let rules: [String: RemoteVerbRule] = [
+        "notify": .client(.terminalOutput),
+
+        "id": .client(.notBuilt(RemoteRefusal(
+            "this terminal ({terminal}) isn't a Batty Pane, so it has no Batty ids",
+            instead: "`belfry info` describes it."))),
+        "list": .client(.notBuilt(sessionsOnHost)),
+        "session info": .client(.notBuilt(sessionsOnHost)),
+        "session rename": .client(.notBuilt(sessionChange("Rename"))),
+        "session set": .client(.notBuilt(sessionChange("Set Color…, Set Session Theme… or Set Symbol… (Edit Project… if it came from a saved Project; neither is there once that Project is deleted)"))),
+        "session mute": .client(.notBuilt(sessionChange("Mute Notifications"))),
+        "session unmute": .client(.notBuilt(sessionChange("Unmute Notifications"))),
+        "session remind": .client(.notBuilt(reminders("Ask the user to select this terminal's Session in Batty on their Mac and choose Session > Remind Me… (Edit Reminder… or Cancel Reminder if one is already pending)."))),
+        "reminder list": .client(.notBuilt(reminders("Ask the user to choose Window > Show Reminders in Batty on their Mac."))),
+        "reminder cancel": .client(.notBuilt(reminders("Ask the user to choose Window > Show Reminders in Batty on their Mac, right-click the Reminder and choose Cancel Reminder (Done if it is due)."))),
+        "tab rename": .client(.notBuilt(RemoteRefusal(
+            "it would rename a Tab of {app} on {host}, not the one the user is looking at",
+            instead: "Ask the user to right-click this Tab in Batty on their Mac and choose Rename…."))),
+        "tab new": .client(.notBuilt(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
+        "pane split": .client(.notBuilt(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
+        "background list": .client(.notBuilt(backgrounds("Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them."))),
+        "background apply": .client(.notBuilt(backgrounds("Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane."))),
+        "project create": .client(.notBuilt(RemoteRefusal(
+            "the Project would belong to {app} on {host}, not to the Batty the user is looking at",
+            instead: saveSessionAsProject,
+            fromSession: .init(
+                because: "it would save a Session of {app} on {host}, not the one the user is looking at",
+                instead: saveSessionAsProject)))),
+        "project edit": .client(.notBuilt(RemoteRefusal(
+            "it would change a Project of {app} on {host}, not one in the Batty the user is looking at",
+            instead: "Ask the user to choose File > Open Project > Projects… in Batty on their Mac, select the Project, make the change and click Save.",
+            fromSession: .init(
+                because: "it would replace the layout of a Project on {host} with a Session of {app} there, not the one the user is looking at",
+                instead: "Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save.")))),
+
+        "status": .host,
+        "ping": .host,
+        "server start": .host,
+        "server share": .host,
+        "server serve": .host,
+        "server list": .host,
+        "server stop": .host,
+        "server restart": .host,
+        "server unshare": .host,
+        "server tailnet": .host,
+        "server wait": .host,
+
+        "capabilities": .local,
+        "mcp": .local,
+        "agent install": .local,
+        "agent context": .local,
+
+        "new": .refused(newTerminal("it would open a Session in {app} on {host}, where the user isn't looking")),
+        "session focus": .refused(actsOnHost),
+        "session close": .refused(actsOnHost),
+        "pane close": .refused(actsOnHost),
+        "pane focus": .refused(actsOnHost),
+        "pane hide": .refused(actsOnHost),
+        "pane show": .refused(actsOnHost),
+        "tab focus": .refused(actsOnHost),
+        "tab close": .refused(actsOnHost),
+        "pane wait": .refused(paneRead),
+        "pane state": .refused(paneRead),
+        "pane output": .refused(paneRead),
+        "project list": .refused(savedProjects),
+        "project open": .refused(savedProjects),
+        "bell list": .refused(bellFeed),
+        "bell clear": .refused(bellFeed),
+        "bell jump": .refused(bellFeed),
+        "remote servers": .refused(pairedServers("`belfry hosts` lists the servers `belfry` on this computer is paired with, and `belfry list` the terminals on this server.")),
+        "remote list": .refused(pairedServers("For the terminals on this server, use `belfry list`.")),
+        "remote output": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`.")),
+        "remote usage": .refused(pairedServers("For the terminal limits of this server, use `belfry limits`.")),
+        "remote open": .refused(pairedServers("To start a terminal on this server, use `belfry create -- <command>`. For one in a Tab: \(askForNewTerminal)")),
+        "remote attach": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`. To open one in a Tab, ask the user to choose Window > Show Remote Terminals in Batty on their Mac.")),
+        "remote set": .refused(pairedServers("To change a terminal on this server, use `belfry tag <id> --add <name>` or `belfry describe <id> --set <text>`.")),
+        "remote terminate": .refused(pairedServers("To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.")),
+    ]
+
+    private static let sessionsOnHost = RemoteRefusal(
+        "it would show {app}'s Sessions on {host}, not the ones the user is looking at in Batty on another Mac",
+        instead: "`belfry context` says what you can do in this terminal.")
+    private static let saveSessionAsProject = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Remote and Open on are {host} and Remote folder is this Session's folder there, choose a Root folder if the editor asks for one, and click Save."
+    private static let askForNewTerminal = "Ask the user to select this terminal in Batty on their Mac and choose File > New Remote Terminal (then this server, if it lists several)."
+    private static let useNotify = "To get the user's attention, use `{cli} notify --title <text>`."
+    private static let actsOnHost = RemoteRefusal(
+        "it would act on {app} on {host}, not on what the user is looking at", instead: useNotify)
+    private static let paneRead = RemoteRefusal(
+        "it would read a Pane of {app} on {host}",
+        instead: "For a terminal Belfry runs here, use `belfry wait <id> --exit`, `belfry info <id>` or `belfry output <id>`.")
+    private static let savedProjects = RemoteRefusal(
+        "it would use {app}'s Projects on {host}, not the user's",
+        instead: "Ask the user to choose File > Open Project in Batty on their Mac.")
+    private static let bellFeed = RemoteRefusal(
+        "it would use {app}'s Bell Feed on {host}, not the user's", instead: useNotify)
+    private static let noRule = RemoteRefusal("it has no rule for remote terminals", instead: nil)
+
+    private static func sessionChange(_ items: String) -> RemoteRefusal {
+        RemoteRefusal(
+            "it would change a Session of {app} on {host}, not the one the user is looking at",
+            instead: "Ask the user to right-click this terminal's Session in the Sidebar of Batty on their Mac (View > Toggle Sidebar if it is hidden) and choose \(items).")
+    }
+
+    private static func reminders(_ instead: String) -> RemoteRefusal {
+        RemoteRefusal("Reminders here would belong to {app} on {host}, where nobody would see them", instead: instead)
+    }
+
+    private static func backgrounds(_ instead: String) -> RemoteRefusal {
+        RemoteRefusal("backgrounds belong to the Batty the user is looking at on another Mac", instead: instead)
+    }
+
+    private static func newTerminal(_ because: String) -> RemoteRefusal {
+        RemoteRefusal(because, instead: askForNewTerminal)
+    }
+
+    /// Not the Belfry verb of the same name: `belfry attach` starts a terminal on another machine.
+    private static func pairedServers(_ instead: String) -> RemoteRefusal {
+        RemoteRefusal("it would use the servers paired with {app} on {host}, not the user's", instead: instead)
+    }
+
+    /// Nil when the verb works in a remote terminal.
+    private static func refusal(for path: String) -> RemoteRefusal? {
+        switch rules[path] {
+        case .host, .local, .client(.terminalOutput): nil
+        case let .refused(refusal), let .client(.notBuilt(refusal)): refusal
+        case nil: noRule
+        }
+    }
+
+    /// Whether the verb does something in a remote terminal instead of being refused.
+    public static func works(_ path: String) -> Bool { refusal(for: path) == nil }
+
+    /// What the verb does today, so a `client` verb that isn't built is `refused`.
+    public static func place(for path: String) -> RemoteTerminalPlace {
+        switch rules[path] {
+        case .client(.terminalOutput): .client
+        case .host: .host
+        case .local: .local
+        case .refused, .client(.notBuilt), nil: .refused
+        }
+    }
+
+    /// The line to print, or nil when the verb works in a remote terminal.
+    public static func refusalMessage(path: String, fromSession: Bool = false, context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String? {
+        guard let refusal = refusal(for: path) else { return nil }
+        var text = refusal.text
+        var verb = path
+        if fromSession, let variant = refusal.fromSession {
+            text = variant
+            verb += " --from-session"
+        }
+        // Host and terminal come from the environment, so they go in last.
+        func filled(_ template: String) -> String {
+            template
+                .replacingOccurrences(of: "{app}", with: own.appProductName)
+                .replacingOccurrences(of: "{cli}", with: own.cliCommandName)
+                .replacingOccurrences(of: "{terminal}", with: context.terminalID)
+                .replacingOccurrences(of: "{host}", with: context.hostLabel)
+        }
+        let sentence = "batty: `{cli} \(verb)` is refused in a remote terminal on {host}: \(text.because)."
+        return filled(text.instead.map { "\(sentence) \($0)" } ?? sentence)
+    }
+}

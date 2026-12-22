@@ -2,6 +2,18 @@
 
 import Foundation
 
+/// What a verb does in a remote terminal: a shell Belfry runs on another Mac
+/// for the Batty that shows it.
+public nonisolated enum RemoteTerminalPlace: String, Codable, Sendable, CaseIterable {
+    /// Acts on the Batty showing the terminal.
+    case client
+    /// Acts on the Batty of the computer the terminal runs on.
+    case host
+    /// Needs no Batty app.
+    case local
+    case refused
+}
+
 /// The `batty capabilities [--json]` wire shape (#0384): a static,
 /// compiled-in description of this CLI build's verb roster and exit-code
 /// vocabulary. Never crosses XPC — the CLI and the app ship in the same
@@ -26,6 +38,9 @@ public nonisolated struct CapabilitiesVerbPayload: Codable, Sendable, Equatable 
     /// their schema key and verbs by path, at most 300 characters. Omitted
     /// when nil.
     public let agentNotes: String?
+    /// What the verb does in a remote terminal now; the same value wherever
+    /// `capabilities` runs.
+    public let remoteTerminal: RemoteTerminalPlace
 
     public init(
         name: String,
@@ -33,7 +48,8 @@ public nonisolated struct CapabilitiesVerbPayload: Codable, Sendable, Equatable 
         aliases: [String],
         inputSchema: CapabilitiesInputSchemaPayload,
         annotations: CapabilitiesAnnotationsPayload,
-        agentNotes: String? = nil
+        agentNotes: String? = nil,
+        remoteTerminal: RemoteTerminalPlace
     ) {
         self.name = name
         self.abstract = abstract
@@ -41,6 +57,7 @@ public nonisolated struct CapabilitiesVerbPayload: Codable, Sendable, Equatable 
         self.inputSchema = inputSchema
         self.annotations = annotations
         self.agentNotes = agentNotes
+        self.remoteTerminal = remoteTerminal
     }
 }
 
@@ -96,7 +113,7 @@ public nonisolated struct CapabilitiesPayload: Codable, Sendable, Equatable {
     public static func standardExitCodes(success: Int32, failure: Int32, validationFailure: Int32) -> [CapabilitiesExitCodePayload] {
         let codes = [
             CapabilitiesExitCodePayload(code: success, meaning: "Success."),
-            CapabilitiesExitCodePayload(code: failure, meaning: "CLI-side failure — invalid path, malformed id, or a bad option combination."),
+            CapabilitiesExitCodePayload(code: failure, meaning: "CLI-side failure — invalid path, malformed id, a bad option combination, or a verb refused in a remote terminal."),
             CapabilitiesExitCodePayload(code: XPCExitCode.brokerUnreachable, meaning: "Broker unreachable — agent not registered, or awaiting SMAppService approval."),
             CapabilitiesExitCodePayload(code: XPCExitCode.appUnavailable, meaning: "Broker answered but no app endpoint was registered, and the app could not be started."),
             CapabilitiesExitCodePayload(code: XPCExitCode.requestFailed, meaning: "Delivered to the app, which replied with a failure."),

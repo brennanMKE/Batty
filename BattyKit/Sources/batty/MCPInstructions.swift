@@ -73,7 +73,7 @@ nonisolated enum MCPInstructions {
     /// The hints that loading `group` adds to `listing`'s.
     static func groupHints(for group: MCPToolGroup, listing: MCPToolListing, remoteTerminal: Bool = false) -> [Hint] {
         let before = applicableHints(listing: listing, remoteTerminal: remoteTerminal)
-        let after = applicableHints(listing: MCPToolListing(catalog: listing.catalog, loaded: listing.loaded.union([group])), remoteTerminal: remoteTerminal)
+        let after = applicableHints(listing: listing.loading([group]), remoteTerminal: remoteTerminal)
         return after.filter { !before.contains($0) }
     }
 
@@ -88,11 +88,12 @@ nonisolated enum MCPInstructions {
 
     /// Nil when every group is loaded.
     static func groupsLine(listing: MCPToolListing, remoteTerminal: Bool = false) -> String? {
-        let unloaded = listing.unloadedGroups.filter { group in
-            MCPToolGroup.membership[group, default: []].contains { listing.catalog.tool(named: $0) != nil }
-        }
+        let unloaded = listing.unloadedGroups
         guard !unloaded.isEmpty else { return nil }
-        return "More tools load by group with `\(MCPToolGroup.metaToolName)` (`enable`): \(unloaded.map { remoteTerminal ? $0.rawValue : groupSummary($0) }.joined(separator: ", ")). Tools not in your list: `\(MCPToolGroup.metaToolName)` with `call` and `arguments`."
+        let names = unloaded.map { remoteTerminal ? $0.rawValue : groupSummary($0) }.joined(separator: ", ")
+        let line = "More tools load by group with `\(MCPToolGroup.metaToolName)` (`enable`): \(names)."
+        // The last sentence would invite calls to tools refused in a remote terminal.
+        return remoteTerminal ? line : line + " Tools not in your list: `\(MCPToolGroup.metaToolName)` with `call` and `arguments`."
     }
 
     static func text(environment: [String: String], listing: MCPToolListing, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
@@ -114,7 +115,8 @@ nonisolated enum MCPInstructions {
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }
         let positional = remoteTerminal ? "" : "; a positional parameter is a bare CLI argument: `\(cliName) list panes`"
-        lines.append("These tools mirror the `\(cliName)` CLI (tool name = verb path with underscores\(positional)); `capabilities` lists them all.")
+        let roster = remoteTerminal ? "`capabilities` lists every verb; its `remoteTerminal` says which work here." : "`capabilities` lists them all."
+        lines.append("These tools mirror the `\(cliName)` CLI (tool name = verb path with underscores\(positional)); \(roster)")
         lines += applicableHints(listing: listing, remoteTerminal: remoteTerminal).map { "- " + $0.line }
         if let groups = groupsLine(listing: listing, remoteTerminal: remoteTerminal) { lines.append(groups) }
         return lines.joined(separator: "\n")

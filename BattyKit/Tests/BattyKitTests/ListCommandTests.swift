@@ -212,25 +212,3 @@ struct ListCommandTests {
         }
     }
 }
-
-extension ListCommandTests {
-    @Test(arguments: [[], ["panes"], ["--json"], ["--session", "11111111-1111-1111-1111-111111111111"]] as [[String]])
-    func listIsRefusedInARemoteTerminal(arguments: [String]) throws {
-        var reports: [String] = []
-        let command = try ListCommand.parse(arguments)
-        #expect(throws: ExitCode.failure) {
-            try command.run(environment: AgentContextNoteRemoteRefusalTests.belfry) { reports.append($0) }
-        }
-        #expect(reports == [AgentContextNote.remoteRefusal(.list, environment: AgentContextNoteRemoteRefusalTests.belfry)])
-    }
-
-    @Test func listSelfIsRefusedWithTheRemoteNoteNotMissingBattyID() throws {
-        var reports: [String] = []
-        let command = try ListCommand.parse(["--self"])
-        #expect(throws: ExitCode.failure) {
-            try command.run(environment: AgentContextNoteRemoteRefusalTests.belfry) { reports.append($0) }
-        }
-        #expect(reports == [AgentContextNote.remoteRefusal(.list, environment: AgentContextNoteRemoteRefusalTests.belfry)])
-        #expect(!reports.joined().contains("BATTY_SESSION_ID"))
-    }
-}

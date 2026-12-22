@@ -240,7 +240,7 @@ Source: https://batty.sstools.co/docs/cli/index.md
 
 # Batty command-line reference
 
-Generated from `batty capabilities --json`, Batty 1.6.4. Machine-readable copy: [capabilities.json](https://batty.sstools.co/docs/cli/capabilities.json).
+Generated from `batty capabilities --json`, Batty 1.6.5. Machine-readable copy: [capabilities.json](https://batty.sstools.co/docs/cli/capabilities.json).
 
 Run `batty capabilities --json` (`batty-beta` in Batty Beta) for the exact surface of the build you have installed. Back to [Docs](https://batty.sstools.co/docs/index.md).
 
@@ -1233,7 +1233,7 @@ Hints: read-only, idempotent
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | CLI-side failure — invalid path, malformed id, or a bad option combination. |
+| 1 | CLI-side failure — invalid path, malformed id, a bad option combination, or a verb refused in a remote terminal. |
 | 2 | Broker unreachable — agent not registered, or awaiting SMAppService approval. |
 | 3 | Broker answered but no app endpoint was registered, and the app could not be started. |
 | 4 | Delivered to the app, which replied with a failure. |
@@ -1366,7 +1366,6 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.
 - `batty tab close` and `batty pane close` on a remote Tab disconnect; the terminal keeps running.
-- Inside a remote terminal, `batty` (if installed on the server) controls the server's Batty, not yours. `batty agent context` and the MCP server's instructions tell an agent it is in a remote terminal, `batty id` says it has no Batty ids, and commands that talk to Batty, `batty new` included, print a warning naming the server and don't start Batty there. `batty project create` and `batty project edit` are refused, because the Project would be saved in the server's Batty: in Batty on your Mac, select the terminal's Session and choose **Projects > Save Session as Project…**, with **Remote** and **Open on** set to the server. `batty ping` says it checked the server's broker, `batty list` and `batty background` are refused, and the MCP server adds the warning to its tool replies.
 - In a remote terminal, `batty notify --title "Tests passed"` rings on every Mac showing that terminal, not on the server: a Bell Feed row on its Tab, and sound by that Mac's own setting. Long text is cut, and a second notification less than a second after the first may be dropped. In `tmux` it needs `tmux set -g allow-passthrough all` on the server; GNU `screen` isn't supported.
 
 Every command takes `--server` with a short name, a full host name, or at least 8 characters of the server's key pin. Without it, `list` and `usage` cover every server, `open` picks the server New Remote Terminal would, and the others find the terminal on any server.
@@ -1376,6 +1375,17 @@ Reading a terminal's list or output doesn't connect to it and notifies no one: t
 **Let agents open remote terminals as controller**, under Remote Terminals (Preview) in Settings, is off by default. Until you turn it on, `remote open` and `remote attach` without `--observe` are refused; agents can still list, read and observe. A refusal because of a server limit exits with code 11; other refusals, such as Remote Terminals being off, exit with code 4.
 
 The MCP server has the same commands as tools. `remote_servers`, `remote_list`, `remote_output` and `remote_usage` load with the core tools; `remote_open`, `remote_attach`, `remote_set` and `remote_terminate` are in the `remote` group.
+
+### Batty commands inside a remote terminal
+
+In a remote terminal, `batty` (if installed on the server) can't reach the Batty on your Mac, except with `batty notify`, so commands that would act on the server's Batty instead are refused, and say what to do. What each command does there:
+
+- **Reaches your Mac:** `batty notify`.
+- **Acts on the server:** `batty server`, `batty status` and `batty ping`. They name the server and never start Batty there.
+- **Works as usual:** `batty capabilities`, `batty mcp`, `batty agent install` and `batty agent context`.
+- **Refused:** every other command. To open another terminal, choose **File > New Remote Terminal** on your Mac; to save a Project, **Projects > Save Session as Project…** there, with **Remote** and **Open on** set to the server. For the terminals Belfry runs on the server, use the `belfry` commands.
+
+`batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there.
 
 ## Send feedback
 

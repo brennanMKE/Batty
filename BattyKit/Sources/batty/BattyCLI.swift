@@ -19,9 +19,9 @@ struct BattyCLI: ParsableCommand {
     static func main() {
         switch HelpRouting.route(Array(CommandLine.arguments.dropFirst())) {
         case .passThrough:
-            main(nil)
+            runOrExit(nil)
         case .help(let arguments):
-            main(arguments)
+            runOrExit(arguments)
         case .unknownCommand(let name):
             fputs(HelpRouting.unknownCommandMessage(name) + "\n", stderr)
             exit(withError: ExitCode.validationFailure)
@@ -32,6 +32,27 @@ struct BattyCLI: ParsableCommand {
             fputs(message + "\n", stderr)
             exit(withError: ExitCode.failure)
         }
+    }
+
+    private static func runOrExit(_ arguments: [String]?) {
+        do {
+            try dispatch(arguments)
+        } catch {
+            exit(withError: error)
+        }
+    }
+
+    /// ArgumentParser's `main(_:)` with the remote-terminal check between
+    /// parsing and running.
+    static func dispatch(
+        _ arguments: [String]?,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        report: (String) -> Void = { fputs($0 + "\n", stderr) },
+        execute: (inout ParsableCommand) throws -> Void = { try $0.run() }
+    ) throws {
+        var command = try parseAsRoot(arguments)
+        try RemoteTerminalRouter.check(command, environment: environment, report: report)
+        try execute(&command)
     }
 
     /// The CLI's variant is fixed at compile time, so production only passes

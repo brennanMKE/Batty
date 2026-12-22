@@ -68,24 +68,3 @@ struct BackgroundCLITests {
         #expect(command.makeRequest(sessionID: nil, paneID: nil, tabID: tab, cwd: "/").level == .tab(tab))
     }
 }
-
-extension BackgroundCLITests {
-    @Test func backgroundListIsRefusedInARemoteTerminal() throws {
-        var reports: [String] = []
-        let command = try BackgroundListCommand.parse([])
-        #expect(throws: ExitCode.failure) {
-            try command.run(environment: AgentContextNoteRemoteRefusalTests.belfry) { reports.append($0) }
-        }
-        #expect(reports == [AgentContextNote.remoteRefusal(.background, environment: AgentContextNoteRemoteRefusalTests.belfry)])
-    }
-
-    @Test(arguments: [["--none"], ["--pane", "11111111-1111-1111-1111-111111111111", "--opacity", "20"]] as [[String]])
-    func backgroundApplyIsRefusedInARemoteTerminal(arguments: [String]) throws {
-        var reports: [String] = []
-        let command = try BackgroundApplyCommand.parse(arguments)
-        #expect(throws: ExitCode.failure) {
-            try command.run(environment: AgentContextNoteRemoteRefusalTests.belfry) { reports.append($0) }
-        }
-        #expect(reports == [AgentContextNote.remoteRefusal(.background, environment: AgentContextNoteRemoteRefusalTests.belfry)])
-    }
-}
