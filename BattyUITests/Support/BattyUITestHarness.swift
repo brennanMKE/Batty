@@ -271,6 +271,18 @@ nonisolated enum BattyUITestHarness {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// The string an element shows: its label, else its value, else its title.
+    /// A macOS static text reports its string as `value`, and its `label` can
+    /// be empty even with an `.accessibilityLabel`. Reads one snapshot, so an
+    /// element that goes away gives "" instead of failing the test midway.
+    @MainActor
+    static func text(of element: XCUIElement) -> String {
+        guard let snapshot = try? element.snapshot() else { return "" }
+        if !snapshot.label.isEmpty { return snapshot.label }
+        if let value = snapshot.value as? String, !value.isEmpty { return value }
+        return snapshot.title
+    }
+
     @MainActor
     static func sessionRow(named title: String, in app: XCUIApplication) -> XCUIElement {
         let identifier = "session-row.\(title)"
