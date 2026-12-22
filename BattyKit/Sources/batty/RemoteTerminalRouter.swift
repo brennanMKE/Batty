@@ -39,7 +39,7 @@ nonisolated enum RemoteTerminalRouter {
     /// never runs here, whatever comes back.
     enum Route {
         case run
-        case send(any ChannelCommand, BelfryTerminalContext, without: String)
+        case send(any ChannelCommand, BelfryTerminalContext, without: String?)
     }
 
     /// Reports why and throws `ExitCode.failure` when the command is refused.
@@ -77,8 +77,12 @@ nonisolated enum RemoteTerminalRouter {
         }
 
         guard let remote, let path else { return .run }
-        if channel != nil, case let .client(.channel(_, without)) = RemoteVerbTable.rules[path], let sendable = command as? any ChannelCommand {
-            return .send(sendable, remote, without: without)
+        if channel != nil, case let .client(route) = RemoteVerbTable.rules[path], let sendable = command as? any ChannelCommand {
+            switch route {
+            case .channel(_, let without): return .send(sendable, remote, without: without)
+            case .terminalOutput: return .send(sendable, remote, without: nil)
+            case .notBuilt: break
+            }
         }
         guard let message = RemoteVerbTable.refusalMessage(path: path, fromSession: source?.usesFromSession ?? false, context: remote) else { return .run }
         logger.notice("route: refused \(path, privacy: .public) in a remote terminal")

@@ -36,19 +36,23 @@ struct BattyCLI: ParsableCommand {
 
     private static func runOrExit(_ arguments: [String]?) {
         do {
-            try dispatch(arguments, channel: RemoteChannel.live(environment: ProcessInfo.processInfo.environment))
+            try dispatch(
+                arguments, channel: RemoteChannel.live(environment: ProcessInfo.processInfo.environment),
+                terminal: { RemoteNotify.live(context: $0, environment: $1) })
         } catch {
             exit(withError: error)
         }
     }
 
     /// ArgumentParser's `main(_:)` with the remote-terminal check between
-    /// parsing and running. `channel` has no default: a test run in a remote
-    /// terminal would otherwise ask the user's own Batty.
+    /// parsing and running. `channel` and `terminal` have no defaults: a test
+    /// run in a remote terminal would otherwise ask the user's own Batty or
+    /// write to that terminal.
     static func dispatch(
         _ arguments: [String]?,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         channel: (any RemoteChannelTransport)?,
+        terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify,
         wait: RemoteChannelWaitNotice = .live,
         output: (String) -> Void = { print($0) },
         report: (String) -> Void = { fputs($0 + "\n", stderr) },
@@ -60,7 +64,14 @@ struct BattyCLI: ParsableCommand {
             try execute(&command)
         case let .send(sendable, context, without):
             guard let channel else { throw ExitCode.failure }
-            try RemoteChannelClient.run(sendable, without: without, context: context, transport: channel, wait: wait, output: output, report: report)
+            try RemoteChannelClient.run(
+                sendable, without: without, context: context, transport: channel, wait: wait,
+                otherRoute: { failure in
+                    guard let notify = sendable as? NotifyCommand else { return false }
+                    try notify.sendThroughTerminal(terminal(context, environment), after: failure, printOutput: output, printError: report)
+                    return true
+                },
+                output: output, report: report)
         }
     }
 

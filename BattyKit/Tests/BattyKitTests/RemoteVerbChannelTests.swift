@@ -38,7 +38,11 @@ nonisolated struct RemoteVerbChannelTests {
             let path = try #require(RemoteTerminalRouter.verbPath(of: type))
             let command = try #require(try BattyCLI.parseAsRoot(
                 path.split(separator: " ").map(String.init) + (RemoteTerminalRouterTests.arguments[path] ?? [])) as ParsableCommand?)
-            if case .client(.channel)? = RemoteVerbTable.rules[path] {
+            let isSent = switch RemoteVerbTable.rules[path] {
+            case .client(.channel), .client(.terminalOutput): true
+            default: false
+            }
+            if isSent {
                 #expect(try (command as? any ChannelCommand)?.channelRequest().verb.commandPath == path)
             } else {
                 #expect(!(command is any ChannelCommand), "\(path)")

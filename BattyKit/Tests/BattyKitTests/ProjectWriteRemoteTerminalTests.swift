@@ -52,7 +52,7 @@ nonisolated struct ProjectWriteRemoteTerminalTests {
                 var warnings: [String] = []
                 #expect(throws: ExitCode(XPCExitCode.appUnavailable)) {
                     try BattyCLI.dispatch(
-                        arguments + ["--on", "host"], environment: environment, channel: nil,
+                        arguments + ["--on", "host"], environment: environment, channel: nil, terminal: ChannelDispatch.noTerminal,
                         report: { Issue.record("refused: \($0)") },
                         execute: { command in
                             let options = try #require((command as? ProjectCreateCommand)?.options ?? (command as? ProjectEditCommand)?.options)

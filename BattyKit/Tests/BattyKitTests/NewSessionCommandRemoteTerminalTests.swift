@@ -50,7 +50,7 @@ nonisolated struct NewSessionCommandRemoteTerminalTests {
             var warnings: [String] = []
             #expect(throws: ExitCode(XPCExitCode.appUnavailable)) {
                 try BattyCLI.dispatch(
-                    ["new", "/tmp", "--on", "host"], environment: Self.belfry, channel: nil,
+                    ["new", "/tmp", "--on", "host"], environment: Self.belfry, channel: nil, terminal: ChannelDispatch.noTerminal,
                     report: { Issue.record("refused: \($0)") },
                     execute: { command in
                         try #require(command as? NewSessionCommand).run(

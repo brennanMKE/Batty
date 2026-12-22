@@ -54,16 +54,25 @@ struct ChannelDispatch {
     static let belfry = AgentContextNoteRemoteRefusalTests.belfry
     static let quiet = RemoteChannelWaitNotice(isTerminal: false, after: { _, _ in {} }, write: { _ in })
 
+    /// For runs that must not use the terminal's output.
+    nonisolated static func noTerminal(_ context: BelfryTerminalContext, _ environment: [String: String]) -> RemoteNotify {
+        Issue.record("took the terminal route")
+        return RemoteNotifyFixture().make()
+    }
+
     var output: [String] = []
     var reports: [String] = []
     var exitCode: Int32 = 0
 
-    init(_ arguments: [String], channel: (any RemoteChannelTransport)?, environment: [String: String] = belfry, wait: RemoteChannelWaitNotice = quiet) throws {
+    init(
+        _ arguments: [String], channel: (any RemoteChannelTransport)?, environment: [String: String] = belfry,
+        terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify = noTerminal, wait: RemoteChannelWaitNotice = quiet
+    ) throws {
         var output: [String] = []
         var reports: [String] = []
         do {
             try BattyCLI.dispatch(
-                arguments, environment: environment, channel: channel, wait: wait,
+                arguments, environment: environment, channel: channel, terminal: terminal, wait: wait,
                 output: { output.append($0) }, report: { reports.append($0) },
                 execute: { Issue.record("ran \(type(of: $0))") })
         } catch let code as ExitCode {

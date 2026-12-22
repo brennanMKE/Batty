@@ -1,6 +1,7 @@
 // NotifyCommand.swift
 
 import ArgumentParser
+import BattyChannelCore
 import BattyCLICore
 import BattyXPCCore
 import Foundation
@@ -66,7 +67,8 @@ struct NotifyCommand: ParsableCommand {
     @Flag(name: .long, help: "Emit the Bell Feed row id, whether the row was recorded, collapsed or dropped (muted or focused), and the session, pane and tab ids as JSON.")
     var json = false
 
-    nonisolated static let emptyTitleMessage = "batty: --title must not be empty"
+    private nonisolated static let emptyTitle = "--title must not be empty"
+    nonisolated static let emptyTitleMessage = "batty: \(emptyTitle)"
 
     nonisolated func run() throws {
         try run(
@@ -94,18 +96,35 @@ struct NotifyCommand: ParsableCommand {
             throw ExitCode.failure
         }
         if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) {
-            do {
-                let reply = try remote(context, environment).send(title: title, body: body, tab: tab)
-                printOutput(json ? try RemoteNotify.jsonText(reply) : RemoteNotify.plainText(reply))
-            } catch let failure as RemoteNotify.Failure {
-                printError(failure.message)
-                throw ExitCode.failure
-            }
-            return
+            return try sendThroughTerminal(remote(context, environment), after: nil, printOutput: printOutput, printError: printError)
         }
         let targetTabID = try resolveTargetTabID(flag: tab, environment: environment)
         let bodyOverride = body.flatMap { $0.isEmpty ? nil : $0 }
         try contactApp(NotifyRequest(tabID: targetTabID, title: title, body: bodyOverride, sound: sound))
+    }
+
+    /// `refusal` is why the Batty showing the terminal didn't take the request. Call this with one
+    /// only when it `allowsTerminalRoute`, or the user may be notified twice.
+    nonisolated func sendThroughTerminal(
+        _ remote: RemoteNotify,
+        after refusal: RemoteChannelClient.Failure?,
+        printOutput: (String) -> Void,
+        printError: (String) -> Void
+    ) throws {
+        let why = refusal.map { "\(AgentContextNote.remoteCommandWarningPrefix)\(remote.context.hostLabel): \($0.message)" }
+        do {
+            if refusal != nil, tab != nil {
+                throw RemoteNotify.Failure(message: "batty: notify: --tab can't be used through this terminal's output; leave it out to notify the Tab showing this terminal.")
+            }
+            var reply = try remote.send(title: title, body: body, tab: tab)
+            reply.reason = refusal?.status
+            if let why, !json { printError(why) }
+            printOutput(json ? try RemoteNotify.jsonText(reply) : RemoteNotify.plainText(reply))
+        } catch let failure as RemoteNotify.Failure {
+            if let why { printError(why) }
+            printError(failure.message)
+            throw ExitCode.failure
+        }
     }
 
     /// `--tab` resolution: explicit flag → `BATTY_TAB_ID` env → `nil` (let
@@ -120,6 +139,43 @@ struct NotifyCommand: ParsableCommand {
             fputs("batty: invalid --tab id: \(raw)\n", stderr)
             throw ExitCode.failure
         }
+    }
+}
+
+extension NotifyCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        let (title, body, _) = channelTexts
+        guard !title.isEmpty else { throw ChannelCommandError(message: Self.emptyTitle) }
+        return (.notify, [
+            "title": .string(title), "body": body.isEmpty ? nil : .string(body),
+            "sound": RemoteChannelEdit.flag(sound), "tab": try RemoteChannelEdit.id(tab, option: "tab"),
+        ].compactMapValues { $0 })
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? {
+        guard let reply = answer.result(as: NotifyReply.self) else { return nil }
+        let place = "Batty on \(answer.mac ?? "the Mac showing this terminal")"
+        switch (reply.result, reply.dropReason) {
+        case (.recorded, _): return ["batty: shown in \(place)"]
+        case (.collapsed, _): return ["batty: shown in \(place), added to the same unread notification"]
+        case (.dropped, .muted): return ["batty: not shown: this Session's notifications are muted in \(place)"]
+        case (.dropped, .focused): return ["batty: not shown: the user is looking at that Tab in \(place)"]
+        case (.dropped, nil), (nil, _): return nil
+        }
+    }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] {
+        channelTexts.isCut ? ["the text was cut: a title can have 200 characters and a body 1,000"] : []
+    }
+
+    /// Batty refuses a text over its limit, so it is cut here.
+    private nonisolated var channelTexts: (title: String, body: String, isCut: Bool) {
+        let (title, body) = (ChannelText.clean(title), ChannelText.clean(body ?? ""))
+        let shortTitle = ChannelText.shortened(title, to: ChannelLimits.notifyTitle)
+        let shortBody = ChannelText.shortened(body, to: ChannelLimits.notifyBody)
+        return (shortTitle, shortBody, shortTitle != title || shortBody != body)
     }
 }
 

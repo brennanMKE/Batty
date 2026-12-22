@@ -127,7 +127,7 @@ Answer:
 - **Pictures** (#1048). `background.apply` takes a picture only from Batty's built-in Background Sets catalog, by set and title, and only when its full copy is already on this Mac. A request never downloads, checks a catalog or marks Background Sets as opened. `background.list` gives the sets and titles of those pictures, without asking. So a server learns which of Batty's own public pictures were downloaded here, and nothing else: My Images and catalogs the user added give the same answer as a name that doesn't exist. On Allow the copy is made, and the level must still have the background that was shown. The question compares what the Session or Tab shows before and after, whichever level that comes from, so every effect has a row. A background of its own is complete: setting only a terminal opacity takes an inherited picture away, and clearing can bring one back. The rows cover the picture, its opacity, size and position, the terminal opacity, and whether programs' own backgrounds fade. A value that comes from the next level reads "(automatic)". Only the user sees the name of an inherited picture; no answer has it. Themes are shown the same way: a slot that follows Settings shows that Theme.
 - **Never, whatever the setting:** run a command on the client; read or send its files, terminal contents, clipboard or Bell Feed; accept a file path or image URL from the request; type into a terminal; change Settings or pairing; close or focus anything; see or change another Session, or Tabs that aren't on this server; accept startup commands for a Project.
 - **Answers reveal little.** `id`, `list` and `session info` cover this Session only. Tabs of this Mac or of another server appear as a count, without titles, folders or ids. A Session's name, color and symbol are given only when the user or a Project chose them. Batty takes automatic ones from folders on this Mac. A folder a remote Tab reports never gives one (#1060), but a local first Tab's folder does, so any other name is always given as "Session", including "Session 1", and any other color or symbol is left out. `off` carries no Mac name. `off` and a dismissal both read as "declined" to the program. Messages name no path on the client.
-- **Limits.** Batty enforces its own size and rate limits as well as Belfry's, strips control and bidi characters from every string it will display, shows text from a request only as the value of a labeled row and never inside one of Batty's own sentences, and never logs request contents (the verb, the Tab and the status only).
+- **Limits.** Batty enforces its own size and rate limits as well as Belfry's, strips control and bidi characters from every string it will display, shows text from a request only as the value of a labeled row and never inside one of Batty's own sentences, and never logs request contents (the verb, the Tab and the status only). `notify`: 5 in any 10 s per requesting Tab, whatever Tab it names; past that the answer is `failed` with the seconds to wait, because `declined` would mean that the user said no (#1046). The CLI cuts a longer title or body to its limit (200 and 1,000 characters) and says so.
 - **A switch per server.** Settings › Remote Terminals, on the server's row beside **Links from programs**: **Requests from programs**, with **Ask First** (default) and **Never**. Choosing Never answers a waiting request `off` and withdraws it. The row shows only for a server that lists `batty/1`, and only in a Batty that accepts `batty/1` itself (#1051), so the switch never shows where it would do nothing.
 
 ### Confirmation
@@ -146,14 +146,14 @@ Answer:
 
 | Stage | Limit | Result |
 |---|---|---|
-| Client says `received` | 10 s (Belfry) | `noAnswer`: "The Batty showing this terminal didn't answer." It never got the request, so nothing was done. |
-| Client answers after `received` | The CLI allows 10 s for a Tell verb and 110 s for one that asks, counted from `received`. Then Belfry sends the client a cancel with `timedOut`. | `pending`: the Batty got the request but never answered, so it may have been done. Nothing is being asked any more. A client that detaches after `received` gives the same, with the reason `detached`. |
+| Client says `received` | 10 s (Belfry) | `noAnswer`: "The Batty showing this terminal didn't answer." Nothing was done and nothing will be: Batty acts only after Belfry confirms its `received` with `proceed: true`, and Belfry sends that only within the 10 s. |
+| Client answers after `received` | The CLI allows 10 s for a Tell verb and 110 s for one that asks, counted from `received`. Then Belfry sends the client a cancel with `timedOut`. | `pending`: the Batty may have been told to proceed but never answered, so it isn't known whether it was done. Nothing is being asked any more. A client that detaches after `received` gives the same, with the reason `detached`. |
 | The user decides | Batty answers `waiting` after 100 s, inside Belfry's 120 s | "Waiting for the user in Batty on MacBook." The bubble, an open question or the editor stays, and the user can still act on it; the program isn't told the outcome. Until it ends, another Show or Change request gets `busy`. The CLI never claims it was done. |
 | The CLI or MCP call is cancelled before an answer | Belfry tells the client (asked of Belfry, section 7) | The offer is withdrawn |
 
 ### Errors
 
-Every failure is one line on stderr, a non-zero exit, and the same fields in `--json`. The CLI does not retry and does not fall back.
+Every failure is one line on stderr, a non-zero exit, and the same fields in `--json`. The CLI does not retry and does not fall back, except for `notify` (below).
 
 | Case | What the CLI says |
 |---|---|
@@ -172,6 +172,19 @@ Every failure is one line on stderr, a non-zero exit, and the same fields in `--
 | The host has no Batty, or runs Linux | `belfry request batty/1` can send the same JSON; `batty` isn't needed (1.8.0 documents it) |
 
 **Exit codes** (#1045): 0 `ok`; 1 Belfry or the client lacks `batty/1`, or the caller isn't part of the terminal; 3 no client, or Belfry isn't answering; 4 every other status of Batty's, `declined` and `off` included; 5 `noAnswer` and `pending`; 11 Belfry's limits; 12 `waiting`, which is new: the question is still open, so running the command again doesn't help.
+
+**`notify` has a second route** (#1046), the terminal's own output (section 5). One call uses it only when it is proven that no Batty acted on the request, or will, so nothing rings twice:
+
+| What came back | Through the terminal's output? |
+|---|---|
+| No channel in this `batty`; `hostLacksChannel`, `clientLacksChannel`, `noClient`, `unreachable`, `notPermitted`, `noAnswer`; Batty's `unsupported` | Yes. Exit 0 if it could be written, and the CLI says why it went that way and that no Batty confirmed it |
+| Belfry's limits | No: falling back would defeat the limit |
+| `pending`, or an answer that can't be read | No: it may have been shown |
+| `ok`, also when Batty dropped it (muted, or the user is looking at that Tab) | No: it was handled |
+| `off`, `declined` | No: the user's choice. **Never** stops `batty notify` too, though not a program that writes the escape sequence itself |
+| Everything else | No |
+
+`--tab` can't go through the output, so with it such a call fails. A request goes only to the Mac that controls the terminal, so only that Mac rings; the terminal's output reaches every Mac showing it. The CLI never uses both.
 
 ### Observers, two Macs, reconnects
 

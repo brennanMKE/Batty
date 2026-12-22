@@ -43,7 +43,7 @@ struct RemoteTerminalRouterTests {
     private func dispatch(_ arguments: [String], environment: [String: String]) throws -> Outcome {
         var outcome = Outcome()
         do {
-            try BattyCLI.dispatch(arguments, environment: environment, channel: nil, report: { outcome.reports.append($0) }, execute: { outcome.ran.append(type(of: $0)) })
+            try BattyCLI.dispatch(arguments, environment: environment, channel: nil, terminal: ChannelDispatch.noTerminal, report: { outcome.reports.append($0) }, execute: { outcome.ran.append(type(of: $0)) })
         } catch let code as ExitCode {
             outcome.exitCode = code
         }
@@ -117,7 +117,7 @@ struct RemoteTerminalRouterTests {
         for arguments in [["pane", "split", "--bogus"], ["list", "--self", "--session", Self.id]] {
             var reports: [String] = []
             do {
-                try BattyCLI.dispatch(arguments, environment: Self.belfry, channel: nil, report: { reports.append($0) }, execute: { _ in Issue.record("ran \(arguments)") })
+                try BattyCLI.dispatch(arguments, environment: Self.belfry, channel: nil, terminal: ChannelDispatch.noTerminal, report: { reports.append($0) }, execute: { _ in Issue.record("ran \(arguments)") })
                 Issue.record("no error for \(arguments)")
             } catch {
                 #expect(!(error is ExitCode), "\(arguments)")

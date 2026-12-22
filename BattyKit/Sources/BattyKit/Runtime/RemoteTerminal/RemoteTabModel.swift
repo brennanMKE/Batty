@@ -39,6 +39,9 @@ public final class RemoteTabModel {
     /// Links opened without asking, per Tab, within `linkRateWindow`.
     static let linkRateLimit = 5
     static let linkRateWindow: TimeInterval = 60
+    /// Notifications that programs asked for, per Tab, within `notificationRateWindow`.
+    static let notificationRateLimit = 5
+    static let notificationRateWindow: TimeInterval = 10
 
     public private(set) var server: RemoteServerRef
     /// The create request's folder on the server; nil for an attach.
@@ -95,6 +98,7 @@ public final class RemoteTabModel {
     /// Declines the offer when it times out; tests await it.
     @ObservationIgnored private(set) var linkOfferTask: Task<Void, Never>?
     @ObservationIgnored private var recentLinkOpens: [Date] = []
+    @ObservationIgnored private var recentNotifications: [Date] = []
     /// The pending delayed strip write; tests await it.
     @ObservationIgnored private(set) var stripTask: Task<Void, Never>?
     /// Called once the server refuses to let this Mac create the terminal.
@@ -189,6 +193,19 @@ public final class RemoteTabModel {
                 finishLinkOffer(.declined)
             }
         }
+    }
+
+    /// Nil when a program may post a notification now, which then counts; otherwise the seconds
+    /// until it may. A reconnect doesn't start it over.
+    func admitNotification() -> Int? {
+        let now = clock.now
+        // A time in the future means that the clock was set back.
+        recentNotifications.removeAll { !(0..<Self.notificationRateWindow).contains(now.timeIntervalSince($0)) }
+        if recentNotifications.count >= Self.notificationRateLimit, let oldest = recentNotifications.first {
+            return Int((Self.notificationRateWindow - now.timeIntervalSince(oldest)).rounded(.up))
+        }
+        recentNotifications.append(now)
+        return nil
     }
 
     /// The user's choice on the popover of offer `id`, or its dismissal. Does nothing once that

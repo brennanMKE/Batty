@@ -107,6 +107,18 @@ nonisolated struct ChannelTextTests {
         }
     }
 
+    @Test func shortenedKeepsWholeCharacters() {
+        let flag = "\u{1F1E9}\u{1F1EA}"
+        for (text, limit, short) in [
+            ("abc", 3, "abc"), ("abcd", 3, "ab…"), ("", 3, ""), ("abcd", 1, "…"),
+            (flag + flag, 4, flag + flag), (flag + flag, 3, flag + "…"), (flag + flag, 2, "…"),
+            ("ae\u{301}\u{301}x", 4, "a…"),
+        ] {
+            #expect(ChannelText.shortened(text, to: limit) == short)
+            #expect(ChannelText.shortened(text, to: limit).unicodeScalars.count <= limit)
+        }
+    }
+
     @Test func aTextAtItsLimitIsKept() {
         let limit = ChannelLimits.notifyTitle
         let atLimit = String(repeating: "\u{1F600}", count: limit)

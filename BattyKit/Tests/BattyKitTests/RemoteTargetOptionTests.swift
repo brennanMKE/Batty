@@ -21,7 +21,7 @@ struct RemoteTargetOptionTests {
         var outcome = Outcome()
         do {
             try BattyCLI.dispatch(
-                arguments, environment: environment, channel: channel, wait: ChannelDispatch.quiet,
+                arguments, environment: environment, channel: channel, terminal: ChannelDispatch.noTerminal, wait: ChannelDispatch.quiet,
                 output: { Issue.record("printed \($0)") }, report: { outcome.reports.append($0) },
                 execute: { outcome.ran.append(RemoteTerminalRouter.verbPath(of: type(of: $0))) })
         } catch let code as ExitCode {

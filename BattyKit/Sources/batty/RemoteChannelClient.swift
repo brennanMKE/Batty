@@ -74,18 +74,24 @@ nonisolated enum RemoteChannelClient {
         var retryAfterSeconds: Int?
         var mac: String?
         var app: String?
+        /// It is proven that no Batty acted on the request, or will, so the verb may go another way
+        /// without being done twice.
+        var allowsTerminalRoute = false
     }
 
     static let tellLimit = Duration.seconds(10)
     /// Longer than the 100 s after which Batty itself answers `waiting`.
     static let askLimit = Duration.seconds(110)
 
+    /// `otherRoute` runs instead of the report when the failure `allowsTerminalRoute`. It returns
+    /// false when the verb has no other route.
     static func run(
         _ command: any ChannelCommand,
-        without: String,
+        without: String?,
         context: BelfryTerminalContext,
         transport: any RemoteChannelTransport,
         wait: RemoteChannelWaitNotice,
+        otherRoute: (Failure) throws -> Bool = { _ in false },
         output: (String) -> Void,
         report: (String) -> Void
     ) throws {
@@ -111,6 +117,7 @@ nonisolated enum RemoteChannelClient {
         case .success(let received):
             answer = received
         case .failure(let failure):
+            if failure.allowsTerminalRoute, try otherRoute(failure) { return }
             report("batty: \(failure.message)")
             if command.wantsJSON { output(jsonText(json(for: failure))) }
             throw ExitCode(failure.exitCode)
@@ -144,6 +151,17 @@ nonisolated enum RemoteChannelClient {
         return send(body, id: request.id, verb: .hello, limit: limit, context: context, transport: transport, without: nil)
     }
 
+    /// Lists every outcome, so that a new one needs a decision here.
+    private static func allowsTerminalRoute(after outcome: RemoteChannelOutcome) -> Bool {
+        switch outcome {
+        // For `noAnswer`, Belfry never told that Batty to proceed, and Batty acts only then.
+        case .hostLacksChannel, .clientLacksChannel, .noClient, .unreachable, .notPermitted, .noAnswer: true
+        case .pending, .answer: false
+        // Nothing was done, but another route would defeat the limit.
+        case .limited: false
+        }
+    }
+
     private static func limit(for verb: ChannelVerb) -> Duration {
         verb.kind == .tell ? tellLimit : askLimit
     }
@@ -155,7 +173,10 @@ nonisolated enum RemoteChannelClient {
         let result: Result<ChannelAnswer, Failure>
         switch transport.send(body, for: context, limit: limit) {
         case .answer(let data): result = read(data, id: id, verb: verb)
-        case let outcome: result = .failure(failure(for: outcome, verb: verb, host: context.hostLabel, without: without))
+        case let outcome:
+            var failure = failure(for: outcome, verb: verb, host: context.hostLabel, without: without)
+            failure.allowsTerminalRoute = allowsTerminalRoute(after: outcome)
+            result = .failure(failure)
         }
         switch result {
         case .success: logger.notice("send: \(verb.rawValue, privacy: .public) -> ok")
@@ -170,7 +191,8 @@ nonisolated enum RemoteChannelClient {
         return .failure(Failure(
             status: answer.status.rawValue,
             exitCode: answer.status == .waiting ? XPCExitCode.awaitingUser : XPCExitCode.requestFailed,
-            message: problem, field: answer.field, mac: answer.mac, app: answer.app))
+            message: problem, field: answer.field, mac: answer.mac, app: answer.app,
+            allowsTerminalRoute: answer.status == .unsupported))
     }
 
     private static func unreadable(_ verb: ChannelVerb) -> Failure {
@@ -195,9 +217,11 @@ nonisolated enum RemoteChannelClient {
                 status: "noAnswer", exitCode: XPCExitCode.sessionTerminated,
                 message: "The Batty showing this terminal didn't answer." + (changes ? " It never got the request, so nothing was done." : ""))
         case .pending:
+            let maybe = verb == .notify ? " The notification may have been shown."
+                : changes ? " It may have been done: check there before trying again." : ""
             return Failure(
                 status: "pending", exitCode: XPCExitCode.sessionTerminated,
-                message: "The Batty showing this terminal got the request but didn't answer." + (changes ? " It may have been done: check there before trying again." : ""))
+                message: "The Batty showing this terminal got the request but didn't answer." + maybe)
         case .limited(anotherIsPending: true, let seconds):
             return Failure(
                 status: "limited", exitCode: XPCExitCode.remoteLimitReached,

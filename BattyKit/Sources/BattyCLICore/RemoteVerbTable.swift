@@ -43,6 +43,7 @@ public nonisolated enum RemoteVerbRule: Equatable, Sendable {
         /// Sent to that Batty. The refusal is for when there is no channel;
         /// `without` ends the message when Belfry or that Batty is too old for one.
         case channel(RemoteRefusal, without: String)
+        /// Sent to that Batty when there is a channel, otherwise through the terminal's output.
         case terminalOutput
     }
 }

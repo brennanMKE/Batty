@@ -473,7 +473,7 @@ struct RemoteProgramRequestTests {
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
         let hello = try #require(try ask(.hello, store, tab).result(as: ChannelHello.self))
         #expect(hello.verbs.map(\.verb) == [
-            "hello", "id", "list", "session.info", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
+            "hello", "id", "list", "session.info", "notify", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
         ])
         #expect(hello.verbs.filter(\.asks).map(\.verb) == ["session.rename", "session.set", "tab.rename", "background.apply"])
         for verb in ChannelVerb.allCases {
@@ -506,7 +506,7 @@ struct RemoteProgramRequestTests {
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
         let mine = store.windows[0].sessions[0]
         let (title, color) = (mine.title, mine.colorIndex)
-        for verb in ChannelVerb.allCases.filter({ $0.kind != .tell }) + [.notify] {
+        for verb in ChannelVerb.allCases.filter({ $0.kind != .tell }) {
             var args = ChannelFixture.fullArgs(verb)
             args["tab"] = nil
             args["session"] = nil
@@ -569,7 +569,8 @@ struct RemoteProgramRequestTests {
         #expect(answer.result == nil)
     }
 
-    @Test(arguments: AppStateStore.programRequestVerbs.filter { $0.kind == .tell })
+    /// `notify` is the one of them that is meant to write: `RemoteProgramNotifyTests`.
+    @Test(arguments: AppStateStore.programRequestVerbs.filter { $0.kind == .tell && $0 != .notify })
     func answeringWritesNoObservedState(_ verb: ChannelVerb) throws {
         let tab = remoteTab()
         let mine = session([PaneRuntime(tabs: [localTab(), tab]), viewPane()])

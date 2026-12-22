@@ -24,7 +24,7 @@ typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellL
 extension AppStateStore {
     /// The verbs answered here; `hello` lists exactly these.
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
-        .hello, .id, .list, .sessionInfo, .sessionRename, .sessionSet, .tabRename,
+        .hello, .id, .list, .sessionInfo, .notify, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList,
     ]
 
@@ -32,7 +32,8 @@ extension AppStateStore {
     static let withheldSessionName = "Session"
 
     /// The encoded answer to a request that arrived on `tabID`'s stream, or nil when nothing may
-    /// be sent. Reads only: it writes no observed state and never uses the selection or focus.
+    /// be sent. Only `notify` writes observed state, so call it from an event. The target never
+    /// comes from the selection or focus.
     func answerProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
         from tabID: UUID,
@@ -205,8 +206,8 @@ extension AppStateStore {
         case .success(let value): validated = value
         }
 
-        func answer(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil) -> ChannelAnswer {
-            ChannelAnswer(id: validated.id, status: status, field: field, result: result,
+        func answer(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil, message: String? = nil) -> ChannelAnswer {
+            ChannelAnswer(id: validated.id, status: status, field: field, result: result, message: message,
                           ignored: validated.ignored.isEmpty ? nil : validated.ignored, app: app, mac: mac)
         }
 
@@ -231,7 +232,15 @@ extension AppStateStore {
                 .fitted(keeping: location.tab.id))
         case .backgroundList(let set):
             result = try? ChannelJSON(encoding: programBackgroundList(set: set))
-        case .notify, .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply:
+        case .notify(let notify):
+            if let seconds = location.tab.remote?.admitNotification() {
+                return answer(.failed, message: "too many notifications from this terminal; try again in \(seconds) s")
+            }
+            guard case .posted(let reply) = recordCLINotification(
+                tabID: notify.tab ?? location.tab.id, title: notify.title, body: notify.body, playSound: notify.sound)
+            else { return answer(.failed) }
+            result = try? ChannelJSON(encoding: reply)
+        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }

@@ -21,6 +21,8 @@ nonisolated struct RemoteNotify {
         var host: String?
         var terminalID: String
         var truncated: Bool
+        /// Why the channel wasn't used; nil when there is none.
+        var reason: String?
     }
 
     struct Failure: Error, Equatable {
@@ -80,7 +82,9 @@ nonisolated struct RemoteNotify {
     }
 
     static func plainText(_ reply: Reply) -> String {
-        "batty: sent \(reply.host.map { "from \($0) " } ?? "")to the Mac showing this terminal"
+        let sent = "batty: sent \(reply.host.map { "from \($0) " } ?? "")"
+        return sent + (reply.reason == nil
+            ? "to the Mac showing this terminal" : "through this terminal's output; no Batty confirmed it")
     }
 
     static func jsonText(_ reply: Reply) throws -> String {

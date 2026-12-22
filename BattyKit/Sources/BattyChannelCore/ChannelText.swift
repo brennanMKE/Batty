@@ -34,6 +34,20 @@ public nonisolated enum ChannelText {
         return trimmed(text.unicodeScalars.prefix(limit))
     }
 
+    /// `text` cut to at most `limit` scalars, between whole characters. The ellipsis that marks a
+    /// cut counts too.
+    public static func shortened(_ text: String, to limit: Int) -> String {
+        guard text.unicodeScalars.count > limit else { return text }
+        var kept = ""
+        var count = 1
+        for character in text {
+            count += character.unicodeScalars.count
+            guard count <= limit else { break }
+            kept.append(character)
+        }
+        return kept + "…"
+    }
+
     private static func trimmed(_ scalars: Substring.UnicodeScalarView) -> String {
         // A joiner at either end joins nothing, and text made only of joiners would look empty.
         func isEdge(_ scalar: Unicode.Scalar) -> Bool {
