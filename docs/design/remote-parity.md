@@ -1,6 +1,6 @@
 # Remote parity: a remote terminal behaves as if it ran on the Mac you are looking at
 
-Status: **plan, 2026-12-22.** Milestone "Remote parity" (issues #1036 to #1057, #1060, #1061, #1068, #1069 and #1071, with #1035 as its umbrella). The Belfry side is Belfry issue 0187, which waits for the user's confirmation in the Belfry session. Nothing here is built. Code was read at Batty `4f2e9ce3b8` and Belfry `d4c1d59`; nothing was run.
+Status: **plan, 2026-12-22.** Milestone "Remote parity" (issues #1036 to #1057, #1060, #1061, #1068, #1069 and #1071 to #1073, with #1035 as its umbrella). The Belfry side is Belfry issue 0187, which waits for the user's confirmation in the Belfry session. Nothing here is built. Code was read at Batty `4f2e9ce3b8` and Belfry `d4c1d59`; nothing was run.
 
 ## What the user asked for (2026-12-22)
 
