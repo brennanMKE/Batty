@@ -30,7 +30,7 @@ extension AppStateStore {
         guard !open.isEmpty else { return }
         let captured = SessionProjectCapture.capture(
             session: session, root: project.rootPath,
-            remote: session.remoteOverride ?? (project.opensRemotely ? project.remote : nil))
+            remote: project.opensRemotely ? project.remote : nil, sessionRemote: session.remoteOverride)
         let capturedPanes = captured.layout.panes
         let savedTabs = slots.flatMap(\.tabs)
         let recorded = live.map { (id: $0.id, command: StartupCommandText.normalized($0.projectStartupCommand)) }

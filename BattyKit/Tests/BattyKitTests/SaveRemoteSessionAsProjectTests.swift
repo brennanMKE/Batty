@@ -604,6 +604,620 @@ struct SaveRemoteSessionAsProjectTests {
         #expect(moved.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == ["web"])
     }
 
+    // MARK: - What batty project edit --from-session says and measures from
+
+    private static let resetTab = "This Tab was working outside the root folder, so it is set to the root. Choose a folder inside the root to change it."
+    private static let resetServerTab = "This Tab was working on another server or outside the Project's folder there, so it is set to that folder."
+
+    private func view(_ kind: PaneContentKind, on server: RemoteServerRef? = nil, _ content: any PaneContentLifecycle) -> PaneRuntime {
+        PaneRuntime(kind: kind, source: server.map(PaneSource.server) ?? .thisMac, isSessionSelected: false, contentFactory: { _ in content })
+    }
+
+    private func makeFolders(_ f: RemoteProjectFixture, _ names: String...) throws {
+        for name in names {
+            try FileManager.default.createDirectory(at: f.base.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+    }
+
+    /// Stores `f.project` with these fields, makes `session` one of its own
+    /// when `own`, edits the Project from it and returns what was saved and said.
+    private func editReply(
+        _ f: RemoteProjectFixture, from session: SessionRuntime, own: Bool = false, override: ProjectRemote? = nil,
+        remote: ProjectRemote? = nil, opensOn: ProjectOpensOn = .thisMac, background: TerminalBackgroundSettings? = nil,
+        _ request: (inout ProjectWriteRequest) -> Void = { _ in }
+    ) async throws -> (saved: Project, warnings: [String]) {
+        var project = f.project
+        project.rootPath = f.base.path
+        project.remote = remote
+        project.opensOn = opensOn
+        project.background = background
+        try f.store.projectStore.upsert(project)
+        if own {
+            session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+            session.remoteOverride = override
+        }
+        return try await editAgain(f, from: session, request)
+    }
+
+    private func editAgain(
+        _ f: RemoteProjectFixture, from session: SessionRuntime, _ request: (inout ProjectWriteRequest) -> Void = { _ in }
+    ) async throws -> (saved: Project, warnings: [String]) {
+        var edit = ProjectWriteRequest(target: f.project.name, layout: .fromSession(session.id))
+        request(&edit)
+        let outcome = await f.store.editProjectForXPC(edit)
+        guard case .success(let reply) = outcome else { throw EditFailed(outcome: "\(outcome)") }
+        return (try #require(f.store.projectStore.project(id: f.project.id)), reply.warnings)
+    }
+
+    private func folders(_ project: Project) -> [String] {
+        project.layout.panes.flatMap(\.tabs).map(\.workingDirectory)
+    }
+
+    private func repositories(_ project: Project) -> [String?] {
+        project.layout.panes.filter { $0.kind == .gitStatus }.map(\.repositoryPath)
+    }
+
+    @Test func editNamesTheLocalFoldersItResets() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "web")
+        let session = try session(f, [
+            PaneRuntime(tabs: [localTab(f.base.path + "/web", title: "build"), localTab("/opt/elsewhere", title: "logs")]),
+            view(.gitStatus, GitStatusPaneContent(directoryPath: "/opt/elsewhere/repo")),
+        ])
+        session.tree.root.firstLeafPane.tabs[1].projectStartupCommand = "make"
+        let (saved, warnings) = try await editReply(f, from: session)
+        #expect(saved.layout.panes[0].tabs == [
+            ProjectTab(title: "build", workingDirectory: "web"), ProjectTab(title: "logs", workingDirectory: ".", startupCommand: "make"),
+        ])
+        #expect(repositories(saved) == [nil])
+        #expect(warnings == [
+            "layout.panes[0].tabs[1].cwd: " + Self.resetTab,
+            "layout.panes[1].repository: This view was showing a repository outside the root folder, so it is set to the root. Choose a folder inside the root to change it.",
+        ])
+    }
+
+    @Test func editNamesTheServerFoldersItResets() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try session(f, tabs: [remoteTab("/srv/app", title: "build"), remoteTab("/opt/app"), remoteTab("/srv/api", on: Self.rimu)])
+        let (saved, warnings) = try await editReply(f, from: session, remote: Self.srv, opensOn: .remote)
+        #expect(folders(saved) == ["app", ".", "."])
+        #expect(warnings == [1, 2].map { "layout.panes[0].tabs[\($0)].cwd: " + Self.resetServerTab })
+    }
+
+    /// Two Tabs in `f`'s folder, and views that read gordon and rimu.
+    private func sessionWithServerViews(_ f: RemoteProjectFixture) throws -> SessionRuntime {
+        try makeFolders(f, "web", "api")
+        return try session(f, [
+            view(.gitStatus, on: Self.gordon, GitStatusPaneContent(directoryPath: "/srv/app/repo", server: Self.gordon, data: f.data)),
+            PaneRuntime(tabs: [localTab(f.base.path, title: "build"), localTab(f.base.path + "/api")]),
+            view(.systemMetrics, on: Self.rimu, SystemMetricsPaneContent(server: Self.rimu, data: f.data)),
+        ])
+    }
+
+    private static let leftOut = "layout: left out 2 Panes that read a server the Project doesn't open on: Git Status (gordon), System Metrics (rimu)"
+
+    @Test func editNamesTheViewsItLeavesOut() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let (saved, warnings) = try await editReply(f, from: sessionWithServerViews(f))
+        #expect(saved.layout.panes.map(\.kind) == [.terminal])
+        #expect(folders(saved) == [".", "api"])
+        #expect(warnings == [Self.leftOut])
+
+        let g = try plain()
+        defer { g.tearDown() }
+        try makeFolders(g, "app/repo")
+        let (kept, one) = try await editReply(g, from: sessionWithServerViews(g), remote: Self.srv, opensOn: .remote)
+        #expect(kept.layout.panes.map(\.kind) == [.gitStatus, .terminal])
+        #expect(one == ["layout: left out 1 Pane that reads a server the Project doesn't open on: System Metrics (rimu)"])
+    }
+
+    @Test func createNamesTheViewsItLeavesOut() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try sessionWithServerViews(f)
+        let outcome = await f.store.createProjectForXPC(ProjectWriteRequest(name: "Made", layout: .fromSession(session.id)))
+        guard case .success(let reply) = outcome else { Issue.record("\(outcome)"); return }
+        #expect(reply.warnings == [Self.leftOut])
+        #expect(try #require(f.store.projectStore.project(named: "Made")).layout.panes.map(\.kind) == [.terminal])
+    }
+
+    @Test func editFromTheProjectsOwnSessionMeasuresFromTheNewPath() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "site/web", "site/api", "site/repo")
+        let site = f.base.path + "/site"
+        let session = try session(f, [
+            PaneRuntime(tabs: [localTab(site + "/web", title: "build"), localTab(site + "/api")]),
+            view(.gitStatus, GitStatusPaneContent(directoryPath: site + "/repo")),
+        ])
+        let (saved, warnings) = try await editReply(f, from: session, own: true) { $0.rootPath = site }
+        #expect(saved.rootPath == site)
+        #expect(folders(saved) == ["web", "api"])
+        #expect(repositories(saved) == ["repo"])
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func editFromTheProjectsOwnSessionMeasuresFromTheNewRemoteFolder() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        // A Git Status folder is also looked for on this Mac when the root is here.
+        try makeFolders(f, "app/repo")
+        let stored = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+        let (saved, warnings) = try await editReply(f, from: serverSession(f), own: true, remote: stored, opensOn: .remote) { $0.remoteRoot = "/srv" }
+        #expect(saved.remote == Self.srv)
+        #expect(folders(saved) == ["app/web", "app/api"])
+        #expect(repositories(saved) == ["app/repo"])
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func editToTheOneOffServerMeasuresFromTheFinalFolder() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "app/repo")
+        let session = try serverSession(f)
+        let oneOff = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+        let (first, _) = try await editReply(f, from: session, own: true, override: oneOff) {
+            $0.remoteServer = "gordon"
+            $0.remoteRoot = "/srv"
+            $0.opensOn = "remote"
+        }
+        #expect(first.remote == Self.srv && first.opensOn == .remote)
+        #expect(session.remoteOverride == nil)
+        #expect(session.remoteHome == SessionRemoteHome(server: Self.gordon, folder: "/srv", localRoot: f.base.path))
+        let (second, warnings) = try await editAgain(f, from: session)
+        for saved in [first, second] {
+            #expect(folders(saved) == ["app/web", "app/api"])
+            #expect(repositories(saved) == ["app/repo"])
+        }
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func editToThisMacKeepsTheOwnSessionsFoldersAndViews() async throws {
+        let stored = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+        for clear in [false, true] {
+            let f = try plain()
+            defer { f.tearDown() }
+            try makeFolders(f, "web", "api", "repo")
+            let (saved, warnings) = try await editReply(f, from: serverSession(f), own: true, remote: stored, opensOn: .remote) {
+                if clear { $0.clearRemote = true } else { $0.opensOn = "this-mac" }
+            }
+            #expect(saved.opensOn == .thisMac)
+            #expect(saved.remote == (clear ? nil : stored))
+            #expect(folders(saved) == ["web", "api"])
+            #expect(repositories(saved) == ["repo"])
+            #expect(warnings.isEmpty)
+        }
+    }
+
+    @Test func editFromAOneOffSessionWithoutRemoteOptionsKeepsItsFolder() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "site/web", "site/api", "site/repo")
+        let session = try serverSession(f)
+        let oneOff = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+        let (saved, warnings) = try await editReply(f, from: session, own: true, override: oneOff) { $0.rootPath = f.base.path + "/site" }
+        #expect(saved.rootPath == f.base.path + "/site")
+        #expect(saved.remote == nil)
+        #expect(folders(saved) == ["web", "api"])
+        #expect(repositories(saved) == ["repo"])
+        #expect(session.remoteOverride == oneOff)
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func editThatFitsAddsNoWarning() async throws {
+        for own in [false, true] {
+            let f = try plain()
+            defer { f.tearDown() }
+            try makeFolders(f, "web", "repo")
+            let local = try session(f, [
+                PaneRuntime(tabs: [localTab(f.base.path + "/web", title: "build")]),
+                view(.gitStatus, GitStatusPaneContent(directoryPath: f.base.path + "/repo")),
+            ])
+            let (here, quiet) = try await editReply(f, from: local, own: own)
+            #expect(folders(here) == ["web"] && repositories(here) == ["repo"])
+            #expect(quiet.isEmpty)
+
+            let g = try plain()
+            defer { g.tearDown() }
+            try makeFolders(g, "app/repo")
+            let (there, silent) = try await editReply(g, from: serverSession(g), own: own, remote: Self.srv, opensOn: .remote)
+            #expect(folders(there) == ["app/web", "app/api"] && repositories(there) == ["app/repo"])
+            #expect(silent.isEmpty)
+        }
+    }
+
+    @Test func editDoesNotSayTheProjectLostItsBackground() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try session(f, tabs: [localTab("/opt/elsewhere", title: "build")])
+        session.setBackgroundOverride(TerminalBackgroundSettings(imagePath: f.base.path + "/missing.png"))
+        let stored = TerminalBackgroundSettings(imagePath: nil).withTerminalOpacity(0.4)
+        let (saved, warnings) = try await editReply(f, from: session, background: stored)
+        #expect(saved.background == stored)
+        #expect(warnings == ["layout.panes[0].tabs[0].cwd: " + Self.resetTab])
+    }
+
+    @Test func editWarningsNeverNameAFolder() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try session(f, [
+            PaneRuntime(tabs: [localTab("/opt/secret-place"), remoteTab("/srv/secret-place")]),
+            view(.gitStatus, GitStatusPaneContent(directoryPath: "/opt/secret-place")),
+            view(.gitStatus, on: Self.rimu, GitStatusPaneContent(directoryPath: "/srv/secret-place", server: Self.rimu, data: f.data)),
+        ])
+        let (_, warnings) = try await editReply(f, from: session, remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app"), opensOn: .remote)
+        #expect(warnings.count == 4)
+        #expect(!warnings.contains { $0.contains("secret-place") || $0.contains("/srv") || $0.contains(f.base.path) })
+    }
+
+    // MARK: - More than one server
+
+    private static let cedar = RemoteServerRef(pin: "cc33", name: "cedar")
+    private static let gordonApp = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+    private static let rimuApp = ProjectRemote(serverKeyHash: "bb22", serverName: "rimu", rootPath: "/srv/app")
+    private static let resetServerTabHere = "This Tab was working in a folder on a server that could not be kept, so it is set to the root folder on this Mac. Choose a folder inside the root to change it."
+    private static let resetServerViewHere = "This view was showing a repository on a server that could not be kept, so it is set to the root folder on this Mac. Choose a folder inside the root to change it."
+
+    private func twoServers() throws -> RemoteProjectFixture {
+        let f = try RemoteProjectFixture(plainSession: true, servers: [RemoteProjectFixture.gordon, RemoteProjectOpenTests.rimu])
+        // A Git Status folder is also looked for on this Mac when the root is here.
+        try makeFolders(f, "app/repo", "repo")
+        return f
+    }
+
+    private func git(_ folder: String, on server: RemoteServerRef, _ f: RemoteProjectFixture) -> PaneRuntime {
+        view(.gitStatus, on: server, GitStatusPaneContent(directoryPath: folder, server: server, data: f.data))
+    }
+
+    /// A Tab and a Git Status Pane on each of gordon and rimu, in
+    /// `/srv/app`, and a view on cedar.
+    private func twoServerSession(_ f: RemoteProjectFixture) throws -> SessionRuntime {
+        let session = try session(f, [
+            PaneRuntime(tabs: [remoteTab("/srv/app/web", title: "build"), remoteTab("/srv/app/api", on: Self.rimu)]),
+            git("/srv/app/repo", on: Self.gordon, f), git("/srv/app/repo", on: Self.rimu, f),
+            view(.systemMetrics, on: Self.cedar, SystemMetricsPaneContent(server: Self.cedar, data: f.data)),
+        ])
+        session.tree.root.firstLeafPane.tabs[1].projectStartupCommand = "make"
+        return session
+    }
+
+    private static let leftOutCedar = ["layout: left out 1 Pane that reads a server the Project doesn't open on: System Metrics (cedar)"]
+
+    @Test func editToAnotherServerKeepsWhatIsOnIt() async throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        let (saved, warnings) = try await editReply(f, from: twoServerSession(f), own: true, remote: Self.gordonApp, opensOn: .remote) { $0.remoteServer = "rimu" }
+        #expect(saved.remote == Self.rimuApp && saved.opensRemotely)
+        #expect(saved.layout.panes[0].tabs == [ProjectTab(title: "build", workingDirectory: "web"), ProjectTab(workingDirectory: "api", startupCommand: "make")])
+        #expect(repositories(saved) == ["repo", "repo"])
+        #expect(warnings == Self.leftOutCedar)
+    }
+
+    @Test func editFromAOneOffKeepsWhatIsOnTheProjectsServer() async throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        let session = try twoServerSession(f)
+        let (saved, warnings) = try await editReply(f, from: session, own: true, override: Self.rimuApp, remote: Self.srv, opensOn: .remote)
+        #expect(saved.remote == Self.srv && saved.opensRemotely)
+        #expect(saved.layout.panes[0].tabs == [ProjectTab(title: "build", workingDirectory: "app/web"), ProjectTab(workingDirectory: "api", startupCommand: "make")])
+        #expect(repositories(saved) == ["app/repo", "repo"])
+        #expect(warnings == Self.leftOutCedar)
+        #expect(session.remoteOverride == Self.rimuApp)
+    }
+
+    /// Update Project in the app takes the same capture.
+    @Test func updateProjectFromAOneOffKeepsWhatIsOnTheProjectsServer() throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        var project = f.project
+        project.remote = Self.srv
+        project.opensOn = .remote
+        try f.store.projectStore.upsert(project)
+        let session = try twoServerSession(f)
+        session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.remoteOverride = Self.rimuApp
+        let draft = SaveSessionAsProject.draft(for: session, destination: .update(project.id), store: f.store)
+        #expect(folders(draft) == ["app/web", "api"])
+        #expect(draft.layout.panes.filter { $0.kind == .gitStatus }.map(\.repositoryPath) == ["app/repo", "repo"])
+        #expect(draft.captureNotes.isEmpty)
+        #expect(draft.remote == Self.srv && draft.opensOn == .remote)
+    }
+
+    @Test func editFromAOneOffToAnotherServerMeasuresBothFromTheFinalFolder() async throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        let session = try twoServerSession(f)
+        let (saved, warnings) = try await editReply(f, from: session, own: true, override: Self.rimuApp) {
+            $0.remoteServer = "gordon"
+            $0.remoteRoot = "/srv"
+            $0.opensOn = "remote"
+        }
+        #expect(saved.remote == Self.srv && saved.opensRemotely)
+        #expect(folders(saved) == ["app/web", "app/api"])
+        #expect(repositories(saved) == ["app/repo", "app/repo"])
+        #expect(warnings == Self.leftOutCedar)
+        #expect(session.remoteOverride == Self.rimuApp)
+    }
+
+    @Test func createOnAnotherServerKeepsTheViewsThatReadIt() async throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        let session = try session(f, [
+            PaneRuntime(tabs: [remoteTab("/srv/app/web", title: "build"), remoteTab("/srv/app/api")]),
+            git("/srv/app/repo", on: Self.gordon, f), git("/srv/app/repo", on: Self.rimu, f),
+            view(.systemMetrics, on: Self.cedar, SystemMetricsPaneContent(server: Self.cedar, data: f.data)),
+        ])
+        let (saved, warnings) = try await created(f, from: session) {
+            $0.rootPath = f.base.path
+            $0.remoteServer = "rimu"
+        }
+        #expect(saved.remote == Self.rimuApp && saved.opensRemotely)
+        #expect(folders(saved) == ["web", "api"])
+        #expect(repositories(saved) == ["repo", "repo"])
+        #expect(warnings == Self.leftOutCedar)
+    }
+
+    @Test func aKeptViewOutsideTheFolderIsNeverSaidToBeOnTheProjectsServer() async throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        let session = try session(f, [
+            PaneRuntime(tabs: [remoteTab("/opt/x", title: "build"), remoteTab("/opt/x", on: Self.rimu)]),
+            git("/opt/x", on: Self.gordon, f), git("/opt/x", on: Self.rimu, f),
+        ])
+        let (saved, warnings) = try await editReply(f, from: session, own: true, remote: Self.gordonApp, opensOn: .remote) { $0.remoteServer = "rimu" }
+        #expect(folders(saved) == [".", "."])
+        #expect(repositories(saved) == [nil, nil])
+        #expect(warnings == [
+            "layout.panes[0].tabs[0].cwd: " + Self.resetServerTab,
+            "layout.panes[0].tabs[1].cwd: " + Self.resetServerTab,
+            "layout.panes[1].repository: This view was showing a repository on another server or outside the Project's folder there, so it is set to that folder.",
+            "layout.panes[2].repository: This view was showing a repository outside the Project's folder on the server, so it is set to that folder.",
+        ])
+    }
+
+    /// The Project opens on this Mac, so `.` is its root here.
+    @Test func resetServerFoldersNameTheRootWhenTheProjectOpensHere() async throws {
+        let cases: [(name: String, override: ProjectRemote?, stored: ProjectRemote?, request: (inout ProjectWriteRequest) -> Void)] = [
+            ("no-remote", nil, Self.gordonApp, { $0.clearRemote = true }),
+            ("this-mac", nil, Self.gordonApp, { $0.opensOn = "this-mac" }),
+            ("new folder", nil, Self.gordonApp, { $0.remoteRoot = "/srv/app/"; $0.opensOn = "this-mac" }),
+            ("one-off", Self.gordonApp, nil, { _ in }),
+        ]
+        let expected = [
+            "layout.panes[0].tabs[1].cwd: " + Self.resetServerTabHere,
+            "layout.panes[0].tabs[2].cwd: " + Self.resetServerTabHere,
+            "layout.panes[1].repository: " + Self.resetServerViewHere,
+        ]
+        for c in cases {
+            let f = try twoServers()
+            defer { f.tearDown() }
+            try makeFolders(f, "web")
+            let session = try session(f, [
+                PaneRuntime(tabs: [remoteTab("/srv/app/web", title: "build"), remoteTab("/opt/x"), remoteTab("/srv/app/web", on: Self.rimu)]),
+                git("/opt/x", on: Self.gordon, f),
+            ])
+            let (saved, warnings) = try await editReply(
+                f, from: session, own: true, override: c.override, remote: c.stored, opensOn: c.stored == nil ? .thisMac : .remote, c.request)
+            #expect(!saved.opensRemotely, "\(c.name)")
+            #expect(folders(saved) == ["web", ".", "."], "\(c.name)")
+            #expect(repositories(saved) == [nil], "\(c.name)")
+            #expect(warnings == expected, "\(c.name)")
+        }
+    }
+
+    @Test func createThatOpensHereNamesTheRootForResetServerFolders() async throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        try makeFolders(f, "web")
+        let outside = [PaneRuntime(tabs: [remoteTab("/srv/app/web", title: "build"), remoteTab("/opt/x")]), git("/opt/x", on: Self.gordon, f)]
+        let (here, both) = try await created(f, from: session(f, outside), name: "Here") {
+            $0.rootPath = f.base.path
+            $0.remoteRoot = "/srv/app"
+            $0.opensOn = "this-mac"
+        }
+        #expect(!here.opensRemotely)
+        #expect(folders(here) == ["web", "."])
+        #expect(both == ["layout.panes[0].tabs[1].cwd: " + Self.resetServerTabHere, "layout.panes[1].repository: " + Self.resetServerViewHere])
+
+        let inside = [PaneRuntime(tabs: [remoteTab("/srv/app/web", title: "build")]), git("/opt/x", on: Self.gordon, f)]
+        let (none, one) = try await created(f, from: session(f, inside), name: "None") {
+            $0.rootPath = f.base.path
+            $0.clearRemote = true
+        }
+        #expect(none.remote == nil)
+        #expect(repositories(none) == [nil])
+        #expect(one == ["layout.panes[1].repository: " + Self.resetServerViewHere])
+    }
+
+    /// A Tab restored without its command finds it in a layout saved from a
+    /// one-off, which holds a view of the Project's own server.
+    @Test func commandsSettleInALayoutSavedFromAOneOff() async throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        let session = try session(f, [
+            git("/srv/app/repo", on: Self.gordon, f),
+            PaneRuntime(tabs: [remoteTab("/srv/app/web", on: Self.rimu, title: "build"), remoteTab("/srv/app/api")]),
+        ])
+        let tabs = session.tree.allPanes.flatMap(\.tabs).filter(\.isRemote)
+        tabs[1].projectStartupCommand = "make"
+        let (saved, _) = try await editReply(f, from: session, own: true, override: Self.rimuApp, remote: Self.srv, opensOn: .remote)
+        #expect(saved.layout.panes.map(\.kind) == [.gitStatus, .terminal])
+        for tab in tabs {
+            tab.projectStartupCommand = nil
+            tab.startupCommandRecord = .notRecorded
+        }
+        f.store.settleRestoredStartupCommands(of: session, from: saved)
+        #expect(tabs.map(\.projectStartupCommand) == [nil, "make"])
+        #expect(tabs.allSatisfy { $0.startupCommandRecord == .sure })
+    }
+
+    // MARK: - Where batty project create --from-session measures from
+
+    /// Creates "Made" from `session` with `request`'s options and returns what
+    /// was saved and said.
+    private func created(
+        _ f: RemoteProjectFixture, from session: SessionRuntime, name: String? = "Made", _ request: (inout ProjectWriteRequest) -> Void = { _ in }
+    ) async throws -> (saved: Project, warnings: [String]) {
+        var create = ProjectWriteRequest(name: name, layout: .fromSession(session.id))
+        request(&create)
+        let outcome = await f.store.createProjectForXPC(create)
+        guard case .success(let reply) = outcome else { throw EditFailed(outcome: "\(outcome)") }
+        return (try #require(f.store.projectStore.project(id: reply.id)), reply.warnings)
+    }
+
+    @Test func createWithPathMeasuresFromIt() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "site/web", "site/api", "site/repo")
+        let site = f.base.path + "/site"
+        let session = try session(f, [
+            PaneRuntime(tabs: [localTab(site + "/web", title: "build"), localTab(site + "/api")]),
+            view(.gitStatus, GitStatusPaneContent(directoryPath: site + "/repo")),
+        ])
+        session.tree.root.firstLeafPane.tabs[1].projectStartupCommand = "make"
+        let (saved, warnings) = try await created(f, from: session) { $0.rootPath = site }
+        #expect(saved.rootPath == site)
+        #expect(saved.layout.panes[0].tabs == [ProjectTab(title: "build", workingDirectory: "web"), ProjectTab(workingDirectory: "api", startupCommand: "make")])
+        #expect(repositories(saved) == ["repo"])
+        #expect(saved.approvedCommandsHash == nil)
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func createWithPathNamesTheTabOutsideIt() async throws {
+        for outside in [0, 1] {
+            let f = try plain()
+            defer { f.tearDown() }
+            try makeFolders(f, "site/web")
+            var tabs = [localTab(f.base.path + "/site/web", title: "build")]
+            tabs.insert(localTab("/opt/elsewhere", title: "logs"), at: outside)
+            let (saved, warnings) = try await created(f, from: session(f, tabs: tabs)) { $0.rootPath = f.base.path + "/site" }
+            #expect(folders(saved) == (outside == 0 ? [".", "web"] : ["web", "."]))
+            #expect(warnings == ["layout.panes[0].tabs[\(outside)].cwd: " + Self.resetTab])
+        }
+    }
+
+    @Test func createWithPathFromTheHomeFolderHasNoHomeWarning() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "web")
+        let session = try session(f, tabs: [localTab(NSHomeDirectory(), title: "home"), localTab(f.base.path + "/web")])
+        let (saved, warnings) = try await created(f, from: session) { $0.rootPath = f.base.path }
+        #expect(folders(saved) == [".", "web"])
+        #expect(warnings == ["layout.panes[0].tabs[0].cwd: " + Self.resetTab])
+    }
+
+    @Test func createWithRemoteRootMeasuresFromIt() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let (saved, warnings) = try await created(f, from: serverSession(f)) { $0.remoteRoot = "/srv" }
+        #expect(saved.remote == Self.srv && saved.opensOn == .remote)
+        #expect(folders(saved) == ["app/web", "app/api"])
+        #expect(repositories(saved) == ["app/repo"])
+        #expect(saved.rootPath == "/srv")
+        #expect(!warnings.contains { $0.hasPrefix("layout") })
+
+        let home = try session(f, tabs: [remoteTab("/Users/ann/dev/app/web"), remoteTab("/Users/ann/dev/app/api")])
+        let (inHome, _) = try await created(f, from: home, name: "Home") { $0.remoteRoot = "~/dev" }
+        #expect(folders(inHome) == ["app/web", "app/api"])
+        #expect(inHome.remote?.rootPath == "~/dev")
+        #expect(inHome.rootPath == NSHomeDirectory() + "/dev")
+    }
+
+    @Test func createOfAMixedSessionOnAServerMeasuresFromItsFolder() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "web", "repo")
+        let session = try session(f, [
+            PaneRuntime(tabs: [localTab(f.base.path + "/web", title: "build"), remoteTab("/srv/app/api")]),
+            view(.gitStatus, on: Self.gordon, GitStatusPaneContent(directoryPath: "/srv/app/repo", server: Self.gordon, data: f.data)),
+        ])
+        let (saved, warnings) = try await created(f, from: session) {
+            $0.rootPath = f.base.path
+            $0.remoteServer = "gordon"
+            $0.remoteRoot = "/srv/app"
+            $0.opensOn = "remote"
+        }
+        #expect(saved.rootPath == f.base.path)
+        #expect(saved.remote == ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app"))
+        #expect(folders(saved) == ["web", "api"])
+        #expect(repositories(saved) == ["repo"])
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func createWithoutANameTakesItFromThePath() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "site/web")
+        for (folder, name) in [("site", "outer"), ("site/web", "inner")] {
+            try Data("{\"name\": \"\(name)\"}".utf8).write(to: f.base.appendingPathComponent(folder + "/package.json"))
+        }
+        let session = try session(f, tabs: [localTab(f.base.path + "/site/web", title: "build")])
+        session.title = "Session 1"
+        let (saved, _) = try await created(f, from: session, name: nil) { $0.rootPath = f.base.path + "/site" }
+        #expect(saved.name == "outer")
+        #expect(folders(saved) == ["web"])
+    }
+
+    @Test func createOfAServerSessionWithPathKeepsTheServerFolders() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "site/repo")
+        let (saved, warnings) = try await created(f, from: serverSession(f)) { $0.rootPath = f.base.path + "/site" }
+        #expect(saved.rootPath == f.base.path + "/site")
+        #expect(saved.remote == ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app"))
+        #expect(folders(saved) == ["web", "api"])
+        #expect(repositories(saved) == ["repo"])
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func createWithoutPathIsUnchanged() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "src")
+        let session = try session(f, tabs: [localTab(f.base.path, title: "build"), localTab(f.base.path + "/src")])
+        session.tree.root.firstLeafPane.tabs[0].projectStartupCommand = "make"
+        let (saved, warnings) = try await created(f, from: session)
+        let expected = Project(
+            id: saved.id, name: "Made", rootPath: f.base.path, color: .pink,
+            layout: ProjectLayout(
+                root: .pane(ProjectPane(kind: .terminal, tabs: [
+                    ProjectTab(title: "build", workingDirectory: ".", startupCommand: "make"), ProjectTab(workingDirectory: "src"),
+                ], activeTab: 0)),
+                preset: .singlePane, focusedSlot: 0),
+            runStartupCommandsOnOpen: true, modifiedAt: saved.modifiedAt)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        #expect(String(decoding: try encoder.encode(saved), as: UTF8.self) == String(decoding: try encoder.encode(expected), as: UTF8.self))
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func createWithARelativePathOrFolderSavesNothing() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try serverSession(f)
+        for (root, folder, field) in [("site", nil, "path:"), (nil, "srv", "remote-root:")] as [(String?, String?, String)] {
+            let request = ProjectWriteRequest(name: "Made", rootPath: root, layout: .fromSession(session.id), remoteRoot: folder)
+            guard case .failure(let message) = await f.store.createProjectForXPC(request) else { Issue.record("saved"); continue }
+            #expect(message.hasPrefix(field), "\(message)")
+        }
+        #expect(f.store.projectStore.projects.map(\.id) == [f.project.id])
+        #expect(session.projectID == nil)
+    }
+
+    @Test func savedProjectOpensItsTabsUnderThePath() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        try makeFolders(f, "site/web", "site/api")
+        let original = ["/site/web", "/site/api"].map { f.base.path + $0 }
+        let session = try session(f, tabs: original.map { localTab($0) })
+        let (saved, _) = try await created(f, from: session) { $0.rootPath = f.base.path + "/site" }
+        let opened = try f.store.openProject(id: saved.id, mode: .openNew).session
+        #expect(opened.tree.allPanes.flatMap(\.tabs).map(SessionProjectCapture.workingDirectory(of:)) == original.map(Project.standardizedRoot))
+    }
+
     private func editor(_ f: RemoteProjectFixture, _ draft: ProjectDraft) -> ProjectEditorViewModel {
         let model = ProjectEditorViewModel(
             store: f.store.projectStore, backgrounds: f.store.projectBackgrounds, featureFlags: f.store.featureFlags,

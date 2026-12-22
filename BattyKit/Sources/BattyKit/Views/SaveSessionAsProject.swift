@@ -12,6 +12,18 @@ enum SaveSessionAsProject {
         case update(UUID)
     }
 
+    /// Where a new Project's folders are measured from, as far as the caller
+    /// says; nil takes it from the Session.
+    struct NewProjectPlace {
+        /// The absolute root on this Mac.
+        var root: String?
+        /// The server folder, for a Session whose terminals are all on one server.
+        var remoteFolder: String?
+        /// Where the Project will open, nil for this Mac, given the server
+        /// filled in from the Session.
+        var opening: @MainActor (ProjectRemote?) -> ProjectRemote? = { $0 }
+    }
+
     static func menuModel(store: AppStateStore, session: SessionRuntime?) -> SaveSessionAsProjectMenuModel {
         let backing = session?.projectID.flatMap { store.projectStore.project(id: $0) }
         return SaveSessionAsProjectMenuModel.make(hasSession: session != nil, backingProject: backing)
@@ -20,17 +32,20 @@ enum SaveSessionAsProject {
     /// The draft for `destination`. An update is
     /// honored only for a Session opened from that Project, which still must
     /// exist; otherwise (a menu item gone stale after the key Window changed,
-    /// or a deleted Project) it becomes a new Project.
+    /// or a deleted Project) it becomes a new Project, measured from `place`.
     static func draft(
         for session: SessionRuntime,
         destination: Destination,
+        place: NewProjectPlace = NewProjectPlace(),
         store: AppStateStore,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil,
         nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
     ) -> ProjectDraft {
         let projectStore = store.projectStore
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
-            var draft = draft(for: session, onto: project, store: store, gitDirectory: gitDirectory)
+            // A one-off Open on Server's Tabs are relative to its own root.
+            let remote = session.remoteOverride ?? (project.opensRemotely ? project.remote : nil)
+            var draft = draft(for: session, onto: project, sessionRemote: remote, store: store, gitDirectory: gitDirectory)
             let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty, title != project.name { draft.name = title }
             if session.sessionColor != project.color {
@@ -40,8 +55,12 @@ enum SaveSessionAsProject {
             return draft
         }
         let servers = store.remoteServerDirectory
-        let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled)
-        let captured = if case .server(let remote, let localRoot) = home { capture(session, root: localRoot, remote: remote, store: store, gitDirectory: gitDirectory) } else { capture(session, root: nil, remote: nil, store: store, gitDirectory: gitDirectory) }
+        let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: place.remoteFolder)
+        let captured = if case .server(let remote, let localRoot) = home {
+            capture(session, root: place.root ?? localRoot, remote: place.opening(remote), sessionRemote: remote, store: store, gitDirectory: gitDirectory)
+        } else {
+            capture(session, root: place.root, remote: place.opening(nil), sessionRemote: nil, store: store, gitDirectory: gitDirectory)
+        }
         let name = SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot)
         var draft = captured.newDraft(name: name, existingNames: projectStore.projects.map(\.name))
         switch home {
@@ -62,22 +81,22 @@ enum SaveSessionAsProject {
         return draft
     }
 
-    /// `project` with its layout replaced by `session`'s, measured from the
-    /// folders `project` opens in. The Session need not be one of `project`'s:
-    /// `batty project edit --from-session` takes any. Remote, Remote folder,
-    /// Open on and the root are kept.
+    /// `project` with its layout replaced by `session`'s, measured from
+    /// `project`'s root on this Mac, and on a server from the folder `project`
+    /// opens in. `sessionRemote` is the server the Session opened on; its Tabs
+    /// and views are kept too, measured from its folder. A view that reads any
+    /// other server is left out. The
+    /// Session need not be one of `project`'s: `batty project edit
+    /// --from-session` takes any. Remote, Remote folder, Open on and the root
+    /// are kept.
     static func draft(
         for session: SessionRuntime,
         onto project: Project,
+        sessionRemote: ProjectRemote?,
         store: AppStateStore,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
     ) -> ProjectDraft {
-        // A one-off Open on Server's Tabs are relative to its own root. Another
-        // Project's one-off says nothing about this one.
-        let override = session.projectID == project.id ? session.remoteOverride : nil
-        let captured = capture(
-            session, root: project.rootPath, remote: override ?? (project.opensRemotely ? project.remote : nil),
-            store: store, gitDirectory: gitDirectory)
+        let captured = capture(session, root: project.rootPath, remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, store: store, gitDirectory: gitDirectory)
         var draft = captured.updateDraft(of: project)
         captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
@@ -85,13 +104,13 @@ enum SaveSessionAsProject {
     }
 
     private static func capture(
-        _ session: SessionRuntime, root: String?, remote: ProjectRemote?,
+        _ session: SessionRuntime, root: String?, remote: ProjectRemote?, sessionRemote: ProjectRemote?,
         store: AppStateStore, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> SessionProjectCapture {
         let captured = if let gitDirectory {
-            SessionProjectCapture.capture(session: session, root: root, remote: remote, gitDirectory: gitDirectory)
+            SessionProjectCapture.capture(session: session, root: root, remote: remote, sessionRemote: sessionRemote, gitDirectory: gitDirectory)
         } else {
-            SessionProjectCapture.capture(session: session, root: root, remote: remote)
+            SessionProjectCapture.capture(session: session, root: root, remote: remote, sessionRemote: sessionRemote)
         }
         return store.droppingStaleStartupCommands(captured, of: session)
     }

@@ -46,6 +46,9 @@ struct ProjectDraft: Equatable {
     /// they were (a folder outside the root), shown as warnings until the
     /// field or the structure around it is edited. Not part of the Project.
     var captureNotes: [ProjectEditorField: String] = [:]
+    /// The captured Session's view Panes that `layout` leaves out. The CLI
+    /// reports them; the editor doesn't. Not part of the Project.
+    var leftOutViews: [SessionProjectCapture.LeftOutView] = []
     /// The live Session this draft was captured from, which a Save links to
     /// the stored Project. Not part of the Project.
     var sessionSource: ProjectSessionSource?

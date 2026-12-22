@@ -14,9 +14,11 @@ enum SessionTerminalHome: Equatable {
 
     /// `pairedServers` is nil until the paired list has loaded; the Tab's own
     /// server is trusted until then. A loaded list without that server hides
-    /// the editor's Remote choice for it, so nothing is filled in.
+    /// the editor's Remote choice for it, so nothing is filled in. `folder`
+    /// replaces the folder the terminals share; one with no server-folder
+    /// shape is ignored.
     @MainActor
-    static func of(_ tree: SplitTree, pairedServers: [RemoteServerRef]?, gateOpen: Bool, localHome: String = NSHomeDirectory()) -> SessionTerminalHome {
+    static func of(_ tree: SplitTree, pairedServers: [RemoteServerRef]?, gateOpen: Bool, folder requestedFolder: String? = nil, localHome: String = NSHomeDirectory()) -> SessionTerminalHome {
         let tabs = terminalTabs(of: tree)
         let servers = tabs.compactMap { $0.remote?.server }
         guard gateOpen, let server = servers.first, pairedServers?.isEmpty != true else { return .thisMac }
@@ -25,7 +27,8 @@ enum SessionTerminalHome: Equatable {
         guard pairedServers == nil || paired != nil else { return .thisMac }
 
         let home = serverHome(of: tabs)
-        let folder = commonFolder(of: tabs.compactMap(remoteFolder(of:)), home: home)
+        let folder = requestedFolder.flatMap { ProjectValidator.isRemoteFolderShape($0) ? SessionProjectCapture.standardizedServerPath($0) : nil }
+            ?? commonFolder(of: tabs.compactMap(remoteFolder(of:)), home: home)
         return .server(
             ProjectRemote(serverKeyHash: server.pin, serverName: (paired ?? server).name, rootPath: folder ?? ""),
             localRoot: folder.map { localFolder(for: $0, serverHome: home, localHome: localHome) } ?? localHome)
