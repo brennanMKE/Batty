@@ -27,6 +27,26 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.4</title>
+      <pubDate>Tue, 22 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-4</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Update Project keeps your startup commands</h2>
+        <p>With Keep terminals running on, updating a Project after Batty relaunched deleted its saved startup commands. They are now kept. Commands already lost can't be recovered, so check your Projects and type them in again.</p>
+        <p>If you share Projects between Macs, update Batty on every Mac: an older version can still remove the commands from a shared Project.</p>
+        <p>Also: Tabs you reordered keep their own backgrounds when you choose Update Project.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.4.dmg"
+        sparkle:version="202612221954"
+        sparkle:shortVersionString="1.6.4"
+        sparkle:edSignature="9N7kAmdVyvImSfOZ7v7XKxZO9y8/7XlN/I5brzH++ijmMCfMui5UlJnRsx3Fa6RiZqH+DogjZghC9vjybLQ9DA=="
+        length="52761309"
+        type="application/octet-stream" />
+    </item>
+
+    <item>
       <title>1.6.3</title>
       <pubDate>Mon, 21 Dec 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>

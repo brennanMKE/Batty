@@ -238,7 +238,7 @@ Source: https://batty.sstools.co/docs/cli/index.md
 
 # Batty command-line reference
 
-Generated from `batty capabilities --json`, Batty 1.6.3. Machine-readable copy: [capabilities.json](https://batty.sstools.co/docs/cli/capabilities.json).
+Generated from `batty capabilities --json`, Batty 1.6.4. Machine-readable copy: [capabilities.json](https://batty.sstools.co/docs/cli/capabilities.json).
 
 Run `batty capabilities --json` (`batty-beta` in Batty Beta) for the exact surface of the build you have installed. Back to [Docs](https://batty.sstools.co/docs/index.md).
 

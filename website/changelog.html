@@ -15,6 +15,23 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-4">
+            <h2>1.6.4 — 2026-12-22</h2>
+            <p class="meta">Update Project keeps your startup commands.</p>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Update Project keeps startup commands.</strong> With Keep terminals running on, updating a Project
+                after Batty relaunched deleted its saved startup commands. Commands typed in the Project Editor while the
+                Project was open were lost at the next update too. Both are now kept, for local and remote Tabs. If a saved
+                command isn't on any Tab, the Project Editor lists it before you save, and
+                <code>batty project edit --from-session</code> stops or warns. Commands already lost can't be recovered, so
+                check your Projects and type them in again. If you share Projects between Macs, update Batty on every Mac: an
+                older version can still remove the commands from a shared Project. (#1027)</li>
+                <li><strong>Moved Tabs keep their backgrounds.</strong> After you reordered Tabs and chose Update Project, Tabs
+                could swap backgrounds, and the next update saved the mix-up. (#1032)</li>
+            </ul>
+        </article>
+
         <article id="v1-6-3">
             <h2>1.6.3 — 2026-12-21</h2>
             <p class="meta">Links opened in a remote terminal open on your Mac, and the CLI can create Shared Projects.</p>
