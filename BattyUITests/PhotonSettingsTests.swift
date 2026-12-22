@@ -20,6 +20,9 @@ nonisolated final class PhotonSettingsTests: XCTestCase {
         defer { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
         app.typeKey(",", modifierFlags: [.command])
+        let general = app.toolbars.buttons["General"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        general.click()
         let status = BattyScreen.element("settings.photon.status", in: app)
         XCTAssertTrue(status.waitForExistence(timeout: 10), "no PhotonHTTP row in Settings ▸ General")
         XCTAssertTrue(BattyUITestHarness.waitFor({

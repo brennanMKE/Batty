@@ -553,7 +553,15 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         defer { app.terminate() }
         let none = openPaneChooser(with: "Harbor-return", in: app)
         app.typeKey(.rightArrow, modifierFlags: [])
-        XCTAssertTrue(waitFor({ self.cell("Harbor-return", in: app).isSelected }, timeout: 5), "the arrow key selected nothing")
+        XCTAssertTrue(waitFor({ app.buttons["background-images.remove"].isEnabled }, timeout: 5), "the arrow key selected nothing")
+        // The guest's app-wide folder may put another image first. Right Arrow
+        // stops at the last cell, so check before each press.
+        let target = cell("Harbor-return", in: app)
+        for _ in 0..<40 {
+            if waitFor({ target.isSelected }, timeout: 1) { break }
+            app.typeKey(.rightArrow, modifierFlags: [])
+        }
+        XCTAssertTrue(waitFor({ target.isSelected }, timeout: 1), "the arrow keys never reached Harbor-return")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5), "Return did not close the picker")
         XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "Return did not set an image")
