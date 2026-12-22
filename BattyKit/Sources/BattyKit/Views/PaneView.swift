@@ -113,7 +113,7 @@ public struct PaneView: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            if let notice = pane.activeTab?.remote?.linkNotice {
+            if let notice = pane.activeTab?.remote?.notice {
                 PaneNoticeView(text: notice, paneID: pane.id)
                     .padding(10)
                     .allowsHitTesting(false)
@@ -206,15 +206,28 @@ public struct PaneView: View {
                         onDismissStartupCommand: { tab.dismissWaitingStartupCommand() },
                         remoteIndicator: tab.remote?.chipIndicator(title: chipTitle(for: tab)),
                         glyphPulse: tab.remote?.glyphPulse ?? 0,
-                        readOnlyHint: tab.remote?.readOnlyHintVisible ?? false
+                        readOnlyHint: tab.remote?.readOnlyHintVisible ?? false,
+                        requestHelp: tab.remote.map { RemoteTabStatusText.requestMark(server: $0.server.name) },
+                        onReviewRequest: reviewRequest(for: tab)
                     )
                     .frame(width: chipWidth)
                     .accessibilityIdentifier("tab-chip.\(chipTitle(for: tab))")
                     .contextMenu { tabContextMenu(for: tab) }
-                    .popover(isPresented: linkOfferBinding(for: tab), arrowEdge: .bottom) {
-                        if let offer = tab.remote?.pendingLinkOffer {
+                    // One popover for both kinds: two popover modifiers on
+                    // one view don't work reliably.
+                    .popover(item: chipQuestionBinding(for: tab), arrowEdge: .bottom) { question in
+                        switch question {
+                        case .link(let offer):
                             RemoteLinkOfferView(offer: offer, paneID: pane.id) { open in
-                                tab.remote?.resolveLinkOffer(open: open)
+                                tab.remote?.resolveLinkOffer(offer.id, open: open)
+                            }
+                        case .request(let offer):
+                            RemoteRequestQuestionView(offer: offer, paneID: pane.id) { allowed in
+                                if allowed {
+                                    tab.remote?.requestOffers.allow(offer.id)
+                                } else {
+                                    tab.remote?.requestOffers.decline(offer.id)
+                                }
                             }
                         }
                     }
@@ -315,15 +328,23 @@ public struct PaneView: View {
         }
     }
 
-    /// Shown while the Tab's remote model holds an offer; a dismissal
-    /// (click outside, Escape) is Don't Open, written from that event.
-    private func linkOfferBinding(for tab: TabRuntime) -> Binding<Bool> {
-        Binding(
-            get: { tab.remote?.pendingLinkOffer != nil },
-            set: { presented in
-                if !presented { tab.remote?.resolveLinkOffer(open: false) }
+    /// The setter runs on a dismissal (click outside, Escape), so its write
+    /// comes from that event. It names the question this binding was made
+    /// for, so a popover that closes late can't answer the next one.
+    private func chipQuestionBinding(for tab: TabRuntime) -> Binding<RemoteChipQuestion?> {
+        let shown = tab.remote?.chipQuestion
+        return Binding(
+            get: { tab.remote?.chipQuestion },
+            set: { question in
+                if question == nil, let shown { tab.remote?.dismissChipQuestion(shown) }
             }
         )
+    }
+
+    /// Opens the question of the Tab's waiting request; nil without one.
+    private func reviewRequest(for tab: TabRuntime) -> (() -> Void)? {
+        guard let remote = tab.remote, remote.requestOffers.offer != nil else { return nil }
+        return { remote.openRequestQuestion() }
     }
 
     /// The Theme background while the active Tab observes a remote
@@ -670,6 +691,11 @@ public struct PaneView: View {
 
     @ViewBuilder
     private func tabContextMenu(for tab: TabRuntime) -> some View {
+        if let review = reviewRequest(for: tab) {
+            Button("Review Request\u{2026}", action: review)
+                .accessibilityIdentifier("tab-context.review-request")
+            Divider()
+        }
         if let remote = tab.remote {
             if let subtitle = remote.statusSubtitle {
                 // A disabled Button's second Text renders as the menu item's subtitle.

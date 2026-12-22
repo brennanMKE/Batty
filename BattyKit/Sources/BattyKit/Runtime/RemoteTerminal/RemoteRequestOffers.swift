@@ -1,0 +1,220 @@
+// RemoteRequestOffers.swift
+
+import BattyChannelCore
+import Foundation
+import Observation
+
+/// What the user agrees to. Compared again on Allow.
+struct RemoteRequestQuestion: Equatable {
+    enum Action { case allow, review }
+
+    struct Row: Equatable {
+        /// Batty's words.
+        let label: String
+        let before: String?
+        let after: String
+    }
+
+    let sessionID: UUID
+    /// Batty's words only: text from the request appears nowhere but as a row's value.
+    let title: String
+    /// Every value that will be set, in full.
+    let rows: [Row]
+    let action: Action
+
+    /// The same question, safe to draw.
+    var cleaned: RemoteRequestQuestion {
+        RemoteRequestQuestion(
+            sessionID: sessionID,
+            title: ChannelText.clean(title),
+            rows: rows.map { row in
+                Row(label: ChannelText.clean(row.label), before: row.before.map(ChannelText.clean),
+                    after: ChannelText.clean(row.after))
+            },
+            action: action)
+    }
+}
+
+enum RemoteRequestOutcome {
+    case ok(ChannelJSON?, message: String?), failed, declined
+}
+
+/// What the program is told. Each request gets at most one.
+enum RemoteRequestReply {
+    case outcome(RemoteRequestOutcome), waiting, busy, off
+}
+
+struct PreparedProgramChange {
+    let question: RemoteRequestQuestion
+    /// Calls back once: at once for a plain change, when the editor closes for Review….
+    let perform: @MainActor (@escaping @MainActor (RemoteRequestOutcome) -> Void) -> Void
+}
+
+struct RemoteRequestOffer: Equatable, Identifiable {
+    /// Made here, never the request's: a server can repeat a request's id.
+    let id: UUID
+    let serverName: String
+    /// The program's name as it gives it: a claim.
+    let requester: String?
+    let question: RemoteRequestQuestion
+}
+
+/// The one request from a remote Tab's program that waits for the user. Every write comes from a
+/// request's arrival, a click, the timer, a connection change or the Settings picker.
+@MainActor
+@Observable
+final class RemoteRequestOffers {
+    /// The program is told `waiting` after this long: inside Belfry's 120 s.
+    static let answerLimit: Duration = .seconds(100)
+    static let requesterLimit = 40
+
+    private(set) var offer: RemoteRequestOffer?
+    private(set) var isQuestionOpen = false
+
+    /// The request being asked about or, after Allow, performed.
+    private final class Pending {
+        let requestID: UUID
+        var change: PreparedProgramChange
+        let prepare: @MainActor () -> PreparedProgramChange?
+        /// Nil once used, or once nobody is waiting for it.
+        var answer: (@MainActor (RemoteRequestReply) -> Void)?
+        let onEnd: @MainActor () -> Void
+        var isPerforming = false
+
+        init(requestID: UUID, change: PreparedProgramChange, prepare: @escaping @MainActor () -> PreparedProgramChange?,
+             answer: @escaping @MainActor (RemoteRequestReply) -> Void, onEnd: @escaping @MainActor () -> Void) {
+            self.requestID = requestID
+            self.change = change
+            self.prepare = prepare
+            self.answer = answer
+            self.onEnd = onEnd
+        }
+    }
+
+    @ObservationIgnored private var pending: Pending?
+    @ObservationIgnored private let clock: any SchedulingClock
+    /// Answers `waiting`; tests await it.
+    @ObservationIgnored private(set) var answerTask: Task<Void, Never>?
+
+    init(clock: any SchedulingClock) {
+        self.clock = clock
+    }
+
+    /// Offers `change`, or answers `busy` and returns false while another request is open or being
+    /// performed. `prepare` makes the change again on Allow; nil means it can't be done any more.
+    /// `onEnd` runs once, when the offer has ended for good.
+    @discardableResult
+    func ask(
+        requestID: UUID, serverName: String, requester: String?, change: PreparedProgramChange,
+        prepare: @escaping @MainActor () -> PreparedProgramChange?,
+        onEnd: @escaping @MainActor () -> Void = {},
+        answer: @escaping @MainActor (RemoteRequestReply) -> Void
+    ) -> Bool {
+        guard pending == nil else {
+            answer(.busy)
+            return false
+        }
+        let pending = Pending(requestID: requestID, change: change, prepare: prepare, answer: answer, onEnd: onEnd)
+        self.pending = pending
+        let requester = requester.map { ChannelText.clip(ChannelText.clean($0), to: Self.requesterLimit) }
+        offer = RemoteRequestOffer(id: UUID(), serverName: serverName,
+                                   requester: requester?.isEmpty == false ? requester : nil,
+                                   question: change.question.cleaned)
+        let clock = clock
+        answerTask = Task { [weak self, weak pending] in
+            await clock.sleep(for: Self.answerLimit)
+            guard !Task.isCancelled, let self, let pending, self.pending === pending else { return }
+            reply(.waiting, to: pending)
+        }
+        return true
+    }
+
+    func openQuestion() {
+        guard offer != nil, !isQuestionOpen else { return }
+        isQuestionOpen = true
+    }
+
+    /// Not an answer: the offer stays.
+    func closeQuestion() {
+        guard isQuestionOpen else { return }
+        isQuestionOpen = false
+    }
+
+    /// Does what was shown, or nothing: a change that differs by now is offered again instead.
+    func allow(_ id: UUID) {
+        guard let offer, offer.id == id, let pending, !pending.isPerforming else { return }
+        guard let change = pending.prepare() else {
+            end(pending, reply: .outcome(.failed))
+            return
+        }
+        guard change.question == pending.change.question else {
+            pending.change = change
+            closeQuestion()
+            self.offer = RemoteRequestOffer(id: UUID(), serverName: offer.serverName, requester: offer.requester,
+                                            question: change.question.cleaned)
+            return
+        }
+        pending.isPerforming = true
+        closeQuestion()
+        self.offer = nil
+        change.perform { [weak self, weak pending] outcome in
+            guard let self, let pending, self.pending === pending else { return }
+            end(pending, reply: .outcome(outcome))
+        }
+    }
+
+    func decline(_ id: UUID) {
+        guard let offer, offer.id == id, let pending, !pending.isPerforming else { return }
+        end(pending, reply: .outcome(.declined))
+    }
+
+    /// Nobody can be answered any more. A change being performed goes on, since by now it is the
+    /// user's own action, but its outcome isn't sent.
+    func withdraw() {
+        guard let pending else { return }
+        if pending.isPerforming {
+            forgetAnswer(of: pending)
+        } else {
+            end(pending, reply: nil)
+        }
+    }
+
+    /// The caller went away. Ignored once the request has its answer.
+    func cancel(requestID: UUID) {
+        guard let pending, pending.requestID == requestID, pending.answer != nil else { return }
+        withdraw()
+    }
+
+    /// The server's setting became Never.
+    func turnOff() {
+        guard let pending else { return }
+        if pending.isPerforming {
+            reply(.off, to: pending)
+        } else {
+            end(pending, reply: .off)
+        }
+    }
+
+    private func end(_ pending: Pending, reply: RemoteRequestReply?) {
+        self.pending = nil
+        closeQuestion()
+        if offer != nil { offer = nil }
+        pending.onEnd()
+        if let reply {
+            self.reply(reply, to: pending)
+        } else {
+            forgetAnswer(of: pending)
+        }
+    }
+
+    private func reply(_ reply: RemoteRequestReply, to pending: Pending) {
+        let answer = pending.answer
+        forgetAnswer(of: pending)
+        answer?(reply)
+    }
+
+    private func forgetAnswer(of pending: Pending) {
+        pending.answer = nil
+        answerTask?.cancel()
+    }
+}

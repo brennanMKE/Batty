@@ -1,0 +1,162 @@
+// RemoteRequestQuestionViewTests.swift
+
+import AppKit
+import SwiftUI
+import Testing
+@testable import BattyKit
+
+/// What the question shows and where, in a window that is never ordered in or made key.
+@MainActor
+struct RemoteRequestQuestionViewTests {
+    typealias Row = RemoteRequestQuestion.Row
+
+    @MainActor
+    private final class Drawn {
+        var texts: [(text: String, frame: CGRect)] = []
+    }
+
+    private struct Probe: View {
+        let question: RemoteRequestQuestionView
+        let drawn: Drawn
+
+        private func record(_ entries: [RemoteRequestQuestionTexts.Entry], _ proxy: GeometryProxy) -> Color {
+            drawn.texts = entries.map { ($0.text, proxy[$0.bounds]) }
+            return .clear
+        }
+
+        var body: some View {
+            question.overlayPreferenceValue(RemoteRequestQuestionTexts.self) { entries in
+                GeometryReader { proxy in
+                    record(entries, proxy)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private final class Hosted {
+        let window: OffscreenTestWindow
+        let host: NSHostingView<Probe>
+        private let drawn = Drawn()
+
+        init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow) {
+            let offer = RemoteRequestOffer(
+                id: UUID(), serverName: "cameron", requester: requester,
+                question: RemoteRequestQuestion(sessionID: UUID(), title: "A program on cameron wants to change this Session",
+                                                rows: rows, action: action))
+            host = NSHostingView(rootView: Probe(question: RemoteRequestQuestionView(offer: offer, paneID: UUID()) { _ in }, drawn: drawn))
+            window = OffscreenTestWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize),
+                                         styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+        }
+
+        var scrollView: NSScrollView? { Self.scrollView(in: host) }
+
+        private static func scrollView(in view: NSView) -> NSScrollView? {
+            if let found = view as? NSScrollView { return found }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+
+        /// Every text drawn, with its frame from the top left, also where scrolling hides it.
+        var texts: [(text: String, frame: CGRect)] { drawn.texts }
+
+        func frame(of text: String) -> CGRect? { texts.first { $0.text == text }?.frame }
+        func shows(_ text: String) -> Bool {
+            guard let frame = frame(of: text) else { return false }
+            return !frame.isEmpty && host.bounds.contains(frame)
+        }
+    }
+
+    /// Every field that `project.create` (#1047) can send; more than `session.set` (#1048) has.
+    private static let everyField: [Row] = [
+        .init(label: "Name", before: "Client work", after: "Help Desk"),
+        .init(label: "Color", before: "blue", after: "teal"),
+        .init(label: "Symbol", before: "terminal", after: "lifepreserver"),
+        .init(label: "Theme", before: "Nord", after: "Solarized Dark"),
+        .init(label: "Background", before: "None", after: "Mountains, Half Dome"),
+        .init(label: "Opacity", before: "20%", after: "35%"),
+        .init(label: "Shared", before: "No", after: "Yes"),
+    ]
+
+    @Test func everyOrdinaryChangeIsVisibleWithoutScrolling() {
+        let hosted = Hosted(Self.everyField, action: .review)
+        #expect(hosted.scrollView == nil)
+        #expect(!hosted.texts.contains { $0.text.contains("Scroll to see") })
+        for row in Self.everyField {
+            #expect(hosted.shows(row.label), "\(row.label)")
+            #expect(hosted.shows(row.after), "\(row.label)")
+        }
+    }
+
+    /// Wherever the program puts the cut, the count and its own name stay in view, above the buttons.
+    @Test(arguments: [40, 100, 128, 300], [false, true])
+    func changesThatDoNotFitAreCounted(length: Int, isLongLast: Bool) throws {
+        let long = String(repeating: "W", count: length)
+        let filler = (0..<8).map { Row(label: "Field \($0)", before: long, after: long) }
+        let theme = Row(label: "Theme", before: "Nord", after: "Dracula")
+        let hosted = Hosted(isLongLast ? [theme] + filler : filler + [theme])
+        #expect(hosted.scrollView != nil)
+        let bounds = hosted.host.bounds
+        let note = try #require(hosted.frame(of: "9 changes. Scroll to see all of them."))
+        let requester = try #require(hosted.frame(of: "claude"))
+        let allow = try #require(hosted.frame(of: "Allow"))
+        let decline = try #require(hosted.frame(of: "Don't Allow"))
+        let scroll = try #require(hosted.scrollView)
+        let scrollFrame = scroll.convert(scroll.bounds, to: nil)
+        let scrollBottom = bounds.height - scrollFrame.minY
+        for frame in [note, requester, allow, decline] {
+            #expect(!frame.isEmpty)
+            #expect(bounds.contains(frame))
+        }
+        #expect(note.minY >= scrollBottom - 0.5)
+        #expect(requester.minY >= note.maxY)
+        #expect(allow.minY >= requester.maxY)
+        #expect(decline.minY >= requester.maxY)
+    }
+
+    /// The program picks the lengths, so every one near the cut is tried: either each change is in
+    /// view, or the count is.
+    @Test func noLengthHidesAChangeWithoutSayingSo() throws {
+        var scrolled = 0
+        for before in ["", "Client work", String(repeating: "M", count: 100)] {
+            for length in stride(from: 1, through: 100, by: 3) {
+                let long = String(repeating: "W", count: length)
+                let rows = [Row(label: "Name", before: before, after: long), Row(label: "Tab title", before: "zsh", after: long),
+                            Row(label: "Background", before: "", after: "Half Dome"), Row(label: "Theme", before: "Nord", after: "Dracula")]
+                let hosted = Hosted(rows)
+                let comment: Comment = "\(length) after \(before.count)"
+                let requester = try #require(hosted.frame(of: RemoteRequestQuestionView.requesterLabel))
+                if hosted.scrollView == nil {
+                    for (text, frame) in hosted.texts.prefix(while: { $0.text != RemoteRequestQuestionView.requesterLabel }) {
+                        #expect(!frame.isEmpty && frame.maxY <= requester.minY, comment)
+                        #expect(hosted.host.bounds.contains(frame), "\(text), \(comment)")
+                    }
+                    #expect(hosted.shows("Dracula"), comment)
+                } else {
+                    scrolled += 1
+                    #expect(hosted.shows("4 changes. Scroll to see all of them."), comment)
+                }
+            }
+        }
+        #expect(scrolled > 0 && scrolled < 102)
+    }
+
+    @Test func oneChangeThatDoesNotFitSaysSo() {
+        let hosted = Hosted([.init(label: "Name", before: nil, after: String(repeating: "W", count: 2_000))])
+        #expect(hosted.shows("1 change. Scroll to see all of it."))
+    }
+
+    @Test func anEmptyValueIsShownAsNone() {
+        let hosted = Hosted([.init(label: "Color", before: "blue", after: ""), .init(label: "Theme", before: "", after: "Nord")])
+        #expect(hosted.texts.map(\.text).filter { $0 == "None" }.count == 2)
+        #expect(hosted.shows("None"))
+    }
+
+    @Test func voiceOverReadsEachRowAsOneChange() {
+        #expect(RemoteRequestQuestionView.spokenRow(.init(label: "Color", before: "blue", after: "")) == "Color: blue changes to None")
+        #expect(RemoteRequestQuestionView.spokenRow(.init(label: "Theme", before: "", after: "Nord")) == "Theme: None changes to Nord")
+        #expect(RemoteRequestQuestionView.spokenRow(.init(label: "Name", before: nil, after: "Help Desk")) == "Name: Help Desk")
+    }
+}

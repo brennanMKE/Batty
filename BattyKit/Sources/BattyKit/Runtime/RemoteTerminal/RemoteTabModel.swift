@@ -23,6 +23,9 @@ public final class RemoteTabModel {
     static let burstQuiet: Duration = .seconds(3)
     static let readOnlyHintDuration: Duration = .seconds(4)
     static let linkNoticeDuration: Duration = .seconds(4)
+    static let requestNoticeDuration: Duration = .seconds(8)
+    /// At most one request notice in this long, so a program that asks again and again can't keep it up.
+    static let requestNoticeInterval: TimeInterval = 60
     /// How long the missed-output sentence stays after a reconnect.
     static let missedOutputDuration: Duration = .seconds(10)
     /// A demotion this soon after a key interrupted typing.
@@ -79,8 +82,11 @@ public final class RemoteTabModel {
     public private(set) var dimsScreen = false
     /// A link a remote program asked to open, waiting for the user.
     private(set) var pendingLinkOffer: RemoteLinkOffer?
-    /// Says a ⌘-clicked path was copied, for `linkNoticeDuration`.
-    private(set) var linkNotice: String?
+    /// A Show or Change request waiting for the user.
+    let requestOffers: RemoteRequestOffers
+    /// One short line over the Pane while this Tab is in front: a ⌘-clicked path was copied, or a
+    /// program is asking.
+    private(set) var notice: String?
 
     @ObservationIgnored private let clock: any SchedulingClock
     @ObservationIgnored private let defaults: UserDefaults
@@ -107,10 +113,12 @@ public final class RemoteTabModel {
     @ObservationIgnored private(set) var burstTask: Task<Void, Never>?
     /// Hides the read-only callout; tests await it.
     @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
-    /// Hides the link notice; tests await it.
-    @ObservationIgnored private(set) var linkNoticeTask: Task<Void, Never>?
+    /// Hides the notice; tests await it.
+    @ObservationIgnored private(set) var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeIsForRequest = false
+    @ObservationIgnored private var lastRequestNoticeAt: Date?
     @ObservationIgnored var copyPath: @MainActor (String) -> Void = { HyperlinkOpener.copyToPasteboard($0) }
-    @ObservationIgnored var announceLinkNotice: @MainActor (String) -> Void = {
+    @ObservationIgnored var announceNotice: @MainActor (String) -> Void = {
         AccessibilityNotification.Announcement($0).post()
     }
     /// Another client took control while the user was typing here; gets
@@ -146,6 +154,7 @@ public final class RemoteTabModel {
         self.requestedWorkingDirectory = requestedWorkingDirectory
         self.terminalID = terminalID
         self.clock = clock
+        requestOffers = RemoteRequestOffers(clock: clock)
         if let knownDescription { metadata = TerminalMetadata(description: knownDescription) }
     }
 
@@ -165,14 +174,15 @@ public final class RemoteTabModel {
             recentLinkOpens.append(now)
             answer(HyperlinkOpener.openRemoteLink(request.url, workspace: linkOpener) ? .opened : .declined)
         case .ask:
-            guard pendingLinkOffer == nil else {
+            // Behind an open question the link's 8 s would run out unseen.
+            guard pendingLinkOffer == nil, !requestOffers.isQuestionOpen else {
                 answer(.declined)
                 return
             }
-            pendingLinkOffer = RemoteLinkOffer(id: request.id, url: request.url, serverName: server.name)
+            let id = UUID().uuidString
+            pendingLinkOffer = RemoteLinkOffer(id: id, url: request.url, serverName: server.name)
             linkOfferAnswer = answer
             let clock = clock
-            let id = request.id
             linkOfferTask = Task { [weak self] in
                 await clock.sleep(for: Self.linkAskTimeout)
                 guard !Task.isCancelled, let self, pendingLinkOffer?.id == id else { return }
@@ -181,9 +191,10 @@ public final class RemoteTabModel {
         }
     }
 
-    /// The user's choice on the offer popover, or its dismissal. Event-origin only.
-    func resolveLinkOffer(open: Bool) {
-        guard let offer = pendingLinkOffer else { return }
+    /// The user's choice on the popover of offer `id`, or its dismissal. Does nothing once that
+    /// offer has ended, whatever is waiting by then. Event-origin only.
+    func resolveLinkOffer(_ id: RemoteLinkOffer.ID, open: Bool) {
+        guard let offer = pendingLinkOffer, offer.id == id else { return }
         let opened = open && HyperlinkOpener.openRemoteLink(offer.url, workspace: linkOpener)
         finishLinkOffer(opened ? .opened : .declined)
     }
@@ -210,21 +221,68 @@ public final class RemoteTabModel {
             _ = linkOpener.open(url)
         case .copyPath(let path):
             copyPath(path)
-            showLinkNotice(RemoteTabStatusText.pathCopied(server: server.name))
+            showNotice(RemoteTabStatusText.pathCopied(server: server.name), for: Self.linkNoticeDuration)
         case .refuse:
             logger.warning("refused a link in a remote Tab")
         }
     }
 
-    private func showLinkNotice(_ text: String) {
-        linkNotice = text
-        announceLinkNotice(text)
-        linkNoticeTask?.cancel()
+    private func showNotice(_ text: String, for duration: Duration, isForRequest: Bool = false) {
+        notice = text
+        noticeIsForRequest = isForRequest
+        announceNotice(text)
+        noticeTask?.cancel()
         let clock = clock
-        linkNoticeTask = Task { [weak self] in
-            await clock.sleep(for: Self.linkNoticeDuration)
+        noticeTask = Task { [weak self] in
+            await clock.sleep(for: duration)
             guard !Task.isCancelled, let self else { return }
-            linkNotice = nil
+            notice = nil
+        }
+    }
+
+    /// What a new request does besides showing its mark, and the only place that decides it. It
+    /// doesn't open the question: a popover takes the keyboard, so keys meant for the terminal
+    /// would go to the question. `isShowing` says that the user can see this Tab's terminal.
+    /// Event-origin only.
+    func requestArrived(isShowing: Bool) {
+        guard isShowing else { return }
+        let now = clock.now
+        if let lastRequestNoticeAt, now.timeIntervalSince(lastRequestNoticeAt) < Self.requestNoticeInterval { return }
+        lastRequestNoticeAt = now
+        showNotice(RemoteTabStatusText.requestNotice(server: server.name), for: Self.requestNoticeDuration, isForRequest: true)
+    }
+
+    /// Takes the request notice down early, once the bubble it points to is gone or was clicked.
+    func hideRequestNotice() {
+        guard notice != nil, noticeIsForRequest else { return }
+        noticeTask?.cancel()
+        notice = nil
+    }
+
+    /// The user went to the question: the mark, the Tab's menu or VoiceOver. A link offer that is
+    /// up comes first. Event-origin only.
+    func openRequestQuestion() {
+        guard pendingLinkOffer == nil else { return }
+        requestOffers.openQuestion()
+        hideRequestNotice()
+    }
+
+    /// What the popover on this Tab's chip shows. A question never opens over a link offer, and a
+    /// link is declined while a question is open, so there is at most one.
+    var chipQuestion: RemoteChipQuestion? {
+        if let pendingLinkOffer { return .link(pendingLinkOffer) }
+        if requestOffers.isQuestionOpen, let offer = requestOffers.offer { return .request(offer) }
+        return nil
+    }
+
+    /// The user closed the popover that showed `question` (a click elsewhere, Escape). That is
+    /// Don't Open for a link and no answer to a request. Does nothing if something else is up by
+    /// now. Event-origin only.
+    func dismissChipQuestion(_ question: RemoteChipQuestion) {
+        guard question.id == chipQuestion?.id else { return }
+        switch question {
+        case .link(let offer): resolveLinkOffer(offer.id, open: false)
+        case .request: requestOffers.closeQuestion()
         }
     }
 
@@ -437,6 +495,7 @@ public final class RemoteTabModel {
             connection = snapshot.connection
             updateStrip()
             if case .live = connection {} else { cancelLinkOffer() }
+            if connection != .live(.controller) { requestOffers.withdraw() }
             if case .stopped(.createFailed(let error)) = connection,
                RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
                 onCreateRefused?(server)
@@ -540,5 +599,19 @@ public final class RemoteTabModel {
         guard dims != dimsScreen else { return }
         dimsScreen = dims
         onDimsScreenChange?(dims)
+    }
+}
+
+/// The popover on a remote Tab's chip.
+enum RemoteChipQuestion: Identifiable, Equatable {
+    case link(RemoteLinkOffer)
+    case request(RemoteRequestOffer)
+
+    /// Another offer is another popover, so a question's text never changes in place.
+    var id: String {
+        switch self {
+        case .link(let offer): "link.\(offer.id)"
+        case .request(let offer): "request.\(offer.id)"
+        }
     }
 }

@@ -22,7 +22,7 @@ struct RemoteTabFileLinkTests {
     private func capture(_ model: RemoteTabModel) {
         let record = record
         model.copyPath = { record.copied.append($0) }
-        model.announceLinkNotice = { record.announced.append($0) }
+        model.announceNotice = { record.announced.append($0) }
     }
 
     private func makeModel() -> RemoteTabModel {
@@ -115,7 +115,7 @@ struct RemoteTabFileLinkTests {
         let model = makeModel()
         model.openLink("file:///etc/hosts", kind: .unknown)
         #expect(record.copied == ["/etc/hosts"])
-        #expect(model.linkNotice == "Path on gordon copied")
+        #expect(model.notice == "Path on gordon copied")
         #expect(record.announced == ["Path on gordon copied"])
         #expect(opener.opened.isEmpty)
     }
@@ -126,7 +126,7 @@ struct RemoteTabFileLinkTests {
         model.openLink("file:///tmp/x%0Arm", kind: .unknown)
         #expect(record.copied.isEmpty)
         #expect(record.announced.isEmpty)
-        #expect(model.linkNotice == nil)
+        #expect(model.notice == nil)
         #expect(opener.opened.isEmpty)
     }
 
@@ -137,7 +137,7 @@ struct RemoteTabFileLinkTests {
         model.openLink("http://[bad", kind: kind)
         #expect(opener.opened.isEmpty)
         #expect(record.copied.isEmpty)
-        #expect(model.linkNotice == nil)
+        #expect(model.notice == nil)
     }
 
     @Test func webLinkOpensWithoutANotice() {
@@ -146,7 +146,7 @@ struct RemoteTabFileLinkTests {
         model.openLink("https://example.com/a", kind: .unknown)
         #expect(opener.opened == [URL(string: "https://example.com/a")!])
         #expect(record.copied.isEmpty)
-        #expect(model.linkNotice == nil)
+        #expect(model.notice == nil)
     }
 
     @Test func noticeHidesAfterFourSeconds() async {
@@ -155,27 +155,27 @@ struct RemoteTabFileLinkTests {
         model.openLink("/etc/hosts", kind: .unknown)
         #expect(await clock.waitForSleepers(1))
         #expect(await clock.advance(by: .seconds(3)) == 0)
-        #expect(model.linkNotice != nil)
+        #expect(model.notice != nil)
         #expect(await clock.advance(by: .seconds(1)) == 1)
-        await model.linkNoticeTask?.value
-        #expect(model.linkNotice == nil)
+        await model.noticeTask?.value
+        #expect(model.notice == nil)
     }
 
     @Test func secondClickRestartsTheNotice() async {
         defer { testDefaults.tearDown() }
         let model = makeModel()
         model.openLink("/etc/hosts", kind: .unknown)
-        let first = model.linkNoticeTask
+        let first = model.noticeTask
         #expect(await clock.waitForSleepers(1))
         await clock.advance(by: .seconds(3))
         model.openLink("/etc/passwd", kind: .unknown)
         await first?.value
         #expect(await clock.waitForSleepers(1))
         #expect(await clock.advance(by: .seconds(3)) == 0)
-        #expect(model.linkNotice != nil)
+        #expect(model.notice != nil)
         #expect(await clock.advance(by: .seconds(1)) == 1)
-        await model.linkNoticeTask?.value
-        #expect(model.linkNotice == nil)
+        await model.noticeTask?.value
+        #expect(model.notice == nil)
         #expect(record.copied == ["/etc/hosts", "/etc/passwd"])
     }
 
@@ -187,7 +187,7 @@ struct RemoteTabFileLinkTests {
         #expect(model.connection == connection)
         model.openLink("/etc/hosts", kind: .unknown)
         #expect(record.copied == ["/etc/hosts"])
-        #expect(model.linkNotice == "Path on gordon copied")
+        #expect(model.notice == "Path on gordon copied")
     }
 
     // MARK: Wiring
@@ -204,7 +204,7 @@ struct RemoteTabFileLinkTests {
 
         tab.terminalDelegate.terminalDidRequestOpenURL("file:///etc/hosts", kind: kind)
         #expect(record.copied == ["/etc/hosts"])
-        #expect(tab.remote?.linkNotice == "Path on gordon copied")
+        #expect(tab.remote?.notice == "Path on gordon copied")
         #expect(opener.opened.isEmpty)
 
         tab.terminalDelegate.terminalDidRequestOpenURL("https://example.com", kind: kind)

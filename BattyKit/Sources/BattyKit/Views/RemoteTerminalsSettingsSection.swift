@@ -16,7 +16,9 @@ struct RemoteTerminalsSettings: View {
         _model = State(initialValue: RemoteTerminalsSettingsModel(agent: GatewayAgentController(), statusModel: .shared, flags: flags))
         let pairing = RemoteServerPairingModel()
         _pairing = State(initialValue: pairing)
-        _servers = State(initialValue: RemoteServersModel(pairing: pairing))
+        _servers = State(initialValue: RemoteServersModel(pairing: pairing, onProgramPolicyChange: { pin, policy in
+            AppStateStore.shared.programPolicyChanged(pin: pin, policy: policy)
+        }))
         _discovery = State(initialValue: RemoteDiscoveryModel(flags: flags))
     }
 

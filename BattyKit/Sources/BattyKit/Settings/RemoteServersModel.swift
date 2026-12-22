@@ -94,6 +94,7 @@ final class RemoteServersModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored let signIn: AccountSignInStore
     @ObservationIgnored private let tailscaleInstalled: () -> Bool
+    @ObservationIgnored private let onProgramPolicyChange: @MainActor (String, RemoteProgramRequestPolicy) -> Void
 
     init(
         calls: any GatewayCalling = GatewayClient.shared,
@@ -103,8 +104,10 @@ final class RemoteServersModel {
         directory: RemoteServerDirectory = .shared,
         defaults: UserDefaults = .standard,
         signIn: AccountSignInStore = .shared,
-        tailscaleInstalled: @escaping () -> Bool = { TailscaleExecutableLocator.locate() != nil }
+        tailscaleInstalled: @escaping () -> Bool = { TailscaleExecutableLocator.locate() != nil },
+        onProgramPolicyChange: @escaping @MainActor (String, RemoteProgramRequestPolicy) -> Void = { _, _ in }
     ) {
+        self.onProgramPolicyChange = onProgramPolicyChange
         self.signIn = signIn
         self.tailscaleInstalled = tailscaleInstalled
         self.directory = directory
@@ -322,6 +325,7 @@ final class RemoteServersModel {
     func setProgramPolicy(_ policy: RemoteProgramRequestPolicy, pin: String) {
         RemoteHostRequestPolicyStore.setProgramPolicy(policy, pin: pin, defaults: defaults)
         if programPolicyChanges[pin] != policy { programPolicyChanges[pin] = policy }
+        onProgramPolicyChange(pin, policy)
     }
 
     /// Whether programs on the server can send this Batty requests: both sides must list

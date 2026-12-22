@@ -59,6 +59,10 @@ public struct BattyTabChip: View {
     private let glyphPulse: Int
     /// Shows the one-time read-only callout under the chip.
     private let readOnlyHint: Bool
+    /// Says that a program is asking; the bubble's tooltip.
+    private let requestHelp: String?
+    /// Set while a request waits: the glyph gives its place to a bubble that opens the question.
+    private let onReviewRequest: (() -> Void)?
 
     static let readOnlyHintText = "Read-only. Control-click the Tab to take control."
 
@@ -81,8 +85,12 @@ public struct BattyTabChip: View {
         onDismissStartupCommand: (() -> Void)? = nil,
         remoteIndicator: RemoteIndicator? = nil,
         glyphPulse: Int = 0,
-        readOnlyHint: Bool = false
+        readOnlyHint: Bool = false,
+        requestHelp: String? = nil,
+        onReviewRequest: (() -> Void)? = nil
     ) {
+        self.requestHelp = requestHelp
+        self.onReviewRequest = onReviewRequest
         self.remoteIndicator = remoteIndicator
         self.glyphPulse = glyphPulse
         self.readOnlyHint = readOnlyHint
@@ -142,8 +150,9 @@ public struct BattyTabChip: View {
         .help(Self.startupWaitingHelp)
     }
 
-    static func accessibilityLabel(title: String, remoteHelp: String?, isStartupWaiting: Bool, showsReadOnlyHint: Bool) -> String {
+    static func accessibilityLabel(title: String, remoteHelp: String?, requestHelp: String? = nil, isStartupWaiting: Bool, showsReadOnlyHint: Bool) -> String {
         var parts = [remoteHelp.flatMap { $0.isEmpty ? nil : $0 } ?? title]
+        if let requestHelp { parts.append(requestHelp) }
         if isStartupWaiting { parts.append(startupWaitingHelp) }
         if showsReadOnlyHint { parts.append(readOnlyHintText) }
         return parts.joined(separator: ", ")
@@ -155,6 +164,9 @@ public struct BattyTabChip: View {
 
     @ViewBuilder
     private var chipAccessibilityActions: some View {
+        if let onReviewRequest {
+            Button("Review Request\u{2026}", action: onReviewRequest)
+        }
         if let onClose {
             Button("Close Tab", action: onClose)
         }
@@ -162,6 +174,20 @@ public struct BattyTabChip: View {
             Button("Run Startup Command Now") { onRunStartupCommand?() }
             Button("Dismiss Startup Command") { onDismissStartupCommand?() }
         }
+    }
+
+    /// In the remote glyph's place, because a narrow chip has no room for one more icon. Only a
+    /// Tab that controls its terminal can have a request, so the glyph it hides says nothing.
+    private func requestMark(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "questionmark.bubble.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(accentColor)
+                .frame(width: 14, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(OptionalHelp(text: requestHelp))
     }
 
     private var accentColor: Color { themeChrome?.accent ?? Color.accentColor }
@@ -209,25 +235,29 @@ public struct BattyTabChip: View {
             }
 
             if let remoteIndicator {
-                Image(systemName: remoteIndicator.systemImage)
-                    .font(.system(size: 12))
-                    .foregroundStyle(remoteIndicator.tint == .warning ? Color.orange : secondaryColor)
-                    .opacity(remoteIndicator.dimmed ? 0.5 : 1)
-                    .symbolEffect(.rotate, options: .repeat(.continuous).speed(0.5), isActive: remoteIndicator.rotates && !reduceMotion)
-                    .keyframeAnimator(initialValue: GlyphPulse(), trigger: glyphPulse) { content, pulse in
-                        content
-                            .scaleEffect(reduceMotion ? 1 : pulse.scale)
-                            .shadow(color: accentColor.opacity(pulse.tint), radius: 3)
-                    } keyframes: { _ in
-                        KeyframeTrack(\.scale) {
-                            CubicKeyframe(1.15, duration: 0.2)
-                            CubicKeyframe(1, duration: 0.4)
+                if let onReviewRequest {
+                    requestMark(onReviewRequest)
+                } else {
+                    Image(systemName: remoteIndicator.systemImage)
+                        .font(.system(size: 12))
+                        .foregroundStyle(remoteIndicator.tint == .warning ? Color.orange : secondaryColor)
+                        .opacity(remoteIndicator.dimmed ? 0.5 : 1)
+                        .symbolEffect(.rotate, options: .repeat(.continuous).speed(0.5), isActive: remoteIndicator.rotates && !reduceMotion)
+                        .keyframeAnimator(initialValue: GlyphPulse(), trigger: glyphPulse) { content, pulse in
+                            content
+                                .scaleEffect(reduceMotion ? 1 : pulse.scale)
+                                .shadow(color: accentColor.opacity(pulse.tint), radius: 3)
+                        } keyframes: { _ in
+                            KeyframeTrack(\.scale) {
+                                CubicKeyframe(1.15, duration: 0.2)
+                                CubicKeyframe(1, duration: 0.4)
+                            }
+                            KeyframeTrack(\.tint) {
+                                CubicKeyframe(1, duration: 0.2)
+                                CubicKeyframe(0, duration: 0.4)
+                            }
                         }
-                        KeyframeTrack(\.tint) {
-                            CubicKeyframe(1, duration: 0.2)
-                            CubicKeyframe(0, duration: 0.4)
-                        }
-                    }
+                }
                 titleText
                     .opacity(remoteIndicator.titleDimmed ? 0.55 : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -278,6 +308,7 @@ public struct BattyTabChip: View {
         .accessibilityLabel(Self.accessibilityLabel(
             title: title,
             remoteHelp: remoteIndicator?.help,
+            requestHelp: onReviewRequest == nil ? nil : requestHelp,
             isStartupWaiting: startupWaiting != nil,
             showsReadOnlyHint: readOnlyHint
         ))

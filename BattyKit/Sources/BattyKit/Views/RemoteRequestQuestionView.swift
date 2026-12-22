@@ -1,0 +1,273 @@
+// RemoteRequestQuestionView.swift
+
+import SwiftUI
+
+/// Asks whether a program on a remote server may do what it asked. Shown in a popover on the
+/// requesting Tab's chip, only after the user went to it.
+///
+/// Batty's words and the request's never share a sentence, so a name can't pass for Batty's text.
+/// No button has a keyboard shortcut, and **Don't Allow** comes first, so that it gets the initial
+/// focus if a button does.
+struct RemoteRequestQuestionView: View {
+    let offer: RemoteRequestOffer
+    let paneID: UUID
+    let onResolve: (Bool) -> Void
+
+    static let width: CGFloat = 340
+    static let maxRowsHeight: CGFloat = 320
+
+    static let labelWidth: CGFloat = 72
+
+    static let requesterLabel = String(localized: "The program says it is")
+    static let reviewNote = String(localized: "Nothing is saved until you click Save in the Project Editor.")
+
+    static let emptyValue = String(localized: "None")
+
+    static func shownValue(_ value: String) -> String { value.isEmpty ? emptyValue : value }
+
+    static func spokenRow(_ row: RemoteRequestQuestion.Row) -> String {
+        let after = shownValue(row.after)
+        guard let before = row.before else { return "\(row.label): \(after)" }
+        return String(localized: "\(row.label): \(shownValue(before)) changes to \(after)")
+    }
+
+    /// Shown only when the rows don't fit. macOS hides scroll bars by default, and the program
+    /// picks the length of its values, so without this line it could hide a change.
+    static func moreNote(count: Int) -> String {
+        count == 1
+            ? String(localized: "1 change. Scroll to see all of it.")
+            : String(localized: "\(count) changes. Scroll to see all of them.")
+    }
+
+    static func settingsNote(server: String) -> String {
+        String(localized: "Change this for \(server) in Settings \u{2192} Remote Terminals.")
+    }
+
+    static func allowTitle(_ action: RemoteRequestQuestion.Action) -> String {
+        switch action {
+        case .allow: String(localized: "Allow")
+        case .review: String(localized: "Review\u{2026}")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: offer.question.title)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            HeightCap(maxHeight: Self.maxRowsHeight) {
+                // Which one fits is decided in layout, so no state is written from geometry.
+                ViewThatFits(in: .vertical) {
+                    rows
+                    VStack(alignment: .leading, spacing: 8) {
+                        ScrollView { rows }
+                        Label {
+                            drawn(Self.moreNote(count: offer.question.rows.count))
+                        } icon: {
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            // Stacked combining marks draw outside their line; keep them off Batty's own words.
+            .clipped()
+            if let requester = offer.requester {
+                VStack(alignment: .leading, spacing: 2) {
+                    label(Self.requesterLabel)
+                    value(requester)
+                }
+                .accessibilityElement(children: .combine)
+                .clipped()
+            }
+            if offer.question.action == .review {
+                Text(verbatim: Self.reviewNote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Don't Allow") { onResolve(false) }
+                    .reportsText("Don't Allow")
+                    .accessibilityIdentifier("remote-request.\(paneID).decline")
+                Button(Self.allowTitle(offer.question.action)) { onResolve(true) }
+                    .reportsText(Self.allowTitle(offer.question.action))
+                    .accessibilityIdentifier("remote-request.\(paneID).allow")
+            }
+            Text(verbatim: Self.settingsNote(server: offer.serverName))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(width: Self.width)
+        .accessibilityIdentifier("remote-request.\(paneID)")
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(offer.question.rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    label(row.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: Self.labelWidth, alignment: .leading)
+                    ChangeLayout {
+                        if let before = row.before {
+                            value(before).foregroundStyle(.secondary)
+                            Image(systemName: "arrow.right")
+                                .font(.caption)
+                        }
+                        value(row.after)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Self.spokenRow(row))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func label(_ text: String) -> some View {
+        drawn(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    private func drawn(_ text: String, isItalic: Bool = false) -> some View {
+        Text(verbatim: text)
+            .italic(isItalic)
+            .reportsText(text)
+    }
+
+    /// Batty's word for an empty value is in italics, so a value that spells it looks different.
+    private func value(_ text: String) -> some View {
+        drawn(Self.shownValue(text), isItalic: text.isEmpty)
+            .fixedSize(horizontal: false, vertical: true)
+            .clipped()
+    }
+}
+
+/// The texts the question draws and where, for tests: SwiftUI builds no accessibility tree in a
+/// window that is never shown. Nothing in the app reads it, and nothing is written.
+struct RemoteRequestQuestionTexts: PreferenceKey {
+    struct Entry {
+        let text: String
+        let bounds: Anchor<CGRect>
+    }
+
+    static let defaultValue: [Entry] = []
+
+    static func reduce(value: inout [Entry], nextValue: () -> [Entry]) {
+        value += nextValue()
+    }
+}
+
+private extension View {
+    func reportsText(_ text: String) -> some View {
+        anchorPreference(key: RemoteRequestQuestionTexts.self, value: .bounds) { [.init(text: text, bounds: $0)] }
+    }
+}
+
+/// An old value, an arrow and a new value on one line when they fit, otherwise the old value above
+/// the arrow and the new one. Just the new value when there is no old one.
+///
+/// Its height depends only on the width it is given. An `HStack` or `Grid` divides the width
+/// differently when it is measured and when it is placed, and `ViewThatFits` then takes rows that
+/// are too tall for rows that fit.
+private struct ChangeLayout: Layout {
+    private static let spacing: CGFloat = 6
+
+    private func frames(width: CGFloat?, subviews: Subviews) -> [CGRect] {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let width = width ?? .infinity
+        guard subviews.count == 3 else {
+            return subviews.map { CGRect(origin: .zero, size: $0.sizeThatFits(ProposedViewSize(width: width, height: nil))) }
+        }
+        let afterX = ideal[1].width + Self.spacing
+        let isOneLine = ideal[0].width + Self.spacing + afterX + ideal[2].width <= width
+        let before = isOneLine ? ideal[0] : subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let after = isOneLine ? ideal[2] : subviews[2].sizeThatFits(ProposedViewSize(width: max(0, width - afterX), height: nil))
+        let x = isOneLine ? before.width + Self.spacing : 0
+        let y = isOneLine ? 0 : before.height + 2
+        func baseline(_ index: Int, _ size: CGSize) -> CGFloat {
+            subviews[index].dimensions(in: ProposedViewSize(size))[.firstTextBaseline]
+        }
+        let arrowY = y + baseline(2, after) - baseline(1, ideal[1])
+        return [CGRect(origin: .zero, size: before),
+                CGRect(origin: CGPoint(x: x, y: arrowY), size: ideal[1]),
+                CGRect(origin: CGPoint(x: x + afterX, y: y), size: after)]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        frames(width: proposal.width, subviews: subviews).reduce(CGRect.zero) { $0.union($1) }.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(width: proposal.width, subviews: subviews)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews,
+                           cache: inout ()) -> CGFloat? {
+        guard guide == .firstTextBaseline, let first = subviews.first,
+              let frame = frames(width: proposal.width, subviews: subviews).first else { return nil }
+        return first.dimensions(in: ProposedViewSize(frame.size))[.firstTextBaseline]
+    }
+}
+
+/// Offers its content `maxHeight` and is as tall as the content then is. A plain
+/// `.frame(maxHeight:)` always takes the maximum.
+private struct HeightCap: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: maxHeight))
+        return CGSize(width: size.width, height: min(size.height, maxHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: maxHeight))
+    }
+}
+
+#if DEBUG
+private func previewOffer(
+    _ title: String, _ rows: [RemoteRequestQuestion.Row], _ action: RemoteRequestQuestion.Action = .allow
+) -> RemoteRequestOffer {
+    RemoteRequestOffer(id: UUID(), serverName: "cameron", requester: "claude",
+                       question: RemoteRequestQuestion(sessionID: UUID(), title: title, rows: rows, action: action))
+}
+
+#Preview("Rename") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to change this Session",
+                            [.init(label: "Name", before: "Client work", after: "Help Desk")]),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Review") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to save this Session as a Project",
+                            [.init(label: "Name", before: nil, after: "FamilyHelpDesk"), .init(label: "Color", before: nil, after: "teal")],
+                            .review),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Changes that don't fit") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to change this Session",
+                            ["Name", "Picture set", "Picture"].map {
+                                .init(label: $0, before: String(repeating: "M", count: 128), after: String(repeating: "W", count: 128))
+                            } + [.init(label: "Theme", before: "Nord", after: "")]),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Longest names") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to change this Session",
+                            [.init(label: "Name", before: String(repeating: "Client work ", count: 8), after: String(repeating: "W", count: 100))]),
+        paneID: UUID()) { _ in }
+}
+#endif

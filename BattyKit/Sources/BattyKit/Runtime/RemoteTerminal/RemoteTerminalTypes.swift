@@ -412,6 +412,15 @@ public nonisolated enum RemoteTabStatusText {
 
     static func pathCopied(server: String) -> String { String(localized: "Path on \(server) copied") }
 
+    static func requestNotice(server: String) -> String {
+        String(localized: "A program on \(server) is asking. Click the bubble on the Tab.")
+    }
+
+    /// The bubble's tooltip, and part of the chip's accessibility label.
+    static func requestMark(server: String) -> String {
+        String(localized: "A program on \(server) is asking for permission")
+    }
+
     public static var missedOutput: String { String(localized: "Some output was missed while disconnected.") }
 
     static func forgetText(_ error: GatewayCallError, server: String) -> String {

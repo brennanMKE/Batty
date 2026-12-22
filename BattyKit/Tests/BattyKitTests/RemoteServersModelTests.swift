@@ -204,6 +204,16 @@ struct RemoteServersModelTests {
         #expect(model.programPolicy(pin: "bb22") == .ask)
     }
 
+    @Test func setProgramPolicyReportsTheChange() {
+        var changes: [String] = []
+        let model = RemoteServersModel(calls: calls, pairing: pairing, variant: .beta, localHostName: "Cameron", directory: directory,
+                                       defaults: testDefaults.defaults, onProgramPolicyChange: { changes.append("\($0) \($1)") })
+        model.setProgramPolicy(.never, pin: "aa11")
+        model.setProgramPolicy(.ask, pin: "bb22")
+        #expect(changes == ["aa11 never", "bb22 ask"])
+        #expect(model.programPolicy(pin: "aa11") == .never)
+    }
+
     @Test func linkPolicyPickerOnlyForAServerListingOpen1() {
         func row(_ capabilities: [String]?) -> RemoteServersModel.Row {
             RemoteServersModel.Row(pin: "aa11", shortName: "gordon", advertisedName: "gordon",

@@ -143,4 +143,67 @@ struct PaneViewRenderTests {
         #expect(typedFrame.width > windowWidth * 0.25)
         #expect(abs((terminalFrame.width + typedFrame.width) - windowWidth) < 40)
     }
+
+    private struct ResizableSession: View {
+        let session: SessionRuntime
+        let windowID: WindowID
+
+        var body: some View {
+            SplitContainerView(tree: session.tree)
+                .coordinateSpace(name: "session")
+                .environment(\.paneFrameTracker, session.paneFrames)
+                .environment(\.windowID, windowID)
+        }
+    }
+
+    @Test func aRequestMarkDoesNotChangeTheChipOrTerminalFrame() async throws {
+        let spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa", name: "cameron"),
+                                 request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())
+        let tab = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
+        let remote = try #require(tab.remote)
+        remote.announceNotice = { _ in }
+        remote.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller)))
+        let pane = PaneRuntime(tabs: [tab])
+        let session = SessionRuntime(title: "Client work", tree: SplitTree(root: .leaf(pane)))
+        let windowID = WindowID()
+        let size = CGSize(width: 900, height: 600)
+        let (window, hostingView) = host(ResizableSession(session: session, windowID: windowID), size: size)
+        defer {
+            TerminalHostStore.shared.releaseTerminalView(forTabID: tab.id)
+            TerminalHostStore.shared.releaseHost(forWindowID: windowID)
+            _ = window
+        }
+        TerminalHostStore.shared.setTabShown(true, forTabID: tab.id)
+        func terminalFrame() -> CGRect { tab.terminalNSView?.frame ?? .zero }
+        func isPlaced(width: CGFloat) -> Bool {
+            abs((session.paneFrames.frames[pane.id]?.width ?? 0) - width) < 1 && abs(terminalFrame().width - width) < 20
+        }
+        await pump(hostingView, until: { isPlaced(width: 900) })
+        let before = terminalFrame()
+        #expect(before.height > 0)
+
+        let change = PreparedProgramChange(
+            question: RemoteRequestQuestion(sessionID: session.id, title: "Change", rows: [], action: .allow),
+            perform: { $0(.declined) })
+        remote.requestOffers.ask(requestID: UUID(), serverName: "cameron", requester: nil, change: change, prepare: { change }, answer: { _ in })
+        remote.requestArrived(isShowing: true)
+        #expect(remote.notice != nil)
+        // Going to another width and back is what reports new frames with the mark and notice up.
+        hostingView.setFrameSize(CGSize(width: 700, height: 600))
+        await pump(hostingView, until: { isPlaced(width: 700) })
+        hostingView.setFrameSize(size)
+        await pump(hostingView, until: { isPlaced(width: 900) })
+        #expect(terminalFrame() == before)
+        #expect(remote.requestOffers.offer != nil)
+        remote.requestOffers.withdraw()
+
+        func chipSize(width: CGFloat, asks: Bool) -> CGSize {
+            let chip = BattyTabChip(title: "a long enough title", isActive: true, onClose: {}, remoteIndicator: remote.chipIndicator(title: "zsh"),
+                                    requestHelp: "asks", onReviewRequest: asks ? {} : nil)
+            return NSHostingController(rootView: chip.frame(width: width)).sizeThatFits(in: CGSize(width: 2000, height: 2000))
+        }
+        for width: CGFloat in [60, 220] {
+            #expect(chipSize(width: width, asks: true) == chipSize(width: width, asks: false))
+        }
+    }
 }

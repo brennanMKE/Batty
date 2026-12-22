@@ -7,12 +7,14 @@ import Testing
 struct BattyTabChipAccessibilityTests {
     private func label(
         remoteHelp: String? = nil,
+        requestHelp: String? = nil,
         isStartupWaiting: Bool = false,
         showsReadOnlyHint: Bool = false
     ) -> String {
         BattyTabChip.accessibilityLabel(
             title: "zsh",
             remoteHelp: remoteHelp,
+            requestHelp: requestHelp,
             isStartupWaiting: isStartupWaiting,
             showsReadOnlyHint: showsReadOnlyHint
         )
@@ -28,6 +30,14 @@ struct BattyTabChipAccessibilityTests {
         #expect(label(remoteHelp: help) == help)
         #expect(label(remoteHelp: help, isStartupWaiting: true, showsReadOnlyHint: true)
             == "\(help), \(BattyTabChip.startupWaitingHelp), \(BattyTabChip.readOnlyHintText)")
+    }
+
+    @Test func aWaitingRequestIsInTheLabel() {
+        let help = "zsh, on gordon, controller"
+        let mark = RemoteTabStatusText.requestMark(server: "gordon")
+        #expect(mark == "A program on gordon is asking for permission")
+        #expect(label(remoteHelp: help, requestHelp: mark) == "\(help), \(mark)")
+        #expect(label(remoteHelp: help, requestHelp: mark, isStartupWaiting: true) == "\(help), \(mark), \(BattyTabChip.startupWaitingHelp)")
     }
 
     @Test func labelNamesAWaitingStartupCommand() {

@@ -60,7 +60,34 @@ nonisolated struct ChannelTextTests {
             #expect(ChannelText.clean(text) == "")
             #expect(title(text) == .failure(ChannelFixture.invalid("title")))
         }
-        #expect(ChannelText.clean("a\u{3164}b") == "a\u{3164}b")
+    }
+
+    @Test func fillersInsideTextAreRemoved() {
+        let fillers: [Unicode.Scalar] = ["\u{115F}", "\u{1160}", "\u{3164}", "\u{FFA0}", "\u{034F}", "\u{17B4}", "\u{2065}"]
+        for filler in fillers {
+            let run = String(repeating: String(filler), count: 98)
+            #expect(ChannelText.clean("a\(run)z") == "az", "U+\(String(filler.value, radix: 16))")
+        }
+    }
+
+    @Test func aRunOfJoinersOrSelectorsCannotHideInText() {
+        let joiners = String(repeating: "\u{200D}\u{200C}", count: 49)
+        #expect(ChannelText.clean("a\(joiners)z") == "a\u{200D}z")
+        let selectors = String(repeating: "\u{FE0F}", count: 98)
+        #expect(ChannelText.clean("a\(selectors)z") == "a\u{FE0F}z")
+        let mixed = String(repeating: "\u{FE0F}\u{200D}\u{3164}", count: 33)
+        #expect(ChannelText.clean("a\(mixed)z") == "a\u{FE0F}\u{200D}z")
+        #expect(ChannelText.clean("a \u{FE0F}z") == "a z")
+    }
+
+    @Test func koreanTextSurvives() {
+        let composed = "\u{D55C}\u{AE00} \u{C791}\u{C5C5}"
+        let decomposed = "\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}"
+        let compatibility = "\u{314E}\u{314F}\u{3134}"
+        for text in [composed, decomposed, compatibility] {
+            // Compared by scalars: `==` treats composed and decomposed text as equal.
+            #expect(Array(ChannelText.clean(text).unicodeScalars) == Array(text.unicodeScalars))
+        }
     }
 
     @Test func variationSelectorsInEmojiSurvive() {

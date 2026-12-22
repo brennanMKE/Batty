@@ -1437,7 +1437,7 @@ public final class WindowRuntime {
 
     /// The selection effects `selectedSessionID`'s `didSet` runs after
     /// `applySelectionVisibility`. When the selection became nil, only the
-    /// clipboard deny can apply.
+    /// clipboard deny and closing a request's question can apply.
     private func applySelectionEffects(deselecting previousID: UUID?) {
         // #0390 round 2, B3: deny a clipboard confirmation left pending on
         // the Session being navigated away from. The dialog's own dismiss
@@ -1446,6 +1446,10 @@ public final class WindowRuntime {
         if let previousID, let previous = sessions.first(where: { $0.id == previousID }),
            let pending = previous.pendingClipboardConfirmation {
             previous.cancelPendingClipboardConfirmation(pending)
+        }
+        // A Session that isn't selected stays mounted, so its question would stay up over the next one.
+        if let previousID, let previous = sessions.first(where: { $0.id == previousID }) {
+            for tab in previous.tree.allPanes.flatMap(\.tabs) { tab.remote?.requestOffers.closeQuestion() }
         }
         guard selectedSession != nil else { return }
         focusSelectedTerminal()
@@ -1506,6 +1510,7 @@ public final class WindowRuntime {
             // `TerminalPlaceholderView` and never has a terminal view.
             if pane.kind == .terminal {
                 for tab in pane.tabs {
+                    tab.remote?.requestOffers.closeQuestion()
                     TerminalHostStore.shared.setTabShown(false, forTabID: tab.id)
                     TerminalHostStore.shared.forgetFrame(forTabID: tab.id)
                 }

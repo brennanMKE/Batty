@@ -4,14 +4,24 @@ import Foundation
 
 public nonisolated enum ChannelText {
     /// Makes text from the other computer safe to show: drops control and invisible format
-    /// characters (escapes, bidi marks, zero-width spaces, tags) and puts it on one line. Text in
-    /// which nothing would be drawn becomes "".
+    /// characters (escapes, bidi marks, zero-width spaces, tags) and fillers, and puts it on one
+    /// line. Text in which nothing would be drawn becomes "".
+    ///
+    /// Joiners and variation selectors are kept, since emoji and some scripts need them, but only
+    /// where they can do something: a selector right after a drawn character, and one joiner at a
+    /// time. So a run of them can't hide in a name. Hangul fillers go everywhere; Korean text is
+    /// written with syllables or with jamo that are drawn, and keeps all of them.
     public static func clean(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             if isLineOrTab(scalar) {
                 kept.append(" ")
-            } else if isJoiner(scalar) || !isInvisible(scalar) {
+            } else if isJoiner(scalar) {
+                if let last = kept.last, isJoiner(last) { continue }
+                kept.append(scalar)
+            } else if scalar.properties.isVariationSelector {
+                if let last = kept.last, isDrawn(last) { kept.append(scalar) }
+            } else if !isInvisible(scalar) {
                 kept.append(scalar)
             }
         }
@@ -19,7 +29,7 @@ public nonisolated enum ChannelText {
     }
 
     /// `text` cut to `limit` scalars.
-    static func clip(_ text: String, to limit: Int) -> String {
+    public static func clip(_ text: String, to limit: Int) -> String {
         guard text.unicodeScalars.count > limit else { return text }
         return trimmed(text.unicodeScalars.prefix(limit))
     }
@@ -46,17 +56,18 @@ public nonisolated enum ChannelText {
         scalar.value == 0x200C || scalar.value == 0x200D
     }
 
-    /// False for characters that look like nothing but aren't controls or format characters: Hangul
-    /// fillers, variation selectors and the blank Braille pattern. Emoji need some of them, so
-    /// they are dropped only when the whole text is blank.
+    /// False for what `clean` keeps although it draws nothing by itself: spaces, the blank Braille
+    /// pattern (a gap, like a space), joiners and variation selectors.
     private static func isDrawn(_ scalar: Unicode.Scalar) -> Bool {
         !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint && scalar.value != 0x2800
     }
 
+    /// Controls, format characters, and the other characters that Unicode says to draw as nothing,
+    /// such as the Hangul fillers and the combining grapheme joiner.
     private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .control, .format: true
-        default: false
+        default: scalar.properties.isDefaultIgnorableCodePoint
         }
     }
 }

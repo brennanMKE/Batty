@@ -7,6 +7,15 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProgramRequests")
 
+enum ProgramChangePreparation {
+    /// This Batty can't perform the verb.
+    case unsupported
+    case invalid(String)
+    case change(PreparedProgramChange)
+}
+
+typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellLocation) -> ProgramChangePreparation
+
 /// Answers requests from programs in remote terminals. The server is untrusted: an answer covers
 /// only the Session of the Tab the request arrived on, and is built field by field, so nothing
 /// about other Sessions, other Tabs or this Mac's folders goes out.
@@ -25,10 +34,7 @@ extension AppStateStore {
         policy: RemoteProgramRequestPolicy,
         mac: String = ServerShortName.thisMacName()
     ) -> Data? {
-        guard let location = windows.lazy.compactMap({ $0.locate(tabID: tabID) }).first,
-              let remote = location.tab.remote,
-              remote.connection == .live(.controller)
-        else {
+        guard let location = controllingLocation(ofTab: tabID), let remote = location.tab.remote else {
             logger.notice("program request: tab=\(tabID, privacy: .public) doesn't control a remote terminal; not answered")
             return nil
         }
@@ -44,11 +50,140 @@ extension AppStateStore {
         if policy == .never {
             answer = ChannelAnswer(id: id, status: .off)
         } else {
-            let macName = ChannelText.clean(mac)
             answer = programAnswer(to: request, at: location, server: remote.server,
-                                   mac: macName.isEmpty ? nil : macName, policy: policy)
+                                   mac: Self.shownMacName(mac), policy: policy)
         }
-        return encodedProgramAnswer(answer, verb: verb, tabID: tabID)
+        return Self.encodedProgramAnswer(answer, verb: verb, tabID: tabID)
+    }
+
+    /// Takes a request that arrived on `tabID`'s stream. A verb that this Batty can perform but
+    /// only with the user's agreement is offered on that Tab; everything else is answered at once.
+    /// `answer` runs at most once, and never when nothing may be sent. Event-origin only.
+    func receiveProgramRequest(
+        _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
+        from tabID: UUID,
+        policy: RemoteProgramRequestPolicy,
+        requester: String?,
+        mac: String = ServerShortName.thisMacName(),
+        prepare: ProgramChangePreparer? = nil,
+        answer: @escaping @MainActor (Data) -> Void
+    ) {
+        guard case .success(let validated) = request,
+              policy.decision(for: validated.action.verb.kind) == .ask,
+              let location = controllingLocation(ofTab: tabID),
+              let remote = location.tab.remote
+        else {
+            if let data = answerProgramRequest(request, from: tabID, policy: policy, mac: mac) { answer(data) }
+            return
+        }
+
+        let verb = validated.action.verb
+        let macName = Self.shownMacName(mac)
+        func send(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil, message: String? = nil) {
+            let reply = status == .off
+                ? ChannelAnswer(id: validated.id, status: .off)
+                : ChannelAnswer(id: validated.id, status: status, field: field, result: result, message: message,
+                                ignored: validated.ignored.isEmpty ? nil : validated.ignored,
+                                app: RemoteTerminalBridge.appName, mac: macName)
+            if let data = Self.encodedProgramAnswer(reply, verb: verb, tabID: tabID) { answer(data) }
+        }
+
+        let prepare = prepare ?? { [weak self] action, location in
+            self?.prepareProgramChange(action, at: location) ?? .unsupported
+        }
+        let change: PreparedProgramChange
+        switch Self.preparation(of: validated, at: location, pin: remote.server.pin, prepare) {
+        case .unsupported: return send(.unsupported)
+        case .invalid(let field): return send(.invalid, field: field)
+        case .change(let prepared): change = prepared
+        }
+
+        // Every way of closing a Tab releases its terminal view, so no timer or answer outlives it.
+        let offers = remote.requestOffers
+        let release = TerminalHostStore.shared.addReleaseObserver(forTabID: tabID) { [weak offers] in
+            offers?.withdraw()
+        }
+        let isOffered = offers.ask(
+            requestID: validated.id, serverName: remote.server.name, requester: requester, change: change,
+            prepare: { [weak self] in
+                // Finds the Tab again, since it may be in another Session by now.
+                guard let location = self?.controllingLocation(ofTab: tabID), let pin = location.tab.remote?.server.pin,
+                      case .change(let change) = Self.preparation(of: validated, at: location, pin: pin, prepare)
+                else { return nil }
+                return change
+            },
+            onEnd: { [weak remote] in
+                TerminalHostStore.shared.removeReleaseObserver(release)
+                remote?.hideRequestNotice()
+            },
+            answer: { reply in
+                switch reply {
+                case .outcome(.ok(let result, let message)): send(.ok, result: result, message: message)
+                case .outcome(.failed): send(.failed)
+                case .outcome(.declined): send(.declined)
+                case .waiting: send(.waiting)
+                case .busy: send(.busy)
+                case .off: send(.off)
+                }
+            })
+        guard isOffered else {
+            TerminalHostStore.shared.removeReleaseObserver(release)
+            return
+        }
+        logger.info("program request: verb=\(verb.rawValue, privacy: .public) tab=\(tabID, privacy: .public) offered")
+        remote.requestArrived(isShowing: isShowing(location))
+    }
+
+    /// The caller went away before it had an answer.
+    func cancelProgramRequest(id: UUID, from tabID: UUID) {
+        windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers.cancel(requestID: id)
+    }
+
+    /// Call when the setting changes. An offer already on screen ends when it becomes Never.
+    func programPolicyChanged(pin: String, policy: RemoteProgramRequestPolicy) {
+        guard policy == .never else { return }
+        for tab in remoteTabs() where tab.remote?.server.pin == pin { tab.remote?.requestOffers.turnOff() }
+    }
+
+    /// What a Show or Change verb would do, without doing it. The rows must come from the same
+    /// value that `perform` uses, and name every field that changes.
+    private func prepareProgramChange(_ action: ChannelAction, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
+        switch action {
+        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate: .unsupported
+        }
+    }
+
+    private static func preparation(
+        of request: ValidatedChannelRequest, at location: WindowRuntime.BellLocation, pin: String,
+        _ prepare: ProgramChangePreparer
+    ) -> ProgramChangePreparation {
+        if let field = foreignField(of: request, at: location, pin: pin) { return .invalid(field) }
+        return prepare(request.action, location)
+    }
+
+    private static func foreignField(
+        of request: ValidatedChannelRequest, at location: WindowRuntime.BellLocation, pin: String
+    ) -> String? {
+        let visible = location.session.tree.allPanes.flatMap { visibleTabs(in: $0, pin: pin) }
+        return request.foreignField(session: location.session.id, tabs: Set(visible.map(\.id)))
+    }
+
+    /// Where `tabID` is, when it is a remote Tab that controls its terminal.
+    private func controllingLocation(ofTab tabID: UUID) -> WindowRuntime.BellLocation? {
+        guard let location = windows.lazy.compactMap({ $0.locate(tabID: tabID) }).first,
+              location.tab.remote?.connection == .live(.controller)
+        else { return nil }
+        return location
+    }
+
+    private func isShowing(_ location: WindowRuntime.BellLocation) -> Bool {
+        location.pane.activeTabID == location.tab.id && !location.pane.isHidden
+            && windows.contains { $0.selectedSessionID == location.session.id }
+    }
+
+    private static func shownMacName(_ mac: String) -> String? {
+        let name = ChannelText.clean(mac)
+        return name.isEmpty ? nil : name
     }
 
     private func programAnswer(
@@ -75,8 +210,7 @@ extension AppStateStore {
             return answer(.unsupported)
         }
         let session = location.session
-        let visible = session.tree.allPanes.flatMap { Self.visibleTabs(in: $0, pin: server.pin) }
-        if let field = validated.foreignField(session: session.id, tabs: Set(visible.map(\.id))) {
+        if let field = Self.foreignField(of: validated, at: location, pin: server.pin) {
             return answer(.invalid, field: field)
         }
 
@@ -97,7 +231,7 @@ extension AppStateStore {
         return answer(.ok, result: result)
     }
 
-    private func encodedProgramAnswer(_ answer: ChannelAnswer, verb: ChannelVerb?, tabID: UUID) -> Data? {
+    private static func encodedProgramAnswer(_ answer: ChannelAnswer, verb: ChannelVerb?, tabID: UUID) -> Data? {
         var answer = answer
         var data = try? answer.encoded()
         if data == nil {

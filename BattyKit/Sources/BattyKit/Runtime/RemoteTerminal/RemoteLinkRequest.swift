@@ -34,7 +34,8 @@ nonisolated enum RemoteLinkAnswer: Sendable, Equatable {
 }
 
 /// A link request waiting for the user, shown in a popover on its Tab's chip.
-struct RemoteLinkOffer: Equatable {
+struct RemoteLinkOffer: Equatable, Identifiable {
+    /// Made by this Mac, never the request's: a server can repeat a request's id.
     let id: String
     let url: URL
     let serverName: String
