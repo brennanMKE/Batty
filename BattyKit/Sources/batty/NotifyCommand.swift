@@ -44,6 +44,10 @@ struct NotifyCommand: ParsableCommand {
         (pane close, tab close, session close) deletes its Bell Feed rows, \
         so attribute a notification the user must still see to a tab \
         you'll leave open. Prints nothing unless --json.
+
+        In a remote terminal the notification goes to the Mac showing it, \
+        without --tab, plays sound by that Mac's setting even without \
+        --sound, and prints that it was sent.
         """
     )
 
@@ -62,29 +66,54 @@ struct NotifyCommand: ParsableCommand {
     @Flag(name: .long, help: "Emit the Bell Feed row id, whether the row was recorded, collapsed or dropped (muted or focused), and the session, pane and tab ids as JSON.")
     var json = false
 
+    nonisolated static let emptyTitleMessage = "batty: --title must not be empty"
+
     nonisolated func run() throws {
+        try run(
+            environment: ProcessInfo.processInfo.environment,
+            remote: { RemoteNotify.live(context: $0, environment: $1) },
+            contactApp: { request in
+                try runEditVerb(verb: XPCVerb.notify, request: request, replyType: NotifyReply.self, timeout: 3.0, json: json)
+            },
+            printOutput: { print($0) },
+            printError: { fputs($0 + "\n", stderr) }
+        )
+    }
+
+    /// No defaults, so a test can neither reach the app nor the terminal it
+    /// runs in.
+    nonisolated func run(
+        environment: [String: String],
+        remote: (BelfryTerminalContext, [String: String]) -> RemoteNotify,
+        contactApp: (NotifyRequest) throws -> Void,
+        printOutput: (String) -> Void,
+        printError: (String) -> Void
+    ) throws {
         guard !title.isEmpty else {
-            fputs("batty: --title must not be empty\n", stderr)
+            printError(Self.emptyTitleMessage)
             throw ExitCode.failure
         }
-        let targetTabID = try resolveTargetTabID(flag: tab)
+        if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) {
+            do {
+                let reply = try remote(context, environment).send(title: title, body: body, tab: tab)
+                printOutput(json ? try RemoteNotify.jsonText(reply) : RemoteNotify.plainText(reply))
+            } catch let failure as RemoteNotify.Failure {
+                printError(failure.message)
+                throw ExitCode.failure
+            }
+            return
+        }
+        let targetTabID = try resolveTargetTabID(flag: tab, environment: environment)
         let bodyOverride = body.flatMap { $0.isEmpty ? nil : $0 }
-
-        try runEditVerb(
-            verb: XPCVerb.notify,
-            request: NotifyRequest(tabID: targetTabID, title: title, body: bodyOverride, sound: sound),
-            replyType: NotifyReply.self,
-            timeout: 3.0,
-            json: json
-        )
+        try contactApp(NotifyRequest(tabID: targetTabID, title: title, body: bodyOverride, sound: sound))
     }
 
     /// `--tab` resolution: explicit flag → `BATTY_TAB_ID` env → `nil` (let
     /// the app resolve the focused tab). Same chain shape as `PaneCommand
     /// .swift`'s `resolveTargetPaneID`, one tier further down (tab, not
     /// pane) — a `BellFeedEntry` needs a real tab, not merely a real pane.
-    private nonisolated func resolveTargetTabID(flag: String?) throws -> UUID? {
-        switch BattyTargetResolver.resolve(flag: flag, environmentKey: .tabID) {
+    private nonisolated func resolveTargetTabID(flag: String?, environment: [String: String]) throws -> UUID? {
+        switch BattyTargetResolver.resolve(flag: flag, environmentKey: .tabID, environment: environment) {
         case let .success(id):
             return id
         case let .failure(.malformedFlag(raw)):

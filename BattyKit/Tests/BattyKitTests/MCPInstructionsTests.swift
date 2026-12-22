@@ -369,6 +369,14 @@ extension MCPInstructionsTests {
         #expect(MCPInstructions.groupHints(for: group, listing: Self.core(catalog()), remoteTerminal: true).isEmpty)
     }
 
+    @Test func remoteTerminalInstructionsHintNotifyOnly() {
+        let hints = MCPInstructions.applicableHints(listing: Self.core(catalog()), remoteTerminal: true)
+        #expect(hints.map(\.tools) == [["notify"]])
+        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.core(catalog()), cliName: "batty-beta", own: .beta)
+        #expect(text.contains("- Attention: `notify` with `title`; it rings on the Mac showing this terminal. Don't pass `tab`."))
+        #expect(!text.contains("bell_list"))
+    }
+
     @Test func remoteTerminalInstructionsPointAtBelfryContext() {
         let text = MCPInstructions.text(environment: Self.belfry, listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
         #expect(text.contains("belfry context"))

@@ -94,6 +94,7 @@ public nonisolated enum AgentContextNote {
             "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user sees it in Batty on another Mac.",
             "`\(cliName)` and its tools control \(app) on \(host), not the user's Batty: nothing they open or show appears where the user is looking. Use them only when the user asks for \(app) on \(host); they don't start it there.",
             "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Remote and Open on set to \(host).",
+            "But `\(cliName) notify` reaches the user's Mac.",
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if that CLI is installed.",
         ]
     }

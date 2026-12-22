@@ -301,6 +301,11 @@ extension AgentContextNoteTests {
         #expect(note.contains("To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Remote and Open on set to cameron."))
     }
 
+    @Test func remoteNoteSaysNotifyReachesTheUser() {
+        let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty-beta", own: .beta)
+        #expect(note.contains("But `batty-beta notify` reaches the user's Mac."))
+    }
+
     @Test func remoteMessagesNameTheHost() {
         let named = NoteBelfryFixture.context
         let unnamed = BelfryTerminalContext(terminalID: "t-0988abcd", host: nil)
