@@ -191,7 +191,7 @@ says why.
 | Step | Issues, in order | Needs Belfry | Notes |
 |---|---|---|---|
 | P0 Stop the wrong Mac (1.6.x) | #1036, #1037, #1038, #1040, #1068, then #1039, #1056, #1057 and #1061 | no | #1036, #1037, #1038, #1040 and #1068 can run in parallel; #1039 lands after #1036 and #1037 (same files), #1056 after #1038, #1057 after #1039, #1061 after #1037. Cherry-pick to `release/1.6`. |
-| P1 Channel, against fakes (1.7.0) | #1041, then #1042 and #1043, then #1044; #1045 after #1039 and #1041; #1060 any time before #1051; #1069 after #1044 | no | Invisible and inert until a server lists `batty/1`, except the fixes #1060 and #1069 |
+| P1 Channel, against fakes (1.7.0) | #1041, then #1042 and #1043, then #1044; #1045 after #1039 and #1041; #1060 any time before #1051, then #1071 before #1047; #1069 after #1044 | no | Invisible and inert until a server lists `batty/1`, except the fixes #1060, #1069 and #1071 |
 | P2 Verbs (1.7.0) | #1046, #1047, #1048, #1049, #1050, #0986 | no | Each after #1044 and #1045; parallel with care in the handler file |
 | P3 Belfry binding (1.7.0) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
 | P4 Two-Mac tests | #0989, #0990, #0991, #0993, #0994, #0997, and the checklist in #1054 | Belfry 0187 for the channel rows | The user runs them with Beta builds |
