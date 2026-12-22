@@ -20,9 +20,9 @@ import Foundation
 /// so a Tab the Project didn't open has none; automatic Tab titles (a process
 /// name or folder name would freeze into a wrong label), Process Status pids,
 /// scrollback, non-Terminal Panes' placeholder Tab, view Panes that read a
-/// server other than the Project's own (`remote`; a Project has no per-Pane
-/// source yet, and one must never come back as a local view, while a view
-/// reading the Project's server reopens on it, so it is kept),
+/// server other than the one the Project opens on (`remote`) or the one the
+/// Session opened on (`sessionRemote`); a Project has no per-Pane source yet,
+/// and one must never come back as a local view,
 /// and the backgrounds: `SaveSessionAsProject` reads the Session's, Panes' and Tabs' overrides
 /// through `paneIDs` and `tabIDs`, because it has to copy files.
 struct SessionProjectCapture: Equatable {
@@ -37,6 +37,14 @@ struct SessionProjectCapture: Equatable {
     /// Field messages for the editor: Tabs and repositories whose folder lies
     /// outside the root and were stored as the root instead.
     var notes: [ProjectEditorField: String]
+    /// A view Pane that is not in `layout` because it reads a server the
+    /// Project doesn't open on.
+    struct LeftOutView: Equatable {
+        let kind: PaneContentKind
+        let serverName: String
+    }
+    /// In Pane order.
+    var leftOutViews: [LeftOutView] = []
     /// The runtime Tab behind each captured Tab, by slot, for Terminal Panes.
     var tabIDs: [Int: [UUID]] = [:]
     /// The runtime Pane behind each slot.
@@ -60,6 +68,12 @@ struct SessionProjectCapture: Equatable {
     /// `homeDirectory`. A remote Tab's folder is on its server, so it is
     /// never the root.
     ///
+    /// `remote` is where the Project opens, nil for this Mac. `sessionRemote`
+    /// is the server the Session itself opened on, when it may be another
+    /// one or another folder. Tabs and views on either are kept, each measured
+    /// from its own server's folder; `sessionRemote`'s folder counts when both
+    /// are one server.
+    ///
     /// `gitDirectory` reads a Git Status Pane's folder; the default reads the
     /// live content, and tests supply their own so no real watcher starts.
     @MainActor
@@ -68,6 +82,7 @@ struct SessionProjectCapture: Equatable {
         root requestedRoot: String? = nil,
         homeDirectory: String = NSHomeDirectory(),
         remote: ProjectRemote? = nil,
+        sessionRemote: ProjectRemote? = nil,
         gitDirectory: @MainActor (PaneRuntime) -> String? = { pane in
             if let restoring = pane.content as? RemoteViewRestoringPaneContent, case .gitStatus(let path) = restoring.restored.spec { return path }
             return (pane.content as? GitStatusPaneContent)?.directoryPath
@@ -92,8 +107,14 @@ struct SessionProjectCapture: Equatable {
             rootIsFallback = true
         }
 
-        let serverHome = remote.flatMap { remote in
-            SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: tree).filter { $0.remote?.server.pin == remote.serverKeyHash })
+        var servers: [String: (folder: String, home: String?)] = [:]
+        for server in [sessionRemote, remote].compactMap({ $0 }) where servers[server.serverKeyHash] == nil {
+            let tabs = SessionTerminalHome.terminalTabs(of: tree).filter { $0.remote?.server.pin == server.serverKeyHash }
+            servers[server.serverKeyHash] = (server.rootPath, SessionTerminalHome.serverHome(of: tabs))
+        }
+        func relativeServerPath(of path: String, on pin: String?) -> String? {
+            guard let pin, let server = servers[pin] else { return nil }
+            return remoteRelativePath(of: path, in: server.folder, home: server.home)
         }
         var slot = 0
         var notes: [ProjectEditorField: String] = [:]
@@ -120,15 +141,19 @@ struct SessionProjectCapture: Equatable {
                     var directory = "."
                     // In a Session of a Project that opens on a server, a
                     // remote Tab's folder is relative to the server folder.
-                    if let remote, tab.isRemote {
-                        if tab.remote?.server.pin == remote.serverKeyHash, let cwd = SessionTerminalHome.remoteFolder(of: tab),
-                           let relative = remoteRelativePath(of: cwd, in: remote.rootPath, home: serverHome) {
+                    if !servers.isEmpty, tab.isRemote {
+                        if let cwd = SessionTerminalHome.remoteFolder(of: tab), let relative = relativeServerPath(of: cwd, on: tab.remote?.server.pin) {
                             directory = relative
-                        } else if !remote.rootPath.isEmpty {
-                            notes[.tabDirectory(slot: slot, tab: index)] = String(
-                                localized: "This Tab was working on another server or outside the Project's folder there, so it is set to that folder.",
-                                comment: "Project Editor: a captured remote Tab whose folder is outside the Project's remote folder"
-                            )
+                        } else if servers.values.contains(where: { !$0.folder.isEmpty }) {
+                            notes[.tabDirectory(slot: slot, tab: index)] = remote == nil
+                                ? String(
+                                    localized: "This Tab was working in a folder on a server that could not be kept, so it is set to the root folder on this Mac. Choose a folder inside the root to change it.",
+                                    comment: "Project Editor: a captured remote Tab whose folder could not be kept, in a Project that opens on this Mac"
+                                )
+                                : String(
+                                    localized: "This Tab was working on another server or outside the Project's folder there, so it is set to that folder.",
+                                    comment: "Project Editor: a captured remote Tab whose folder is outside the Project's remote folder"
+                                )
                         }
                     } else if let cwd = workingDirectory(of: tab) {
                         if let relative = relativePath(of: cwd, in: root) {
@@ -147,14 +172,23 @@ struct SessionProjectCapture: Equatable {
                 return ProjectPane(kind: .terminal, tabs: tabs, activeTab: active)
             case .gitStatus:
                 var repository: String?
-                if let remote, pane.source.server != nil, let path = gitDirectory(pane) {
-                    // A kept server view: its folder is on the Project's server.
-                    if let relative = remoteRelativePath(of: path, in: remote.rootPath, home: serverHome) {
+                if let server = pane.source.server, let path = gitDirectory(pane) {
+                    if let relative = relativeServerPath(of: path, on: server.pin) {
                         repository = relative == "." ? nil : relative
-                    } else {
+                    } else if remote == nil {
+                        notes[.repository(slot: slot)] = String(
+                            localized: "This view was showing a repository on a server that could not be kept, so it is set to the root folder on this Mac. Choose a folder inside the root to change it.",
+                            comment: "Project Editor: a captured server Git Status folder that could not be kept, in a Project that opens on this Mac"
+                        )
+                    } else if remote?.serverKeyHash == server.pin {
                         notes[.repository(slot: slot)] = String(
                             localized: "This view was showing a repository outside the Project's folder on the server, so it is set to that folder.",
                             comment: "Project Editor: a captured server Git Status folder outside the Project's remote folder"
+                        )
+                    } else {
+                        notes[.repository(slot: slot)] = String(
+                            localized: "This view was showing a repository on another server or outside the Project's folder there, so it is set to that folder.",
+                            comment: "Project Editor: a captured Git Status folder on a server the Project doesn't open on"
                         )
                     }
                 } else if let path = gitDirectory(pane) {
@@ -213,7 +247,8 @@ struct SessionProjectCapture: Equatable {
             return .split(direction: direction, children: children)
         }
 
-        var topology = Self.localLayout(of: tree.root, keeping: remote?.serverKeyHash).map(captureNode) ?? .pane(.terminal())
+        let kept = Self.localLayout(of: tree.root, keeping: Set(servers.keys))
+        var topology = kept.root.map(captureNode) ?? .pane(.terminal())
         // `PaneLayout.apply` builds the 2x2 grid column-major; the Project
         // preset is row-major. Reorder the slots so both read as the grid.
         if Self.shape(of: topology) == Self.columnMajorGridShape {
@@ -249,25 +284,26 @@ struct SessionProjectCapture: Equatable {
             rootIsFallback: rootIsFallback,
             color: session.sessionColor,
             notes: notes,
+            leftOutViews: kept.leftOut,
             tabIDs: tabIDs,
             paneIDs: paneIDs
         )
     }
 
     /// `root` without the view Panes that read a server, except those reading
-    /// the server whose pin is `keptPin`, or nil when none is left (the
-    /// Project then gets one plain Terminal Pane).
+    /// a server whose pin is in `keptPins`, or nil when none is left (the
+    /// Project then gets one plain Terminal Pane). `leftOut` lists the Panes
+    /// removed.
     @MainActor
-    private static func localLayout(of root: SplitTreeNode, keeping keptPin: String?) -> SplitTreeNode? {
-        let remote = root.allLeafPanes.filter { pane in
-            guard pane.kind != .terminal, let server = pane.source.server else { return false }
-            return keptPin == nil || server.pin != keptPin
-        }
+    private static func localLayout(of root: SplitTreeNode, keeping keptPins: Set<String>) -> (root: SplitTreeNode?, leftOut: [LeftOutView]) {
         var pruned: SplitTreeNode? = root
-        for pane in remote {
+        var leftOut: [LeftOutView] = []
+        for pane in root.allLeafPanes where pane.kind != .terminal {
+            guard let server = pane.source.server, !keptPins.contains(server.pin) else { continue }
             pruned = pruned.flatMap { SplitTreeNode.removingPane(pane.id, from: $0) }
+            leftOut.append(LeftOutView(kind: pane.kind, serverName: server.name))
         }
-        return pruned
+        return (pruned, leftOut)
     }
 
     /// Four decimals, with the last entry taking the rounding so each list
@@ -280,7 +316,7 @@ struct SessionProjectCapture: Equatable {
     }
 
     @MainActor
-    private static func derivedRoot(of tree: SplitTree) -> String? {
+    static func derivedRoot(of tree: SplitTree) -> String? {
         let anchor = tree.root.firstLeafPane
         if anchor.kind == .terminal, let first = anchor.tabs.first, !first.isRemote, let cwd = workingDirectory(of: first) {
             return cwd
@@ -393,6 +429,7 @@ struct SessionProjectCapture: Equatable {
             layout: layout
         )
         draft.captureNotes = notes
+        draft.leftOutViews = leftOutViews
         draft.rootNeedsChoosing = rootIsFallback
         return draft
     }
@@ -406,6 +443,7 @@ struct SessionProjectCapture: Equatable {
         var draft = ProjectDraft(project: project)
         draft.layout = layout
         draft.captureNotes = notes
+        draft.leftOutViews = leftOutViews
         return draft
     }
 }

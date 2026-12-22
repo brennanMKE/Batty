@@ -486,9 +486,14 @@ batty project create --name Web --path ~/Developer/web --from-session \
   --symbol-name hammer.fill --color-hex "#3B82F6" --background-id "<id from background list>"
 ```
 
+Tab folders are saved relative to `--path`; without it, the first Tab's folder
+is the root. A Tab outside the root is saved as `.`, with a warning.
+
 When every terminal in that Session is on one paired server, the new Project
 takes that server, the Session's folder there and `--opens-on remote`, also
-when `--path` is given. An explicit `--remote`, `--remote-root` or
+when `--path` is given. Tab folders are then relative to `--remote-root`, or
+without it to the folder the Tabs share there; `--path` is only the folder on
+this Mac. An explicit `--remote`, `--remote-root` or
 `--opens-on` wins; to keep the new Project on this Mac, pass
 `--remote <server> --opens-on this-mac`.
 
@@ -519,7 +524,8 @@ set to the server. Most other verbs are refused there too; `remoteTerminal` in
   image under a light Theme), and replacing an image
   keeps its opacity. `--terminal-opacity` defaults to 100.
 - Errors exit `4` and name the field; nothing is saved. Warnings (a Tab
-  folder that doesn't exist yet, an unknown Theme) go to stderr, or
+  folder that doesn't exist yet, an unknown Theme, what `--from-session` had
+  to reset or leave out) go to stderr, or
   `warnings` in `--json`, and don't stop the save. A name already in use,
   ignoring case, is an error.
 - `project edit <name>` changes only the flags given. Name, color, symbol,
@@ -534,7 +540,14 @@ set to the server. Most other verbs are refused there too; `remoteTerminal` in
   messages name the place ("Pane 1 · Tab 2"), never the command. It works from
   any Session: folders are measured from the Project's own root or remote
   folder, and Panes that read a server the Project doesn't open on are left
-  out.
+  out. From one of the Project's own Sessions, Panes that read the server that
+  Session opened on are kept too, even when the Project now opens on this Mac
+  or on another server. Folder and server options in the same edit count
+  first. A Tab or Git Status Pane outside that folder is saved as `.`; the save
+  goes ahead, and `warnings` names each one by its place
+  (`layout.panes[0].tabs[1].cwd: …`) and lists the Panes left out. To move a
+  Project to a new folder and keep its layout, pass `--path` without
+  `--from-session`.
 - **Startup commands still need the user's approval** at the first
   `project open`. Neither verb can approve them.
 - `background apply` puts an image on a live Session (the default), `--pane`

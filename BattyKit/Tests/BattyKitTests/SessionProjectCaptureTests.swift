@@ -209,6 +209,25 @@ struct SessionProjectCaptureTopologyTests {
         #expect(captured.layout.panes[1...].allSatisfy { $0.tabs.isEmpty })
         #expect(captured.notes.isEmpty, "a placeholder Tab's folder is never examined")
     }
+
+    @Test func leftOutViewsAreListedInPaneOrder() {
+        func serverPane(_ kind: PaneContentKind, _ name: String) -> SplitTreeNode {
+            .leaf(PaneRuntime(kind: kind, source: .server(RemoteServerRef(pin: name, name: name)), isSessionSelected: false, contentFactory: noContent))
+        }
+        let live = session(split(
+            .horizontal, serverPane(.systemMetrics, "rimu"),
+            split(.vertical, terminals(1)[0], split(.horizontal, serverPane(.gitStatus, "gordon"), serverPane(.processStatus, "bass")))))
+        let captured = SessionProjectCapture.capture(
+            session: live, root: root, homeDirectory: home,
+            remote: ProjectRemote(serverKeyHash: "gordon", serverName: "gordon", rootPath: "/srv"), gitDirectory: { _ in "/srv" })
+        #expect(captured.leftOutViews == [
+            SessionProjectCapture.LeftOutView(kind: .systemMetrics, serverName: "rimu"),
+            SessionProjectCapture.LeftOutView(kind: .processStatus, serverName: "bass"),
+        ])
+        #expect(captured.layout.panes.map(\.kind) == [.terminal, .gitStatus])
+        #expect(captured.newDraft(name: "x", existingNames: []).leftOutViews == captured.leftOutViews)
+        #expect(capture(terminals(1)[0]).leftOutViews.isEmpty)
+    }
 }
 
 @MainActor

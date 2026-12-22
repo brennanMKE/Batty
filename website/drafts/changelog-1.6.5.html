@@ -37,6 +37,17 @@
                 <li><strong><code>batty project edit --from-session</code> keeps the right folders.</strong> From a Session
                 that wasn't opened from that Project, Tab folders were measured from the Session's first Tab instead of the
                 Project's root folder, so Tabs could reopen in the wrong place. (#1038)</li>
+                <li><strong><code>batty project create --from-session --path</code> keeps the right folders.</strong> Tab
+                folders were measured from the Session's first Tab instead of the folder you gave, so the Project opened
+                its Tabs in the wrong folders. For a Session on a Paired Server, <code>--remote-root</code> had the same
+                fault. (#1059)</li>
+                <li><strong><code>batty project edit --from-session</code> says what it changed.</strong> A Tab or Git
+                Status Pane outside the Project's folder is saved in the Project's folder, and a Pane that reads a server
+                the Project doesn't open on is left out, unless the Project's own Session opened on that server. The command
+                now warns about both; <code>batty project create --from-session</code> names the Panes it leaves out too.
+                Options such as <code>--path</code> and <code>--remote-root</code> in the same command now count before
+                folders are measured. Saving from a one-time Open on Server, here or with Update Project, now also keeps the
+                Tabs and Panes on the Project's own server. (#1058)</li>
                 <li><strong>File links in remote terminals.</strong> ⌘-clicking a file link in a remote terminal
                 opened the file at the same path on your Mac: the wrong file, or none. It now copies the path and says
                 which server it is on. Web links still open on your Mac. (#1040)</li>

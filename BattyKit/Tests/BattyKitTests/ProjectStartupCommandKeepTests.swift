@@ -609,6 +609,25 @@ struct ProjectStartupCommandKeepTests {
         #expect(commands(store.projectStore.project(id: project.id)) == ["echo two"])
     }
 
+    @Test func editFromSessionKeepsCommandsAndBothWarnings() async throws {
+        for movesRoot in [false, true] {
+            let f = try ProjectBackgroundFixture()
+            let (store, project, session) = try opened(f, twoTabs + [ProjectTab(title: "three", startupCommand: "echo three")])
+            tabs(session)[1].applyReportedWorkingDirectory("/opt/elsewhere")
+            try #require(session.tree.allPanes.first).removeTab(id: tabs(session)[0].id)
+            let request = ProjectWriteRequest(target: project.name, rootPath: movesRoot ? f.base.path : nil, layout: .fromSession(session.id))
+            guard case .success(let reply) = await store.editProjectForXPC(request) else { Issue.record("refused"); return }
+            let saved = try #require(store.projectStore.project(id: project.id)?.layout.panes.first?.tabs)
+            #expect(saved == [
+                ProjectTab(title: "two", workingDirectory: ".", startupCommand: "echo two"),
+                ProjectTab(title: "three", workingDirectory: movesRoot ? "root" : ".", startupCommand: "echo three"),
+            ])
+            #expect(reply.warnings.count == 2)
+            #expect(reply.warnings.first?.hasPrefix("layout.panes[0].tabs[0].cwd: This Tab was working outside") == true)
+            #expect(reply.warnings.last?.hasPrefix("startup-commands: no Tab has the startup command that was saved for Pane 1 \u{00B7} Tab 1,") == true)
+        }
+    }
+
     // MARK: - Approvals
 
     private func approved(_ f: ProjectBackgroundFixture) throws -> (AppStateStore, SessionRuntime) {
