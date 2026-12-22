@@ -126,6 +126,7 @@ enum ProjectTreeBuilder {
             return url.path
         }
 
+        let savedTabs = SavedProjectTabs(project)
         func terminalTab(_ tab: ProjectTab, paneIndex: Int, tabIndex: Int, title: String?, background: TerminalBackgroundSettings?) -> TabRuntime {
             guard let remoteTarget, let remote = project.remote else {
                 return TabRuntime(titleOverride: title, workingDirectory: directory(tab.workingDirectory), backgroundOverride: background)
@@ -133,7 +134,7 @@ enum ProjectTreeBuilder {
             let request = ProjectSlotRequest(
                 projectID: project.id, paneIndex: paneIndex, tabIndex: tabIndex,
                 workingDirectory: remote.directory(tab.workingDirectory), projectName: project.name, terminalDescription: title,
-                tabID: tab.stableID, layoutModifiedAt: project.modifiedAt)
+                tabID: tab.stableID, savedTabs: savedTabs)
             let spec = remoteTab(remoteTarget.server, .projectSlot(request))
             return TabRuntime(titleOverride: title, backgroundOverride: background, remote: spec)
         }

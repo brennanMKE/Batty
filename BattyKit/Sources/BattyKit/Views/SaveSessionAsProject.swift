@@ -29,11 +29,12 @@ enum SaveSessionAsProject {
         nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
     ) -> ProjectDraft {
         let projectStore = store.projectStore
+        let savedTabs = store.savedTabs(of: session)
         func capture(root: String?, remote: ProjectRemote? = nil) -> SessionProjectCapture {
             if let gitDirectory {
-                return SessionProjectCapture.capture(session: session, root: root, remote: remote, gitDirectory: gitDirectory)
+                return SessionProjectCapture.capture(session: session, root: root, remote: remote, savedTabs: savedTabs, gitDirectory: gitDirectory)
             }
-            return SessionProjectCapture.capture(session: session, root: root, remote: remote)
+            return SessionProjectCapture.capture(session: session, root: root, remote: remote, savedTabs: savedTabs)
         }
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
             // A one-off Open on Server's Tabs are relative to its own root; the

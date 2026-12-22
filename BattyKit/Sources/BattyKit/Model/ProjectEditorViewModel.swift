@@ -858,7 +858,7 @@ final class ProjectEditorViewModel {
             return .needsConfirmation
         }
         saveError = nil
-        let layout = capture.identifiedLayout(forProject: current.id)
+        let layout = capture.identifiedLayout(for: store.project(id: current.id))
         applyLayout(layout)
         draft?.captureNotes = capture.notes
         // Only a Session of this Project stays its source, so its terminals

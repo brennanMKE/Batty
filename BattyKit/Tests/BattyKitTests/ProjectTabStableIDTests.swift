@@ -203,6 +203,19 @@ struct ProjectTabStableIDTests {
         let same = try merged(local, with: local.layout.mappingTabBackgrounds { _ in nil })
         #expect(same.layout.tabIDs == local.layout.tabIDs, "an unchanged layout keeps every id, told apart or not")
 
+        // Sizes, focus and what a Pane shows first say nothing about its Tabs.
+        var resized = local.layout
+        resized.splitFractions = [[0.3, 0.7]]
+        resized.focusedSlot = 1
+        resized.root = resized.root.mappingPanes { slot, pane in
+            var pane = pane
+            pane.activeTab = 1
+            pane.isHidden = slot == 1
+            return pane
+        }
+        #expect(resized.removingTabIDs != local.layout.removingTabIDs)
+        #expect(try merged(local, with: resized).layout.tabIDs == local.layout.tabIDs)
+
         var moved = local.layout
         moved.root = moved.root.mappingPanes { slot, pane in
             var pane = pane

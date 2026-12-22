@@ -336,12 +336,6 @@ extension ProjectLayout {
         return nil
     }
 
-    func hasTab(at position: (pane: Int, tab: Int)) -> Bool {
-        let panes = panes
-        return panes.indices.contains(position.pane) && panes[position.pane].kind == .terminal
-            && panes[position.pane].tabs.indices.contains(position.tab)
-    }
-
     var removingTabIDs: ProjectLayout {
         mappingTabs { tab in
             var tab = tab
@@ -381,19 +375,25 @@ extension ProjectLayout {
     }
 
     /// Gives Tabs with no id the id of the Tab they clearly are in `other`:
-    /// by position when the layouts differ only in ids and backgrounds, else
-    /// by title, folder and command together, when that names one Tab in each.
-    /// The rest stay without one.
-    func carryingTabIDs(from other: ProjectLayout) -> ProjectLayout {
-        func plain(_ layout: ProjectLayout) -> ProjectLayout {
-            layout.removingTabIDs.mappingBackgroundEntries { _ in ProjectBackgroundEntry() }
+    /// by position when both have the same tree with the same Tabs, else by
+    /// title, folder and command together, when that names one Tab in each.
+    /// The rest stay without one. Ids in `taken` aren't given.
+    func carryingTabIDs(from other: ProjectLayout, except taken: Set<UUID> = []) -> ProjectLayout {
+        // Split sizes, focus, backgrounds and other Pane settings say nothing
+        // about which Tab is which.
+        func plain(_ layout: ProjectLayout) -> ProjectLayoutNode {
+            layout.root.mappingPanes { _, pane in
+                ProjectPane(kind: pane.kind, tabs: pane.tabs.map {
+                    ProjectTab(title: $0.title, workingDirectory: $0.workingDirectory, startupCommand: $0.startupCommand)
+                })
+            }
         }
         func key(_ tab: ProjectTab) -> [String?] { [tab.title, tab.workingDirectory, tab.startupCommand] }
         let theirs = other.panes
         let samePlaces = plain(self) == plain(other)
         let mineByKey = Dictionary(grouping: panes.flatMap(\.tabs), by: key)
         let theirsByKey = Dictionary(grouping: theirs.flatMap(\.tabs), by: key)
-        var used = Set(tabIDs)
+        var used = taken.union(tabIDs)
         var copy = self
         copy.root = root.mappingPanes { paneIndex, pane in
             var carried = pane

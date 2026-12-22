@@ -189,9 +189,13 @@ nonisolated struct RemoteDescriptionTests {
     }
 
     @Test func projectSlotFindingItsTerminalSendsNoUpdate() async throws {
-        let slot = ProjectSlotRequest(labels: ["batty.project": "p1", "batty.slot": "0.0"], workingDirectory: nil, terminalDescription: "web", layoutModifiedAt: .distantPast)
+        let tabID = UUID()
+        let slot = ProjectSlotRequest(
+            labels: ["batty.project": "p1", "batty.slot": "0.0"], workingDirectory: nil, terminalDescription: "web", tabID: tabID,
+            savedTabs: SavedProjectTabs(places: [.init(id: tabID, slot: "0.0", title: "web")]))
         var running = B.owned()
         running.labels = slot.labels
+        running.tags = [BelfryTerminalTags.tab(tabID)]
         let harness = B.Harness(request: .projectSlot(slot))
         harness.channel.reply(Self.serving([running]))
         let open = try await harness.start()

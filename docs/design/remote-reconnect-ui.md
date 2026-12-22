@@ -94,13 +94,19 @@ Three lines, as today (`RemoteTerminalRow`); no fourth line, no chips.
 
 `<slug>` is the Project's name lowercased, runs of other characters replaced by `-`, trimmed of `-`, cut to 56 bytes; dropped when empty. A Project rename patches the tag on its running own terminals (`PATCH …/tags`, remove old, add new) when the server has `terminals.tags`; a failed patch is logged and ignored.
 
-**Finding a Project Tab's terminal** (#1023). By Tab id first: this Mac's own record (`RemoteProjectTabMemory`, for a tag that couldn't be written), else the tag. A terminal with another Tab's id never matches. One with no id, from an older version, matches by `batty.slot` only when it was created more than 60 s after the Project's `modifiedAt`; otherwise its position is a guess, so the Tab gets a new terminal, its startup command isn't typed, and the status line points to the earlier one. Own terminals attach as controller, another device's as observer.
+**Finding a Project Tab's terminal** (#1023). One rule, `SavedProjectTabs.owner`, says which saved Tab each of the Project's running terminals belongs to; opening, Start My Own, Reconnect and Update Project all use it:
+
+- **With a Tab id:** the saved Tab with that id. The id is this Mac's own record (`RemoteProjectTabMemory`, for a tag that couldn't be written) or the tag; when they differ, the record counts for this app's own terminals and the tag for another device's.
+- **Without one,** from an older version: the Tab at its `batty.slot`, only when it was created more than 60 s after the Project's `modifiedAt` and its description is that Tab's title and no other Tab's. The position dates from when the Session opened, so the time alone isn't proof. An untitled Tab never matches this way.
+- **Otherwise it belongs to no Tab Batty knows,** including one whose id isn't in the layout. It may be a removed Tab's, one never saved, or any Tab's whose id another Mac replaced.
+
+A Tab takes its own terminal: this app's as controller, else another device's as observer. If it has none, it gets a new one. Its startup command is typed only when every other running terminal of the Project belongs to another saved Tab; otherwise the command may still be running in one of them, so it isn't typed and the status line points to the earlier terminal.
 
 Not written: a `slot` tag (the `batty.slot` label already says it), `project.<uuid>` (unreadable as a chip), a Session tag (decision 4), and no tag at all on a plain Tab outside a Project.
 
 **Where Reconnect opens the Tab.** First match:
 
-1. The terminal belongs to a Tab saved in a Project (by Tab id, else by `batty.slot` under the 60 s rule above), that Project has a Session open here, and that Tab is missing or stopped there: it takes the Tab's place, or opens beside Tabs of the same saved Pane.
+1. The terminal belongs to a Tab saved in a Project (by the rule above), that Project has a Session open here, and that Tab is missing or stopped there: it takes the Tab's place, or opens beside Tabs of the same saved Pane.
 2. It has `batty.project` and that Project has a Session open here: a new Tab in that Session's focused terminal Pane.
 3. This app remembers the Pane it was last shown in, and that Pane still exists: a new Tab there. The registry's `OwnRemoteTerminal` record gains `lastPaneID` (device state, never sent to the server; own terminals are by definition from this Mac and this app, so local memory is exact).
 4. The focused terminal Pane, as today.

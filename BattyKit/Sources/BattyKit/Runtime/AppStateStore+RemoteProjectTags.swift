@@ -26,6 +26,27 @@ extension AppStateStore {
         }
     }
 
+    /// Which saved Tab each Tab of `session` is. A Tab that doesn't know, as
+    /// in a Session restored from before Tabs had ids, goes by its terminal.
+    func savedTabs(of session: SessionRuntime) -> SessionSavedTabs {
+        var saved = SessionSavedTabs(session)
+        guard let projectID = session.projectID, let layout = projectStore.project(id: projectID)?.layout else { return saved }
+        let savedIDs = Set(layout.tabIDs)
+        for tab in session.tree.allPanes.flatMap(\.tabs) where saved.ids[tab.id] == nil {
+            guard let remote = tab.remote, let terminalID = remote.terminalID else { continue }
+            let pin = remote.server.pin
+            let id = remoteTerminalRegistry.listed(pin: pin, terminalID: terminalID) == nil
+                ? remoteProjectTabMemory.tabID(pin: pin, terminalID: terminalID)
+                : savedProjectTab(pin: pin, terminalID: terminalID, listed: nil).flatMap { $0.projectID == projectID ? $0.tabID : nil }
+            if let id, savedIDs.contains(id) { saved.claim(id, for: tab.id) }
+        }
+        let listed = remoteTerminalRegistry.snapshots.flatMap { pin, snapshot in
+            snapshot.terminals.compactMap { savedProjectTab(pin: pin, terminalID: $0.id, listed: $0)?.tabID }
+        }
+        saved.taken = savedIDs.intersection(remoteProjectTabMemory.tabIDs.union(listed)).subtracting(saved.ids.values)
+        return saved
+    }
+
     /// After a save, records which saved Tab each live Tab of `source` now
     /// is: on the Tab, in this Mac's memory, and as the tag of a running
     /// terminal this app started for the Project. A Tab whose create is still

@@ -9,9 +9,11 @@
             <ul>
                 <li><strong>Each Tab keeps its own terminal.</strong> After you added, removed or reordered the Tabs or Panes of a
                 Project that opens on a server, reopening it could show another Tab's terminal or start a second one. Batty now
-                remembers which terminal belongs to which Tab. If a terminal was started before this update and the Project has
-                been saved since, Batty can't tell where it belongs: the Tab gets a new terminal without running its startup
-                command, and the earlier one stays under Disconnected in the Remote Terminals list. Update Batty on all your
+                remembers which terminal belongs to which Tab. If Batty can't tell
+                which Tab a running terminal belongs to, a Tab without one gets a new terminal, its startup command isn't run in
+                case it is still running, and the earlier terminal stays in the Remote Terminals list. You may see this once
+                after updating, mostly for Tabs without a title, and while a Tab you added but didn't save is still running.
+                Update Batty on all your
                 Macs: an older version still finds terminals by position and can show the wrong one. (#1023)</li>
             </ul>
         </article>

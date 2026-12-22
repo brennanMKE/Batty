@@ -712,7 +712,7 @@ extension AppStateStore {
                 let savedTab = project.layout.panes[paneIndex].tabs[tabIndex]
                 let request = ProjectSlotRequest(
                     projectID: projectID, paneIndex: paneIndex, tabIndex: tabIndex, workingDirectory: remote.directory(savedTab.workingDirectory),
-                    projectName: project.name, tabID: savedTab.stableID, layoutModifiedAt: project.modifiedAt)
+                    projectName: project.name, tabID: savedTab.stableID, savedTabs: SavedProjectTabs(project))
                 return (tab, session, project, request)
             }
         }
@@ -720,15 +720,15 @@ extension AppStateStore {
     }
 
     /// Which saved Tab an observed terminal stands in for: by its Tab id, else
-    /// the Tab showing it, else its slot label while that can be trusted.
+    /// the Tab showing it, else its position while that is certain.
     private func savedPosition(of observed: ObservedSlot, shownIn tab: TabRuntime, project: Project) -> (pane: Int, tab: Int)? {
         let shown = tab.projectTab.flatMap { $0.projectID == project.id ? $0.tabID : nil }
         for id in [observed.tabID, shown] {
             if let position = id.flatMap(project.layout.position(ofTab:)) { return position }
         }
-        guard observed.tabID == nil,
-              ProjectSlotRequest.positionIsSafe(createdAt: observed.createdAt, layoutModifiedAt: project.modifiedAt) else { return nil }
-        return observed.slot.flatMap(ProjectSlotRequest.parseSlot).flatMap { project.layout.hasTab(at: $0) ? $0 : nil }
+        guard observed.tabID == nil else { return nil }
+        return SavedProjectTabs(project).owner(slot: observed.slot, createdAt: observed.createdAt, description: observed.terminalDescription)
+            .flatMap(project.layout.position(ofTab:))
     }
 
     /// The remote Tab chip's Start My Own: this Mac's own terminal in the

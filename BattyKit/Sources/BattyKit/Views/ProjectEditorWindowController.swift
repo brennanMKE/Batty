@@ -58,8 +58,8 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
                 ProjectOpenPresenter.open(id: id, mode: .focusExistingOrOpen, in: store)
             },
             captureSession: { [weak store] root in
-                guard let session = store?.defaultTargetWindow()?.selectedSession else { return nil }
-                return SessionProjectCapture.capture(session: session, root: root)
+                guard let store, let session = store.defaultTargetWindow()?.selectedSession else { return nil }
+                return SessionProjectCapture.capture(session: session, root: root, savedTabs: store.savedTabs(of: session))
             },
             backgrounds: store.projectBackgrounds,
             imageLibrary: store.backgroundImages,

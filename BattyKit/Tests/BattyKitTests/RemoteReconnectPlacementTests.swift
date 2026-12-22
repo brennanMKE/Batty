@@ -12,8 +12,8 @@ struct RemoteReconnectPlacementTests {
     static let server = RemoteServerRef(pin: "aa11", name: "gordon")
 
     /// Newer than any save unless `created` says otherwise, so its position label can be trusted.
-    static func listed(_ id: String, _ labels: [String: String], tags: [String] = [], created: Date = .distantFuture) -> TerminalInfo {
-        TerminalInfo(id: id, title: "zsh", createdAt: created, columns: 80, rows: 24, labels: labels, tags: tags)
+    static func listed(_ id: String, _ labels: [String: String], tags: [String] = [], title: String? = nil, created: Date = .distantFuture) -> TerminalInfo {
+        TerminalInfo(id: id, title: "zsh", createdAt: created, columns: 80, rows: 24, labels: labels, tags: tags, description: title)
     }
 
     static func slotTab(_ session: SessionRuntime, _ slot: String) -> (PaneRuntime, TabRuntime)? {
@@ -41,8 +41,8 @@ struct RemoteReconnectPlacementTests {
         let plain = try #require(window.sessions.first { $0.id != session.id })
         window.selectedSessionID = plain.id
         let labels = [ProjectSlotRequest.projectLabel: f.project.id.uuidString.lowercased(), ProjectSlotRequest.slotLabel: "0.1"]
-        #expect(f.store.remoteReconnectPlacement(pin: "aa11", terminalID: "t9", listed: Self.listed("t9", labels), in: window) == .fillSlot(paneID: buildPane.id, replacing: nil))
-        let tab = try #require(f.store.reattachRemoteTerminal(on: Self.server, terminalID: "t9", listed: Self.listed("t9", labels), request: .attach(terminalID: "t9", role: .controller), in: window))
+        #expect(f.store.remoteReconnectPlacement(pin: "aa11", terminalID: "t9", listed: Self.listed("t9", labels, title: "src"), in: window) == .fillSlot(paneID: buildPane.id, replacing: nil))
+        let tab = try #require(f.store.reattachRemoteTerminal(on: Self.server, terminalID: "t9", listed: Self.listed("t9", labels, title: "src"), request: .attach(terminalID: "t9", role: .controller), in: window))
         #expect(Self.pane(of: tab.id, in: f.store)?.id == buildPane.id)
         #expect(f.requests.last?.1 == .attach(terminalID: "t9", role: .controller))
         #expect(window.selectedSessionID == session.id)
@@ -58,8 +58,8 @@ struct RemoteReconnectPlacementTests {
         old.remote?.apply(RemoteTerminalSnapshot(terminalID: "old", connection: .stopped(.refused("busy"))))
         let before = f.store.lastClosedRemoteTab
         let labels = [ProjectSlotRequest.projectLabel: f.project.id.uuidString.lowercased(), ProjectSlotRequest.slotLabel: "0.1"]
-        #expect(f.store.remoteReconnectPlacement(pin: "aa11", terminalID: "old", listed: Self.listed("old", labels), in: window) == .fillSlot(paneID: pane.id, replacing: old.id))
-        let tab = try #require(f.store.reattachRemoteTerminal(on: Self.server, terminalID: "old", listed: Self.listed("old", labels), request: .attach(terminalID: "old", role: .controller), in: window))
+        #expect(f.store.remoteReconnectPlacement(pin: "aa11", terminalID: "old", listed: Self.listed("old", labels, title: "src"), in: window) == .fillSlot(paneID: pane.id, replacing: old.id))
+        let tab = try #require(f.store.reattachRemoteTerminal(on: Self.server, terminalID: "old", listed: Self.listed("old", labels, title: "src"), request: .attach(terminalID: "old", role: .controller), in: window))
         #expect(pane.tabs.firstIndex { $0.id == tab.id } == oldIndex)
         #expect(!pane.tabs.contains { $0.id == old.id })
         #expect(f.store.lastClosedRemoteTab == before)
@@ -191,7 +191,7 @@ struct RemoteReconnectPlacementTests {
         f.store.closeTab(id: src.id)
         let other = try #require(session.tree.allPanes.last)
         window.focusPane(id: other.id)
-        let old = Self.listed("old", labels(f, slot: "0.1"), created: .distantPast)
+        let old = Self.listed("old", labels(f, slot: "0.1"), title: "src", created: .distantPast)
         #expect(f.store.remoteReconnectPlacement(pin: "aa11", terminalID: "old", listed: old, in: window) == .projectSession(paneID: other.id))
         let tab = try #require(f.store.reattachRemoteTerminal(on: Self.server, terminalID: "old", listed: old, request: .attach(terminalID: "old", role: .controller), in: window))
         #expect(tab.projectTab == nil)

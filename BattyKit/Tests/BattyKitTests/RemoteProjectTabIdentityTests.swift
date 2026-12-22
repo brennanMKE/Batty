@@ -22,8 +22,10 @@ nonisolated final class StatefulRemoteHost: GatewayCalling, @unchecked Sendable 
     }
 
     /// The program in it ended.
-    func exit(_ id: String) {
-        lock.withLock { for index in terminals.indices where terminals[index].id == id { terminals[index].state = .exited(code: 0) } }
+    func exit(_ id: String) { setState(.exited(code: 0), of: id) }
+
+    func setState(_ state: TerminalState, of id: String) {
+        lock.withLock { for index in terminals.indices where terminals[index].id == id { terminals[index].state = state } }
     }
 
     var all: [TerminalInfo] { lock.withLock { terminals } }
@@ -232,8 +234,8 @@ struct RemoteProjectTabIdentityTests {
         #expect(r.terminals == 2)
     }
 
-    /// The Tabs have no ids, as after an update restored them, so the Save
-    /// gives them new ones while the Editor has already moved them.
+    /// The Tabs have no ids, as after an update restored them. The Save finds
+    /// them again by their terminals, though the Editor has moved them.
     @Test(arguments: [false, true]) func removingATabInTheEditorKeepsEachTabsTerminal(forgetsMemory: Bool) async throws {
         let w = try World(Self.threeTabs)
         defer { w.tearDown() }
@@ -245,7 +247,7 @@ struct RemoteProjectTabIdentityTests {
             model.removeTab(at: 0)
         }
         let saved = try w.stored().layout.tabIDs
-        #expect(saved.count == 2 && Set(saved).isDisjoint(with: old))
+        #expect(saved == Array(old.dropFirst()))
         #expect(first.tree.allPanes[0].tabs.map(\.projectTab?.tabID) == [nil] + saved.map(Optional.some))
         w.forgetsMemory = forgetsMemory
         let (_, after) = try await w.reopen(closing: first)
@@ -258,7 +260,7 @@ struct RemoteProjectTabIdentityTests {
     @Test func positionOnlyTerminalAttachesAndIsTaggedWhenTheLayoutIsUnchanged() async throws {
         let w = try World(Self.threeTabs)
         defer { w.tearDown() }
-        for (index, id) in ["a", "b", "c"].enumerated() { w.host.seed(id, project: w.f.project.id, slot: "0.\(index)") }
+        for (index, id) in ["a", "b", "c"].enumerated() { w.host.seed(id, project: w.f.project.id, slot: "0.\(index)", title: id.uppercased()) }
         let (session, attached) = try await w.open()
         #expect(attached == ["A": "a", "B": "b", "C": "c"])
         let ids = try w.stored().layout.tabIDs
@@ -278,12 +280,50 @@ struct RemoteProjectTabIdentityTests {
         #expect(w.host.tabID(of: "a") == nil)
     }
 
-    @Test func positionTooCloseToTheSaveIsAGuess() {
+    @Test func positionCountsOnlyAfterTheSaveAndWithTheTabsOwnTitle() {
         let saved = Date(timeIntervalSince1970: 1_800_000_000)
-        #expect(!ProjectSlotRequest.positionIsSafe(createdAt: saved.addingTimeInterval(60), layoutModifiedAt: saved))
-        #expect(ProjectSlotRequest.positionIsSafe(createdAt: saved.addingTimeInterval(61), layoutModifiedAt: saved))
-        #expect(!ProjectSlotRequest.positionIsSafe(createdAt: saved, layoutModifiedAt: nil))
-        #expect(!ProjectSlotRequest.positionIsSafe(createdAt: nil, layoutModifiedAt: saved))
+        let later = saved.addingTimeInterval(61)
+        let a = UUID(), b = UUID()
+        func tabs(_ first: String?, _ second: String?, modifiedAt: Date? = saved) -> SavedProjectTabs {
+            SavedProjectTabs(places: [.init(id: a, slot: "0.0", title: first), .init(id: b, slot: "0.1", title: second)], modifiedAt: modifiedAt)
+        }
+        let named = tabs("A", "B")
+        #expect(named.owner(slot: "0.1", createdAt: later, description: "B") == b)
+        #expect(named.owner(slot: "0.1", createdAt: saved.addingTimeInterval(60), description: "B") == nil, "the clocks may differ")
+        #expect(named.owner(slot: "0.1", createdAt: nil, description: "B") == nil)
+        #expect(tabs("A", "B", modifiedAt: nil).owner(slot: "0.1", createdAt: later, description: "B") == nil)
+        #expect(named.owner(slot: nil, createdAt: later, description: "B") == nil)
+        #expect(named.owner(slot: "0.1", createdAt: later, description: "A") == nil, "it was A's when it started")
+        #expect(named.owner(slot: "0.1", createdAt: later, description: nil) == nil)
+        #expect(tabs("A", nil).owner(slot: "0.1", createdAt: later, description: nil) == nil, "nothing says it is")
+        #expect(tabs("B", "B").owner(slot: "0.1", createdAt: later, description: "B") == nil, "either may be meant")
+    }
+
+    @Test func thisMacsRecordWinsOnlyForItsOwnTerminals() {
+        let a = UUID(), b = UUID()
+        let tabs = SavedProjectTabs(places: [.init(id: a, slot: "0.0", title: "A"), .init(id: b, slot: "0.1", title: "B")], modifiedAt: .distantPast)
+        func info(_ tab: UUID?) -> TerminalInfo {
+            TerminalInfo(id: "t", title: "zsh", createdAt: .distantFuture, columns: 80, rows: 24, labels: [ProjectSlotRequest.slotLabel: "0.0"],
+                         tags: tab.map { [BelfryTerminalTags.tab($0)] } ?? [], description: "A")
+        }
+        #expect(tabs.owner(of: info(b), isOwn: true, remembered: a) == a, "the tag couldn't be written")
+        #expect(tabs.owner(of: info(b), isOwn: false, remembered: a) == b, "its Mac tagged it again")
+        #expect(tabs.owner(of: info(nil), isOwn: false, remembered: b) == b)
+        #expect(tabs.owner(of: info(UUID()), isOwn: false, remembered: nil) == nil, "a known id never falls back to the position")
+        #expect(tabs.owner(of: info(UUID()), isOwn: true, remembered: nil) == nil)
+    }
+
+    /// An older version: open A, B and C, move C first and save without
+    /// having shown C, then show it. Its terminal is newer than the save but
+    /// has C's old position, which B holds now.
+    @Test func tabFirstShownAfterAReorderIsNotTakenForTheTabInItsOldPlace() async throws {
+        let w = try World(["C", "A", "B"].map { ProjectTab(title: $0, startupCommand: "make") }.asOnePane)
+        defer { w.tearDown() }
+        w.host.seed("c", project: w.f.project.id, slot: "0.2", title: "C")
+        let (session, attached) = try await w.open()
+        #expect(!attached.values.contains("c"))
+        #expect(session.tree.allPanes[0].tabs.allSatisfy { $0.remoteBridge?.snapshot.slotResolution == .createdBesideEarlier(own: true) })
+        #expect(w.host.tabID(of: "c") == nil)
     }
 
     @Test(arguments: [true, false]) func earlierTerminalHoldsTheStartupCommandAndShowsInTheStatusLine(own: Bool) async throws {
@@ -309,10 +349,54 @@ struct RemoteProjectTabIdentityTests {
     @Test func terminalTaggedForAnotherTabNeverMatchesByPosition() async throws {
         let w = try World(Self.threeTabs)
         defer { w.tearDown() }
-        w.host.seed("x", project: w.f.project.id, slot: "0.0", tab: UUID())
+        let ids = try w.stored().layout.tabIDs
+        w.host.seed("x", project: w.f.project.id, slot: "0.0", tab: ids[1], title: "A")
         let (session, attached) = try await w.open()
-        #expect(attached["A"] == "t1")
-        #expect(session.tree.allPanes[0].tabs[0].remoteBridge?.snapshot.slotResolution == .created, "it isn't this Tab's, so nothing earlier may be")
+        #expect(attached == ["A": "t1", "B": "x", "C": "t2"])
+        let resolutions = session.tree.allPanes[0].tabs.map(\.remoteBridge?.snapshot.slotResolution)
+        #expect(resolutions == [.created, .reconnected, .created], "it is B's, so nothing earlier may be A's")
+    }
+
+    /// Its Tab may have been removed, never saved, or given a new id by
+    /// another Mac; the first two can't be told from the last.
+    @Test(arguments: ["0.0", nil]) func terminalOfATabNotInTheLayoutIsNeitherAttachedNorIgnored(slot: String?) async throws {
+        let w = try World(Self.threeTabs)
+        defer { w.tearDown() }
+        w.host.seed("x", project: w.f.project.id, slot: slot, tab: UUID(), title: "A")
+        let (session, attached) = try await w.open()
+        #expect(attached == ["A": "t1", "B": "t2", "C": "t3"])
+        #expect(session.tree.allPanes[0].tabs.allSatisfy { $0.remoteBridge?.snapshot.slotResolution == .createdBesideEarlier(own: true) })
+        w.host.exit("x")
+        for id in ["t1", "t2", "t3"] { w.host.exit(id) }
+        let (again, _) = try await w.reopen(closing: session)
+        #expect(again.tree.allPanes[0].tabs.allSatisfy { $0.remoteBridge?.snapshot.slotResolution == .created }, "nothing runs any more")
+    }
+
+    /// A state from a newer server may still be running.
+    @Test func terminalInAnUnknownStateHoldsItsTabsCommand() async throws {
+        let w = try World(Self.threeTabs)
+        defer { w.tearDown() }
+        let (first, _) = try await w.open()
+        w.host.setState(.unknown("paused"), of: "t0")
+        let (second, attached) = try await w.reopen(closing: first)
+        #expect(attached == ["A": "t3", "B": "t1", "C": "t2"])
+        #expect(second.tree.allPanes[0].tabs[0].remoteBridge?.snapshot.slotResolution == .createdBesideEarlier(own: false))
+    }
+
+    /// The earlier terminal is open in a Tab here, so it isn't under
+    /// Disconnected.
+    @Test func earlierTerminalShownHereIsNotCalledDisconnected() async throws {
+        let w = try World(Self.threeTabs)
+        defer { w.tearDown() }
+        let session = try w.f.open()
+        let window = try w.f.window(of: session)
+        window.selectedSessionID = session.id
+        let pane = session.tree.allPanes[0]
+        let extra = try #require(w.f.store.newTabFollowingHome(in: window, paneID: pane.id))
+        extra.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        await extra.remoteBridge?.pendingAttach?.value
+        _ = await w.attach(session)
+        #expect(pane.tabs[0].remoteBridge?.snapshot.slotResolution == .createdBesideEarlier(own: false))
     }
 
     // MARK: - Tags that can't be written
@@ -320,7 +404,7 @@ struct RemoteProjectTabIdentityTests {
     @Test func failedTagWriteStillFindsTheTerminalOnThisMac() async throws {
         let w = try World(Self.threeTabs)
         defer { w.tearDown() }
-        for (index, id) in ["a", "b", "c"].enumerated() { w.host.seed(id, project: w.f.project.id, slot: "0.\(index)") }
+        for (index, id) in ["a", "b", "c"].enumerated() { w.host.seed(id, project: w.f.project.id, slot: "0.\(index)", title: id.uppercased()) }
         w.host.failTagUpdates()
         let (first, before) = try await w.open()
         #expect(w.host.tagUpdates == 3)
@@ -363,6 +447,29 @@ struct RemoteProjectTabIdentityTests {
     }
 
     // MARK: - After an update, a relaunch, and from another Mac
+
+    /// A Tab without an id looks like saved Tab A, whose own terminal is
+    /// known and still runs: it isn't A.
+    @Test func aTabThatOnlyLooksLikeASavedOneGetsANewID() async throws {
+        let w = try World(Self.threeTabs)
+        defer { w.tearDown() }
+        let (session, _) = try await w.open()
+        let ids = try w.stored().layout.tabIDs
+        let window = try w.f.window(of: session), pane = session.tree.allPanes[0]
+        w.f.store.closeTab(id: pane.tabs[0].id)
+        let other = try #require(w.f.store.newTabFollowingHome(in: window, paneID: pane.id))
+        other.titleOverride = "A"
+        _ = await w.attach(session)
+        for tab in pane.tabs { tab.projectTab = nil }
+        // This Mac's record of the new Tab's terminal names no saved Tab.
+        try await w.update(session)
+        let saved = try w.stored().layout.panes[0].tabs
+        #expect(saved.first { $0.title == "B" }?.stableID == ids[1] && saved.first { $0.title == "C" }?.stableID == ids[2])
+        let new = try #require(saved.first { $0.title == "A" }?.stableID)
+        #expect(!ids.contains(new))
+        let (_, after) = try await w.reopen(closing: session)
+        #expect(after == ["A": "t3", "B": "t1", "C": "t2"])
+    }
 
     @Test func updateTagsOpenTabsRestoredWithoutIds() async throws {
         let w = try World(Self.threeTabs)
@@ -466,6 +573,10 @@ struct RemoteProjectTabIdentityTests {
             info, server: RemoteServerRef(pin: "p", name: "gordon"), controlledHere: false, openTabID: nil, myKeyHash: nil, myClient: "batty")
         #expect(payload.tags == ["project.web"])
     }
+}
+
+private extension [ProjectTab] {
+    var asOnePane: [ProjectPane] { [.terminal(tabs: self), ProjectPane(kind: .systemMetrics)] }
 }
 
 private extension AppStateStore {

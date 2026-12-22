@@ -99,8 +99,8 @@ struct RemoteProjectTwoMacTests {
 
     // MARK: - Both on this version
 
-    /// The reviewer's first probe: whatever gave the Tabs new ids elsewhere,
-    /// this Mac's terminals still run the commands.
+    /// Whatever gave the Tabs new ids elsewhere, this Mac's terminals still
+    /// run the commands.
     @Test func replacedTabIDsNeverRunACommandTwice() async throws {
         let host = StatefulRemoteHost()
         let mac = try Mac(host, StatefulRemoteHost.mac)
@@ -138,7 +138,7 @@ struct RemoteProjectTwoMacTests {
 
     // MARK: - One old, one new, and updated one at a time
 
-    /// The reviewer's second probe: A updates, B edits the color on the older
+    /// A updates, B edits the color on the older
     /// version, then B updates. Their ids differ until one of them saves.
     @Test func macsUpdatedOneAtATimeWithAnEditBetweenNeverRunACommandTwice() async throws {
         let host = StatefulRemoteHost()
@@ -162,5 +162,91 @@ struct RemoteProjectTwoMacTests {
         #expect(after.typed.isEmpty)
         for (title, terminal) in started.terminals { #expect(after.terminals.allSatisfy { $0.key == title || $0.value != terminal }) }
         #expect(try a.ids == b.ids)
+    }
+
+    /// A on this version, B on the older one, which reorders and saves.
+    @Test func reorderOnAnOlderMacKeepsEachTabsTerminal() async throws {
+        let host = StatefulRemoteHost()
+        let mac = try Mac(host, StatefulRemoteHost.mac)
+        defer { mac.tearDown() }
+        let started = try await mac.open()
+        try mac.receive(Self.edited(mac.record()) { record in
+            record.layout.root = record.layout.root.mappingPanes { slot, pane in
+                var pane = pane
+                if slot == 0 { pane.tabs.reverse() }
+                return pane
+            }
+        })
+        let reopened = try await mac.open()
+        #expect(reopened.terminals == started.terminals && reopened.typed.isEmpty)
+        #expect(host.all.count == 3)
+    }
+
+    /// The older Mac renames a Tab and changes another's command: neither is
+    /// clearly the Tab it was, so each gets a new shell and nothing runs twice.
+    @Test func editOnAnOlderMacNeverRunsAChangedTabBesideItsEarlierRun() async throws {
+        let host = StatefulRemoteHost()
+        let mac = try Mac(host, StatefulRemoteHost.mac)
+        defer { mac.tearDown() }
+        let started = try await mac.open()
+        try mac.receive(Self.edited(mac.record()) { record in
+            record.layout.root = record.layout.root.mappingPanes { slot, pane in
+                var pane = pane
+                guard slot == 0 else { return pane }
+                pane.tabs[0].title = "A2"
+                pane.tabs[1].startupCommand = "serve b --fast"
+                return pane
+            }
+        })
+        let reopened = try await mac.open()
+        #expect(reopened.typed.isEmpty)
+        #expect(reopened.terminals["C"] == started.terminals["C"])
+        #expect(Set([reopened.terminals["A2"], reopened.terminals["B"]]).isDisjoint(with: started.terminals.values.map(Optional.some)))
+    }
+
+    /// The older Mac's terminals have only positions. This Mac watches the
+    /// ones it can be sure of, and runs no command while it isn't sure.
+    @Test(arguments: [true, false]) func anOlderMacsTerminalsAreWatchedOrHoldTheCommands(sure: Bool) async throws {
+        let host = StatefulRemoteHost()
+        let mac = try Mac(host, StatefulRemoteHost.mac)
+        defer { mac.tearDown() }
+        for (index, title) in ["A", "B", "C"].enumerated() {
+            host.seed("old\(title)", project: mac.w.f.project.id, slot: "0.\(index)", title: title, creator: StatefulRemoteHost.otherMac,
+                      created: sure ? .distantFuture : .distantPast)
+        }
+        let opened = try await mac.open()
+        #expect(opened.typed.isEmpty)
+        #expect((opened.terminals == ["A": "oldA", "B": "oldB", "C": "oldC"]) == sure)
+        #expect(mac.resolutions.allSatisfy { $0 == (sure ? .observing : .createdBesideEarlier(own: false)) })
+    }
+
+    // MARK: - What still runs, and what is written
+
+    @Test func commandRunsAgainOnceItsTerminalEnded() async throws {
+        let host = StatefulRemoteHost()
+        let mac = try Mac(host, StatefulRemoteHost.mac)
+        defer { mac.tearDown() }
+        let started = try await mac.open()
+        host.exit(try #require(started.terminals["B"]))
+        let reopened = try await mac.open()
+        #expect(reopened.typed == ["B"])
+        #expect(reopened.terminals["A"] == started.terminals["A"] && reopened.terminals["C"] == started.terminals["C"])
+    }
+
+    @Test func mergingAndOpeningNeverPublishOrRestamp() async throws {
+        let host = StatefulRemoteHost()
+        let mac = try Mac(host, StatefulRemoteHost.mac)
+        defer { mac.tearDown() }
+        _ = try await mac.open()
+        for keepsIDs in [false, true] {
+            let record = try Self.edited(mac.record(), keepsIDs: keepsIDs) { $0.color = keepsIDs ? .violet : .orange }
+            try mac.receive(record)
+            _ = try await mac.open()
+            let stored = try mac.w.stored()
+            #expect(stored.modifiedAt == record.modifiedAt)
+            #expect(stored.color == record.color)
+            #expect(stored.layout.removingTabIDs == record.layout.removingTabIDs)
+        }
+        #expect(mac.backend.calls.isEmpty)
     }
 }

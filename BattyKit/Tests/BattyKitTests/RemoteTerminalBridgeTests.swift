@@ -1035,17 +1035,19 @@ nonisolated extension RemoteTerminalBridgeTests {
     /// The device call's key hash: this Mac's key, the same one the hello
     /// ack reports, so a slot's reconnect probe sees the terminal as own.
     static let myKey = ackKeyHash
-    /// Saved long before any fixture terminal, so position labels are trusted.
+    /// Saved long before any fixture terminal, which has the Tab's title, so
+    /// its position label counts.
     static let slot = ProjectSlotRequest(
         projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src",
-        tabID: slotTabID, layoutModifiedAt: .distantPast)
+        terminalDescription: "src", tabID: slotTabID,
+        savedTabs: SavedProjectTabs(places: [.init(id: slotTabID, slot: "1.0", title: "src")], modifiedAt: .distantPast))
     static let slotTabID = UUID(uuidString: "AAAAAAAA-2222-3333-4444-555555555555")!
 
     static func slotInfo(_ id: String, creatorKey: String? = myKey, client: String? = "batty", controller: String? = nil, state: TerminalState = .running, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
         TerminalInfo(
             id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: created), columns: 80, rows: 24,
             controller: controller, state: state,
-            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, client: client, labels: labels)
+            creator: creatorKey.map { .device(name: "Mac", keyHash: $0) }, client: client, labels: labels, description: "src")
     }
 
     static func slotHarness(_ list: [TerminalInfo], created: TerminalInfo? = nil, capabilities: [String]? = nil, controls: RemoteControlRegistry? = nil, slot: ProjectSlotRequest = slot, clientName: String = BelfryTerminalTags.clientName(for: .prod)) -> Harness {
@@ -1091,7 +1093,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         let controlled = TerminalInfo(
             id: "mine", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
             controller: "Mac", controlledBy: .device(name: "Mac", keyHash: Self.myKey),
-            creator: .device(name: "Mac", keyHash: Self.myKey), labels: Self.slot.labels)
+            creator: .device(name: "Mac", keyHash: Self.myKey), labels: Self.slot.labels, description: "src")
         let harness = Self.slotHarness([controlled])
         let open = try await harness.start()
         #expect(open.terminalID == "mine")
@@ -1175,7 +1177,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         TerminalInfo(
             id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
             controller: "Mac", controlledBy: .device(name: "Mac", keyHash: myKey),
-            creator: .device(name: "Mac", keyHash: myKey), labels: slot.labels)
+            creator: .device(name: "Mac", keyHash: myKey), labels: slot.labels, description: "src")
     }
 
     static func claim(_ terminalID: String, pin: String = server.pin, restoring: Bool = false) -> RemoteControlClaim {
@@ -1463,11 +1465,11 @@ nonisolated extension RemoteTerminalBridgeTests {
     static func deviceSlotInfo(_ id: String, name: String, key: String, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
         TerminalInfo(
             id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: created), columns: 80, rows: 24,
-            creator: .device(name: name, keyHash: key), labels: labels)
+            creator: .device(name: name, keyHash: key), labels: labels, description: "src")
     }
 
     static let theirs = deviceSlotInfo("theirs", name: "MacBook Pro", key: "ffee")
-    static let observedTheirs = ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: "11111111-2222-3333-4444-555555555555", slot: "1.0", createdAt: Date(timeIntervalSince1970: 0))
+    static let observedTheirs = ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: "11111111-2222-3333-4444-555555555555", slot: "1.0", createdAt: Date(timeIntervalSince1970: 0), terminalDescription: "src")
 
     /// Observes `theirs` live, so a later replay is not the first.
     static func observingTheirs(created: TerminalInfo? = slotInfo("own1"), createError: GatewayCallError? = nil, controls: RemoteControlRegistry? = nil) async throws -> (Harness, FakeRemoteChannel.Open) {
@@ -1576,7 +1578,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         old.events(.frame(.replayEnd))
         old.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/late"))))
         #expect(harness.sink.calls.isEmpty)
-        #expect(harness.bridge.snapshot.metadata == nil)
+        #expect(harness.bridge.snapshot.metadata == TerminalMetadata(description: "src"))
         #expect(open.terminalID == "own1")
     }
 
@@ -2098,7 +2100,7 @@ nonisolated extension RemoteTerminalBridgeTests {
     @Test func projectSlotFoundTerminalSeedsItsFolder() async throws {
         let mine = TerminalInfo(
             id: "mine", title: "zsh", workingDirectory: "/home/pi/proj", createdAt: Date(timeIntervalSince1970: 5), columns: 80, rows: 24,
-            creator: .device(name: "Mac", keyHash: Self.myKey), labels: Self.slot.labels)
+            creator: .device(name: "Mac", keyHash: Self.myKey), labels: Self.slot.labels, description: "src")
         let harness = Self.slotHarness([mine])
         let open = try await harness.start()
         #expect(open.terminalID == "mine")

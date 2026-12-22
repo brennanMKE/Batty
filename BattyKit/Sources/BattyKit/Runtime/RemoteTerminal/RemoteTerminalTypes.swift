@@ -64,42 +64,31 @@ public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
     public var workingDirectory: String?
     /// The saved Tab's id, also in `tags`.
     public var tabID: UUID?
-    /// The Project's `modifiedAt`: a terminal's position label can be trusted
-    /// only when the terminal is newer.
-    public var layoutModifiedAt: Date?
+    /// Every Tab of the Project, to tell whose its running terminals are.
+    var savedTabs: SavedProjectTabs
     /// Sent on create only (`BelfryTerminalTags`).
     public var tags: [String]
     /// The Tab's saved title, sent on create only as the terminal's
     /// description (normalized when sent).
     public var terminalDescription: String?
 
-    public init(labels: [String: String], workingDirectory: String?, tags: [String] = [], terminalDescription: String? = nil,
-                tabID: UUID? = nil, layoutModifiedAt: Date? = nil) {
+    init(labels: [String: String], workingDirectory: String?, tags: [String] = [], terminalDescription: String? = nil,
+         tabID: UUID? = nil, savedTabs: SavedProjectTabs = SavedProjectTabs()) {
         self.tabID = tabID
-        self.layoutModifiedAt = layoutModifiedAt
+        self.savedTabs = savedTabs
         self.labels = labels
         self.workingDirectory = workingDirectory
         self.tags = tags
         self.terminalDescription = terminalDescription
     }
 
-    public init(projectID: UUID, paneIndex: Int, tabIndex: Int, workingDirectory: String?, projectName: String? = nil,
-                terminalDescription: String? = nil, tabID: UUID? = nil, layoutModifiedAt: Date? = nil) {
+    init(projectID: UUID, paneIndex: Int, tabIndex: Int, workingDirectory: String?, projectName: String? = nil,
+         terminalDescription: String? = nil, tabID: UUID? = nil, savedTabs: SavedProjectTabs = SavedProjectTabs()) {
         self.init(
             labels: [Self.projectLabel: projectID.uuidString.lowercased(), Self.slotLabel: "\(paneIndex).\(tabIndex)"],
             workingDirectory: workingDirectory,
             tags: (projectName.map(BelfryTerminalTags.project(named:)) ?? []) + (tabID.map { [BelfryTerminalTags.tab($0)] } ?? []),
-            terminalDescription: terminalDescription, tabID: tabID, layoutModifiedAt: layoutModifiedAt)
-    }
-
-    /// Covers the difference between a server's clock and this Mac's.
-    static let positionMargin: TimeInterval = 60
-
-    /// Whether a terminal's `batty.slot` still names its place in a layout
-    /// saved at `modifiedAt`. An unknown time is a guess, so false.
-    static func positionIsSafe(createdAt: Date?, layoutModifiedAt: Date?) -> Bool {
-        guard let createdAt, let layoutModifiedAt else { return false }
-        return createdAt.timeIntervalSince(layoutModifiedAt) > positionMargin
+            terminalDescription: terminalDescription, tabID: tabID, savedTabs: savedTabs)
     }
 
     /// The Pane and Tab indices of a `batty.slot` value (`"<pane>.<tab>"`).
@@ -134,8 +123,10 @@ public nonisolated struct ObservedSlot: Sendable, Equatable {
     /// The saved Tab the terminal is tagged for.
     public var tabID: UUID?
     public var createdAt: Date?
+    public var terminalDescription: String?
 
-    public init(origin: RemoteSlotOrigin, projectID: String, slot: String?, tabID: UUID? = nil, createdAt: Date? = nil) {
+    public init(origin: RemoteSlotOrigin, projectID: String, slot: String?, tabID: UUID? = nil, createdAt: Date? = nil, terminalDescription: String? = nil) {
+        self.terminalDescription = terminalDescription
         self.origin = origin
         self.projectID = projectID
         self.slot = slot
@@ -153,7 +144,8 @@ public nonisolated struct ObservedSlot: Sendable, Equatable {
               case let (slot, tabID) = (info.labels[ProjectSlotRequest.slotLabel], BelfryTerminalTags.tabID(in: info.tags)),
               slot != nil || tabID != nil,
               !RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient) else { return nil }
-        return ObservedSlot(origin: RemoteSlotOrigin.of(info.creator), projectID: projectID, slot: slot, tabID: tabID, createdAt: info.createdAt)
+        return ObservedSlot(origin: RemoteSlotOrigin.of(info.creator), projectID: projectID, slot: slot, tabID: tabID, createdAt: info.createdAt,
+                            terminalDescription: info.description)
     }
 }
 
@@ -165,9 +157,9 @@ public nonisolated enum SlotResolution: Sendable, Equatable {
     case observing
     case created
     /// Created although the Project has a running terminal that may be this
-    /// Tab's: it has no Tab id and its position can't be trusted. `own` is
-    /// false when another device started every such terminal. The startup
-    /// command isn't typed, since it may still be running there.
+    /// Tab's: `SavedProjectTabs` can't tell whose it is. `own` is whether one
+    /// waits under Disconnected. The startup command isn't typed, since it
+    /// may still be running there.
     case createdBesideEarlier(own: Bool)
 }
 

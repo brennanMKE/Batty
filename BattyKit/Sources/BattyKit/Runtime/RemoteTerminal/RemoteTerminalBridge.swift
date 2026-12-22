@@ -510,9 +510,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Finds the saved Tab's terminal: this Mac's own running one (controller
     /// unless another client, or another Tab here, holds control), else one another device made
     /// (observer), else a new one. False when the Tab stopped instead.
-    /// A terminal with a Tab id matches only that Tab. One without, from an
-    /// older version, matches by its slot label, and only while its position
-    /// is known to be current; otherwise it is left running.
+    /// `SavedProjectTabs.owner` says whose each running terminal is. One it
+    /// can't place is left running, and holds the new terminal's startup
+    /// command, which it may already be running.
     private func resolveSlot(_ slot: ProjectSlotRequest) async -> Bool {
         guard case .connected = await channel.awaitConnected() else {
             scheduleSlotRetry(slot, networkFailure: false)
@@ -539,24 +539,19 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return false
         }
         guard !Task.isCancelled else { return false }
-        let running = list
-            .filter { info in
-                guard case .running = info.state else { return false }
-                return info.labels[ProjectSlotRequest.projectLabel] == slot.labels[ProjectSlotRequest.projectLabel]
-            }
-            .sorted { $0.createdAt > $1.createdAt }
         let clientName = clientName
         let isOwn = { (info: TerminalInfo) in RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: clientName) }
         let tabMemory = tabMemory, pin = server.pin
-        let tabIDs = Dictionary(running.map { ($0.id, tabMemory?.tabID(pin: pin, terminalID: $0.id) ?? BelfryTerminalTags.tabID(in: $0.tags)) }, uniquingKeysWith: { first, _ in first })
-        let tabID = { (info: TerminalInfo) in tabIDs[info.id] ?? nil }
-        let isSafe = { (info: TerminalInfo) in ProjectSlotRequest.positionIsSafe(createdAt: info.createdAt, layoutModifiedAt: slot.layoutModifiedAt) }
-        var matches = running.filter { slot.tabID != nil && tabID($0) == slot.tabID }
-        if matches.isEmpty {
-            matches = running.filter { info in
-                tabID(info) == nil && isSafe(info) && slot.labels.allSatisfy { info.labels[$0.key] == $0.value }
+        // Every terminal of the Project not known to have ended, newest first,
+        // and the saved Tab it belongs to.
+        let placed = list
+            .filter { info in
+                if case .exited = info.state { return false }
+                return info.labels[ProjectSlotRequest.projectLabel] == slot.labels[ProjectSlotRequest.projectLabel]
             }
-        }
+            .sorted { $0.createdAt > $1.createdAt }
+            .map { (info: $0, owner: slot.savedTabs.owner(of: $0, isOwn: isOwn($0), remembered: tabMemory?.tabID(pin: pin, terminalID: $0.id))) }
+        let matches = placed.filter { $0.owner != nil && $0.owner == slot.tabID && $0.info.state == .running }.map(\.info)
         let mine = matches.first(where: isOwn)
         let outcome: (String, TerminalRole, SlotResolution)?
         var mayBeHeldHere = false
@@ -603,11 +598,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             onStateChange(snapshot)
             return true
         }
-        let earlier = running.filter { tabID($0) == nil && !isSafe($0) }
+        let earlier = placed.filter { $0.owner == nil || $0.owner == slot.tabID }.map(\.info)
         if !earlier.isEmpty {
-            logger.notice("\(self.logLabel, privacy: .public) project slot: \(earlier.count, privacy: .public) earlier terminal(s) can't be matched to a Tab; starting a new one")
+            logger.notice("\(self.logLabel, privacy: .public) project slot: \(earlier.count, privacy: .public) running terminal(s) may be this Tab's; starting a new one without its command")
         }
-        lock.withLock { slotResolution = earlier.isEmpty ? .created : .createdBesideEarlier(own: earlier.contains(where: isOwn)) }
+        let disconnected = earlier.contains { info in
+            guard RemoteTerminalOwnership.listsAsDisconnected(info, myKeyHash: myKeyHash, myClient: clientName, shownHere: false) else { return false }
+            return !(controls?.deciding(pin: pin, terminalID: info.id, for: self) { $0 } ?? false)
+        }
+        lock.withLock { slotResolution = earlier.isEmpty ? .created : .createdBesideEarlier(own: disconnected) }
         return await create(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags, terminalDescription: slot.terminalDescription)
     }
 

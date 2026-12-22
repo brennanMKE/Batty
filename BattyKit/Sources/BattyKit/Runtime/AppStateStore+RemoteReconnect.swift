@@ -150,19 +150,17 @@ extension AppStateStore {
         return first + rest
     }
 
-    /// The saved Project Tab a terminal belongs to: by this Mac's memory, else
-    /// its tag, else its slot label while that can be trusted.
-    private func savedProjectTab(pin: String, terminalID: String, listed: TerminalInfo?) -> ProjectTabRef? {
+    /// The Tab saved in its Project that a terminal belongs to; nil when
+    /// that isn't certain (`SavedProjectTabs.owner`).
+    func savedProjectTab(pin: String, terminalID: String, listed: TerminalInfo?) -> ProjectTabRef? {
         guard let info = listed ?? remoteTerminalRegistry.listed(pin: pin, terminalID: terminalID),
-              let projectID = info.labels[ProjectSlotRequest.projectLabel].flatMap(UUID.init(uuidString:)) else { return nil }
-        if let id = remoteProjectTabMemory.tabID(pin: pin, terminalID: terminalID) ?? BelfryTerminalTags.tabID(in: info.tags) {
-            return ProjectTabRef(projectID: projectID, tabID: id)
-        }
-        guard let project = projectStore.project(id: projectID),
-              ProjectSlotRequest.positionIsSafe(createdAt: info.createdAt, layoutModifiedAt: project.modifiedAt),
-              let slot = info.labels[ProjectSlotRequest.slotLabel].flatMap(ProjectSlotRequest.parseSlot), project.layout.hasTab(at: slot),
-              let id = project.layout.panes[slot.pane].tabs[slot.tab].stableID else { return nil }
-        return ProjectTabRef(projectID: projectID, tabID: id)
+              let projectID = info.labels[ProjectSlotRequest.projectLabel].flatMap(UUID.init(uuidString:)),
+              let project = projectStore.project(id: projectID) else { return nil }
+        let isOwn = RemoteTerminalOwnership.isOwn(
+            info, myKeyHash: remoteTerminalRegistry.snapshots[pin]?.access?.deviceKeyHash, myClient: belfryClientName)
+        return SavedProjectTabs(project)
+            .owner(of: info, isOwn: isOwn, remembered: remoteProjectTabMemory.tabID(pin: pin, terminalID: terminalID))
+            .map { ProjectTabRef(projectID: projectID, tabID: $0) }
     }
 
     /// Rule 1 in `session`, for the Tab saved at `position`: nil when it is

@@ -3,6 +3,26 @@
 import BattyXPCCore
 import Foundation
 
+/// Which saved Tab of its Project each live Tab of a Session is.
+struct SessionSavedTabs: Equatable {
+    /// Live Tab id to saved Tab id. No saved id appears twice.
+    var ids: [UUID: UUID] = [:]
+    /// Saved Tabs known to have a terminal that no Tab in `ids` accounts for.
+    var taken: Set<UUID> = []
+
+    @MainActor
+    init(_ session: SessionRuntime) {
+        for tab in session.tree.allPanes.flatMap(\.tabs) {
+            guard let ref = tab.projectTab, ref.projectID == session.projectID else { continue }
+            claim(ref.tabID, for: tab.id)
+        }
+    }
+
+    mutating func claim(_ saved: UUID, for live: UUID) {
+        if ids[live] == nil, !ids.values.contains(saved) { ids[live] = saved }
+    }
+}
+
 /// A live Session read into Project form: the explicit, one-shot converter
 /// behind Save as Project. It reads the Session and writes nothing: no
 /// Session, Pane or Tab state changes, `ProjectStore` is not touched, and it
@@ -45,6 +65,9 @@ struct SessionProjectCapture: Equatable {
     /// The Project the Session belongs to. `layout` holds only the Tab ids
     /// saved in it.
     var sessionProjectID: UUID? = nil
+    /// Saved Tabs that a terminal outside the Session is known to belong to,
+    /// so no Tab here may take their ids by looking alike.
+    var takenTabIDs: Set<UUID> = []
 
     /// The Session as a Save's source, once every Tab in `layout`, still laid
     /// out as captured, has its id.
@@ -59,10 +82,13 @@ struct SessionProjectCapture: Equatable {
         return ProjectSessionSource(sessionID: sessionID, paneIDs: paneIDs, tabIDs: tabIDs, liveTabs: liveTabs)
     }
 
-    /// `layout` as Project `id` stores it: Tab ids are kept only for the
-    /// Project the Session belongs to, and every other Tab gets a new one.
-    func identifiedLayout(forProject id: UUID?) -> ProjectLayout {
-        (id != nil && id == sessionProjectID ? layout : layout.removingTabIDs).fillingTabIDs()
+    /// `layout` as `project`, or a new Project, stores it. Only the Project
+    /// the Session belongs to keeps Tab ids: a Tab with none, as in a Session
+    /// restored from before Tabs had them, takes that of the saved Tab it
+    /// clearly is. Every other Tab gets a new one.
+    func identifiedLayout(for project: Project?) -> ProjectLayout {
+        guard let project, project.id == sessionProjectID else { return layout.removingTabIDs.fillingTabIDs() }
+        return layout.carryingTabIDs(from: project.layout, except: takenTabIDs).fillingTabIDs()
     }
 
     /// Reads the working directory a Tab is in right now, or nil when it has
@@ -82,6 +108,10 @@ struct SessionProjectCapture: Equatable {
     /// as auto-naming does), else the first Terminal Tab that has one, else
     /// `homeDirectory`.
     ///
+    /// `savedTabs` says which saved Tab each Tab is; the default knows only
+    /// what the Tabs themselves do. `AppStateStore.savedTabs(of:)` also knows
+    /// their terminals.
+    ///
     /// `gitDirectory` reads a Git Status Pane's folder; the default reads the
     /// live content, and tests supply their own so no real watcher starts.
     @MainActor
@@ -90,11 +120,13 @@ struct SessionProjectCapture: Equatable {
         root requestedRoot: String? = nil,
         homeDirectory: String = NSHomeDirectory(),
         remote: ProjectRemote? = nil,
+        savedTabs: SessionSavedTabs? = nil,
         gitDirectory: @MainActor (PaneRuntime) -> String? = { pane in
             if let restoring = pane.content as? RemoteViewRestoringPaneContent, case .gitStatus(let path) = restoring.restored.spec { return path }
             return (pane.content as? GitStatusPaneContent)?.directoryPath
         }
     ) -> SessionProjectCapture {
+        let savedTabs = savedTabs ?? SessionSavedTabs(session)
         let tree = session.tree
         let root: String
         var rootIsFallback = false
@@ -161,8 +193,7 @@ struct SessionProjectCapture: Equatable {
                         }
                     }
                     let title = tab.titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let saved = tab.projectTab.flatMap { $0.projectID == session.projectID ? $0.tabID : nil }
-                    return ProjectTab(title: title?.isEmpty == false ? title : nil, workingDirectory: directory, startupCommand: tab.projectStartupCommand, stableID: saved)
+                    return ProjectTab(title: title?.isEmpty == false ? title : nil, workingDirectory: directory, startupCommand: tab.projectStartupCommand, stableID: savedTabs.ids[tab.id])
                 }
                 let active = pane.tabs.firstIndex { $0.id == pane.activeTabID } ?? 0
                 return ProjectPane(kind: .terminal, tabs: tabs, activeTab: active)
@@ -273,7 +304,8 @@ struct SessionProjectCapture: Equatable {
             tabIDs: tabIDs,
             paneIDs: paneIDs,
             sessionID: session.id,
-            sessionProjectID: session.projectID
+            sessionProjectID: session.projectID,
+            takenTabIDs: savedTabs.taken
         )
     }
 
@@ -408,7 +440,7 @@ struct SessionProjectCapture: Equatable {
             name: Self.uniqueName(name, among: existingNames),
             rootPath: rootPath,
             color: color,
-            layout: identifiedLayout(forProject: nil)
+            layout: identifiedLayout(for: nil)
         )
         draft.captureNotes = notes
         draft.rootNeedsChoosing = rootIsFallback
@@ -422,7 +454,7 @@ struct SessionProjectCapture: Equatable {
     /// `project.rootPath`.
     func updateDraft(of project: Project) -> ProjectDraft {
         var draft = ProjectDraft(project: project)
-        draft.layout = identifiedLayout(forProject: project.id)
+        draft.layout = identifiedLayout(for: project)
         draft.captureNotes = notes
         return draft
     }

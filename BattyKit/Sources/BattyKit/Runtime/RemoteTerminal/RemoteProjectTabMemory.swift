@@ -4,8 +4,8 @@ import Foundation
 
 /// Which saved Project Tab each of this Mac's remote terminals belongs to,
 /// by server key pin. Device state, never synced. It finds a terminal whose
-/// tag couldn't be written, or whose server has no tags, and wins over a tag
-/// that differs: it is written first, and only this app changes the tag.
+/// tag couldn't be written, or whose server has no tags. When a tag differs,
+/// `SavedProjectTabs.owner` says which counts.
 nonisolated final class RemoteProjectTabMemory: @unchecked Sendable {
     static let defaultsKey = "co.sstools.Batty.remoteTerminals.projectTabs"
     static let limitPerServer = 500
@@ -31,6 +31,11 @@ nonisolated final class RemoteProjectTabMemory: @unchecked Sendable {
 
     func tabID(pin: String, terminalID: String) -> UUID? {
         lock.withLock { servers[pin]?.last { $0.terminalID == terminalID }?.tabID }
+    }
+
+    /// Every saved Tab it has a terminal for, running or not.
+    var tabIDs: Set<UUID> {
+        lock.withLock { Set(servers.values.joined().map(\.tabID)) }
     }
 
     func remember(_ tabID: UUID, pin: String, terminalID: String) {
