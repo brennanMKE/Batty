@@ -31,8 +31,24 @@ nonisolated struct RemoteTerminalLocatorTests {
         #expect(locate([("batty", "fake30"), ("zsh", "fake30"), ("agent", "fake12"), ("belfry-host", nil)]).devicePath == "/dev/fake12")
     }
 
-    @Test func stopsAtBelfryHost() {
-        #expect(locate([("batty", nil), ("zsh", "fake12"), ("belfry-host", "fake1"), ("zsh", "fake1")]).devicePath == "/dev/fake12")
+    @Test(arguments: ["belfry-host", "belfry-host-beta"])
+    func stopsAtBelfryHost(program: String) {
+        #expect(locate([("batty", nil), ("zsh", "fake12"), (program, "fake1"), ("zsh", "fake1")]).devicePath == "/dev/fake12")
+    }
+
+    @Test(arguments: ["belfry-host", "belfry-host-beta"], ["tmux", "screen"])
+    func ignoresTmuxAndScreenAboveBelfry(program: String, multiplexer: String) {
+        let location = locate([("batty", nil), ("zsh", "fake12"), (program, "fake1"), ("zsh", "fake1"), (multiplexer, nil)])
+        #expect(location == .init(devicePath: "/dev/fake12", isInsideTmux: false, isInsideScreen: false))
+    }
+
+    @Test(arguments: ["belfry-host-x", "belfry"])
+    func matchesBelfryNamesWhole(program: String) {
+        #expect(locate([("batty", nil), ("zsh", "fake12"), (program, "fake1"), ("zsh", "fake1")]).devicePath == "/dev/fake1")
+    }
+
+    @Test func belfryNamesFitTheKernelsLimit() {
+        #expect(RemoteTerminalLocator.belfryPrograms.allSatisfy { $0.utf8.count <= Int(MAXCOMLEN) })
     }
 
     @Test func findsNothingForADetachedProcess() {
