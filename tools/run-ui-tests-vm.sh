@@ -33,7 +33,9 @@
 #      ../SlidingTabs (BattyKit/Package.swift depends on it via
 #      `.package(path: "../../SlidingTabs")`, a separate repo outside this
 #      one). The two are laid out as siblings once extracted in the guest,
-#      matching the relative path SlidingTabs needs.
+#      matching the relative path SlidingTabs needs. The tests the filters
+#      select are then listed from the Batty archive (tools/ui-test-list.py);
+#      a filter that matches none ends the run here, before a VM is booted.
 #   3. Clone the golden image, boot headless and muted (`--no-graphics
 #      --no-audio`) with the export mounted read-only.
 #   4. In the guest: extract both tar files locally, write
@@ -61,7 +63,10 @@
 #      logged and named next to the CHECK UI line, never silently read past.
 #      The run ends with `==> RESULT: ...`, a digest of failing tests from
 #      UITests.xcresult (tools/check-report.py --stage ui, Haiku-summarized
-#      on failure), and a final `CHECK UI: ...` line on every exit path;
+#      on failure), the selected tests that didn't finish (compared with
+#      expected-tests.txt, the list from step 2), and a final `CHECK UI: ...`
+#      line on every exit path. A step ended by its time limit is
+#      `RESULT: TEST CUT OFF` and always `CHECK UI: ERROR (cut off by ...)`;
 #      exit 0 passed, 1 test or build failure, 2 precondition failure or
 #      other abort, 129/130/143 interrupted.
 #   6. Cleanup on EXIT (trap): bounded-kill the local `tart exec` test
@@ -164,6 +169,8 @@ GUEST_MEM_MB=12288
 # Demo mode (#0505). Everything below is inert unless BATTY_UI_DEMO=1.
 DEMO=0
 DEMO_DISPLAY="${BATTY_UI_DEMO_DISPLAY:-1920x1080}"
+BUILD_GUEST_SECS=1200
+BUILD_HOST_SECS=1500
 TEST_GUEST_SECS=2400
 TEST_HOST_SECS=2700
 if [[ "${BATTY_UI_DEMO:-}" == "1" ]]; then
@@ -282,6 +289,14 @@ git -C "$REPO" archive -o "$EXPORT/batty.tar" HEAD
 log "Exporting SlidingTabs HEAD to $EXPORT/slidingtabs.tar (BattyKit's local path dependency)"
 git -C "$SLIDINGTABS_REPO" archive -o "$EXPORT/slidingtabs.tar" HEAD
 
+# Read from the archive the guest builds, so the list matches what is tested.
+if ! python3 "$REPO/tools/ui-test-list.py" --tar "$EXPORT/batty.tar" "$@" \
+    > "$EXPORT/expected-tests.txt" 2> "$EXPORT/expected-tests.err"; then
+  list_error="$(tail -n 1 "$EXPORT/expected-tests.err")"
+  fail "${list_error:-ui-test-list.py failed}"
+fi
+log "Selected $(grep -c . "$EXPORT/expected-tests.txt") tests in $(cut -d/ -f1 "$EXPORT/expected-tests.txt" | sort -u | grep -c .) classes"
+
 # --- Wait for a Tart slot ----------------------------------------------------
 # One host, several repos and sessions. `tart-lease` admits at most two guests
 # and only grants the second when memory allows. Acquired after the
@@ -296,6 +311,7 @@ vm_lease_acquire batty
 # guest's tart-run log can be written here instead of under $EXPORT, which
 # cleanup removes -- a boot-timeout failure needs that log to survive it.
 mkdir -p "$RESULTS_DIR"
+cp "$EXPORT/expected-tests.txt" "$RESULTS_DIR/expected-tests.txt"
 
 log "Cloning $GOLDEN → $CLONE"
 tart clone "$GOLDEN" "$CLONE"
@@ -345,7 +361,9 @@ if (( $# == 0 )); then
   TEST_FILTER_ARGS=(-only-testing:BattyUITests)
 else
   for spec in "$@"; do
-    TEST_FILTER_ARGS+=(-only-testing:"$spec")
+    # The args are joined into a guest zsh command, where a bare () is a
+    # syntax error.
+    TEST_FILTER_ARGS+=(-only-testing:"${spec%\(\)}")
   done
 fi
 
@@ -455,9 +473,9 @@ vm_run_guest_step 700 "
     print -r -- \"package resolution attempt \$attempt failed\"
   done
   exit 0"
-vm_run_guest_step 1500 "
+vm_run_guest_step $BUILD_HOST_SECS "
   cd $GUEST_BATTY
-  $GUEST_TMO 1200 xcodebuild -workspace Batty.xcworkspace -scheme 'Batty UI Tests' \
+  $GUEST_TMO $BUILD_GUEST_SECS xcodebuild -workspace Batty.xcworkspace -scheme 'Batty UI Tests' \
     -destination 'platform=macOS' -derivedDataPath $GUEST_DD \
     CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
     BATTY_ENTITLEMENTS=Batty/Batty-local.entitlements PROVISIONING_PROFILE_SPECIFIER= \
@@ -551,16 +569,23 @@ pull_results bundle || pull_results bundle || BUNDLE_PULL_FAILED=1
 print ""
 if (( test_rc == 0 )); then
   log "RESULT: TEST SUCCEEDED"
+elif (( test_rc == 142 || test_rc == 124 )); then
+  # 142 is the guest's alarm (128 + SIGALRM), 124 the host's bound.
+  log "RESULT: TEST CUT OFF (exit $test_rc)"
 else
   log "RESULT: TEST FAILED (exit $test_rc)"
 fi
 missing=()
+report_args=()
 if (( build_rc != 0 )); then
+  report_args=(--step "build step" --guest-limit "$BUILD_GUEST_SECS" --host-limit "$BUILD_HOST_SECS")
   summary_log="$RESULTS_DIR/xcodebuild-build.log"
   if (( LOGS_PULL_FAILED )) || [[ ! -f "$summary_log" ]]; then
     missing+=(xcodebuild-build.log)
   fi
 else
+  report_args=(--step "test step" --guest-limit "$TEST_GUEST_SECS" --host-limit "$TEST_HOST_SECS"
+    --expected "$RESULTS_DIR/expected-tests.txt")
   # The test step ran: never read the build log for its result.
   summary_log="$RESULTS_DIR/xcodebuild.log"
   if (( LOGS_PULL_FAILED )) || [[ ! -f "$summary_log" ]]; then
@@ -588,7 +613,8 @@ log "Full log:      $summary_log"
 
 set +e
 check_out="$(python3 "$REPO/tools/check-report.py" --stage ui --log "$summary_log" \
-  --rc "$test_rc" --xcresult "$RESULTS_DIR/UITests.xcresult" --duration "$SECONDS" "${missing_args[@]}")"
+  --rc "$test_rc" --xcresult "$RESULTS_DIR/UITests.xcresult" --duration "$SECONDS" \
+  "${report_args[@]}" "${missing_args[@]}")"
 check_rc=$?
 set -e
 if [[ -z "$check_out" ]]; then

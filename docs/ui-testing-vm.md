@@ -132,6 +132,24 @@ failed (…): <cause>`, prints `==> not retrieved from the guest: <names>` befor
 and a run it can't classify from what did come back ends `CHECK UI: ERROR (results not retrieved
 from guest: …)` (exit 2) instead of "no tests ran" (#0722).
 
+**Time limits (#1062).** The test step may take 40 minutes in the guest (exit 142, `SIGALRM`) and
+45 on the host (exit 124); the build step 20 and 25. A step ended by its limit prints
+`==> RESULT: TEST CUT OFF (exit N)` and always ends `CHECK UI: ERROR (cut off by the 40-minute time
+limit; 14 of 87 tests didn't finish)`, exit 2, also when a test had failed; that failure is still in
+the digest. A cut-off `xcodebuild` leaves a `UITests.xcresult` that can't be read. The runner says
+so and counts the tests in the log.
+
+**Selected tests that didn't finish (#1062).** Before it boots a VM, the runner lists the tests the
+filters select, from the source it exports (`tools/ui-test-list.py`), and logs `Selected N tests in
+M classes`. The list is kept as `expected-tests.txt` in the results. A filter that matches no test
+ends the run there: `CHECK UI: ERROR (no test matches BattyUITests/Foo)`. After the run, every
+selected test without a result is printed as `was running`, `started, no result` or `never started`,
+and `<log>.unfinished.txt` holds them as filters for a new run. A skipped test has finished. A run
+with unfinished tests never passes: it ends `CHECK UI: FAILED (1 test, 0 compile errors; 3 of 87
+tests didn't finish)` or `CHECK UI: ERROR (3 of 87 selected tests didn't finish)`. The list comes
+from reading the source, not from compiling it, so a test that ran but isn't on it also ends the run
+`CHECK UI: ERROR (1 test ran that ui-test-list.py doesn't list)`; fix the tool then.
+
 ```sh
 ./build.sh ui                                          # full BattyUITests suite
 ./build.sh ui BattyUITests/TabRenameTests               # one class
@@ -144,7 +162,8 @@ session. Results land in `build/ui-tests/<run-id>/`: `xcodebuild-build.log` (the
 host's own copy of the test step's streamed output), `UITests.xcresult`,
 `broker-bootstrap.out` and `broker-diagnostics.log` (the broker step, #0419),
 `app-warnings.log`, `sandbox-denials.log`, `crashes/` (any Batty crash reports from the
-guest), and `tart-run.log` (the host-side `tart run` output). A build failure leaves no
+guest), `expected-tests.txt` (the selected tests), and `tart-run.log` (the host-side `tart run`
+output). A build failure leaves no
 `xcodebuild.log`; the runner's summary then reads `xcodebuild-build.log`. Once the test step
 has run it never does: a missing `xcodebuild.log` is read from `xcodebuild-stream.log`, or
 reported as not retrieved. The default pull bound is 300 s in the guest (330 s on the host);
@@ -298,6 +317,8 @@ the file extension) and strips the `_<n>_<UUID>` Xcode appends.
    different SlidingTabs commit than a previous run if that sibling repo has moved. This is
    a known limitation; pinning it (e.g. to a tag, or vendoring a snapshot) is left to a
    follow-up if it ever causes a hard-to-reproduce guest-only failure.
+   The selected tests are listed from `batty.tar` here, before a VM is booted (see "Result
+   contract" above).
 3. **Clone and boot** headless and muted, `--no-graphics --no-audio --no-clipboard --dir=run:"$EXPORT":ro`
    (read-only). `--no-clipboard` stops Tart mirroring the host's clipboard into the guest, so the
    host clipboard never reaches a test VM and pasteboard-dependent tests (#0720) don't depend on it. `--no-audio` is Tart's "Disable audio pass-through to host": `--no-graphics`

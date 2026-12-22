@@ -1,0 +1,175 @@
+Test Suite 'Selected tests' started at 2026-12-22 15:28:57.319.
+Test Suite 'BattyUITests.xctest' started at 2026-12-22 15:28:57.320.
+Test Suite 'BackgroundSetsTests' started at 2026-12-22 15:28:57.320.
+Test Case '-[BattyUITests.BackgroundSetsTests testAFailedDownloadCellLinesUpWithItsRowNeighbour]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testAFailedDownloadCellLinesUpWithItsRowNeighbour]' passed (62.042 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testAFailedDownloadKeepsThePreviousBackground]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testAFailedDownloadKeepsThePreviousBackground]' passed (68.817 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testBackgroundSetsShowsTheSetsWithoutFetchingAFullSizeImage]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testBackgroundSetsShowsTheSetsWithoutFetchingAFullSizeImage]' passed (118.943 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testCatalogCheckAtTheBottomKeepsTheGridStill]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testCatalogCheckAtTheBottomKeepsTheGridStill]' passed (111.202 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testChoosingAHostedImageForAPaneAppliesIt]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testChoosingAHostedImageForAPaneAppliesIt]' passed (34.537 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testChoosingAHostedImageInSettingsDownloadsAndAppliesIt]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testChoosingAHostedImageInSettingsDownloadsAndAppliesIt]' passed (95.792 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingADownloadingImageAgainCancelsIt]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingADownloadingImageAgainCancelsIt]' passed (82.263 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingAnotherImageWhileOneDownloadsAppliesTheNewOne]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingAnotherImageWhileOneDownloadsAppliesTheNewOne]' passed (72.634 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingAtTheBottomWithDownloadedImagesInView]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingAtTheBottomWithDownloadedImagesInView]' passed (87.255 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingTheLastShippedImageAtTheBottomKeepsTheGridStill]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingTheLastShippedImageAtTheBottomKeepsTheGridStill]' passed (83.859 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingTheLastShippedImageWithDownloadedImagesAboveKeepsTheGridStill]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testClickingTheLastShippedImageWithDownloadedImagesAboveKeepsTheGridStill]' passed (136.757 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testClickWithACheckDueKeepsTheGridStill]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testClickWithACheckDueKeepsTheGridStill]' passed (141.965 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testDoubleClickPicksASetImageAndClosesThePicker]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testDoubleClickPicksASetImageAndClosesThePicker]' passed (39.828 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testFilterNarrowsToMatchingSetsAndImages]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testFilterNarrowsToMatchingSetsAndImages]' passed (22.796 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testFilterWithNoMatchesShowsTheEmptyStateAndClearingRestoresTheGrid]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testFilterWithNoMatchesShowsTheEmptyStateAndClearingRestoresTheGrid]' passed (23.579 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testPickerOpensOnBackgroundSetsWithNoImage]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testPickerOpensOnBackgroundSetsWithNoImage]' passed (15.080 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testRefreshPicksUpASetAddedToTheCatalog]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testRefreshPicksUpASetAddedToTheCatalog]' passed (17.261 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testReopeningAfterPickingASetImageShowsItSelectedAndInView]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testReopeningAfterPickingASetImageShowsItSelectedAndInView]' passed (41.750 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testReturnAfterASingleClickClosesThePickerWithThatImage]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testReturnAfterASingleClickClosesThePickerWithThatImage]' passed (95.410 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testSelectingASetImageAfterScrollingKeepsTheGridStill]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testSelectingASetImageAfterScrollingKeepsTheGridStill]' passed (33.038 seconds).
+Test Case '-[BattyUITests.BackgroundSetsTests testSingleClickAppliesASetImageAndKeepsThePickerOpen]' started.
+Test Case '-[BattyUITests.BackgroundSetsTests testSingleClickAppliesASetImageAndKeepsThePickerOpen]' passed (53.781 seconds).
+Test Suite 'BackgroundSetsTests' passed at 2026-12-22 15:52:55.918.
+	 Executed 21 tests, with 0 failures (0 unexpected) in 1438.589 (1438.598) seconds
+Test Suite 'CLIReadVerbTests' started at 2026-12-22 15:52:55.918.
+Test Case '-[BattyUITests.CLIReadVerbTests testIncludeDimensionsReportsFramesOfVisiblePanes]' started.
+Test Case '-[BattyUITests.CLIReadVerbTests testIncludeDimensionsReportsFramesOfVisiblePanes]' passed (11.647 seconds).
+Test Case '-[BattyUITests.CLIReadVerbTests testListSessionsAndTabsPrintEveryRecord]' started.
+Test Case '-[BattyUITests.CLIReadVerbTests testListSessionsAndTabsPrintEveryRecord]' passed (4.515 seconds).
+Test Case '-[BattyUITests.CLIReadVerbTests testSessionInfoWithoutFlagReportsTheFocusedSession]' started.
+Test Case '-[BattyUITests.CLIReadVerbTests testSessionInfoWithoutFlagReportsTheFocusedSession]' passed (4.604 seconds).
+Test Case '-[BattyUITests.CLIReadVerbTests testSplitWithoutPaneSplitsTheFocusedPane]' started.
+Test Case '-[BattyUITests.CLIReadVerbTests testSplitWithoutPaneSplitsTheFocusedPane]' passed (8.598 seconds).
+Test Suite 'CLIReadVerbTests' passed at 2026-12-22 15:53:25.285.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 29.364 (29.366) seconds
+Test Suite 'CommandEnterTests' started at 2026-12-22 15:53:25.285.
+Test Case '-[BattyUITests.CommandEnterTests testCommandReturnRunsCommandAtShellPrompt]' started.
+Test Case '-[BattyUITests.CommandEnterTests testCommandReturnRunsCommandAtShellPrompt]' passed (8.599 seconds).
+Test Suite 'CommandEnterTests' passed at 2026-12-22 15:53:33.886.
+	 Executed 1 test, with 0 failures (0 unexpected) in 8.599 (8.600) seconds
+Test Suite 'GitStatusWorktreeTests' started at 2026-12-22 15:53:33.886.
+Test Case '-[BattyUITests.GitStatusWorktreeTests testAddingAWorktreeUpdatesTheCountWithoutRefreshing]' started.
+Test Case '-[BattyUITests.GitStatusWorktreeTests testAddingAWorktreeUpdatesTheCountWithoutRefreshing]' passed (8.557 seconds).
+Test Case '-[BattyUITests.GitStatusWorktreeTests testPaneOnALinkedWorktreeMarksThatWorktreeCurrent]' started.
+Test Case '-[BattyUITests.GitStatusWorktreeTests testPaneOnALinkedWorktreeMarksThatWorktreeCurrent]' passed (9.050 seconds).
+Test Case '-[BattyUITests.GitStatusWorktreeTests testPaneOnMainListsAllWorktreesAndMarksMainCurrent]' started.
+Test Case '-[BattyUITests.GitStatusWorktreeTests testPaneOnMainListsAllWorktreesAndMarksMainCurrent]' passed (11.097 seconds).
+Test Case '-[BattyUITests.GitStatusWorktreeTests testSingleCheckoutHasNoWorktreesGroup]' started.
+Test Case '-[BattyUITests.GitStatusWorktreeTests testSingleCheckoutHasNoWorktreesGroup]' passed (6.504 seconds).
+Test Suite 'GitStatusWorktreeTests' passed at 2026-12-22 15:54:09.095.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 35.207 (35.209) seconds
+Test Suite 'MultiWindowTests' started at 2026-12-22 15:54:09.095.
+Test Case '-[BattyUITests.MultiWindowTests testFileMenuNewWindowOpensSecondWindow]' started.
+Test Case '-[BattyUITests.MultiWindowTests testFileMenuNewWindowOpensSecondWindow]' passed (17.316 seconds).
+Test Case '-[BattyUITests.MultiWindowTests testLayoutsMenuItemFollowsTheKeyWindow]' started.
+Test Case '-[BattyUITests.MultiWindowTests testLayoutsMenuItemFollowsTheKeyWindow]' passed (15.735 seconds).
+Test Case '-[BattyUITests.MultiWindowTests testNewWindowHasIndependentSidebar]' started.
+Test Case '-[BattyUITests.MultiWindowTests testNewWindowHasIndependentSidebar]' passed (7.557 seconds).
+Test Case '-[BattyUITests.MultiWindowTests testShiftCmdNOpensSecondWindow]' started.
+Test Case '-[BattyUITests.MultiWindowTests testShiftCmdNOpensSecondWindow]' passed (4.628 seconds).
+Test Suite 'MultiWindowTests' passed at 2026-12-22 15:54:54.332.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 45.236 (45.237) seconds
+Test Suite 'PhotonSettingsTests' started at 2026-12-22 15:54:54.333.
+Test Case '-[BattyUITests.PhotonSettingsTests testServersSettingsShowsPhotonNotInstalledAndInstallButton]' started.
+/Users/admin/src/Batty/BattyUITests/PhotonSettingsTests.swift:24: error: -[BattyUITests.PhotonSettingsTests testServersSettingsShowsPhotonNotInstalledAndInstallButton] : XCTAssertTrue failed - no PhotonHTTP row in Settings ▸ General
+Test Case '-[BattyUITests.PhotonSettingsTests testServersSettingsShowsPhotonNotInstalledAndInstallButton]' failed (14.886 seconds).
+Test Suite 'PhotonSettingsTests' failed at 2026-12-22 15:55:09.220.
+	 Executed 1 test, with 1 failure (0 unexpected) in 14.886 (14.887) seconds
+Test Suite 'ProjectsOpenTests' started at 2026-12-22 15:55:09.220.
+Test Case '-[BattyUITests.ProjectsOpenTests testCommandPaletteOpenProjectRowPresentsThePicker]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testCommandPaletteOpenProjectRowPresentsThePicker]' passed (11.263 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testCommandPaletteOpenProjectRowPresentsThePickerWithReturn]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testCommandPaletteOpenProjectRowPresentsThePickerWithReturn]' passed (10.024 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testCommandPaletteOpensAProject]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testCommandPaletteOpensAProject]' passed (10.633 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testEveryProjectsEntryPointIsPresent]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testEveryProjectsEntryPointIsPresent]' passed (18.622 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testMissingBackgroundImageOpensAndShowsTheSidebarWarning]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testMissingBackgroundImageOpensAndShowsTheSidebarWarning]' passed (15.315 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenBadgeAndFileMenuCheckMarkFollowTheOpenProject]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenBadgeAndFileMenuCheckMarkFollowTheOpenProject]' passed (33.648 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyOpensAProjectByTypingItsName]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyOpensAProjectByTypingItsName]' passed (12.917 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyOptionReturnOnTheProjectsOwnTabRowOpensAnotherAndReturnJumps]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyOptionReturnOnTheProjectsOwnTabRowOpensAnotherAndReturnJumps]' passed (21.012 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyReturnFindsTheOpenSessionAndOptionReturnOpensAnother]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyReturnFindsTheOpenSessionAndOptionReturnOpensAnother]' passed (33.183 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyShowsTheTrustSheetOnlyAfterItHasClosed]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testOpenQuicklyShowsTheTrustSheetOnlyAfterItHasClosed]' passed (15.041 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testPickerOpensProjectWithGlyphLayoutAndTabTitles]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testPickerOpensProjectWithGlyphLayoutAndTabTitles]' passed (28.375 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testPickerShowsNoOnServerHintWhileOptInOff]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testPickerShowsNoOnServerHintWhileOptInOff]' passed (13.653 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testReturnFocusesTheOpenSessionAndOptionReturnOpensAnother]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testReturnFocusesTheOpenSessionAndOptionReturnOpensAnother]' passed (35.785 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testSidebarOpenProjectButtonPresentsThePickerAndOpensAProject]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testSidebarOpenProjectButtonPresentsThePickerAndOpensAProject]' passed (17.714 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testSidebarOpenProjectButtonWithNoProjectsShowsTheEmptyStateAndOpensTheEditor]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testSidebarOpenProjectButtonWithNoProjectsShowsTheEmptyStateAndOpensTheEditor]' passed (16.029 seconds).
+Test Case '-[BattyUITests.ProjectsOpenTests testUsingTheAppWithoutAProjectsActionNeverCreatesProjectsJson]' started.
+Test Case '-[BattyUITests.ProjectsOpenTests testUsingTheAppWithoutAProjectsActionNeverCreatesProjectsJson]' passed (10.109 seconds).
+Test Suite 'ProjectsOpenTests' passed at 2026-12-22 16:00:12.555.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 303.324 (303.335) seconds
+Test Suite 'RemindersPopoverTests' started at 2026-12-22 16:00:12.556.
+Test Case '-[BattyUITests.RemindersPopoverTests testCancelFromAnUpcomingRowRemovesIt]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testCancelFromAnUpcomingRowRemovesIt]' passed (22.640 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testEditFromAnUpcomingRowOpensTheBarInEditMode]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testEditFromAnUpcomingRowOpensTheBarInEditMode]' passed (25.483 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testEmptyStateOffersNewReminder]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testEmptyStateOffersNewReminder]' passed (12.780 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testFiredReminderShowsUnreadInDueAndRingsTheButton]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testFiredReminderShowsUnreadInDueAndRingsTheButton]' passed (26.543 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testKeysRemindAgainEditAndCancelFromTheList]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testKeysRemindAgainEditAndCancelFromTheList]' passed (40.532 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testMarkAllReadThenClearReadEmptiesDueButKeepsUpcoming]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testMarkAllReadThenClearReadEmptiesDueButKeepsUpcoming]' passed (39.902 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testNewReminderFromTheHeaderOpensTheBar]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testNewReminderFromTheHeaderOpensTheBar]' passed (15.657 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testOpenSessionFromADueRowRemovesItAndKeepsTheFocusedPane]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testOpenSessionFromADueRowRemovesItAndKeepsTheFocusedPane]' passed (41.172 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testOptionCommandRTogglesTheRemindersPopover]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testOptionCommandRTogglesTheRemindersPopover]' passed (13.538 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testOptionCommandRWhileAnotherSheetIsUpDoesNotOpenThePopover]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testOptionCommandRWhileAnotherSheetIsUpDoesNotOpenThePopover]' passed (19.549 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testRemindAgainFromTheRowMovesItToUpcoming]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testRemindAgainFromTheRowMovesItToUpcoming]' passed (32.954 seconds).
+Test Case '-[BattyUITests.RemindersPopoverTests testRemindersButtonOpensThePopoverWithUpcoming]' started.
+Test Case '-[BattyUITests.RemindersPopoverTests testRemindersButtonOpensThePopoverWithUpcoming]' passed (20.480 seconds).
+Test Suite 'RemindersPopoverTests' passed at 2026-12-22 16:05:23.813.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 311.229 (311.257) seconds
+Test Suite 'SessionReminderTests' started at 2026-12-22 16:05:23.813.
+Test Case '-[BattyUITests.SessionReminderTests testCancelRemovesTheBadgeAndNothingFiresLater]' started.
+Test Case '-[BattyUITests.SessionReminderTests testCancelRemovesTheBadgeAndNothingFiresLater]' passed (35.425 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testClosingTheSessionCancelsItsReminder]' started.
+Test Case '-[BattyUITests.SessionReminderTests testClosingTheSessionCancelsItsReminder]' passed (33.133 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testCommandDigitChoosesItsRowWithTheTypedText]' started.
+Test Case '-[BattyUITests.SessionReminderTests testCommandDigitChoosesItsRowWithTheTypedText]' passed (14.198 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testEditModeKeepsTheDueTimeAndUpdatesTheText]' started.
+Test Case '-[BattyUITests.SessionReminderTests testEditModeKeepsTheDueTimeAndUpdatesTheText]' passed (20.733 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testEscapeClosesTheBarAndSetsNothing]' started.
+Test Case '-[BattyUITests.SessionReminderTests testEscapeClosesTheBarAndSetsNothing]' passed (10.749 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testFiredReminderStaysOutOfTheFeedAndMarksTheSidebarRow]' started.
+Test Case '-[BattyUITests.SessionReminderTests testFiredReminderStaysOutOfTheFeedAndMarksTheSidebarRow]' passed (31.927 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testPaletteRemindMeSwapsIntoTheBar]' started.
+Test Case '-[BattyUITests.SessionReminderTests testPaletteRemindMeSwapsIntoTheBar]' passed (12.454 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testPickDateAndTimeSetsTheReminder]' started.
+Test Case '-[BattyUITests.SessionReminderTests testPickDateAndTimeSetsTheReminder]' passed (10.871 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testPickerSetButtonIsRightOfBack]' started.
+Test Case '-[BattyUITests.SessionReminderTests testPickerSetButtonIsRightOfBack]' passed (9.649 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testRemindMeFromContextMenuShowsPendingBadge]' started.
+Test Case '-[BattyUITests.SessionReminderTests testRemindMeFromContextMenuShowsPendingBadge]' passed (14.339 seconds).
+Test Case '-[BattyUITests.SessionReminderTests testRemoveReminderRowCancelsIt]' started.
