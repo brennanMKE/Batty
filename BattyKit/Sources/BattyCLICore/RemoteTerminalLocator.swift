@@ -19,7 +19,7 @@ public nonisolated struct ProcessEntry: Equatable, Sendable {
 /// Finds the terminal Belfry shows by walking from a process to its parents.
 /// `/dev/tty` alone isn't enough: an agent's shell often has no terminal, or
 /// has a private one whose output the agent captures. The outermost terminal
-/// below `belfry-host` is the one on screen.
+/// below Belfry's server program is the one on screen.
 public nonisolated enum RemoteTerminalLocator {
     public struct Location: Equatable, Sendable {
         /// Nil when no process on the way has a terminal.
@@ -36,6 +36,10 @@ public nonisolated enum RemoteTerminalLocator {
 
     static let maxSteps = 64
 
+    /// Matched whole against `p_comm`, which holds at most 16 characters
+    /// (`MAXCOMLEN`): a longer name arrives cut and must be listed cut.
+    static let belfryPrograms: Set<String> = ["belfry-host", "belfry-host-beta"]
+
     /// No default table, so a test can never find the runner's own terminal.
     public static func locate(from start: pid_t, table: (pid_t) -> ProcessEntry?) -> Location {
         var outermost: String?
@@ -46,7 +50,7 @@ public nonisolated enum RemoteTerminalLocator {
         for step in 0..<maxSteps {
             guard pid > 1, let entry = table(pid) else { break }
             let name = entry.name.lowercased()
-            if name == "belfry-host" { break }
+            if belfryPrograms.contains(name) { break }
             if name == "tmux" { tmux = true }
             if name == "screen" || name.hasPrefix("screen-") { screen = true }
             if step == 0 { own = entry.device }
