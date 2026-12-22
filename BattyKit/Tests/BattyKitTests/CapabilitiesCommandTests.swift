@@ -1,5 +1,6 @@
 // CapabilitiesCommandTests.swift
 
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 import Testing
@@ -199,7 +200,7 @@ struct CapabilitiesCommandTests {
         let verbs = try #require(raw["verbs"] as? [[String: Any]])
         // #0402: `inputSchema`/`annotations` are additive; `{name, abstract,
         // aliases}` (#0384) is untouched.
-        #expect(Set(verbs[0].keys) == ["name", "abstract", "aliases", "inputSchema", "annotations"])
+        #expect(Set(verbs[0].keys) == ["name", "abstract", "aliases", "inputSchema", "annotations", "remoteTerminal"])
         let exitCodes = try #require(raw["exitCodes"] as? [[String: Any]])
         #expect(Set(exitCodes[0].keys) == ["code", "meaning"])
     }
@@ -236,6 +237,21 @@ struct CapabilitiesCommandTests {
         let json = try #require(String(data: data, encoding: .utf8))
         #expect(!json.contains("agent skill"))
         #expect(!json.contains("git clone"))
+    }
+
+    @Test func plainTextMarksVerbsOnlyInARemoteTerminal() {
+        let payload = CapabilitiesCommand.buildPayload()
+        let usual = CapabilitiesCommand.plainTextSummary(payload)
+        #expect(!usual.contains("(refused here)"))
+        #expect(!usual.contains("(acts on "))
+        let remote = CapabilitiesCommand.plainTextSummary(payload, remote: BelfryTerminalContext(terminalID: "t-1", host: "cameron"), own: .beta)
+        let lines = remote.components(separatedBy: "\n")
+        #expect(lines.contains { $0.hasPrefix("  pane split (refused here) — ") })
+        #expect(lines.contains { $0.hasPrefix("  id (alias: whoami) (refused here) — ") })
+        #expect(lines.contains { $0.hasPrefix("  status (acts on Batty Beta on cameron) — ") })
+        #expect(lines.contains { $0.hasPrefix("  notify — ") })
+        #expect(lines.contains { $0.hasPrefix("  capabilities — ") })
+        #expect(remote.replacingOccurrences(of: " (refused here)", with: "").replacingOccurrences(of: " (acts on Batty Beta on cameron)", with: "") == usual)
     }
 
     @Test func agentNotesReachTheVerbPayload() throws {

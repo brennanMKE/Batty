@@ -85,14 +85,14 @@ public nonisolated enum AgentContextNote {
         ]
     }
 
-    /// The note for a remote terminal Belfry spawned: this CLI drives the
-    /// server's app, not the Batty the user is looking at.
+    /// The note for a remote terminal Belfry spawned: this CLI
+    /// can't reach the Batty the user is looking at, except with `notify`.
     public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
         let host = context.hostLabel
         let app = own.appProductName
         return [
             "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user sees it in Batty on another Mac.",
-            "`\(cliName)` and its tools control \(app) on \(host), not the user's Batty: nothing they open or show appears where the user is looking. Use them only when the user asks for \(app) on \(host); they don't start it there.",
+            "`\(cliName)` can't reach the user's Batty from here, so most of its commands are refused; `\(cliName) capabilities` says which. `\(cliName) server` uses \(app) on \(host), if it runs there: only when the user asks for that.",
             "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Remote and Open on set to \(host).",
             "But `\(cliName) notify` reaches the user's Mac.",
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if that CLI is installed.",
@@ -112,40 +112,6 @@ public nonisolated enum AgentContextNote {
         "batty: \(own.appProductName) isn't running on \(context.hostLabel), and a remote terminal doesn't start it; open it on \(context.hostLabel) if you meant that Mac"
     }
 
-    public enum RemoteRefusedCommand: Sendable {
-        case list
-        case background
-        case projectCreate(fromSession: Bool)
-        case projectEdit(fromSession: Bool)
-    }
-
-    public static func remoteRefusalMessage(_ command: RemoteRefusedCommand, context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
-        let cli = own.cliCommandName
-        let host = context.hostLabel
-        switch command {
-        case .list:
-            return "batty: `\(cli) list` is refused in a remote terminal on \(host): it would list \(own.appProductName)'s Sessions on \(host), not the ones the user is looking at in Batty on another Mac"
-        case .background:
-            return "batty: `\(cli) background` is refused in a remote terminal on \(host): backgrounds belong to the Batty the user is looking at on another Mac; set them there (Set Session Background…, a Pane's gear in the sidebar, or a Tab's Background…)"
-        case let .projectCreate(fromSession):
-            let verb = fromSession ? "project create --from-session" : "project create"
-            let reason = fromSession
-                ? "it would save a Session of \(own.appProductName) on \(host), not the one the user is looking at"
-                : "the Project would belong to \(own.appProductName) on \(host), not to the Batty the user is looking at"
-            return "batty: `\(cli) \(verb)` is refused in a remote terminal on \(host): \(reason). Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a Project), check that Remote and Open on are \(host) and Remote folder is this Session's folder there, and click Save."
-        case .projectEdit(fromSession: true):
-            return "batty: `\(cli) project edit --from-session` is refused in a remote terminal on \(host): it would replace the layout of a Project on \(host) with a Session of \(own.appProductName) there, not the one the user is looking at. Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save."
-        case .projectEdit(fromSession: false):
-            return "batty: `\(cli) project edit` is refused in a remote terminal on \(host): it would change a Project of \(own.appProductName) on \(host), not one in the Batty the user is looking at. Ask the user to choose File > Open Project > Projects… in Batty on their Mac, select the Project, make the change and click Save."
-        }
-    }
-
-    /// No default environment, so a test can never read the runner's own.
-    public static func remoteRefusal(_ command: RemoteRefusedCommand, environment: [String: String], own: ServiceNames.Variant = ServiceNames.current) -> String? {
-        guard case let .remoteTerminal(context) = resolve(environment: environment, own: own) else { return nil }
-        return remoteRefusalMessage(command, context: context, own: own)
-    }
-
     /// `batty ping`'s line; outside a remote terminal it is the historical text.
     public static func pingLine(reachable: Bool, message: String?, environment: [String: String], own: ServiceNames.Variant = ServiceNames.current) -> String {
         guard case let .remoteTerminal(context) = resolve(environment: environment, own: own) else {
@@ -156,10 +122,6 @@ public nonisolated enum AgentContextNote {
         guard reachable else { return "\(head) is unreachable (remote terminal)" }
         let line = "\(head) is reachable (remote terminal: not the Batty the user is looking at on another Mac)"
         return message.map { "\(line) — \($0)" } ?? line
-    }
-
-    public static func remoteIDMessage(context: BelfryTerminalContext) -> String {
-        "batty: this is a remote terminal on \(context.hostLabel) (BELFRY_TERMINAL_ID \(context.terminalID)), not a Batty Pane, so it has no Batty ids"
     }
 
     public struct Payload: Codable, Equatable, Sendable {

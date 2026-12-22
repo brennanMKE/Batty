@@ -714,8 +714,50 @@ nonisolated extension MCPServerTests {
         }
     }
 
-    @Test func enableProjectsInARemoteTerminalReturnsNoFromSessionHint() async throws {
-        #expect(try await enableProjectsHints(environment: AgentContextNoteRemoteRefusalTests.belfry) == [])
+    @Test func enableProjectsInARemoteTerminalIsRefused() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), environment: AgentContextNoteRemoteRefusalTests.belfry) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["projects"]}"#)
+            let reply = try await harness.reply("enable projects")
+            #expect(reply["id"] == .int(1))
+            #expect(reply["result"]?["isError"] == .bool(true))
+            #expect(text(reply) == "invalid arguments: argument \"enable\" must be one of: servers")
+        }
+    }
+
+    @Test func toolsListInARemoteTerminal() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), environment: AgentContextNoteRemoteRefusalTests.belfry) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            let listed = names(try await harness.reply("tools/list")["result"]?["tools"])
+            #expect(Set(listed) == ["capabilities", "ping", "status", "notify", "batty_tools"])
+            callBattyTools(harness, id: 2, "{}")
+            guard case let .array(groups)? = try json(try await harness.reply("batty_tools"))["groups"] else {
+                Issue.record("no groups")
+                return
+            }
+            #expect(groups.compactMap { $0["name"]?.stringValue } == ["servers"])
+            callBattyTools(harness, id: 3, #"{"enable":["servers"]}"#)
+            _ = try await harness.reply("list_changed")
+            let body = try json(try await harness.reply("enable servers"))
+            #expect(Set(names(body["tools"])) == Set(MCPToolGroup.membership[.servers] ?? []))
+            #expect(body["hints"] == .array([]))
+        }
+    }
+
+    @Test func anUnlistedToolStillRunsAndReturnsItsRefusal() async throws {
+        let refusal = try #require(RemoteVerbTable.refusalMessage(path: "list", context: RemoteVerbTableTests.context))
+        let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: 1, stdout: "", stderr: refusal + "\n"))
+        try await MCPHarness.withHarness(runner: runner, environment: AgentContextNoteRemoteRefusalTests.belfry) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list","arguments":{}}}"#)
+            let direct = try await harness.reply("tools/call list")
+            callBattyTools(harness, id: 2, #"{"call":"list"}"#)
+            let routed = try await harness.reply("batty_tools call list")
+            for reply in [direct, routed] {
+                #expect(reply["result"]?["isError"] == .bool(true))
+                #expect(text(reply)?.contains(refusal) == true)
+                #expect(text(reply)?.contains("a verb refused in a remote terminal") == true)
+            }
+            #expect(runner.calls.withLock { $0 }.count == 2)
+        }
     }
 
     @Test(arguments: [[:], inBatty, inBatty.merging(AgentContextNoteRemoteRefusalTests.belfry) { $1 }])

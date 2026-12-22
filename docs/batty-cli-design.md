@@ -20,6 +20,10 @@ command exists. For the exact as-built surface, use `docs/batty-cli-install.md`,
 
 These shape everything; the action list is secondary.
 
+**A new verb needs an entry in `RemoteVerbTable`** (`BattyCLICore`), which says
+what it does in a remote terminal: `client`, `host`, `local` or `refused`. A
+verb without one is refused there, and `RemoteVerbTableTests` fails.
+
 ### 1.1 Grammar: `batty <noun> <verb> [args]`
 All three converge on noun-verb (`herdr pane split`, `supacode surface split`;
 cmux uses flat aliases like `new-split` over a `surface.split` socket method).

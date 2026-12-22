@@ -50,7 +50,6 @@ nonisolated struct CodexConfigBlockTests {
     @Test func forwardedVariablesDetectARemoteTerminal() {
         let environment = environmentUnderCodex(Self.belfry)
         #expect(AgentContextNote.resolve(environment: environment) == .remoteTerminal(BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")))
-        #expect(AgentContextNote.remoteRefusal(.projectCreate(fromSession: true), environment: environment) != nil)
     }
 
     @Test func forwardedVariablesKeepABattyPaneInBatty() {

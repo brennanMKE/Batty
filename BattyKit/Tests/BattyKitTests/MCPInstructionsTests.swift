@@ -15,6 +15,10 @@ struct MCPInstructionsTests {
         MCPToolListing(catalog: catalog, loaded: [])
     }
 
+    static func remote(_ catalog: MCPToolCatalog, all: Bool) -> MCPToolListing {
+        MCPToolListing(catalog: catalog, loaded: all ? Set(MCPToolGroup.allCases) : [], remoteTerminal: true)
+    }
+
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
         MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
     }
@@ -175,7 +179,7 @@ struct MCPInstructionsTests {
                 inputSchema: CapabilitiesInputSchemaPayload(
                     properties: properties, required: verb.inputSchema.required,
                     conflicts: verb.inputSchema.conflicts),
-                annotations: verb.annotations)
+                annotations: verb.annotations, remoteTerminal: verb.remoteTerminal)
         }
         return MCPToolCatalog(payload: CapabilitiesPayload(
             cliVersion: full.cliVersion, verbs: verbs,
@@ -335,7 +339,7 @@ extension MCPInstructionsTests {
     ]
 
     @Test func remoteTerminalInstructionsNameTheHostAndNoPane() {
-        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
+        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(), all: true), cliName: "batty-beta", own: .beta)
         #expect(text.contains("remote terminal"))
         #expect(text.contains("cameron"))
         #expect(text.contains("Batty Beta"))
@@ -343,49 +347,55 @@ extension MCPInstructionsTests {
         #expect(!text.contains("act on this Pane"))
     }
 
-    @Test(arguments: [false, true])
-    func remoteTerminalInstructionsStayUnder1800Characters(allGroups: Bool) {
-        let listing = allGroups ? Self.all(catalog()) : Self.core(catalog())
+    /// Measured 1,015 and 950 characters.
+    @Test(arguments: [(false, 1_100), (true, 1_000)])
+    func remoteTerminalInstructionsStayWithinTheirBudget(allGroups: Bool, budget: Int) {
+        let listing = Self.remote(catalog(), all: allGroups)
         let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
-        #expect(text.count < 1800, "\(text.count) characters")
+        #expect(text.count <= budget, "\(text.count) characters")
     }
 
     @Test(arguments: [false, true])
     func remoteTerminalInstructionsLeaveOutHostHints(allGroups: Bool) {
-        let listing = allGroups ? Self.all(catalog()) : Self.core(catalog())
+        let listing = Self.remote(catalog(), all: allGroups)
         let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
-        for absent in ["from-session", "background_list", "pane_split", "list panes", "server_serve"] {
+        for absent in ["from-session", "background_list", "pane_split", "list panes", "server_serve", "Tools not in your list", "projects, bells"] {
             #expect(!text.contains(absent), "\(absent)")
         }
         #expect(text.contains("Save Session as Project…"))
-        #expect(text.contains("`capabilities` lists them all."))
+        #expect(text.contains("`capabilities` lists every verb; its `remoteTerminal` says which work here."))
         let groups = listing.unloadedGroups.map(\.rawValue)
         #expect(groups.isEmpty == allGroups)
-        #expect(text.contains("(`enable`): \(groups.joined(separator: ", ")). ") == !allGroups)
+        #expect(groups == (allGroups ? [] : ["servers"]))
+        #expect(text.hasSuffix("(`enable`): servers.") == !allGroups)
     }
 
     @Test(arguments: MCPToolGroup.allCases)
     func remoteTerminalGroupHintsAreEmpty(group: MCPToolGroup) {
-        #expect(MCPInstructions.groupHints(for: group, listing: Self.core(catalog()), remoteTerminal: true).isEmpty)
+        #expect(MCPInstructions.groupHints(for: group, listing: Self.remote(catalog(), all: false), remoteTerminal: true).isEmpty)
     }
 
     @Test func remoteTerminalInstructionsHintNotifyOnly() {
-        let hints = MCPInstructions.applicableHints(listing: Self.core(catalog()), remoteTerminal: true)
+        let hints = MCPInstructions.applicableHints(listing: Self.remote(catalog(), all: false), remoteTerminal: true)
         #expect(hints.map(\.tools) == [["notify"]])
-        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.core(catalog()), cliName: "batty-beta", own: .beta)
+        let everyListing = Self.remote(catalog(), all: true)
+        for hint in MCPInstructions.applicableHints(listing: everyListing, remoteTerminal: true) {
+            #expect(hint.tools.allSatisfy(everyListing.isListed))
+        }
+        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(), all: false), cliName: "batty-beta", own: .beta)
         #expect(text.contains("- Attention: `notify` with `title`; it rings on the Mac showing this terminal. Don't pass `tab`."))
         #expect(!text.contains("bell_list"))
     }
 
     @Test func remoteTerminalInstructionsPointAtBelfryContext() {
-        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
+        let text = MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(), all: true), cliName: "batty-beta", own: .beta)
         #expect(text.contains("belfry context"))
     }
 
     @Test(arguments: [false, true])
     func remoteTerminalBacktickedNamesAreKnown(allGroups: Bool) {
         let catalog = catalog()
-        let listing = allGroups ? Self.all(catalog) : Self.core(catalog)
+        let listing = Self.remote(catalog, all: allGroups)
         let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
         let known = Set(catalog.tools.map(\.name)).union(catalog.tools.flatMap { $0.verb.inputSchema.properties.keys }).union(Self.battyToolsNames)
         let parts = text.components(separatedBy: "`")

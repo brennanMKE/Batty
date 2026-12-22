@@ -168,7 +168,11 @@ actor MCPServer {
         ])
     }
 
-    private var listing: MCPToolListing { MCPToolListing(catalog: catalog, loaded: loadedGroups) }
+    private var listing: MCPToolListing { listing(loaded: loadedGroups) }
+
+    private func listing(loaded: Set<MCPToolGroup>) -> MCPToolListing {
+        MCPToolListing(catalog: catalog, loaded: loaded, remoteTerminal: remoteTerminal)
+    }
 
     /// Any catalog tool runs, listed or not: a host that validates names
     /// client-side reaches unlisted ones through `batty_tools` `call`.
@@ -217,18 +221,19 @@ actor MCPServer {
             return
         }
         guard let enable = fields["enable"] else {
-            let groups = MCPToolGroup.offered(in: catalog).map { group -> MCPJSONValue in
+            let listing = listing
+            let groups = listing.offered.map { group -> MCPJSONValue in
                 .object([
                     "name": .string(group.rawValue),
                     "description": .string(group.description),
-                    "tools": .array(MCPToolGroup.membership[group, default: []].filter { catalog.tool(named: $0) != nil }.map { .string($0) }),
+                    "tools": .array(listing.toolNames(in: group).map { .string($0) }),
                     "loaded": .bool(loadedGroups.contains(group)),
                 ])
             }
             send(result: Self.toolResult(text: Self.prettyJSON(.object(["groups": .array(groups)])), isError: false), id: id, output: output)
             return
         }
-        let offered = MCPToolGroup.offered(in: catalog)
+        let offered = listing.offered
         let allowed = offered.map(\.rawValue)
         guard case let .array(values) = enable else {
             send(result: Self.toolResult(text: "invalid arguments: argument \"enable\" must be an array", isError: true), id: id, output: output)
@@ -247,14 +252,14 @@ actor MCPServer {
         if !added.isEmpty {
             write(.object(["jsonrpc": .string("2.0"), "method": .string("notifications/tools/list_changed")]), output: output)
         }
-        let names = Set(requested.flatMap { MCPToolGroup.membership[$0, default: []] })
+        let names = Set(requested.flatMap(listing.toolNames))
         let tools = catalog.tools.filter { names.contains($0.name) }.map(\.listEntry)
         // Hints come back on every enable, so a host that dropped them recovers.
-        var hintBase = MCPToolListing(catalog: catalog, loaded: loadedGroups.subtracting(requested))
+        var hintBase = listing(loaded: loadedGroups.subtracting(requested))
         var hints: [String] = []
         for group in requested {
             hints += MCPInstructions.groupHints(for: group, listing: hintBase, remoteTerminal: remoteTerminal).map(\.line)
-            hintBase = MCPToolListing(catalog: catalog, loaded: hintBase.loaded.union([group]))
+            hintBase = hintBase.loading([group])
         }
         let result: MCPJSONValue = .object([
             "enabled": .array(requested.map { .string($0.rawValue) }),

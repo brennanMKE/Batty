@@ -27,10 +27,6 @@ struct IDCommand: ParsableCommand {
             fputs(Self.foreignMessage(bundleID: bundleID) + "\n", stderr)
             throw ExitCode.failure
         }
-        if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) {
-            fputs(AgentContextNote.remoteIDMessage(context: context) + "\n", stderr)
-            throw ExitCode.failure
-        }
         switch BattyIdentityContext.resolve() {
         case let .success(context):
             if json {

@@ -18,7 +18,7 @@
     </header>
 
     <main class="prose cli-reference">
-        <p class="meta">Generated from <code>batty capabilities --json</code>, Batty 1.6.3. Machine-readable copy: <a href="capabilities.json">capabilities.json</a>.</p>
+        <p class="meta">Generated from <code>batty capabilities --json</code>, Batty 1.6.5. Machine-readable copy: <a href="capabilities.json">capabilities.json</a>.</p>
         <p>Run <code>batty capabilities --json</code> (<code>batty-beta</code> in Batty Beta) for the exact surface of the build you have installed.</p>
         <h2 id="noun-top-level">Top-level commands</h2>
         <h3 id="verb-new"><code>batty new</code></h3>
@@ -928,7 +928,7 @@
             <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
             <tbody>
                 <tr><td>0</td><td>Success.</td></tr>
-                <tr><td>1</td><td>CLI-side failure — invalid path, malformed id, or a bad option combination.</td></tr>
+                <tr><td>1</td><td>CLI-side failure — invalid path, malformed id, a bad option combination, or a verb refused in a remote terminal.</td></tr>
                 <tr><td>2</td><td>Broker unreachable — agent not registered, or awaiting SMAppService approval.</td></tr>
                 <tr><td>3</td><td>Broker answered but no app endpoint was registered, and the app could not be started.</td></tr>
                 <tr><td>4</td><td>Delivered to the app, which replied with a failure.</td></tr>

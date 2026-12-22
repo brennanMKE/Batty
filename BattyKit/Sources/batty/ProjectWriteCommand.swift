@@ -275,12 +275,8 @@ struct ProjectWriteOptions: ParsableArguments {
     nonisolated func run(
         verb: String, target: String?, noRemote: Bool = false, noShared: Bool = false,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        report: (String) -> Void = { fputs($0 + "\n", stderr) },
         connect: () throws -> NSXPCListenerEndpoint = { try resolveProjectAppEndpoint() }
     ) throws {
-        try AppConnectDance.refuseInRemoteTerminal(
-            verb == XPCVerb.projectCreate ? .projectCreate(fromSession: fromSession) : .projectEdit(fromSession: fromSession),
-            environment: environment, report: report)
         if let message = Self.remoteOptionsError(used: remoteOptionsUsed(noRemote: noRemote), flags: .current) {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
@@ -523,6 +519,14 @@ struct ProjectEditCommand: ParsableCommand {
     nonisolated func run() throws {
         try options.run(verb: XPCVerb.projectEdit, target: target, noRemote: noRemote, noShared: noShared)
     }
+}
+
+extension ProjectCreateCommand: FromSessionCommand {
+    nonisolated var usesFromSession: Bool { options.fromSession }
+}
+
+extension ProjectEditCommand: FromSessionCommand {
+    nonisolated var usesFromSession: Bool { options.fromSession }
 }
 
 extension ProjectCreateCommand: CapabilitiesDescribable {
