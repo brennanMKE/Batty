@@ -91,6 +91,9 @@
 #       agent stand-in in the guest before the build, recordings are kept, and the class's
 #       gate (TEST_RUNNER_BATTY_UI_DEMO) is opened. Used by tools/demo/make-demos.sh.
 #   BATTY_UI_DEMO_SETUP_ONLY=1 stops after the guest setup step (no build, no tests).
+#   BATTY_UI_DEMO_DISPLAY=2400x1600px sets another display size, and
+#   BATTY_UI_DEMO_HIDPI=1200x800 gives the guest a 2x desktop of that point size
+#       (#1031, tools/demo/guest-hidpi.m; tools/demo/make-hero.sh sets both).
 #   BATTY_UI_DEMO_REPOS="owner/repo ..." also clones those GitHub repos (none by default).
 #
 # Run it in the foreground of a shell: a dropped session costs a clone,
@@ -362,6 +365,11 @@ if (( DEMO )); then
   for spec in "$@"; do
     [[ "$spec" == *DemoSceneTests* ]] && DEMO_ENV="TEST_RUNNER_BATTY_UI_DEMO=1"
   done
+  # The hero screenshot scene (#1031) runs only when a filter names it, so a
+  # clip recording of the whole class skips it.
+  for spec in "$@"; do
+    [[ "$spec" == *testHeroShot* ]] && DEMO_ENV="$DEMO_ENV TEST_RUNNER_BATTY_UI_HERO=1"
+  done
 fi
 
 log "Running UI tests in the guest (this runs XCUITest inside the VM only)"
@@ -438,6 +446,7 @@ set +e
 if (( DEMO )); then
   log "Demo mode: guest setup (repos, toolchains, shell) -- network heavy"
   vm_run_guest_step 2700 "
+    export DEMO_HIDPI='${BATTY_UI_DEMO_HIDPI:-}'
     $GUEST_TMO 2600 /bin/zsh $GUEST_BATTY/tools/demo/guest-setup.sh '$GUEST_APP' ${BATTY_UI_DEMO_REPOS:-} < /dev/null 2>&1 | tee $GUEST_RESULTS/demo-setup.log
     exit 0"
   pull_results

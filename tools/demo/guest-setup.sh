@@ -315,5 +315,59 @@ else
   FAILED+=("tool:agent-standin")
 fi
 
+# --- Hero screenshot (#1031): six Project folders, the agent text and the load --------
+
+hero_repo() {
+  local name="$1" title="$2" dest="$DEV/demo/$1"
+  if [[ -d "$dest/.git" ]]; then log "demo/$name already present"; return 0; fi
+  mkdir -p "$dest"
+  print -r -- "# $title" > "$dest/README.md"
+  if (cd "$dest" && git init -q && git add -A && git commit -qm "Initial commit"); then
+    log "created demo/$name"
+  else
+    FAILED+=("local:$name")
+  fi
+}
+
+hero_repo storefront "Storefront"
+hero_repo payments-api "Payments API"
+hero_repo mobile-app "Mobile App"
+hero_repo docs-site "Docs Site"
+hero_repo infrastructure "Infrastructure"
+hero_repo design-tokens "Design Tokens"
+
+if cp "${0:A:h}/hero-agent.sh" "$BIN/hero-agent" && chmod +x "$BIN/hero-agent" \
+   && cp "${0:A:h}/hero-load.mjs" "$BIN/hero-load.mjs"; then
+  log "hero-agent and hero-load -> $BIN"
+else
+  FAILED+=("tool:hero")
+fi
+
+# DEMO_HIDPI=<W>x<H>: a 2x desktop of that point size, from a virtual display that lives as
+# long as this launchd agent (see guest-hidpi.m); a 1x desktop of that size if that fails.
+if [[ -n "${DEMO_HIDPI:-}" ]]; then
+  hidpi_log="$HOME/.demo-hidpi.log" hidpi_plist="$HOME/.demo-hidpi.plist"
+  rm -f "$hidpi_log"
+  if bounded 120 /usr/bin/xcrun clang -fobjc-arc -framework Foundation -framework CoreGraphics \
+       "${0:A:h}/guest-hidpi.m" -o "$BIN/guest-hidpi"; then
+    cat > "$hidpi_plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>demo.hidpi</string>
+<key>ProgramArguments</key><array><string>$BIN/guest-hidpi</string><string>serve</string><string>${DEMO_HIDPI%x*}</string><string>${DEMO_HIDPI#*x}</string></array>
+<key>RunAtLoad</key><true/>
+<key>StandardOutPath</key><string>$hidpi_log</string>
+<key>StandardErrorPath</key><string>$hidpi_log</string>
+</dict></plist>
+PLIST
+    bounded 20 /bin/launchctl bootstrap "gui/$(id -u)" "$hidpi_plist"
+    for _ in {1..90}; do grep -q '^result:' "$hidpi_log" 2>/dev/null && break; sleep 1; done
+  fi
+  [[ -f "$hidpi_log" ]] && while IFS= read -r l; do log "display: $l"; done < "$hidpi_log"
+  log "display: seen by a new process: $("$BIN/guest-hidpi" show 2>&1)"
+  grep -q '^result: 2x' "$hidpi_log" 2>/dev/null || FAILED+=("hidpi:$DEMO_HIDPI")
+fi
+
 log "done. failures: ${FAILED[*]:-none}"
 exit 0

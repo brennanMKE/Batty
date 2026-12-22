@@ -177,8 +177,18 @@ Pulled from the repo's `Artwork/` directory:
 | `batty-icon.png`      | `Artwork/AppIcon.png` |
 | `batty-icon-glow.png` | `Artwork/AppIcon-glow1.png` |
 | `batty-logo.png`      | `Artwork/BattyLogo.png` |
-| `batty-social.png`    | The user's social image, 1280x640; the home page's link preview (`og:image`). Not from `Artwork/` |
-| `batty-agents.jpg`    | The frame at 17 s of `demo/03-agents.mp4`, cropped; the home page and repo README screenshot |
+| `batty-projects-icons.jpg` | The home page picture with the symbols-only Sidebar, 1800x1155; also the repo README screenshot |
+| `batty-projects-names.jpg` | The same window with Session names, same size; the home page's other option |
+| `batty-projects-phone.jpg` | A narrower window, 880x1020, shown on screens up to 600 px wide |
+| `batty-social-projects.jpg` | 1280x640; the home page's link preview (`og:image`) |
+| `batty-social.png`    | The user's earlier social image, 1280x640. Unused by the site; kept until GitHub's social preview, which the user uploads by hand, is replaced |
+
+The four `*projects*` images come from `tools/demo/make-hero.sh` (#1031). To retake them,
+commit, then from a tree with the released app code run `tools/demo/make-hero.sh record`
+(Tart VM only), pick frames with the same background strength from
+`build/demo/hero-<run-id>/`, and run
+`tools/demo/make-hero.sh build <icons.png> <names.png> <phone.png>`. Give a changed picture a
+new file name if the old one is already deployed.
 
 Screenshots (`assets/screenshots/*.png`) are user-curated — capture
 them with Cmd-Shift-4 against a real Batty window before each release.

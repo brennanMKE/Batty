@@ -439,3 +439,52 @@ footer nav a {
     .bg-viewer-nav { top: auto; bottom: 16px; margin-top: 0; }
     .bg-viewer-bar { left: 72px; right: 72px; bottom: 20px; flex-direction: column; gap: 2px; text-align: center; }
 }
+
+/* Home page picture: a no-JavaScript switch between two versions of one window.
+   The hidden version keeps its place, so nothing moves, and it stays out of the
+   accessibility tree. Phones get one picture of a narrower window. */
+.switcher { text-align: center; }
+.switcher .seg {
+    position: relative;
+    display: inline-flex;
+    margin: 0 0 16px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-card);
+}
+.switcher legend,
+.switcher input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    opacity: 0;
+}
+.switcher label {
+    padding: 6px 20px;
+    border-radius: 7px;
+    font-size: 14px;
+    color: var(--fg-muted);
+    cursor: pointer;
+}
+.switcher input:checked + label { background: var(--accent-strong); color: #15121f; font-weight: 600; }
+.switcher input:focus-visible + label { outline: 2px solid #fff; outline-offset: 2px; }
+.switcher .stack { display: grid; }
+.switcher .stack img { grid-area: 1 / 1; transition: opacity .2s, visibility .2s; }
+.switcher .n,
+.switcher:has(#v-names:checked) .i { opacity: 0; visibility: hidden; }
+.switcher:has(#v-names:checked) .n { opacity: 1; visibility: visible; }
+.switcher .stack .p,
+.switcher .narrow { display: none; }
+@media (max-width: 600px) {
+    .switcher .seg,
+    .switcher .stack .i,
+    .switcher .stack .n,
+    .switcher .wide { display: none; }
+    .switcher .stack .p { display: block; }
+    .switcher .narrow { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) { .switcher .stack img { transition: none; } }

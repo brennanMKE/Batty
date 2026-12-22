@@ -705,6 +705,14 @@ Node LTS in `~/.local/node`, an empty `~/.claude`, the agent stand-in as `~/.loc
 `BATTY_UI_DEMO_SETUP_ONLY=1` stops after the setup step; `BATTY_UI_DEMO_REPOS="owner/repo ..."`
 also clones those repos. See issue #0505 "Gotchas" for what the guest needed.
 
+`tools/demo/make-hero.sh record` (#1031) uses the same mode for the website screenshot, with the
+filter `BattyUITests/DemoSceneTests/testHeroShot`. Only that filter opens the scene's own gate
+(`TEST_RUNNER_BATTY_UI_HERO=1`). It also sets `BATTY_UI_DEMO_DISPLAY=2400x1600px` and
+`BATTY_UI_DEMO_HIDPI=1200x800`. The guest's own display offers no 2x mode at any size, so the setup
+step compiles `tools/demo/guest-hidpi.m`, which adds a 2x virtual display and mirrors the guest's
+display to it; if that fails it selects a 1x mode of the same size. The `display:` lines in
+`demo-setup.log` say which one the run got.
+
 ## Sparkle update runner (#0715)
 
 `tools/run-sparkle-update-vm.sh` checks the #0696 goal: a Sparkle update must

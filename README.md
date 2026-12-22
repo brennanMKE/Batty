@@ -4,9 +4,9 @@
 
 Run Claude Code, Codex and your own shells side by side, on this Mac or your other computers. Built on [Ghostty](https://github.com/ghostty-org/ghostty). Free, no account, no telemetry.
 
-![A Batty window with two Panes. On the left, an agent has been asked to run the tests. On the right, the tests have passed. The Bell Feed lists the finished command.](website/assets/batty-agents.jpg)
+![Batty with six Projects shown as colored icons in the sidebar, an agent working over a picture of the Golden Gate Bridge, System Metrics and a second agent.](website/assets/batty-projects-icons.jpg)
 
-*An agent runs the tests in a split, and the Bell Feed says when they finish. The agent shown is a demo script.*
+*Six Projects, two agents and live System Metrics. Switch the sidebar between icons and names with ⌥⌘B. The agents shown are demo scripts.*
 
 **[Download Batty](https://batty.sstools.co)**. The same notarized DMG is attached to each [GitHub release](https://github.com/brennanMKE/Batty/releases).
 

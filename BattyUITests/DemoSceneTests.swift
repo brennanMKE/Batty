@@ -134,25 +134,25 @@ nonisolated final class DemoSceneTests: ProjectsUITestCase {
     /// the guest's banners and connects the CLI. Everything before the
     /// scene's `start` cue is trimmed away.
     @MainActor
-    private func launchScene(_ name: String, projects: [[String: Any]]? = nil, theme: String? = "Adventure Time", environment: [String: String] = [:]) throws -> XCUIApplication {
+    private func launchScene(_ name: String, projects: [[String: Any]]? = nil, theme: String? = "Adventure Time", environment: [String: String] = [:], extraArguments: [String] = [], minimumWidth: CGFloat = 1500) throws -> XCUIApplication {
         clip = name
         preexec = BattyUITestHarness.sentinelPath(named: "preexec")
         var script: [[String: Any]] = []
         if let theme { script.append(["intent": "applyTheme", "name": theme]) }
-        let (app, _) = try launchApp(projects: projects ?? [], script: script, extraEnvironment: environment.merging(["DEMO_PREEXEC_FILE": preexec]) { current, _ in current })
+        let (app, _) = try launchApp(projects: projects ?? [], script: script, extraArguments: extraArguments, extraEnvironment: environment.merging(["DEMO_PREEXEC_FILE": preexec]) { current, _ in current })
         dismissBanners(in: app)
-        zoomWindow(in: app)
+        zoomWindow(in: app, minimumWidth: minimumWidth)
         return app
     }
 
     @MainActor
-    private func zoomWindow(in app: XCUIApplication) {
+    private func zoomWindow(in app: XCUIApplication, minimumWidth: CGFloat) {
         let window = app.menuBars.firstMatch.menuBarItems["Window"]
         guard window.waitForExistence(timeout: 5) else { return note("no Window menu") }
         window.click()
         let zoom = window.menus.firstMatch.menuItems["Zoom"]
         if zoom.waitForExistence(timeout: 3) { zoom.click() } else { closeMenus(app) }
-        _ = waitFor({ app.windows.firstMatch.frame.width > 1500 }, timeout: 5)
+        _ = waitFor({ app.windows.firstMatch.frame.width > minimumWidth }, timeout: 5)
         note("window \(Int(app.windows.firstMatch.frame.width))x\(Int(app.windows.firstMatch.frame.height))")
     }
 
@@ -624,5 +624,257 @@ nonisolated final class DemoSceneTests: ProjectsUITestCase {
         }
         beat(2.5)
         mark("end", "end")
+    }
+
+    // MARK: - Hero screenshot (#1031)
+
+    private struct HeroProject {
+        let name: String
+        let slug: String
+        let symbol: String
+        let color: Int
+    }
+
+    private static let heroProjects = [
+        HeroProject(name: "Storefront", slug: "demo/storefront", symbol: "cart.fill", color: 1),
+        HeroProject(name: "Payments API", slug: "demo/payments-api", symbol: "creditcard.fill", color: 2),
+        HeroProject(name: "Mobile App", slug: "demo/mobile-app", symbol: "iphone", color: 8),
+        HeroProject(name: "Docs Site", slug: "demo/docs-site", symbol: "book.fill", color: 7),
+        HeroProject(name: "Infrastructure", slug: "demo/infrastructure", symbol: "server.rack", color: 6),
+        HeroProject(name: "Design Tokens", slug: "demo/design-tokens", symbol: "paintpalette.fill", color: 3),
+    ]
+
+    /// Image opacities to photograph, in percent, and the frames taken of each view.
+    private static let heroOpacities = [80, 100]
+    private static let heroFrames = 4
+
+    /// "Golden Gate from Battery Spencer" from the San Francisco Background Set, as exported
+    /// into the guest. `--background-set` needs the catalog, which a fresh guest hasn't loaded.
+    private static let heroImage = "\(home)/src/Batty/website/backgrounds/san-francisco/04-golden-gate-battery-spencer.png"
+
+    /// The website and README screenshot, taken with `tools/demo/make-hero.sh record`. It
+    /// attaches `hero.<symbols|names|phone>.o<opacity>.<n>` PNGs and `hero.info.json`. Not a
+    /// clip: it has its own gate, so recording the whole class skips it.
+    @MainActor
+    func testHeroShot() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BATTY_UI_HERO"] == "1", "testHeroShot runs only when tools/run-ui-tests-vm.sh is given its name in demo mode")
+
+        let readyDirectory = try makeDirectory("hero-ready")
+        let app = try launchScene(
+            "hero",
+            projects: Self.heroProjects.map(heroRecord),
+            theme: nil,
+            environment: ["DEMO_HERO_READY_DIR": readyDirectory.path],
+            extraArguments: ["-co.sstools.Batty.fontSize", "15", "-co.sstools.Batty.systemNotifications", "NO", "-AppleShowScrollBars", "WhenScrolling"],
+            minimumWidth: 1100
+        )
+        defer { app.terminate() }
+
+        let launchSessions = BattyCLI.topology()?.sessions.map(\.id) ?? []
+        var sessionIDs: [String: UUID] = [:]
+        for project in Self.heroProjects {
+            BattyCLI.runExpectingSuccess(["project", "open", project.name, "--json"])
+            sessionIDs[project.name] = try XCTUnwrap(waitForSessions(named: project.name).first).id
+        }
+        for id in launchSessions { closeSession(id) }
+        for project in Self.heroProjects { waitForRowIcon(project.name, project.symbol, in: app) }
+
+        let infrastructure = try XCTUnwrap(sessionIDs["Infrastructure"].flatMap { BattyCLI.topology()?.session($0) })
+        let load = try XCTUnwrap(BattyCLI.runExpectingSuccess([
+            "pane", "split", "--pane", infrastructure.focusedPaneID.uuidString,
+            "--command", "\(Self.home)/.local/bin/node \(Self.home)/.local/bin/hero-load.mjs",
+        ]).ids.last, "the load Pane printed no id")
+        defer { BattyCLI.closeFixturePane(load) }
+
+        let storefrontID = try XCTUnwrap(sessionIDs["Storefront"])
+        BattyUITestHarness.sessionRow(named: "Storefront", in: app).click()
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == storefrontID }, "Storefront was not selected")
+        let panes = try XCTUnwrap(BattyCLI.topology()?.session(storefrontID)).panes
+        XCTAssertEqual(panes.map(\.kind), ["terminal", "system-metrics", "terminal"])
+        let (main, metrics, docs) = (panes[0].id, panes[1].id, panes[2].id)
+
+        BattyCLI.runExpectingSuccess(["background", "apply", "--pane", main.uuidString, "--opacity", String(Self.heroOpacities[0]), "--background-file", Self.heroImage])
+        for (pane, agent) in [(docs, "docs"), (main, "checkout")] { runHeroAgent(agent, pane: pane, ready: readyDirectory, app: app) }
+        let reprint = { (agent: String, pane: UUID) in
+            BattyScreen.terminalPane(pane, in: app).click()
+            self.key(.return, in: app)
+            self.runHeroAgent(agent, pane: pane, ready: readyDirectory, app: app)
+        }
+
+        let payments = try XCTUnwrap(sessionIDs["Payments API"].flatMap { BattyCLI.topology()?.session($0) }?.panes.first)
+        BattyCLI.runExpectingSuccess(["notify", "--tab", payments.activeTabID.uuidString, "--title", "Tests passed"])
+        XCTAssertTrue(waitFor({ self.heroUnseen(in: app) == ["Payments API": "1 unseen"] }, timeout: 10), "expected one unseen bell, on Payments API: \(heroUnseen(in: app))")
+        beat(8)
+
+        var shots: [[String: Any]] = []
+        var nodeIsOnTop = false
+        for opacity in Self.heroOpacities {
+            BattyCLI.runExpectingSuccess(["background", "apply", "--pane", main.uuidString, "--opacity", String(opacity)])
+            for style in ["symbols", "names"] {
+                try setHeroSidebar(style, in: app)
+                // Resizing a terminal pulls lines from before the script into view, so print again.
+                reprint("docs", docs)
+                reprint("checkout", main)
+                scrollMetricsToCores(in: app)
+                if shots.isEmpty { nodeIsOnTop = sortProcessesByCPU(in: app) }
+                shots += try photographHero("\(style).o\(opacity)", focusing: main, in: app)
+                assertOnlyCoresAndBelow(in: app)
+            }
+        }
+
+        try setHeroSidebar("symbols", in: app)
+        for pane in [metrics, docs] { BattyCLI.runExpectingSuccess(["pane", "hide", "--pane", pane.uuidString]) }
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(storefrontID)?.visiblePanes.map(\.id) == [main] }, "the right-hand Panes did not hide")
+        resizeHeroWindow(to: CGSize(width: 660, height: 770), in: app)
+        reprint("checkout", main)
+        for opacity in Self.heroOpacities {
+            BattyCLI.runExpectingSuccess(["background", "apply", "--pane", main.uuidString, "--opacity", String(opacity)])
+            shots += try photographHero("phone.o\(opacity)", focusing: main, in: app)
+        }
+
+        let info: [String: Any] = ["shots": shots, "notes": notes]
+        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]), uniformTypeIdentifier: "public.json")
+        attachment.name = "hero.info.json"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(nodeIsOnTop, "the process list was not sorted by CPU with node on top: \(notes)")
+    }
+
+    /// Storefront holds the shot's three Panes; the others are plain terminals. The main Pane's
+    /// background has a position and no image, because `background apply` can't set a position
+    /// but keeps an existing one.
+    private func heroRecord(_ project: HeroProject) -> [String: Any] {
+        var layout = ProjectFixture.terminal()
+        if project.name == "Storefront" {
+            var main = ProjectFixture.terminal([ProjectFixture.tab("checkout agent")])
+            if var pane = main["pane"] as? [String: Any] {
+                pane["background"] = ["fit": "cover", "position": "bottom-right"]
+                main["pane"] = pane
+            }
+            layout = ProjectFixture.split("horizontal", [
+                main,
+                ProjectFixture.split("vertical", [ProjectFixture.view("system-metrics"), ProjectFixture.terminal([ProjectFixture.tab("docs agent")])]),
+            ])
+        }
+        var record = ProjectFixture.project(name: project.name, root: repo(project.slug), layout: layout, color: project.color, symbolName: project.symbol)
+        if project.name == "Storefront", var stored = record["layout"] as? [String: Any] {
+            stored["splitFractions"] = [[0.66, 0.34], [0.45, 0.55]]
+            record["layout"] = stored
+        }
+        record["paneListExpanded"] = false
+        return record
+    }
+
+    /// Each Session row's unseen count, for the rows that have one.
+    @MainActor
+    private func heroUnseen(in app: XCUIApplication) -> [String: String] {
+        var result: [String: String] = [:]
+        for project in Self.heroProjects {
+            let value = BattyUITestHarness.sessionRow(named: project.name, in: app).value as? String ?? ""
+            if let part = value.components(separatedBy: ", ").first(where: { $0.hasSuffix(" unseen") }) { result[project.name] = part }
+        }
+        return result
+    }
+
+    /// Prints one of the scripted exchanges and waits until all of it is out.
+    @MainActor
+    private func runHeroAgent(_ agent: String, pane: UUID, ready: URL, app: XCUIApplication) {
+        let signal = ready.appending(path: agent)
+        try? FileManager.default.removeItem(at: signal)
+        run("hero-agent \(agent)", pane: pane, app: app)
+        XCTAssertTrue(waitFor({ FileManager.default.fileExists(atPath: signal.path) }, timeout: 20), "hero-agent \(agent) never printed its text")
+    }
+
+    /// The list opens sorted by memory; by CPU the running work is on top.
+    /// Returns whether it is, so a miss is reported after the frames are saved.
+    @MainActor
+    private func sortProcessesByCPU(in app: XCUIApplication) -> Bool {
+        let pane = element("system-metrics-pane", in: app)
+        let header = pane.descendants(matching: .any).matching(NSPredicate(format: "label == 'CPU' OR value == 'CPU'")).firstMatch
+        guard header.waitForExistence(timeout: 5) else { note("no CPU column header"); return false }
+        header.click()
+        let node = heroText("node", in: app)
+        let onTop = waitFor({ node.exists && node.frame.intersects(pane.frame) && node.frame.minY - header.frame.maxY < 40 }, timeout: 15)
+        note("node at \(node.exists ? node.frame : .zero), CPU header at \(header.frame)")
+        return onTop
+    }
+
+    @MainActor
+    private func setHeroSidebar(_ style: String, in app: XCUIApplication) throws {
+        let isWanted = { (BattyUITestHarness.sidebarWidth(in: app) ?? 0) < 120 ? style == "symbols" : style == "names" }
+        if !isWanted() { chord("b", [.command, .option], in: app) }
+        XCTAssertTrue(waitFor(isWanted, timeout: 10), "the Sidebar never showed \(style): \(BattyUITestHarness.sidebarWidth(in: app) ?? -1)")
+        beat(1)
+    }
+
+    @MainActor
+    private func heroText(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
+    }
+
+    /// Scrolls System Metrics until its per-core section is at the top, which puts the CPU
+    /// temperature and fan tiles, empty in a VM, above the edge.
+    @MainActor
+    private func scrollMetricsToCores(in app: XCUIApplication) {
+        let pane = element("system-metrics-pane", in: app)
+        let title = heroText("PER-CORE UTILIZATION", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "System Metrics never showed the per-core section")
+        pane.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        var gap = title.frame.minY - pane.frame.minY
+        for _ in 0..<40 where !(4...11).contains(gap) {
+            let distance = gap - 8
+            pane.scroll(byDeltaX: 0, deltaY: -(abs(distance) > 60 ? distance / 2 : distance.rounded(.awayFromZero)))
+            beat(0.3)
+            gap = title.frame.minY - pane.frame.minY
+        }
+        note("per-core section \(gap) pt below the top of System Metrics")
+        XCTAssertTrue((4...12).contains(gap), "the per-core section is \(gap) pt below the top of System Metrics")
+    }
+
+    @MainActor
+    private func assertOnlyCoresAndBelow(in app: XCUIApplication) {
+        let visible = element("system-metrics-pane", in: app).frame
+        for tile in ["CPU TEMPERATURE", "FAN"] {
+            let label = heroText(tile, in: app)
+            XCTAssertFalse(label.exists && label.frame.intersects(visible), "the \(tile) tile is in the shot")
+        }
+        XCTAssertTrue(heroText("PER-CORE UTILIZATION", in: app).frame.intersects(visible), "the per-core section is not in the shot")
+    }
+
+    /// Drags the Window's lower-right corner; the CLI has no verb for a Window's size.
+    @MainActor
+    private func resizeHeroWindow(to size: CGSize, in app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -3, dy: -3))
+        let target = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width - 3, dy: min(size.height, window.frame.height) - 3))
+        corner.press(forDuration: 0.3, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.5)
+        beat(1.5)
+        note("phone window \(window.frame)")
+        XCTAssertLessThan(window.frame.width, 760, "the Window did not get narrower")
+    }
+
+    /// Focuses `pane`, moves the pointer off the Window and takes the frames. The pause comes
+    /// first because accessibility queries raise the CPU use of Batty and of this test runner,
+    /// which System Metrics would show.
+    @MainActor
+    private func photographHero(_ name: String, focusing pane: UUID, in app: XCUIApplication) throws -> [[String: Any]] {
+        dismissBanners(in: app)
+        BattyScreen.terminalPane(pane, in: app).click()
+        let window = app.windows.firstMatch
+        let size = window.frame.size
+        app.menuBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).hover()
+        beat(4)
+        var shots: [[String: Any]] = []
+        for index in 1...Self.heroFrames {
+            let screenshot = window.screenshot()
+            let attachment = XCTAttachment(screenshot: screenshot, quality: .original)
+            attachment.name = "hero.\(name).\(index)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let pixels = screenshot.image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width ?? 0
+            shots.append(["name": "\(name).\(index)", "windowPoints": [size.width, size.height], "pixelWidth": pixels, "scale": Double(pixels) / size.width])
+            beat(2)
+        }
+        return shots
     }
 }

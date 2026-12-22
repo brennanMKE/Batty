@@ -4,8 +4,10 @@
 # <attachment-name>.png (#0451).
 #
 # Usage:
-#   tools/export-ui-screenshots.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir]
+#   tools/export-ui-screenshots.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir] [prefix]
 #
+# prefix picks the attachments by name and defaults to "gallery."; the hero
+# screenshot (tools/demo/make-hero.sh, #1031) passes "hero.".
 # out-dir defaults to <run-id>/screenshots next to the bundle. The test sets
 # lifetime = .keepAlways on each attachment, so a passing run keeps them
 # without BATTY_UI_KEEP_RECORDINGS=1.
@@ -14,14 +16,15 @@
 
 set -euo pipefail
 
-if (( $# < 1 || $# > 2 )); then
-  print -u2 "usage: ${0:t} <path/to/UITests.xcresult> [out-dir]"
+if (( $# < 1 || $# > 3 )); then
+  print -u2 "usage: ${0:t} <path/to/UITests.xcresult> [out-dir] [prefix]"
   exit 64
 fi
 
 BUNDLE="${1:A}"
 [[ -d "$BUNDLE" ]] || { print -u2 "not a result bundle: $1"; exit 66; }
 OUT="${2:-${BUNDLE:h}/screenshots}"
+PREFIX="${3:-gallery.}"
 mkdir -p "$OUT"
 OUT="${OUT:A}"
 
@@ -29,14 +32,14 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ui-screenshots.XXXXXX")"
 trap '[[ -n "$STAGE" && -d "$STAGE" ]] && /bin/rm -r "$STAGE"' EXIT
 
 xcrun xcresulttool export attachments --path "$BUNDLE" --output-path "$STAGE" \
-  --filter 'gallery.*' > /dev/null
+  --filter "${PREFIX}*" > /dev/null
 
 [[ -f "$STAGE/manifest.json" ]] || { print -u2 "no manifest produced"; exit 1; }
 
 # Prints "<exportedFileName>\t<attachment name>" per PNG. Xcode suffixes a
 # name with "_<n>_<UUID>" when it stores the attachment; the suggested
 # human-readable name is used when the manifest has one.
-names="$(/usr/bin/python3 -I - "$STAGE/manifest.json" <<'PY'
+names="$(/usr/bin/python3 -I - "$STAGE/manifest.json" "$PREFIX" <<'PY'
 import json, re, sys
 seen = {}
 for entry in json.load(open(sys.argv[1])):
@@ -47,7 +50,7 @@ for entry in json.load(open(sys.argv[1])):
         name = att.get("suggestedHumanReadableName") or file
         name = re.sub(r"_\d+_[0-9A-Fa-f-]{36}", "", name)
         name = re.sub(r"\.png$", "", name)
-        if not name.startswith("gallery."):
+        if not name.startswith(sys.argv[2]):
             continue
         n = seen.get(name, 0) + 1
         seen[name] = n
@@ -56,7 +59,7 @@ PY
 )"
 
 if [[ -z "$names" ]]; then
-  print "No gallery screenshots in $BUNDLE."
+  print "No ${PREFIX}* screenshots in $BUNDLE."
   exit 0
 fi
 

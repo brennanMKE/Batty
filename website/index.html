@@ -8,19 +8,19 @@
 
     <meta property="og:title" content="Batty: a native Mac terminal for running coding agents">
     <meta property="og:description" content="A native Mac terminal for running coding agents on this Mac or your other computers. Built on Ghostty. Free, no account, no telemetry.">
-    <meta property="og:image" content="https://batty.sstools.co/assets/batty-social.png">
-    <meta property="og:image:type" content="image/png">
+    <meta property="og:image" content="https://batty.sstools.co/assets/batty-social-projects.jpg">
+    <meta property="og:image:type" content="image/jpeg">
     <meta property="og:image:width" content="1280">
     <meta property="og:image:height" content="640">
-    <meta property="og:image:alt" content="Batty: a native Mac terminal for running coding agents. A Batty window shows an agent beside the tests it started.">
+    <meta property="og:image:alt" content="Batty: a native Mac terminal for running coding agents. A Batty window shows six Projects as colored icons and an agent working over a picture of the Golden Gate Bridge.">
     <meta property="og:url" content="https://batty.sstools.co/">
     <meta property="og:type" content="website">
 
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Batty: a native Mac terminal for running coding agents">
     <meta name="twitter:description" content="A native Mac terminal for running coding agents on this Mac or your other computers. Built on Ghostty. Free, no account, no telemetry.">
-    <meta name="twitter:image" content="https://batty.sstools.co/assets/batty-social.png">
-    <meta name="twitter:image:alt" content="Batty: a native Mac terminal for running coding agents. A Batty window shows an agent beside the tests it started.">
+    <meta name="twitter:image" content="https://batty.sstools.co/assets/batty-social-projects.jpg">
+    <meta name="twitter:image:alt" content="Batty: a native Mac terminal for running coding agents. A Batty window shows six Projects as colored icons and an agent working over a picture of the Golden Gate Bridge.">
 
     <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
     <link rel="icon" href="assets/batty-icon.png" type="image/png">
@@ -42,9 +42,18 @@
     </header>
 
     <main>
-        <figure class="shot">
-            <a href="assets/batty-agents.jpg"><img src="assets/batty-agents.jpg" alt="A Batty window with two Panes. On the left, an agent has been asked to run the tests. On the right, the tests have passed. The Bell Feed lists the finished command." width="1898" height="854"></a>
-            <figcaption>An agent runs the tests in a split, and the Bell Feed says when they finish. The agent shown is a demo script.</figcaption>
+        <figure class="shot switcher">
+            <fieldset class="seg">
+                <legend>Sidebar in the picture</legend>
+                <input type="radio" name="sidebar" id="v-icons" checked><label for="v-icons">Icons</label>
+                <input type="radio" name="sidebar" id="v-names"><label for="v-names">Names</label>
+            </fieldset>
+            <div class="stack">
+                <img class="i" src="assets/batty-projects-icons.jpg" width="1800" height="1155" loading="lazy" alt="Batty with six Projects shown as colored icons in the sidebar, an agent working over a picture of the Golden Gate Bridge, System Metrics and a second agent.">
+                <img class="n" src="assets/batty-projects-names.jpg" width="1800" height="1155" loading="lazy" fetchpriority="low" alt="The same window with the Project names showing in the sidebar.">
+                <img class="p" src="assets/batty-projects-phone.jpg" width="880" height="1020" loading="lazy" alt="Batty with six Projects shown as colored icons in the sidebar and an agent working over a picture of the Golden Gate Bridge.">
+            </div>
+            <figcaption><span class="wide">Six Projects, two agents and live System Metrics. Switch the sidebar between icons and names with ⌥⌘B. The agents shown are demo scripts.</span><span class="narrow">Six Projects in the sidebar, and an agent at work. The agent shown is a demo script.</span></figcaption>
         </figure>
 
         <section class="features">

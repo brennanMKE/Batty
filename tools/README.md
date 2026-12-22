@@ -56,7 +56,7 @@ tests too (off by default; bundles grow to hundreds of MB), then
 `export-ui-recordings.sh` turns the bundle into clips:
 
 ```bash
-tools/export-ui-recordings.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir]
+tools/export-ui-recordings.sh build/ui-tests/<run-id>/UITests.xcresult [out-dir] [prefix]
 # -> <Class>.<testMethod>.mp4 + <Class>.<testMethod>.poster.png per test
 ```
 
@@ -542,6 +542,19 @@ Output is `build/demo/<run-id>/` (gitignored); `make-demos.sh stage <run-id>` co
 set into `website/demo/` (also gitignored) and removes clip files that are no longer in
 the set. It never deploys. Commit before recording: the VM tests `git archive HEAD`.
 Each stage re-runs alone (`record 02`, `export <run-id>`, `cut <run-id>`, `check <run-id>`).
+
+### make-hero.sh (#1031)
+
+`tools/demo/make-hero.sh record` retakes the website and README screenshot: it runs
+`BattyUITests/DemoSceneTests/testHeroShot` in the Tart VM, exports the frames to
+`build/demo/hero-<run-id>/` and makes a contact sheet and page-size previews. Run it from a
+tree with the app code the shot must show (the release branch), after committing. The scene
+opens six Projects, two scripted agent Panes (`hero-agent.sh`), System Metrics with a bounded
+real load (`hero-load.mjs`) and the Golden Gate background, and takes frames with the
+symbols-only Sidebar, with names, and in a narrow Window for phones. `make-demos.sh` never runs
+it. `make-hero.sh build <icons.png> <names.png> <phone.png> [out-dir]` writes the two page images, the phone
+image and the 1280x640 social card with `hero-images.swift`, which only scales, crops and rounds the
+corners. It never deploys.
 
 ## build-agent-snippets.sh
 
