@@ -405,8 +405,12 @@ struct SaveRemoteSessionAsProjectTests {
     @Test func updatingAOneOffSessionKeepsItsServer() throws {
         let f = try plain()
         defer { f.tearDown() }
+        var project = f.project
+        project.rootPath = f.base.path
+        project.opensOn = .thisMac
+        try f.store.projectStore.upsert(project)
         let session = try session(f, tabs: [remoteTab("/srv/one-off")])
-        session.linkProject(id: f.project.id, symbol: nil, symbolName: nil)
+        session.linkProject(id: project.id, symbol: nil, symbolName: nil)
         let override = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/one-off")
         session.remoteOverride = override
         #expect(editor(f, SaveSessionAsProject.draft(for: session, destination: .update(f.project.id), store: f.store)).save() != nil)
@@ -1052,6 +1056,215 @@ struct SaveRemoteSessionAsProjectTests {
         f.store.settleRestoredStartupCommands(of: session, from: saved)
         #expect(tabs.map(\.projectStartupCommand) == [nil, "make"])
         #expect(tabs.allSatisfy { $0.startupCommandRecord == .sure })
+    }
+
+    // MARK: - A one-off on the server the Project now opens on
+
+    /// The Project's own Session with a one-off in `/srv/app` on gordon, whose
+    /// second Tab has a startup command.
+    private func oneOffSession(_ f: RemoteProjectFixture) throws -> SessionRuntime {
+        try makeFolders(f, "app/repo", "repo")
+        let session = try serverSession(f)
+        session.tree.root.firstLeafPane.tabs[1].projectStartupCommand = "make"
+        return session
+    }
+
+    /// Stores `f.project` and links `session` to it with `override`, saving
+    /// nothing through the app, so an open Session keeps what it has.
+    @discardableResult
+    private func storeDirectly(
+        _ f: RemoteProjectFixture, _ session: SessionRuntime, override: ProjectRemote?, remote: ProjectRemote?, opensOn: ProjectOpensOn
+    ) throws -> Project {
+        var project = f.project
+        project.rootPath = f.base.path
+        project.remote = remote
+        project.opensOn = opensOn
+        try f.store.projectStore.upsert(project)
+        session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.remoteOverride = override
+        return try #require(f.store.projectStore.project(id: project.id))
+    }
+
+    /// A second Project, which no save here may change.
+    private func decoy(_ f: RemoteProjectFixture) throws -> Project {
+        let project = Project(
+            name: "Decoy", rootPath: f.base.path, color: .pink,
+            layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(title: "keep", workingDirectory: "web", startupCommand: "make keep")]))),
+            runStartupCommandsOnOpen: true, remote: Self.gordonApp, opensOn: .remote)
+        try f.store.projectStore.upsert(project)
+        return try #require(f.store.projectStore.project(id: project.id))
+    }
+
+    private static let movedTabs = [ProjectTab(title: "build", workingDirectory: "app/web"), ProjectTab(workingDirectory: "app/api", startupCommand: "make")]
+
+    @Test func editFromAOneOffOnTheProjectsServerMeasuresFromTheProjectsFolder() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let other = try decoy(f)
+        let session = try oneOffSession(f)
+        let (saved, warnings) = try await editReply(f, from: session, own: true, override: Self.gordonApp, remote: Self.srv, opensOn: .remote)
+        #expect(saved.layout.panes[0].tabs == Self.movedTabs)
+        #expect(repositories(saved) == ["app/repo"])
+        #expect(saved.remote == Self.srv && saved.opensOn == .remote)
+        #expect(warnings.isEmpty)
+        #expect(session.remoteOverride == nil)
+        #expect(session.remoteHome == SessionRemoteHome(server: Self.gordon, folder: "/srv", localRoot: f.base.path))
+        #expect(f.store.projectStore.project(id: other.id) == other)
+    }
+
+    @Test func updateFromAOneOffOnTheProjectsServerMeasuresFromTheProjectsFolder() throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let other = try decoy(f)
+        let session = try oneOffSession(f)
+        let project = try storeDirectly(f, session, override: Self.gordonApp, remote: Self.srv, opensOn: .remote)
+        let draft = SaveSessionAsProject.draft(for: session, destination: .update(project.id), store: f.store)
+        #expect(draft.captureNotes.isEmpty)
+        let saved = try #require(editor(f, draft).save())
+        #expect(saved.layout.panes[0].tabs == Self.movedTabs)
+        #expect(repositories(saved) == ["app/repo"])
+        #expect(saved.remote == Self.srv && saved.opensOn == .remote)
+        #expect(session.remoteOverride == nil)
+        #expect(f.store.projectStore.project(id: other.id) == other)
+    }
+
+    @Test func anEditorSaveForgetsARedundantOneOff() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try oneOffSession(f)
+        let project = try storeDirectly(f, session, override: Self.gordonApp, remote: Self.gordonApp, opensOn: .thisMac)
+        let model = editor(f, ProjectDraft(project: project))
+        model.setRemoteRoot("/srv")
+        model.setOpensOn(.remote)
+        #expect(model.save() != nil)
+        #expect(session.remoteOverride == nil)
+        #expect(session.remoteHome == SessionRemoteHome(server: Self.gordon, folder: "/srv", localRoot: f.base.path))
+        let (saved, warnings) = try await editAgain(f, from: session)
+        #expect(saved.layout.panes[0].tabs == Self.movedTabs)
+        #expect(repositories(saved) == ["app/repo"])
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func aRemoteOnlyEditForgetsARedundantOneOff() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try oneOffSession(f)
+        let project = try storeDirectly(f, session, override: Self.gordonApp, remote: nil, opensOn: .thisMac)
+        let outcome = await f.store.editProjectForXPC(ProjectWriteRequest(target: project.name, remoteServer: "gordon", remoteRoot: "/srv", opensOn: "remote"))
+        guard case .success = outcome else { Issue.record("\(outcome)"); return }
+        #expect(f.store.projectStore.project(id: project.id)?.layout == project.layout)
+        #expect(session.remoteOverride == nil)
+        #expect(session.remoteHome == SessionRemoteHome(server: Self.gordon, folder: "/srv", localRoot: f.base.path))
+        let (saved, warnings) = try await editAgain(f, from: session)
+        #expect(saved.layout.panes[0].tabs == Self.movedTabs)
+        #expect(repositories(saved) == ["app/repo"])
+        #expect(warnings.isEmpty)
+    }
+
+    @Test func aTabOutsideTheProjectsFolderIsResetWithItsNote() async throws {
+        let elsewhere = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/opt/x")
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try oneOffSession(f)
+        try storeDirectly(f, session, override: Self.gordonApp, remote: elsewhere, opensOn: .remote)
+        let resetView = "This view was showing a repository outside the Project's folder on the server, so it is set to that folder."
+        let draft = SaveSessionAsProject.draft(for: session, destination: .update(f.project.id), store: f.store)
+        #expect(folders(draft) == [".", "."])
+        #expect(draft.captureNotes == [
+            .tabDirectory(slot: 0, tab: 0): Self.resetServerTab, .tabDirectory(slot: 0, tab: 1): Self.resetServerTab, .repository(slot: 1): resetView,
+        ])
+        let (saved, warnings) = try await editAgain(f, from: session)
+        #expect(saved.layout.panes[0].tabs == [ProjectTab(title: "build", workingDirectory: "."), ProjectTab(workingDirectory: ".", startupCommand: "make")])
+        #expect(repositories(saved) == [nil])
+        #expect(warnings == [
+            "layout.panes[0].tabs[0].cwd: " + Self.resetServerTab, "layout.panes[0].tabs[1].cwd: " + Self.resetServerTab,
+            "layout.panes[1].repository: " + resetView,
+        ])
+    }
+
+    @Test func eachSessionIsJudgedByItsOwnOneOff() throws {
+        let f = try twoServers()
+        defer { f.tearDown() }
+        var project = f.project
+        project.rootPath = f.base.path
+        project.opensOn = .thisMac
+        try f.store.projectStore.upsert(project)
+        var other = try decoy(f)
+        other.opensOn = .thisMac
+        try f.store.projectStore.upsert(other)
+        let onGordon = try f.store.openProject(id: project.id, mode: .openNew, onServer: Self.gordonApp).session
+        let onRimu = try f.store.openProject(id: project.id, mode: .openNew, onServer: Self.rimuApp).session
+        let another = try f.store.openProject(id: other.id, mode: .openNew, onServer: Self.gordonApp).session
+        let model = editor(f, ProjectDraft(project: try #require(f.store.projectStore.project(id: project.id))))
+        model.setRemoteRoot("/srv")
+        model.setOpensOn(.remote)
+        #expect(model.save() != nil)
+        #expect(onGordon.remoteOverride == nil)
+        #expect(onGordon.remoteHome?.folder == "/srv")
+        #expect(onRimu.remoteOverride == Self.rimuApp)
+        #expect(onRimu.remoteHome?.server == Self.rimu && onRimu.remoteHome?.folder == "/srv/app")
+        #expect(another.remoteOverride == Self.gordonApp)
+        #expect(another.remoteHome?.folder == "/srv/app")
+    }
+
+    @Test func aForgottenOneOffIsNotInTheLayoutFile() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let tab = TabRuntime(titleOverride: "build", remote: RemoteTabSpec(
+            server: Self.gordon, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock()))
+        tab.applyReportedWorkingDirectory("/srv/app/web")
+        let session = try session(f, tabs: [tab])
+        try storeDirectly(f, session, override: Self.gordonApp, remote: Self.srv, opensOn: .remote)
+        func file() throws -> Data { try HostLayoutSnapshot.capture(windows: f.store.windows) { _ in nil }.encoded() }
+        #expect(String(decoding: try file(), as: UTF8.self).contains("remoteServerPin"))
+        let (saved, _) = try await editAgain(f, from: session)
+        #expect(folders(saved) == ["app/web"])
+        let after = try file()
+        #expect(!String(decoding: after, as: UTF8.self).contains("remoteServerPin"))
+        let snapshot: HostLayoutSnapshot = try #require(HostLayoutSnapshot.decode(after))
+        let relaunched = AppStateStore(
+            preferences: f.defaults, projectsFileURL: f.base.appendingPathComponent("projects.json"),
+            featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true),
+            layoutSnapshot: snapshot,
+            remoteRestoreSpec: { RemoteTabSpec(server: $0, request: $1, channel: FakeRemoteChannel(), clock: TestClock()) })
+        let restored = try #require(relaunched.windows.flatMap(\.sessions).first { $0.projectID == f.project.id })
+        #expect(restored.tree.allPanes.flatMap(\.tabs).map(\.isRemote) == [true])
+        #expect(restored.remoteOverride == nil)
+    }
+
+    @Test func aOneOffElsewhereOrOfALocalProjectStays() async throws {
+        let cases: [(name: String, override: ProjectRemote, remote: ProjectRemote?, opensOn: ProjectOpensOn, folders: [String], repositories: [String?])] = [
+            ("rimu", Self.rimuApp, Self.srv, .remote, ["app/web", "api"], ["app/repo", "repo"]),
+            ("no Remote", Self.gordonApp, nil, .thisMac, ["web", "."], ["repo"]),
+            ("opens here", Self.gordonApp, Self.srv, .thisMac, ["web", "."], ["repo"]),
+        ]
+        for c in cases {
+            let f = try twoServers()
+            defer { f.tearDown() }
+            try makeFolders(f, "web")
+            let session = try twoServerSession(f)
+            let (saved, _) = try await editReply(f, from: session, own: true, override: c.override, remote: c.remote, opensOn: c.opensOn)
+            #expect(folders(saved) == c.folders, "\(c.name)")
+            #expect(repositories(saved) == c.repositories, "\(c.name)")
+            #expect(saved.remote == c.remote && saved.opensOn == c.opensOn, "\(c.name)")
+            #expect(session.remoteOverride == c.override, "\(c.name)")
+        }
+    }
+
+    @Test func editToThisMacWithAStaleOneOffMeasuresFromTheProjectsFolder() async throws {
+        for clear in [false, true] {
+            let f = try plain()
+            defer { f.tearDown() }
+            try makeFolders(f, "app/web", "app/api")
+            let (saved, warnings) = try await editReply(f, from: oneOffSession(f), own: true, override: Self.gordonApp, remote: Self.srv, opensOn: .remote) {
+                if clear { $0.clearRemote = true } else { $0.opensOn = "this-mac" }
+            }
+            #expect(saved.opensOn == .thisMac)
+            #expect(saved.remote == (clear ? nil : Self.srv))
+            #expect(saved.layout.panes[0].tabs == Self.movedTabs)
+            #expect(repositories(saved) == ["app/repo"])
+            #expect(warnings.isEmpty)
+        }
     }
 
     // MARK: - Where batty project create --from-session measures from

@@ -44,7 +44,7 @@ enum SaveSessionAsProject {
         let projectStore = store.projectStore
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
             // A one-off Open on Server's Tabs are relative to its own root.
-            let remote = session.remoteOverride ?? (project.opensRemotely ? project.remote : nil)
+            let remote = session.oneOffRemote(for: project) ?? (project.opensRemotely ? project.remote : nil)
             var draft = draft(for: session, onto: project, sessionRemote: remote, store: store, gitDirectory: gitDirectory)
             let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty, title != project.name { draft.name = title }

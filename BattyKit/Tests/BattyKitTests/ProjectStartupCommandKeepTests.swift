@@ -628,6 +628,75 @@ struct ProjectStartupCommandKeepTests {
         }
     }
 
+    // MARK: - A one-off on the server the Project now opens on
+
+    private static let gordonApp = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+
+    /// The Project opens on gordon in `/srv` with `saved`; its Session has
+    /// Tabs in `folders` there and a one-off in `/srv/app` from before.
+    private func staleOneOff(_ f: RemoteProjectFixture, saved: [ProjectTab], folders: [String]) throws -> (Project, SessionRuntime) {
+        var project = f.project
+        project.rootPath = f.base.path
+        project.layout = layout(saved)
+        project.remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv")
+        try f.store.projectStore.upsert(project)
+        let session = try #require(f.store.windows.first?.sessions.first)
+        let live = folders.map { folder in
+            let tab = TabRuntime(remote: RemoteTabSpec(
+                server: RemoteServerRef(pin: "aa11", name: "gordon"),
+                request: .create(workingDirectory: folder, command: nil, labels: [:], tags: []), channel: FakeRemoteChannel(), clock: TestClock()))
+            tab.applyReportedWorkingDirectory(folder)
+            return tab
+        }
+        let pane = PaneRuntime(tabs: live)
+        session.tree.root = .leaf(pane)
+        session.tree.focusedPaneID = pane.id
+        session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.remoteOverride = Self.gordonApp
+        return (try #require(f.store.projectStore.project(id: project.id)), session)
+    }
+
+    private func forgetCommandsAndPlaces(_ session: SessionRuntime) {
+        for tab in tabs(session) {
+            tab.projectStartupCommand = nil
+            tab.startupCommandRecord = .notRecorded
+            tab.projectBackgroundSeed = nil
+        }
+    }
+
+    /// Measured from `/srv/app` both live Tabs look like the saved ones, but
+    /// the first is the second saved Tab's folder.
+    @Test func aStaleOneOffNeverGivesACommandToAnotherTab() throws {
+        let f = try RemoteProjectFixture(plainSession: true)
+        defer { f.tearDown() }
+        let (project, session) = try staleOneOff(
+            f, saved: [ProjectTab(workingDirectory: "web", startupCommand: "make web"), ProjectTab(workingDirectory: "app/web", startupCommand: "make app")],
+            folders: ["/srv/app/web", "/srv/app/app/web"])
+        forgetCommandsAndPlaces(session)
+        f.store.settleRestoredStartupCommands(of: session, from: project)
+        #expect(tabs(session).map(\.projectStartupCommand) == [nil, nil])
+        #expect(tabs(session).allSatisfy { $0.startupCommandRecord == .notRecorded })
+    }
+
+    @Test func commandsSettleAfterASaveFromAStaleOneOff() async throws {
+        let f = try RemoteProjectFixture(plainSession: true)
+        defer { f.tearDown() }
+        let (project, session) = try staleOneOff(f, saved: [ProjectTab()], folders: ["/srv/app/web", "/srv/web"])
+        for (tab, command) in zip(tabs(session), ["make app", "make web"]) { tab.projectStartupCommand = command }
+        guard case .success = await f.store.editProjectForXPC(ProjectWriteRequest(target: project.name, layout: .fromSession(session.id))) else {
+            Issue.record("refused"); return
+        }
+        let saved = try #require(f.store.projectStore.project(id: project.id))
+        #expect(saved.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == ["app/web", "web"])
+        for oneOff in [Self.gordonApp, nil] {
+            session.remoteOverride = oneOff
+            forgetCommandsAndPlaces(session)
+            f.store.settleRestoredStartupCommands(of: session, from: saved)
+            #expect(tabs(session).map(\.projectStartupCommand) == ["make app", "make web"])
+            #expect(tabs(session).allSatisfy { $0.startupCommandRecord == .sure })
+        }
+    }
+
     // MARK: - Approvals
 
     private func approved(_ f: ProjectBackgroundFixture) throws -> (AppStateStore, SessionRuntime) {

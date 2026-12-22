@@ -254,6 +254,62 @@ extension RemoteProjectOpenTests {
         #expect(session.remoteOverride == nil)
     }
 
+    // MARK: - After the Project moves to the one-off's server
+
+    /// A one-off on gordon in `/srv/app`, and the Project as it then opens
+    /// there in `/srv`, its second Tab in `app/src`. Not stored yet.
+    private func movedToTheOneOffsServer(_ f: RemoteProjectFixture) throws -> (session: SessionRuntime, before: Project, after: Project) {
+        let before = try savedOnThisMac(f, remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app"))
+        let session = try f.store.openProject(id: before.id, onServer: oneOff(f, on: Self.gordonRef)).session
+        #expect(session.remoteOverride?.rootPath == "/srv/app")
+        var after = try #require(f.store.projectStore.project(id: before.id))
+        after.remote?.rootPath = "/srv"
+        after.opensOn = .remote
+        var panes = after.layout.panes
+        panes[0].tabs[1].workingDirectory = "app/src"
+        after.layout.root = after.layout.root.withPanes(panes)
+        return (session, before, after)
+    }
+
+    @Test func startMyOwnAfterTheOneOffIsForgottenUsesTheProjectsFolder() throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let (session, before, after) = try movedToTheOneOffsServer(f)
+        try f.store.projectStore.upsert(after)
+        f.store.applyProjectSave(previous: before, saved: after)
+        let tab = try #require(session.tree.allPanes.first?.tabs.dropFirst().first)
+        tab.remote?.apply(RemoteTerminalSnapshot(
+            terminalID: "theirs", connection: .live(.observer), slotResolution: .observing,
+            observedSlot: ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: before.id.uuidString.lowercased(), slot: "0.1")))
+        #expect(try #require(f.store.startMyOwnTarget(tabID: tab.id)).request.workingDirectory == "/srv/app/src")
+    }
+
+    @Test func newTabFromALocalTabFollowsTheProjectsFolder() throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let (session, before, after) = try movedToTheOneOffsServer(f)
+        try f.store.projectStore.upsert(after)
+        f.store.applyProjectSave(previous: before, saved: after)
+        let pane = session.tree.root.firstLeafPane
+        let local = TabRuntime(workingDirectory: f.base.path, hostBridgeFactory: .disabled)
+        pane.tabs.append(local)
+        pane.activeTabID = local.id
+        let tab = try #require(f.store.newTabFollowingHome(in: try f.window(of: session), paneID: pane.id))
+        #expect(tab.isRemote)
+        #expect(f.requests.last?.0.pin == "aa11")
+        #expect(f.lastCreate?.folder == "/srv")
+    }
+
+    @Test func aSyncedChangeForgetsARedundantOneOff() throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let (session, before, after) = try movedToTheOneOffsServer(f)
+        try f.store.projectStore.upsert(after)
+        f.store.applyRemoteProjectChanges([ProjectRemoteChange(previous: before, merged: after)], isDark: true)
+        #expect(session.remoteOverride == nil)
+        #expect(session.remoteHome == SessionRemoteHome(server: Self.gordonRef, folder: "/srv", localRoot: nil))
+    }
+
     // MARK: - batty project open --server (the app side)
 
     private func openForXPC(_ f: RemoteProjectFixture, server typed: String?) async -> (AppStateStore.ProjectOpenXPCOutcome?, String?) {
