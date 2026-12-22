@@ -1,0 +1,33 @@
+// ChannelVerbTableTests.swift
+
+@testable import BattyChannelCore
+@testable import batty
+import BattyXPCCore
+import Testing
+
+/// Holds the channel to the CLI's own names, so that no second vocabulary appears.
+struct ChannelVerbTableTests {
+    private func parameters(_ name: String) -> Set<String>? {
+        CapabilitiesCommand.verbs().first { $0.name == name }.map { Set($0.inputSchema.properties.keys) }
+    }
+
+    @Test func everyVerbButHelloIsACLIVerb() {
+        #expect(ChannelVerb.allCases.filter { parameters($0.commandPath) == nil } == [.hello])
+    }
+
+    @Test func everyFieldIsAParameterOfItsVerb() throws {
+        for verb in ChannelVerb.allCases where verb != .hello {
+            let known = try #require(parameters(verb.commandPath))
+            #expect(verb.fields.map(\.name).filter { !known.contains($0) } == [], "\(verb)")
+        }
+    }
+
+    @Test func refusedNamesAreRealParameterNames() {
+        let all = CapabilitiesCommand.verbs().reduce(into: Set<String>()) { $0.formUnion($1.inputSchema.properties.keys) }
+        #expect(ChannelVerb.refusedNames.subtracting(all) == ["window"])
+    }
+
+    @Test func onlyVerbsThatChangeOrShowSomethingAsk() {
+        #expect(ChannelVerb.allCases.filter { $0.kind != .tell } == [.projectCreate])
+    }
+}

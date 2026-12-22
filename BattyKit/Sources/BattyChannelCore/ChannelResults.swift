@@ -1,0 +1,191 @@
+// ChannelResults.swift
+
+import Foundation
+
+/// `hello`: what the answering Batty can do here.
+public nonisolated struct ChannelHello: Codable, Sendable, Equatable {
+    public struct Verb: Codable, Sendable, Equatable {
+        public let verb: String
+        public let asks: Bool
+    }
+
+    public let verbs: [Verb]
+
+    /// Pass the verbs that have a handler, not `ChannelVerb.allCases`.
+    public init(handled: [ChannelVerb]) {
+        verbs = handled.map { Verb(verb: $0.rawValue, asks: $0.kind != .tell) }
+    }
+}
+
+/// `id`: the ids as `batty id --json` names them, and the server's name on this Mac.
+public nonisolated struct ChannelIdentity: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let paneID: UUID
+    public let tabID: UUID
+    public let server: String?
+
+    public init(sessionID: UUID, paneID: UUID, tabID: UUID, server: String?) {
+        self.sessionID = sessionID
+        self.paneID = paneID
+        self.tabID = tabID
+        self.server = server
+    }
+}
+
+/// `project.create`: the Project as saved. Names no path on this Mac.
+public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
+    public struct Background: Codable, Sendable, Equatable {
+        public let set: String
+        public let image: String
+        public let opacity: Int?
+
+        public init(set: String, image: String, opacity: Int?) {
+            self.set = set
+            self.image = image
+            self.opacity = opacity
+        }
+    }
+
+    public let name: String
+    public let created: Bool
+    public let color: String?
+    public let symbol: String?
+    public let shared: Bool
+    public let background: Background?
+    public let storedOn: String?
+    public let warnings: [String]?
+
+    public init(
+        name: String,
+        created: Bool,
+        color: String?,
+        symbol: String?,
+        shared: Bool,
+        background: Background?,
+        storedOn: String?,
+        warnings: [String]? = nil
+    ) {
+        self.name = name
+        self.created = created
+        self.color = color
+        self.symbol = symbol
+        self.shared = shared
+        self.background = background
+        self.storedOn = storedOn
+        self.warnings = warnings
+    }
+}
+
+/// `list` and `session.info`: the requesting terminal's Session, with only the Tabs that are on
+/// its server.
+public nonisolated struct ChannelSession: Codable, Sendable, Equatable {
+    public struct Tab: Codable, Sendable, Equatable {
+        public let id: UUID
+        public fileprivate(set) var title: String
+        /// A folder on the server.
+        public fileprivate(set) var workingDirectory: String?
+        public let isActive: Bool
+
+        public init(id: UUID, title: String, workingDirectory: String?, isActive: Bool) {
+            self.id = id
+            self.title = title
+            self.workingDirectory = workingDirectory
+            self.isActive = isActive
+        }
+    }
+
+    public struct Pane: Codable, Sendable, Equatable {
+        public let id: UUID
+        /// A `PaneContentKind` raw value; a string, so that a kind added later still decodes.
+        public let kind: String
+        public let isHidden: Bool
+        public fileprivate(set) var tabs: [Tab]
+        /// How many Tabs of this Mac or of another server the Pane also has.
+        public let otherTabs: Int
+
+        public init(id: UUID, kind: String, isHidden: Bool, tabs: [Tab], otherTabs: Int) {
+            self.id = id
+            self.kind = kind
+            self.isHidden = isHidden
+            self.tabs = tabs
+            self.otherTabs = otherTabs
+        }
+    }
+
+    public let id: UUID
+    public private(set) var name: String
+    public let color: String?
+    public let symbol: String?
+    public private(set) var project: String?
+    public private(set) var panes: [Pane]
+    /// True when `fitted` left something out.
+    public private(set) var trimmed: Bool?
+    public private(set) var omittedTabs: Int?
+
+    public init(id: UUID, name: String, color: String?, symbol: String?, project: String?, panes: [Pane]) {
+        self.id = id
+        self.name = name
+        self.color = color
+        self.symbol = symbol
+        self.project = project
+        self.panes = panes
+    }
+
+    /// This Session cut to fit an answer of `maxBytes`, and only as far as needed: first without
+    /// folders, then with short titles, then with fewer Tabs, never dropping `tabID`. Names and
+    /// titles are always held to their limits.
+    public func fitted(keeping tabID: UUID, maxBytes: Int = ChannelLimits.maxBytes) -> ChannelSession {
+        let budget = maxBytes - ChannelLimits.envelopeBytes
+        func fits(_ session: ChannelSession) -> Bool {
+            guard let size = try? ChannelJSON.compactData(session).count else { return false }
+            return size <= budget
+        }
+
+        var session = self
+        session.name = ChannelText.clip(name, to: ChannelLimits.sessionName)
+        session.project = project.map { ChannelText.clip($0, to: ChannelLimits.projectName) }
+        session.editTabs { $0.title = ChannelText.clip($0.title, to: ChannelLimits.tabTitle) }
+        if session != self { session.trimmed = true }
+        if fits(session) { return session }
+
+        session.trimmed = true
+        session.editTabs { $0.workingDirectory = nil }
+        if fits(session) { return session }
+
+        session.editTabs { $0.title = ChannelText.clip($0.title, to: ChannelLimits.shortTabTitle) }
+        if fits(session) { return session }
+
+        let droppable = session.panes.flatMap(\.tabs).count { $0.id != tabID }
+        var low = 0
+        var high = droppable
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if fits(session.keepingFirst(middle, and: tabID, of: droppable)) {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return session.keepingFirst(low, and: tabID, of: droppable)
+    }
+
+    private mutating func editTabs(_ edit: (inout Tab) -> Void) {
+        for pane in panes.indices {
+            for tab in panes[pane].tabs.indices { edit(&panes[pane].tabs[tab]) }
+        }
+    }
+
+    private func keepingFirst(_ count: Int, and tabID: UUID, of droppable: Int) -> ChannelSession {
+        var session = self
+        var left = count
+        for pane in session.panes.indices {
+            session.panes[pane].tabs = session.panes[pane].tabs.filter { tab in
+                if tab.id == tabID { return true }
+                left -= 1
+                return left >= 0
+            }
+        }
+        session.omittedTabs = droppable - count
+        return session
+    }
+}

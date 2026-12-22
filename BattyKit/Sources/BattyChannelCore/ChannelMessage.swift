@@ -1,0 +1,31 @@
+// ChannelMessage.swift
+
+import Foundation
+
+public nonisolated extension ChannelAnswer {
+    /// One line saying why the verb wasn't done, or nil for `ok`. Built from `status` and
+    /// `field`; `message` is used only as the detail of `failed`.
+    func problem(verb: ChannelVerb) -> String? {
+        let place = "on \(mac ?? "the Mac showing this terminal")"
+        switch status {
+        case .ok:
+            return nil
+        case .declined, .off:
+            return "Declined in Batty on the Mac showing this terminal."
+        case .waiting:
+            return "Waiting for the user in Batty \(place). It isn't done yet."
+        case .busy:
+            return "Another request from this terminal is waiting for the user. This one wasn't shown."
+        case .unsupported:
+            return "Batty \(place) doesn't support `\(verb.commandPath)` from a remote terminal."
+        case .invalid:
+            return "Batty \(place) refused \(field.map { "`\($0)`" } ?? "the request")."
+        case .failed:
+            guard var detail = message else { return "Batty \(place) couldn't do it." }
+            if detail.hasSuffix(".") { detail.removeLast() }
+            return "Batty \(place) couldn't do it: \(detail)."
+        default:
+            return "Batty \(place) gave an answer this `batty` doesn't know."
+        }
+    }
+}

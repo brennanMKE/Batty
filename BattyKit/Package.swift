@@ -72,6 +72,14 @@ let package = Package(
             name: "BattyXPCCore",
             swiftSettings: swiftSettings
         ),
+        // The JSON request and answer a program in a remote terminal exchanges with the Batty
+        // showing it. The `batty` CLI and the app both link it, so BattyXPCCore only: never
+        // BattyKit, Belfry or AppKit.
+        .target(
+            name: "BattyChannelCore",
+            dependencies: ["BattyXPCCore"],
+            swiftSettings: swiftSettings
+        ),
         // #0696 experiment: forkpty + execve in C, so nothing runs in Swift
         // between fork and exec.
         .target(
@@ -120,6 +128,7 @@ let package = Package(
             name: "BattyKit",
             dependencies: [
                 "BattyCLICore",
+                "BattyChannelCore",
                 "GatewayProtocol",
                 "BattyXPCCore",
                 "HostProtocol",
@@ -141,6 +150,7 @@ let package = Package(
             name: "batty",
             dependencies: [
                 "BattyCLICore",
+                "BattyChannelCore",
                 "BattyXPCCore",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
@@ -192,7 +202,7 @@ let package = Package(
             name: "BattyKitTests",
             dependencies: [
                 "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim", "BattyTestBootstrap",
-                "BattyGatewayCore", "GatewayProtocol",
+                "BattyGatewayCore", "GatewayProtocol", "BattyChannelCore",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),
                 .product(name: "BelfryIdentity", package: "Belfry"),

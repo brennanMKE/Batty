@@ -1,0 +1,229 @@
+// ChannelAnswerTests.swift
+
+@testable import BattyChannelCore
+import BattyXPCCore
+import Foundation
+import Testing
+
+nonisolated struct ChannelAnswerTests {
+    private static let hello = ChannelHello(handled: ChannelVerb.allCases)
+    private static let identity = ChannelIdentity(sessionID: UUID(), paneID: UUID(), tabID: UUID(), server: "cameron")
+    private static let session = ChannelSession(
+        id: UUID(), name: "Help Desk", color: "teal", symbol: "server", project: "FamilyHelpDesk",
+        panes: [.init(
+            id: UUID(), kind: PaneContentKind.terminal.rawValue, isHidden: true,
+            tabs: [.init(id: UUID(), title: "claude", workingDirectory: "/srv/a", isActive: true)], otherTabs: 2
+        )]
+    )
+    private static let notify = NotifyReply(
+        result: .dropped, bellID: UUID(), dropReason: .muted, sessionID: UUID(), paneID: UUID(), tabID: UUID()
+    )
+    private static let project = ChannelProject(
+        name: "FamilyHelpDesk", created: true, color: "teal", symbol: "server", shared: true,
+        background: .init(set: "Abstract", image: "Blue Waves", opacity: 60), storedOn: "this-mac",
+        warnings: ["no picture"]
+    )
+
+    private func roundTrip<Value: Codable & Equatable>(_ value: Value) throws -> Bool {
+        let answer = ChannelAnswer(
+            id: ChannelFixture.id, status: .ok, result: try ChannelJSON(encoding: value), message: "Done.",
+            ignored: ["urgency"], app: "Batty/1.7.0", mac: "MacBook"
+        )
+        let decoded = try ChannelAnswer.decode(try answer.encoded())
+        return decoded == answer && decoded.result(as: Value.self) == value
+    }
+
+    @Test(arguments: ChannelVerb.allCases)
+    func everyVerbsResultRoundTrips(_ verb: ChannelVerb) throws {
+        switch verb {
+        case .hello: #expect(try roundTrip(Self.hello))
+        case .id: #expect(try roundTrip(Self.identity))
+        case .list, .sessionInfo: #expect(try roundTrip(Self.session))
+        case .notify: #expect(try roundTrip(Self.notify))
+        case .projectCreate: #expect(try roundTrip(Self.project))
+        }
+    }
+
+    @Test func helloSaysWhichVerbsAsk() {
+        #expect(ChannelHello(handled: [.id, .projectCreate]).verbs
+            == [.init(verb: "id", asks: false), .init(verb: "project.create", asks: true)])
+    }
+
+    @Test(arguments: ChannelStatus.known)
+    func everyStatusRoundTrips(_ status: ChannelStatus) throws {
+        let answer = ChannelAnswer(id: nil, status: status, field: "title", message: "Because.")
+        #expect(try ChannelAnswer.decode(try answer.encoded()) == answer)
+    }
+
+    @Test func aDeclinedAnswerHasNoResult() throws {
+        let data = try ChannelAnswer(id: ChannelFixture.id, status: .declined).encoded()
+        #expect(String(decoding: data, as: UTF8.self)
+            == #"{"id":"\#(ChannelFixture.id.uuidString)","status":"declined","v":1}"#)
+        #expect(try ChannelAnswer.decode(data).result == nil)
+    }
+
+    @Test func anUnknownStatusDecodesAndIsAProblem() throws {
+        let answer = try ChannelAnswer.decode(Data(#"{"status":"postponed","until":5}"#.utf8))
+        #expect(answer.status.rawValue == "postponed")
+        #expect(answer.problem(verb: .notify)
+            == "Batty on the Mac showing this terminal gave an answer this `batty` doesn't know.")
+    }
+
+    @Test func aStatusThatIsMissingOrDisguisedIsUnreadable() {
+        for text in ["{}", #"{"status":1}"#, #"{"status":""}"#, #"{"status":"ok\u200b"}"#, #"{"status":" ok"}"#, "[]"] {
+            #expect(throws: ChannelAnswer.Failure.unreadable, "\(text)") { try ChannelAnswer.decode(Data(text.utf8)) }
+        }
+    }
+
+    @Test func fieldsOfAnotherTypeAreNil() throws {
+        let text = #"{"status":"ok","id":7,"field":[],"message":1,"ignored":"x","app":{},"mac":null,"result":null}"#
+        #expect(try ChannelAnswer.decode(Data(text.utf8)) == ChannelAnswer(id: nil, status: .ok))
+    }
+
+    @Test func unknownResultKeysSurviveInTheRawResult() throws {
+        let text = #"{"status":"ok","result":{"verbs":[{"verb":"id","asks":false,"since":"1.8"}],"more":[1,2.5,null]}}"#
+        let answer = try ChannelAnswer.decode(Data(text.utf8))
+        #expect(answer.result(as: ChannelHello.self) == ChannelHello(handled: [.id]))
+        #expect(answer.result == .object([
+            "verbs": .array([.object(["verb": .string("id"), "asks": .bool(false), "since": .string("1.8")])]),
+            "more": .array([.int(1), .double(2.5), .null]),
+        ]))
+    }
+
+    @Test func anUnreadableResultIsNilNotAnError() throws {
+        let answer = try ChannelAnswer.decode(Data(#"{"status":"ok","result":{"result":"queued"}}"#.utf8))
+        #expect(answer.result(as: NotifyReply.self) == nil)
+        #expect(answer.result == .object(["result": .string("queued")]))
+        #expect(answer.problem(verb: .notify) == nil)
+    }
+
+    @Test func answerStringsAreCleanedOnDecode() throws {
+        let hostile = "a\u{1B}[2J\u{202E}b"
+        let answer = ChannelAnswer(
+            id: nil, status: .failed, field: hostile,
+            result: .object([hostile: .array([.string(hostile), .object(["k": .string(hostile)])])]),
+            message: hostile, ignored: [hostile], app: hostile, mac: hostile
+        )
+        let clean = "a[2Jb"
+        #expect(try ChannelAnswer.decode(try answer.encoded()) == ChannelAnswer(
+            id: nil, status: .failed, field: clean,
+            result: .object([clean: .array([.string(clean), .object(["k": .string(clean)])])]),
+            message: clean, ignored: [clean], app: clean, mac: clean
+        ))
+    }
+
+    @Test func anAnswerThatIsTooBigOrTooDeepIsRefused() throws {
+        let small = Data(#"{"status":"ok"}"#.utf8)
+        let atLimit = small + Data(repeating: UInt8(ascii: " "), count: ChannelLimits.maxBytes - small.count)
+        #expect(try ChannelAnswer.decode(atLimit).status == .ok)
+        #expect(throws: ChannelAnswer.Failure.tooBig) { try ChannelAnswer.decode(atLimit + [UInt8(ascii: " ")]) }
+
+        func nested(_ levels: Int) -> Data {
+            let value = String(repeating: "[", count: levels - 1) + String(repeating: "]", count: levels - 1)
+            return Data(#"{"status":"ok","result":\#(value)}"#.utf8)
+        }
+        #expect(try ChannelAnswer.decode(nested(ChannelLimits.maxAnswerDepth)).status == .ok)
+        #expect(throws: ChannelAnswer.Failure.unreadable) {
+            try ChannelAnswer.decode(nested(ChannelLimits.maxAnswerDepth + 1))
+        }
+    }
+
+    @Test func encodingOverTheLimitThrows() {
+        let answer = ChannelAnswer(
+            id: nil, status: .ok, message: String(repeating: "x", count: ChannelLimits.maxBytes)
+        )
+        #expect(throws: ChannelAnswer.Failure.tooBig) { try answer.encoded() }
+    }
+
+    // MARK: - Text for people
+
+    private func problem(
+        _ status: ChannelStatus, field: String? = nil, message: String? = nil, mac: String? = "MacBook"
+    ) -> String? {
+        ChannelAnswer(id: nil, status: status, field: field, message: message, mac: mac).problem(verb: .projectCreate)
+    }
+
+    @Test func problemTextForEachStatus() {
+        #expect(problem(.ok) == nil)
+        #expect(problem(.declined) == "Declined in Batty on the Mac showing this terminal.")
+        #expect(problem(.waiting) == "Waiting for the user in Batty on MacBook. It isn't done yet.")
+        #expect(problem(.waiting, mac: nil)
+            == "Waiting for the user in Batty on the Mac showing this terminal. It isn't done yet.")
+        #expect(problem(.busy)
+            == "Another request from this terminal is waiting for the user. This one wasn't shown.")
+        #expect(problem(.unsupported)
+            == "Batty on MacBook doesn't support `project create` from a remote terminal.")
+        #expect(problem(.failed) == "Batty on MacBook couldn't do it.")
+        #expect(problem(.failed, message: "The disk is full.") == "Batty on MacBook couldn't do it: The disk is full.")
+        #expect(problem(ChannelStatus(rawValue: "later"))
+            == "Batty on MacBook gave an answer this `batty` doesn't know.")
+    }
+
+    @Test func offAndDeclinedReadTheSame() {
+        #expect(problem(.off, message: "The setting is Never.") == problem(.declined))
+    }
+
+    @Test func invalidTextNamesTheField() {
+        #expect(problem(.invalid, field: "startup-command") == "Batty on MacBook refused `startup-command`.")
+        #expect(problem(.invalid) == "Batty on MacBook refused the request.")
+    }
+
+    // MARK: - Worked examples
+
+    @Test func theWorkedExamplesDecode() throws {
+        let id = ChannelFixture.id.uuidString
+        let pane = "B2000000-0000-4000-8000-000000000002"
+        let bell = "D4000000-0000-4000-8000-000000000004"
+        let session = ChannelFixture.session.uuidString
+        let tab = ChannelFixture.tab.uuidString
+
+        let requests: [(String, ChannelAction)] = [
+            (#"{"v":1,"id":"\#(id)","verb":"hello","cli":"1.7.0"}"#, .hello),
+            (#"{"v":1,"id":"\#(id)","verb":"list","cli":"1.7.0"}"#, .list(ChannelTarget(session: nil))),
+            (
+                #"{"v":1,"id":"\#(id)","verb":"notify","args":{"title":"Build finished","body":"0 errors, 2 warnings","sound":true},"cli":"1.7.0"}"#,
+                .notify(ChannelNotify(title: "Build finished", body: "0 errors, 2 warnings", sound: true, tab: nil))
+            ),
+            (
+                #"{"v":1,"id":"\#(id)","verb":"project.create","args":{"from-session":true,"name":"FamilyHelpDesk","color":"teal","symbol":"server","shared":true,"background-set":"Abstract","background-image":"Blue Waves","opacity":60},"cli":"1.7.0"}"#,
+                ChannelFixture.fullAction(.projectCreate)
+            ),
+        ]
+        for (text, action) in requests {
+            let validated = try ChannelRequest.validate(Data(text.utf8))
+            #expect(validated.action == action)
+            #expect(validated.cli == "1.7.0")
+        }
+
+        func answer(_ rest: String) throws -> ChannelAnswer {
+            let text = #"{"v":1,"id":"\#(id)","app":"Batty/1.7.0","mac":"MacBook",\#(rest)}"#
+            let answer = try ChannelAnswer.decode(Data(text.utf8))
+            #expect(answer.id == ChannelFixture.id)
+            #expect(answer.app == "Batty/1.7.0")
+            #expect(answer.mac == "MacBook")
+            return answer
+        }
+
+        let hello = try answer(#""status":"ok","result":{"verbs":[{"verb":"hello","asks":false},{"verb":"id","asks":false},{"verb":"list","asks":false},{"verb":"session.info","asks":false},{"verb":"notify","asks":false},{"verb":"project.create","asks":true}]}"#)
+        #expect(hello.result(as: ChannelHello.self) == Self.hello)
+
+        let list = try answer(#""status":"ok","result":{"id":"\#(session)","name":"Help Desk","color":"teal","symbol":"server","project":"FamilyHelpDesk","panes":[{"id":"\#(pane)","kind":"terminal","isHidden":false,"otherTabs":2,"tabs":[{"id":"\#(tab)","title":"claude - fix the login form","isActive":true,"workingDirectory":"/Users/brennan/Developer/FamilyHelpDesk"}]}]}"#)
+        let shown = try #require(list.result(as: ChannelSession.self))
+        #expect(shown.name == "Help Desk")
+        #expect(shown.panes.first?.otherTabs == 2)
+        #expect(shown.panes.first?.tabs.first?.workingDirectory == "/Users/brennan/Developer/FamilyHelpDesk")
+
+        let notify = try answer(#""status":"ok","result":{"result":"recorded","bellID":"\#(bell)","sessionID":"\#(session)","paneID":"\#(pane)","tabID":"\#(tab)"}"#)
+        #expect(notify.result(as: NotifyReply.self)?.result == .recorded)
+        #expect(notify.result(as: NotifyReply.self)?.tabID == ChannelFixture.tab)
+
+        let project = try answer(#""status":"ok","message":"Saved as Project FamilyHelpDesk.","result":{"name":"FamilyHelpDesk","created":true,"color":"teal","symbol":"server","shared":true,"storedOn":"this-mac","background":{"set":"Abstract","image":"Blue Waves","opacity":60}}"#)
+        #expect(project.message == "Saved as Project FamilyHelpDesk.")
+        #expect(project.result(as: ChannelProject.self)?.background
+            == ChannelProject.Background(set: "Abstract", image: "Blue Waves", opacity: 60))
+
+        let declined = try answer(#""status":"declined","message":"Declined in Batty.""#)
+        #expect(declined.status == .declined)
+        #expect(declined.result == nil)
+    }
+}
