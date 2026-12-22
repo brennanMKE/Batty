@@ -166,6 +166,21 @@ struct CopyRemoteSessionTests {
         }
     }
 
+    /// `typed/web` is also a folder on this Mac.
+    @Test func copyFromCurrentSessionNamesRemoteTabs() throws {
+        let f = try fixture()
+        defer { f.tearDown() }
+        let typed = f.base.path + "/typed"
+        try select(f, tabs: [localTab(typed + "/api"), remoteTab(typed + "/web", title: "there"), remoteTab("/opt/x")])
+        let model = newDraft(f)
+        try copy(f, model, remote: nil, opensOn: .thisMac)
+        #expect(folders(model) == ["api", ".", "."])
+        #expect(model.validate().warnings == [
+            .remoteServer: Self.mixedNote,
+            .tabDirectory(slot: 0, tab: 1): CaptureTextTests.tabServer, .tabDirectory(slot: 0, tab: 2): CaptureTextTests.tabServer,
+        ])
+    }
+
     @Test func gateOffOrUnpairedFillsInNothing() throws {
         for f in [try fixture(optIn: false), try fixture(servers: [RemoteProjectOpenTests.rimu])] {
             defer { f.tearDown() }

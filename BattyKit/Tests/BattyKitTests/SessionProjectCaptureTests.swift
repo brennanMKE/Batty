@@ -143,6 +143,18 @@ struct SessionProjectCaptureTopologyTests {
         #expect(Set(captured.notes.keys) == [.tabDirectory(slot: 1, tab: 0), .repository(slot: 3)])
     }
 
+    @Test func aRemoteTabHasNoFolderOnThisMac() {
+        let request = RemoteTerminalRequest.create(workingDirectory: root + "/web", command: nil, labels: [:], tags: [])
+        let remote = TabRuntime(remote: RemoteTabSpec(server: RemoteServerRef(pin: "aa11", name: "gordon"), request: request, channel: FakeRemoteChannel(), clock: TestClock()))
+        remote.applyReportedWorkingDirectory(root + "/web")
+        #expect(SessionProjectCapture.workingDirectory(of: remote) == nil)
+
+        let captured = capture(.leaf(pane(tabs: [remote, tab(root), tab(root + "/src")])))
+        #expect(captured.rootPath == root)
+        #expect(captured.layout.panes[0].tabs.map(\.workingDirectory) == [".", ".", "src"])
+        #expect(Set(captured.notes.keys) == [.tabDirectory(slot: 0, tab: 0)])
+    }
+
     @Test func aDifferentFourPaneNestIsStillCustom() {
         let leaf = terminals(4)
         let captured = capture(split(.horizontal, split(.vertical, leaf[0], leaf[1]), split(.vertical, leaf[2], split(.vertical, leaf[3], terminals(1)[0]))))

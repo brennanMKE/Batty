@@ -103,7 +103,7 @@ If **Keep terminals running when Batty quits** is on in **Settings › Advanced 
 
 With Remote Terminals on and a server paired, the Project Editor shows **Remote**, **Remote folder** and **Open on** under the root folder. Choose the server and the Project's folder there (`~` is the server's home), then **Open on: *server***.
 
-**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Remote** says so. When you save a Session, a line under **Open on** says how many of its Tabs and views will open on another computer than the one they are on.
+**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Remote** says so. The Tabs that were on a server are then set to the Project's folder, with a note on each. When you save a Session, a line under **Open on** says how many of its Tabs and views will open on another computer than the one they are on.
 
 **Copy from current Session** in the Project Editor does the same: if every terminal in the Session is on one Paired Server and the Project has no **Remote**, it also fills in **Remote**, **Remote folder** and **Open on**.
 

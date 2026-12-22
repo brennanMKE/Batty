@@ -35,20 +35,26 @@ extension AppStateStore {
         let savedTabs = slots.flatMap(\.tabs)
         let recorded = live.map { (id: $0.id, command: StartupCommandText.normalized($0.projectStartupCommand)) }
 
+        /// A note means the folder isn't known relative to the root, except on
+        /// a remote Tab with no server to measure from, which is saved as the root.
+        func folderIsKnown(_ slot: Int, _ index: Int) -> Bool {
+            guard captured.notes[.tabDirectory(slot: slot, tab: index)] != nil else { return true }
+            return captured.tabIDs[slot].map { captured.remoteTabsWithoutAServer.contains($0[index]) } ?? false
+        }
+
         func settled(_ tab: TabRuntime) -> ProjectTab? {
             guard let candidate = saved(tab), let seed = tab.projectBackgroundSeed, let index = seed.tab,
                   let ids = captured.tabIDs[seed.slot], ids.indices.contains(index), ids[index] == tab.id
             else { return nil }
             let now = capturedPanes[seed.slot].tabs[index]
             guard StartupCommandText.normalized(now.title) == StartupCommandText.normalized(candidate.title) else { return nil }
-            // A note means the folder isn't known relative to the root.
-            if captured.notes[.tabDirectory(slot: seed.slot, tab: index)] == nil, now.workingDirectory != candidate.workingDirectory,
+            if folderIsKnown(seed.slot, index), now.workingDirectory != candidate.workingDirectory,
                savedTabs.contains(where: { $0.workingDirectory == now.workingDirectory }) { return nil }
             if let command = candidate.commandText, recorded.contains(where: { $0.id != tab.id && $0.command == command }) { return nil }
             if let own = StartupCommandText.normalized(tab.projectStartupCommand), savedTabs.contains(where: { $0.commandText == own }) { return nil }
             return candidate
         }
-        let everyFolderIsKnown = !captured.notes.keys.contains { if case .tabDirectory = $0 { true } else { false } }
+        let everyFolderIsKnown = captured.notes.keys.allSatisfy { if case .tabDirectory(let slot, let index) = $0 { folderIsKnown(slot, index) } else { true } }
         let wholeLayoutMatches = everyFolderIsKnown && live.allSatisfy { $0.startupCommandRecord == .notRecorded }
             && SessionProjectCapture.shape(of: captured.layout.root) == SessionProjectCapture.shape(of: project.layout.root)
             && captured.layout.hasSameBackgroundSlots(as: project.layout)

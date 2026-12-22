@@ -33,7 +33,7 @@ nonisolated enum TabFolderAudit {
         .init("RemoteFolderPrefill.swift", "forLocalPath: tab.workingDirectory ?? tab.terminal.workingDirectory ?? tab.terminal.configuration.workingDirectory,",
               "a remote Tab returned earlier"),
         .init("SessionProjectCapture.swift", "let candidates = [tab.terminal.workingDirectory, tab.workingDirectory, tab.terminal.configuration.workingDirectory]",
-              "#1038 keeps remote Tabs out of the local root"),
+              "a remote Tab returned earlier"),
         .init("RemoteTerminalBridge.swift", "home = RemoteHome.derive(requested: workingDirectory, resolved: terminal.workingDirectory) ?? home",
               "`terminal` is Belfry's description of a server's terminal"),
         .init("RemoteTerminalBridge.swift", "home = RemoteHome.derive(requested: slot.workingDirectory, resolved: terminal.workingDirectory) ?? home",

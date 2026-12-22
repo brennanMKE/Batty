@@ -22,7 +22,8 @@ import Foundation
 /// scrollback, non-Terminal Panes' placeholder Tab, view Panes that read a
 /// server other than the one the Project opens on (`remote`) or the one the
 /// Session opened on (`sessionRemote`); a Project has no per-Pane source yet,
-/// and one must never come back as a local view,
+/// and one must never come back as a local view, a remote Tab's folder with
+/// neither server to measure it from: it is never compared with the root here,
 /// and the backgrounds: `SaveSessionAsProject` reads the Session's, Panes' and Tabs' overrides
 /// through `paneIDs` and `tabIDs`, because it has to copy files.
 struct SessionProjectCapture: Equatable {
@@ -35,7 +36,8 @@ struct SessionProjectCapture: Equatable {
     var rootIsFallback: Bool
     var color: SessionColor
     /// Field messages for the editor: Tabs and repositories whose folder lies
-    /// outside the root and were stored as the root instead.
+    /// outside the root and were stored as the root instead, and remote Tabs
+    /// with no folder in a Project that opens on this Mac.
     var notes: [ProjectEditorField: String]
     /// A view Pane that is not in `layout` because it reads a server the
     /// Project doesn't open on.
@@ -49,14 +51,19 @@ struct SessionProjectCapture: Equatable {
     var origins = CaptureOrigins()
     /// The runtime Tab behind each captured Tab, by slot, for Terminal Panes.
     var tabIDs: [Int: [UUID]] = [:]
+    /// The runtime Tabs saved as the root only because they are remote and
+    /// there was no server folder to measure from. Their note doesn't mean the
+    /// folder is uncertain: the root is what a save gives them.
+    var remoteTabsWithoutAServer: Set<UUID> = []
     /// The runtime Pane behind each slot.
     var paneIDs: [Int: UUID] = [:]
 
-    /// Reads the working directory a Tab is in right now, or nil when it has
-    /// none that is absolute. The live value is read on purpose: this runs
+    /// Reads the folder on this Mac a Tab is in right now, or nil when it has
+    /// none that is absolute, as a remote Tab never has. The live value is read on purpose: this runs
     /// from a menu or button action, not from a view update.
     @MainActor
     static func workingDirectory(of tab: TabRuntime) -> String? {
+        guard !tab.isRemote else { return nil }
         let candidates = [tab.terminal.workingDirectory, tab.workingDirectory, tab.terminal.configuration.workingDirectory]
         for candidate in candidates {
             if let candidate, candidate.hasPrefix("/") { return Project.standardizedRoot(candidate) }
@@ -118,6 +125,8 @@ struct SessionProjectCapture: Equatable {
             guard let pin, let server = servers[pin] else { return nil }
             return remoteRelativePath(of: path, in: server.folder, home: server.home)
         }
+        let hasServerFolder = servers.values.contains { !$0.folder.isEmpty }
+        var remoteTabsWithoutAServer: Set<UUID> = []
         var slot = 0
         var notes: [ProjectEditorField: String] = [:]
         var tabIDs: [Int: [UUID]] = [:]
@@ -148,14 +157,14 @@ struct SessionProjectCapture: Equatable {
                     let field = ProjectEditorField.tabDirectory(slot: slot, tab: index)
                     let origin = CaptureOrigins.Place(tab.remote?.server)
                     origins.tabs[slot, default: []].append(origin)
-                    // In a Session of a Project that opens on a server, a
-                    // remote Tab's folder is relative to the server folder.
-                    if !servers.isEmpty, tab.isRemote {
+                    // A remote Tab's folder is only ever relative to a server folder.
+                    if tab.isRemote {
                         let cwd = SessionTerminalHome.remoteFolder(of: tab)
                         if let relative = cwd.flatMap({ relativeServerPath(of: $0, on: tab.remote?.server.pin) }) {
                             directory = relative
-                        } else if servers.values.contains(where: { !$0.folder.isEmpty }) {
+                        } else if hasServerFolder || remote == nil {
                             if cwd == nil { origins.unknownFolders.insert(field) }
+                            if !hasServerFolder { remoteTabsWithoutAServer.insert(tab.id) }
                             notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: cwd != nil)
                         }
                     } else if let cwd = workingDirectory(of: tab) {
@@ -280,6 +289,7 @@ struct SessionProjectCapture: Equatable {
             leftOutViews: kept.leftOut,
             origins: origins,
             tabIDs: tabIDs,
+            remoteTabsWithoutAServer: remoteTabsWithoutAServer,
             paneIDs: paneIDs
         )
     }
@@ -396,10 +406,30 @@ struct SessionProjectCapture: Equatable {
         capture: SessionProjectCapture,
         nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
     ) -> String {
-        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty, !AppStateStore.isDefaultSessionTitle(title) { return title }
+        if let title = givenTitle(of: session) { return title }
         if !capture.rootIsFallback, let name = nameForRoot(capture.rootPath), !name.isEmpty { return name }
         return ProjectEditorViewModel.untitledName
+    }
+
+    /// The same for a Session whose terminals are all on one server: the last
+    /// part of its folder there. Nothing is read from this Mac, not even its
+    /// home folder.
+    @MainActor
+    static func suggestedName(session: SessionRuntime, remoteFolder: String, serverHome: String?) -> String {
+        if let title = givenTitle(of: session) { return title }
+        // Without the home, `contains` can't tell that `~` is it.
+        guard remoteFolder != "~", !NonProjectDirectory.contains(remoteFolder, home: serverHome ?? "~", temporaryDirectory: "/tmp"),
+              let last = remoteFolder.split(separator: "/").last
+        else { return ProjectEditorViewModel.untitledName }
+        let name = RemoteAgentLabels.strippingControls(String(last)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? ProjectEditorViewModel.untitledName : name
+    }
+
+    /// The title the user gave `session`, or nil for the default "Session N".
+    @MainActor
+    private static func givenTitle(of session: SessionRuntime) -> String? {
+        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty || AppStateStore.isDefaultSessionTitle(title) ? nil : title
     }
 
     /// `base`, or "base 2", "base 3", ... when another Project already has
