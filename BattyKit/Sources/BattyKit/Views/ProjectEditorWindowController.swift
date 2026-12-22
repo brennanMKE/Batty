@@ -58,8 +58,8 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
                 ProjectOpenPresenter.open(id: id, mode: .focusExistingOrOpen, in: store)
             },
             captureSession: { [weak store] root in
-                guard let session = store?.defaultTargetWindow()?.selectedSession else { return nil }
-                return SessionProjectCapture.capture(session: session, root: root)
+                guard let store, let session = store.defaultTargetWindow()?.selectedSession else { return nil }
+                return store.droppingStaleStartupCommands(SessionProjectCapture.capture(session: session, root: root), of: session)
             },
             backgrounds: store.projectBackgrounds,
             imageLibrary: store.backgroundImages,
@@ -100,8 +100,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         window.tabbingMode = .disallowed
         window.delegate = self
         window.center()
-        model.projectSaved = { [weak store] previous, saved in store?.applyProjectSave(previous: previous, saved: saved) }
-        model.sessionSourceSaved = { [weak store] source, saved in store?.linkSession(source, to: saved) }
+        Self.connectSaves(of: model, to: store)
         model.closeWindow = { [weak self] in self?.window?.close() }
         model.presentForQuit = { [weak self] in
             guard let window = self?.window, window.attachedSheet == nil else { return false }
@@ -154,5 +153,13 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         model?.abandonQuit()
         model = nil
         store?.projectEditorDidClose()
+    }
+
+    static func connectSaves(of model: ProjectEditorViewModel, to store: AppStateStore) {
+        model.projectSaved = { [weak store] previous, saved in store?.applyProjectSave(previous: previous, saved: saved) }
+        model.sessionSourceSaved = { [weak store] source, previous, saved in
+            store?.applyProjectSave(previous: previous, saved: saved, source: source)
+            store?.linkSession(source, to: saved)
+        }
     }
 }

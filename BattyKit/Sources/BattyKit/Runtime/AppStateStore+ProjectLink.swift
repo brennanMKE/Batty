@@ -21,11 +21,33 @@ extension AppStateStore {
         let resolution = project.tabImages.isEmpty ? (project: project, cachedDigests: Set<String>()) : resolveTabImages(of: project)
         window.applyProjectIdentity(project, to: session)
         seedProjectBackground(project, on: session)
+        recordStartupCommands(of: session, source: source, saved: project)
         let waiting = applyLinkedSlotBackgrounds(resolution.project, source: source, to: session)
         applyActiveSessionTheme(for: session, isDark: isDark)
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests) }
         reconcileSharedImage(of: project)
         return session
+    }
+
+    /// The live terminal Pane and Tabs behind each saved slot, or nil when the
+    /// layout no longer matches the live Session.
+    func matchedSlots(of session: SessionRuntime, source: ProjectSessionSource, layout: ProjectLayout) -> [(slot: Int, pane: PaneRuntime, tabs: [TabRuntime])]? {
+        let panes = session.tree.allPanes
+        let slots = layout.panes
+        guard slots.count == source.paneIDs.count else { return nil }
+        var matched: [(slot: Int, pane: PaneRuntime, tabs: [TabRuntime])] = []
+        for (slot, stored) in slots.enumerated() {
+            guard let paneID = source.paneIDs[slot],
+                  let pane = panes.first(where: { $0.id == paneID }),
+                  pane.kind == stored.kind
+            else { return nil }
+            guard pane.kind == .terminal else { continue }
+            let tabIDs = source.tabIDs[slot] ?? []
+            let tabs = tabIDs.compactMap { id in pane.tabs.first(where: { $0.id == id }) }
+            guard tabIDs.count == stored.tabs.count, tabs.count == tabIDs.count else { return nil }
+            matched.append((slot, pane, tabs))
+        }
+        return matched
     }
 
     /// Writes each slot's saved background onto the Pane or Tab it was
@@ -34,25 +56,9 @@ extension AppStateStore {
     /// leaves the backgrounds alone. Returns whether any level is waiting for
     /// an image.
     private func applyLinkedSlotBackgrounds(_ project: Project, source: ProjectSessionSource, to session: SessionRuntime) -> Bool {
-        let panes = session.tree.allPanes
         let slots = project.layout.panes
-        var matched: [(slot: Int, pane: PaneRuntime, tabs: [TabRuntime])] = []
-        var shapeMatches = slots.count == source.paneIDs.count
-        if shapeMatches {
-            for (slot, stored) in slots.enumerated() {
-                guard let paneID = source.paneIDs[slot],
-                      let pane = panes.first(where: { $0.id == paneID }),
-                      pane.kind == stored.kind
-                else { shapeMatches = false; break }
-                guard pane.kind == .terminal else { continue }
-                let tabIDs = source.tabIDs[slot] ?? []
-                let tabs = tabIDs.compactMap { id in pane.tabs.first(where: { $0.id == id }) }
-                guard tabIDs.count == stored.tabs.count, tabs.count == tabIDs.count else { shapeMatches = false; break }
-                matched.append((slot, pane, tabs))
-            }
-        }
-        guard shapeMatches else {
-            for pane in panes {
+        guard let matched = matchedSlots(of: session, source: source, layout: project.layout) else {
+            for pane in session.tree.allPanes {
                 pane.projectBackgroundSeed = nil
                 for tab in pane.tabs { tab.projectBackgroundSeed = nil }
             }

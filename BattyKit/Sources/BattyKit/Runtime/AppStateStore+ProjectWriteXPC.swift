@@ -116,6 +116,20 @@ extension AppStateStore {
             return .failure(error.localizedDescription)
         }
 
+        // Read again: an image download above may have let a change in.
+        var startupCommandWarning: String?
+        if let sessionSource, let stored {
+            let missing = (projectStore.project(id: stored.id) ?? stored).startupCommands(missingFrom: project.layout)
+            if !missing.isEmpty {
+                let places = missing.map { "Pane \($0.paneIndex + 1) \u{00B7} Tab \($0.tabIndex + 1)" }.joined(separator: ", ")
+                let unsure = session(id: sessionSource.sessionID)?.tree.allPanes.contains { $0.tabs.contains { $0.startupCommandRecord != .sure } } ?? true
+                if unsure, request.startupCommands == nil {
+                    return .failure("startup-commands: Batty can't tell which Tab of this Session has the startup command saved for \(places), so nothing was saved; use Update Project in Batty, which shows the commands, or pass --startup-command for each Tab")
+                }
+                startupCommandWarning = "startup-commands: no Tab has the startup command that was saved for \(places), so the Project no longer has it"
+            }
+        }
+
         if let clash = projectStore.projects.first(where: { $0.id != project.id && $0.name.lowercased() == project.name.lowercased() }) {
             var fromSession = false
             if case .fromSession = request.layout { fromSession = true }
@@ -142,12 +156,13 @@ extension AppStateStore {
         let saved = projectStore.project(id: project.id) ?? project
         var appliesOnNextOpen: [String] = []
         if let stored {
-            applyProjectSave(previous: stored, saved: saved)
+            applyProjectSave(previous: stored, saved: saved, source: sessionSource)
             if stored.layout != saved.layout { appliesOnNextOpen.append("layout") }
             if stored.remote != saved.remote || stored.opensOn != saved.opensOn { appliesOnNextOpen.append("remote") }
         }
         if let sessionSource { linkSession(sessionSource, to: saved) }
         var warnings = Self.lines(validation.warnings)
+        if let startupCommandWarning { warnings.append(startupCommandWarning) }
         if request.symbolName != nil, let name = saved.customSymbolName, !ProjectSymbol.exists(name) {
             warnings.append("symbol-name: \"\(name)\" is not an SF Symbol on this Mac, so the Project shows a folder; use the exact name from Apple's SF Symbols app")
         }

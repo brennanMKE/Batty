@@ -1870,7 +1870,8 @@ public final class AppStateStore {
     /// link, so a launch without one leaves the Project store unbuilt. When
     /// the list may leave Projects out (the file unreadable, undecodable,
     /// partly dropped or newer), no link is dropped: the next layout write
-    /// would save the loss, and a stale link is harmless.
+    /// would save the loss, and a stale link is harmless. A Session that keeps
+    /// its link also has its Tabs' startup commands checked against the Project.
     func unlinkDeletedProjects(in restored: [WindowRuntime]) {
         let linked = restored.flatMap(\.sessions).filter { $0.projectID != nil }
         guard !linked.isEmpty else { return }
@@ -1880,7 +1881,11 @@ public final class AppStateStore {
             return
         }
         for session in linked {
-            guard let id = session.projectID, projectStore.project(id: id) == nil else { continue }
+            guard let id = session.projectID else { continue }
+            if let project = projectStore.project(id: id) {
+                settleRestoredStartupCommands(of: session, from: project)
+                continue
+            }
             logger.notice("restored session \(session.id, privacy: .public) names a deleted project; restoring it as a plain session")
             session.unlinkProject()
         }
@@ -1993,12 +1998,16 @@ public final class AppStateStore {
     /// value the Project gave it; one the user changed in the Session keeps
     /// it. When the save adds, removes or changes the kind of a Pane, or adds
     /// or removes a Tab, those wait for the next open, with the layout, Tab
-    /// directories and commands, and mute.
-    func applyProjectSave(previous: Project?, saved: Project) {
-        applyProjectSave(previous: previous, saved: saved, isDark: NSApp?.effectiveAppearance.isDark ?? true)
+    /// directories and mute. Startup commands are never typed here; each Tab's
+    /// record of its saved command is brought up to date.
+    ///
+    /// `source` names the Session the save was captured from, whose Tabs are
+    /// matched exactly instead of by the place they opened at.
+    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil) {
+        applyProjectSave(previous: previous, saved: saved, source: source, isDark: NSApp?.effectiveAppearance.isDark ?? true)
     }
 
-    func applyProjectSave(previous: Project?, saved: Project, isDark: Bool, userInitiated: Bool = true) {
+    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil, isDark: Bool, userInitiated: Bool = true) {
         let nameChanged = previous?.name != saved.name
         let colorChanged = previous?.color != saved.color || previous?.customColorHex != saved.customColorHex
         let backgroundChanged = previous?.background != saved.background
@@ -2015,8 +2024,14 @@ public final class AppStateStore {
                 }
                 if colorChanged { window.setSessionColor(id: session.id, to: saved.color.rawValue) }
                 if backgroundChanged { _ = seedProjectBackground(saved, on: session) }
+                var placesAreFresh = false
+                if let source, source.sessionID == session.id {
+                    placesAreFresh = refreshProjectPlaces(of: session, source: source, saved: saved)
+                } else if let previous {
+                    updateStartupCommands(of: session, previous: previous.layout, saved: saved.layout)
+                }
                 if let previous {
-                    waiting = applyProjectSlotBackgrounds(previous: previous, saved: resolution.project, to: session) || waiting
+                    waiting = applyProjectSlotBackgrounds(previous: previous, saved: resolution.project, to: session, placesAreFresh: placesAreFresh) || waiting
                 }
                 if themeChanged {
                     if session.themeOverride != saved.theme { session.themeOverride = saved.theme }

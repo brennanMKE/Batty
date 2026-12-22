@@ -374,7 +374,7 @@ private struct ProjectEditorMain: View {
                     .id(model.selectedID)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ProjectStartupCommandsRow(model: model)
+            ProjectStartupCommandsRow(model: model, validation: validation)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack(spacing: 0) {
@@ -427,8 +427,18 @@ private struct ProjectThemeRow: View {
 
 private struct ProjectStartupCommandsRow: View {
     let model: ProjectEditorViewModel
+    let validation: ProjectEditorValidation
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            toggleRow
+            FieldMessages(error: nil, warning: validation.warnings[.startupCommands], identifier: "project-editor.startup-commands")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var toggleRow: some View {
         HStack(spacing: 8) {
             Text("Startup commands").font(.caption).foregroundStyle(.secondary)
             Toggle(
@@ -448,8 +458,6 @@ private struct ProjectStartupCommandsRow: View {
             }
             Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
     }
 }
 

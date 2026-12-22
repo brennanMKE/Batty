@@ -334,8 +334,16 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// remote, even when the record can't be read: it is then dropped,
         /// never built as a local shell.
         var remote: RemoteTab?
+        /// Always present for a Project Session's Tab whose saved startup
+        /// command is known or known to be unsure; absent in older files.
+        var startup: Startup?
 
         var isRemote: Bool { remote != nil }
+    }
+
+    struct Startup: Codable, Sendable, Equatable {
+        var command: String?
+        var unsure: Bool?
     }
 
     /// A remote Tab's terminal on a paired Belfry server. The server is named
@@ -448,6 +456,11 @@ nonisolated extension HostLayoutSnapshot.Tab {
         } else {
             remote = nil
         }
+        if container.contains(.startup) {
+            startup = (try? container.decode(HostLayoutSnapshot.Startup.self, forKey: .startup)) ?? HostLayoutSnapshot.Startup(unsure: true)
+        } else {
+            startup = nil
+        }
     }
 }
 
@@ -520,6 +533,7 @@ extension HostLayoutSnapshot {
     private struct Include {
         var views: Bool
         var remote: Bool
+        var startup = false
     }
 
     @MainActor
@@ -534,6 +548,8 @@ extension HostLayoutSnapshot {
 
     @MainActor
     private static func capture(session: SessionRuntime, include: Include) -> Session? {
+        var include = include
+        include.startup = session.projectID != nil
         guard let layout = capture(node: session.tree.root, include: include) else { return nil }
         return Session(
             id: session.id,
@@ -599,7 +615,7 @@ extension HostLayoutSnapshot {
         }
         switch pane.kind {
         case .terminal:
-            let tabs = pane.tabs.compactMap { capture(tab: $0, includeRemote: include.remote) }
+            let tabs = pane.tabs.compactMap { capture(tab: $0, include: include) }
             guard let first = tabs.first else { return nil }
             let activeTabID = tabs.contains { $0.id == pane.activeTabID } ? pane.activeTabID : first.id
             return Pane(
@@ -639,24 +655,31 @@ extension HostLayoutSnapshot {
     /// A remote Tab is kept only in the remote copy, and only while its
     /// bridge knows a terminal that still exists (`persistedRecord`).
     @MainActor
-    private static func capture(tab: TabRuntime, includeRemote: Bool) -> Tab? {
+    private static func capture(tab: TabRuntime, include: Include) -> Tab? {
+        let startup: Startup? = switch tab.startupCommandRecord {
+        case .sure: include.startup ? Startup(command: tab.projectStartupCommand) : nil
+        case .unsure: include.startup ? Startup(command: tab.projectStartupCommand, unsure: true) : nil
+        case .notRecorded: nil
+        }
         guard tab.isRemote else {
             return Tab(
                 id: tab.id,
                 titleOverride: tab.titleOverride,
                 workingDirectory: tab.workingDirectory ?? tab.terminal.configuration.workingDirectory,
                 background: tab.backgroundOverride,
-                projectSeed: tab.projectBackgroundSeed.map(Seed.init)
+                projectSeed: tab.projectBackgroundSeed.map(Seed.init),
+                startup: startup
             )
         }
-        guard includeRemote, let bridge = tab.remoteBridge, let record = bridge.persistedRecord else { return nil }
+        guard include.remote, let bridge = tab.remoteBridge, let record = bridge.persistedRecord else { return nil }
         return Tab(
             id: tab.id,
             titleOverride: tab.titleOverride,
             workingDirectory: nil,
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
-            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue)
+            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue),
+            startup: startup
         )
     }
 
@@ -1300,6 +1323,10 @@ enum HostLayoutRestorer {
                     tab.restoreBackgroundOverride(context.checkBackground(background).settings, pendingImage: nil)
                 }
                 tab.projectBackgroundSeed = context.seed(stored.projectSeed)
+                if context.keepsSeeds {
+                    tab.projectStartupCommand = stored.startup?.command
+                    tab.startupCommandRecord = stored.startup.map { $0.unsure == true ? .unsure : .sure } ?? .notRecorded
+                }
                 return tab
             }
             // Every Tab was a remote one that can't be built: a Pane with no

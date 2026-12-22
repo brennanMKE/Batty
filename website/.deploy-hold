@@ -13,3 +13,6 @@
 # release that ships it removes the entry once its DMG exists
 # (website/README.md "Per-release workflow").
 
+# Release drafts (#0839): the release moves changelog-X.Y.Z.html's article into
+# changelog.html ("Per-release workflow" step 3) and deletes the draft.
+/drafts/

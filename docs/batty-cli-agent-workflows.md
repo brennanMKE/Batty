@@ -514,6 +514,12 @@ batty project create --name Web --path ~/Developer/web --from-session \
   Theme and the Project background reach open Sessions at once; a layout
   change applies the next time the Project opens (`appliesOnNextOpen:
   ["layout"]`).
+- `project edit <name> --from-session` keeps the startup commands saved for
+  the Session's Tabs, after a relaunch too. If a saved command would be lost
+  because Batty can't tell which Tab it belongs to, it exits `4` and saves
+  nothing: use **Update Project** in Batty, or pass `--startup-command` for
+  each Tab. If the Tab was closed, the save goes ahead with a warning. Both
+  messages name the place ("Pane 1 · Tab 2"), never the command.
 - **Startup commands still need the user's approval** at the first
   `project open`. Neither verb can approve them.
 - `background apply` puts an image on a live Session (the default), `--pane`

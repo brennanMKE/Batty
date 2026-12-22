@@ -299,7 +299,7 @@ struct SessionProjectCapture: Equatable {
         }
     }
 
-    private static func shape(of topology: ProjectLayoutNode) -> ProjectLayoutNode {
+    static func shape(of topology: ProjectLayoutNode) -> ProjectLayoutNode {
         topology.mappingPanes { _, _ in .terminal() }
     }
 

@@ -54,6 +54,8 @@ Opening the Project gives its Session that theme. **Set Session Theme…** and *
 
 A Project is a snapshot of a Session. **Update Project** saves everything the Session shows: its Splits and their sizes, its Tabs with their names, folders and startup commands, which Panes are hidden, the focused Pane and each Pane's active Tab, mute, whether the Sidebar lists its Panes, and the backgrounds and theme at every level. Nothing reaches the Project until you save, and opening the Project again restores it exactly.
 
+A Tab keeps its saved startup command when you move it, and after Batty relaunches with its terminals still running. If a saved command isn't on any Tab, because you closed that Tab or Batty can't tell which Tab it belongs to, the Project Editor lists it under **Startup commands** before you save. To keep it, type it into its Tab. `batty project edit <name> --from-session` stops without saving when Batty can't tell, and warns when the Tab was closed.
+
 If the Project names a theme this version of Batty doesn't have, the editor marks it "not available" with a warning. The Session uses the Settings theme instead, and saving keeps the name.
 
 ## Shared
