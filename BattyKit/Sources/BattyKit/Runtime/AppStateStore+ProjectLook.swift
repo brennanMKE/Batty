@@ -41,8 +41,20 @@ extension AppStateStore {
         }
         return ProjectBackgroundLookPayload(
             id: id, digest: TerminalBackgroundImageImporter.digest(ofPath: path),
-            name: image?.name ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension,
+            name: image?.name ?? fileTitle(path),
             opacity: percent(background.imageOpacity), terminalOpacity: terminalOpacity)
+    }
+
+    private static func fileTitle(_ path: String) -> String {
+        ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+    }
+
+    /// The name of the picture at `path`, as `project list` gives it.
+    func pictureName(path: String) -> String {
+        let identity = tabImageIdentity
+        return ProjectTabImage.derive(
+            path: path, hostedRecords: HostedImageStore.records(in: identity.hostedDirectory),
+            cacheEntries: DownloadedImageIndex.entries(in: identity.downloadedDirectory))?.name ?? Self.fileTitle(path)
     }
 
     private static func percent(_ value: Double) -> Int { Int((value * 100).rounded()) }

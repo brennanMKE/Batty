@@ -78,7 +78,7 @@ struct ChannelDispatch {
     }
 }
 
-/// A verb that asks; none of the shipped ones is on the channel yet.
+/// A verb that asks and prints a line.
 private struct AskingCommand: ParsableCommand {}
 
 extension AskingCommand: ChannelCommand {

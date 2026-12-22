@@ -10,10 +10,10 @@ nonisolated struct RemoteVerbTableTests {
     static let context = BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")
 
     static let builtClient: Set<String> = ["notify"]
-    static let channelClient: Set<String> = ["id", "list", "session info"]
+    static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply"]
     static let unbuiltClient: Set<String> = [
-        "session rename", "session set", "session remind", "session mute", "session unmute",
-        "reminder list", "reminder cancel", "tab rename", "tab new", "pane split", "background list", "background apply",
+        "session remind", "session mute", "session unmute",
+        "reminder list", "reminder cancel", "tab new", "pane split",
         "project create", "project edit",
     ]
     static let host: Set<String> = [
@@ -156,6 +156,17 @@ nonisolated struct RemoteVerbTableTests {
         for (path, text) in expected {
             #expect(RemoteVerbTable.refusalMessage(path: path, context: Self.context, own: own)
                 == "batty: `\(cli) \(path)` is refused in a remote terminal on cameron: \(text)")
+        }
+    }
+
+    /// `without` is printed as it is, so it can't hold a placeholder.
+    @Test func whatToDoWithoutAChannelIsAWholeSentence() {
+        for path in Self.channelClient {
+            guard case let .client(.channel(_, without))? = RemoteVerbTable.rules[path] else {
+                Issue.record("\(path) has no channel route")
+                continue
+            }
+            #expect(without.hasSuffix(".") && !without.contains("{"), "\(path): \(without)")
         }
     }
 

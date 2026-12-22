@@ -9,8 +9,8 @@ import GatewayProtocol
 import SwiftUI
 import Testing
 
-/// Requests that ask, from the store to the Tab. No verb that asks has a handler yet, so
-/// `project.create` stands in, with a `prepare` that renames the requesting Tab's Session.
+/// Requests that ask, from the store to the Tab. `project.create`, which has no handler, stands
+/// in, with a `prepare` that renames the requesting Tab's Session.
 @MainActor
 struct RemoteProgramRequestOfferTests {
     @MainActor

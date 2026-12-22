@@ -85,7 +85,10 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         switch (field.kind, given) {
         case (.text(let limit), .string(let raw)):
             let text = ChannelText.clean(raw)
-            if text.isEmpty { return nil }
+            if text.isEmpty {
+                guard field.refusesBlank else { return nil }
+                break
+            }
             if text.unicodeScalars.count <= limit { return .text(text) }
         case (.oneOf(let names), .string(let raw)):
             let text = ChannelText.clean(raw)
@@ -124,13 +127,7 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             ))
         case .projectCreate:
             guard values["from-session"]?.flag == true else { throw .invalid("from-session", id: id) }
-            var background: ChannelBackground?
-            switch (values["background-set"]?.text, values["background-image"]?.text) {
-            case (let set?, let image?): background = ChannelBackground(set: set, image: image)
-            case (nil, nil): break
-            case (_?, nil): throw .invalid("background-image", id: id)
-            case (nil, _?): throw .invalid("background-set", id: id)
-            }
+            let background = try background(values, id: id)
             let opacity = values["opacity"]?.integer
             guard opacity == nil || background != nil else { throw .invalid("opacity", id: id) }
             return .projectCreate(ChannelProjectDraft(
@@ -141,7 +138,88 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
                 background: background,
                 opacity: opacity
             ))
+        case .sessionRename:
+            try check(verb, values, alternatives: [["name"], ["reset"]], id: id)
+            return .sessionRename(ChannelSessionRename(name: values["name"]?.text, session: values["session"]?.id))
+        case .sessionSet:
+            let groups = [
+                [["color"], ["reset-color"]],
+                [["symbol"], ["symbol-name"], ["reset-symbol"]],
+                [["theme"], ["dark-theme", "light-theme"], ["no-theme"]],
+            ]
+            for alternatives in groups {
+                try check(verb, values, alternatives: alternatives, orNone: true, id: id)
+            }
+            guard groups.joined().joined().contains(where: { isSet(values[$0]) }) else {
+                throw .invalid(verb.fields[0].name, id: id)
+            }
+            var color: ChannelSessionSet.Color?
+            if let name = values["color"]?.text { color = .named(name) }
+            if isSet(values["reset-color"]) { color = .automatic }
+            var symbol: ChannelSessionSet.Symbol?
+            if let name = values["symbol"]?.text { symbol = .curated(name) }
+            if let name = values["symbol-name"]?.text { symbol = .systemName(name) }
+            if isSet(values["reset-symbol"]) { symbol = .dot }
+            var theme: ChannelSessionSet.Theme?
+            let (dark, light) = (values["dark-theme"]?.text, values["light-theme"]?.text)
+            if dark != nil || light != nil { theme = .slots(dark: dark, light: light) }
+            if let name = values["theme"]?.text { theme = .both(name) }
+            if isSet(values["no-theme"]) { theme = .following }
+            return .sessionSet(ChannelSessionSet(color: color, symbol: symbol, theme: theme, session: values["session"]?.id))
+        case .tabRename:
+            try check(verb, values, alternatives: [["title"], ["reset"]], id: id)
+            return .tabRename(ChannelTabRename(title: values["title"]?.text, tab: values["tab"]?.id))
+        case .backgroundApply:
+            for alternatives in [
+                [["background-set", "background-image"], ["none"]], [["none"], ["opacity", "terminal-opacity"]], [["session"], ["tab"]],
+            ] {
+                try check(verb, values, alternatives: alternatives, orNone: true, id: id)
+            }
+            var picture: ChannelBackgroundApply.Picture?
+            if let named = try background(values, id: id) { picture = .named(named) }
+            if isSet(values["none"]) { picture = .following }
+            let (opacity, terminalOpacity) = (values["opacity"]?.integer, values["terminal-opacity"]?.integer)
+            guard picture != nil || opacity != nil || terminalOpacity != nil else { throw .invalid(verb.fields[0].name, id: id) }
+            return .backgroundApply(ChannelBackgroundApply(
+                picture: picture, opacity: opacity, terminalOpacity: terminalOpacity,
+                session: values["session"]?.id, tab: values["tab"]?.id))
+        case .backgroundList:
+            return .backgroundList(set: values["set"]?.text)
         }
+    }
+
+    /// Half a picture names the missing half.
+    private static func background(_ values: [String: ChannelValue], id: UUID) throws(ChannelRefusal) -> ChannelBackground? {
+        switch (values["background-set"]?.text, values["background-image"]?.text) {
+        case (let set?, let image?): return ChannelBackground(set: set, image: image)
+        case (nil, nil): return nil
+        case (_?, nil): throw .invalid("background-image", id: id)
+        case (nil, _?): throw .invalid("background-set", id: id)
+        }
+    }
+
+    /// A flag sent as false counts as absent.
+    private static func isSet(_ value: ChannelValue?) -> Bool {
+        switch value {
+        case nil, .flag(false)?: false
+        default: true
+        }
+    }
+
+    /// Fields of only one alternative may be there. A conflict names the later field, and a
+    /// request without any names the first.
+    private static func check(
+        _ verb: ChannelVerb, _ values: [String: ChannelValue], alternatives: [[String]], orNone: Bool = false, id: UUID
+    ) throws(ChannelRefusal) {
+        let present = verb.fields.map(\.name).filter { name in
+            isSet(values[name]) && alternatives.contains { $0.contains(name) }
+        }
+        guard let first = present.first else {
+            if orNone { return }
+            throw .invalid(alternatives[0][0], id: id)
+        }
+        let chosen = alternatives.first { $0.contains(first) } ?? []
+        if let other = present.first(where: { !chosen.contains($0) }) { throw .invalid(other, id: id) }
     }
 
     private static func uuid(_ text: String) -> UUID? {
@@ -174,6 +252,11 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case sessionInfo(ChannelTarget)
     case notify(ChannelNotify)
     case projectCreate(ChannelProjectDraft)
+    case sessionRename(ChannelSessionRename)
+    case sessionSet(ChannelSessionSet)
+    case tabRename(ChannelTabRename)
+    case backgroundApply(ChannelBackgroundApply)
+    case backgroundList(set: String?)
 
     public var verb: ChannelVerb {
         switch self {
@@ -183,6 +266,11 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .sessionInfo: .sessionInfo
         case .notify: .notify
         case .projectCreate: .projectCreate
+        case .sessionRename: .sessionRename
+        case .sessionSet: .sessionSet
+        case .tabRename: .tabRename
+        case .backgroundApply: .backgroundApply
+        case .backgroundList: .backgroundList
         }
     }
 }
@@ -213,6 +301,48 @@ public nonisolated struct ChannelProjectDraft: Sendable, Equatable {
     public let opacity: Int?
 }
 
+public nonisolated struct ChannelSessionRename: Sendable, Equatable {
+    /// Nil for the automatic name.
+    public let name: String?
+    public let session: UUID?
+}
+
+public nonisolated struct ChannelSessionSet: Sendable, Equatable {
+    public enum Color: Sendable, Equatable { case named(String), automatic }
+    public enum Symbol: Sendable, Equatable { case curated(String), systemName(String), dot }
+    public enum Theme: Sendable, Equatable {
+        case both(String)
+        /// A nil slot stays as it is.
+        case slots(dark: String?, light: String?)
+        case following
+    }
+
+    /// Each is nil when the request leaves it alone. At least one isn't.
+    public let color: Color?
+    public let symbol: Symbol?
+    public let theme: Theme?
+    public let session: UUID?
+}
+
+public nonisolated struct ChannelTabRename: Sendable, Equatable {
+    /// Nil for the automatic title.
+    public let title: String?
+    public let tab: UUID?
+}
+
+public nonisolated struct ChannelBackgroundApply: Sendable, Equatable {
+    /// `following`: no background of its own.
+    public enum Picture: Sendable, Equatable { case named(ChannelBackground), following }
+
+    /// Nil keeps the picture there is.
+    public let picture: Picture?
+    public let opacity: Int?
+    public let terminalOpacity: Int?
+    /// At most one of the two. Without either, the requesting terminal's Session.
+    public let session: UUID?
+    public let tab: UUID?
+}
+
 /// A request that passed every check. Outside this module, `ChannelRequest.validate` is the only
 /// way to get one.
 public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
@@ -233,15 +363,23 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
     /// may see, or nil. Call it before acting: validation proves only that an id is a UUID. An
     /// id that doesn't exist and one of another Session give the same answer.
     public func foreignField(session: UUID, tabs: Set<UUID>) -> String? {
+        func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
+        func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .projectCreate:
+        case .hello, .id, .projectCreate, .backgroundList:
             return nil
         case .list(let target), .sessionInfo(let target):
-            guard let given = target.session else { return nil }
-            return given == session ? nil : "session"
+            return foreign(session: target.session)
+        case .sessionRename(let rename):
+            return foreign(session: rename.session)
+        case .sessionSet(let set):
+            return foreign(session: set.session)
         case .notify(let notify):
-            guard let given = notify.tab else { return nil }
-            return tabs.contains(given) ? nil : "tab"
+            return foreign(tab: notify.tab)
+        case .tabRename(let rename):
+            return foreign(tab: rename.tab)
+        case .backgroundApply(let apply):
+            return foreign(session: apply.session) ?? foreign(tab: apply.tab)
         }
     }
 }

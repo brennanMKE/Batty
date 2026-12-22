@@ -21,12 +21,19 @@ struct RemoteRequestQuestionView: View {
     static let requesterLabel = String(localized: "The program says it is")
     static let reviewNote = String(localized: "Nothing is saved until you click Save in the Project Editor.")
 
+    static let tabLabel = String(localized: "Tab")
+
     static let emptyValue = String(localized: "None")
 
-    static func shownValue(_ value: String) -> String { value.isEmpty ? emptyValue : value }
+    static let automaticValue = String(localized: "Automatic")
+
+    static func shownValue(_ value: String, isAutomatic: Bool = false) -> String {
+        if isAutomatic { return automaticValue }
+        return value.isEmpty ? emptyValue : value
+    }
 
     static func spokenRow(_ row: RemoteRequestQuestion.Row) -> String {
-        let after = shownValue(row.after)
+        let after = shownValue(row.after, isAutomatic: row.isAutomatic)
         guard let before = row.before else { return "\(row.label): \(after)" }
         return String(localized: "\(row.label): \(shownValue(before)) changes to \(after)")
     }
@@ -55,6 +62,15 @@ struct RemoteRequestQuestionView: View {
             Text(verbatim: offer.question.title)
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
+            if let tabTitle = offer.question.tabTitle {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    label(Self.tabLabel)
+                        .frame(width: Self.labelWidth, alignment: .leading)
+                    value(tabTitle)
+                }
+                .accessibilityElement(children: .combine)
+                .clipped()
+            }
             HeightCap(maxHeight: Self.maxRowsHeight) {
                 // Which one fits is decided in layout, so no state is written from geometry.
                 ViewThatFits(in: .vertical) {
@@ -117,7 +133,7 @@ struct RemoteRequestQuestionView: View {
                             Image(systemName: "arrow.right")
                                 .font(.caption)
                         }
-                        value(row.after)
+                        value(row.after, isAutomatic: row.isAutomatic)
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -139,9 +155,10 @@ struct RemoteRequestQuestionView: View {
             .reportsText(text)
     }
 
-    /// Batty's word for an empty value is in italics, so a value that spells it looks different.
-    private func value(_ text: String) -> some View {
-        drawn(Self.shownValue(text), isItalic: text.isEmpty)
+    /// Batty's words for an empty and an automatic value are in italics, so a value that spells
+    /// one looks different.
+    private func value(_ text: String, isAutomatic: Bool = false) -> some View {
+        drawn(Self.shownValue(text, isAutomatic: isAutomatic), isItalic: isAutomatic || text.isEmpty)
             .fixedSize(horizontal: false, vertical: true)
             .clipped()
     }
@@ -244,6 +261,28 @@ private func previewOffer(
     RemoteRequestQuestionView(
         offer: previewOffer("A program on cameron wants to change this Session",
                             [.init(label: "Name", before: "Client work", after: "Help Desk")]),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Color, symbol and two Themes") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to change this Session",
+                            [.init(label: "Color", before: "Teal", after: "", isAutomatic: true),
+                             .init(label: "Symbol", before: "", after: "Server Rack"),
+                             .init(label: "Dark Theme", before: "Nord", after: "TokyoNight"),
+                             .init(label: "Light Theme", before: "", after: "TokyoNight Day")]),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Picture over the one from Settings") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to change this Session",
+                            [.init(label: "Background", before: "Holiday (automatic)", after: "Blue Waves (Abstract)"),
+                             .init(label: "Image Opacity", before: "55% (automatic)", after: "30%"),
+                             .init(label: "Image Size", before: "Fit (automatic)", after: "Fill"),
+                             .init(label: "Image Position", before: "Top Right (automatic)", after: "Center"),
+                             .init(label: "Terminal Opacity", before: "60% (automatic)", after: "50%"),
+                             .init(label: "Fade Programs\u{2019} Backgrounds", before: "On (automatic)", after: "Off")]),
         paneID: UUID()) { _ in }
 }
 

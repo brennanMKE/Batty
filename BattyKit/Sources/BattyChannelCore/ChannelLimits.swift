@@ -25,6 +25,8 @@ public nonisolated enum ChannelLimits {
     public static let sessionName = 100
     public static let tabTitle = 120
     public static let shortTabTitle = 40
+    public static let symbolName = 64
+    public static let themeName = 128
 
     /// What `ChannelSession.fitted` leaves for the rest of the answer.
     static let envelopeBytes = 1_024

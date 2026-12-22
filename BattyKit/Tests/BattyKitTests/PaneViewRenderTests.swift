@@ -185,7 +185,7 @@ struct PaneViewRenderTests {
         let change = PreparedProgramChange(
             question: RemoteRequestQuestion(sessionID: session.id, title: "Change", rows: [], action: .allow),
             perform: { $0(.declined) })
-        remote.requestOffers.ask(requestID: UUID(), serverName: "cameron", requester: nil, change: change, prepare: { change }, answer: { _ in })
+        remote.requestOffers.ask(requestID: UUID(), serverName: "cameron", requester: nil, change: change, prepare: { .change(change) }, answer: { _ in })
         remote.requestArrived(isShowing: true)
         #expect(remote.notice != nil)
         // Going to another width and back is what reports new frames with the mark and notice up.

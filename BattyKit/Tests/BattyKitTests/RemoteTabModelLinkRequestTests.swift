@@ -139,7 +139,7 @@ struct RemoteTabModelLinkRequestTests {
         let change = PreparedProgramChange(
             question: RemoteRequestQuestion(sessionID: UUID(), title: "Change", rows: [], action: .allow),
             perform: { $0(.ok(nil, message: nil)) })
-        model.requestOffers.ask(requestID: UUID(), serverName: "gordon", requester: nil, change: change, prepare: { change }, answer: { _ in })
+        model.requestOffers.ask(requestID: UUID(), serverName: "gordon", requester: nil, change: change, prepare: { .change(change) }, answer: { _ in })
     }
 
     @Test func aLinkIsDeclinedWhileAQuestionIsOpen() throws {

@@ -11,6 +11,8 @@ enum ProgramChangePreparation {
     /// This Batty can't perform the verb.
     case unsupported
     case invalid(String)
+    /// Everything is already as asked, so there is nothing to ask about.
+    case unchanged(ChannelJSON?)
     case change(PreparedProgramChange)
 }
 
@@ -21,7 +23,10 @@ typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellL
 /// about other Sessions, other Tabs or this Mac's folders goes out.
 extension AppStateStore {
     /// The verbs answered here; `hello` lists exactly these.
-    nonisolated static let programRequestVerbs: [ChannelVerb] = [.hello, .id, .list, .sessionInfo]
+    nonisolated static let programRequestVerbs: [ChannelVerb] = [
+        .hello, .id, .list, .sessionInfo, .sessionRename, .sessionSet, .tabRename,
+        .backgroundApply, .backgroundList,
+    ]
 
     /// Given for every Session name that the user or a Project didn't set.
     static let withheldSessionName = "Session"
@@ -88,6 +93,10 @@ extension AppStateStore {
             if let data = Self.encodedProgramAnswer(reply, verb: verb, tabID: tabID) { answer(data) }
         }
 
+        // Before anything else is looked at. Otherwise a program could try values while a question
+        // is open, and learn from the answers which one is set.
+        guard !remote.requestOffers.isBusy else { return send(.busy) }
+
         let prepare = prepare ?? { [weak self] action, location in
             self?.prepareProgramChange(action, at: location) ?? .unsupported
         }
@@ -95,6 +104,7 @@ extension AppStateStore {
         switch Self.preparation(of: validated, at: location, pin: remote.server.pin, prepare) {
         case .unsupported: return send(.unsupported)
         case .invalid(let field): return send(.invalid, field: field)
+        case .unchanged(let result): return send(.ok, result: result)
         case .change(let prepared): change = prepared
         }
 
@@ -107,10 +117,13 @@ extension AppStateStore {
             requestID: validated.id, serverName: remote.server.name, requester: requester, change: change,
             prepare: { [weak self] in
                 // Finds the Tab again, since it may be in another Session by now.
-                guard let location = self?.controllingLocation(ofTab: tabID), let pin = location.tab.remote?.server.pin,
-                      case .change(let change) = Self.preparation(of: validated, at: location, pin: pin, prepare)
-                else { return nil }
-                return change
+                guard let location = self?.controllingLocation(ofTab: tabID), let pin = location.tab.remote?.server.pin
+                else { return .gone }
+                return switch Self.preparation(of: validated, at: location, pin: pin, prepare) {
+                case .change(let change): .change(change)
+                case .unchanged(let result): .done(result)
+                case .invalid, .unsupported: .gone
+                }
             },
             onEnd: { [weak remote] in
                 TerminalHostStore.shared.removeReleaseObserver(release)
@@ -143,14 +156,6 @@ extension AppStateStore {
     func programPolicyChanged(pin: String, policy: RemoteProgramRequestPolicy) {
         guard policy == .never else { return }
         for tab in remoteTabs() where tab.remote?.server.pin == pin { tab.remote?.requestOffers.turnOff() }
-    }
-
-    /// What a Show or Change verb would do, without doing it. The rows must come from the same
-    /// value that `perform` uses, and name every field that changes.
-    private func prepareProgramChange(_ action: ChannelAction, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
-        switch action {
-        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate: .unsupported
-        }
     }
 
     private static func preparation(
@@ -224,7 +229,9 @@ extension AppStateStore {
         case .list, .sessionInfo:
             result = try? ChannelJSON(encoding: channelSession(session, pin: server.pin)
                 .fitted(keeping: location.tab.id))
-        case .notify, .projectCreate:
+        case .backgroundList(let set):
+            result = try? ChannelJSON(encoding: programBackgroundList(set: set))
+        case .notify, .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }

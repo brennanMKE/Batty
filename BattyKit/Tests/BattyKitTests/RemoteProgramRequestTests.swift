@@ -472,12 +472,16 @@ struct RemoteProgramRequestTests {
         let tab = remoteTab()
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
         let hello = try #require(try ask(.hello, store, tab).result(as: ChannelHello.self))
-        #expect(hello.verbs.allSatisfy { !$0.asks })
+        #expect(hello.verbs.map(\.verb) == [
+            "hello", "id", "list", "session.info", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
+        ])
+        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["session.rename", "session.set", "tab.rename", "background.apply"])
         for verb in ChannelVerb.allCases {
             var args = ChannelFixture.fullArgs(verb)
             args["session"] = nil
+            args["tab"] = nil
             let status = try ask(verb, store, tab, args: args).status
-            #expect(status == (hello.verbs.map(\.verb).contains(verb.rawValue) ? .ok : .unsupported), "\(verb)")
+            #expect(status == (hello.verbs.contains { $0.verb == verb.rawValue && !$0.asks } ? .ok : .unsupported), "\(verb)")
         }
     }
 
@@ -500,15 +504,20 @@ struct RemoteProgramRequestTests {
     @Test func aVerbThatWouldAskIsUnsupportedAndChangesNothing() throws {
         let tab = remoteTab()
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
-        for verb in [ChannelVerb.projectCreate, .notify] {
+        let mine = store.windows[0].sessions[0]
+        let (title, color) = (mine.title, mine.colorIndex)
+        for verb in ChannelVerb.allCases.filter({ $0.kind != .tell }) + [.notify] {
             var args = ChannelFixture.fullArgs(verb)
             args["tab"] = nil
+            args["session"] = nil
             let answer = try ask(verb, store, tab, args: args)
             #expect(answer.status == .unsupported)
             #expect(answer.result == nil)
         }
         #expect(store.projectStore.projects.isEmpty)
         #expect(store.bellFeed.entries.isEmpty)
+        #expect(mine.title == title && mine.colorIndex == color && mine.themeOverride == nil && mine.sessionSymbolName == nil)
+        #expect(tab.titleOverride == nil)
     }
 
     @Test func aRefusalKeepsItsIDAndField() throws {
@@ -560,7 +569,7 @@ struct RemoteProgramRequestTests {
         #expect(answer.result == nil)
     }
 
-    @Test(arguments: AppStateStore.programRequestVerbs)
+    @Test(arguments: AppStateStore.programRequestVerbs.filter { $0.kind == .tell })
     func answeringWritesNoObservedState(_ verb: ChannelVerb) throws {
         let tab = remoteTab()
         let mine = session([PaneRuntime(tabs: [localTab(), tab]), viewPane()])

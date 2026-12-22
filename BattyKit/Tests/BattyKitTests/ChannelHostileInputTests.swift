@@ -169,7 +169,8 @@ nonisolated struct ChannelHostileInputTests {
     @Test(arguments: ChannelVerb.allCases)
     func everyRefusedNameIsRefusedByEveryVerbThatDoesNotListIt(_ verb: ChannelVerb) throws {
         let names = ChannelVerb.refusedNames.subtracting(verb.fields.map(\.name))
-        #expect(names.count >= ChannelVerb.refusedNames.count - 1)
+        // `background.apply` takes a Session or a Tab; every other verb at most one target.
+        #expect(names.count >= ChannelVerb.refusedNames.count - (verb == .backgroundApply ? 2 : 1))
         for name in names {
             var args = ChannelFixture.fullArgs(verb)
             args[name] = .string("x")
@@ -206,6 +207,40 @@ nonisolated struct ChannelHostileInputTests {
         #expect(untargeted.foreignField(session: other, tabs: []) == nil)
     }
 
+    @Test func applyRefusesAPathAURLADigestAndAPane() throws {
+        let hostile = [
+            "background-file": "~/Pictures/a.png", "background-id": "https://example.com/a.png",
+            "background-digest": String(repeating: "a", count: 64), "pane": UUID().uuidString, "path": "/etc/passwd", "url": "https://example.com",
+        ]
+        for (name, value) in hostile {
+            for args in ChannelFixture.argSets(.backgroundApply) + [[:]] {
+                #expect(ChannelFixture.refusal(try ChannelFixture.body(.backgroundApply, args: args.merging([name: .string(value)]) { $1 }))
+                    == ChannelFixture.invalid(name))
+            }
+        }
+    }
+
+    @Test func foreignSessionAndTabAreNamed() throws {
+        let other = UUID()
+        for (args, field) in zip(ChannelFixture.argSets(.backgroundApply), ["tab", "session"]) {
+            let request = try ChannelRequest.validate(try ChannelFixture.body(.backgroundApply, args: args))
+            #expect(request.foreignField(session: other, tabs: [other]) == field)
+            #expect(request.foreignField(session: ChannelFixture.session, tabs: [ChannelFixture.tab]) == nil)
+        }
+        for verb in [ChannelVerb.sessionRename, .sessionSet] {
+            for args in ChannelFixture.argSets(verb) {
+                let request = try ChannelRequest.validate(try ChannelFixture.body(verb, args: args))
+                #expect(request.foreignField(session: other, tabs: [ChannelFixture.session]) == "session")
+                #expect(request.foreignField(session: ChannelFixture.session, tabs: []) == nil)
+            }
+            #expect(refusal(#"{"tab":"\#(other)"}"#, verb: verb.rawValue) == ChannelFixture.invalid("tab"))
+        }
+        let rename = try ChannelRequest.validate(try ChannelFixture.body(.tabRename, args: ChannelFixture.fullArgs(.tabRename)))
+        #expect(rename.foreignField(session: ChannelFixture.tab, tabs: [other]) == "tab")
+        #expect(rename.foreignField(session: other, tabs: [ChannelFixture.tab]) == nil)
+        #expect(refusal(#"{"title":"a","session":"\#(other)"}"#, verb: "tab.rename") == ChannelFixture.invalid("session"))
+    }
+
     @Test func aNonUUIDTargetIsRefused() {
         for value in [#""front""#, #""""#, "7", #""\#(ChannelFixture.tab) ""#, #"["\#(ChannelFixture.tab)"]"#] {
             #expect(refusal(#"{"session":\#(value)}"#, verb: "list") == ChannelFixture.invalid("session"))
@@ -238,6 +273,10 @@ nonisolated struct ChannelHostileInputTests {
         #expect(refusal(#"{\#(look),"opacity":true}"#) == ChannelFixture.invalid("opacity"))
         #expect(refusal(#"{\#(look),"name":[]}"#) == ChannelFixture.invalid("name"))
         #expect(refusal(#"{\#(look),"name":{"path":"/"}}"#) == ChannelFixture.invalid("name"))
+    }
+
+    @Test func aNameOfOnlyObjectReplacementIsInvalid() {
+        #expect(refusal(#"{"title":"\ufffc \ufffc"}"#, verb: "notify") == ChannelFixture.invalid("title"))
     }
 
     @Test func opacityOutOfRangeIsRefused() {

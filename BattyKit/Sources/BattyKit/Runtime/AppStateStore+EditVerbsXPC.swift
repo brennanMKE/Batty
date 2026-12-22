@@ -96,11 +96,13 @@ extension AppStateStore {
 
     /// Case-insensitive, returning the catalog's spelling.
     private static func themeForCLI(_ name: String) throws(UnknownTheme) -> GhosttyThemeDefinition {
-        let wanted = name.lowercased()
-        guard let theme = BattyThemeCatalog.allThemes.first(where: { $0.name.lowercased() == wanted }) else {
-            throw UnknownTheme(message: "unknown Theme \"\(name)\"")
-        }
+        guard let theme = catalogTheme(named: name) else { throw UnknownTheme(message: "unknown Theme \"\(name)\"") }
         return theme
+    }
+
+    static func catalogTheme(named name: String) -> GhosttyThemeDefinition? {
+        let wanted = name.lowercased()
+        return BattyThemeCatalog.allThemes.first { $0.name.lowercased() == wanted }
     }
 
     private func editReply(for session: SessionRuntime) -> SessionEditReply {

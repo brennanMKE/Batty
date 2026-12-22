@@ -365,8 +365,9 @@ public final class WindowRuntime {
     ///
     /// A real change on a plain Session is remembered for its anchor
     /// folder (#0723). Project-backed Sessions record nothing: every Project
-    /// path sets `projectID` before calling this.
-    public func setSessionColor(id: UUID, to colorIndex: Int) {
+    /// path sets `projectID` before calling this. `remembering: false`, here and
+    /// in the other mutators that take it, leaves the folder's memory as it is.
+    public func setSessionColor(id: UUID, to colorIndex: Int, remembering: Bool = true) {
         guard SessionColor.allCases.indices.contains(colorIndex) else {
             logger.warning("setSessionColor: rejected out-of-range colorIndex=\(colorIndex, privacy: .public)")
             return
@@ -375,7 +376,7 @@ public final class WindowRuntime {
         guard session.colorIndex != colorIndex || !session.colorOverride else { return }
         session.colorIndex = colorIndex
         session.colorOverride = true
-        if session.projectID == nil, let folder = session.anchorLocalFolder {
+        if remembering, session.projectID == nil, let folder = session.anchorLocalFolder {
             nameCache.recordColor(path: folder.path, colorIndex: colorIndex)
         }
     }
@@ -394,9 +395,9 @@ public final class WindowRuntime {
     /// shows rather than jumping to a freshly re-derived one the instant
     /// the user resets it (#0336's Open questions). No-op if the Session
     /// isn't explicitly colored.
-    public func resetSessionColor(id: UUID) {
+    public func resetSessionColor(id: UUID, remembering: Bool = true) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
-        if session.projectID == nil, let folder = session.anchorLocalFolder {
+        if remembering, session.projectID == nil, let folder = session.anchorLocalFolder {
             nameCache.removeColor(forPath: folder.path)
         }
         guard session.colorOverride else { return }
@@ -406,14 +407,14 @@ public final class WindowRuntime {
     /// Pins a plain Session's SF Symbol and records it for the anchor folder
     /// (#0724). Project-backed Sessions are refused: Edit Project owns theirs.
     @discardableResult
-    public func setSessionSymbol(id: UUID, to name: String) -> Bool {
+    public func setSessionSymbol(id: UUID, to name: String, remembering: Bool = true) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let session = sessions.first(where: { $0.id == id }),
               session.projectID == nil, !trimmed.isEmpty else { return false }
         if session.sessionSymbolName == trimmed && session.symbolOverride { return true }
         session.sessionSymbolName = trimmed
         session.symbolOverride = true
-        if let folder = session.anchorLocalFolder {
+        if remembering, let folder = session.anchorLocalFolder {
             nameCache.recordSymbol(path: folder.path, symbolName: trimmed)
         }
         return true
@@ -421,10 +422,10 @@ public final class WindowRuntime {
 
     /// Returns a plain Session to the dot and forgets its folder's symbol.
     @discardableResult
-    public func resetSessionSymbol(id: UUID) -> Bool {
+    public func resetSessionSymbol(id: UUID, remembering: Bool = true) -> Bool {
         guard let session = sessions.first(where: { $0.id == id }),
               session.projectID == nil else { return false }
-        if let folder = session.anchorLocalFolder {
+        if remembering, let folder = session.anchorLocalFolder {
             nameCache.removeSymbol(forPath: folder.path)
         }
         session.declinedAISymbolCWD = session.anchorLocalFolder?.path
@@ -633,18 +634,18 @@ public final class WindowRuntime {
         pendingCloseRequest = PendingCloseRequest(kind: .session(sessionID: id), message: message)
     }
 
-    public func renameSession(id: UUID, to newTitle: String) {
+    public func renameSession(id: UUID, to newTitle: String, remembering: Bool = true) {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard let session = sessions.first(where: { $0.id == id }) else { return }
         session.title = trimmed
         session.titleOverride = true
-        guard !AppStateStore.isDefaultSessionTitle(trimmed) else { return }
+        guard remembering, !AppStateStore.isDefaultSessionTitle(trimmed) else { return }
         guard let folder = session.anchorLocalFolder else { return }
         nameCache.record(path: folder.path, name: trimmed)
     }
 
-    public func clearSessionName(id: UUID) {
+    public func clearSessionName(id: UUID, remembering: Bool = true) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
         session.titleOverride = false
         func showDefaultName() {
@@ -658,7 +659,7 @@ public final class WindowRuntime {
             return
         }
         let cwd = folder.path
-        nameCache.removeName(forPath: cwd)
+        if remembering { nameCache.removeName(forPath: cwd) }
         guard nameCache.isProjectDirectory(cwd) else {
             showDefaultName()
             return

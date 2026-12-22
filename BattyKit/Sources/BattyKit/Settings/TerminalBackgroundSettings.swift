@@ -30,6 +30,8 @@ nonisolated public enum BackgroundImagePosition: String, CaseIterable, Sendable 
     case bottomLeft = "bottom-left"
     case bottomCenter = "bottom-center"
     case bottomRight = "bottom-right"
+
+    var displayName: String { rawValue.replacingOccurrences(of: "-", with: " ").capitalized }
 }
 
 /// Normalizes in `init` because libghostty's diagnostics fail the whole

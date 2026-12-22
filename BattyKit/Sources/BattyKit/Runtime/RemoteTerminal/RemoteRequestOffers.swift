@@ -13,9 +13,18 @@ struct RemoteRequestQuestion: Equatable {
         let label: String
         let before: String?
         let after: String
+        /// The new value is one that Batty chooses; `after` is empty.
+        var isAutomatic = false
+        /// The old value is a title that changes by itself while the terminal runs.
+        var isLive = false
     }
 
     let sessionID: UUID
+    /// The Tab that will change, when it isn't the whole Session: two Tabs can have one title.
+    var tabID: UUID?
+    /// That Tab's title, when neither the bubble nor a row says which one it is. Not compared on
+    /// Allow, since it can change by itself.
+    var tabTitle: String?
     /// Batty's words only: text from the request appears nowhere but as a row's value.
     let title: String
     /// Every value that will be set, in full.
@@ -26,12 +35,28 @@ struct RemoteRequestQuestion: Equatable {
     var cleaned: RemoteRequestQuestion {
         RemoteRequestQuestion(
             sessionID: sessionID,
+            tabID: tabID,
+            tabTitle: tabTitle.map(ChannelText.clean),
             title: ChannelText.clean(title),
             rows: rows.map { row in
                 Row(label: ChannelText.clean(row.label), before: row.before.map(ChannelText.clean),
-                    after: ChannelText.clean(row.after))
+                    after: ChannelText.clean(row.after), isAutomatic: row.isAutomatic, isLive: row.isLive)
             },
             action: action)
+    }
+
+    /// Whether allowing either does the same. An old value counts, except a title that was live
+    /// both times: a program that animates its title would otherwise make every Allow come too late.
+    func asksTheSame(as other: RemoteRequestQuestion) -> Bool {
+        guard rows.count == other.rows.count else { return false }
+        func compared(_ row: Row, isLive: Bool) -> Row {
+            isLive ? Row(label: row.label, before: nil, after: row.after, isAutomatic: row.isAutomatic, isLive: true) : row
+        }
+        return sessionID == other.sessionID && tabID == other.tabID && title == other.title && action == other.action
+            && zip(rows, other.rows).allSatisfy { mine, theirs in
+                let isLive = mine.isLive && theirs.isLive
+                return compared(mine, isLive: isLive) == compared(theirs, isLive: isLive)
+            }
     }
 }
 
@@ -48,6 +73,15 @@ struct PreparedProgramChange {
     let question: RemoteRequestQuestion
     /// Calls back once: at once for a plain change, when the editor closes for Review….
     let perform: @MainActor (@escaping @MainActor (RemoteRequestOutcome) -> Void) -> Void
+}
+
+/// The change made again on Allow.
+enum RemoteRequestPreparation {
+    case change(PreparedProgramChange)
+    /// The user made the same change by hand meanwhile. The answer's result.
+    case done(ChannelJSON?)
+    /// It can't be done any more.
+    case gone
 }
 
 struct RemoteRequestOffer: Equatable, Identifiable {
@@ -75,13 +109,13 @@ final class RemoteRequestOffers {
     private final class Pending {
         let requestID: UUID
         var change: PreparedProgramChange
-        let prepare: @MainActor () -> PreparedProgramChange?
+        let prepare: @MainActor () -> RemoteRequestPreparation
         /// Nil once used, or once nobody is waiting for it.
         var answer: (@MainActor (RemoteRequestReply) -> Void)?
         let onEnd: @MainActor () -> Void
         var isPerforming = false
 
-        init(requestID: UUID, change: PreparedProgramChange, prepare: @escaping @MainActor () -> PreparedProgramChange?,
+        init(requestID: UUID, change: PreparedProgramChange, prepare: @escaping @MainActor () -> RemoteRequestPreparation,
              answer: @escaping @MainActor (RemoteRequestReply) -> Void, onEnd: @escaping @MainActor () -> Void) {
             self.requestID = requestID
             self.change = change
@@ -96,17 +130,20 @@ final class RemoteRequestOffers {
     /// Answers `waiting`; tests await it.
     @ObservationIgnored private(set) var answerTask: Task<Void, Never>?
 
+    /// Whether a request is open or being performed, so that another one would be `busy`.
+    var isBusy: Bool { pending != nil }
+
     init(clock: any SchedulingClock) {
         self.clock = clock
     }
 
     /// Offers `change`, or answers `busy` and returns false while another request is open or being
-    /// performed. `prepare` makes the change again on Allow; nil means it can't be done any more.
-    /// `onEnd` runs once, when the offer has ended for good.
+    /// performed. `prepare` makes the change again on Allow. `onEnd` runs once,
+    /// when the offer has ended for good.
     @discardableResult
     func ask(
         requestID: UUID, serverName: String, requester: String?, change: PreparedProgramChange,
-        prepare: @escaping @MainActor () -> PreparedProgramChange?,
+        prepare: @escaping @MainActor () -> RemoteRequestPreparation,
         onEnd: @escaping @MainActor () -> Void = {},
         answer: @escaping @MainActor (RemoteRequestReply) -> Void
     ) -> Bool {
@@ -143,11 +180,13 @@ final class RemoteRequestOffers {
     /// Does what was shown, or nothing: a change that differs by now is offered again instead.
     func allow(_ id: UUID) {
         guard let offer, offer.id == id, let pending, !pending.isPerforming else { return }
-        guard let change = pending.prepare() else {
-            end(pending, reply: .outcome(.failed))
-            return
+        let change: PreparedProgramChange
+        switch pending.prepare() {
+        case .change(let prepared): change = prepared
+        case .done(let result): return end(pending, reply: .outcome(.ok(result, message: nil)))
+        case .gone: return end(pending, reply: .outcome(.failed))
         }
-        guard change.question == pending.change.question else {
+        guard change.question.asksTheSame(as: pending.change.question) else {
             pending.change = change
             closeQuestion()
             self.offer = RemoteRequestOffer(id: UUID(), serverName: offer.serverName, requester: offer.requester,

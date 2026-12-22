@@ -87,7 +87,7 @@ struct TerminalBackgroundControls: View {
                 set: { value in update { $0.withPosition(value) } }
             )) {
                 ForEach(BackgroundImagePosition.allCases, id: \.self) { position in
-                    Text(verbatim: position.rawValue.replacingOccurrences(of: "-", with: " ").capitalized).tag(position)
+                    Text(verbatim: position.displayName).tag(position)
                 }
             }
             opacityRow(

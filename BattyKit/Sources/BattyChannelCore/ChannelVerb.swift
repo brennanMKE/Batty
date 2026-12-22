@@ -12,6 +12,11 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case sessionInfo = "session.info"
     case notify
     case projectCreate = "project.create"
+    case sessionRename = "session.rename"
+    case sessionSet = "session.set"
+    case tabRename = "tab.rename"
+    case backgroundApply = "background.apply"
+    case backgroundList = "background.list"
 
     public enum Kind: Sendable, Equatable {
         /// Done without asking.
@@ -24,8 +29,8 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
 
     public var kind: Kind {
         switch self {
-        case .hello, .id, .list, .sessionInfo, .notify: .tell
-        case .projectCreate: .change
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList: .tell
+        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply: .change
         }
     }
 
@@ -59,6 +64,43 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("background-image", .text(ChannelLimits.backgroundName)),
                 ChannelField("opacity", .integer(0...100)),
             ]
+        case .sessionRename:
+            [
+                ChannelField("name", .text(ChannelLimits.sessionName), refusesBlank: true),
+                ChannelField("reset", .flag),
+                ChannelField("session", .id),
+            ]
+        case .sessionSet:
+            [
+                ChannelField("color", .oneOf(ProjectVocabulary.colorNames)),
+                ChannelField("reset-color", .flag),
+                ChannelField("symbol", .oneOf(ProjectVocabulary.symbolNames)),
+                ChannelField("symbol-name", .text(ChannelLimits.symbolName), refusesBlank: true),
+                ChannelField("reset-symbol", .flag),
+                ChannelField("theme", .text(ChannelLimits.themeName), refusesBlank: true),
+                ChannelField("dark-theme", .text(ChannelLimits.themeName), refusesBlank: true),
+                ChannelField("light-theme", .text(ChannelLimits.themeName), refusesBlank: true),
+                ChannelField("no-theme", .flag),
+                ChannelField("session", .id),
+            ]
+        case .tabRename:
+            [
+                ChannelField("title", .text(ChannelLimits.tabTitle), refusesBlank: true),
+                ChannelField("reset", .flag),
+                ChannelField("tab", .id),
+            ]
+        case .backgroundApply:
+            [
+                ChannelField("background-set", .text(ChannelLimits.backgroundName), refusesBlank: true),
+                ChannelField("background-image", .text(ChannelLimits.backgroundName), refusesBlank: true),
+                ChannelField("none", .flag),
+                ChannelField("opacity", .integer(0...100)),
+                ChannelField("terminal-opacity", .integer(0...100)),
+                ChannelField("session", .id),
+                ChannelField("tab", .id),
+            ]
+        case .backgroundList:
+            [ChannelField("set", .text(ChannelLimits.backgroundName), refusesBlank: true)]
         }
     }
 
@@ -85,10 +127,14 @@ public nonisolated struct ChannelField: Sendable, Equatable {
     public let name: String
     public let kind: Kind
     public let isRequired: Bool
+    /// Text with nothing left once cleaned is refused instead of taken as absent, so that a
+    /// program never believes a blank name or Theme was set.
+    let refusesBlank: Bool
 
-    init(_ name: String, _ kind: Kind, required: Bool = false) {
+    init(_ name: String, _ kind: Kind, required: Bool = false, refusesBlank: Bool = false) {
         self.name = name
         self.kind = kind
         self.isRequired = required
+        self.refusesBlank = refusesBlank
     }
 }

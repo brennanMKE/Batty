@@ -39,10 +39,10 @@ struct RemoteRequestQuestionViewTests {
         let host: NSHostingView<Probe>
         private let drawn = Drawn()
 
-        init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow) {
+        init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow, tabTitle: String? = nil) {
             let offer = RemoteRequestOffer(
                 id: UUID(), serverName: "cameron", requester: requester,
-                question: RemoteRequestQuestion(sessionID: UUID(), title: "A program on cameron wants to change this Session",
+                question: RemoteRequestQuestion(sessionID: UUID(), tabTitle: tabTitle, title: "A program on cameron wants to change this Session",
                                                 rows: rows, action: action))
             host = NSHostingView(rootView: Probe(question: RemoteRequestQuestionView(offer: offer, paneID: UUID()) { _ in }, drawn: drawn))
             window = OffscreenTestWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize),
@@ -152,6 +152,41 @@ struct RemoteRequestQuestionViewTests {
         let hosted = Hosted([.init(label: "Color", before: "blue", after: ""), .init(label: "Theme", before: "", after: "Nord")])
         #expect(hosted.texts.map(\.text).filter { $0 == "None" }.count == 2)
         #expect(hosted.shows("None"))
+    }
+
+    @Test func automaticIsBattysWord() {
+        let hosted = Hosted([.init(label: "Color", before: "Teal", after: "", isAutomatic: true),
+                             .init(label: "Symbol", before: "Tools", after: "")])
+        #expect(hosted.shows("Automatic"))
+        #expect(hosted.shows("None"))
+        #expect(RemoteRequestQuestionView.spokenRow(.init(label: "Color", before: "Teal", after: "", isAutomatic: true))
+            == "Color: Teal changes to Automatic")
+    }
+
+    /// Outside the rows, so that it isn't counted as a change and can't be scrolled away.
+    @Test func anotherTabIsNamedAboveTheChanges() throws {
+        let long = String(repeating: "W", count: 300)
+        let hosted = Hosted((0..<8).map { .init(label: "Field \($0)", before: long, after: long) }, tabTitle: "logs")
+        #expect(hosted.scrollView != nil)
+        #expect(hosted.shows("Tab") && hosted.shows("logs"))
+        #expect(hosted.shows("8 changes. Scroll to see all of them."))
+        #expect(try #require(hosted.frame(of: "logs")).maxY <= (try #require(hosted.frame(of: "Field 0"))).minY)
+    }
+
+    /// The most that one `session.set` changes.
+    @Test func fourRowsFit() {
+        let rows: [Row] = [
+            .init(label: "Color", before: "Teal (automatic)", after: "Orange"),
+            .init(label: "Symbol", before: "Server Rack (automatic)", after: "Mac App"),
+            .init(label: "Dark Theme", before: "Catppuccin Macchiato", after: "Solarized Dark Higher Contrast"),
+            .init(label: "Light Theme", before: "", after: "Catppuccin Latte"),
+        ]
+        let hosted = Hosted(rows)
+        #expect(hosted.scrollView == nil)
+        for row in rows {
+            #expect(hosted.shows(row.label), "\(row.label)")
+            #expect(hosted.shows(row.after), "\(row.label)")
+        }
     }
 
     @Test func voiceOverReadsEachRowAsOneChange() {

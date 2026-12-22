@@ -182,6 +182,41 @@ final class HostedBackgroundsModel {
         }
     }
 
+    struct ImageOnThisMac: Equatable {
+        let set: String
+        let image: HostedBackgroundImage
+        let digest: String
+    }
+
+    /// The built-in catalog's pictures whose full copy is on this Mac, in the catalog's order. For
+    /// programs in remote terminals: it reads what is loaded and the small records file, and never
+    /// loads, checks or fetches anything. Pictures of catalogs the user added are left out.
+    func builtInImagesOnThisMac() -> [ImageOnThisMac] {
+        guard let catalog = catalogs.first(where: \.isBuiltIn)?.catalog else { return [] }
+        let digests = Dictionary(HostedImageStore.records(in: imageDirectory).map { ($0.url, $0.digest) }) { $1 }
+        return catalog.sets.flatMap { set in
+            set.images.compactMap { image in
+                guard let digest = digests[image.full], TerminalBackgroundImageImporter.isDigest(digest),
+                      FileManager.default.fileExists(atPath: imageDirectory.appendingPathComponent(digest).path)
+                else { return nil }
+                return ImageOnThisMac(set: set.name, image: image, digest: digest)
+            }
+        }
+    }
+
+    enum ImageOnThisMacLookup: Equatable {
+        case found(ImageOnThisMac), unknownSet, unknownImage
+    }
+
+    /// One of `builtInImagesOnThisMac` by set and title, both case-insensitive. A set with no
+    /// picture here is as unknown as one that doesn't exist.
+    func builtInImageOnThisMac(set: String, title: String) -> ImageOnThisMacLookup {
+        let inSet = builtInImagesOnThisMac().filter { $0.set.lowercased() == set.lowercased() }
+        guard !inSet.isEmpty else { return .unknownSet }
+        let matches = inSet.filter { $0.image.title.lowercased() == title.lowercased() }
+        return matches.count == 1 ? .found(matches[0]) : .unknownImage
+    }
+
     /// A loaded image by its full-size URL. Only a URL from a loaded
     /// catalog is accepted, so the CLI never downloads an arbitrary URL.
     func hostedImage(id: String) -> CLIOutcome<HostedBackgroundImage> {

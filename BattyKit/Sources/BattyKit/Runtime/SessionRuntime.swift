@@ -395,7 +395,12 @@ extension SessionRuntime: BackgroundOverrideHolder {
     }
 
     func effectiveBackground(appWide: TerminalBackgroundSettings) -> EffectiveBackground {
-        .first([(backgroundOverride, .session)], appWide: appWide)
+        effectiveBackground(own: backgroundOverride, appWide: appWide)
+    }
+
+    /// What this Session would show with `own` as its own value.
+    func effectiveBackground(own: TerminalBackgroundSettings?, appWide: TerminalBackgroundSettings) -> EffectiveBackground {
+        .first([(own, .session)], appWide: appWide)
     }
 
     var narrowerLevelsNote: String? {

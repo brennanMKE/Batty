@@ -63,9 +63,11 @@ public nonisolated enum ChannelText {
     }
 
     /// Controls, format characters, and the other characters that Unicode says to draw as nothing,
-    /// such as the Hangul fillers and the combining grapheme joiner.
+    /// such as the Hangul fillers and the combining grapheme joiner. Also U+FFFC (object
+    /// replacement), which Unicode calls a symbol but which draws nothing without its object.
     private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
+        if scalar.value == 0xFFFC { return true }
+        return switch scalar.properties.generalCategory {
         case .control, .format: true
         default: scalar.properties.isDefaultIgnorableCodePoint
         }

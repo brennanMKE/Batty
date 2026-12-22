@@ -30,10 +30,12 @@ struct ChannelVerbTableTests {
     @Test(arguments: ChannelVerb.allCases)
     func everyActionNamesItsVerb(_ verb: ChannelVerb) throws {
         #expect(ChannelFixture.fullAction(verb).verb == verb)
-        #expect(try ChannelRequest.validate(ChannelFixture.body(verb, args: ChannelFixture.fullArgs(verb))).action.verb == verb)
+        for args in ChannelFixture.argSets(verb) {
+            #expect(try ChannelRequest.validate(ChannelFixture.body(verb, args: args)).action.verb == verb)
+        }
     }
 
     @Test func onlyVerbsThatChangeOrShowSomethingAsk() {
-        #expect(ChannelVerb.allCases.filter { $0.kind != .tell } == [.projectCreate])
+        #expect(ChannelVerb.allCases.filter { $0.kind != .tell } == [.projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply])
     }
 }

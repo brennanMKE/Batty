@@ -6,7 +6,7 @@ import Foundation
 import Testing
 
 nonisolated struct ChannelAnswerTests {
-    private static let hello = ChannelHello(handled: ChannelVerb.allCases)
+    private static let hello = ChannelHello(handled: [.hello, .id, .list, .sessionInfo, .notify, .projectCreate])
     private static let identity = ChannelIdentity(sessionID: UUID(), paneID: UUID(), tabID: UUID(), server: "cameron")
     private static let session = ChannelSession(
         id: UUID(), name: "Help Desk", color: "teal", symbol: "server", project: "FamilyHelpDesk",
@@ -23,6 +23,27 @@ nonisolated struct ChannelAnswerTests {
         background: .init(set: "Abstract", image: "Blue Waves", opacity: 60), storedOn: "this-mac",
         warnings: ["no picture"]
     )
+
+    private static var sessionEdit: ChannelSessionEdit {
+        var edit = ChannelSessionEdit(sessionID: ChannelFixture.session, changed: true)
+        edit.name = "Help Desk"
+        edit.title = "Help Desk"
+        edit.color = "teal"
+        edit.symbol = "server"
+        edit.symbolName = "server.rack"
+        edit.themeDark = "Nord"
+        edit.themeLight = "Nord Light"
+        return edit
+    }
+
+    private static var backgroundEdit: ChannelBackgroundEdit {
+        var edit = ChannelBackgroundEdit(level: "tab", id: ChannelFixture.tab, changed: true, followsNextLevel: true)
+        edit.set = "Abstract"
+        edit.image = "Blue Waves"
+        edit.imageOpacityPercent = 60
+        edit.terminalOpacityPercent = 80
+        return edit
+    }
 
     private func roundTrip<Value: Codable & Equatable>(_ value: Value) throws -> Bool {
         let answer = ChannelAnswer(
@@ -41,6 +62,11 @@ nonisolated struct ChannelAnswerTests {
         case .list, .sessionInfo: #expect(try roundTrip(Self.session))
         case .notify: #expect(try roundTrip(Self.notify))
         case .projectCreate: #expect(try roundTrip(Self.project))
+        case .sessionRename, .sessionSet: #expect(try roundTrip(Self.sessionEdit))
+        case .backgroundApply: #expect(try roundTrip(Self.backgroundEdit))
+        case .backgroundList:
+            #expect(try roundTrip(ChannelBackgroundList(images: [.init(set: "Abstract", title: "Blue Waves")], omitted: 2)))
+        case .tabRename: #expect(try roundTrip(ChannelTabEdit(tabID: ChannelFixture.tab, changed: true, title: "deploy")))
         }
     }
 

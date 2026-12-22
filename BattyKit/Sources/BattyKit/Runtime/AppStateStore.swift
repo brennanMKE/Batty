@@ -2269,17 +2269,17 @@ public final class AppStateStore {
         windowOwning(sessionID: id)?.removeSession(id: id, fromCli: fromCli)
     }
 
-    public func renameSession(id: UUID, to newTitle: String) {
+    public func renameSession(id: UUID, to newTitle: String, remembering: Bool = true) {
         // Locate the owning window by session ID — the session may be in any window.
-        windowOwning(sessionID: id)?.renameSession(id: id, to: newTitle)
+        windowOwning(sessionID: id)?.renameSession(id: id, to: newTitle, remembering: remembering)
         // Cancel any in-flight AI naming — an explicit user rename pins
         // the title and must not be overwritten by a late suggestion.
         cancelNameSuggestion(forSessionID: id)
     }
 
-    public func clearSessionName(id: UUID) {
+    public func clearSessionName(id: UUID, remembering: Bool = true) {
         // Locate the owning window by session ID — the session may be in any window.
-        windowOwning(sessionID: id)?.clearSessionName(id: id)
+        windowOwning(sessionID: id)?.clearSessionName(id: id, remembering: remembering)
     }
 
     @discardableResult

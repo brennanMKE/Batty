@@ -1,5 +1,6 @@
 // RemoteRequestOffersTests.swift
 
+import BattyChannelCore
 @testable import BattyKit
 import Foundation
 import Testing
@@ -39,7 +40,18 @@ struct RemoteRequestOffersTests {
                 })
         }
 
+        /// What Allow finds. `isDone`: the user made the change by hand meanwhile.
+        var isDone = false
+
+        func again(_ action: RemoteRequestQuestion.Action) -> RemoteRequestPreparation {
+            if isDone { return .done(.object(["changed": .bool(false)])) }
+            return prepare(action).map { .change($0) } ?? .gone
+        }
+
+        var results: [ChannelJSON?] = []
+
         func record(_ reply: RemoteRequestReply) {
+            if case .outcome(.ok(let result, _)) = reply { results.append(result) }
             let text = switch reply {
             case .outcome(.ok): "ok"
             case .outcome(.failed): "failed"
@@ -64,7 +76,7 @@ struct RemoteRequestOffersTests {
     private func ask(_ requestID: UUID = UUID(), action: RemoteRequestQuestion.Action = .allow, requester: String? = "claude") throws -> UUID? {
         let target = target
         offers.ask(requestID: requestID, serverName: "cameron", requester: requester, change: try #require(target.prepare(action)),
-                   prepare: { target.prepare(action) }, onEnd: { target.ended += 1 }, answer: { target.record($0) })
+                   prepare: { target.again(action) }, onEnd: { target.ended += 1 }, answer: { target.record($0) })
         return offers.offer?.id
     }
 
@@ -109,6 +121,37 @@ struct RemoteRequestOffersTests {
         target.canPrepare = false
         offers.allow(id)
         expectEnded(["failed"], performed: 0)
+    }
+
+    @Test func aChangeMadeByHandMeanwhileAnswersOKWithoutPerforming() throws {
+        let id = try #require(try ask())
+        target.isDone = true
+        offers.allow(id)
+        #expect(target.results == [.object(["changed": .bool(false)])])
+        expectEnded(["ok"], performed: 0)
+    }
+
+    @Test func itIsBusyUntilTheOfferEnds() throws {
+        #expect(!offers.isBusy)
+        let id = try #require(try ask(action: .review))
+        #expect(offers.isBusy)
+        offers.allow(id)
+        #expect(offers.isBusy)
+        target.finishEditing?(.declined)
+        #expect(!offers.isBusy)
+    }
+
+    @Test func aLiveTitleAloneIsNotAnotherQuestion() {
+        func question(before: String, after: String = "deploy", isLive: Bool, tab: UUID = ChannelFixture.tab) -> RemoteRequestQuestion {
+            RemoteRequestQuestion(sessionID: ChannelFixture.session, tabID: tab, title: "A program on cameron wants to rename this Tab",
+                                  rows: [.init(label: "Name", before: before, after: after, isLive: isLive)], action: .allow)
+        }
+        let shown = question(before: "one", isLive: true)
+        #expect(shown.asksTheSame(as: question(before: "two", isLive: true)))
+        #expect(!shown.asksTheSame(as: question(before: "one", isLive: false)))
+        #expect(!shown.asksTheSame(as: question(before: "one", after: "other", isLive: true)))
+        #expect(!shown.asksTheSame(as: question(before: "one", isLive: true, tab: UUID())))
+        #expect(!question(before: "one", isLive: false).asksTheSame(as: question(before: "two", isLive: false)))
     }
 
     @Test func dontAllowAnswersDeclinedAndChangesNothing() throws {

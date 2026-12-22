@@ -1,0 +1,126 @@
+// RemoteChannelEdits.swift
+
+import BattyChannelCore
+import BattyCLICore
+import Foundation
+
+/// The verbs about what the user sees, sent to the Batty showing a remote terminal. As
+/// locally, a change prints nothing on stdout. Never reads `BATTY_*`: a target is what was typed.
+nonisolated enum RemoteChannelEdit {
+    static let unchangedNote = "nothing changed; it was already so"
+
+    /// The result is read as plain JSON: decoding types here would cost more than it is worth.
+    static func notes(_ answer: ChannelAnswer, json: Bool) -> [String] {
+        guard !json, case .object(let result)? = answer.result, result["changed"] == .bool(false) else { return [] }
+        return [unchangedNote]
+    }
+
+    static func text(_ value: String?) -> ChannelJSON? { value.map { .string($0) } }
+
+    /// A flag that isn't given isn't sent.
+    static func flag(_ value: Bool) -> ChannelJSON? { value ? .bool(true) : nil }
+
+    static func id(_ given: String?, option: String) throws -> ChannelJSON? {
+        guard let given else { return nil }
+        guard let id = UUID(uuidString: given) else { throw ChannelCommandError(message: "invalid --\(option) id: \(given)") }
+        return .string(id.uuidString)
+    }
+}
+
+extension SessionRenameCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        (.sessionRename, [
+            "name": RemoteChannelEdit.text(name), "reset": RemoteChannelEdit.flag(reset),
+            "session": try RemoteChannelEdit.id(session, option: "session"),
+        ].compactMapValues { $0 })
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { [] }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelEdit.notes(answer, json: json) }
+}
+
+extension SessionSetCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        (.sessionSet, [
+            "color": RemoteChannelEdit.text(color?.lowercased()), "reset-color": RemoteChannelEdit.flag(resetColor),
+            "symbol": RemoteChannelEdit.text(symbol), "symbol-name": RemoteChannelEdit.text(symbolName),
+            "reset-symbol": RemoteChannelEdit.flag(resetSymbol),
+            "theme": RemoteChannelEdit.text(theme), "dark-theme": RemoteChannelEdit.text(darkTheme),
+            "light-theme": RemoteChannelEdit.text(lightTheme), "no-theme": RemoteChannelEdit.flag(noTheme),
+            "session": try RemoteChannelEdit.id(session, option: "session"),
+        ].compactMapValues { $0 })
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { [] }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelEdit.notes(answer, json: json) }
+}
+
+extension TabRenameCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        (.tabRename, [
+            "title": RemoteChannelEdit.text(title), "reset": RemoteChannelEdit.flag(reset),
+            "tab": try RemoteChannelEdit.id(tab, option: "tab"),
+        ].compactMapValues { $0 })
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { [] }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelEdit.notes(answer, json: json) }
+}
+
+extension BackgroundApplyCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        let notSent = [
+            ("pane", pane), ("background-id", backgroundId), ("background-digest", backgroundDigest), ("background-file", backgroundFile),
+        ]
+        if let option = notSent.first(where: { $0.1 != nil })?.0 {
+            throw ChannelCommandError(message: "--\(option) isn't available from a remote terminal")
+        }
+        return (.backgroundApply, [
+            "background-set": RemoteChannelEdit.text(backgroundSet), "background-image": RemoteChannelEdit.text(backgroundImage),
+            "none": RemoteChannelEdit.flag(none), "opacity": opacity.map { .int($0) }, "terminal-opacity": terminalOpacity.map { .int($0) },
+            "session": try RemoteChannelEdit.id(session, option: "session"), "tab": try RemoteChannelEdit.id(tab, option: "tab"),
+        ].compactMapValues { $0 })
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { [] }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelEdit.notes(answer, json: json) }
+}
+
+extension BackgroundListCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        (.backgroundList, ["set": RemoteChannelEdit.text(set)].compactMapValues { $0 })
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? {
+        guard case .object(let result)? = answer.result, case .array(let images)? = result["images"] else { return nil }
+        let rows = images.compactMap { image -> (set: String, title: String)? in
+            guard case .object(let fields) = image, case .string(let set)? = fields["set"], case .string(let title)? = fields["title"]
+            else { return nil }
+            return (set, title)
+        }
+        guard !rows.isEmpty else { return ["No background images."] }
+        let width = max(3, rows.map(\.set.count).max() ?? 0) + 2
+        return ([(set: "SET", title: "TITLE")] + rows).map { row in
+            row.set + String(repeating: " ", count: width - row.set.count) + row.title
+        }
+    }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] {
+        guard !json, case .object(let result)? = answer.result, case .int(let omitted)? = result["omitted"], omitted > 0 else { return [] }
+        return ["the answer was too long, so \(omitted) \(omitted == 1 ? "image was" : "images were") left out"]
+    }
+}

@@ -76,6 +76,94 @@ public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
     }
 }
 
+/// `session.rename` and `session.set`: only what the request named. A value that is automatic or
+/// cleared now is left out.
+public nonisolated struct ChannelSessionEdit: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    /// False when the Session was already as asked.
+    public let changed: Bool
+    /// `name` and `title` are the same, as in the local reply.
+    public var name: String?
+    public var title: String?
+    public var color: String?
+    public var symbol: String?
+    public var symbolName: String?
+    public var themeDark: String?
+    public var themeLight: String?
+
+    public init(sessionID: UUID, changed: Bool) {
+        self.sessionID = sessionID
+        self.changed = changed
+    }
+}
+
+/// `tab.rename`: `title` is left out after a reset, because Batty may make the automatic one from
+/// folders on this Mac.
+public nonisolated struct ChannelTabEdit: Codable, Sendable, Equatable {
+    public let tabID: UUID
+    public let changed: Bool
+    public let title: String?
+
+    public init(tabID: UUID, changed: Bool, title: String?) {
+        self.tabID = tabID
+        self.changed = changed
+        self.title = title
+    }
+}
+
+/// `background.apply`: what the request named, never where a picture is kept.
+public nonisolated struct ChannelBackgroundEdit: Codable, Sendable, Equatable {
+    /// `session` or `tab`.
+    public let level: String
+    public let id: UUID
+    public let changed: Bool
+    public var set: String?
+    public var image: String?
+    public var imageOpacityPercent: Int?
+    public var terminalOpacityPercent: Int?
+    public let followsNextLevel: Bool
+
+    public init(level: String, id: UUID, changed: Bool, followsNextLevel: Bool) {
+        self.level = level
+        self.id = id
+        self.changed = changed
+        self.followsNextLevel = followsNextLevel
+    }
+}
+
+/// `background.list`: the names of Batty's own pictures that are on this Mac already.
+public nonisolated struct ChannelBackgroundList: Codable, Sendable, Equatable {
+    public struct Image: Codable, Sendable, Equatable {
+        public let set: String
+        public let title: String
+
+        public init(set: String, title: String) {
+            self.set = set
+            self.title = title
+        }
+    }
+
+    public let images: [Image]
+    /// How many `fitted` left out.
+    public let omitted: Int?
+
+    public init(images: [Image], omitted: Int? = nil) {
+        self.images = images
+        self.omitted = omitted
+    }
+
+    /// The first pictures that fit an answer of `maxBytes`.
+    public func fitted(maxBytes: Int = ChannelLimits.maxBytes) -> ChannelBackgroundList {
+        var left = maxBytes - ChannelLimits.envelopeBytes
+        let kept = images.prefix { image in
+            // One more for the comma.
+            left -= ((try? ChannelJSON.compactData(image).count) ?? left) + 1
+            return left >= 0
+        }
+        return kept.count == images.count ? self : ChannelBackgroundList(images: Array(kept), omitted: images.count - kept.count)
+    }
+}
+
 /// `list` and `session.info`: the requesting terminal's Session, with only the Tabs that are on
 /// its server.
 public nonisolated struct ChannelSession: Codable, Sendable, Equatable {

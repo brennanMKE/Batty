@@ -11,7 +11,33 @@ nonisolated enum ChannelFixture {
     static let session = UUID(uuidString: "A1000000-0000-4000-8000-000000000001")!
     static let tab = UUID(uuidString: "C3000000-0000-4000-8000-000000000003")!
 
-    /// Every field of the verb, each with a value that isn't its default.
+    /// Valid arguments that name every field of the verb between them, since some fields exclude
+    /// each other. Each has a value that isn't its default.
+    static func argSets(_ verb: ChannelVerb) -> [[String: ChannelJSON]] {
+        let full = fullArgs(verb)
+        func with(_ fields: [String: ChannelJSON], without removed: String...) -> [String: ChannelJSON] {
+            full.filter { !removed.contains($0.key) }.merging(fields) { $1 }
+        }
+        switch verb {
+        case .sessionRename:
+            return [full, with(["reset": .bool(true)], without: "name")]
+        case .sessionSet:
+            return [
+                full,
+                with(["reset-color": .bool(true), "symbol-name": .string("bolt"), "dark-theme": .string("Nord"), "light-theme": .string("Dracula")],
+                     without: "color", "symbol", "theme"),
+                with(["reset-symbol": .bool(true), "no-theme": .bool(true)], without: "symbol", "theme"),
+            ]
+        case .tabRename:
+            return [full, with(["reset": .bool(true)], without: "title")]
+        case .backgroundApply:
+            return [full, ["none": .bool(true), "session": .string(session.uuidString)]]
+        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .backgroundList:
+            return [full]
+        }
+    }
+
+    /// The first of `argSets`: as many fields of the verb as go together.
     static func fullArgs(_ verb: ChannelVerb) -> [String: ChannelJSON] {
         switch verb {
         case .hello, .id:
@@ -29,6 +55,19 @@ nonisolated enum ChannelFixture {
                 "symbol": .string("server"), "shared": .bool(true), "background-set": .string("Abstract"),
                 "background-image": .string("Blue Waves"), "opacity": .int(60),
             ]
+        case .sessionRename:
+            ["name": .string("Help Desk"), "session": .string(session.uuidString)]
+        case .sessionSet:
+            ["color": .string("teal"), "symbol": .string("server"), "theme": .string("Nord"), "session": .string(session.uuidString)]
+        case .tabRename:
+            ["title": .string("deploy"), "tab": .string(tab.uuidString)]
+        case .backgroundApply:
+            [
+                "background-set": .string("Abstract"), "background-image": .string("Blue Waves"), "opacity": .int(60),
+                "terminal-opacity": .int(80), "tab": .string(tab.uuidString),
+            ]
+        case .backgroundList:
+            ["set": .string("Abstract")]
         }
     }
 
@@ -44,6 +83,15 @@ nonisolated enum ChannelFixture {
                 name: "FamilyHelpDesk", color: "teal", symbol: "server", shared: true,
                 background: ChannelBackground(set: "Abstract", image: "Blue Waves"), opacity: 60
             ))
+        case .sessionRename: .sessionRename(ChannelSessionRename(name: "Help Desk", session: session))
+        case .sessionSet:
+            .sessionSet(ChannelSessionSet(color: .named("teal"), symbol: .curated("server"), theme: .both("Nord"), session: session))
+        case .tabRename: .tabRename(ChannelTabRename(title: "deploy", tab: tab))
+        case .backgroundApply:
+            .backgroundApply(ChannelBackgroundApply(
+                picture: .named(ChannelBackground(set: "Abstract", image: "Blue Waves")), opacity: 60, terminalOpacity: 80,
+                session: nil, tab: tab))
+        case .backgroundList: .backgroundList(set: "Abstract")
         }
     }
 
@@ -78,12 +126,92 @@ nonisolated struct ChannelRequestTests {
     @Test(arguments: ChannelVerb.allCases)
     func everyVerbRoundTripsThroughEncodeAndValidate(_ verb: ChannelVerb) throws {
         let args = ChannelFixture.fullArgs(verb)
-        #expect(Set(args.keys) == Set(verb.fields.map(\.name)))
+        #expect(ChannelFixture.argSets(verb).reduce(into: Set<String>()) { $0.formUnion($1.keys) } == Set(verb.fields.map(\.name)))
         let request = ChannelRequest(id: ChannelFixture.id, verb: verb.rawValue, args: args, cli: "1.7.0")
         let validated = try ChannelRequest.validate(try request.encoded())
         #expect(validated == ValidatedChannelRequest(
             id: ChannelFixture.id, action: ChannelFixture.fullAction(verb), cli: "1.7.0", ignored: []
         ))
+    }
+
+    private func action(_ verb: ChannelVerb, _ args: String) -> ChannelAction? {
+        (try? ChannelRequest.validate(ChannelFixture.body(verb: verb.rawValue, args: args)))?.action
+    }
+
+    private func refused(_ verb: ChannelVerb, _ args: String) -> String? {
+        let refusal = ChannelFixture.refusal(ChannelFixture.body(verb: verb.rawValue, args: args))
+        #expect(refusal == nil || refusal?.status == .invalid)
+        return refusal?.field
+    }
+
+    @Test func renameTakesANameOrAReset() {
+        #expect(action(.sessionRename, #"{"name":" Help\nDesk "}"#) == .sessionRename(ChannelSessionRename(name: "Help Desk", session: nil)))
+        #expect(action(.sessionRename, #"{"reset":true}"#) == .sessionRename(ChannelSessionRename(name: nil, session: nil)))
+        #expect(action(.tabRename, #"{"reset":true}"#) == .tabRename(ChannelTabRename(title: nil, tab: nil)))
+        for (verb, name) in [(ChannelVerb.sessionRename, "name"), (.tabRename, "title")] {
+            #expect(refused(verb, "{}") == name)
+            #expect(refused(verb, #"{"reset":false}"#) == name)
+            #expect(refused(verb, #"{"\#(name)":"a","reset":true}"#) == "reset")
+            #expect(refused(verb, #"{"\#(name)":" \u200b","reset":true}"#) == name)
+            #expect(refused(verb, #"{"\#(name)":"\ufffc"}"#) == name)
+            #expect(refused(verb, #"{"\#(name)":"\#(String(repeating: "a", count: 121))"}"#) == name)
+        }
+    }
+
+    @Test func setRefusesOptionsThatExcludeEachOther() {
+        let values = [
+            "color": #""teal""#, "reset-color": "true", "symbol": #""server""#, "symbol-name": #""bolt""#, "reset-symbol": "true",
+            "theme": #""Nord""#, "dark-theme": #""Nord""#, "light-theme": #""Nord""#, "no-theme": "true",
+        ]
+        let excluding: Set<[String]> = [
+            ["color", "reset-color"], ["symbol", "symbol-name"], ["symbol", "reset-symbol"], ["symbol-name", "reset-symbol"],
+            ["theme", "dark-theme"], ["theme", "light-theme"], ["theme", "no-theme"], ["dark-theme", "no-theme"], ["light-theme", "no-theme"],
+        ]
+        let names = ChannelVerb.sessionSet.fields.map(\.name).filter { values[$0] != nil }
+        #expect(names.count == values.count)
+        for (index, first) in names.enumerated() {
+            for second in names[(index + 1)...] {
+                let field = refused(.sessionSet, #"{"\#(second)":\#(values[second]!),"\#(first)":\#(values[first]!)}"#)
+                #expect(field == (excluding.contains([first, second]) ? second : nil), "\(first), \(second)")
+            }
+        }
+    }
+
+    @Test func setNeedsSomethingToSet() {
+        #expect(refused(.sessionSet, "{}") == "color")
+        #expect(refused(.sessionSet, #"{"session":"\#(ChannelFixture.session)"}"#) == "color")
+        #expect(refused(.sessionSet, #"{"reset-color":false,"reset-symbol":false,"no-theme":false}"#) == "color")
+        #expect(refused(.sessionSet, #"{"color":"teal","theme":""}"#) == "theme")
+        #expect(refused(.sessionSet, #"{"symbol-name":" "}"#) == "symbol-name")
+    }
+
+    @Test func halfAPictureNamesTheMissingHalf() {
+        #expect(refused(.backgroundApply, #"{"background-set":"a"}"#) == "background-image")
+        #expect(refused(.backgroundApply, #"{"background-image":"a","opacity":5}"#) == "background-set")
+        #expect(refused(.backgroundApply, #"{"background-set":"a","background-image":" "}"#) == "background-image")
+    }
+
+    @Test func applyNeedsOneThingToDoAndOneLevel() {
+        #expect(refused(.backgroundApply, "{}") == "background-set")
+        #expect(refused(.backgroundApply, #"{"none":false,"session":"\#(ChannelFixture.session)"}"#) == "background-set")
+        #expect(refused(.backgroundApply, #"{"none":true,"background-set":"a","background-image":"b"}"#) == "none")
+        #expect(refused(.backgroundApply, #"{"none":true,"opacity":5}"#) == "opacity")
+        #expect(refused(.backgroundApply, #"{"none":true,"terminal-opacity":5}"#) == "terminal-opacity")
+        #expect(refused(.backgroundApply, #"{"none":true,"session":"\#(ChannelFixture.session)","tab":"\#(ChannelFixture.tab)"}"#) == "tab")
+        #expect(refused(.backgroundApply, #"{"opacity":101}"#) == "opacity")
+        #expect(action(.backgroundApply, #"{"none":true}"#)
+            == .backgroundApply(ChannelBackgroundApply(picture: .following, opacity: nil, terminalOpacity: nil, session: nil, tab: nil)))
+        #expect(action(.backgroundApply, #"{"terminal-opacity":0}"#)
+            == .backgroundApply(ChannelBackgroundApply(picture: nil, opacity: nil, terminalOpacity: 0, session: nil, tab: nil)))
+        #expect(refused(.backgroundList, #"{"set":""}"#) == "set")
+    }
+
+    @Test func aFalseFlagIsAbsent() {
+        #expect(action(.sessionSet, #"{"color":"teal","reset-color":false,"reset-symbol":false,"dark-theme":"Nord","no-theme":false}"#)
+            == .sessionSet(ChannelSessionSet(color: .named("teal"), symbol: nil, theme: .slots(dark: "Nord", light: nil), session: nil)))
+        #expect(action(.sessionRename, #"{"name":"a","reset":false}"#) == .sessionRename(ChannelSessionRename(name: "a", session: nil)))
+        #expect(action(.sessionSet, #"{"reset-color":true,"reset-symbol":true,"no-theme":true}"#)
+            == .sessionSet(ChannelSessionSet(color: .automatic, symbol: .dot, theme: .following, session: nil)))
     }
 
     @Test func encodesOffTheMainActor() async throws {

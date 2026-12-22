@@ -58,20 +58,20 @@ public nonisolated enum RemoteVerbTable {
             instead: "`belfry info` describes it."), without: describesTerminal)),
         "list": .client(.channel(sessionsOnHost, without: describesTerminal)),
         "session info": .client(.channel(sessionsOnHost, without: describesTerminal)),
-        "session rename": .client(.notBuilt(sessionChange("Rename"))),
-        "session set": .client(.notBuilt(sessionChange("Set Color…, Set Session Theme… or Set Symbol… (Edit Project… if it came from a saved Project; neither is there once that Project is deleted)"))),
+        "session rename": change(sessionChange("Rename")),
+        "session set": change(sessionChange("Set Color…, Set Session Theme… or Set Symbol… (Edit Project… if it came from a saved Project; neither is there once that Project is deleted)")),
         "session mute": .client(.notBuilt(sessionChange("Mute Notifications"))),
         "session unmute": .client(.notBuilt(sessionChange("Unmute Notifications"))),
         "session remind": .client(.notBuilt(reminders("Ask the user to select this terminal's Session in Batty on their Mac and choose Session > Remind Me… (Edit Reminder… or Cancel Reminder if one is already pending)."))),
         "reminder list": .client(.notBuilt(reminders("Ask the user to choose Window > Show Reminders in Batty on their Mac."))),
         "reminder cancel": .client(.notBuilt(reminders("Ask the user to choose Window > Show Reminders in Batty on their Mac, right-click the Reminder and choose Cancel Reminder (Done if it is due)."))),
-        "tab rename": .client(.notBuilt(RemoteRefusal(
+        "tab rename": change(RemoteRefusal(
             "it would rename a Tab of {app} on {host}, not the one the user is looking at",
-            instead: "Ask the user to right-click this Tab in Batty on their Mac and choose Rename…."))),
+            instead: "Ask the user to right-click this Tab in Batty on their Mac and choose Rename….")),
         "tab new": .client(.notBuilt(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
         "pane split": .client(.notBuilt(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
-        "background list": .client(.notBuilt(backgrounds("Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them."))),
-        "background apply": .client(.notBuilt(backgrounds("Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane."))),
+        "background list": change(backgrounds("Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them.")),
+        "background apply": change(backgrounds("Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane.")),
         "project create": .client(.notBuilt(RemoteRefusal(
             "the Project would belong to {app} on {host}, not to the Batty the user is looking at",
             instead: saveSessionAsProject,
@@ -151,6 +151,12 @@ public nonisolated enum RemoteVerbTable {
     private static let bellFeed = RemoteRefusal(
         "it would use {app}'s Bell Feed on {host}, not the user's", instead: useNotify)
     private static let noRule = RemoteRefusal("it has no rule for remote terminals", instead: nil)
+
+    /// Sent once there is a channel. The user can always do it by hand, so the refusal's own way out
+    /// is also what to do without one.
+    private static func change(_ refusal: RemoteRefusal) -> RemoteVerbRule {
+        .client(.channel(refusal, without: refusal.text.instead ?? ""))
+    }
 
     private static func sessionChange(_ items: String) -> RemoteRefusal {
         RemoteRefusal(

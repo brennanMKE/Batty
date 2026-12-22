@@ -70,6 +70,17 @@ nonisolated struct ChannelTextTests {
         }
     }
 
+    @Test func objectReplacementIsRemoved() {
+        #expect(ChannelText.clean("a" + String(repeating: "\u{FFFC}", count: 60) + "z") == "az")
+        #expect(ChannelText.clean("a\u{FFFD}z") == "a\u{FFFD}z")
+    }
+
+    @Test func textOfOnlyObjectReplacementIsEmpty() {
+        for text in ["\u{FFFC}", " \u{FFFC}\u{200D}\u{FFFC} \u{200C}\n"] {
+            #expect(ChannelText.clean(text) == "")
+        }
+    }
+
     @Test func aRunOfJoinersOrSelectorsCannotHideInText() {
         let joiners = String(repeating: "\u{200D}\u{200C}", count: 49)
         #expect(ChannelText.clean("a\(joiners)z") == "a\u{200D}z")
