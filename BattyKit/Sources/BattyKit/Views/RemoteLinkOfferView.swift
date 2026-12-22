@@ -25,8 +25,11 @@ struct RemoteLinkOfferView: View {
                 Button("Don't Open") { onResolve(false) }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("remote-link-offer.\(paneID).decline")
+                // The question opens by itself, often while the user is typing
+                // in the terminal, so no key may open the link: no shortcut,
+                // and no focus for Space to press.
                 Button("Open") { onResolve(true) }
-                    .keyboardShortcut(.defaultAction)
+                    .focusable(false)
                     .accessibilityIdentifier("remote-link-offer.\(paneID).open")
             }
             Text("Change this for \(offer.serverName) in Settings \u{2192} Remote Terminals.")
