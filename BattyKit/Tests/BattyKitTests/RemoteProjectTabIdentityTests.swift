@@ -17,19 +17,28 @@ nonisolated final class StatefulRemoteHost: GatewayCalling, @unchecked Sendable 
     private var tagError: GatewayCallError?
     private var updates = 0
 
+    private static func keyHash(of creator: TerminalCreator) -> String {
+        if case .device(_, let keyHash) = creator { keyHash } else { "" }
+    }
+
+    /// The program in it ended.
+    func exit(_ id: String) {
+        lock.withLock { for index in terminals.indices where terminals[index].id == id { terminals[index].state = .exited(code: 0) } }
+    }
+
     var all: [TerminalInfo] { lock.withLock { terminals } }
     var tagUpdates: Int { lock.withLock { updates } }
     func setCapabilities(_ value: [String]) { lock.withLock { capabilities = value } }
     func failTagUpdates() { lock.withLock { tagError = .belfry(.http(status: 503, message: "busy")) } }
 
     /// A terminal from before Tabs had ids, or from another Mac.
-    func seed(_ id: String, project: UUID, slot: String?, tab: UUID? = nil, creator: TerminalCreator = mac, created: Date = .distantFuture) {
+    func seed(_ id: String, project: UUID, slot: String?, tab: UUID? = nil, title: String? = nil, creator: TerminalCreator = mac, created: Date = .distantFuture) {
         var labels = [ProjectSlotRequest.projectLabel: project.uuidString.lowercased()]
         labels[ProjectSlotRequest.slotLabel] = slot
         lock.withLock {
             terminals.append(TerminalInfo(
                 id: id, title: "zsh", createdAt: created, columns: 80, rows: 24, creator: creator, client: BelfryTerminalTags.currentClientName,
-                labels: labels, tags: tab.map { [BelfryTerminalTags.tab($0)] } ?? []))
+                labels: labels, tags: tab.map { [BelfryTerminalTags.tab($0)] } ?? [], description: title))
         }
     }
 
@@ -39,20 +48,21 @@ nonisolated final class StatefulRemoteHost: GatewayCalling, @unchecked Sendable 
 
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply { try reply(call).get() }
 
-    func reply(_ call: GatewayCall) -> Result<GatewayReply, GatewayCallError> {
+    /// `device` is the Mac calling.
+    func reply(_ call: GatewayCall, to device: TerminalCreator = mac) -> Result<GatewayReply, GatewayCallError> {
         lock.withLock {
             switch call {
             case .info:
                 return .success(.info(ServerInfo(name: "gordon", serverVersion: "1", keyHash: "aa11", capabilities: capabilities)))
             case .device:
-                return .success(.device(DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalBridgeTests.ackKeyHash, permissions: ["controlOwn"])))
+                return .success(.device(DeviceInfo(deviceName: "Batty", keyHash: Self.keyHash(of: device), permissions: ["controlOwn"])))
             case .terminals(_, let labels):
                 return .success(.terminals(terminals.filter { t in labels.allSatisfy { t.labels[$0.key] == $0.value } }))
             case .create(_, let body):
                 let taggable = capabilities.contains(ServerCapability.terminalTags)
                 let info = TerminalInfo(
                     id: "t\(terminals.count)", title: "zsh", createdAt: Date(timeIntervalSince1970: Double(terminals.count)), columns: 80, rows: 24,
-                    creator: Self.mac, client: body.client, labels: body.labels, tags: taggable ? body.tags : [])
+                    creator: device, client: body.client, labels: body.labels, tags: taggable ? body.tags : [], description: body.description)
                 terminals.append(info)
                 return .success(.created(info, usage: nil))
             case .updateTags(_, let id, let add, let remove):
@@ -81,15 +91,19 @@ struct RemoteProjectTabIdentityTests {
     @MainActor
     final class World {
         let f: RemoteProjectFixture
-        let host = StatefulRemoteHost()
+        let host: StatefulRemoteHost
         let channel = FakeRemoteChannel()
         /// Another Mac, or this one with its record lost: only tags are left.
         var forgetsMemory = false
         private let blankDefaults = TestDefaults()
 
-        init(_ panes: [ProjectPane]?, startupCommand: String? = nil) throws {
-            f = try RemoteProjectFixture(localRootExists: true, startupCommand: startupCommand, plainSession: true, panes: panes)
-            channel.reply { [host] in host.reply($0) }
+        init(
+            _ panes: [ProjectPane]?, startupCommand: String? = nil, host: StatefulRemoteHost = StatefulRemoteHost(),
+            device: TerminalCreator = StatefulRemoteHost.mac, backend: LocalOnlyProjectSyncBackend? = nil
+        ) throws {
+            self.host = host
+            f = try RemoteProjectFixture(localRootExists: true, startupCommand: startupCommand, plainSession: true, panes: panes, backend: backend)
+            channel.reply { host.reply($0, to: device) }
             f.store.remoteCalls = host
             f.store.remoteTabSpecFactory = { [unowned self] server, request in
                 var spec = RemoteTabSpec(server: server, request: request, channel: channel, clock: TestClock())
