@@ -45,6 +45,24 @@ nonisolated struct NewSessionCommandRemoteTerminalTests {
         #expect(warnings == [AgentContextNote.remoteCommandWarning(context: Self.context), AgentContextNote.remoteNotRunningMessage(context: Self.context)])
     }
 
+    @Test func onHostWarnsAndNeverStartsBatty() async {
+        await MainActor.run {
+            var warnings: [String] = []
+            #expect(throws: ExitCode(XPCExitCode.appUnavailable)) {
+                try BattyCLI.dispatch(
+                    ["new", "/tmp", "--on", "host"], environment: Self.belfry, channel: nil,
+                    report: { Issue.record("refused: \($0)") },
+                    execute: { command in
+                        try #require(command as? NewSessionCommand).run(
+                            environment: Self.belfry,
+                            connect: { try connect(endpoint: nil) { warnings.append($0) } },
+                            open: { _ in Issue.record("opened the app") })
+                    })
+            }
+            #expect(warnings == [AgentContextNote.remoteCommandWarning(context: Self.context), AgentContextNote.remoteNotRunningMessage(context: Self.context)])
+        }
+    }
+
     @Test func newWarnsThenOpensWhenBattyIsRunning() throws {
         let command = try NewSessionCommand.parse(["/tmp", "--no-wait"])
         let endpoint = NSXPCListener.anonymous().endpoint

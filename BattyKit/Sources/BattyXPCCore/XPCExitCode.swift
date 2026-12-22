@@ -61,4 +61,9 @@ public nonisolated enum XPCExitCode {
     /// (terminal limit, rate limit or capacity). The `--json` error has
     /// `usage` and, when rate-limited, `retryAfterSeconds`.
     public static let remoteLimitReached: Int32 = 11
+
+    /// A verb sent from a remote terminal to the Batty showing it: the user
+    /// hasn't answered yet. Unlike `awaitingConfirmation` the question is still
+    /// open, so it may still happen, and running the verb again doesn't help.
+    public static let awaitingUser: Int32 = 12
 }

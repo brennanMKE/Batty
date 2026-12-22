@@ -100,6 +100,20 @@ public nonisolated struct CapabilitiesPayload: Codable, Sendable, Equatable {
         meaning: "remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds."
     )
 
+    /// Listed only in builds whose remote terminals can reach the Batty showing them.
+    public static let awaitingUserExitCode = CapabilitiesExitCodePayload(
+        code: XPCExitCode.awaitingUser,
+        meaning: "In a remote terminal only: the user hasn't answered in the Batty showing it. It isn't done yet and may still happen; running it again doesn't help."
+    )
+
+    /// What some codes also mean once a remote terminal can reach the Batty showing it.
+    public static let remoteChannelMeanings: [Int32: String] = [
+        XPCExitCode.appUnavailable: "In a remote terminal: no Batty controls it, or Belfry isn't answering.",
+        XPCExitCode.requestFailed: "In a remote terminal: the Batty showing it declined or refused, or couldn't do it.",
+        XPCExitCode.sessionTerminated: "In a remote terminal: the Batty showing it didn't answer; stderr says whether it may have been done.",
+        XPCExitCode.remoteLimitReached: "In a remote terminal: another request is waiting, or there were too many.",
+    ]
+
     /// The exit-code vocabulary in numeric order: `ArgumentParser`'s own
     /// `0`/`1`/`64` (success, CLI-side failure, invalid syntax — see
     /// `XPCExitCode.swift`'s doc comment) plus every code `XPCExitCode`

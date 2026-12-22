@@ -508,7 +508,9 @@ In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create`
 and `project edit` are refused: ask the user to choose **Projects > Save
 Session as Project…** in Batty on their Mac, with **Remote** and **Open on**
 set to the server. Most other verbs are refused there too; `remoteTerminal` in
-`batty capabilities --json` says what each one does.
+`batty capabilities --json` says what each one does. Only when the user asks for
+the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
+`project create` and `project edit`; `--from-session` then needs `--session`).
 
 - **The layout document** is either `{"preset", "panes", "focusedPane"}`,
   where `preset` is a `PaneLayout` name and `panes` fills its slots in order

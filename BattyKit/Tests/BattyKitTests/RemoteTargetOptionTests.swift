@@ -1,0 +1,139 @@
+// RemoteTargetOptionTests.swift
+
+import ArgumentParser
+import BattyCLICore
+import BattyXPCCore
+import Foundation
+import Testing
+@testable import batty
+
+struct RemoteTargetOptionTests {
+    private static let verbs = ["new", "project list", "project open", "project create", "project edit"]
+    private nonisolated static let session = "11111111-1111-1111-1111-111111111111"
+
+    private struct Outcome {
+        var ran: [String?] = []
+        var reports: [String] = []
+        var exitCode: Int32 = 0
+    }
+
+    private func dispatch(_ arguments: [String], environment: [String: String] = ChannelDispatch.belfry, channel: (any RemoteChannelTransport)? = nil) throws -> Outcome {
+        var outcome = Outcome()
+        do {
+            try BattyCLI.dispatch(
+                arguments, environment: environment, channel: channel, wait: ChannelDispatch.quiet,
+                output: { Issue.record("printed \($0)") }, report: { outcome.reports.append($0) },
+                execute: { outcome.ran.append(RemoteTerminalRouter.verbPath(of: type(of: $0))) })
+        } catch let code as ExitCode {
+            outcome.exitCode = code.rawValue
+        }
+        return outcome
+    }
+
+    private func line(_ path: String, on target: String?) -> [String] {
+        path.split(separator: " ").map(String.init) + (RemoteTerminalRouterTests.arguments[path] ?? []) + (target.map { ["--on", $0] } ?? [])
+    }
+
+    @Test func onlyFiveVerbsTakeOnAndOnlyWithTheRemoteVerbs() throws {
+        let listed = CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).filter { $0.inputSchema.properties["on"] != nil }
+        #expect(Set(listed.map(\.name)) == Set(Self.verbs))
+        #expect(listed.allSatisfy { $0.inputSchema.properties["on"]?.enumValues == ["client", "host"] })
+        let off = CapabilitiesCommand.verbs(flags: FeatureFlags(sharedProjectImages: true))
+        #expect(off.allSatisfy { $0.inputSchema.properties["on"] == nil })
+    }
+
+    @Test func onHostRuns() throws {
+        for path in Self.verbs {
+            let outcome = try dispatch(line(path, on: "host"))
+            #expect(outcome.ran == [path])
+            #expect(outcome.reports.isEmpty)
+        }
+    }
+
+    @Test func onClientIsTheDefault() throws {
+        for path in Self.verbs {
+            let explicit = try dispatch(line(path, on: "client"))
+            let plain = try dispatch(line(path, on: nil))
+            #expect(explicit.ran.isEmpty)
+            #expect(explicit.exitCode == 1)
+            #expect(explicit.reports == plain.reports)
+            #expect(explicit.reports == [RemoteVerbTable.refusalMessage(path: path, context: RemoteChannelClientTests.context)])
+        }
+    }
+
+    @Test func onIsRefusedOutsideARemoteTerminal() throws {
+        let otherApp = AgentContextNoteRemoteRefusalTests.battyPane.merging([BattyContextEnvironment.bundleIDKey: "com.example.other"]) { $1 }
+        for environment in [[:], AgentContextNoteTests.full, AgentContextNoteRemoteRefusalTests.battyPane, otherApp] {
+            for path in Self.verbs {
+                for target in ["client", "host"] {
+                    let outcome = try dispatch(line(path, on: target), environment: environment)
+                    #expect(outcome.ran.isEmpty)
+                    #expect(outcome.exitCode == 1)
+                    #expect(outcome.reports == [RemoteTerminalRouter.onOutsideMessage(path: path)])
+                }
+            }
+        }
+        #expect(RemoteTerminalRouter.onOutsideMessage(path: "project list", own: .prod)
+            == "batty: `--on` is only for a remote terminal; here `batty project list` already uses Batty on this Mac.")
+    }
+
+    @Test func onIsUnavailableWithoutTheRemoteVerbs() throws {
+        var reports: [String] = []
+        #expect(throws: ExitCode.failure) {
+            _ = try RemoteTerminalRouter.route(
+                try ProjectListCommand.parse(["--on", "host"]), environment: ChannelDispatch.belfry, channel: nil,
+                flags: FeatureFlags(sharedProjectImages: true), report: { reports.append($0) })
+        }
+        #expect(reports == ["batty: --on isn't available in this build"])
+    }
+
+    @Test func anotherValueIsAUsageError() {
+        for arguments in [["project", "list", "--on", "server"], ["project", "edit", "Web", "--on", "host"]] {
+            do {
+                _ = try dispatch(arguments)
+                Issue.record("no error for \(arguments)")
+            } catch {
+                #expect(BattyCLI.exitCode(for: error) == .validationFailure)
+            }
+        }
+    }
+
+    @Test func fromSessionOnHostNeedsASession() throws {
+        for verb in [["project", "create"], ["project", "edit", "Web"]] {
+            let outcome = try dispatch(verb + ["--from-session", "--on", "host"])
+            #expect(outcome.ran.isEmpty)
+            #expect(outcome.exitCode == 1)
+            #expect(outcome.reports == [RemoteTerminalRouter.onHostNeedsSessionMessage(context: RemoteChannelClientTests.context)])
+            #expect(try dispatch(verb + ["--from-session", "--session", Self.session, "--on", "host"]).ran.count == 1)
+        }
+        #expect(RemoteTerminalRouter.onHostNeedsSessionMessage(context: RemoteChannelClientTests.context, own: .prod)
+            == "batty: `--from-session` with `--on host` needs `--session <id>`: this terminal isn't in a Session of Batty on cameron.")
+    }
+
+    @Test func onHostNeverUsesTheChannel() throws {
+        for path in Self.verbs {
+            let transport = ScriptedChannelTransport(.noClient)
+            #expect(try dispatch(line(path, on: "host"), channel: transport).ran == [path])
+            #expect(transport.sent.isEmpty)
+        }
+    }
+
+    @Test func bareBattyTakesOn() throws {
+        #expect(try dispatch(["--on", "host", "/tmp"]).ran == ["new"])
+        #expect(try dispatch(["/tmp"]).ran.isEmpty)
+    }
+
+    @Test func mcpDoesNotOfferOn() throws {
+        let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
+        for path in Self.verbs {
+            let name = path.replacingOccurrences(of: " ", with: "_")
+            let tool = try #require(catalog.tool(named: name))
+            guard case let .object(schema) = tool.inputSchema, case let .object(properties)? = schema["properties"] else {
+                Issue.record("no properties for \(name)")
+                continue
+            }
+            #expect(properties["on"] == nil)
+            #expect(throws: (any Error).self) { try catalog.arguments(forToolName: name, callArguments: ["on": .string("host")]) }
+        }
+    }
+}

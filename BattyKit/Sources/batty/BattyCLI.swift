@@ -36,23 +36,32 @@ struct BattyCLI: ParsableCommand {
 
     private static func runOrExit(_ arguments: [String]?) {
         do {
-            try dispatch(arguments)
+            try dispatch(arguments, channel: RemoteChannel.live(environment: ProcessInfo.processInfo.environment))
         } catch {
             exit(withError: error)
         }
     }
 
     /// ArgumentParser's `main(_:)` with the remote-terminal check between
-    /// parsing and running.
+    /// parsing and running. `channel` has no default: a test run in a remote
+    /// terminal would otherwise ask the user's own Batty.
     static func dispatch(
         _ arguments: [String]?,
         environment: [String: String] = ProcessInfo.processInfo.environment,
+        channel: (any RemoteChannelTransport)?,
+        wait: RemoteChannelWaitNotice = .live,
+        output: (String) -> Void = { print($0) },
         report: (String) -> Void = { fputs($0 + "\n", stderr) },
         execute: (inout ParsableCommand) throws -> Void = { try $0.run() }
     ) throws {
         var command = try parseAsRoot(arguments)
-        try RemoteTerminalRouter.check(command, environment: environment, report: report)
-        try execute(&command)
+        switch try RemoteTerminalRouter.route(command, environment: environment, channel: channel, report: report) {
+        case .run:
+            try execute(&command)
+        case let .send(sendable, context, without):
+            guard let channel else { throw ExitCode.failure }
+            try RemoteChannelClient.run(sendable, without: without, context: context, transport: channel, wait: wait, output: output, report: report)
+        }
     }
 
     /// The CLI's variant is fixed at compile time, so production only passes

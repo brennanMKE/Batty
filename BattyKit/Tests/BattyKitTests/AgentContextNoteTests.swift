@@ -337,7 +337,7 @@ extension AgentContextNoteTests {
             }
             #expect(RemoteVerbTable.place(for: verb) == expected, "\(verb)")
         }
-        let working = RemoteVerbTable.rules.keys.filter(RemoteVerbTable.works).count
+        let working = RemoteVerbTable.rules.keys.filter { RemoteVerbTable.works($0) }.count
         #expect(RemoteVerbTable.rules.count - working > working)
     }
 

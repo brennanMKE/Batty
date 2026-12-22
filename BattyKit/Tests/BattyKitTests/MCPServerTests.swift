@@ -315,6 +315,20 @@ nonisolated struct MCPServerTests {
         }
     }
 
+    @Test func waitingIsNotAnError() async throws {
+        let stdout = #"{"exitCode":12,"status":"waiting"}"# + "\n"
+        let runner = ScriptedRunner(result: MCPToolRunResult(
+            exitCode: XPCExitCode.awaitingUser, stdout: stdout, stderr: "batty: Waiting for the user in Batty on MacBook. It isn't done yet.\n"))
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list","arguments":{}}}"#)
+            let reply = try await harness.reply("tools/call list")
+            #expect(reply["result"]?["isError"] == .bool(false))
+            let fields = try Self.decodedObject(texts(reply).first)
+            #expect(fields["status"] == .string("waiting"))
+            #expect(fields["hint"] == .string("Waiting for the user in Batty on MacBook. It isn't done yet."))
+        }
+    }
+
     private static func decodedObject(_ text: String?) throws -> [String: MCPJSONValue] {
         let value = try JSONDecoder().decode(MCPJSONValue.self, from: Data((text ?? "").utf8))
         guard case let .object(fields) = value else { throw CocoaError(.coderReadCorrupt) }

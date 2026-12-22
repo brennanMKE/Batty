@@ -7,8 +7,6 @@ Agents running in a Batty Pane can drive Batty through the `batty` command or th
 ## Docs
 
 - [Agent docs](https://batty.sstools.co/docs/index.md): detect Batty, CLI and MCP setup for Claude Code, Codex, Cursor and OpenCode
-- [CLI reference](https://batty.sstools.co/docs/cli/index.md): every batty command and flag
-- [capabilities.json](https://batty.sstools.co/docs/cli/capabilities.json): machine-readable CLI surface
 - [Remote Terminals (Preview)](https://batty.sstools.co/docs/remote-terminals.md): pair with a Belfry server and open terminals on it
 
 ## Downloads

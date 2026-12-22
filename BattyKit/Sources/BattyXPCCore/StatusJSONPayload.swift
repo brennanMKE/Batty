@@ -2,6 +2,25 @@
 
 import Foundation
 
+/// Whether the Batty showing a remote terminal takes requests from it.
+public nonisolated struct StatusClientPayload: Codable, Sendable, Equatable {
+    public let answers: Bool
+    /// `ok`, or why not, as in a failed verb's `--json`.
+    public let status: String
+    public let mac: String?
+    public let app: String?
+    /// The verbs it takes, as typed after `batty`.
+    public let verbs: [String]?
+
+    public init(answers: Bool, status: String, mac: String?, app: String?, verbs: [String]?) {
+        self.answers = answers
+        self.status = status
+        self.mac = mac
+        self.app = app
+        self.verbs = verbs
+    }
+}
+
 /// The `batty status --json` wire shape (#0384). Wraps `StatusPayload`
 /// rather than duplicating its fields onto a new type, because `status
 /// --json` must also represent every failure `status` can hit *before* it
@@ -20,19 +39,22 @@ public nonisolated struct StatusJSONPayload: Codable, Sendable, Equatable {
     public let exitCode: Int32
     public let message: String?
     public let status: StatusPayload?
+    /// Only in a remote terminal that has a way to reach the Batty showing it.
+    public let client: StatusClientPayload?
 
-    public init(state: String, exitCode: Int32, message: String?, status: StatusPayload?) {
+    public init(state: String, exitCode: Int32, message: String?, status: StatusPayload?, client: StatusClientPayload? = nil) {
         self.state = state
         self.exitCode = exitCode
         self.message = message
         self.status = status
+        self.client = client
     }
 
-    public static func ok(_ status: StatusPayload) -> StatusJSONPayload {
-        StatusJSONPayload(state: "ok", exitCode: 0, message: nil, status: status)
+    public static func ok(_ status: StatusPayload, client: StatusClientPayload? = nil) -> StatusJSONPayload {
+        StatusJSONPayload(state: "ok", exitCode: 0, message: nil, status: status, client: client)
     }
 
-    public static func failure(state: String, exitCode: Int32, message: String) -> StatusJSONPayload {
-        StatusJSONPayload(state: state, exitCode: exitCode, message: message, status: nil)
+    public static func failure(state: String, exitCode: Int32, message: String, client: StatusClientPayload? = nil) -> StatusJSONPayload {
+        StatusJSONPayload(state: state, exitCode: exitCode, message: message, status: nil, client: client)
     }
 }

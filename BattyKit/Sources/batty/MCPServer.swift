@@ -351,9 +351,9 @@ actor MCPServer {
         return stdout.isEmpty ? message : message + "\n" + stdout
     }
 
-    /// Wait outcomes that are the command's verdict, not Batty failing: a
+    /// Outcomes that are the command's verdict or the user's to give, not Batty failing: a
     /// normal result carrying the JSON reply, so `isError` stays for refusals.
-    static let resultExitCodes: Set<Int32> = [XPCExitCode.commandFailed, XPCExitCode.waitIncomplete]
+    static let resultExitCodes: Set<Int32> = [XPCExitCode.commandFailed, XPCExitCode.waitIncomplete, XPCExitCode.awaitingUser]
 
     /// One JSON text item for a wait result: the CLI's stderr line, without
     /// `batty: `, goes into the reply as `hint`. Falls back to separate items

@@ -2,6 +2,7 @@
 
 import ArgumentParser
 import BattyCLICore
+import BattyXPCCore
 import Foundation
 import os
 
@@ -10,6 +11,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// A command whose refusal differs with `--from-session`.
 protocol FromSessionCommand {
     nonisolated var usesFromSession: Bool { get }
+    nonisolated var namesSession: Bool { get }
 }
 
 /// Applies `RemoteVerbTable` before a command runs, so that no verb decides
@@ -33,16 +35,62 @@ nonisolated enum RemoteTerminalRouter {
         return search(root.configuration.subcommands, prefix: [])
     }
 
-    /// Reports why and throws `ExitCode.failure` when the command is refused
-    /// in a remote terminal; does nothing anywhere else.
-    static func check(_ command: ParsableCommand, environment: [String: String], report: (String) -> Void) throws {
-        guard case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment),
-              let path = verbPath(of: type(of: command))
-        else { return }
-        let fromSession = (command as? FromSessionCommand)?.usesFromSession ?? false
-        guard let message = RemoteVerbTable.refusalMessage(path: path, fromSession: fromSession, context: context) else { return }
-        logger.notice("check: refused \(path, privacy: .public) in a remote terminal")
+    /// Running the command and sending it are exclusive: a verb that was sent
+    /// never runs here, whatever comes back.
+    enum Route {
+        case run
+        case send(any ChannelCommand, BelfryTerminalContext, without: String)
+    }
+
+    /// Reports why and throws `ExitCode.failure` when the command is refused.
+    /// Outside a remote terminal only `--on` is.
+    static func route(
+        _ command: ParsableCommand,
+        environment: [String: String],
+        channel: (any RemoteChannelTransport)?,
+        flags: FeatureFlags = .current,
+        report: (String) -> Void
+    ) throws -> Route {
+        var remote: BelfryTerminalContext?
+        if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) { remote = context }
+        let path = verbPath(of: type(of: command))
+        let source = command as? FromSessionCommand
+
+        if let path, let target = (command as? RemoteTargetCommand)?.on {
+            guard flags.listsRemoteCLI else {
+                report("batty: --on isn't available in this build")
+                throw ExitCode.failure
+            }
+            guard let remote else {
+                report(onOutsideMessage(path: path))
+                throw ExitCode.failure
+            }
+            if target == .host {
+                // Without an id, the server's Batty would take its own focused Session.
+                if let source, source.usesFromSession, !source.namesSession {
+                    report(onHostNeedsSessionMessage(context: remote))
+                    throw ExitCode.failure
+                }
+                logger.notice("route: \(path, privacy: .public) on the server's Batty")
+                return .run
+            }
+        }
+
+        guard let remote, let path else { return .run }
+        if channel != nil, case let .client(.channel(_, without)) = RemoteVerbTable.rules[path], let sendable = command as? any ChannelCommand {
+            return .send(sendable, remote, without: without)
+        }
+        guard let message = RemoteVerbTable.refusalMessage(path: path, fromSession: source?.usesFromSession ?? false, context: remote) else { return .run }
+        logger.notice("route: refused \(path, privacy: .public) in a remote terminal")
         report(message)
         throw ExitCode.failure
+    }
+
+    static func onOutsideMessage(path: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
+        "batty: `--on` is only for a remote terminal; here `\(own.cliCommandName) \(path)` already uses \(own.appProductName) on this Mac."
+    }
+
+    static func onHostNeedsSessionMessage(context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
+        "batty: `--from-session` with `--on host` needs `--session <id>`: this terminal isn't in a Session of \(own.appProductName) on \(context.hostLabel)."
     }
 }

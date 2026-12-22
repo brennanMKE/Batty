@@ -40,6 +40,9 @@ public nonisolated enum RemoteVerbRule: Equatable, Sendable {
     public enum ClientRoute: Equatable, Sendable {
         /// No way to reach that Batty yet, so the verb is refused.
         case notBuilt(RemoteRefusal)
+        /// Sent to that Batty. The refusal is for when there is no channel;
+        /// `without` ends the message when Belfry or that Batty is too old for one.
+        case channel(RemoteRefusal, without: String)
         case terminalOutput
     }
 }
@@ -50,11 +53,11 @@ public nonisolated enum RemoteVerbTable {
     public static let rules: [String: RemoteVerbRule] = [
         "notify": .client(.terminalOutput),
 
-        "id": .client(.notBuilt(RemoteRefusal(
+        "id": .client(.channel(RemoteRefusal(
             "this terminal ({terminal}) isn't a Batty Pane, so it has no Batty ids",
-            instead: "`belfry info` describes it."))),
-        "list": .client(.notBuilt(sessionsOnHost)),
-        "session info": .client(.notBuilt(sessionsOnHost)),
+            instead: "`belfry info` describes it."), without: describesTerminal)),
+        "list": .client(.channel(sessionsOnHost, without: describesTerminal)),
+        "session info": .client(.channel(sessionsOnHost, without: describesTerminal)),
         "session rename": .client(.notBuilt(sessionChange("Rename"))),
         "session set": .client(.notBuilt(sessionChange("Set Color…, Set Session Theme… or Set Symbol… (Edit Project… if it came from a saved Project; neither is there once that Project is deleted)"))),
         "session mute": .client(.notBuilt(sessionChange("Mute Notifications"))),
@@ -126,6 +129,11 @@ public nonisolated enum RemoteVerbTable {
         "remote terminate": .refused(pairedServers("To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.")),
     ]
 
+    /// Whether this build has a way to reach the Batty showing the terminal.
+    /// Has to agree with the CLI's `RemoteChannel.live`.
+    public static let channelIsBuilt = false
+
+    private static let describesTerminal = "`belfry info` describes this terminal."
     private static let sessionsOnHost = RemoteRefusal(
         "it would show {app}'s Sessions on {host}, not the ones the user is looking at in Batty on another Mac",
         instead: "`belfry context` says what you can do in this terminal.")
@@ -167,21 +175,24 @@ public nonisolated enum RemoteVerbTable {
         RemoteRefusal("it would use the servers paired with {app} on {host}, not the user's", instead: instead)
     }
 
-    /// Nil when the verb works in a remote terminal.
+    /// The rule's refusal, also for a channel verb; nil when it has none.
     private static func refusal(for path: String) -> RemoteRefusal? {
         switch rules[path] {
         case .host, .local, .client(.terminalOutput): nil
-        case let .refused(refusal), let .client(.notBuilt(refusal)): refusal
+        case let .refused(refusal), let .client(.notBuilt(refusal)), let .client(.channel(refusal, _)): refusal
         case nil: noRule
         }
     }
 
     /// Whether the verb does something in a remote terminal instead of being refused.
-    public static func works(_ path: String) -> Bool { refusal(for: path) == nil }
+    public static func works(_ path: String, channelIsBuilt: Bool = channelIsBuilt) -> Bool {
+        place(for: path, channelIsBuilt: channelIsBuilt) != .refused
+    }
 
     /// What the verb does today, so a `client` verb that isn't built is `refused`.
-    public static func place(for path: String) -> RemoteTerminalPlace {
+    public static func place(for path: String, channelIsBuilt: Bool = channelIsBuilt) -> RemoteTerminalPlace {
         switch rules[path] {
+        case .client(.channel): channelIsBuilt ? .client : .refused
         case .client(.terminalOutput): .client
         case .host: .host
         case .local: .local
@@ -189,7 +200,8 @@ public nonisolated enum RemoteVerbTable {
         }
     }
 
-    /// The line to print, or nil when the verb works in a remote terminal.
+    /// The line to print, or nil when the verb is never refused in a remote
+    /// terminal. A channel verb has one, for when there is no channel.
     public static func refusalMessage(path: String, fromSession: Bool = false, context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String? {
         guard let refusal = refusal(for: path) else { return nil }
         var text = refusal.text

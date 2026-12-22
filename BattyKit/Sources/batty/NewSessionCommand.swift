@@ -44,6 +44,9 @@ struct NewSessionCommand: ParsableCommand {
     @Flag(name: .long, help: "Dispatch the batty:// URL and exit immediately without confirming the new session — the original fire-and-forget behavior.")
     var noWait = false
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     /// #0380 round 3 review (N7): without this, `--json --no-wait` silently
     /// printed nothing — `noWait`'s early return in `run()` happens before
     /// `json` is ever consulted, and that's not obvious from the flag help
@@ -521,6 +524,8 @@ struct NewSessionCommand: ParsableCommand {
     }
 }
 
+extension NewSessionCommand: RemoteTargetCommand {}
+
 extension NewSessionCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(
@@ -533,5 +538,9 @@ extension NewSessionCommand: CapabilitiesDescribable {
                 .mutuallyExclusive(["json", "no-wait"], description: "--json has no effect with --no-wait, which exits before there is anything to report"),
             ]
         )
+    }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }

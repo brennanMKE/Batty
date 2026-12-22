@@ -12,14 +12,28 @@ struct PingCommand: ParsableCommand {
     )
 
     nonisolated func run() throws {
-        let outcome = BrokerPingClient.ping(timeout: 3.0)
         let environment = ProcessInfo.processInfo.environment
+        try run(environment: environment, channel: RemoteChannel.live(environment: environment))
+    }
+
+    nonisolated func run(
+        environment: [String: String],
+        channel: (any RemoteChannelTransport)?,
+        ping: () -> (reachable: Bool, message: String?) = {
+            let outcome = BrokerPingClient.ping(timeout: 3.0)
+            return (outcome.reachable, outcome.message)
+        },
+        output: (String) -> Void = { print($0) },
+        report: (String) -> Void = { fputs($0 + "\n", stderr) }
+    ) throws {
+        if let client = RemoteClientStatus.ask(environment: environment, channel: channel) { report(client.line) }
+        let outcome = ping()
         let line = AgentContextNote.pingLine(reachable: outcome.reachable, message: outcome.message, environment: environment)
         guard outcome.reachable else {
-            fputs(line + "\n", stderr)
+            report(line)
             throw ExitCode(XPCExitCode.brokerUnreachable)
         }
-        print(line)
+        output(line)
     }
 }
 

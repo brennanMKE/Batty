@@ -70,6 +70,9 @@ struct ProjectListCommand: ParsableCommand {
     @Flag(name: .long, help: "Emit JSON instead of a plain-text table. Root paths stay absolute.")
     var json = false
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     nonisolated func run() throws {
         let endpoint = try resolveProjectAppEndpoint()
         switch AppServiceClient.projectList(endpoint: endpoint, timeout: 3.0) {
@@ -114,11 +117,17 @@ struct ProjectListCommand: ParsableCommand {
     }
 }
 
+extension ProjectListCommand: RemoteTargetCommand {}
+
 extension ProjectListCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text table. Root paths stay absolute.", required: false, defaultValue: "false"),
         ])
+    }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }
 
@@ -165,6 +174,9 @@ struct ProjectOpenCommand: ParsableCommand {
     /// #0930. Listed only where `batty remote` is.
     @Option(name: .long, help: ArgumentHelp(Self.serverDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
     var server: String?
+
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
 
     nonisolated static let serverDescription = "Open on this paired server (short name) this time only; the Project isn't changed."
 
@@ -251,6 +263,8 @@ struct ProjectOpenCommand: ParsableCommand {
     }
 }
 
+extension ProjectOpenCommand: RemoteTargetCommand {}
+
 extension ProjectOpenCommand: CapabilitiesDescribable {
     nonisolated static var agentNotes: String? { "New or changed startup commands need the user's approval in Batty; unanswered within \(ProjectOpenRequest.confirmationBoundSeconds) seconds, nothing opens (exit 8)." }
 
@@ -269,5 +283,6 @@ extension ProjectOpenCommand: CapabilitiesDescribable {
         var properties = base.properties
         properties["server"] = CapabilitiesPropertyPayload(cliKind: .option, names: ["--server"], type: "string", description: serverDescription, required: false)
         return CapabilitiesInputSchemaPayload(properties: properties, required: base.required, conflicts: base.conflicts)
+            .addingRemoteTarget(flags: flags)
     }
 }

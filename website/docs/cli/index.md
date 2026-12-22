@@ -1,6 +1,6 @@
 # Batty command-line reference
 
-Generated from `batty capabilities --json`, Batty 1.6.5. Machine-readable copy: [capabilities.json](capabilities.json).
+Generated from `batty capabilities --json`, Batty 1.7.0. Machine-readable copy: [capabilities.json](capabilities.json).
 
 Run `batty capabilities --json` (`batty-beta` in Batty Beta) for the exact surface of the build you have installed. Back to [Docs](../index.md).
 
@@ -16,6 +16,7 @@ Hints: none
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of the two-line session id / pane id text. |
 | `--no-wait` | flag | boolean | no | false |  |  | Dispatch the batty:// URL and exit immediately without confirming the new session — the original fire-and-forget behavior. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `<path>` | positional | string | no | . |  |  | Directory for the new session. Defaults to the current directory. |
 
 - --json has no effect with --no-wait, which exits before there is anything to report
@@ -439,6 +440,7 @@ Hints: read-only, idempotent
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of a plain-text table. Root paths stay absolute. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 
 ### `batty project open`
 
@@ -453,6 +455,7 @@ Hints: none
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (sessionID, paneID, created, name) instead of a sentence. |
 | `<name>` | positional | string | yes |  |  |  | Name of the saved Project (case-insensitive). |
 | `--new` | flag | boolean | no | false |  |  | Open another Session even if one from this Project is already open. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--server` | option | string | no |  |  |  | Open on this paired server (short name) this time only; the Project isn't changed. |
 
 ### `batty project create`
@@ -479,6 +482,7 @@ Hints: none
 | `--name` | option | string | no |  |  |  | The Project's name (required unless from-session). Names are unique, ignoring case. |
 | `--no-background` | flag | boolean | no | false |  |  | Remove the Project's background. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the Project's Theme). |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--opacity` | option | integer | no |  |  | 0–100 | The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image. |
 | `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote. |
 | `--path` | option | string | no |  |  |  | The Project's root folder: an absolute path to an existing directory (a relative one is resolved against the CLI's current folder). Required on create unless from-session. |
@@ -531,6 +535,7 @@ Hints: idempotent
 | `--no-remote` | flag | boolean | no | false |  |  | Remove the Project's remote; it opens on this Mac. |
 | `--no-shared` | flag | boolean | no | false |  |  | Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the Project's Theme). |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--opacity` | option | integer | no |  |  | 0–100 | The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image. |
 | `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote. |
 | `--path` | option | string | no |  |  |  | The Project's root folder: an absolute path to an existing directory (a relative one is resolved against the CLI's current folder). Required on create unless from-session. |

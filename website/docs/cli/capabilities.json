@@ -1,5 +1,5 @@
 {
-  "cliVersion" : "1.6.5",
+  "cliVersion" : "1.7.0",
   "exitCodes" : [
     {
       "code" : 0,
@@ -98,6 +98,19 @@
               "--no-wait"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           },
           "path" : {
             "cliKind" : "positional",
@@ -1932,6 +1945,19 @@
               "--json"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           }
         },
         "required" : [
@@ -1987,6 +2013,19 @@
               "--new"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           },
           "server" : {
             "cliKind" : "option",
@@ -2269,6 +2308,19 @@
               "--no-theme"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           },
           "opacity" : {
             "cliKind" : "option",
@@ -2775,6 +2827,19 @@
               "--no-theme"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           },
           "opacity" : {
             "cliKind" : "option",

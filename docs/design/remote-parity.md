@@ -97,6 +97,8 @@ Answer:
 - `field` names the refused field, so the CLI doesn't read it out of `message`. `ignored` lists the names of fields this client didn't know and dropped, so a newer CLI can say that an older Batty skipped an option.
 - `result` is a small JSON object per verb (#1041). It uses the local `--json` key names where a key exists locally, but isn't the same shape: `list` and `session.info` give a flat list of Panes, and no path on the client appears.
 - `hello` is a verb that returns the verbs this client accepts and whether each one asks. `batty status`, `ping` and `capabilities`, and `batty mcp` at start, use it to say what works here. It isn't sent before every verb: an unknown verb is answered `unsupported` anyway.
+- **In the CLI** (#1045), text goes to stdout as the local verb prints it, and one stderr line names the Mac that answered. `--json` prints the raw `result` with `"answeredBy": {"mac", "app"}` added at the top; a result that already has that key, or isn't an object, is printed untouched and the stderr line names the Mac. A failure with `--json` prints `status`, `message`, `exitCode` and, when known, `field`, `retryAfterSeconds` and `answeredBy`.
+- **Who may ask.** Belfry takes a caller that shares the shell's session or descends from the shell, so an agent that runs each command in a session of its own works. A process whose parent has exited is refused (409, code `not_in_terminal`).
 
 **Versioning** follows Belfry's compatibility rule (#0998):
 
@@ -140,8 +142,8 @@ Answer:
 
 | Stage | Limit | Result |
 |---|---|---|
-| Client says `received` | 10 s (Belfry) | `noAnswer`: "the Batty showing this terminal didn't answer" |
-| Tell verbs | Answered at once | |
+| Client says `received` | 10 s (Belfry) | `noAnswer`: "The Batty showing this terminal didn't answer." It never got the request, so nothing was done. |
+| Client answers after `received` | The CLI allows 10 s for a Tell verb and 110 s for one that asks, counted from `received`. Then Belfry sends the client a cancel with `timedOut`. | `pending`: the Batty got the request but never answered, so it may have been done. Nothing is being asked any more. A client that detaches after `received` gives the same, with the reason `detached`. |
 | The user decides | Batty answers `waiting` after 100 s, inside Belfry's 120 s | "Waiting for the user in Batty on MacBook." The bubble, an open question or the editor stays, and the user can still act on it; the program isn't told the outcome. Until it ends, another Show or Change request gets `busy`. The CLI never claims it was done. |
 | The CLI or MCP call is cancelled before an answer | Belfry tells the client (asked of Belfry, section 7) | The offer is withdrawn |
 
@@ -159,10 +161,13 @@ Every failure is one line on stderr, a non-zero exit, and the same fields in `--
 | Another offer from this terminal is open (`busy`) | "Another request from this terminal is waiting for the user. This one wasn't shown." |
 | The client refused a field (`invalid`) | "Batty on MacBook refused `startup-command`." |
 | The client doesn't know the verb | Fails for that verb only, naming it |
-| Belfry's limit (one pending, 20 a minute) | "Another request from this terminal is waiting for the user." or "Too many requests; try again in N s." |
-| The connection drops before the answer | "No answer; it may have been done." Each request carries an id, and the client keeps recent ids so a repeat with the same id isn't done twice. |
+| Belfry's limit (429 with the reason `pending` or `rate`, and Retry-After) | "Another request from this terminal is waiting. Try again when it is answered." or "Too many requests from this terminal; try again in N s." |
+| Belfry doesn't take the caller as part of the terminal (`not_in_terminal`) | "Belfry on cameron doesn't take this command as part of this terminal, so it can't pass the request on. Run it from inside the terminal, not from a process that outlived its parent." |
+| The connection drops before the answer | As `pending`: "It may have been done: check there before trying again." Each request carries an id, and the client keeps recent ids so a repeat with the same id isn't done twice. |
 | `batty` on the host is older than the channel | Behaves as 1.6.x: refuses or warns (#1036) |
 | The host has no Batty, or runs Linux | `belfry request batty/1` can send the same JSON; `batty` isn't needed (1.8.0 documents it) |
+
+**Exit codes** (#1045): 0 `ok`; 1 Belfry or the client lacks `batty/1`, or the caller isn't part of the terminal; 3 no client, or Belfry isn't answering; 4 every other status of Batty's, `declined` and `off` included; 5 `noAnswer` and `pending`; 11 Belfry's limits; 12 `waiting`, which is new: the question is still open, so running the command again doesn't help.
 
 ### Observers, two Macs, reconnects
 
@@ -352,6 +357,8 @@ Belfry 0187 is the channel. Changes asked to its outline:
 7. **Ask the user:** `show/1` (0160) or a `batty/1` verb for showing a terminal. Batty can do it either way; one built path is enough for 1.7.0 (decision 5).
 
 Already filed in Belfry and still needed here: 0182 (the store's change events, for live Host Projects), 0160 if decision 5 goes that way. No Belfry change is needed for the 1.6.x issues.
+
+**Settled by Belfry on 2026-12-22** (0187, design only, `ba350db`): the caller check above; `wait` counts from `received`, and when it runs out the client gets `cancelled` with `timedOut` and the caller `pending`; every answer has `received`, false for every `noAnswer`; 429 carries its reason and Retry-After; a missing route stays a 404 with no code; `unsupported` keeps `app`; a closed caller connection is `callerGone` at once.
 
 ## 8. Decisions for the user (recommended defaults in bold)
 

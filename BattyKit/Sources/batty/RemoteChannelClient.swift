@@ -1,0 +1,269 @@
+// RemoteChannelClient.swift
+
+import ArgumentParser
+import BattyChannelCore
+import BattyCLICore
+import BattyXPCCore
+import Darwin
+import Foundation
+import os
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteChannelClient")
+
+/// A command that the Batty showing a remote terminal can do.
+protocol ChannelCommand: ParsableCommand {
+    nonisolated var wantsJSON: Bool { get }
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON])
+    /// Lines to print for `ok`; nil when this build can't read the result.
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]?
+    /// What the answer leaves out, one sentence each, without a final period.
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String]
+}
+
+extension ChannelCommand {
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { [] }
+}
+
+/// A command whose own arguments can't be sent.
+nonisolated struct ChannelCommandError: Error {
+    let message: String
+}
+
+/// Says on a terminal that the command is waiting, once, if the answer takes longer than `delay`.
+nonisolated struct RemoteChannelWaitNotice {
+    static let delay = Duration.seconds(1)
+
+    let isTerminal: Bool
+    /// Runs the closure once after the delay. The result cancels it, and once that returns the
+    /// closure isn't running and won't run.
+    let after: (Duration, @escaping @Sendable () -> Void) -> () -> Void
+    let write: @Sendable (String) -> Void
+
+    static var live: RemoteChannelWaitNotice { RemoteChannelWaitNotice(
+        isTerminal: isatty(STDERR_FILENO) == 1,
+        after: { delay, action in
+            let queue = DispatchQueue(label: "co.sstools.batty.cli.waiting")
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + .milliseconds(Int(delay / .milliseconds(1))))
+            timer.setEventHandler(handler: action)
+            timer.resume()
+            return { queue.sync { timer.cancel() } }
+        },
+        write: { fputs($0 + "\n", stderr) }) }
+
+    func whileWaiting(for verb: ChannelVerb, _ work: () -> Result<ChannelAnswer, RemoteChannelClient.Failure>) -> Result<ChannelAnswer, RemoteChannelClient.Failure> {
+        guard isTerminal else { return work() }
+        let text = verb.kind == .tell
+            ? "batty: waiting for the Batty showing this terminal…"
+            : "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request."
+        let write = write
+        let cancel = after(Self.delay) { write(text) }
+        defer { cancel() }
+        return work()
+    }
+}
+
+/// Sends one verb to the Batty showing the terminal and prints its answer. It
+/// never sees the command's `run()`, so no failure can reach the server's Batty.
+nonisolated enum RemoteChannelClient {
+    struct Failure: Error {
+        var status: String
+        var exitCode: Int32
+        var message: String
+        var field: String?
+        var retryAfterSeconds: Int?
+        var mac: String?
+        var app: String?
+    }
+
+    static let tellLimit = Duration.seconds(10)
+    /// Longer than the 100 s after which Batty itself answers `waiting`.
+    static let askLimit = Duration.seconds(110)
+
+    static func run(
+        _ command: any ChannelCommand,
+        without: String,
+        context: BelfryTerminalContext,
+        transport: any RemoteChannelTransport,
+        wait: RemoteChannelWaitNotice,
+        output: (String) -> Void,
+        report: (String) -> Void
+    ) throws {
+        let prefix = "\(AgentContextNote.remoteCommandWarningPrefix)\(context.hostLabel): "
+        let verb: ChannelVerb
+        let request: ChannelRequest
+        let body: Data
+        do {
+            let args: [String: ChannelJSON]
+            (verb, args) = try command.channelRequest()
+            request = ChannelRequest(verb: verb.rawValue, args: args, cli: resolveAppVersion())
+            body = try request.encoded()
+        } catch let error as ChannelCommandError {
+            report("batty: \(error.message)")
+            throw ExitCode.failure
+        } catch let refusal as ChannelRefusal {
+            report("batty: \(refusal.field.map { "`\($0)`" } ?? "the request") can't be sent to the Batty showing this terminal")
+            throw ExitCode.failure
+        }
+
+        let answer: ChannelAnswer
+        switch wait.whileWaiting(for: verb, { send(body, id: request.id, verb: verb, limit: limit(for: verb), context: context, transport: transport, without: without) }) {
+        case .success(let received):
+            answer = received
+        case .failure(let failure):
+            report("batty: \(failure.message)")
+            if command.wantsJSON { output(jsonText(json(for: failure))) }
+            throw ExitCode(failure.exitCode)
+        }
+
+        let result = answer.result ?? .object([:])
+        let who = "answered by Batty on \(answer.mac ?? "the Mac showing this terminal")"
+        if command.wantsJSON {
+            let named = naming(answer, in: result)
+            output(jsonText(named ?? result))
+            if named == nil || answer.mac == nil { report(prefix + who) }
+        } else {
+            if let lines = command.channelText(answer) {
+                lines.forEach(output)
+            } else {
+                output(jsonText(result))
+            }
+            report(prefix + who)
+        }
+        for note in command.channelNotes(answer) { report(prefix + note) }
+        if let ignored = answer.ignored, !ignored.isEmpty {
+            let names = ignored.map { "`\($0)`" }.joined(separator: ", ")
+            report("\(prefix)Batty on \(answer.mac ?? "the Mac showing this terminal") doesn't know \(names) and skipped \(ignored.count == 1 ? "it" : "them")")
+        }
+    }
+
+    /// Asks which verbs the Batty showing the terminal takes.
+    static func hello(context: BelfryTerminalContext, transport: any RemoteChannelTransport, limit: Duration) -> Result<ChannelAnswer, Failure> {
+        let request = ChannelRequest(verb: ChannelVerb.hello.rawValue, cli: resolveAppVersion())
+        guard let body = try? request.encoded() else { return .failure(unreadable(.hello)) }
+        return send(body, id: request.id, verb: .hello, limit: limit, context: context, transport: transport, without: nil)
+    }
+
+    private static func limit(for verb: ChannelVerb) -> Duration {
+        verb.kind == .tell ? tellLimit : askLimit
+    }
+
+    private static func send(
+        _ body: Data, id: UUID, verb: ChannelVerb, limit: Duration,
+        context: BelfryTerminalContext, transport: any RemoteChannelTransport, without: String?
+    ) -> Result<ChannelAnswer, Failure> {
+        let result: Result<ChannelAnswer, Failure>
+        switch transport.send(body, for: context, limit: limit) {
+        case .answer(let data): result = read(data, id: id, verb: verb)
+        case let outcome: result = .failure(failure(for: outcome, verb: verb, host: context.hostLabel, without: without))
+        }
+        switch result {
+        case .success: logger.notice("send: \(verb.rawValue, privacy: .public) -> ok")
+        case .failure(let failure): logger.notice("send: \(verb.rawValue, privacy: .public) -> \(failure.status, privacy: .public)")
+        }
+        return result
+    }
+
+    private static func read(_ data: Data, id: UUID, verb: ChannelVerb) -> Result<ChannelAnswer, Failure> {
+        guard let answer = try? ChannelAnswer.decode(data), answer.id == id else { return .failure(unreadable(verb)) }
+        guard let problem = answer.problem(verb: verb) else { return .success(answer) }
+        return .failure(Failure(
+            status: answer.status.rawValue,
+            exitCode: answer.status == .waiting ? XPCExitCode.awaitingUser : XPCExitCode.requestFailed,
+            message: problem, field: answer.field, mac: answer.mac, app: answer.app))
+    }
+
+    private static func unreadable(_ verb: ChannelVerb) -> Failure {
+        let status = ChannelStatus(rawValue: "unreadable")
+        return Failure(
+            status: status.rawValue, exitCode: XPCExitCode.requestFailed,
+            message: ChannelAnswer(id: nil, status: status).problem(verb: verb) ?? status.rawValue)
+    }
+
+    private static func failure(for outcome: RemoteChannelOutcome, verb: ChannelVerb, host: String, without: String?) -> Failure {
+        let instead = without.map { " \($0)" } ?? ""
+        let changes = verb.kind != .tell
+        switch outcome {
+        case .answer:
+            return unreadable(verb)
+        case .noClient:
+            return Failure(status: "noClient", exitCode: XPCExitCode.appUnavailable, message: "No Batty controls this terminal.")
+        case .unreachable:
+            return Failure(status: "unreachable", exitCode: XPCExitCode.appUnavailable, message: "Belfry on \(host) isn't answering.")
+        case .noAnswer:
+            return Failure(
+                status: "noAnswer", exitCode: XPCExitCode.sessionTerminated,
+                message: "The Batty showing this terminal didn't answer." + (changes ? " It never got the request, so nothing was done." : ""))
+        case .pending:
+            return Failure(
+                status: "pending", exitCode: XPCExitCode.sessionTerminated,
+                message: "The Batty showing this terminal got the request but didn't answer." + (changes ? " It may have been done: check there before trying again." : ""))
+        case .limited(anotherIsPending: true, let seconds):
+            return Failure(
+                status: "limited", exitCode: XPCExitCode.remoteLimitReached,
+                message: "Another request from this terminal is waiting. Try again when it is answered.", retryAfterSeconds: seconds)
+        case .limited(anotherIsPending: false, let seconds):
+            return Failure(
+                status: "limited", exitCode: XPCExitCode.remoteLimitReached,
+                message: "Too many requests from this terminal; try again \(seconds.map { "in \($0) s" } ?? "later").", retryAfterSeconds: seconds)
+        case .hostLacksChannel:
+            return Failure(
+                status: "hostLacksChannel", exitCode: ExitCode.failure.rawValue,
+                message: "Belfry on \(host) can't pass requests to Batty (it lacks \(ChannelLimits.token)). Update it.\(instead)")
+        case .clientLacksChannel(let app):
+            return Failure(
+                status: "clientLacksChannel", exitCode: ExitCode.failure.rawValue,
+                message: clientLacksChannel(app: app) + instead)
+        case .notPermitted:
+            return Failure(
+                status: "notPermitted", exitCode: ExitCode.failure.rawValue,
+                message: "Belfry on \(host) doesn't take this command as part of this terminal, so it can't pass the request on. Run it from inside the terminal, not from a process that outlived its parent.")
+        }
+    }
+
+    private static func clientLacksChannel(app: String?) -> String {
+        let name = app.map { String(ChannelText.clean($0).unicodeScalars.prefix(ChannelLimits.clientName)) } ?? ""
+        let parts = name.split(separator: "/", maxSplits: 1)
+        guard name.isEmpty || parts.first == "Batty" else {
+            return "\(name) is showing this terminal and can't take requests for Batty. Open the terminal in Batty."
+        }
+        let version = parts.count == 2 ? " \(parts[1])" : ""
+        return "Batty\(version) on the Mac showing this terminal can't take requests (it lacks \(ChannelLimits.token)). Update it."
+    }
+
+    // MARK: - JSON
+
+    /// `result` with `answeredBy` added, or nil when it has no room for the key.
+    private static func naming(_ answer: ChannelAnswer, in result: ChannelJSON) -> ChannelJSON? {
+        guard case .object(var fields) = result, fields["answeredBy"] == nil,
+              let by = answeredBy(mac: answer.mac, app: answer.app)
+        else { return nil }
+        fields["answeredBy"] = by
+        return .object(fields)
+    }
+
+    private static func answeredBy(mac: String?, app: String?) -> ChannelJSON? {
+        var fields: [String: ChannelJSON] = [:]
+        fields["mac"] = mac.map { .string($0) }
+        fields["app"] = app.map { .string($0) }
+        return fields.isEmpty ? nil : .object(fields)
+    }
+
+    private static func json(for failure: Failure) -> ChannelJSON {
+        var fields: [String: ChannelJSON] = [
+            "status": .string(failure.status),
+            "message": .string(failure.message),
+            "exitCode": .int(Int(failure.exitCode)),
+        ]
+        fields["field"] = failure.field.map { .string($0) }
+        fields["retryAfterSeconds"] = failure.retryAfterSeconds.map { .int($0) }
+        fields["answeredBy"] = answeredBy(mac: failure.mac, app: failure.app)
+        return .object(fields)
+    }
+
+    static func jsonText(_ json: ChannelJSON) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(json)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+}

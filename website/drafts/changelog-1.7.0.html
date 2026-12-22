@@ -1,0 +1,15 @@
+<!-- Held draft (website/.deploy-hold). At the 1.7.0 release, paste the
+     article below at the top of changelog.html's list, set the date in its
+     <h2>, and delete this file ("Per-release workflow" step 3 in
+     website/README.md). -->
+        <article id="v1-7-0">
+            <h2>1.7.0 — unreleased</h2>
+            <h3>New</h3>
+            <ul>
+                <li><strong>Use the other Mac's Batty from a remote terminal.</strong> In a remote terminal,
+                <code>batty new</code>, <code>batty project list</code>, <code>batty project open</code>,
+                <code>batty project create</code> and <code>batty project edit</code> are refused, because they would act
+                on that Mac's Batty and not on the one you are looking at. Add <code>--on host</code> when that is what
+                you want. The command names the Mac it acts on and doesn't start Batty there. (#1045)</li>
+            </ul>
+        </article>

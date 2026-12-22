@@ -191,6 +191,8 @@ In a remote terminal, `batty` (if installed on the server) can't reach the Batty
 | `batty pane wait`, `batty pane state`, `batty pane output` | Refused | `belfry wait`, `belfry info` and `belfry output`, for terminals Belfry runs on the server |
 | `batty remote servers`, `batty remote list`, `batty remote output`, `batty remote usage`, `batty remote open`, `batty remote attach`, `batty remote set`, `batty remote terminate` | Refused | `belfry list`, `belfry output`, `belfry limits`, `belfry create`, `belfry tag`, `belfry describe` and `belfry close` on the server; **Window > Show Remote Terminals** on your Mac to open a terminal in a Tab |
 
+`batty new`, `batty project list`, `batty project open`, `batty project create` and `batty project edit` take `--on host`, which uses the server's Batty on purpose; the command says so, and doesn't start Batty there if it isn't running. With `--from-session` it also needs `--session` and the id of a Session in that Batty, because a remote terminal isn't in one.
+
 `batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there.
 
 ## Send feedback

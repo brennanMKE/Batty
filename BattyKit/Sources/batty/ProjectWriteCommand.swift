@@ -104,6 +104,9 @@ struct ProjectWriteOptions: ParsableArguments {
     @Option(name: .long, help: ArgumentHelp(Self.opensOnDescription, visibility: Self.remoteOptionVisibility))
     var opensOn: String?
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: Self.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     @Flag(name: .long, help: ArgumentHelp(Self.sharedDescription))
     var shared = false
 
@@ -417,7 +420,8 @@ struct ProjectWriteOptions: ParsableArguments {
         return CapabilitiesInputSchemaPayload(
             properties: base.properties.merging(remoteProperties(edit: edit)) { current, _ in current },
             required: base.required,
-            conflicts: base.conflicts + remoteConflicts(edit: edit))
+            conflicts: base.conflicts + remoteConflicts(edit: edit)
+        ).addingRemoteTarget(flags: flags)
     }
 
     nonisolated static let conflicts: [CapabilitiesConstraintPayload] = [
@@ -521,12 +525,22 @@ struct ProjectEditCommand: ParsableCommand {
     }
 }
 
+extension ProjectCreateCommand: RemoteTargetCommand {
+    nonisolated var on: RemoteTargetOption? { options.on }
+}
+
+extension ProjectEditCommand: RemoteTargetCommand {
+    nonisolated var on: RemoteTargetOption? { options.on }
+}
+
 extension ProjectCreateCommand: FromSessionCommand {
     nonisolated var usesFromSession: Bool { options.fromSession }
+    nonisolated var namesSession: Bool { options.session != nil }
 }
 
 extension ProjectEditCommand: FromSessionCommand {
     nonisolated var usesFromSession: Bool { options.fromSession }
+    nonisolated var namesSession: Bool { options.session != nil }
 }
 
 extension ProjectCreateCommand: CapabilitiesDescribable {

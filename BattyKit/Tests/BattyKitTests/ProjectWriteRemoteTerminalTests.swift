@@ -1,6 +1,7 @@
 // ProjectWriteRemoteTerminalTests.swift
 
 import ArgumentParser
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 import Testing
@@ -35,6 +36,43 @@ nonisolated struct ProjectWriteRemoteTerminalTests {
                     })
             }
             #expect(connects == 1)
+        }
+    }
+
+    /// Through the production connect step, with the app not running there.
+    @Test func onHostWarnsOnceAndConnects() async {
+        let environment = AgentContextNoteRemoteRefusalTests.belfry
+        let context = BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")
+        for arguments in [
+            ["project", "create", "--name", "Web", "--path", "/tmp"],
+            ["project", "create", "--from-session", "--session", Self.sessionID],
+            ["project", "edit", "Web", "--color", "red"],
+        ] {
+            await MainActor.run {
+                var warnings: [String] = []
+                #expect(throws: ExitCode(XPCExitCode.appUnavailable)) {
+                    try BattyCLI.dispatch(
+                        arguments + ["--on", "host"], environment: environment, channel: nil,
+                        report: { Issue.record("refused: \($0)") },
+                        execute: { command in
+                            let options = try #require((command as? ProjectCreateCommand)?.options ?? (command as? ProjectEditCommand)?.options)
+                            try options.run(verb: XPCVerb.projectCreate, target: nil, environment: environment, connect: {
+                                try resolveProjectAppEndpoint {
+                                    AppConnectDance.resolveEndpoint(
+                                        fetchEndpoint: { _ in .endpoint(nil) },
+                                        resolveAppBundle: { .success(URL(fileURLWithPath: "/Applications/Batty.app", isDirectory: true)) },
+                                        launch: { _ in
+                                            Issue.record("launched the app")
+                                            return false
+                                        },
+                                        isAppRunning: { _ in false }, sleep: { _ in }, environment: environment,
+                                        warn: { warnings.append($0) })
+                                }
+                            })
+                        })
+                }
+                #expect(warnings == [AgentContextNote.remoteCommandWarning(context: context), AgentContextNote.remoteNotRunningMessage(context: context)])
+            }
         }
     }
 }

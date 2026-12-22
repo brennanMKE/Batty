@@ -1,8 +1,10 @@
 // RemoteVerbChannelTests.swift
 
+import ArgumentParser
 @testable import BattyChannelCore
 import BattyCLICore
 import Testing
+@testable import batty
 
 /// Holds the remote-terminal table and the channel's verbs to each other.
 nonisolated struct RemoteVerbChannelTests {
@@ -22,6 +24,24 @@ nonisolated struct RemoteVerbChannelTests {
             guard case .notBuilt = route else {
                 Issue.record("\(path) is built without a channel verb")
                 continue
+            }
+        }
+    }
+
+    @MainActor private func leaves(_ type: ParsableCommand.Type) -> [ParsableCommand.Type] {
+        let children = type.configuration.subcommands
+        return children.isEmpty ? [type] : children.flatMap(leaves)
+    }
+
+    @Test @MainActor func everyChannelRouteHasACommandThatSendsIt() throws {
+        for type in leaves(BattyCLI.self) {
+            let path = try #require(RemoteTerminalRouter.verbPath(of: type))
+            let command = try #require(try BattyCLI.parseAsRoot(
+                path.split(separator: " ").map(String.init) + (RemoteTerminalRouterTests.arguments[path] ?? [])) as ParsableCommand?)
+            if case .client(.channel)? = RemoteVerbTable.rules[path] {
+                #expect(try (command as? any ChannelCommand)?.channelRequest().verb.commandPath == path)
+            } else {
+                #expect(!(command is any ChannelCommand), "\(path)")
             }
         }
     }

@@ -100,13 +100,21 @@ struct CapabilitiesCommand: ParsableCommand {
         )
     }
 
-    static func exitCodes(flags: FeatureFlags) -> [CapabilitiesExitCodePayload] {
+    static func exitCodes(flags: FeatureFlags, channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt) -> [CapabilitiesExitCodePayload] {
         var codes = CapabilitiesPayload.standardExitCodes(
             success: ExitCode.success.rawValue,
             failure: ExitCode.failure.rawValue,
             validationFailure: ExitCode.validationFailure.rawValue
         )
         if flags.listsRemoteCLI { codes.append(CapabilitiesPayload.remoteLimitReachedExitCode) }
+        if flags.listsRemoteCLI, channelIsBuilt {
+            codes = codes.map { code in
+                CapabilitiesPayload.remoteChannelMeanings[code.code].map {
+                    CapabilitiesExitCodePayload(code: code.code, meaning: "\(code.meaning) \($0)")
+                } ?? code
+            }
+            codes.append(CapabilitiesPayload.awaitingUserExitCode)
+        }
         return codes.sorted { $0.code < $1.code }
     }
 

@@ -115,8 +115,8 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func newSessionCommandSchemaMatchesStoredProperties() throws {
         let instance = try NewSessionCommand.parse([])
-        assertSchemaMatchesStoredProperties(instance, schema: NewSessionCommand.capabilitiesInputSchema)
-        assertNamesAreInvocable(NewSessionCommand.capabilitiesInputSchema, helpMessage: NewSessionCommand.helpMessage())
+        assertSchemaMatchesStoredProperties(instance, schema: NewSessionCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
+        assertNamesAreInvocable(NewSessionCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn), helpMessage: NewSessionCommand.helpMessage(includeHidden: true))
     }
 
     @Test func mcpCommandHasOnlyTheAllToolsFlag() throws {
@@ -275,8 +275,8 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func projectListCommandSchemaMatchesStoredProperties() throws {
         let instance = try ProjectListCommand.parse([])
-        assertSchemaMatchesStoredProperties(instance, schema: ProjectListCommand.capabilitiesInputSchema)
-        assertNamesAreInvocable(ProjectListCommand.capabilitiesInputSchema, helpMessage: ProjectListCommand.helpMessage())
+        assertSchemaMatchesStoredProperties(instance, schema: ProjectListCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
+        assertNamesAreInvocable(ProjectListCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn), helpMessage: ProjectListCommand.helpMessage(includeHidden: true))
     }
 
     @Test func projectOpenCommandSchemaMatchesStoredProperties() throws {
@@ -352,14 +352,15 @@ struct CapabilitiesInputSchemaTests {
         }
     }
 
-    /// #0930 reversed #0911's decision 8: `project open` gains `server`, and nothing else.
-    @Test func projectOpenSchemaAddsOnlyServerWithTheRemoteFlag() {
+    /// #0930 reversed #0911's decision 8: `project open` gains `server`.
+    @Test func projectOpenSchemaAddsOnlyServerAndOnWithTheRemoteFlag() {
         let on = ProjectOpenCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
         let off = ProjectOpenCommand.capabilitiesInputSchema
-        #expect(Set(on.properties.keys).subtracting(off.properties.keys) == ["server"])
+        #expect(Set(on.properties.keys).subtracting(off.properties.keys) == ["server", "on"])
         #expect(on.required == off.required && on.conflicts == off.conflicts)
         #expect(off.properties["server"] == nil)
-        #expect(ProjectListCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn) == ProjectListCommand.capabilitiesInputSchema)
+        let list = ProjectListCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn)
+        #expect(Set(list.properties.keys).subtracting(ProjectListCommand.capabilitiesInputSchema.properties.keys) == ["on"])
     }
 
     @Test func backgroundListCommandSchemaMatchesStoredProperties() throws {
