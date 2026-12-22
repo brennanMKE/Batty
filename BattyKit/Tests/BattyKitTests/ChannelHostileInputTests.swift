@@ -177,6 +177,15 @@ nonisolated struct ChannelHostileInputTests {
         }
     }
 
+    @Test(arguments: ChannelVerb.allCases)
+    func urlAndDirAreRefusedByEveryVerb(_ verb: ChannelVerb) throws {
+        for (name, value) in ["url": "https://example.com", "dir": "/Users/me/site"] {
+            var args = ChannelFixture.fullArgs(verb)
+            args[name] = .string(value)
+            #expect(ChannelFixture.refusal(try ChannelFixture.body(verb, args: args)) == ChannelFixture.invalid(name))
+        }
+    }
+
     @Test func namingAnotherSessionPaneOrTabIsRefused() throws {
         let other = UUID()
         for verb in [ChannelVerb.list, .sessionInfo] {

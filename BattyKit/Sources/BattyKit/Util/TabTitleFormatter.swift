@@ -3,7 +3,7 @@
 import Foundation
 
 public enum TabTitleFormatter {
-    public static func chipTitle(for tab: TabRuntime, fallback: String? = nil) -> String {
+    public static func chipTitle(for tab: TabRuntime, fallback: String? = nil, usesSuggestedName: Bool = true) -> String {
         let resolvedFallback = fallback ?? String(localized: "Tab")
         if let override = tab.titleOverride, !override.isEmpty {
             return override
@@ -48,7 +48,7 @@ public enum TabTitleFormatter {
         // slot the project-name/prettified-path fallback used to own
         // outright; a live title or running command is still more specific
         // and wins above.
-        if let aiName = tab.aiSuggestedName, !aiName.isEmpty {
+        if usesSuggestedName, let aiName = tab.aiSuggestedName, !aiName.isEmpty {
             return aiName
         }
         if let remote {

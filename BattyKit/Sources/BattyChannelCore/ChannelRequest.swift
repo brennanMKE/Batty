@@ -174,6 +174,17 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case sessionInfo(ChannelTarget)
     case notify(ChannelNotify)
     case projectCreate(ChannelProjectDraft)
+
+    public var verb: ChannelVerb {
+        switch self {
+        case .hello: .hello
+        case .id: .id
+        case .list: .list
+        case .sessionInfo: .sessionInfo
+        case .notify: .notify
+        case .projectCreate: .projectCreate
+        }
+    }
 }
 
 public nonisolated struct ChannelTarget: Sendable, Equatable {

@@ -27,6 +27,12 @@ struct ChannelVerbTableTests {
         #expect(ChannelVerb.refusedNames.subtracting(all) == ["window"])
     }
 
+    @Test(arguments: ChannelVerb.allCases)
+    func everyActionNamesItsVerb(_ verb: ChannelVerb) throws {
+        #expect(ChannelFixture.fullAction(verb).verb == verb)
+        #expect(try ChannelRequest.validate(ChannelFixture.body(verb, args: ChannelFixture.fullArgs(verb))).action.verb == verb)
+    }
+
     @Test func onlyVerbsThatChangeOrShowSomethingAsk() {
         #expect(ChannelVerb.allCases.filter { $0.kind != .tell } == [.projectCreate])
     }

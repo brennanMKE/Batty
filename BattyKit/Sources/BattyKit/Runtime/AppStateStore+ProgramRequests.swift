@@ -1,0 +1,171 @@
+// AppStateStore+ProgramRequests.swift
+
+import BattyChannelCore
+import Foundation
+import GatewayProtocol
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProgramRequests")
+
+/// Answers requests from programs in remote terminals. The server is untrusted: an answer covers
+/// only the Session of the Tab the request arrived on, and is built field by field, so nothing
+/// about other Sessions, other Tabs or this Mac's folders goes out.
+extension AppStateStore {
+    /// The verbs answered here; `hello` lists exactly these.
+    nonisolated static let programRequestVerbs: [ChannelVerb] = [.hello, .id, .list, .sessionInfo]
+
+    /// Given for every Session name that the user or a Project didn't set.
+    static let withheldSessionName = "Session"
+
+    /// The encoded answer to a request that arrived on `tabID`'s stream, or nil when nothing may
+    /// be sent. Reads only: it writes no observed state and never uses the selection or focus.
+    func answerProgramRequest(
+        _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
+        from tabID: UUID,
+        policy: RemoteProgramRequestPolicy,
+        mac: String = ServerShortName.thisMacName()
+    ) -> Data? {
+        guard let location = windows.lazy.compactMap({ $0.locate(tabID: tabID) }).first,
+              let remote = location.tab.remote,
+              remote.connection == .live(.controller)
+        else {
+            logger.notice("program request: tab=\(tabID, privacy: .public) doesn't control a remote terminal; not answered")
+            return nil
+        }
+
+        let id: UUID?
+        let verb: ChannelVerb?
+        switch request {
+        case .success(let validated): (id, verb) = (validated.id, validated.action.verb)
+        case .failure(let refusal): (id, verb) = (refusal.id, nil)
+        }
+
+        let answer: ChannelAnswer
+        if policy == .never {
+            answer = ChannelAnswer(id: id, status: .off)
+        } else {
+            let macName = ChannelText.clean(mac)
+            answer = programAnswer(to: request, at: location, server: remote.server,
+                                   mac: macName.isEmpty ? nil : macName, policy: policy)
+        }
+        return encodedProgramAnswer(answer, verb: verb, tabID: tabID)
+    }
+
+    private func programAnswer(
+        to request: Result<ValidatedChannelRequest, ChannelRefusal>,
+        at location: WindowRuntime.BellLocation,
+        server: RemoteServerRef,
+        mac: String?,
+        policy: RemoteProgramRequestPolicy
+    ) -> ChannelAnswer {
+        let app = RemoteTerminalBridge.appName
+        let validated: ValidatedChannelRequest
+        switch request {
+        case .failure(let refusal): return ChannelAnswer(refusal: refusal, app: app, mac: mac)
+        case .success(let value): validated = value
+        }
+
+        func answer(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil) -> ChannelAnswer {
+            ChannelAnswer(id: validated.id, status: status, field: field, result: result,
+                          ignored: validated.ignored.isEmpty ? nil : validated.ignored, app: app, mac: mac)
+        }
+
+        let verb = validated.action.verb
+        guard Self.programRequestVerbs.contains(verb), policy.decision(for: verb.kind) == .answer else {
+            return answer(.unsupported)
+        }
+        let session = location.session
+        let visible = session.tree.allPanes.flatMap { Self.visibleTabs(in: $0, pin: server.pin) }
+        if let field = validated.foreignField(session: session.id, tabs: Set(visible.map(\.id))) {
+            return answer(.invalid, field: field)
+        }
+
+        let result: ChannelJSON?
+        switch validated.action {
+        case .hello:
+            result = try? ChannelJSON(encoding: ChannelHello(handled: Self.programRequestVerbs))
+        case .id:
+            result = try? ChannelJSON(encoding: ChannelIdentity(
+                sessionID: session.id, paneID: location.pane.id, tabID: location.tab.id, server: server.name))
+        case .list, .sessionInfo:
+            result = try? ChannelJSON(encoding: channelSession(session, pin: server.pin)
+                .fitted(keeping: location.tab.id))
+        case .notify, .projectCreate:
+            return answer(.unsupported)
+        }
+        guard let result else { return answer(.failed) }
+        return answer(.ok, result: result)
+    }
+
+    private func encodedProgramAnswer(_ answer: ChannelAnswer, verb: ChannelVerb?, tabID: UUID) -> Data? {
+        var answer = answer
+        var data = try? answer.encoded()
+        if data == nil {
+            answer.status = .failed
+            answer.result = nil
+            data = try? answer.encoded()
+        }
+        logger.info("program request: verb=\(verb?.rawValue ?? "none", privacy: .public) tab=\(tabID, privacy: .public) status=\(answer.status.rawValue, privacy: .public)")
+        return data
+    }
+
+    /// The only Tabs a server may learn about: those on that server. A view Pane's Tab is a
+    /// placeholder, so it is neither listed nor counted. Compares pins, since a name can repeat.
+    private static func visibleTabs(in pane: PaneRuntime, pin: String) -> [TabRuntime] {
+        guard pane.kind == .terminal else { return [] }
+        return pane.tabs.filter { $0.remote?.server.pin == pin }
+    }
+
+    private func channelSession(_ session: SessionRuntime, pin: String) -> ChannelSession {
+        let panes = session.tree.allPanes.map { pane in
+            let tabs = Self.visibleTabs(in: pane, pin: pin)
+            return ChannelSession.Pane(
+                id: pane.id,
+                kind: pane.kind.rawValue,
+                isHidden: pane.isHidden,
+                tabs: tabs.map { tab in
+                    ChannelSession.Tab(id: tab.id, title: Self.channelTitle(of: tab), workingDirectory: Self.serverFolder(of: tab),
+                                       isActive: tab.id == pane.activeTabID)
+                },
+                otherTabs: pane.kind == .terminal ? pane.tabs.count - tabs.count : 0
+            )
+        }
+        return ChannelSession(
+            id: session.id,
+            name: Self.channelName(of: session),
+            color: Self.channelColor(of: session),
+            symbol: Self.channelSymbol(of: session),
+            project: session.projectID.flatMap { projectStore.project(id: $0)?.name },
+            panes: panes
+        )
+    }
+
+    /// Batty chooses an automatic name, color or symbol by looking folders up on this Mac, and the
+    /// server can choose the folder. So only what the user or a Project set is given. Everything
+    /// else gets one fixed answer, because an answer that varied would tell what was found.
+    private static func channelName(of session: SessionRuntime) -> String {
+        session.titleOverride ? session.title : withheldSessionName
+    }
+
+    private static func channelColor(of session: SessionRuntime) -> String? {
+        guard session.projectID != nil || session.colorOverride,
+              SessionColor.allCases.indices.contains(session.colorIndex) else { return nil }
+        return "\(SessionColor.allCases[session.colorIndex])"
+    }
+
+    private static func channelSymbol(of session: SessionRuntime) -> String? {
+        guard session.projectID != nil || session.symbolOverride,
+              let name = drawnSymbolName(of: session) else { return nil }
+        return ProjectSymbol.curated(systemName: name)?.rawValue ?? name
+    }
+
+    /// The chip's title without an AI name. Those are made by reading the reported folder on this
+    /// Mac, and the server chooses which folder it reports.
+    private static func channelTitle(of tab: TabRuntime) -> String {
+        TabTitleFormatter.chipTitle(for: tab, usesSuggestedName: false)
+    }
+
+    private static func serverFolder(of tab: TabRuntime) -> String? {
+        [tab.workingDirectory, tab.remote?.metadata?.workingDirectory].lazy.compactMap(\.self).first { !$0.isEmpty }
+    }
+}

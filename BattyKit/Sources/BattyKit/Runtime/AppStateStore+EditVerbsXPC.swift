@@ -115,7 +115,7 @@ extension AppStateStore {
 
     /// The row's glyph: the Project's for a Project-backed Session, the
     /// Session's own otherwise, nil for the plain dot.
-    private static func drawnSymbolName(of session: SessionRuntime) -> String? {
+    static func drawnSymbolName(of session: SessionRuntime) -> String? {
         if session.projectID != nil {
             return ProjectAppearance.systemName(symbol: session.projectSymbol ?? .default, customName: session.projectSymbolName)
         }

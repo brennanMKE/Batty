@@ -133,7 +133,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var pendingLinkRequest: (id: String, generation: Int)?
     /// What a controller attach advertises (Belfry 0168).
     static let controllerAdvertisement = ClientAdvertisement(accepts: [RemoteLinkRequest.token], app: appName)
-    private static var appName: String {
+    static var appName: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         return "Batty/\(version ?? "0")"
     }

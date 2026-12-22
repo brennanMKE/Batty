@@ -65,7 +65,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     /// Arguments that name a file, a URL, a command or a target. One the verb doesn't list is
     /// refused instead of dropped, so a program never believes that it took effect.
     public static let refusedNames: Set<String> = [
-        "path", "cwd", "command", "startup-command", "layout", "layout-json", "preset",
+        "path", "dir", "url", "cwd", "command", "startup-command", "layout", "layout-json", "preset",
         "background-file", "background-id", "background-digest",
         "remote", "remote-root", "no-remote", "opens-on",
         "server", "predicate", "pid", "target", "window", "session", "pane", "tab",

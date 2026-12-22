@@ -55,6 +55,20 @@ nonisolated struct ChannelTextTests {
         }
     }
 
+    @Test func textThatDrawsNothingIsEmpty() {
+        for text in ["\u{3164}", "\u{115F}", "\u{2800}", "\u{FE0F}", "\u{3164} \u{2800}\u{200D}\u{FE0F}\u{115F}\n"] {
+            #expect(ChannelText.clean(text) == "")
+            #expect(title(text) == .failure(ChannelFixture.invalid("title")))
+        }
+        #expect(ChannelText.clean("a\u{3164}b") == "a\u{3164}b")
+    }
+
+    @Test func variationSelectorsInEmojiSurvive() {
+        for emoji in ["\u{2764}\u{FE0F}", "1\u{FE0F}\u{20E3}", "\u{2764}\u{FE0F}\u{200D}\u{1F525}"] {
+            #expect(ChannelText.clean(emoji) == emoji)
+        }
+    }
+
     @Test func aTextAtItsLimitIsKept() {
         let limit = ChannelLimits.notifyTitle
         let atLimit = String(repeating: "\u{1F600}", count: limit)
