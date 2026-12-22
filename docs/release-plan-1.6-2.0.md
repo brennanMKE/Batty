@@ -176,6 +176,18 @@ Every open Batty issue about Belfry, remote terminals, paired servers or remote 
 Not in it: #0931 (TUI views, its own 1.8.0 track, which works on a server too), and the 1.6.0
 Prod packaging (#0837, #0838, #0839), already resolved.
 
+## Milestone: Bring your own server (2026-12-21)
+
+User decision, for 1.8.0: a developer without a spare Mac rents a Linux or macOS server directly
+from a provider, and our docs and scripts make Belfry easy to install and reach from Batty. Batty
+adds no accounts, billing or hosting.
+
+| Release | Issues |
+|---|---|
+| 1.8.0 | #1017 (umbrella), #1018 (provider guide), #1019 (setup path), #1020 (Linux host test and unsupported views) |
+
+It follows remote terminals on by default (#1001, 1.7.0). The Belfry work it depends on is listed in #1017.
+
 ## Release gates for 1.6.0
 
 - [ ] #0726's test plan done on Beta and on a Prod-signed build: a Sparkle update with `top`
