@@ -190,7 +190,7 @@ says why.
 
 | Step | Issues, in order | Needs Belfry | Notes |
 |---|---|---|---|
-| P0 Stop the wrong Mac (1.6.x) | #1036, #1037, #1038, #1040, #1068, then #1039, #1057 and #1061; for 1.6.6 #1073, #1072 with #1076, #1056 and #1071 | no | #1036, #1037, #1038, #1040 and #1068 can run in parallel; #1039 lands after #1036 and #1037 (same files), the 1.6.6 five in that order, after #1058 (reasons in #1073; the user can move #1071 back to 1.7.0), #1057 after #1039, #1061 after #1037. Cherry-pick to `release/1.6`. |
+| P0 Stop the wrong Mac (1.6.x) | #1036, #1037, #1038, #1040, #1068, then #1039, #1057 and #1061; then #1073, #1072 with #1076, #1056 and #1071 | no | #1036, #1037, #1038, #1040 and #1068 can run in parallel; #1039 lands after #1036 and #1037 (same files), the last five in that order, after #1058 (reasons in #1073), all for 1.6.5, #1057 after #1039, #1061 after #1037. Cherry-pick to `release/1.6`. |
 | P1 Channel, against fakes (1.7.0) | #1041, then #1042 and #1043, then #1044; #1045 after #1039 and #1041; #1060 any time before #1051; #1047 after #1071; #1069 after #1044 | no | Invisible and inert until a server lists `batty/1`, except the fixes #1060 and #1069 |
 | P2 Verbs (1.7.0) | #1046, #1047, #1048, #1049, #1050, #0986 | no | Each after #1044 and #1045; parallel with care in the handler file |
 | P3 Belfry binding (1.7.0) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
