@@ -76,7 +76,7 @@ Belfry's kind is `batty/1`. The body is JSON of at most 16 KiB each way.
 Request:
 
 ```json
-{"v": 1, "id": "5F0C…", "verb": "project.create", "args": {"fromSession": true, "name": "FamilyHelpDesk", "color": "teal"}, "cli": "1.7.0"}
+{"v": 1, "id": "5F0C…", "verb": "project.create", "args": {"from-session": true, "name": "FamilyHelpDesk", "color": "teal"}, "cli": "1.7.0"}
 ```
 
 Answer:
@@ -85,14 +85,23 @@ Answer:
 {"v": 1, "id": "5F0C…", "status": "ok", "result": {…}, "message": "Saved as Project FamilyHelpDesk.", "app": "Batty/1.7.0", "mac": "MacBook"}
 ```
 
-- `verb` is the CLI verb path with dots (`session.rename`, `pane.split`, `notify`, `id`). `args` uses the same names as the verb's `--json` and MCP parameters.
-- `status` is one of `ok`, `declined`, `waiting`, `unsupported` (this client doesn't know the verb), `invalid` (a field was refused; `message` names the field, never its value), `off` (the per-server setting is Never), `failed`.
-- `result` is the same JSON the verb prints locally with `--json`, less the fields the trust rules remove.
-- `hello` is a verb that returns the verbs this client accepts and whether each one asks. The CLI and `batty capabilities` use it to say what works here.
+- `verb` is the CLI verb path with dots (`session.rename`, `pane.split`, `notify`, `id`). `args` uses the verb's MCP parameter names, which are kebab-case (`from-session`, `background-set`).
+- `status` is one of:
+  - `ok`, `failed`;
+  - `declined`: the user said no;
+  - `waiting`: the user hasn't decided yet, so it may still happen;
+  - `busy`: another offer from this terminal is open, so this one was never shown and won't happen;
+  - `unsupported`: this client doesn't know the verb;
+  - `invalid`: the request was refused, and `field` names the field, never its value;
+  - `off`: the per-server setting is Never.
+- `field` names the refused field, so the CLI doesn't read it out of `message`. `ignored` lists the names of fields this client didn't know and dropped, so a newer CLI can say that an older Batty skipped an option.
+- `result` is a small JSON object per verb (#1041). It uses the local `--json` key names where a key exists locally, but isn't the same shape: `list` and `session.info` give a flat list of Panes, and no path on the client appears.
+- `hello` is a verb that returns the verbs this client accepts and whether each one asks. `batty status`, `ping` and `capabilities`, and `batty mcp` at start, use it to say what works here. It isn't sent before every verb: an unknown verb is answered `unsupported` anyway.
 
 **Versioning** follows Belfry's compatibility rule (#0998):
 
-- `batty/1` names the envelope. New verbs, new `args` and new `result` fields are additive; both sides ignore fields they don't know. An unknown verb answers `unsupported` for that verb only.
+- `batty/1` names the envelope. New verbs, new `args` and new `result` fields are additive; both sides ignore fields they don't know (the client names them in `ignored`). An unknown verb answers `unsupported` for that verb only, and a caller treats a status it doesn't know as a failure.
+- A field whose loss would change what the request does isn't additive, because an older Batty would drop it and act anyway. It needs a new verb.
 - A change that breaks the envelope is `batty/2`, served beside `batty/1`.
 - Nothing compares app versions. `cli` and `app` are for messages to people.
 
@@ -111,7 +120,7 @@ Answer:
 | **Change** | `session rename`, `session set`, `tab rename`, `background apply`, `session remind`, `session mute`, `project create --from-session`, `project edit` of this Session's own Project | Asked each time. Saving a Project opens the Project Editor, and nothing is stored until the user clicks Save. |
 
 - **Never, whatever the setting:** run a command on the client; read or send its files, terminal contents, clipboard or Bell Feed; accept a file path or image URL from the request; type into a terminal; change Settings or pairing; close or focus anything; see or change another Session, or Tabs that aren't on this server; accept startup commands for a Project.
-- **Answers reveal little.** `id`, `list` and `session info` cover this Session only. Tabs of this Mac or of another server appear as a count, without titles, folders or ids. `off`, a dismissal and a timeout all read as "declined" to the program. Messages name no path on the client.
+- **Answers reveal little.** `id`, `list` and `session info` cover this Session only. Tabs of this Mac or of another server appear as a count, without titles, folders or ids. `off` and a dismissal both read as "declined" to the program. Messages name no path on the client.
 - **Limits.** Batty enforces its own size and rate limits as well as Belfry's, strips control and bidi characters from every string it will display, and never logs request contents (the verb, the Tab and the status only).
 - **A switch per server.** Settings › Remote Terminals, on the server's row beside **Links from programs**: **Requests from programs**, with **Ask First** (default) and **Never**. The row shows only for a server that lists `batty/1`.
 
@@ -119,7 +128,7 @@ Answer:
 
 - **The offer** is a small popover on the requesting Tab's chip, like the link offer (`RemoteLinkOfferView`). It names the server and the action in plain words, shows what will change (old and new name, the color, the picture), and shows the program's name as a claim: "cameron: a program (claude) wants to rename this Session to "Help Desk". **Allow** / **Don't Allow**."
 - It never takes focus, never opens a window by itself and never covers the terminal. A Tab that isn't visible shows a mark on its chip; the offer opens when the user goes there.
-- **One offer per Tab at a time.** A second Change request while one is waiting is answered `waiting` at once.
+- **One offer per Tab at a time.** A second Show or Change request while one is open is answered `busy` at once and never shown.
 - **Saving a Project:** the offer's button is **Review…**, which opens the Project Editor on a draft. Save stores it; Cancel declines. Shared is shown as requested, not applied until Save.
 - **Progressive disclosure.** Nothing appears unless a program in the user's own remote terminal asks, the server offers `batty/1`, and Remote Terminals is on. The setting lives in Settings; there is no prompt to turn anything on.
 
@@ -129,8 +138,8 @@ Answer:
 |---|---|---|
 | Client says `received` | 10 s (Belfry) | `noAnswer`: "the Batty showing this terminal didn't answer" |
 | Tell verbs | Answered at once | |
-| The user decides | Batty answers `waiting` after 100 s, inside Belfry's 120 s | "Waiting for the user in Batty on MacBook." The offer or editor stays open; the CLI never claims it was done. |
-| The CLI or MCP call is cancelled | Belfry tells the client (asked of Belfry, section 7) | The offer is withdrawn |
+| The user decides | Batty answers `waiting` after 100 s, inside Belfry's 120 s | "Waiting for the user in Batty on MacBook." The offer or editor stays open, and the user can still act on it; the program isn't told the outcome. Until it ends, another Show or Change request gets `busy`. The CLI never claims it was done. |
+| The CLI or MCP call is cancelled before an answer | Belfry tells the client (asked of Belfry, section 7) | The offer is withdrawn |
 
 ### Errors
 
@@ -141,7 +150,10 @@ Every failure is one line on stderr, a non-zero exit, and the same fields in `--
 | No client controls the terminal, or it only watches | "No Batty controls this terminal." |
 | The client's Batty doesn't list `batty/1` | "Batty on the Mac showing this terminal can't take requests (it lacks batty/1). Update it, or ask the user to …" with the menu item for that verb |
 | The host's Belfry doesn't have the route | "Belfry on cameron can't pass requests to Batty (it lacks batty/1). Update it." |
-| The setting is Never, the user said no, or the offer timed out | "Declined in Batty on the Mac showing this terminal." |
+| The setting is Never, or the user said no | "Declined in Batty on the Mac showing this terminal." |
+| The user hasn't decided after 100 s (`waiting`) | "Waiting for the user in Batty on MacBook. It isn't done yet." |
+| Another offer from this terminal is open (`busy`) | "Another request from this terminal is waiting for the user. This one wasn't shown." |
+| The client refused a field (`invalid`) | "Batty on MacBook refused `startup-command`." |
 | The client doesn't know the verb | Fails for that verb only, naming it |
 | Belfry's limit (one pending, 20 a minute) | "Another request from this terminal is waiting for the user." or "Too many requests; try again in N s." |
 | The connection drops before the answer | "No answer; it may have been done." Each request carries an id, and the client keeps recent ids so a repeat with the same id isn't done twice. |
