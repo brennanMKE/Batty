@@ -16,7 +16,7 @@ You navigate four nested things, from outside in:
 ## Tour of the window
 
 - **Sidebar** (left) — your session list. The `+` button adds a session. Right-click a row for Rename, Duplicate, Mute, or Close.
-- **Tab bar** (top of each pane) — drag chips to reorder, click `×` to close, right-click for more.
+- **Tab bar** (top of each pane) — drag chips to reorder, click `×` to close, right-click for more. When tabs don't fit, the bar scrolls sideways; hold a dragged tab at either edge to scroll it.
 - **Projects** — saved recipes that open a ready-made session: folder, layout, tabs and startup commands. The briefcase button next to `+` opens one. See [Projects](10-projects.md).
 - **Bell feed** — open with `Cmd-Shift-B` or the bell button in the toolbar. Recent bells from every tab; click an entry to jump to the source. See [Notifications](06-notifications.md).
 - **Reminders** — open with `Cmd-Option-R` or the alarm button left of the bell. Reminders that came due and the ones still waiting; click one to go back to its session. See [Notifications](06-notifications.md).

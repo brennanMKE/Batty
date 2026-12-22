@@ -13,13 +13,12 @@ extension EnvironmentValues {
     /// frame), and read by `PaneView` to clamp its own frame before
     /// `.overlay` and `.clipped()` run.
     ///
-    /// Why this exists (#0261): `SlidingTabBar`'s tab-chip row uses
-    /// `.fixedSize()` internally so chips don't get squashed illegibly.
-    /// When a pane is too narrow to fit its chips at their minimum width,
-    /// the chip row — and therefore `PaneView`'s outer `VStack` — reports
-    /// an ideal size *wider* than what `SplitLayout` proposed, because
-    /// SwiftUI containers propagate a refusing child's ideal size upward
-    /// rather than clamping to the proposal. `SplitLayout`'s divider and
+    /// Why this exists (#0261): when a pane is narrower than its content's
+    /// minimum width (a view Pane's body; before `PaneTabStrip`, also the
+    /// Tab bar), `PaneView`'s outer `VStack` reports an ideal size *wider*
+    /// than what `SplitLayout` proposed, because SwiftUI containers
+    /// propagate a refusing child's ideal size upward rather than clamping
+    /// to the proposal. `SplitLayout`'s divider and
     /// the next pane are still placed at the originally-computed position,
     /// unaware of the overflow, so the two disagree. `PaneView`'s focus
     /// highlight (and the bell-flash / drag-hover / swap-target overlays
@@ -28,7 +27,7 @@ extension EnvironmentValues {
     /// oversized frame and drew past the true divider position. Reading
     /// the allotted size here and applying it as a hard `.frame(width:
     /// height:)` before `.clipped()`/`.overlay()` forces `PaneView` back
-    /// to the size `SplitLayout` actually gave it; any tab-chip content
+    /// to the size `SplitLayout` actually gave it; any content
     /// that still doesn't fit is clipped instead of bleeding into the
     /// neighboring pane.
     var paneAllottedSize: CGSize? {

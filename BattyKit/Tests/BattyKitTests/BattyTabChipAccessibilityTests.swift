@@ -1,0 +1,50 @@
+// BattyTabChipAccessibilityTests.swift
+
+import Testing
+@testable import BattyKit
+
+@MainActor
+struct BattyTabChipAccessibilityTests {
+    private func label(
+        remoteHelp: String? = nil,
+        isStartupWaiting: Bool = false,
+        showsReadOnlyHint: Bool = false
+    ) -> String {
+        BattyTabChip.accessibilityLabel(
+            title: "zsh",
+            remoteHelp: remoteHelp,
+            isStartupWaiting: isStartupWaiting,
+            showsReadOnlyHint: showsReadOnlyHint
+        )
+    }
+
+    @Test func localLabelIsTheTitle() {
+        #expect(label() == "zsh")
+        #expect(label(remoteHelp: "") == "zsh")
+    }
+
+    @Test func remoteLabelStartsWithTheHelpText() {
+        let help = "zsh, on gordon, controller"
+        #expect(label(remoteHelp: help) == help)
+        #expect(label(remoteHelp: help, isStartupWaiting: true, showsReadOnlyHint: true)
+            == "\(help), \(BattyTabChip.startupWaitingHelp), \(BattyTabChip.readOnlyHintText)")
+    }
+
+    @Test func labelNamesAWaitingStartupCommand() {
+        #expect(label(isStartupWaiting: true) == "zsh, \(BattyTabChip.startupWaitingHelp)")
+    }
+
+    @Test func labelIncludesTheReadOnlyHintWhileShown() {
+        #expect(label(showsReadOnlyHint: true) == "zsh, \(BattyTabChip.readOnlyHintText)")
+    }
+
+    @Test func valueNamesActiveAndInactive() {
+        #expect(BattyTabChip.accessibilityValue(isActive: true, showsUnseenDot: false) == "active")
+        #expect(BattyTabChip.accessibilityValue(isActive: false, showsUnseenDot: false) == "inactive")
+    }
+
+    @Test func unseenBellsAreAddedOnlyWhileTheDotShows() {
+        #expect(BattyTabChip.accessibilityValue(isActive: false, showsUnseenDot: true) == "inactive, unseen bells")
+        #expect(!BattyTabChip.accessibilityValue(isActive: false, showsUnseenDot: false).contains("unseen"))
+    }
+}

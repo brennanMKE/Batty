@@ -213,7 +213,7 @@ One glyph, nothing for local Tabs.
 - **The title string itself is untouched.** Title resolution stays as documented in
   `docs/ui-features.md` "Tab chip rendering", fed by the stream's `metadata` frames. The chip's
   identifier stays `tab-chip.<title>`, so every existing chip invariant and UI test still holds.
-  The glyph is a separate element, `tab-remote-indicator`.
+  The glyph is not a separate element; the chip's label carries its state (#1015).
 - **No new colour on the chip body.** Fill and stroke keep meaning active and focused.
 - The Session row in the Sidebar does not change. A remote Tab counts as a Tab in the row's Tab
   count and nothing else is added. Open Quickly rows for a remote Tab append "on gordon" to the
@@ -1467,12 +1467,12 @@ Accessibility:
 
 | Element | Identifier | Label |
 |---|---|---|
-| Chip glyph | `tab-remote-indicator` | *Remote, controller, connected* (state words from the Q1 table) |
+| Chip glyph | none (part of the chip's element, #1015) | none; the chip's label has the state words from the Q1 table |
 | Chip (whole) | `tab-chip.<title>` (unchanged) | *zsh, on gordon, controller, connected*; an observer adds *MacBook Pro in control*; an agent terminal adds *claude in control. Reason: …*. Hint: *Open the context menu for actions* |
-| Chip close button | unchanged | *Close Tab. The remote terminal keeps running on gordon.* |
+| Chip close button | none (an action on the chip's element, #1015) | action *Close Tab* |
 | Pane status strip | `pane-status-strip.<paneID>` | the strip's sentence; static text, announced as a status change (polite), never taking VoiceOver focus |
 | Chip context menu, remote items | `tab-context.status`, `.take-control`, `.observe-only`, `.take-over`, `.hand-back`, `.start-my-own`, `.scale-to-fit`, `.actual-size`, `.try-again`, `.sign-in`, `.open-settings`, `.forget`, `.disconnect`, `.end-remote-terminal` | the item title. VoiceOver reaches them with VO-Shift-M on the chip |
-| Read-only cue | none (no element) | announcement *Read-only* once per burst; the one-time hint is announced once and has identifier `tab-remote-readonly-hint` |
+| Read-only cue | none (no element) | announcement *Read-only* once per burst; the one-time hint is announced once and is part of the chip's label while it shows |
 | Observer terminal | existing terminal identifier | adds *read-only, controlled from MacBook Pro* |
 | Close sheet | `end-remote-terminal.sheet`, `.confirm-button`, `.cancel-button` | titles as written |
 | File and Window items | none (menu-bar items are found by title) | File › "New Remote Terminal…", "New Remote Terminal" (per-server submenu), "Open Project on Remote", "End Remote Terminal"; Window › "Show Remote Terminals" |

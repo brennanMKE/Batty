@@ -33,16 +33,21 @@ struct PaneTabStrip<Chip: View>: View {
     var body: some View {
         let chipWidth = Self.chipWidth(stripWidth: stripWidth, tabCount: pane.tabs.count)
         // The strip is laid out inside an overlay of a flexible placeholder
-        // so its (fixed-size) reported width cannot push the trailing
-        // controls out of the Pane, and chip widths cannot feed back into
-        // `stripWidth`, so this geometry write converges.
+        // so its reported width cannot push the trailing controls out of the
+        // Pane, and chip widths cannot feed back into `stripWidth`, so this
+        // geometry write converges. Chips shrink to `chipMinWidth`; past
+        // that, SlidingTabBar scrolls.
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: PaneView.nonTerminalHeaderHeight)
             .overlay(alignment: .leading) {
+                // With the default vertical padding the chip row is taller
+                // than the bar, so its scroll view touches the top safe area
+                // and SwiftUI extends it up under the title bar and toolbar.
                 SlidingTabBar(
                     items: $pane.tabs,
                     activeID: activeID,
+                    verticalPadding: 3,
                     onReorderCommit: nil,
                     onAdd: onAdd,
                     addMenuItems: addMenuItems

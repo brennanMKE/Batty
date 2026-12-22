@@ -267,3 +267,175 @@ extension TabChipRenderingTests {
         )
     }
 }
+
+// MARK: - One element per chip, scrolling and dragging (#1015)
+
+extension TabChipRenderingTests {
+
+    /// Launches with one Tab per title in the focused Pane, the last one active.
+    @MainActor
+    private func launch(tabs titles: [String], inSplit: Bool = false) -> XCUIApplication {
+        var script: [[String: Any]] = inSplit ? [["intent": "splitHorizontal"]] : []
+        for (index, title) in titles.enumerated() {
+            if index > 0 { script.append(["intent": "createTab"]) }
+            script.append(["intent": "renameActiveTab", "to": title])
+        }
+        let app = BattyUITestHarness.launchBatty(script: script)
+        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
+        for title in titles {
+            XCTAssertTrue(BattyUITestHarness.tabChip(named: title, in: app).waitForExistence(timeout: 10), "no chip for \(title)")
+        }
+        return app
+    }
+
+    /// The rightmost Pane's terminal and Tab bar. The bar's own frame is no
+    /// guide to what is visible: beside the Sidebar its scroll view extends
+    /// underneath it.
+    @MainActor
+    private func rightmostPane(in app: XCUIApplication) throws -> (terminal: XCUIElement, bar: XCUIElement) {
+        let anchor = try XCTUnwrap(
+            BattyScreen.elements(withPrefix: "pane-terminal.", in: app).max { $0.frame.minX < $1.frame.minX }
+        )
+        let paneID = anchor.identifier.dropFirst("pane-terminal.".count)
+        return (BattyScreen.element("pane-terminal.\(paneID)", in: app), BattyScreen.element("tab-bar.\(paneID)", in: app))
+    }
+
+    @MainActor
+    private func plus(in bar: XCUIElement) -> XCUIElement {
+        bar.descendants(matching: .any).matching(NSPredicate(format: "label == 'New tab'")).firstMatch
+    }
+
+    @MainActor
+    private func order(of titles: [String], in app: XCUIApplication) -> [String] {
+        titles
+            .map { ($0, BattyUITestHarness.tabChip(named: $0, in: app).frame.minX) }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
+    }
+
+    private static let overflowTitles = (1...14).map { String(format: "T%02d", $0) }
+
+    /// The bar's scrolling part runs from the Pane's leading edge to the + button.
+    @MainActor
+    private func isInView(_ title: String, _ pane: (terminal: XCUIElement, bar: XCUIElement), in app: XCUIApplication) -> Bool {
+        let chip = BattyUITestHarness.tabChip(named: title, in: app).frame
+        return chip.width > 0 && chip.minX >= pane.terminal.frame.minX - 1 && chip.maxX <= plus(in: pane.bar).frame.minX + 1
+    }
+
+    @MainActor
+    private func frames(_ pane: (terminal: XCUIElement, bar: XCUIElement), in app: XCUIApplication) -> String {
+        let chips = BattyScreen.elements(withPrefix: "tab-chip.T", in: app).map { "\($0.identifier) \($0.frame)" }
+        return "Pane \(pane.terminal.frame), + \(plus(in: pane.bar).frame), \(chips.joined(separator: ", "))"
+    }
+
+    @MainActor
+    func testEachTabIsOneChipElementWithItsOwnValue() throws {
+        let titles = ["Alpha", "Bravo", "Charlie"]
+        let app = launch(tabs: titles)
+        defer { app.terminate() }
+
+        let chips = BattyScreen.elements(withPrefix: "tab-chip.", in: app)
+        XCTAssertEqual(chips.map(\.identifier).sorted(), titles.map { "tab-chip.\($0)" })
+        for title in titles {
+            let chip = BattyUITestHarness.tabChip(named: title, in: app)
+            XCTAssertEqual(chip.label, title)
+            XCTAssertEqual(chip.value as? String, title == "Charlie" ? "active" : "inactive", title)
+        }
+
+        BattyUITestHarness.tabChip(named: "Alpha", in: app).click()
+        XCTAssertTrue(waitFor({
+            titles.allSatisfy {
+                BattyUITestHarness.tabChip(named: $0, in: app).value as? String == ($0 == "Alpha" ? "active" : "inactive")
+            }
+        }), "clicking Alpha did not make it the only active chip")
+    }
+
+    @MainActor
+    func testSelectingAnOffscreenTabScrollsItIntoView() throws {
+        let titles = Self.overflowTitles
+        let app = launch(tabs: titles)
+        defer { app.terminate() }
+        let pane = try rightmostPane(in: app)
+
+        XCTAssertTrue(waitFor({ self.isInView("T14", pane, in: app) }), "the active last Tab is out of view: \(frames(pane, in: app))")
+        XCTAssertFalse(isInView("T01", pane, in: app), "the Tabs all fit, so nothing here tests scrolling")
+
+        // Show Next Tab wraps from the last Tab to the first.
+        app.typeKey("]", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitFor({ self.isInView("T01", pane, in: app) }), "selecting the first Tab did not scroll it into view: \(frames(pane, in: app))")
+        XCTAssertFalse(isInView("T14", pane, in: app))
+        XCTAssertTrue(plus(in: pane.bar).isHittable, "+ must stay hittable while the bar overflows")
+
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitFor({ self.isInView("T14", pane, in: app) }), "selecting the last Tab did not scroll it into view: \(frames(pane, in: app))")
+        XCTAssertTrue(plus(in: pane.bar).isHittable, "+ must stay hittable while the bar overflows")
+    }
+
+    @MainActor
+    func testDraggingAChipReordersTabs() throws {
+        let titles = ["Alpha", "Bravo", "Charlie"]
+        let app = launch(tabs: titles)
+        defer { app.terminate() }
+        XCTAssertEqual(order(of: titles, in: app), titles)
+
+        let alpha = BattyUITestHarness.tabChip(named: "Alpha", in: app)
+        let charlie = BattyUITestHarness.tabChip(named: "Charlie", in: app)
+        alpha.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: charlie.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
+
+        XCTAssertTrue(
+            waitFor({ self.order(of: titles, in: app) == ["Bravo", "Charlie", "Alpha"] }),
+            "dragging Alpha onto Charlie gave \(order(of: titles, in: app))"
+        )
+    }
+
+    @MainActor
+    func testDraggingAChipToTheEdgeScrollsTheBar() throws {
+        let titles = Self.overflowTitles
+        let app = launch(tabs: titles, inSplit: true)
+        defer { app.terminate() }
+        let pane = try rightmostPane(in: app)
+        let bars = BattyScreen.identifiers(withPrefix: "tab-bar.", in: app)
+        XCTAssertEqual(bars.count, 2)
+        for identifier in bars {
+            let holdsChip = BattyScreen.element(identifier, in: app).descendants(matching: .any)
+                .matching(identifier: "tab-chip.T01").firstMatch.exists
+            XCTAssertEqual(holdsChip, identifier == pane.bar.identifier, "a Tab bar must hold only its own Pane's chips")
+        }
+        app.typeKey("]", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitFor({ self.isInView("T01", pane, in: app) }), "the first Tab is out of view: \(frames(pane, in: app))")
+
+        let lastVisible = try XCTUnwrap(titles.last { isInView($0, pane, in: app) })
+        XCTAssertNotEqual(lastVisible, titles.last, "the Tabs all fit, so nothing here tests scrolling")
+
+        let edge = plus(in: pane.bar).coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: -6, dy: 0))
+        BattyUITestHarness.tabChip(named: "T01", in: app)
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: edge, withVelocity: .default, thenHoldForDuration: 3)
+
+        XCTAssertTrue(waitFor({
+            let order = self.order(of: titles, in: app)
+            guard let moved = order.firstIndex(of: "T01"), let edgeTab = order.firstIndex(of: lastVisible) else { return false }
+            return moved > edgeTab + 1
+        }), "T01 did not land past \(lastVisible), the last Tab visible at the start: \(order(of: titles, in: app))")
+    }
+
+    /// The chip's parts are not elements, so they are clicked by offset.
+    @MainActor
+    func testChipCloseButtonAndContextMenuWork() throws {
+        let app = launch(tabs: ["Alpha", "Bravo"])
+        defer { app.terminate() }
+
+        let alpha = BattyUITestHarness.tabChip(named: "Alpha", in: app)
+        alpha.rightClick()
+        let rename = app.menuItems["Rename…"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 5), "right-clicking a chip shows no Rename…")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !rename.exists }), "Escape did not close the chip's menu")
+
+        let bravo = BattyUITestHarness.tabChip(named: "Bravo", in: app)
+        bravo.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -17, dy: 0)).click()
+        XCTAssertTrue(waitFor({ !bravo.exists }), "the chip's close button did not close its Tab")
+        XCTAssertTrue(alpha.exists)
+    }
+}

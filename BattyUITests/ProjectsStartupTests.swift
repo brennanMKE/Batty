@@ -143,22 +143,27 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
     /// `/bin/sh` is not zsh or bash, so Batty loads no shell integration into it and it never
     /// reports OSC 7: the situation of #0479. The deadline is real time (10 s), so waits
     /// here are expectation timeouts used as failure guards, not sleeps.
+    ///
+    /// The chip is one accessibility element, so its label carries the warning.
     @MainActor
-    private func waitingIndicator(in app: XCUIApplication) -> XCUIElement {
+    private func waitingChip(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR label BEGINSWITH %@ OR title BEGINSWITH %@",
-            "tab-startup-waiting", "Startup command not run", "Startup command not run"
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "tab-chip.", "Startup command not run"
         )).firstMatch
     }
 
+    /// Picks the menu's `position`th enabled item with the keyboard. The menu
+    /// belongs to a part of the chip that is not an accessibility element, so
+    /// XCUITest can't see its items.
     @MainActor
-    private func chooseWaitingAction(_ title: String, in app: XCUIApplication) {
-        let indicator = waitingIndicator(in: app)
-        XCTAssertTrue(indicator.waitForExistence(timeout: 60), "the startup-command waiting indicator never appeared")
-        indicator.click()
-        let item = app.menuItems[title]
-        XCTAssertTrue(item.waitForExistence(timeout: 10), "no \(title) in the waiting indicator's menu")
-        item.click()
+    private func chooseWaitingAction(position: Int, in app: XCUIApplication) {
+        let chip = waitingChip(in: app)
+        XCTAssertTrue(chip.waitForExistence(timeout: 60), "the startup-command waiting indicator never appeared")
+        // The menu's center: 10 pt padding, the 14 pt close button, 6 pt
+        // spacing, then half of the 14 pt menu, give or take a point.
+        chip.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -38, dy: 0)).click()
+        for _ in 0..<position { app.typeKey(.downArrow, modifierFlags: []) }
+        app.typeKey(.return, modifierFlags: [])
     }
 
     @MainActor
@@ -184,9 +189,9 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         var silent = try XCTUnwrap(waitForSessions(named: "Silent").first)
 
         // Run Now types the command once.
-        chooseWaitingAction("Run Now", in: app)
+        chooseWaitingAction(position: 1, in: app)
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "Run Now did not run the startup command")
-        XCTAssertTrue(waitFor({ !self.waitingIndicator(in: app).exists }, timeout: 10), "the indicator stayed after Run Now")
+        XCTAssertTrue(waitFor({ !self.waitingChip(in: app).exists }, timeout: 10), "the indicator stayed after Run Now")
         assertShellResponds(pane: silent.focusedPaneID, app: app)
 
         // Dismiss types nothing.
@@ -194,8 +199,8 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         closeSession(silent.id)
         openThroughPicker("Silent", in: app)
         silent = try XCTUnwrap(waitForSessions(named: "Silent").first)
-        chooseWaitingAction("Dismiss", in: app)
-        XCTAssertTrue(waitFor({ !self.waitingIndicator(in: app).exists }, timeout: 10), "the indicator stayed after Dismiss")
+        chooseWaitingAction(position: 2, in: app)
+        XCTAssertTrue(waitFor({ !self.waitingChip(in: app).exists }, timeout: 10), "the indicator stayed after Dismiss")
         assertShellResponds(pane: silent.focusedPaneID, app: app)
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "Dismiss still ran the startup command")
     }

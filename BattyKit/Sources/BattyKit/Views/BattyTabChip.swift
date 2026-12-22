@@ -8,6 +8,12 @@ import SwiftUI
 /// text, so the chip respects an outer `.frame(maxWidth:)` constraint.
 /// Middle-truncation kicks in inside the chip when the parent's
 /// allocated width is narrower than the natural text width.
+///
+/// The chip is one accessibility element. `SlidingTabBar` combines each
+/// chip's descendants into one element, which joins their identifiers and
+/// values: a chip with a menu and a close button would become
+/// `tab-chip.X-tab-chip.X-tab-chip.X`. So what the glyph, dot, menu and
+/// buttons show goes into the chip's label, value and actions instead.
 public struct BattyTabChip: View {
     /// A remote Tab's state glyph; the server is named only in `help`.
     public struct RemoteIndicator: Equatable, Sendable {
@@ -109,7 +115,6 @@ public struct BattyTabChip: View {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
                 .alignmentGuide(.bottom) { dimensions in dimensions[.top] - 4 }
                 .allowsHitTesting(false)
-                .accessibilityIdentifier("tab-remote-readonly-hint")
         }
     }
 
@@ -135,8 +140,28 @@ public struct BattyTabChip: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(Self.startupWaitingHelp)
-        .accessibilityLabel(Self.startupWaitingHelp)
-        .accessibilityIdentifier("tab-startup-waiting")
+    }
+
+    static func accessibilityLabel(title: String, remoteHelp: String?, isStartupWaiting: Bool, showsReadOnlyHint: Bool) -> String {
+        var parts = [remoteHelp.flatMap { $0.isEmpty ? nil : $0 } ?? title]
+        if isStartupWaiting { parts.append(startupWaitingHelp) }
+        if showsReadOnlyHint { parts.append(readOnlyHintText) }
+        return parts.joined(separator: ", ")
+    }
+
+    static func accessibilityValue(isActive: Bool, showsUnseenDot: Bool) -> String {
+        (isActive ? "active" : "inactive") + (showsUnseenDot ? ", unseen bells" : "")
+    }
+
+    @ViewBuilder
+    private var chipAccessibilityActions: some View {
+        if let onClose {
+            Button("Close Tab", action: onClose)
+        }
+        if startupWaiting != nil {
+            Button("Run Startup Command Now") { onRunStartupCommand?() }
+            Button("Dismiss Startup Command") { onDismissStartupCommand?() }
+        }
     }
 
     private var accentColor: Color { themeChrome?.accent ?? Color.accentColor }
@@ -203,7 +228,6 @@ public struct BattyTabChip: View {
                             CubicKeyframe(0, duration: 0.4)
                         }
                     }
-                    .accessibilityIdentifier("tab-remote-indicator")
                 titleText
                     .opacity(remoteIndicator.titleDimmed ? 0.55 : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -249,22 +273,16 @@ public struct BattyTabChip: View {
             isHovered = hovering
         }
         .overlay(alignment: .bottomLeading) { readOnlyHintCallout }
-        .modifier(RemoteChipHelp(help: remoteIndicator?.help))
-    }
-}
-
-/// A remote chip's tooltip and accessibility label; a local chip is unchanged.
-private struct RemoteChipHelp: ViewModifier {
-    let help: String?
-
-    func body(content: Content) -> some View {
-        if let help, !help.isEmpty {
-            content
-                .help(help)
-                .accessibilityLabel(help)
-        } else {
-            content
-        }
+        .modifier(OptionalHelp(text: remoteIndicator?.help))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(
+            title: title,
+            remoteHelp: remoteIndicator?.help,
+            isStartupWaiting: startupWaiting != nil,
+            showsReadOnlyHint: readOnlyHint
+        ))
+        .accessibilityValue(Self.accessibilityValue(isActive: isActive, showsUnseenDot: showsUnseenDot))
+        .accessibilityActions { chipAccessibilityActions }
     }
 }
 
@@ -272,6 +290,6 @@ private struct OptionalHelp: ViewModifier {
     let text: String?
 
     func body(content: Content) -> some View {
-        if let text { content.help(text) } else { content }
+        if let text, !text.isEmpty { content.help(text) } else { content }
     }
 }

@@ -111,6 +111,44 @@ struct SessionDetailLayoutConvergenceTests {
         }
     }
 
+    /// More Tabs than fit at minimum chip width, so the Tab bar scrolls.
+    @Test func overflowingTabStripConverges() async throws {
+        let fixture = makeFixture(size: CGSize(width: 700, height: 520)) { _, windowRuntime in
+            guard let pane = windowRuntime.sessions[0].tree.allPanes.first else { return }
+            for _ in 0..<11 { pane.addTab() }
+        }
+        defer { fixture.tearDown() }
+        let pane = try #require(fixture.windowRuntime.selectedSession?.focusedTerminalPane)
+        #expect(pane.tabs.count == 12)
+
+        func expectOverflow(_ label: String) {
+            let strips = fixture.probe.allViews().compactMap { $0 as? NSScrollView }.filter { scrollView in
+                guard let document = scrollView.documentView else { return false }
+                return scrollView.frame.height <= PaneView.nonTerminalHeaderHeight
+                    && document.frame.width > scrollView.contentView.bounds.width + 1
+            }
+            #expect(strips.count == 1, "\(label): expected one overflowing Tab bar, found \(strips.map(\.frame))")
+        }
+
+        let first = await fixture.probe.settle()
+        #expect(first.converged, "first settle: \(first)")
+        expectOverflow("first settle")
+
+        for size in [CGSize(width: 620, height: 520), CGSize(width: 780, height: 600)] {
+            fixture.probe.resize(to: size)
+            let result = await fixture.probe.settle()
+            #expect(result.converged, "resize to \(size): \(result)")
+            expectOverflow("resize to \(size)")
+        }
+
+        for index in [0, 11, 5] {
+            pane.selectTab(at: index)
+            let result = await fixture.probe.settle()
+            #expect(result.converged, "Tab \(index): \(result)")
+        }
+        expectOverflow("after Tab switches")
+    }
+
     // MARK: - Session switch request volume
 
     /// A loose regression guard on `_postWindowNeedsUpdateConstraints`

@@ -49,18 +49,16 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
 
         let chip = BattyUITestHarness.tabChip(named: "uitest-remote-ready", in: app)
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "a remote Tab opens with the server's title")
-        // The chip's `tab-chip.<title>` identifier reaches its children, so the
-        // glyph's own identifier may not survive; the remote chip's
-        // accessibility label (its tooltip) names the server and the state.
+        // The chip is one element; its label starts with its tooltip, which
+        // names the server and the state.
         let remoteChip = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR label BEGINSWITH %@",
-            "tab-remote-indicator", "uitest-remote-ready, on UITest Server, controller"
+            format: "label BEGINSWITH %@", "uitest-remote-ready, on UITest Server, controller"
         )).firstMatch
         XCTAssertTrue(remoteChip.waitForExistence(timeout: 10), "the Tab shows it is a remote terminal this Mac controls")
 
         app.typeText("x")
         XCTAssertTrue(chip.exists)
-        XCTAssertFalse(element("tab-remote-readonly-hint", in: app).exists, "the reconnected Tab is a controller, so typing shows no read-only hint")
+        XCTAssertFalse(chip.label.contains("Read-only."), "the reconnected Tab is a controller, so typing shows no read-only hint")
     }
 
     @MainActor

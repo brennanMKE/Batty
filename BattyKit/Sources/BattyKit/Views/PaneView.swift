@@ -84,10 +84,9 @@ public struct PaneView: View {
         // the leading (first / active) tabs — this matches the pre-fix
         // leading-anchored `SplitLayout.place(at: minX/minY)` behavior.
         .frame(width: allottedSize?.width, height: allottedSize?.height, alignment: .topLeading)
-        // .clipped() constrains the tab bar row to the pane's allocated width.
-        // Without it, SlidingTabBar's inner fixedSize HStack can overflow into
-        // the adjacent pane when multiple tabs fill the bar, producing the
-        // merged-tab-bar appearance from #0253.
+        // .clipped() keeps content wider than the pane out of the adjacent
+        // pane, as in #0253. PaneTabStrip already bounds and scrolls the Tab
+        // bar; view Panes still rely on this.
         //
         // Note: previously dimmed unfocused panes to 0.7 opacity here.
         // Removed in #0135 round 6 — explicit opacity puts each pane
@@ -204,7 +203,6 @@ public struct PaneView: View {
                     )
                     .frame(width: chipWidth)
                     .accessibilityIdentifier("tab-chip.\(chipTitle(for: tab))")
-                    .accessibilityValue(isActive ? "active" : "inactive")
                     .contextMenu { tabContextMenu(for: tab) }
                     .popover(isPresented: linkOfferBinding(for: tab), arrowEdge: .bottom) {
                         if let offer = tab.remote?.pendingLinkOffer {

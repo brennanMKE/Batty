@@ -361,8 +361,9 @@ session mute behavior, and the app-wide notification settings.
   value. A Reminder row sets the value `reminder`, but the `.contain` row does
   not expose it to XCUITest (VM run 20261105-154634-20567), so UI tests find a
   Reminder row by the "Reminder" title text it holds.
-- `accessibilityValue("bell-pending" / "clear")` on `tab-chip.<title>`,
-  `pane-terminal.<id>`, and `session-row.<title>`.
+- `accessibilityValue("bell-pending" / "clear")` on `pane-terminal.<id>` and
+  `session-row.<title>`. A `tab-chip.<title>` value ends with `, unseen bells`
+  while its dot shows.
 - The mute/unmute item in the Session row's context menu has no identifier;
   UI tests find it by its "Mute Notifications" / "Unmute Notifications" title
   (context-menu identifiers don't reach XCUITest).
@@ -492,13 +493,18 @@ untruncated title is exposed via `accessibilityLabel` for assertions.
 
 **Invariants:**
 
-- The `tab-bar.<paneID>` frame width must never exceed the `pane-terminal.<paneID>`
-  frame width. Chips must not cross the Pane's trailing edge into the adjacent
-  Pane.
-- No `tab-chip.<title>` element may have a frame whose right edge crosses the
-  split divider's x-coordinate.
-- The `add-tab-button.<paneID>` element must remain hit-testable (clickable via
+- The `tab-bar.<paneID>` frame's right edge must never pass the
+  `pane-terminal.<paneID>` frame's right edge. Its left edge can: beside the
+  Sidebar, the bar's scroll view extends underneath the Sidebar, clipped at the
+  Pane's edge. Chips must not be drawn across the Pane's trailing edge into the
+  adjacent Pane.
+- No `tab-chip.<title>` element may be drawn across the split divider. While the
+  bar scrolls, an off-screen chip's accessibility frame can lie outside it.
+- The `+` button (label "New tab") must remain hit-testable (clickable via
   XCUITest `click()`) regardless of how many chips are in the bar.
+- Chips shrink to 60 pt. When they still don't fit, the bar scrolls
+  horizontally, the active Tab's chip scrolls into view however it was
+  selected, and holding a dragged chip at either edge scrolls the bar.
 - When the chip width drops below the truncation threshold, chip titles must
   truncate with an ellipsis. The `accessibilityLabel` still carries the full
   title.
@@ -522,11 +528,21 @@ untruncated title is exposed via `accessibilityLabel` for assertions.
 
 **Accessibility identifiers:**
 
-- `tab-chip.<title>` — one element per Tab; identifier is the displayed
-  (possibly truncated) title; `accessibilityLabel` is the full untruncated
-  title.
-- `add-tab-button.<paneID>` — the `+` button inside `SlidingTabBar`.
-- `tab-bar.<paneID>` — the tab bar container used to assert frame width bounds.
+- `tab-chip.<title>` — exactly one element per Tab, a button. The chip's parts
+  (dot, remote glyph, startup-command menu, close button, read-only callout)
+  are not elements of their own; UI tests reach them by offset from the chip's
+  frame.
+  XCUITest can't see the open startup-command menu's items either, so pick them
+  with the keyboard.
+  - Label: the full untruncated title, or for a remote Tab its tooltip text,
+    then "Startup command not run…" while one waits, then the read-only hint
+    while it shows.
+  - Value: `active` or `inactive`, plus `, unseen bells` while the dot shows.
+  - Actions: "Close Tab", "Move Left", "Move Right", and "Run Startup Command
+    Now" and "Dismiss Startup Command" while one waits.
+- The `+` button has no identifier; find it by its label, "New tab".
+- `tab-bar.<paneID>` — the tab bar container, used to assert the trailing edge.
+  Measure what is visible against `pane-terminal.<paneID>` instead.
 
 ---
 
@@ -737,7 +753,7 @@ Quickly was caught as `[0150]`.
   query it.
 - The File menu item for Open Quickly has no identifier; it is found by its title, "Open Quickly…".
 - `accessibilityValue("selected" / "unselected")` on `session-row.<title>`, then `, N unseen` while bells are unseen, then `, Project, <symbol name> symbol` (for example `selected, Project, Terminal symbol`) for a Project-backed Session (#0484). With `BATTY_UI_TEST_SIDEBAR_ICONS=1` the value also ends with `, icon <SF Symbol name>` (#0482), for example `selected, icon circle.fill`; it is how UI tests read which SF Symbol a row draws. `, background image problem` comes last, while the Session's Project image can't be used.
-- `accessibilityValue("active" / "inactive")` on `tab-chip.<title>`.
+- `accessibilityValue("active" / "inactive")` on `tab-chip.<title>`, then `, unseen bells` while its dot shows.
 
 ---
 
@@ -1415,10 +1431,10 @@ unchanged; these are the ones they do not cover):
   Cancel, Run Commands. Cancel (Escape) cancels the open through `cancelStartupTrust`, silently.
   No button is the default, so Return does not run commands (#0654).
   Each listed command is one element `project-startup-trust.command.<n>` (#0484).
-- `tab-startup-waiting` -- the Tab chip's menu button shown when a startup command's shell never
-  reported readiness (#0479); label and help "Startup command not run -- the shell didn't report it was
-  ready"; menu items "Run Now" and "Dismiss". Found by label as well, since Accessibility may not
-  honor the identifier (#0484).
+- The Tab chip's menu button shown when a startup command's shell never reported readiness (#0479)
+  has no identifier; the chip's label contains "Startup command not run -- the shell didn't report it
+  was ready". Its menu items are "Run Now" and "Dismiss"; see Tab chip rendering for how tests reach
+  them (#1015).
 - `open-quickly.root`, `open-quickly.row.project.<name>`, `open-quickly.open-badge.<name>`, `open-quickly.hint` (#0491), `open-quickly.tab-hint` (#0499; see Fuzzy finders).
 - `command-palette.root`. Palette rows have no identifiers; the tests find them by their
   title text ("Open Project: <name>", "Open Project...", "Save Session as Project...").
