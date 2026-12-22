@@ -294,9 +294,11 @@ extension AgentContextNoteTests {
         #expect(!note.contains("remote terminal"))
     }
 
-    @Test func remoteNoteSaysNewStillStartsTheApp() {
+    @Test func remoteNoteSaysNothingStartsTheApp() {
         let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty", own: .prod).joined(separator: "\n")
-        #expect(note.contains("Except `new`, they don't start it there if it isn't running."))
+        #expect(note.contains("Use them only when the user asks for Batty on cameron; they don't start it there."))
+        #expect(!note.contains("Except `new`"))
+        #expect(note.contains("To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Remote and Open on set to cameron."))
     }
 
     @Test func remoteMessagesNameTheHost() {
@@ -345,6 +347,38 @@ nonisolated struct AgentContextNoteRemoteRefusalTests {
         for environment in environments {
             #expect(AgentContextNote.remoteRefusal(.list, environment: environment) == nil)
             #expect(AgentContextNote.remoteRefusal(.background, environment: environment) == nil)
+        }
+    }
+
+    static let projectCommands: [AgentContextNote.RemoteRefusedCommand] = [
+        .projectCreate(fromSession: true), .projectCreate(fromSession: false),
+        .projectEdit(fromSession: true), .projectEdit(fromSession: false),
+    ]
+
+    @Test(arguments: [(ServiceNames.Variant.prod, "batty", "Batty"), (.beta, "batty-beta", "Batty Beta")])
+    func projectRefusalsNameTheHostTheCommandAndTheMenuItem(own: ServiceNames.Variant, cli: String, app: String) {
+        let save = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a Project), check that Remote and Open on are cameron and Remote folder is this Session's folder there, and click Save."
+        let expected = [
+            "batty: `\(cli) project create --from-session` is refused in a remote terminal on cameron: it would save a Session of \(app) on cameron, not the one the user is looking at. \(save)",
+            "batty: `\(cli) project create` is refused in a remote terminal on cameron: the Project would belong to \(app) on cameron, not to the Batty the user is looking at. \(save)",
+            "batty: `\(cli) project edit --from-session` is refused in a remote terminal on cameron: it would replace the layout of a Project on cameron with a Session of \(app) there, not the one the user is looking at. Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save.",
+            "batty: `\(cli) project edit` is refused in a remote terminal on cameron: it would change a Project of \(app) on cameron, not one in the Batty the user is looking at. Ask the user to choose File > Open Project > Projects… in Batty on their Mac, select the Project, make the change and click Save.",
+        ]
+        #expect(Self.projectCommands.map { AgentContextNote.remoteRefusal($0, environment: Self.belfry, own: own) } == expected)
+    }
+
+    @Test func projectRefusalsSayThisServerWithoutAHost() throws {
+        for command in Self.projectCommands {
+            let message = try #require(AgentContextNote.remoteRefusal(command, environment: ["BELFRY_TERMINAL_ID": "t-0996abcd"]))
+            #expect(message.contains("in a remote terminal on this server: "))
+        }
+    }
+
+    @Test func projectRefusalsAreNilOutsideARemoteTerminal() {
+        for environment in [[:], AgentContextNoteTests.full, Self.battyPane] {
+            for command in Self.projectCommands {
+                #expect(AgentContextNote.remoteRefusal(command, environment: environment) == nil)
+            }
         }
     }
 

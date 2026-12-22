@@ -15,7 +15,7 @@ Open **Settings → Advanced → Command Line and AI Agents**. There you can ins
 ## What is written where
 
 - **Claude Code** — a local plugin named `batty`, staged in `~/Library/Application Support/Batty/AgentPlugin/`, with the skill, the MCP server and a SessionStart hook that runs `batty agent context`. It is installed with `claude plugin`.
-- **Codex** — the skill, and a marked block in `~/.codex/config.toml` that passes the four `BATTY_*` variables. The file is backed up first, and later installs replace only that block.
+- **Codex** — the skill, and a marked block in `~/.codex/config.toml` that passes the four `BATTY_*` variables, and `BELFRY_TERMINAL_ID` and `BELFRY_HOST` so Batty's tools know they are in a remote terminal. The file is backed up first, and later installs replace only that block. If you installed it from a shell before Batty 1.6.5 on a Mac you open remote terminals on, run `batty agent install` there again.
 - **Cursor** and **OpenCode** — the skill, and Batty's entry in `~/.cursor/mcp.json` or `opencode.json`. The file is backed up first and only Batty's key changes.
 - The skill is also placed in `~/.agents/skills`.
 

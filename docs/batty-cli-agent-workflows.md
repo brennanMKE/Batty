@@ -486,6 +486,11 @@ batty project create --name Web --path ~/Developer/web --from-session \
   --symbol-name hammer.fill --color-hex "#3B82F6" --background-id "<id from background list>"
 ```
 
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create`
+and `project edit` are refused: ask the user to choose **Projects > Save
+Session as Project…** in Batty on their Mac, with **Remote** and **Open on**
+set to the server.
+
 - **The layout document** is either `{"preset", "panes", "focusedPane"}`,
   where `preset` is a `PaneLayout` name and `panes` fills its slots in order
   (omit `panes` for all terminals), or `{"root"}`, a tree of
@@ -597,7 +602,7 @@ The app bundle carries this skill at
   `~/.cursor/mcp.json` or `opencode.json`. Only Batty's key changes, the old
   file is backed up first, and a file that isn't strict JSON is left alone with
   the entry printed.
-- **Codex:** the skill, and a marked `[mcp_servers.<key>]` block written into `config.toml` (backed up first; re-runs replace only that block), with `env_vars` forwarding `BATTY_SESSION_ID`, `BATTY_TAB_ID`, `BATTY_PANE_ID` and `BATTY_BUNDLE_ID`.
+- **Codex:** the skill, and a marked `[mcp_servers.<key>]` block written into `config.toml` (backed up first; re-runs replace only that block), with `env_vars` forwarding `BATTY_SESSION_ID`, `BATTY_TAB_ID`, `BATTY_PANE_ID`, `BATTY_BUNDLE_ID`, `BELFRY_TERMINAL_ID` and `BELFRY_HOST`. The last two tell `batty mcp` it is in a remote terminal; a block written before 1.6.5 lacks them, so run `batty agent install` again on the server and start a new Codex session.
 - **`~/.agents/skills`:** always.
 - Beta uses `batty-beta` names throughout, so Prod and Beta installs never
   collide. Moving the app means running the install again.

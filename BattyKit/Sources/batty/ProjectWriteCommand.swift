@@ -272,7 +272,15 @@ struct ProjectWriteOptions: ParsableArguments {
             shared: shared ? true : (noShared ? false : nil))
     }
 
-    nonisolated func run(verb: String, target: String?, noRemote: Bool = false, noShared: Bool = false) throws {
+    nonisolated func run(
+        verb: String, target: String?, noRemote: Bool = false, noShared: Bool = false,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        report: (String) -> Void = { fputs($0 + "\n", stderr) },
+        connect: () throws -> NSXPCListenerEndpoint = { try resolveProjectAppEndpoint() }
+    ) throws {
+        try AppConnectDance.refuseInRemoteTerminal(
+            verb == XPCVerb.projectCreate ? .projectCreate(fromSession: fromSession) : .projectEdit(fromSession: fromSession),
+            environment: environment, report: report)
         if let message = Self.remoteOptionsError(used: remoteOptionsUsed(noRemote: noRemote), flags: .current) {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
@@ -281,12 +289,12 @@ struct ProjectWriteOptions: ParsableArguments {
         do {
             request = try self.request(
                 target: target, cwd: FileManager.default.currentDirectoryPath,
-                environment: ProcessInfo.processInfo.environment, standardInput: .standardInput, noRemote: noRemote, noShared: noShared)
+                environment: environment, standardInput: .standardInput, noRemote: noRemote, noShared: noShared)
         } catch {
             fputs("batty: \(error.message)\n", stderr)
             throw ExitCode(XPCExitCode.requestFailed)
         }
-        let endpoint = try resolveProjectAppEndpoint()
+        let endpoint = try connect()
         switch AppServiceClient.projectWrite(verb: verb, request: request, endpoint: endpoint, timeout: TimeInterval(ProjectWriteRequest.timeoutSeconds + 10)) {
         case .success(let reply):
             for warning in reply.warnings { fputs("batty: warning: \(warning)\n", stderr) }

@@ -16,8 +16,10 @@ struct ProjectNounCommand: ParsableCommand {
     )
 }
 
-nonisolated func resolveProjectAppEndpoint() throws -> NSXPCListenerEndpoint {
-    switch AppConnectDance.resolveEndpoint() {
+nonisolated func resolveProjectAppEndpoint(
+    connect: () -> Swift.Result<NSXPCListenerEndpoint, AppConnectDance.Failure> = { AppConnectDance.resolveEndpoint() }
+) throws -> NSXPCListenerEndpoint {
+    switch connect() {
     case .failure(.brokerUnreachable):
         fputs("batty: broker unreachable\n", stderr)
         throw ExitCode(XPCExitCode.brokerUnreachable)

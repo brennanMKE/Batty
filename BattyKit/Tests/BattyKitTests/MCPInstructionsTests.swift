@@ -343,6 +343,32 @@ extension MCPInstructionsTests {
         #expect(!text.contains("act on this Pane"))
     }
 
+    @Test(arguments: [false, true])
+    func remoteTerminalInstructionsStayUnder1800Characters(allGroups: Bool) {
+        let listing = allGroups ? Self.all(catalog()) : Self.core(catalog())
+        let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
+        #expect(text.count < 1800, "\(text.count) characters")
+    }
+
+    @Test(arguments: [false, true])
+    func remoteTerminalInstructionsLeaveOutHostHints(allGroups: Bool) {
+        let listing = allGroups ? Self.all(catalog()) : Self.core(catalog())
+        let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
+        for absent in ["from-session", "background_list", "pane_split", "list panes", "server_serve"] {
+            #expect(!text.contains(absent), "\(absent)")
+        }
+        #expect(text.contains("Save Session as Project…"))
+        #expect(text.contains("`capabilities` lists them all."))
+        let groups = listing.unloadedGroups.map(\.rawValue)
+        #expect(groups.isEmpty == allGroups)
+        #expect(text.contains("(`enable`): \(groups.joined(separator: ", ")). ") == !allGroups)
+    }
+
+    @Test(arguments: MCPToolGroup.allCases)
+    func remoteTerminalGroupHintsAreEmpty(group: MCPToolGroup) {
+        #expect(MCPInstructions.groupHints(for: group, listing: Self.core(catalog()), remoteTerminal: true).isEmpty)
+    }
+
     @Test func remoteTerminalInstructionsPointAtBelfryContext() {
         let text = MCPInstructions.text(environment: Self.belfry, listing: Self.all(catalog()), cliName: "batty-beta", own: .beta)
         #expect(text.contains("belfry context"))

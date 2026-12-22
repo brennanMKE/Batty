@@ -42,6 +42,11 @@ public nonisolated enum AgentContextNote {
         case notInBatty
         case remoteTerminal(BelfryTerminalContext)
         case incomplete(String)
+
+        public var isRemoteTerminal: Bool {
+            if case .remoteTerminal = self { return true }
+            return false
+        }
     }
 
     /// No default environment, so a test can never read the runner's own.
@@ -86,9 +91,10 @@ public nonisolated enum AgentContextNote {
         let host = context.hostLabel
         let app = own.appProductName
         return [
-            "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user is looking at it in Batty on another Mac.",
-            "`\(cliName)` here controls \(app) on \(host), not the user's Batty: its commands and tools act on that Mac's focused Session, Tab or Pane, and nothing they open or show appears where the user is looking. Use them only when the user asks for \(app) on \(host). Except `new`, they don't start it there if it isn't running.",
-            "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if the Belfry CLI is installed here.",
+            "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user sees it in Batty on another Mac.",
+            "`\(cliName)` and its tools control \(app) on \(host), not the user's Batty: nothing they open or show appears where the user is looking. Use them only when the user asks for \(app) on \(host); they don't start it there.",
+            "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Remote and Open on set to \(host).",
+            "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if that CLI is installed.",
         ]
     }
 
@@ -108,6 +114,8 @@ public nonisolated enum AgentContextNote {
     public enum RemoteRefusedCommand: Sendable {
         case list
         case background
+        case projectCreate(fromSession: Bool)
+        case projectEdit(fromSession: Bool)
     }
 
     public static func remoteRefusalMessage(_ command: RemoteRefusedCommand, context: BelfryTerminalContext, own: ServiceNames.Variant = ServiceNames.current) -> String {
@@ -118,6 +126,16 @@ public nonisolated enum AgentContextNote {
             return "batty: `\(cli) list` is refused in a remote terminal on \(host): it would list \(own.appProductName)'s Sessions on \(host), not the ones the user is looking at in Batty on another Mac"
         case .background:
             return "batty: `\(cli) background` is refused in a remote terminal on \(host): backgrounds belong to the Batty the user is looking at on another Mac; set them there (Set Session Background…, a Pane's gear in the sidebar, or a Tab's Background…)"
+        case let .projectCreate(fromSession):
+            let verb = fromSession ? "project create --from-session" : "project create"
+            let reason = fromSession
+                ? "it would save a Session of \(own.appProductName) on \(host), not the one the user is looking at"
+                : "the Project would belong to \(own.appProductName) on \(host), not to the Batty the user is looking at"
+            return "batty: `\(cli) \(verb)` is refused in a remote terminal on \(host): \(reason). Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a Project), check that Remote and Open on are \(host) and Remote folder is this Session's folder there, and click Save."
+        case .projectEdit(fromSession: true):
+            return "batty: `\(cli) project edit --from-session` is refused in a remote terminal on \(host): it would replace the layout of a Project on \(host) with a Session of \(own.appProductName) there, not the one the user is looking at. Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save."
+        case .projectEdit(fromSession: false):
+            return "batty: `\(cli) project edit` is refused in a remote terminal on \(host): it would change a Project of \(own.appProductName) on \(host), not one in the Batty the user is looking at. Ask the user to choose File > Open Project > Projects… in Batty on their Mac, select the Project, make the change and click Save."
         }
     }
 

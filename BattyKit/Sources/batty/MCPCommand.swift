@@ -36,6 +36,7 @@ struct MCPCommand: ParsableCommand {
             serverName: ServiceNames.current.cliCommandName,
             serverVersion: payload.cliVersion,
             startupGroups: startupGroups,
+            remoteTerminal: AgentContextNote.resolve(environment: environment).isRemoteTerminal,
             instructions: { listing in
                 MCPInstructions.text(environment: environment, listing: listing, cliName: cliName)
             }
