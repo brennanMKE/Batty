@@ -156,33 +156,9 @@ final class AppStateStoreSummarizationTests {
     /// Awaits `task`'s completion, bounded by `bound` as a hang-guard only
     /// (`docs/async-test-seams.md` §4): a genuine regression where the
     /// `Task` never completes reports `.timedOut` instead of hanging the
-    /// suite. Same `ResumeOnce` + timeout-race shape as
-    /// `ChildProcessReadiness.readAvailableData` (`ChildProcessReadiness.swift`)
-    /// — kept in the test target rather than production source, since it's
-    /// pure test bookkeeping with no reason to live alongside the type it
-    /// tests.
-    ///
-    /// `nonisolated` deliberately: `AppStateStoreSummarizationTests` is
-    /// `@MainActor`, and a `DispatchWorkItem` closure formed inside a
-    /// MainActor-isolated method infers MainActor isolation by default —
-    /// but `asyncAfter` runs it on `DispatchQueue.global`, a real thread
-    /// with no MainActor affinity. The mismatch is caught, and trapped, by
-    /// the Swift 6 runtime's isolation check (`swift_task_checkIsolatedSwift`)
-    /// the instant the timeout fires. `nonisolated` removes the inferred
-    /// isolation; nothing in this body touches MainActor-isolated state.
-    private nonisolated func awaitSummarizationTask(_ task: Task<Void, Never>, bound: TimeInterval = TestBounds.hangGuard) async -> SummarizationAwaitResult {
-        await withCheckedContinuation { (continuation: CheckedContinuation<SummarizationAwaitResult, Never>) in
-            let once = ResumeOnce(continuation)
-            let timeoutWorkItem = DispatchWorkItem {
-                once.resume(.timedOut)
-            }
-            once.setOnResumed { timeoutWorkItem.cancel() }
-            Task {
-                await task.value
-                once.resume(.completed)
-            }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + bound, execute: timeoutWorkItem)
-        }
+    /// suite.
+    private func awaitSummarizationTask(_ task: Task<Void, Never>, bound: TimeInterval = TestBounds.hangGuard) async -> SummarizationAwaitResult {
+        await awaitBounded(bound: bound) { await task.value } ? .completed : .timedOut
     }
 
     @Test func resolvedTreatsAbsentKeyAsTrue() {

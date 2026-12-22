@@ -68,6 +68,27 @@ nonisolated struct MainQueueProgressGuardTests {
         #expect(log.all.map(\.backloggedIntervals) == [10])
     }
 
+    @Test func anIntervalIsQuietOnlyAfterEveryDrain() {
+        let manual = ManualProgressGuardScheduler()
+        let log = ExpiryLog()
+        let progressGuard = makeGuard(manual, progress: Counter(), log: log)
+        progressGuard.arm()
+
+        for _ in 1..<MainQueueProgressGuard.drainsPerInterval {
+            #expect(manual.runNextMainBlock())
+        }
+        manual.fireTimers()
+        #expect(manual.pendingMainCount == 1, "still the first interval's sentinel")
+
+        #expect(manual.runNextMainBlock())
+        #expect(manual.pendingMainCount == 0)
+        manual.fireTimers()
+        #expect(log.all.isEmpty)
+
+        quietInterval(manual)
+        #expect(log.all.map(\.backloggedIntervals) == [1])
+    }
+
     @Test func progressResetsTheStrikeCount() {
         let manual = ManualProgressGuardScheduler()
         let log = ExpiryLog()

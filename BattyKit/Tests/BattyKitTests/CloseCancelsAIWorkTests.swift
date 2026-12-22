@@ -26,10 +26,10 @@ private final class GatedSuggester: SessionNameSuggesting {
         if requestedPaths.count >= count { return true }
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
-            let timeout = DispatchWorkItem { once.resume(false) }
-            once.setOnResumed { timeout.cancel() }
+            let hangGuard = MainQueueProgressGuard(progress: { 0 }, onExpire: { _ in once.resume(false) })
+            once.setOnResumed { @Sendable in hangGuard.cancel() }
             startWaiters.append((count, once))
-            DispatchQueue.main.asyncAfter(deadline: .now() + TestBounds.hangGuard, execute: timeout)
+            hangGuard.arm()
         }
     }
 

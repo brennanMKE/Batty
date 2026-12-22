@@ -46,8 +46,8 @@ nonisolated final class FakeBackgroundCatalogFetcher: BackgroundCatalogFetching,
     func waitForRequests(_ count: Int, bound: TimeInterval = TestBounds.hangGuard) async -> Bool {
         await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
-            let timeout = DispatchWorkItem { once.resume(false) }
-            once.setOnResumed { timeout.cancel() }
+            let hangGuard = MainQueueProgressGuard(bound: bound, progress: { 0 }, onExpire: { _ in once.resume(false) })
+            once.setOnResumed { hangGuard.cancel() }
             let ready = locked {
                 if _requests.count >= count { return true }
                 _requestWaiters.append((count, once))
@@ -56,7 +56,7 @@ nonisolated final class FakeBackgroundCatalogFetcher: BackgroundCatalogFetching,
             if ready {
                 once.resume(true)
             } else {
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + bound, execute: timeout)
+                hangGuard.arm()
             }
         }
     }

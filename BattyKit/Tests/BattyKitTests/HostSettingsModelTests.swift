@@ -104,7 +104,9 @@ struct HostSettingsModelTests {
 
     @Test func turningOffWithSessionsDoesNotUnregister() async throws {
         let opener = SocketPairOpener()
-        let client = HostClient(opener: opener, clock: TestClock(), helloTimeout: TestBounds.hangGuard, protocolVersion: 1)
+        // The ack below waits for this test's own main-actor turn, so the
+        // client's wall-clock hello timeout must not fire first.
+        let client = HostClient(opener: opener, clock: TestClock(), helloTimeout: 3600, protocolVersion: 1)
         client.start()
         _ = await opener.helper.next()
         opener.helper.send(.helloAck(.init(protocolVersion: 1, helperVersion: "t", helperPID: 1)))
