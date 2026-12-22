@@ -375,6 +375,24 @@ struct RemoteProjectTabIdentityTests {
         #expect(w.host.all.count == 3)
     }
 
+    @Test func aSaveDuringACreateRecordsTheTabOnceItsTerminalIsKnown() async throws {
+        let w = try World(Self.threeTabs)
+        defer { w.tearDown() }
+        let session = try w.f.open()
+        let tab = session.tree.allPanes[0].tabs[0]
+        tab.projectTab = nil
+        let draft = SaveSessionAsProject.draft(for: session, destination: .update(w.f.project.id), store: w.f.store)
+        try w.projects.upsert(draft.makeProject())
+        w.f.store.linkSession(try #require(draft.sessionSource), to: try w.stored(), isDark: true)
+        let id = try w.stored().layout.tabIDs[0]
+        #expect(tab.projectTab?.tabID == id)
+        w.host.seed("late", project: w.f.project.id, slot: "0.0", tab: UUID())
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "late", connection: .connecting))
+        #expect(w.f.store.remoteProjectTabMemory.tabID(pin: "aa11", terminalID: "late") == id)
+        await w.f.store.remoteProjectRetagTask?.value
+        #expect(w.host.tabID(of: "late") == id)
+    }
+
     @Test func tabIDSurvivesTheLayoutSnapshot() async throws {
         let w = try World(Self.threeTabs)
         defer { w.tearDown() }
