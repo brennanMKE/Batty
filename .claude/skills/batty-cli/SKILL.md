@@ -69,7 +69,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 - A `--command` Pane or Tab runs through the user's login, interactive shell (`$SHELL -l -i -c`), so it gets their profile PATH, not yours; your environment is never copied. Set the directory with `--cwd` (default: the split Pane's), not `cd … &&`. The rc files' output shows above the command's. `--command` takes one line, with or without `--wait`: for several commands, pass a script's path or join them with `;` or `&&`; a newline is refused (exit 1).
 - Prefer explicit ids over `BATTY_*` variables and focus; both can point somewhere else by now.
 - `--unique` makes setup re-runnable: `"$BATTY" pane split --view git-status --unique` returns the existing visible Pane of that kind. A first split may move focus; a `--unique` match never does.
-- `"$BATTY" notify --title "Tests passed" --tab <tab-id>` takes a Tab id, not a Pane id. Omit `--tab` to use your own Tab. `--json` (MCP always) returns the row's `bellID`, or `result: dropped` with `dropReason` when no row was added.
+- `"$BATTY" notify --title "Tests passed" --tab <tab-id>` takes a Tab id, not a Pane id. Omit `--tab` to use your own Tab. `--json` (MCP always) returns the row's `bellID`, or `result: dropped` with `dropReason` when no row was added. In a remote terminal it rings on the Mac showing that terminal instead: don't pass `--tab`, and the reply is `result: sent`.
 - `pane show` needs an explicit Pane id (from `list --json`). `pane hide` refuses on a Session's only visible Pane.
 
 ## 6. Exit codes: what to do next
