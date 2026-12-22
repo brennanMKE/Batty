@@ -3,7 +3,8 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Privacy — Batty</title>
+    <title>Privacy: Batty</title>
+    <meta name="description" content="What Batty connects to, when, and what it sends. No account, no telemetry.">
     <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
     <link rel="icon" href="assets/batty-icon.png" type="image/png">
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -17,77 +18,176 @@
     <main class="prose">
         <h2>Summary</h2>
         <p>
-            Batty collects no telemetry, no analytics, and no usage data. The
-            app runs locally on your Mac and shares nothing with the developer
-            or any third party.
+            Batty has no account. It sends no telemetry, analytics or usage
+            data to its developer or anyone else.
+        </p>
+        <p>
+            It does use the network for some features. This page lists every
+            connection Batty 1.6.3 makes, and when.
         </p>
 
-        <h2>Network requests</h2>
+        <h2>On by default</h2>
         <p>
-            Batty makes two kinds of outbound network request, and only these:
+            <strong>Update checks.</strong> About once a day, Batty fetches
+            <a href="appcast.xml">appcast.xml</a> from batty.sstools.co, using
+            the Sparkle update framework. The request includes the versions of
+            Batty and Sparkle. If there is a new version, Batty shows its
+            release notes from this site. It downloads the update from this
+            site when you choose to install it, or on its own if you ticked
+            "Automatically download and install updates in the future".
+        </p>
+        <p>
+            Settings has no switch for these checks. To turn them off, run
+            this in a terminal and reopen Batty:
+        </p>
+        <pre><code>defaults write co.sstools.Batty SUEnableAutomaticChecks -bool false</code></pre>
+        <p>
+            <strong>Check for Updates…</strong> in the menu still works.
+        </p>
+
+        <h2>Only when you use the feature</h2>
+        <p>
+            <strong>Background Sets.</strong> Batty first fetches its
+            <a href="backgrounds/catalog.json">catalog</a> of background images
+            from batty.sstools.co when you open Background Sets. After that it
+            checks the catalog shortly after launch, once a day, when you open
+            Background Sets, and when you or an agent list or choose
+            backgrounds with the <code>batty</code> command. It downloads
+            thumbnails as you browse, and a full-size image when you or an
+            agent choose it or when a Project that uses it needs it. If you
+            add a catalog from another site, Batty contacts that site in the
+            same way, under that site's privacy terms. You can turn off the
+            launch and daily checks in Settings.
+        </p>
+        <p>
+            <strong>Shared Projects.</strong> When Batty loads your Projects,
+            macOS may sync Batty's storage in your iCloud account. Only
+            Projects you mark <strong>Shared</strong> are put there: the name,
+            folder path, layout, Tabs, startup commands, appearance, and the
+            remote server and folder if you set them. Background image files
+            aren't uploaded. The developer can't see any of this. Apple's
+            privacy terms apply.
+        </p>
+        <p>
+            <strong>Remote Terminals (Preview).</strong> This is off until you
+            turn it on. Batty then connects directly to the Belfry servers you
+            pair, over an encrypted connection, including at launch and after
+            a dropped connection. What you type, what the terminals show,
+            folder and terminal names, and the data for views such as Git
+            Status and Logs travel between this Mac and that server. Pairing
+            sends the server the name you give this Mac and a public key. None
+            of it passes through a server run by Batty's developer.
         </p>
         <ul>
             <li>
-                <strong>Update checks.</strong> A periodic fetch of
-                <a href="appcast.xml">https://batty.sstools.co/appcast.xml</a>
-                by the Sparkle update framework so the app can notify you when a
-                new version is available. You can disable this check in Batty's
-                Settings → Notifications pane.
+                <strong>Finding servers.</strong> After you first click
+                <strong>Find Nearby</strong>, Batty looks for Belfry servers
+                on your local network with Bonjour while that part of Settings
+                is open. It also asks the Tailscale app on this Mac which of
+                your computers are online.
             </li>
             <li>
-                <strong>Background catalogs</strong> (Batty 1.4.0 and later).
-                Batty makes no request for the built-in catalog,
-                <a href="backgrounds/catalog.json">https://batty.sstools.co/backgrounds/catalog.json</a>,
-                until you first open the hosted-sets browser in the Background
-                Images window. A catalog URL you add in Settings is fetched when
-                you add it. Batty then checks these catalogs for changes at
-                launch, once a day, and when you open the hosted-sets browser.
-                You can turn the launch and daily checks off in
-                Settings. While you browse the sets it downloads their
-                thumbnails, and it downloads a full-size image only when you
-                select that image as a terminal background.
-                A catalog you add may point at another host; requests for that
-                catalog's images go to that host, under its own privacy terms.
+                <strong>Signing in.</strong> If a server requires its owner's
+                account, Batty opens that account provider's sign-in page when
+                you choose <strong>Sign In…</strong>. It exchanges sign-in
+                tokens with the provider and sends one to the server. Batty
+                keeps the tokens in memory only.
+            </li>
+            <li>
+                <strong>Links.</strong> A program in a remote terminal can ask
+                Batty to open a web link in this Mac's browser. Batty opens it
+                unless you set that server to ask first or never.
             </li>
         </ul>
         <p>
-            These requests carry nothing that identifies you beyond what any
-            HTTPS request carries: your IP address and standard request
-            headers. No account, cookie or identifier is sent.
+            <strong>Sharing a server on your tailnet.</strong> If you or an
+            agent choose <strong>Share on Tailnet</strong> for a dev server,
+            Batty asks Tailscale to make that port available to your tailnet.
+            It is off for every server until then.
         </p>
         <p>
-            Anything else that talks to the network is a process YOU started
-            inside a Batty terminal (curl, ssh, your shell's package manager,
-            etc.). Batty doesn't observe what your shells do.
+            <strong>Installing PhotonHTTP.</strong> If you click
+            <strong>Install PhotonHTTP…</strong>, its installer is downloaded
+            from photon-http.sstools.co and runs in a terminal you can see.
         </p>
 
-        <h2>Local data</h2>
+        <h2>Connections that stay on this Mac</h2>
+        <ul>
+            <li>
+                Batty checks whether the dev servers in its Servers list
+                respond.
+            </li>
+            <li>
+                Batty's built-in server for local folders accepts connections
+                only from this Mac, unless you share it on your tailnet.
+            </li>
+            <li>
+                The LM Studio Dashboard reads LM Studio on this Mac while it
+                is open.
+            </li>
+            <li>
+                Suggested names and notification summaries use Apple's
+                on-device model, where your Mac has it.
+            </li>
+        </ul>
+
+        <h2>Programs you run</h2>
         <p>
-            Batty stores workspace state (session/pane/tab layout, last-known
-            working directories, preferences) under your user's Application
-            Support directory. None of it leaves your Mac.
+            Programs in your terminals make their own connections. Coding
+            agents such as Claude Code and Codex send your prompts, and often
+            your code, to their providers under those providers' terms. Batty
+            doesn't send that data or change how they handle it.
+        </p>
+        <p>
+            Batty also runs some tools for you. Git Status runs
+            <code>git</code> on this Mac and doesn't fetch or push. If you
+            install Batty's agent support for Claude Code, Batty runs the
+            <code>claude</code> command to add its plugin.
+        </p>
+        <p>
+            A link you click opens in your browser.
+        </p>
+
+        <h2>This website</h2>
+        <p>
+            Pages, downloads, update checks and catalog and image requests all
+            appear in this site's web server logs. A log entry can include the
+            time, the address requested, your IP address, and the browser or
+            app that asked, with its version. For requests from Batty, that
+            can also reveal your macOS version.
+        </p>
+        <p>
+            This site has no analytics, tracking scripts or cookies. If you
+            download Batty from GitHub, GitHub's privacy terms apply.
+        </p>
+
+        <h2>Data on your Mac</h2>
+        <p>
+            Batty keeps its settings, window layout, folder paths, Projects,
+            background images and the pairing keys for Remote Terminals in
+            your Library folder. Apart from what is described above, Batty
+            doesn't send them anywhere.
         </p>
 
         <h2>Crash reports</h2>
         <p>
-            Batty does not collect, transmit, or upload crash reports. macOS
-            may capture a crash log locally; sharing it with us via an issue
-            on GitHub is entirely up to you.
+            Batty doesn't collect or send crash reports. macOS may save one on
+            your Mac. Whether you attach it to a GitHub issue is up to you.
         </p>
 
         <h2>Source</h2>
         <p>
-            The source is open on <a href="https://github.com/brennanMKE/Batty">GitHub</a>.
-            What's described here is enforced by the code, not by promise.
+            Batty is open source, so you can check this page against
+            <a href="https://github.com/brennanMKE/Batty">the code</a>.
         </p>
 
         <h2>Contact</h2>
         <p>
-            Questions or concerns: file an issue at
+            For questions or concerns, file an issue at
             <a href="https://github.com/brennanMKE/Batty/issues">github.com/brennanMKE/Batty/issues</a>.
         </p>
 
-        <p class="meta">Last updated: 2026-11-11.</p>
+        <p class="meta">Last updated: 2026-12-21.</p>
     </main>
     <footer>
         <nav>

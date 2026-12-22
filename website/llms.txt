@@ -1,6 +1,6 @@
 # Batty
 
-> Batty is a native macOS terminal multiplexer built on libghostty, with an agent-facing CLI and MCP server.
+> Batty is a native Mac terminal for running coding agents, built on libghostty, with an agent-facing CLI and MCP server.
 
 Agents running in a Batty Pane can drive Batty through the `batty` command or the `batty mcp` server: open Sessions, Panes and Tabs, show status, run dev servers, and set Reminders. Start with the agent docs, which cover detecting Batty and setting it up for each coding agent.
 

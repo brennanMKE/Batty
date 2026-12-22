@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 BASE = "https://batty.sstools.co/"
 
-SUMMARY = "> Batty is a native macOS terminal multiplexer built on libghostty, with an agent-facing CLI and MCP server."
+SUMMARY = "> Batty is a native Mac terminal for running coding agents, built on libghostty, with an agent-facing CLI and MCP server."
 INTRO = (
     "Agents running in a Batty Pane can drive Batty through the `batty` command or the `batty mcp` server: "
     "open Sessions, Panes and Tabs, show status, run dev servers, and set Reminders. "

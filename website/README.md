@@ -177,6 +177,8 @@ Pulled from the repo's `Artwork/` directory:
 | `batty-icon.png`      | `Artwork/AppIcon.png` |
 | `batty-icon-glow.png` | `Artwork/AppIcon-glow1.png` |
 | `batty-logo.png`      | `Artwork/BattyLogo.png` |
+| `batty-social.png`    | The user's social image, 1280x640; the home page's link preview (`og:image`). Not from `Artwork/` |
+| `batty-agents.jpg`    | The frame at 17 s of `demo/03-agents.mp4`, cropped; the home page and repo README screenshot |
 
 Screenshots (`assets/screenshots/*.png`) are user-curated — capture
 them with Cmd-Shift-4 against a real Batty window before each release.

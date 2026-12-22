@@ -3,19 +3,24 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Batty — a native macOS terminal multiplexer</title>
-    <meta name="description" content="Batty is a native macOS terminal multiplexer built on libghostty. Sessions, panes, tabs, and a unified bell feed.">
+    <title>Batty: a native Mac terminal for running coding agents</title>
+    <meta name="description" content="A native Mac terminal for running coding agents on this Mac or your other computers. Built on Ghostty. Free, no account, no telemetry.">
 
-    <meta property="og:title" content="Batty">
-    <meta property="og:description" content="A native macOS terminal multiplexer built on libghostty.">
-    <meta property="og:image" content="https://batty.sstools.co/assets/batty-icon.png">
+    <meta property="og:title" content="Batty: a native Mac terminal for running coding agents">
+    <meta property="og:description" content="A native Mac terminal for running coding agents on this Mac or your other computers. Built on Ghostty. Free, no account, no telemetry.">
+    <meta property="og:image" content="https://batty.sstools.co/assets/batty-social.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="Batty: a native Mac terminal for running coding agents. A Batty window shows an agent beside the tests it started.">
     <meta property="og:url" content="https://batty.sstools.co/">
     <meta property="og:type" content="website">
 
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Batty">
-    <meta name="twitter:description" content="A native macOS terminal multiplexer built on libghostty.">
-    <meta name="twitter:image" content="https://batty.sstools.co/assets/batty-icon.png">
+    <meta name="twitter:title" content="Batty: a native Mac terminal for running coding agents">
+    <meta name="twitter:description" content="A native Mac terminal for running coding agents on this Mac or your other computers. Built on Ghostty. Free, no account, no telemetry.">
+    <meta name="twitter:image" content="https://batty.sstools.co/assets/batty-social.png">
+    <meta name="twitter:image:alt" content="Batty: a native Mac terminal for running coding agents. A Batty window shows an agent beside the tests it started.">
 
     <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
     <link rel="icon" href="assets/batty-icon.png" type="image/png">
@@ -28,55 +33,73 @@
         <div class="hero-content">
             <img src="assets/batty-icon.png" alt="Batty icon" class="hero-icon" width="256" height="256">
             <h1>Batty</h1>
-            <p class="tagline">A native macOS terminal multiplexer built on libghostty.</p>
+            <p class="tagline">A native Mac terminal for running coding agents</p>
+            <p class="lead">Run Claude Code, Codex and your own shells side by side, on this Mac or your other computers.</p>
             <a class="cta" href="#download">Download for macOS</a>
             <a class="cta cta-secondary" href="demo.html">Watch Demo</a>
-            <p class="subnote">Free and open source. macOS 15.6+ on Apple Silicon.</p>
+            <p class="subnote">Free and open source. No account, <a href="privacy.html">no telemetry</a>. macOS 15.6 or later, on Apple Silicon or Intel.</p>
         </div>
     </header>
 
     <main>
+        <figure class="shot">
+            <a href="assets/batty-agents.jpg"><img src="assets/batty-agents.jpg" alt="A Batty window with two Panes. On the left, an agent has been asked to run the tests. On the right, the tests have passed. The Bell Feed lists the finished command." width="1898" height="854"></a>
+            <figcaption>An agent runs the tests in a split, and the Bell Feed says when they finish. The agent shown is a demo script.</figcaption>
+        </figure>
+
         <section class="features">
             <div class="feature">
-                <h2>Sessions · Panes · Tabs</h2>
-                <p>One window. A sidebar of sessions, recursive horizontal and vertical splits, and tabs per pane with auto-derived titles.</p>
+                <h2>Run agents side by side</h2>
+                <p>Give each project its own Session in the sidebar. Split it into Panes and add Tabs, so agents, tests and shells share one window.</p>
             </div>
             <div class="feature">
-                <h2>Native AppKit performance</h2>
-                <p>libghostty under the hood. Metal-accelerated rendering, true-color, ligature-friendly. No web view, no bridge tax.</p>
+                <h2>Know when one needs you</h2>
+                <p>When an agent rings the bell or sends a notification in a Tab you aren't looking at, its Session shows a badge and the Bell Feed lists it. Click the entry to go to that Tab.</p>
             </div>
             <div class="feature">
-                <h2>Bell Feed</h2>
-                <p>Every BEL and OSC 9 lands in a unified feed. Click an entry to jump to the originating tab. Per-session mute when a long build gets noisy.</p>
+                <h2>Quit without stopping work</h2>
+                <p>Terminals keep running when Batty quits, crashes or updates, and Batty reconnects to them when it opens again. This is on by default, and you can turn it off in Settings.</p>
+            </div>
+            <div class="feature">
+                <h2>Use your other computers (Preview)</h2>
+                <p>Open terminals on another computer in Tabs beside your own. That computer runs <a href="https://belfry.sstools.co">Belfry</a>, a free companion server. Off until you turn it on in Settings. <a href="docs/remote-terminals.html">How it works</a></p>
+            </div>
+            <div class="feature">
+                <h2>Reopen a whole workspace</h2>
+                <p>Save a Session as a Project: its folder, layout, Tabs and startup commands. Opening the Project brings them back. Batty asks before it runs the commands for the first time.</p>
+            </div>
+            <div class="feature">
+                <h2>Let agents set up their own workspace</h2>
+                <p>With the optional command-line tool or MCP server, an agent can open Panes, run tests where you can watch and notify you when they finish. <a href="docs/index.html">Read the Docs</a></p>
             </div>
         </section>
 
         <section class="why">
             <h2>Why Batty?</h2>
             <p>
-                Ghostty's terminal engine is fast and faithful. tmux's structure
-                (sessions, splits, multiple windows of work) is unbeatable for
-                day-to-day terminal use. Batty pairs the two in a native macOS
-                shell — no tmux required, no web UI, no compromise on what a
-                terminal feels like.
+                <strong>Your terminals run on your computers.</strong> Batty has no
+                account and no cloud service of its own. Agents work in your own
+                shells, with your own tools and files. The agents still talk to
+                their own providers.
             </p>
             <p>
-                If you've been hopping between Terminal.app, iTerm2, and tmux:
-                Batty is the third one you'd build if you had time.
+                <strong>It's a real Mac app.</strong> It has Mac menus, keyboard
+                shortcuts, notifications and a Settings window. Ghostty's engine
+                draws the terminals, not a web view.
             </p>
             <p>
-                Coding agents running in a Batty Pane can drive it too, from the
-                <code>batty</code> command or its MCP server. See the <a href="docs/index.html">Docs</a>.
+                <strong>You don't need tmux.</strong> Sessions, splits, Tabs and
+                terminals that outlive the app are built in.
             </p>
         </section>
 
         <section id="download" class="download">
             <h2>Download</h2>
             <p>
-                Direct DMG download below. Signed and notarized for Gatekeeper.
-                Updates are delivered via <a href="https://sparkle-project.org/">Sparkle</a>
-                — the app polls <a href="appcast.xml">appcast.xml</a> and prompts
-                when a new build is available.
+                Batty is signed and notarized. It checks for updates with
+                <a href="https://sparkle-project.org/">Sparkle</a> and tells you
+                when there is a new version. <a href="privacy.html">Privacy</a>
+                lists every connection it makes.
             </p>
             <p>
                 Pick a terminal background from the hosted <a href="backgrounds.html">Background Sets</a>,
@@ -91,8 +114,8 @@
         <section class="open-source">
             <h2>Open source</h2>
             <p>
-                Source on <a href="https://github.com/brennanMKE/Batty">GitHub</a>.
-                Built in the open under MIT. Issues and PRs welcome.
+                The source is on <a href="https://github.com/brennanMKE/Batty">GitHub</a>
+                under the MIT License. Issues and pull requests are welcome.
             </p>
         </section>
     </main>
