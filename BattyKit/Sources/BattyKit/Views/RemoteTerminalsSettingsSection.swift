@@ -162,6 +162,9 @@ struct RemoteServersList: View {
                 linkPolicy: RemoteServersModel.offersLinkRequests(row)
                     ? Binding(get: { servers.linkPolicy(pin: row.pin) }, set: { servers.setLinkPolicy($0, pin: row.pin) })
                     : nil,
+                programPolicy: RemoteServersModel.offersProgramRequests(row)
+                    ? Binding(get: { servers.programPolicy(pin: row.pin) }, set: { servers.setProgramPolicy($0, pin: row.pin) })
+                    : nil,
                 onRemove: { removing = row }
             )
         }
@@ -309,6 +312,8 @@ private struct RemoteServerRow: View {
     let onSignOut: () -> Void
     /// Set only for a server that lists `open/1`.
     let linkPolicy: Binding<RemoteHostRequestPolicy>?
+    /// Set only when the server and this Batty both list `batty/1`.
+    let programPolicy: Binding<RemoteProgramRequestPolicy>?
     let onRemove: () -> Void
 
     var body: some View {
@@ -356,6 +361,17 @@ private struct RemoteServerRow: View {
                     .fixedSize()
                     .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).links")
                     Text("When a program in a remote terminal on this server opens a web link, Batty can open it in this Mac's browser.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let programPolicy {
+                    Picker("Requests from programs", selection: programPolicy) {
+                        Text("Ask First").tag(RemoteProgramRequestPolicy.ask)
+                        Text("Never").tag(RemoteProgramRequestPolicy.never)
+                    }
+                    .fixedSize()
+                    .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).requests")
+                    Text("Programs in terminals on this server can ask Batty to change their Session or save it as a Project. Batty asks you each time. Without asking, they can read their Session's name and layout and send notifications. Never declines everything.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

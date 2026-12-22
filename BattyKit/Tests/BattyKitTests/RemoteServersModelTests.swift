@@ -1,5 +1,6 @@
 // RemoteServersModelTests.swift
 
+import BattyChannelCore
 @testable import BattyKit
 import BattyXPCCore
 import BelfryProtocol
@@ -167,9 +168,40 @@ struct RemoteServersModelTests {
         RemoteHostRequestPolicyStore.setPolicy(.ask, kind: .openLink, pin: "aa11", defaults: d)
         let model = model()
         await model.reload()
+        model.setProgramPolicy(.never, pin: "bb22")
+        model.setProgramPolicy(.never, pin: "aa11")
         await model.remove(pin: "bb22")
         #expect(RemoteHostRequestPolicyStore.policy(.openLink, pin: "bb22", defaults: d) == .default)
         #expect(RemoteHostRequestPolicyStore.policy(.openLink, pin: "aa11", defaults: d) == .ask)
+        #expect(RemoteHostRequestPolicyStore.programPolicy(pin: "bb22", defaults: d) == .ask)
+        #expect(model.programPolicy(pin: "bb22") == .ask)
+        #expect(RemoteHostRequestPolicyStore.programPolicy(pin: "aa11", defaults: d) == .never)
+        #expect(model.programPolicy(pin: "aa11") == .never)
+    }
+
+    private static func row(capabilities: [String]?) -> RemoteServersModel.Row {
+        RemoteServersModel.Row(pin: "aa11", shortName: "gordon", advertisedName: "gordon",
+                               details: capabilities.map { GatewayServerDetails(serverVersion: "0.3.0", platform: nil, capabilities: $0, learnedAt: date) })
+    }
+
+    @Test func programRequestsRowNeedsBothSidesToListBatty1() {
+        let both = ["open/1", ChannelLimits.token]
+        #expect(RemoteServersModel.offersProgramRequests(Self.row(capabilities: both), accepted: both))
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: both), accepted: ["open/1"]))
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1"]), accepted: both))
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: nil), accepted: both))
+    }
+
+    @Test func programRequestsRowIsHiddenUntilBattyAcceptsBatty1() {
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1", ChannelLimits.token])))
+    }
+
+    @Test func setProgramPolicyStoresForThatPin() {
+        let model = model()
+        model.setProgramPolicy(.never, pin: "aa11")
+        #expect(model.programPolicy(pin: "aa11") == .never)
+        #expect(RemoteHostRequestPolicyStore.programPolicy(pin: "aa11", defaults: testDefaults.defaults) == .never)
+        #expect(model.programPolicy(pin: "bb22") == .ask)
     }
 
     @Test func linkPolicyPickerOnlyForAServerListingOpen1() {

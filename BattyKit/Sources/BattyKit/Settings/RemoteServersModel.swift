@@ -1,5 +1,6 @@
 // RemoteServersModel.swift
 
+import BattyChannelCore
 import BattyXPCCore
 import BelfryProtocol
 import Foundation
@@ -268,6 +269,7 @@ final class RemoteServersModel {
             checkResults[pin] = nil
             RemoteHostRequestPolicyStore.removeAll(pin: pin, defaults: defaults)
             linkPolicyChanges.removeValue(forKey: pin)
+            programPolicyChanges.removeValue(forKey: pin)
         } catch {
             loadError = Self.message(for: error, call: .remove(pin: pin), serverName: shortName(pin: pin))
             return
@@ -306,6 +308,28 @@ final class RemoteServersModel {
     /// Whether the server can ask this Mac to open links (Belfry `open/1`).
     nonisolated static func offersLinkRequests(_ row: Row) -> Bool {
         row.details?.capabilities?.contains(ServerCapability.openLink) ?? false
+    }
+
+    /// Set policies, so the picker redraws; reads fall back to the store.
+    private(set) var programPolicyChanges: [String: RemoteProgramRequestPolicy] = [:]
+
+    /// What Batty does with requests from programs on server `pin`.
+    func programPolicy(pin: String) -> RemoteProgramRequestPolicy {
+        programPolicyChanges[pin] ?? RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: defaults)
+    }
+
+    /// Call from the picker's setter only.
+    func setProgramPolicy(_ policy: RemoteProgramRequestPolicy, pin: String) {
+        RemoteHostRequestPolicyStore.setProgramPolicy(policy, pin: pin, defaults: defaults)
+        if programPolicyChanges[pin] != policy { programPolicyChanges[pin] = policy }
+    }
+
+    /// Whether programs on the server can send this Batty requests: both sides must list
+    /// `batty/1`, or the setting would do nothing.
+    nonisolated static func offersProgramRequests(
+        _ row: Row, accepted: [String] = RemoteTerminalBridge.controllerAdvertisement.accepts
+    ) -> Bool {
+        accepted.contains(ChannelLimits.token) && row.details?.capabilities?.contains(ChannelLimits.token) ?? false
     }
 
     private func publishDefault() {
