@@ -20,6 +20,11 @@ extension AppStateStore {
         guard session.projectID != project.id else { return session }
         let resolution = project.tabImages.isEmpty ? (project: project, cachedDigests: Set<String>()) : resolveTabImages(of: project)
         window.applyProjectIdentity(project, to: session)
+        // Both described the Project the Session came from, if any.
+        session.remoteOverride = nil
+        session.remoteHome = nil
+        refreshRemoteHomes()
+        if project.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
         seedProjectBackground(project, on: session)
         recordStartupCommands(of: session, source: source, saved: project)
         let waiting = applyLinkedSlotBackgrounds(resolution.project, source: source, to: session)

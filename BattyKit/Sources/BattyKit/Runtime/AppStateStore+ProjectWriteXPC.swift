@@ -53,17 +53,21 @@ extension AppStateStore {
             guard let sessionID = id ?? request.callerSessionID ?? focusedSessionIDFallback(), let session = session(id: sessionID) else {
                 return .failure("unknown session id")
             }
-            let draft = SaveSessionAsProject.draft(for: session, destination: stored.map { .update($0.id) } ?? .newProject, store: self)
-            sessionSource = draft.sessionSource
             if var kept = stored {
+                let target = session.projectID == kept.id ? kept : Self.placed(kept, by: request, server: remoteServer)
+                let draft = SaveSessionAsProject.draft(for: session, onto: target, store: self)
+                sessionSource = draft.sessionSource
                 kept.layout = draft.makeProject().layout
                 base = kept
             } else {
+                let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: self)
+                sessionSource = draft.sessionSource
                 base = draft.makeProject()
                 base.isShared = false
                 base.approvedCommandsHash = nil
                 rootNeedsChoosing = draft.rootNeedsChoosing && request.rootPath == nil
                 captureNotes = draft.captureNotes
+                if remoteServer != nil { captureNotes[.remoteServer] = nil }
             }
         } else if let stored {
             base = stored
@@ -179,6 +183,15 @@ extension AppStateStore {
             created: stored == nil, warnings: warnings, appliesOnNextOpen: appliesOnNextOpen,
             look: projectLooksBuilder()(saved), remote: remote.remote, opensOn: opensOn,
             shared: saved.isShared))
+    }
+
+    /// `project` with the root and remote `request` gives it, which is where a
+    /// layout captured from another Project's Session will open. An invalid
+    /// option is ignored here; the write reports it.
+    private static func placed(_ project: Project, by request: ProjectWriteRequest, server: RemoteServerRef?) -> Project {
+        var placed = project
+        if let root = request.rootPath, root.hasPrefix("/") { placed.rootPath = Project.standardizedRoot(root) }
+        return (try? ProjectWriteBuilder.applyRemote(request, server: server, to: placed, creating: false, home: NSHomeDirectory())) ?? placed
     }
 
     private static func lines(_ messages: [ProjectEditorField: String]) -> [String] {

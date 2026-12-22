@@ -22,5 +22,14 @@
                 <code>batty server</code>, <code>batty status</code> and <code>batty ping</code> still work.
                 <code>batty capabilities</code> says which commands work there, and Batty's MCP server lists only those
                 tools. (#1039)</li>
+                <li><strong>Save Session as Project fills in the server.</strong> When every terminal in a Session was on one
+                Paired Server, the saved Project still opened local shells unless you set the server by hand. The Project
+                Editor now starts with the server, the folder your Tabs share there and <strong>Open on</strong> filled in,
+                and Panes that read that server are kept. If the Session has terminals on more than one computer, no server is
+                filled in and the editor says why. After you save, ⌘T in that Session opens new Tabs on the server.
+                <code>batty project create --from-session</code> does the same. (#1038)</li>
+                <li><strong><code>batty project edit --from-session</code> keeps the right folders.</strong> From a Session
+                that wasn't opened from that Project, Tab folders were measured from the Session's first Tab instead of the
+                Project's root folder, so Tabs could reopen in the wrong place. (#1038)</li>
             </ul>
         </article>

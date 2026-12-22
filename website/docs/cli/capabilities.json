@@ -2284,7 +2284,7 @@
           "opens-on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Where the Project's terminals open: this-mac (default) or remote (needs a remote).",
+            "description" : "Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.",
             "enum" : [
               "this-mac",
               "remote"
@@ -2336,7 +2336,7 @@
           "remote-root" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative.",
+            "description" : "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative or, on create from a Session whose terminals are all on one paired server, its folder there.",
             "names" : [
               "--remote-root"
             ],
@@ -2790,7 +2790,7 @@
           "opens-on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Where the Project's terminals open: this-mac (default) or remote (needs a remote).",
+            "description" : "Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.",
             "enum" : [
               "this-mac",
               "remote"
@@ -2842,7 +2842,7 @@
           "remote-root" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative.",
+            "description" : "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative or, on create from a Session whose terminals are all on one paired server, its folder there.",
             "names" : [
               "--remote-root"
             ],

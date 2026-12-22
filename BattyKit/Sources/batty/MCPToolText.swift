@@ -83,6 +83,8 @@ nonisolated enum MCPToolText {
             "symbol-name": "Any SF Symbol name (e.g. hammer.fill); an unknown one saves with a warning and shows a folder.",
             "startup-command": "One command per terminal Tab, in slot order; the user approves them at first open.",
             "opacity": "Image opacity in percent; a first image gets 30, less for a dark image under a light Theme. Needs an image.",
+            "remote-root": "The Project's folder on that server, as typed: ~/… (the server's home) or absolute. Defaults to `path` ~-relative; from a Session all on one server, its folder.",
+            "opens-on": "Where terminals open; remote needs a remote. Defaults to this-mac; from a Session all on one server, remote.",
             "shared": "Sync to the user's other Macs through iCloud; only if asked.",
             "color": "", "theme-dark": "", "theme-light": "",
         ],
