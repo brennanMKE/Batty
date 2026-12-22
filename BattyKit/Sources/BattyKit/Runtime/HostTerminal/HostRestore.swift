@@ -121,6 +121,7 @@ final class HostRestoreCoordinator {
         for placement in plan.placements {
             guard let pane = store.windows.lazy.flatMap({ $0.sessions }).lazy.flatMap({ $0.tree.allPanes }).first(where: { $0.id == placement.paneID }) else { continue }
             let tab = TabRuntime(id: placement.tabID, hostBridgeFactory: .restoring(client))
+            tab.startupCommandRecord = .unsure
             pane.adoptRestoredTab(tab)
             tab.hostBridge?.resolveRestore(.attach)
         }

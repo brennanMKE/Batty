@@ -215,4 +215,7 @@ struct ProjectSessionSource: Equatable {
     let sessionID: UUID
     let paneIDs: [Int: UUID]
     let tabIDs: [Int: [UUID]]
+    /// The Project Editor removed a Tab, changed a Pane's kind or changed the
+    /// preset, so equal counts no longer mean the same Tabs.
+    var layoutRestructured = false
 }

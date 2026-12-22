@@ -21,6 +21,7 @@ enum ProjectEditorField: Hashable {
     case paneBackground(slot: Int)
     case theme
     case remoteFolder
+    case startupCommands
 }
 
 /// A move away from the current draft that the unsaved-changes question
@@ -114,9 +115,9 @@ final class ProjectEditorViewModel {
     /// and as stored after it, after every `save()` that wrote, so open
     /// Sessions can follow the changed fields. Runs from the save action.
     @ObservationIgnored var projectSaved: @MainActor (_ previous: Project?, _ saved: Project) -> Void = { _, _ in }
-    /// Called after `projectSaved` when the saved draft was captured from a
+    /// Called instead of `projectSaved` when the saved draft was captured from a
     /// Session, so that Session becomes a Session of the Project. Runs from the save action.
-    @ObservationIgnored var sessionSourceSaved: @MainActor (_ source: ProjectSessionSource, _ saved: Project) -> Void = { _, _ in }
+    @ObservationIgnored var sessionSourceSaved: @MainActor (_ source: ProjectSessionSource, _ previous: Project?, _ saved: Project) -> Void = { _, _, _ in }
     /// Brings the editor window front so a quit question is visible. False
     /// when the window cannot show one, for example because a sheet is
     /// already up on it.
@@ -522,8 +523,9 @@ final class ProjectEditorViewModel {
     func validate() -> ProjectEditorValidation {
         guard let draft else { return ProjectEditorValidation() }
         let projectPath = draft.background?.imagePath
-        return ProjectValidator.validate(
-            draft.makeProject(),
+        let project = draft.makeProject()
+        var result = ProjectValidator.validate(
+            project,
             others: store.projects,
             rootNeedsChoosing: draft.rootNeedsChoosing,
             directoryExists: directoryExists,
@@ -533,6 +535,26 @@ final class ProjectEditorViewModel {
             captureNotes: draft.captureNotes,
             flags: featureFlags,
             remoteGateOpen: remoteGateOpen())
+        result.warnings[.startupCommands] = missingCommandsWarning(project)
+        return result
+    }
+
+    /// For Update Project: the stored commands the Session's capture didn't
+    /// have and the draft still doesn't. One the user clears here was in the
+    /// capture, so it isn't reported.
+    private func missingCommandsWarning(_ project: Project) -> String? {
+        guard isHandedInDraft, let baseline, let stored = store.project(id: project.id) else { return nil }
+        // Save takes a synced layout over one that wasn't edited.
+        if project.layout == handInStored?.layout { return nil }
+        var stillMissing = stored.startupCommands(missingFrom: project.layout).map(\.command)
+        let missing = stored.startupCommands(missingFrom: baseline.layout).map(\.command).filter { command in
+            guard let index = stillMissing.firstIndex(of: command) else { return false }
+            stillMissing.remove(at: index)
+            return true
+        }
+        guard !missing.isEmpty else { return nil }
+        let list = missing.map { "\u{201C}\($0.components(separatedBy: .newlines).joined(separator: " "))\u{201D}" }.joined(separator: ", ")
+        return String(localized: "Saving removes startup commands that aren't on any Tab here: \(list). To keep one, type it into its Tab.", comment: "Project Editor warning for Update Project; the argument lists the commands in quotes")
     }
 
     static func commandProblem(_ command: String) -> String? {
@@ -821,6 +843,7 @@ final class ProjectEditorViewModel {
         var layout = ProjectLayout.preset(preset, kinds: kept.map(\.kind))
         layout.root = layout.root.withPanes(kept)
         self.draft?.layout = layout
+        self.draft?.sessionSource?.layoutRestructured = true
         self.draft?.captureNotes = [:]
         stash = stash.filter { $0.key < newCount }
         tabIdentities = [:]
@@ -887,6 +910,7 @@ final class ProjectEditorViewModel {
         let slot = selectedSlot
         tabIdentities[slot] = nil
         draft?.captureNotes = [:]
+        draft?.sessionSource?.layoutRestructured = true
         stash[slot, default: [:]][pane.kind] = pane
         let replacement = stash[slot]?[kind] ?? (kind == .terminal ? .terminal() : ProjectPane(kind: kind))
         updateSelectedPane { $0 = replacement }
@@ -906,6 +930,7 @@ final class ProjectEditorViewModel {
         ids.remove(at: index)
         tabIdentities[selectedSlot] = ids
         draft?.captureNotes = [:]
+        draft?.sessionSource?.layoutRestructured = true
         updateSelectedPane { $0.tabs.remove(at: index) }
     }
 
@@ -1023,7 +1048,7 @@ final class ProjectEditorViewModel {
     @discardableResult
     func save() -> Project? {
         guard let draft else { return nil }
-        let source = draft.sessionSource
+        var source = draft.sessionSource
         guard validationIssues.isEmpty else {
             saveError = String(localized: "Fix the highlighted fields before saving.", comment: "Project Editor")
             return nil
@@ -1039,7 +1064,11 @@ final class ProjectEditorViewModel {
             project.lastOpenedAt = current.lastOpenedAt
             if draft.isShared == baseline?.isShared { project.isShared = current.isShared }
             if let rebaseBase = isHandedInDraft ? handInStored : baseline {
+                let captured = project.layout
                 Self.keepSyncedFields(of: current, notEditedFrom: rebaseBase, in: &project)
+                // The saved layout is another Mac's, not this Session's; its
+                // Tabs were brought up to date when it arrived.
+                if project.layout != captured { source = nil }
             }
         }
         do {
@@ -1059,8 +1088,7 @@ final class ProjectEditorViewModel {
         let slot = selectedSlot
         load(stored)
         selectedSlot = min(slot, max(stored.layout.paneCount - 1, 0))
-        projectSaved(previous, stored)
-        if let source { sessionSourceSaved(source, stored) }
+        if let source { sessionSourceSaved(source, previous, stored) } else { projectSaved(previous, stored) }
         return stored
     }
 

@@ -7,6 +7,14 @@ import Foundation
 import GhosttyTerminal
 import Observation
 
+enum StartupCommandRecord {
+    case sure
+    /// Restored from a layout file that didn't record commands.
+    case notRecorded
+    /// The Project changed in a way that no longer says which saved Tab this is.
+    case unsure
+}
+
 @Observable
 public final class TabRuntime: Identifiable {
     static let appBundleIdentifier: String? = Bundle.main.bundleIdentifier
@@ -104,11 +112,13 @@ public final class TabRuntime: Identifiable {
     /// so a Project save can tell an inherited value from the user's.
     @ObservationIgnored var projectBackgroundSeed: ProjectBackgroundSeed?
 
-    /// The startup command the Project opened this Tab with, so Update Project
-    /// keeps it on this Tab wherever it moves. New, duplicated and split Tabs
-    /// have none.
+    /// The startup command this Tab's Project has saved for it, so Update
+    /// Project keeps it on this Tab wherever it moves. Setting it types
+    /// nothing. New, duplicated and split Tabs have none.
     @ObservationIgnored
     public internal(set) var projectStartupCommand: String?
+    /// How far `projectStartupCommand` can be trusted, nil included.
+    @ObservationIgnored var startupCommandRecord = StartupCommandRecord.sure
 
     /// Observation-tracked mirror of `terminal.workingDirectory`. That
     /// property is Combine `@Published` on an `ObservableObject`

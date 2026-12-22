@@ -27,10 +27,11 @@ extension AppStateStore {
     /// still showing the value the Project gave it. A level the user changed
     /// keeps its value. A save that changes the layout's shape clears the
     /// seeds instead, because indexes can't say which level moved. Returns
-    /// whether any level is now waiting for an image.
-    func applyProjectSlotBackgrounds(previous: Project, saved: Project, to session: SessionRuntime) -> Bool {
+    /// whether any level is now waiting for an image. `placesAreFresh` when
+    /// the seeds already name places in `saved` (`refreshProjectPlaces`).
+    func applyProjectSlotBackgrounds(previous: Project, saved: Project, to session: SessionRuntime, placesAreFresh: Bool = false) -> Bool {
         let panes = session.tree.allPanes
-        guard previous.layout.hasSameBackgroundSlots(as: saved.layout) else {
+        guard placesAreFresh || previous.layout.hasSameBackgroundSlots(as: saved.layout) else {
             for pane in panes {
                 pane.projectBackgroundSeed = nil
                 for tab in pane.tabs { tab.projectBackgroundSeed = nil }

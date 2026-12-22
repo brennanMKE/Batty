@@ -1,0 +1,214 @@
+// AppStateStore+ProjectStartupCommands.swift
+
+import Foundation
+
+/// Keeps each open Tab's record of its saved startup command current. Nothing
+/// here types a command or touches an approval.
+extension AppStateStore {
+    /// At launch: a Tab takes the command saved at the place it opened at when
+    /// it is still there under the same title and nothing says the saved Tabs
+    /// moved. That settles Tabs from a layout file without commands, and a
+    /// Project changed while Batty was closed. A file without commands may also
+    /// lack those places; its Tabs are then settled when the whole layout
+    /// matches the saved one. Any other Tab whose record
+    /// disagrees with the Project is unsure; it is never given a guess.
+    func settleRestoredStartupCommands(of session: SessionRuntime, from project: Project) {
+        let slots = project.layout.panes
+        func saved(_ tab: TabRuntime) -> ProjectTab? {
+            guard let seed = tab.projectBackgroundSeed, let index = seed.tab, slots.indices.contains(seed.slot) else { return nil }
+            let tabs = slots[seed.slot].tabs
+            return tabs.indices.contains(index) ? tabs[index] : nil
+        }
+        let live = session.tree.allPanes.filter { $0.kind == .terminal }.flatMap(\.tabs)
+        let open = live.filter { tab in
+            switch tab.startupCommandRecord {
+            case .sure: tab.projectBackgroundSeed != nil && saved(tab)?.commandText != StartupCommandText.normalized(tab.projectStartupCommand)
+            case .notRecorded: true
+            case .unsure: false
+            }
+        }
+        guard !open.isEmpty else { return }
+        let captured = SessionProjectCapture.capture(
+            session: session, root: project.rootPath,
+            remote: session.remoteOverride ?? (project.opensRemotely ? project.remote : nil))
+        let capturedPanes = captured.layout.panes
+        let savedTabs = slots.flatMap(\.tabs)
+        let recorded = live.map { (id: $0.id, command: StartupCommandText.normalized($0.projectStartupCommand)) }
+
+        func settled(_ tab: TabRuntime) -> ProjectTab? {
+            guard let candidate = saved(tab), let seed = tab.projectBackgroundSeed, let index = seed.tab,
+                  let ids = captured.tabIDs[seed.slot], ids.indices.contains(index), ids[index] == tab.id
+            else { return nil }
+            let now = capturedPanes[seed.slot].tabs[index]
+            guard StartupCommandText.normalized(now.title) == StartupCommandText.normalized(candidate.title) else { return nil }
+            // A note means the folder isn't known relative to the root.
+            if captured.notes[.tabDirectory(slot: seed.slot, tab: index)] == nil, now.workingDirectory != candidate.workingDirectory,
+               savedTabs.contains(where: { $0.workingDirectory == now.workingDirectory }) { return nil }
+            if let command = candidate.commandText, recorded.contains(where: { $0.id != tab.id && $0.command == command }) { return nil }
+            if let own = StartupCommandText.normalized(tab.projectStartupCommand), savedTabs.contains(where: { $0.commandText == own }) { return nil }
+            return candidate
+        }
+        let everyFolderIsKnown = !captured.notes.keys.contains { if case .tabDirectory = $0 { true } else { false } }
+        let wholeLayoutMatches = everyFolderIsKnown && live.allSatisfy { $0.startupCommandRecord == .notRecorded }
+            && SessionProjectCapture.shape(of: captured.layout.root) == SessionProjectCapture.shape(of: project.layout.root)
+            && captured.layout.hasSameBackgroundSlots(as: project.layout)
+            && zip(capturedPanes.flatMap(\.tabs), savedTabs).allSatisfy { $0.isSamePlace(as: $1) }
+        func settledByLayout(_ tab: TabRuntime) -> ProjectTab? {
+            guard wholeLayoutMatches,
+                  let (slot, ids) = captured.tabIDs.first(where: { $0.value.contains(tab.id) }), let index = ids.firstIndex(of: tab.id)
+            else { return nil }
+            let candidate = slots[slot].tabs[index]
+            // Tabs that look alike may have been swapped.
+            return savedTabs.allSatisfy { !$0.isSamePlace(as: candidate) || $0.commandText == candidate.commandText } ? candidate : nil
+        }
+        for (tab, match) in open.map({ ($0, settled($0) ?? settledByLayout($0)) }) {
+            if let match {
+                tab.projectStartupCommand = match.startupCommand
+                tab.startupCommandRecord = .sure
+            } else if tab.startupCommandRecord == .sure {
+                tab.startupCommandRecord = .unsure
+            }
+        }
+    }
+
+    /// After a save captured from `session`: each Tab takes the command saved
+    /// for it. Returns false, leaving every Tab unsure, when the layout was
+    /// restructured in the Project Editor or the Session changed since.
+    @discardableResult
+    func recordStartupCommands(of session: SessionRuntime, source: ProjectSessionSource, saved: Project) -> Bool {
+        guard !source.layoutRestructured, let matched = matchedSlots(of: session, source: source, layout: saved.layout) else {
+            markStartupCommandsUnsure(of: session)
+            return false
+        }
+        let slots = saved.layout.panes
+        for (slot, _, tabs) in matched {
+            for (index, tab) in tabs.enumerated() {
+                tab.projectStartupCommand = slots[slot].tabs[index].startupCommand
+                tab.startupCommandRecord = .sure
+            }
+        }
+        return true
+    }
+
+    /// `recordStartupCommands`, and points each Pane's and Tab's seed at its
+    /// place in the saved layout, keeping the background value it was given.
+    func refreshProjectPlaces(of session: SessionRuntime, source: ProjectSessionSource, saved: Project) -> Bool {
+        guard recordStartupCommands(of: session, source: source, saved: saved),
+              let matched = matchedSlots(of: session, source: source, layout: saved.layout)
+        else { return false }
+        for (slot, pane, tabs) in matched {
+            pane.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: nil, value: pane.projectBackgroundSeed?.value)
+            for (index, tab) in tabs.enumerated() {
+                tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: index, value: tab.projectBackgroundSeed?.value)
+            }
+        }
+        return true
+    }
+
+    /// After a save `session` wasn't the source of, or a synced change: a Tab
+    /// follows an edit of its saved command only when the saved Tab was edited
+    /// in place. Anything that may be a move leaves the Tab's command as it
+    /// was, unsure.
+    func updateStartupCommands(of session: SessionRuntime, previous: ProjectLayout, saved: ProjectLayout) {
+        guard previous.root != saved.root else { return }
+        guard previous.hasSameBackgroundSlots(as: saved) else { return markStartupCommandsUnsure(of: session) }
+        let old = previous.panes.flatMap(\.tabs)
+        let new = saved.panes.flatMap(\.tabs)
+        let starts = previous.panes.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1.tabs.count) }
+
+        func editedInPlace(_ index: Int) -> Bool {
+            let (from, to) = (old[index], new[index])
+            guard from.isSamePlace(as: to) || !(new.contains { $0.isSamePlace(as: from) } || old.contains { $0.isSamePlace(as: to) }) else { return false }
+            guard from.commandText != to.commandText else { return true }
+            // The new command left another Tab, or the old one arrived on another.
+            return !old.indices.contains { other in
+                guard old[other].commandText != new[other].commandText, other != index else { return false }
+                return (to.commandText != nil && old[other].commandText == to.commandText)
+                    || (from.commandText != nil && new[other].commandText == from.commandText)
+            }
+        }
+        for tab in session.tree.allPanes.flatMap(\.tabs) where tab.startupCommandRecord != .unsure {
+            guard let seed = tab.projectBackgroundSeed, let place = seed.tab else { continue }
+            guard previous.panes.indices.contains(seed.slot), previous.panes[seed.slot].tabs.indices.contains(place) else {
+                tab.startupCommandRecord = .unsure
+                continue
+            }
+            let index = starts[seed.slot] + place
+            guard editedInPlace(index) else {
+                tab.startupCommandRecord = .unsure
+                continue
+            }
+            guard tab.startupCommandRecord == .sure else { continue }
+            if StartupCommandText.normalized(tab.projectStartupCommand) == old[index].commandText {
+                tab.projectStartupCommand = new[index].startupCommand
+            } else {
+                tab.startupCommandRecord = .unsure
+            }
+        }
+    }
+
+    /// `captured` without the commands an unsure Tab of `session` remembers but
+    /// its Project no longer has: the user cleared or changed them, and saving
+    /// one back could match the old approval. When more unsure Tabs hold a
+    /// command than the Project has left, none of them keeps it.
+    func droppingStaleStartupCommands(_ captured: SessionProjectCapture, of session: SessionRuntime) -> SessionProjectCapture {
+        guard let project = session.projectID.flatMap({ projectStore.project(id: $0) }) else { return captured }
+        let sure = Set(session.tree.allPanes.flatMap(\.tabs).filter { $0.startupCommandRecord == .sure }.map(\.id))
+        func isSure(_ slot: Int, _ index: Int) -> Bool { captured.tabIDs[slot].map { sure.contains($0[index]) } ?? true }
+        var spare: [String: Int] = [:]
+        for command in project.layout.panes.flatMap(\.tabs).compactMap(\.commandText) { spare[command, default: 0] += 1 }
+        for pane in captured.layout.panes {
+            for command in pane.tabs.compactMap(\.commandText) { spare[command, default: 0] -= 1 }
+        }
+        var result = captured
+        result.layout.root = captured.layout.root.mappingPanes { slot, pane in
+            var pane = pane
+            for index in pane.tabs.indices where !isSure(slot, index) {
+                if let command = pane.tabs[index].commandText, spare[command, default: 0] < 0 { pane.tabs[index].startupCommand = nil }
+            }
+            return pane
+        }
+        return result
+    }
+
+    private func markStartupCommandsUnsure(of session: SessionRuntime) {
+        for tab in session.tree.allPanes.flatMap(\.tabs) { tab.startupCommandRecord = .unsure }
+    }
+}
+
+enum StartupCommandText {
+    static func normalized(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
+extension ProjectTab {
+    var commandText: String? { StartupCommandText.normalized(startupCommand) }
+
+    func isSamePlace(as other: ProjectTab) -> Bool {
+        StartupCommandText.normalized(title) == StartupCommandText.normalized(other.title) && workingDirectory == other.workingDirectory
+    }
+}
+
+extension Project {
+    /// This Project's startup commands with no place in `layout`. Commands are
+    /// matched by text, so one that only moved isn't missing.
+    func startupCommands(missingFrom layout: ProjectLayout) -> [ProjectStartupCommand] {
+        let panes = layout.panes
+        var pool = panes.flatMap(\.tabs).compactMap(\.commandText)
+        func take(_ command: ProjectStartupCommand) -> Bool {
+            guard let index = pool.firstIndex(where: { $0 == StartupCommandText.normalized(command.command) }) else { return false }
+            pool.remove(at: index)
+            return true
+        }
+        // Of two equal commands, the one whose Tab still has it is kept.
+        let moved = startupCommands.filter { command in
+            guard panes.indices.contains(command.paneIndex), panes[command.paneIndex].tabs.indices.contains(command.tabIndex),
+                  panes[command.paneIndex].tabs[command.tabIndex].commandText == StartupCommandText.normalized(command.command)
+            else { return true }
+            return !take(command)
+        }
+        return moved.filter { !take($0) }
+    }
+}

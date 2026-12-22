@@ -30,10 +30,12 @@ enum SaveSessionAsProject {
     ) -> ProjectDraft {
         let projectStore = store.projectStore
         func capture(root: String?, remote: ProjectRemote? = nil) -> SessionProjectCapture {
-            if let gitDirectory {
-                return SessionProjectCapture.capture(session: session, root: root, remote: remote, gitDirectory: gitDirectory)
+            let captured = if let gitDirectory {
+                SessionProjectCapture.capture(session: session, root: root, remote: remote, gitDirectory: gitDirectory)
+            } else {
+                SessionProjectCapture.capture(session: session, root: root, remote: remote)
             }
-            return SessionProjectCapture.capture(session: session, root: root, remote: remote)
+            return store.droppingStaleStartupCommands(captured, of: session)
         }
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
             // A one-off Open on Server's Tabs are relative to its own root; the

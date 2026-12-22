@@ -1130,7 +1130,10 @@ struct SaveSessionAsProjectLinkTests {
             store: store.projectStore, initialSelection: nil, directoryExists: { _ in true },
             captureSession: capture, backgrounds: store.projectBackgrounds)
         model.projectSaved = { store.applyProjectSave(previous: $0, saved: $1, isDark: true) }
-        model.sessionSourceSaved = { store.linkSession($0, to: $1, isDark: true) }
+        model.sessionSourceSaved = {
+            store.applyProjectSave(previous: $1, saved: $2, source: $0, isDark: true)
+            store.linkSession($0, to: $2, isDark: true)
+        }
         return model
     }
 
