@@ -57,10 +57,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
                 guard let store else { return }
                 ProjectOpenPresenter.open(id: id, mode: .focusExistingOrOpen, in: store)
             },
-            captureSession: { [weak store] root in
-                guard let store, let session = store.defaultTargetWindow()?.selectedSession else { return nil }
-                return store.droppingStaleStartupCommands(SessionProjectCapture.capture(session: session, root: root), of: session)
-            },
+            copySession: Self.copySession(in: store),
             backgrounds: store.projectBackgrounds,
             imageLibrary: store.backgroundImages,
             appWideBackground: { [weak store] in store?.backgroundGate.settings() ?? .off },
@@ -70,6 +67,8 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
             featureFlags: store.featureFlags,
             remoteServers: { [weak store] in store?.remoteServerDirectory.servers ?? [] },
             remoteGateOpen: { [weak store] in store?.remoteTerminalsEnabled ?? false },
+            viewsReadServers: { [weak store] in store?.projectViewsReadServers ?? false },
+            isAnotherServer: { [weak store] pin in store?.isAnotherServer(pin: pin) ?? false },
             recentRemoteFolders: { [weak store] pin in
                 guard let defaults = store?.preferences else { return [] }
                 var folders = ServerFolderMemory.recentFolders(forPin: pin, defaults: defaults)
@@ -153,6 +152,14 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         model?.abandonQuit()
         model = nil
         store?.projectEditorDidClose()
+    }
+
+    /// The selected Session, read for the editor's draft.
+    static func copySession(in store: AppStateStore) -> @MainActor (ProjectDraft) -> SessionCopy? {
+        { [weak store] draft in
+            guard let store, let session = store.defaultTargetWindow()?.selectedSession else { return nil }
+            return SaveSessionAsProject.copy(of: session, into: draft, store: store)
+        }
     }
 
     static func connectSaves(of model: ProjectEditorViewModel, to store: AppStateStore) {

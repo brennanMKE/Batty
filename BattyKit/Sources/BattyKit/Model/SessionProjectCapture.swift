@@ -45,6 +45,8 @@ struct SessionProjectCapture: Equatable {
     }
     /// In Pane order.
     var leftOutViews: [LeftOutView] = []
+    /// Where each captured Tab and view was.
+    var origins = CaptureOrigins()
     /// The runtime Tab behind each captured Tab, by slot, for Terminal Panes.
     var tabIDs: [Int: [UUID]] = [:]
     /// The runtime Pane behind each slot.
@@ -120,6 +122,10 @@ struct SessionProjectCapture: Equatable {
         var notes: [ProjectEditorField: String] = [:]
         var tabIDs: [Int: [UUID]] = [:]
         var paneIDs: [Int: UUID] = [:]
+        var origins = CaptureOrigins()
+        origins.measuredFor = remote
+        // Taken as certain here; `ProjectValidator` words the notes again.
+        let opensIn = CaptureOrigins.Place(remote)
         var focusedSlot = 0
         var fractions: [[Double]] = []
         if let homeRootNote { notes[.root] = homeRootNote }
@@ -139,30 +145,24 @@ struct SessionProjectCapture: Equatable {
                 tabIDs[slot] = pane.tabs.map(\.id)
                 let tabs = pane.tabs.enumerated().map { index, tab -> ProjectTab in
                     var directory = "."
+                    let field = ProjectEditorField.tabDirectory(slot: slot, tab: index)
+                    let origin = CaptureOrigins.Place(tab.remote?.server)
+                    origins.tabs[slot, default: []].append(origin)
                     // In a Session of a Project that opens on a server, a
                     // remote Tab's folder is relative to the server folder.
                     if !servers.isEmpty, tab.isRemote {
-                        if let cwd = SessionTerminalHome.remoteFolder(of: tab), let relative = relativeServerPath(of: cwd, on: tab.remote?.server.pin) {
+                        let cwd = SessionTerminalHome.remoteFolder(of: tab)
+                        if let relative = cwd.flatMap({ relativeServerPath(of: $0, on: tab.remote?.server.pin) }) {
                             directory = relative
                         } else if servers.values.contains(where: { !$0.folder.isEmpty }) {
-                            notes[.tabDirectory(slot: slot, tab: index)] = remote == nil
-                                ? String(
-                                    localized: "This Tab was working in a folder on a server that could not be kept, so it is set to the root folder on this Mac. Choose a folder inside the root to change it.",
-                                    comment: "Project Editor: a captured remote Tab whose folder could not be kept, in a Project that opens on this Mac"
-                                )
-                                : String(
-                                    localized: "This Tab was working on another server or outside the Project's folder there, so it is set to that folder.",
-                                    comment: "Project Editor: a captured remote Tab whose folder is outside the Project's remote folder"
-                                )
+                            if cwd == nil { origins.unknownFolders.insert(field) }
+                            notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: cwd != nil)
                         }
                     } else if let cwd = workingDirectory(of: tab) {
                         if let relative = relativePath(of: cwd, in: root) {
                             directory = relative
                         } else {
-                            notes[.tabDirectory(slot: slot, tab: index)] = String(
-                                localized: "This Tab was working outside the root folder, so it is set to the root. Choose a folder inside the root to change it.",
-                                comment: "Project Editor: a captured Tab whose folder is outside the Project root"
-                            )
+                            notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: false)
                         }
                     }
                     let title = tab.titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -172,40 +172,29 @@ struct SessionProjectCapture: Equatable {
                 return ProjectPane(kind: .terminal, tabs: tabs, activeTab: active)
             case .gitStatus:
                 var repository: String?
-                if let server = pane.source.server, let path = gitDirectory(pane) {
-                    if let relative = relativeServerPath(of: path, on: server.pin) {
-                        repository = relative == "." ? nil : relative
-                    } else if remote == nil {
-                        notes[.repository(slot: slot)] = String(
-                            localized: "This view was showing a repository on a server that could not be kept, so it is set to the root folder on this Mac. Choose a folder inside the root to change it.",
-                            comment: "Project Editor: a captured server Git Status folder that could not be kept, in a Project that opens on this Mac"
-                        )
-                    } else if remote?.serverKeyHash == server.pin {
-                        notes[.repository(slot: slot)] = String(
-                            localized: "This view was showing a repository outside the Project's folder on the server, so it is set to that folder.",
-                            comment: "Project Editor: a captured server Git Status folder outside the Project's remote folder"
-                        )
+                let origin = CaptureOrigins.Place(pane.source.server)
+                origins.views[slot] = origin
+                if let path = gitDirectory(pane) {
+                    let server = pane.source.server
+                    let relative = if let server {
+                        relativeServerPath(of: path, on: server.pin)
                     } else {
-                        notes[.repository(slot: slot)] = String(
-                            localized: "This view was showing a repository on another server or outside the Project's folder there, so it is set to that folder.",
-                            comment: "Project Editor: a captured Git Status folder on a server the Project doesn't open on"
-                        )
+                        relativePath(of: Project.standardizedRoot(path), in: root)
                     }
-                } else if let path = gitDirectory(pane) {
-                    let standardized = Project.standardizedRoot(path)
-                    if let relative = relativePath(of: standardized, in: root) {
+                    if let relative {
                         repository = relative == "." ? nil : relative
                     } else {
-                        notes[.repository(slot: slot)] = String(
-                            localized: "This view was showing a repository outside the root folder, so it is set to the root. Choose a folder inside the root to change it.",
-                            comment: "Project Editor: a captured Git Status folder outside the Project root"
-                        )
+                        notes[.repository(slot: slot)] = CaptureText.resetView(from: origin, to: opensIn, isMeasured: server != nil, projectPin: remote?.serverKeyHash)
                     }
                 }
                 return ProjectPane(kind: .gitStatus, repositoryPath: repository)
-            case .processStatus, .systemMetrics, .lmStudioDashboard:
+            case .processStatus, .systemMetrics:
+                origins.views[slot] = CaptureOrigins.Place(pane.source.server)
+                return ProjectPane(kind: pane.kind)
+            case .lmStudioDashboard:
                 return ProjectPane(kind: pane.kind)
             case .logs:
+                origins.views[slot] = CaptureOrigins.Place(pane.source.server)
                 let restoring = pane.content as? RemoteViewRestoringPaneContent
                 let restoredSettings: LogsStreamSettings? = if case .logs(let settings)? = restoring?.restored.spec { settings } else { nil }
                 guard let settings = (pane.content as? LogsPaneContent)?.settings ?? restoredSettings else { return ProjectPane(kind: .logs) }
@@ -259,19 +248,23 @@ struct SessionProjectCapture: Equatable {
             tabIDs = Dictionary(uniqueKeysWithValues: tabIDs.map { (swap[$0.key] ?? $0.key, $0.value) })
             paneIDs = Dictionary(uniqueKeysWithValues: paneIDs.map { (swap[$0.key] ?? $0.key, $0.value) })
             focusedSlot = swap[focusedSlot] ?? focusedSlot
+            origins.tabs = Dictionary(uniqueKeysWithValues: origins.tabs.map { (swap[$0.key] ?? $0.key, $0.value) })
+            origins.views = Dictionary(uniqueKeysWithValues: origins.views.map { (swap[$0.key] ?? $0.key, $0.value) })
             // Column-major sizes are [columns], [left rows], [right rows]. A
             // row-major grid has one row split and the same column split in
             // each row, so the left column's rows and the column split carry.
             if fractions.count == 3 {
                 fractions = [fractions[1], fractions[0], fractions[0]]
             }
-            notes = Dictionary(uniqueKeysWithValues: notes.map { field, note in
+            func moved(_ field: ProjectEditorField) -> ProjectEditorField {
                 switch field {
-                case .tabDirectory(let slot, let tab): (.tabDirectory(slot: swap[slot] ?? slot, tab: tab), note)
-                case .repository(let slot): (.repository(slot: swap[slot] ?? slot), note)
-                default: (field, note)
+                case .tabDirectory(let slot, let tab): .tabDirectory(slot: swap[slot] ?? slot, tab: tab)
+                case .repository(let slot): .repository(slot: swap[slot] ?? slot)
+                default: field
                 }
-            })
+            }
+            notes = Dictionary(uniqueKeysWithValues: notes.map { (moved($0.key), $0.value) })
+            origins.unknownFolders = Set(origins.unknownFolders.map(moved))
         }
         return SessionProjectCapture(
             layout: ProjectLayout(
@@ -285,6 +278,7 @@ struct SessionProjectCapture: Equatable {
             color: session.sessionColor,
             notes: notes,
             leftOutViews: kept.leftOut,
+            origins: origins,
             tabIDs: tabIDs,
             paneIDs: paneIDs
         )
@@ -430,6 +424,7 @@ struct SessionProjectCapture: Equatable {
         )
         draft.captureNotes = notes
         draft.leftOutViews = leftOutViews
+        draft.captureOrigins = origins
         draft.rootNeedsChoosing = rootIsFallback
         return draft
     }
@@ -444,6 +439,7 @@ struct SessionProjectCapture: Equatable {
         draft.layout = layout
         draft.captureNotes = notes
         draft.leftOutViews = leftOutViews
+        draft.captureOrigins = origins
         return draft
     }
 }

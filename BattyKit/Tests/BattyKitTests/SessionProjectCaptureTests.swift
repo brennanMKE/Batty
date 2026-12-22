@@ -127,6 +127,22 @@ struct SessionProjectCaptureTopologyTests {
         #expect(!captured.notes.keys.contains(.tabDirectory(slot: 1, tab: 0)))
     }
 
+    @Test func originsFollowTheGridOrder() {
+        func serverPane(_ kind: PaneContentKind) -> SplitTreeNode {
+            .leaf(PaneRuntime(kind: kind, source: .server(RemoteServerRef(pin: "aa11", name: "gordon")), isSessionSelected: false, contentFactory: { _ in nil }))
+        }
+        let left = split(.vertical, terminals(1)[0], serverPane(.systemMetrics))
+        let right = split(.vertical, .leaf(pane(tabs: [tab("/elsewhere"), tab(root)])), .leaf(pane(.gitStatus)))
+        let remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv")
+        let captured = SessionProjectCapture.capture(
+            session: session(split(.horizontal, left, right)), root: root, homeDirectory: home, remote: remote, gitDirectory: { _ in "/elsewhere" })
+        #expect(captured.layout.preset == .twoByTwoGrid)
+        #expect(captured.layout.panes.map(\.kind) == [.terminal, .terminal, .systemMetrics, .gitStatus])
+        #expect(captured.origins == CaptureOrigins(
+            tabs: [0: [.thisMac], 1: [.thisMac, .thisMac]], views: [2: .server(pin: "aa11", name: "gordon"), 3: .thisMac], measuredFor: remote))
+        #expect(Set(captured.notes.keys) == [.tabDirectory(slot: 1, tab: 0), .repository(slot: 3)])
+    }
+
     @Test func aDifferentFourPaneNestIsStillCustom() {
         let leaf = terminals(4)
         let captured = capture(split(.horizontal, split(.vertical, leaf[0], leaf[1]), split(.vertical, leaf[2], split(.vertical, leaf[3], terminals(1)[0]))))

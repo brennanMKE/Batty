@@ -101,7 +101,9 @@ If **Keep terminals running when Batty quits** is on in **Settings › Advanced 
 
 With Remote Terminals on and a server paired, the Project Editor shows **Remote**, **Remote folder** and **Open on** under the root folder. Choose the server and the Project's folder there (`~` is the server's home), then **Open on: *server***.
 
-**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Remote** says so.
+**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Remote** says so. When you save a Session, a line under **Open on** says how many of its Tabs and views will open on another computer than the one they are on.
+
+**Copy from current Session** in the Project Editor does the same: if every terminal in the Session is on one Paired Server and the Project has no **Remote**, it also fills in **Remote**, **Remote folder** and **Open on**.
 
 - The Project's Tabs then open on that server, in the remote folder. Opening it again finds the same terminals if they are still running, and doesn't type their startup commands again.
 - A terminal someone else controls, or another Mac made, is observed. When another Mac made it, the Tab's context menu says which one and offers **Start My Own**: a new terminal on the server in the same folder, controlled from this Mac, with the Tab's startup command if this Mac would run it on open. The other Mac's terminal keeps running, and opening the Project again on this Mac reconnects to your own. If the server can't create it, the Tab keeps observing and the menu shows why.

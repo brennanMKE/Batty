@@ -53,6 +53,26 @@ struct RemoteProjectViewsTests {
         for pane in tree.allPanes where pane.kind != .terminal { pane.content?.tearDown() }
     }
 
+    @Test func theViewsGateMatchesWhatOpeningBuilds() throws {
+        let cases: [(name: String, flag: Bool, optIn: Bool, servers: [GatewayPairedServer]?, gate: ProjectViewsGate)] = [
+            ("flag off", false, true, [RemoteProjectFixture.gordon], .closed),
+            ("opt-in off", true, false, [RemoteProjectFixture.gordon], .closed),
+            ("opt-in off, not loaded", true, false, nil, .closed),
+            ("not loaded", true, true, nil, .waiting),
+            ("none paired", true, true, [], .closed),
+            ("paired", true, true, [RemoteProjectFixture.gordon], .open),
+        ]
+        for c in cases {
+            let f = try RemoteProjectFixture(optIn: c.optIn, remoteViews: c.flag, servers: c.servers)
+            defer { f.tearDown() }
+            let views = f.store.projectRemoteViews(for: .remote(server: Self.gordonRef, root: "/srv", localRoot: nil))
+            #expect(f.store.projectViewsGate == c.gate, "\(c.name)")
+            #expect(f.store.projectViewsReadServers == (views != nil), "\(c.name)")
+            #expect(views?.waitsForServers == (c.gate == .closed ? nil : c.gate == .waiting), "\(c.name)")
+            #expect(f.store.projectRemoteViews(for: .thisMac(root: "/srv")) == nil, "\(c.name)")
+        }
+    }
+
     // MARK: - Builder
 
     @Test func gitStatusReadsTheProjectFolderOnTheServer() throws {

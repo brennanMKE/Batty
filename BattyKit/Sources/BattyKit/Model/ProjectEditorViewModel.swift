@@ -22,6 +22,7 @@ enum ProjectEditorField: Hashable {
     case theme
     case remoteServer
     case remoteFolder
+    case opensOn
     case startupCommands
 }
 
@@ -106,10 +107,9 @@ final class ProjectEditorViewModel {
     @ObservationIgnored var openOnServer: (@MainActor (UUID) -> Void)?
     /// The Remote Terminals gate with a paired server: Open on Server is offered.
     @ObservationIgnored var onServerOffered: @MainActor () -> Bool = { false }
-    /// Reads the content window's selected Session as a capture, made
-    /// relative to the given root (nil derives one). Nil when there is no
-    /// Session. Called only from a button action.
-    @ObservationIgnored var captureSession: @MainActor (String?) -> SessionProjectCapture?
+    /// Reads the content window's selected Session for the given draft. Nil
+    /// when there is no Session. Called only from a button action.
+    @ObservationIgnored private let copySession: @MainActor (ProjectDraft) -> SessionCopy?
     /// Closes the editor window without asking.
     @ObservationIgnored var closeWindow: @MainActor () -> Void
     /// Called with the Project as stored before the save (nil for a new one)
@@ -143,6 +143,10 @@ final class ProjectEditorViewModel {
     @ObservationIgnored private let remoteServers: @MainActor () -> [RemoteServerRef]
     /// The Remote Terminals gate: the flag and the user's opt-in.
     @ObservationIgnored private let remoteGateOpen: @MainActor () -> Bool
+    /// Whether views read the server a Project opens on (`AppStateStore.projectViewsReadServers`).
+    @ObservationIgnored private let viewsReadServers: @MainActor () -> Bool
+    /// Whether the server with this pin is certainly not this Mac (`AppStateStore.isAnotherServer(pin:)`).
+    @ObservationIgnored private let isAnotherServer: @MainActor (String) -> Bool
     /// Folders used recently on a server (by pin), newest first.
     @ObservationIgnored private let recentRemoteFolders: @MainActor (String) -> [String]
 
@@ -178,6 +182,7 @@ final class ProjectEditorViewModel {
     @ObservationIgnored private var handInStored: Project?
     @ObservationIgnored private var nameIsAutoSuggested = false
 
+    /// `captureSession` stands in for `copySession`, with nothing to fill in.
     init(
         store: ProjectStore,
         initialSelection: UUID? = nil,
@@ -186,6 +191,7 @@ final class ProjectEditorViewModel {
         suggestName: @escaping @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:),
         openProject: @escaping @MainActor (UUID) -> Void = { _ in },
         captureSession: @escaping @MainActor (String?) -> SessionProjectCapture? = { _ in nil },
+        copySession: (@MainActor (ProjectDraft) -> SessionCopy?)? = nil,
         closeWindow: @escaping @MainActor () -> Void = {},
         backgrounds: ProjectBackgroundLibrary? = nil,
         imageLibrary: BackgroundImagesModel? = nil,
@@ -197,11 +203,15 @@ final class ProjectEditorViewModel {
         projectLoaded: @escaping @MainActor (Project) -> Void = { _ in },
         remoteServers: @escaping @MainActor () -> [RemoteServerRef] = { [] },
         remoteGateOpen: @escaping @MainActor () -> Bool = { false },
+        viewsReadServers: @escaping @MainActor () -> Bool = { false },
+        isAnotherServer: @escaping @MainActor (String) -> Bool = { _ in true },
         recentRemoteFolders: @escaping @MainActor (String) -> [String] = { _ in [] }
     ) {
         self.featureFlags = featureFlags
         self.remoteServers = remoteServers
         self.remoteGateOpen = remoteGateOpen
+        self.viewsReadServers = viewsReadServers
+        self.isAnotherServer = isAnotherServer
         self.recentRemoteFolders = recentRemoteFolders
         self.tabImageIdentity = tabImageIdentity
         self.projectLoaded = projectLoaded
@@ -215,7 +225,10 @@ final class ProjectEditorViewModel {
         self.defaultRoot = defaultRoot
         self.suggestName = suggestName
         self.openProject = openProject
-        self.captureSession = captureSession
+        self.copySession = copySession ?? { draft in
+            let root = ProjectDraft.normalizedRoot(draft.rootPath)
+            return captureSession(root.hasPrefix("/") ? root : nil).map { SessionCopy(capture: $0) }
+        }
         self.closeWindow = closeWindow
         if let project = initialSelection.flatMap({ store.project(id: $0) }) {
             load(project)
@@ -536,8 +549,11 @@ final class ProjectEditorViewModel {
                 path == projectPath ? backgroundImageState : tabImageStates[path] ?? .none
             },
             captureNotes: draft.captureNotes,
+            origins: draft.captureOrigins,
             flags: featureFlags,
-            remoteGateOpen: remoteGateOpen())
+            remoteGateOpen: remoteGateOpen(),
+            viewsReadServers: viewsReadServers(),
+            isAnotherServer: isAnotherServer)
         result.warnings[.startupCommands] = missingCommandsWarning(project)
         return result
     }
@@ -848,6 +864,7 @@ final class ProjectEditorViewModel {
         self.draft?.layout = layout
         self.draft?.sessionSource?.layoutRestructured = true
         self.draft?.captureNotes = [:]
+        self.draft?.captureOrigins = CaptureOrigins()
         stash = stash.filter { $0.key < newCount }
         tabIdentities = [:]
         selectedSlot = min(selectedSlot, newCount - 1)
@@ -861,22 +878,28 @@ final class ProjectEditorViewModel {
         guard draft != nil else { return }
         draft?.layout = layout
         draft?.captureNotes = [:]
+        draft?.captureOrigins = CaptureOrigins()
+        layoutReplaced()
+    }
+
+    private func layoutReplaced() {
         stash = [:]
         tabIdentities = [:]
-        selectedSlot = min(selectedSlot, max(layout.paneCount - 1, 0))
+        selectedSlot = min(selectedSlot, max(slotCount - 1, 0))
     }
 
     /// "Copy from current Session": replaces the draft's layout, Pane kinds
     /// and Tabs with a capture of the content window's selected Session,
-    /// made relative to the draft's root. Name, color, the run toggle and the
-    /// background stay.
+    /// made relative to the draft's root and Remote folder. A draft with no
+    /// Remote takes the Session's server when all its terminals are on one
+    /// (`SaveSessionAsProject.copy(of:into:store:)`). Name, color, the run
+    /// toggle and the background stay.
     /// Asks first (`.needsConfirmation`) when that would discard configured
     /// Tabs, commands or views. An empty root takes the Session's folder.
     @discardableResult
     func copyFromCurrentSession(confirmDiscard: Bool = false) -> ProjectCopyOutcome {
         guard let current = draft else { return .noSession }
-        let root = ProjectDraft.normalizedRoot(current.rootPath)
-        guard let capture = captureSession(root.hasPrefix("/") ? root : nil) else {
+        guard let copy = copySession(current) else {
             saveError = String(localized: "There is no Session to copy from.", comment: "Project Editor: Copy from current Session with no Session open")
             return .noSession
         }
@@ -884,13 +907,22 @@ final class ProjectEditorViewModel {
             return .needsConfirmation
         }
         saveError = nil
-        applyLayout(capture.layout)
-        draft?.captureNotes = capture.notes
-        draft?.sessionSource = nil
-        if !root.hasPrefix("/") {
-            draft?.rootPath = capture.rootPath
-            draft?.rootNeedsChoosing = capture.rootIsFallback
+        var edited = current
+        edited.layout = copy.capture.layout
+        edited.captureNotes = copy.capture.notes
+        edited.captureNotes[.remoteServer] = copy.remoteNote
+        edited.captureOrigins = copy.capture.origins
+        edited.sessionSource = nil
+        if !ProjectDraft.normalizedRoot(current.rootPath).hasPrefix("/") {
+            edited.rootPath = copy.capture.rootPath
+            edited.rootNeedsChoosing = copy.capture.rootIsFallback
         }
+        if let remote = copy.remote {
+            if current.remote == nil { edited.opensOn = .remote }
+            edited.remote = remote
+        }
+        draft = edited
+        layoutReplaced()
         return .applied
     }
 
@@ -913,6 +945,7 @@ final class ProjectEditorViewModel {
         let slot = selectedSlot
         tabIdentities[slot] = nil
         draft?.captureNotes = [:]
+        draft?.captureOrigins = CaptureOrigins()
         draft?.sessionSource?.layoutRestructured = true
         stash[slot, default: [:]][pane.kind] = pane
         let replacement = stash[slot]?[kind] ?? (kind == .terminal ? .terminal() : ProjectPane(kind: kind))
@@ -933,6 +966,7 @@ final class ProjectEditorViewModel {
         ids.remove(at: index)
         tabIdentities[selectedSlot] = ids
         draft?.captureNotes = [:]
+        draft?.captureOrigins = CaptureOrigins()
         draft?.sessionSource?.layoutRestructured = true
         updateSelectedPane { $0.tabs.remove(at: index) }
     }

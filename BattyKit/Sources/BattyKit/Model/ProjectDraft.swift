@@ -46,6 +46,10 @@ struct ProjectDraft: Equatable {
     /// they were (a folder outside the root), shown as warnings until the
     /// field or the structure around it is edited. Not part of the Project.
     var captureNotes: [ProjectEditorField: String] = [:]
+    /// Where the captured Session's Tabs and views were. With it the notes for
+    /// reset folders are worded for where the Project opens now, and what
+    /// opens elsewhere is counted. Not part of the Project.
+    var captureOrigins = CaptureOrigins()
     /// The captured Session's view Panes that `layout` leaves out. The CLI
     /// reports them; the editor doesn't. Not part of the Project.
     var leftOutViews: [SessionProjectCapture.LeftOutView] = []
