@@ -44,14 +44,13 @@ final class FiringRecorder {
     func next(bound: TimeInterval = TestBounds.hangGuard) async -> ReminderFiring? {
         if !buffer.isEmpty { return buffer.removeFirst() }
         let id = UUID()
-        let guardTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(bound))
-            guard !Task.isCancelled else { return }
-            self?.expire(id)
+        let hangGuard = MainQueueProgressGuard(bound: bound, progress: { 0 }) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.expire(id) }
         }
-        defer { guardTask.cancel() }
+        defer { hangGuard.cancel() }
         return await withCheckedContinuation { continuation in
             waiter = (id, continuation)
+            hangGuard.arm()
         }
     }
 

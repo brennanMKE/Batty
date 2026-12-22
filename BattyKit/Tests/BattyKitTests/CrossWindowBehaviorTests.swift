@@ -419,45 +419,30 @@ struct CrossWindowBehaviorTests {
     /// has run by then — is the completion signal. `terminated` is still
     /// checked synchronously, immediately after `removeWindow` returns and
     /// before the continuation's `await`, to keep the "not synchronous"
-    /// half of the original assertion. The `Task.sleep` here, bounded by
-    /// the shared `TestBounds.hangGuard`, is a hang guard only (`AGENTS.md`
-    /// "Asynchronous tests"): it never fires in a passing run — only if a
-    /// regression means `terminateHandler` is never called at all, so the
-    /// test fails with a clear message instead of hanging the suite.
-    /// `resumeOnce`'s lock covers the genuine race between that guard and
-    /// the real callback.
+    /// half of the original assertion. The `MainQueueProgressGuard` is a
+    /// hang guard only (`AGENTS.md` "Asynchronous tests"): it never expires
+    /// in a passing run — only if a regression means `terminateHandler` is
+    /// never called at all, so the test fails with a clear message instead
+    /// of hanging the suite. `ResumeOnce` covers the genuine race between
+    /// that guard and the real callback.
     @Test func removeWindowOnLastWindowEventuallyTerminates() async {
         let store = AppStateStore()
         store.isBattyActiveProvider = { false }
         var terminated = false
         let onlyWindowID = store.windows[0].id
-        let resumeLock = NSLock()
-        var didResume = false
-        var hangGuardTask: Task<Void, Never>?
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            func resumeOnce() {
-                resumeLock.lock()
-                defer { resumeLock.unlock() }
-                guard !didResume else { return }
-                didResume = true
-                continuation.resume()
-            }
+            let once = ResumeOnce(continuation)
+            let hangGuard = MainQueueProgressGuard(progress: { 0 }, onExpire: { _ in once.resume(()) })
+            once.setOnResumed { @Sendable in hangGuard.cancel() }
             store.terminateHandler = {
                 terminated = true
-                resumeOnce()
+                once.resume(())
             }
             store.removeWindow(id: onlyWindowID)
             #expect(terminated == false, "terminateHandler must not fire synchronously from inside removeWindow")
-            hangGuardTask = Task {
-                try? await Task.sleep(for: .seconds(TestBounds.hangGuard))
-                resumeOnce()
-            }
+            hangGuard.arm()
         }
-        // The real callback already won the race in the passing case —
-        // cancel the hang guard rather than leaving it sleeping in the
-        // background for the rest of its bound.
-        hangGuardTask?.cancel()
 
         #expect(terminated == true,
                 "the deferred terminate check must still terminate once the run loop turns over")

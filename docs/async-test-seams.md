@@ -250,8 +250,8 @@ For every shape:
   bound so a genuine regression fails fast instead of hanging the suite —
   see `CrossWindowBehaviorTests.removeWindowOnLastWindowEventuallyTerminates`
   for the callback-shape pattern: a `CheckedContinuation` resumed from the
-  real callback, raced against a `Task.sleep`-based timeout that also
-  resumes it (a `resumeOnce()` guard makes exactly one of the two count),
+  real callback, raced against a `MainQueueProgressGuard` that also
+  resumes it (`ResumeOnce` makes exactly one of the two count),
   so a regression that drops the callback entirely fails with a clear
   message after the bound instead of hanging forever. `ChildProcessReadiness`'s
   `bound` and `TestClock.waitForSleepers`'/`TestTeardownReapGate
@@ -274,26 +274,33 @@ For every shape:
   expiry that survives at `TestBounds.hangGuard` is a signal bug to
   root-cause, not a reason to go higher.
 
-  Waits whose steps run on the main queue (`ProjectXPCTests.perform`,
-  `GitStatusPaneContentTests`' `ScanGate`/`ScanHandledSignal`,
-  `TestClock.waitForSleepers`) use `MainQueueProgressGuard`
-  (`Support/MainQueueProgressGuard.swift`, #0678) instead of a one-shot
-  `asyncAfter`. Its interval is still `TestBounds.hangGuard`, but it expires
+  **The shared helpers use `MainQueueProgressGuard` by default**
+  (`Support/MainQueueProgressGuard.swift`, #0678, #0979): `awaitBounded`,
+  `awaitBoundedValue`, `AsyncMailbox.next` and `TestClock.waitForSleepers`,
+  as well as `ProjectXPCTests.perform` and `GitStatusPaneContentTests`'
+  `ScanGate`/`ScanHandledSignal`. A new guard for a wait that touches the
+  main actor uses it too. A one-shot `asyncAfter` is only for a wait that
+  never touches the main actor (a child process, a file event): in a full
+  run every hop to the main actor waits behind the other tests' next steps,
+  so two hops can take longer than the bound with nothing lost.
+
+  The guard's interval is still `TestBounds.hangGuard`, but it expires
   only after two consecutive intervals in which the wait's progress count
   did not advance and a sentinel posted to `DispatchQueue.main` at the start
-  of the interval already ran; an interval whose sentinel is still queued
-  counts as backlogged and re-arms. A deep main queue under load is not
-  mistaken for a lost event, and a lost event on an idle queue fails in
-  about two intervals. Its own tests drive it with
+  of the interval ran `drainsPerInterval` (4) times, going to the back of
+  the queue each time; an interval whose sentinel has not finished counts as
+  backlogged and re-arms. So it expires only after at least 8 full drains
+  with no progress. A deep main queue under load is not mistaken for a lost
+  event, and a lost event on an idle queue fails in about two intervals. A
+  wait with more hops than that should report progress. Its own tests, and
+  tests of the helpers' expiry, drive it with
   `ManualProgressGuardScheduler`, never real time.
   `FakeSharedImageTransport.waitForHeldRead` uses it too, counting transport
   calls as progress (#0797), since a shared-image pass runs its first steps
-  on the main actor before any transport call. `AsyncMailbox(progressGuard: .live)`
-  (`HostTestSupport.swift`) counts `put` calls as progress, for mailboxes
-  whose values are put from the main queue, and `awaitMainQueueBoundedValue`
-  (beside the guard) is the main-queue sibling of `awaitBoundedValue`, for
-  an operation whose steps hop through the main actor (both #0859,
-  `RemoteServerPairingModelTests`).
+  on the main actor before any transport call. `AsyncMailbox`
+  (`HostTestSupport.swift`) counts `put` calls as progress.
+  `awaitMainQueueBoundedValue` (beside the guard, #0859) is what
+  `awaitBounded` and `awaitBoundedValue` forward to.
 
   No `.timeLimit` in `BattyKit/Tests` at or below `TestBounds.hangGuard`
   (#0570): Swift Testing counts it in wall-clock time from the test's start,
@@ -310,9 +317,6 @@ For every shape:
     `TestTeardownReapGateTests` — negative tests that expect the wait to
     expire and assert `false`; routing them through the 60s constant would
     make each of those tests take the full 60s to *pass*, not fail.
-    The same goes for the `0.2` bounds in `AwaitBoundedTests` and in
-    `GatewayBelfryPairingEndToEndTests`' `eventsWaitReturnsNilAtItsBoundWhenNoRequestArrives`
-    and `unansweredCallFailsAtItsBoundWithTheGuardsReason` (#0861).
   - `PendingTeardownReapRegistry.register(process:label:bound:)`'s `bound`
     — production reap behavior, not a test wait.
 - **Never continue past a failed readiness wait as if it had succeeded.**
@@ -442,17 +446,14 @@ than lost.
 **Applied in this codebase** (line numbers exact as of this file's current
 HEAD; a line number can drift as the cited file changes):
 
-- `BellNotificationSummaryTests.swift:165-182` — `awaitSummarizationTask`'s
-  doc comment states the trap directly: "`nonisolated` deliberately:
-  `AppStateStoreSummarizationTests` is `@MainActor`, and a `DispatchWorkItem`
-  closure formed inside a MainActor-isolated method infers MainActor
-  isolation by default — but `asyncAfter` runs it on `DispatchQueue.global`...
-  `nonisolated` removes the inferred isolation" (#0433). This one is
-  trap-only — nothing here waits on a production `signal()`, so there's no
-  matching lost-wakeup case to guard.
+- `MainQueueProgressGuard` (#0979) — its `progress` and `onExpire`
+  parameters are `@Sendable`, so closures written in a `@MainActor` type
+  don't inherit its isolation. `ResumeOnce.setOnResumed`'s parameter isn't,
+  so guards built in `@MainActor` code pass it `{ @Sendable in … }`
+  (`CloseCancelsAIWorkTests`' `GatedSuggester.waitUntilStarted`).
 - `LMStudioDashboardPaneContentTests.swift:1171-1178` — `EventCounter` is
   `nonisolated` on the type itself, "not just its methods: ... without it
-  `awaitCount`'s hang-guard `DispatchWorkItem` ... would trip a
+  `awaitCount`'s hang guard ... would trip a
   `dispatch_assert_queue` trap the instant a bound actually expired
   (reproduced while mutation-checking #0429: a real regression's timeout
   crashed the test process instead of failing it)". Its `awaitCount(_:bound:)`

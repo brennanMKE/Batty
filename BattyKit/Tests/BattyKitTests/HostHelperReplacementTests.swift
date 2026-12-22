@@ -27,6 +27,26 @@ nonisolated final class FakeTerminator: HostProcessTerminating, @unchecked Senda
     }
 }
 
+/// Keeps each termination's completion until the test releases it.
+nonisolated final class HeldTerminator: HostProcessTerminating, @unchecked Sendable {
+    private let lock = NSLock()
+    private var completions: [@Sendable () -> Void] = []
+    let held = AsyncMailbox<pid_t>()
+
+    func terminate(pid: pid_t, stillTarget: @escaping @Sendable () -> Bool, completion: @escaping @Sendable () -> Void) {
+        lock.withLock { completions.append(completion) }
+        held.put(pid)
+    }
+
+    func release() {
+        let due = lock.withLock { () -> [@Sendable () -> Void] in
+            defer { completions.removeAll() }
+            return completions
+        }
+        due.forEach { $0() }
+    }
+}
+
 /// Processes the test can change while a replacement runs.
 nonisolated final class FakePeerCheck: HostPeerChecking, @unchecked Sendable {
     private let lock = NSLock()
@@ -55,18 +75,18 @@ struct HostHelperReplacementTests {
     static let own = "/Applications/Batty Beta.app/Contents/Resources/bin/BattyHost"
     static let stale = "/Users/someone/old/Batty Beta.app/Contents/Resources/bin/BattyHost"
 
-    private func replacement(agent: FakeHostAgent, terminator: FakeTerminator = FakeTerminator(), peers: FakePeerCheck = FakePeerCheck(paths: [82523: stale]), launchProblem: String? = nil) -> HostHelperReplacement {
+    private func replacement(agent: FakeHostAgent, terminator: any HostProcessTerminating = FakeTerminator(), peers: FakePeerCheck = FakePeerCheck(paths: [82523: stale]), launchProblem: String? = nil) -> HostHelperReplacement {
         HostHelperReplacement(makeAgent: { agent }, terminator: terminator, peers: peers, ownHelperPath: Self.own, launchProblem: { launchProblem })
     }
 
     /// Records each rejecting pid's identity through the replacement, as the
     /// client does at rejection, then recovers.
-    private func recover(_ replacement: HostHelperReplacement, kind: HostConnectFailure.Kind = .rejected, peers: Set<pid_t> = [82523], cancellation: HostRecoveryCancellation = HostRecoveryCancellation()) async -> Bool? {
+    private func recover(_ replacement: HostHelperReplacement, kind: HostConnectFailure.Kind = .rejected, peers: Set<pid_t> = [82523], cancellation: HostRecoveryCancellation = HostRecoveryCancellation(), scheduler: ProgressGuardScheduler = .live) async -> Bool? {
         var identities: [pid_t: HostPeerRecord] = [:]
         for pid in peers {
             identities[pid] = replacement.identify(pid)
         }
-        let result = AsyncMailbox<Bool>()
+        let result = AsyncMailbox<Bool>(progressGuard: scheduler)
         replacement.recover(HostConnectFailure(kind: kind, rejectedPeers: peers, rejectedIdentities: identities, lastReason: "x"), cancellation: cancellation) { result.put($0) }
         return await result.next()
     }
@@ -88,6 +108,39 @@ struct HostHelperReplacementTests {
         #expect(await seen.next() == "terminate 82523")
         #expect(agent.unregisterCount == 1)
         #expect(agent.registerCount == 1)
+    }
+
+    @Test func aRecoverySlowerThanManyIntervalsStillReportsItsResult() async throws {
+        let agent = enabledAgent()
+        let terminator = HeldTerminator()
+        let manual = ManualProgressGuardScheduler()
+        let r = replacement(agent: agent, terminator: terminator)
+        let result = Task { await recover(r, scheduler: manual.scheduler) }
+        try #require(await terminator.held.next() == 82523)
+        #expect(agent.unregisterCount == 1)
+        await manual.waitForPendingTimer()
+        for _ in 0..<10 { manual.fireTimers() }
+        #expect(manual.pendingTimerCount == 1)
+        terminator.release()
+        #expect(await result.value == true)
+        #expect(agent.registerCount == 1)
+    }
+
+    @Test func aRecoveryThatNeverCompletesFailsTheWait() async throws {
+        let agent = enabledAgent()
+        let terminator = HeldTerminator()
+        let manual = ManualProgressGuardScheduler()
+        let r = replacement(agent: agent, terminator: terminator)
+        let result = Task { await recover(r, scheduler: manual.scheduler) }
+        try #require(await terminator.held.next() == 82523)
+        await manual.waitForPendingTimer()
+        for _ in 0..<2 {
+            manual.runMainBlocks()
+            manual.fireTimers()
+        }
+        #expect(await result.value == nil)
+        #expect(agent.registerCount == 0)
+        terminator.release()
     }
 
     @Test func aPeerThatPassesAtRecoveryIsNeitherBootedOutNorSignalled() async {

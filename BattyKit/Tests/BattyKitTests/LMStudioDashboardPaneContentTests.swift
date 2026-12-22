@@ -1396,8 +1396,8 @@ struct LMStudioDashboardPaneContentTests {
 /// single background `Task` owns it for the counter's entire lifetime.
 /// `nonisolated` on the type itself, not just its methods: this package
 /// defaults to `MainActor` isolation, so without it `awaitCount`'s
-/// hang-guard `DispatchWorkItem` — which resumes the continuation from a
-/// background `DispatchQueue.global` queue, exactly like `TestClock`'s and
+/// hang guard — which resumes the continuation from a background
+/// `DispatchQueue.global` queue, exactly like `TestClock`'s and
 /// `TestTeardownReapGate`'s own timeout branches — would trip a
 /// `dispatch_assert_queue` trap the instant a bound actually expired
 /// (reproduced while mutation-checking #0429: a real regression's timeout
@@ -1454,22 +1454,27 @@ nonisolated private final class EventCounter: @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
             let id = UUID()
+            let hangGuard = MainQueueProgressGuard(
+                bound: bound,
+                progress: { [weak self] in self?.observedCount ?? 0 }
+            ) { [weak self] _ in
+                self?.removeWaiter(id: id)
+                once.resume(false)
+            }
+            once.setOnResumed { hangGuard.cancel() }
             lock.lock()
             if self.count >= count {
                 lock.unlock()
                 once.resume(true)
                 return
             }
-            let timeoutWorkItem = DispatchWorkItem { [weak self] in
-                self?.removeWaiter(id: id)
-                once.resume(false)
-            }
-            once.setOnResumed { timeoutWorkItem.cancel() }
             waiters[id] = (threshold: count, resume: { once.resume(true) })
             lock.unlock()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + bound, execute: timeoutWorkItem)
+            hangGuard.arm()
         }
     }
+
+    private var observedCount: Int { lock.withLock { count } }
 }
 
 private nonisolated final class InFlightChangeFlag: @unchecked Sendable {

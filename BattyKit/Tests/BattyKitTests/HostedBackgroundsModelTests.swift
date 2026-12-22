@@ -312,11 +312,11 @@ struct HostedBackgroundsModelTests {
         var queued: Task<String?, Never>?
         let didQueue = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
-            let timeout = DispatchWorkItem { once.resume(false) }
-            once.setOnResumed { timeout.cancel() }
+            let hangGuard = MainQueueProgressGuard(progress: { 0 }, onExpire: { _ in once.resume(false) })
+            once.setOnResumed { @Sendable in hangGuard.cancel() }
             hosted.onFetchQueued = { if $0 == third { once.resume(true) } }
             queued = hosted.select(images[2])
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + TestBounds.hangGuard, execute: timeout)
+            hangGuard.arm()
         }
         #expect(didQueue)
         let queuedTask = try #require(queued)
@@ -533,11 +533,11 @@ struct HostedBackgroundsModelTests {
         var queued: Task<Void, Never>?
         let didQueue = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
-            let timeout = DispatchWorkItem { once.resume(false) }
-            once.setOnResumed { timeout.cancel() }
+            let hangGuard = MainQueueProgressGuard(progress: { 0 }, onExpire: { _ in once.resume(false) })
+            once.setOnResumed { @Sendable in hangGuard.cancel() }
             hosted.onFetchQueued = { if $0 == third { once.resume(true) } }
             queued = hosted.pickOrCancel(images[2]) { picked.append($0) }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + TestBounds.hangGuard, execute: timeout)
+            hangGuard.arm()
         }
         #expect(didQueue)
         let queuedTask = try #require(queued)

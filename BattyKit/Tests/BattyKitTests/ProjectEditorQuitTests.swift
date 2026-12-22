@@ -313,33 +313,17 @@ struct ProjectEditorQuitTests {
         #expect(f.store.terminationIsScheduled == false, "the live window state vetoed the quit before anything was scheduled")
     }
 
-    /// Runs `body` and waits for `terminateHandler` to fire, bounded by
-    /// `TestBounds.hangGuard` as a failure guard only.
+    /// Runs `body` and waits for `terminateHandler` to fire, bounded by a
+    /// `MainQueueProgressGuard` as a failure guard only.
     private func terminationSignal(of store: AppStateStore, _ body: () -> Void) async -> Bool {
-        let lock = NSLock()
-        var didResume = false
-        var fired = false
-        var guardTask: Task<Void, Never>?
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            func resumeOnce() {
-                lock.lock()
-                defer { lock.unlock() }
-                guard !didResume else { return }
-                didResume = true
-                continuation.resume()
-            }
-            store.terminateHandler = {
-                fired = true
-                resumeOnce()
-            }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let once = ResumeOnce(continuation)
+            let hangGuard = MainQueueProgressGuard(progress: { 0 }, onExpire: { _ in once.resume(false) })
+            once.setOnResumed { @Sendable in hangGuard.cancel() }
+            store.terminateHandler = { once.resume(true) }
             body()
-            guardTask = Task {
-                try? await Task.sleep(for: .seconds(TestBounds.hangGuard))
-                resumeOnce()
-            }
+            hangGuard.arm()
         }
-        guardTask?.cancel()
-        return fired
     }
 }
 

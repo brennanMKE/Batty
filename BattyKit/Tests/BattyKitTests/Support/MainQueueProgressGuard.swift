@@ -60,12 +60,18 @@ nonisolated final class ManualProgressGuardScheduler: @unchecked Sendable {
         due.forEach { $0() }
     }
 
+    /// Drains the main queue: runs blocks until none is left, including the
+    /// ones they post.
     func runMainBlocks() {
-        let due = lock.withLock { () -> [@Sendable () -> Void] in
-            defer { mainBlocks.removeAll() }
-            return mainBlocks
-        }
-        due.forEach { $0() }
+        while runNextMainBlock() {}
+    }
+
+    /// Runs the oldest main block only. False when there was none.
+    @discardableResult
+    func runNextMainBlock() -> Bool {
+        let next = lock.withLock { mainBlocks.isEmpty ? nil : mainBlocks.removeFirst() }
+        next?()
+        return next != nil
     }
 }
 
@@ -78,12 +84,16 @@ nonisolated struct ProgressGuardExpiry: Sendable {
 /// wall-clock guard cannot tell "the main queue is a minute deep" from
 /// "the awaited event was lost", so this one expires only after two
 /// consecutive `bound` intervals in which `progress()` did not advance
-/// **and** a sentinel block posted to `DispatchQueue.main` at the start of
-/// the interval already ran, i.e. everything queued before it drained.
-/// An interval whose sentinel has not run yet is counted as backlogged and
+/// **and** a sentinel posted to `DispatchQueue.main` at the start of the
+/// interval ran `drainsPerInterval` times, re-posting itself each time, so
+/// the queue drained that often. A step that hops to the main actor goes to
+/// the back of the queue, so each drain is room for one more hop. An
+/// interval whose sentinel has not finished is counted as backlogged and
 /// the guard re-arms. Two strikes, not one, cover a step stamped just
 /// before its successor hop was enqueued. See `docs/async-test-seams.md` §4.
 nonisolated final class MainQueueProgressGuard: @unchecked Sendable {
+    static let drainsPerInterval = 4
+
     private let lock = NSLock()
     private let bound: TimeInterval
     private let scheduler: ProgressGuardScheduler
@@ -127,10 +137,18 @@ nonisolated final class MainQueueProgressGuard: @unchecked Sendable {
             sentinelRan = false
             return sentinelGeneration
         }
+        postDrain(generation: generation, remaining: Self.drainsPerInterval)
+    }
+
+    private func postDrain(generation: Int, remaining: Int) {
         scheduler.onMain { [self] in
-            lock.withLock {
-                if sentinelGeneration == generation { sentinelRan = true }
+            let postsAgain = lock.withLock { () -> Bool in
+                guard sentinelGeneration == generation, !cancelled, !expired else { return false }
+                if remaining > 1 { return true }
+                sentinelRan = true
+                return false
             }
+            if postsAgain { postDrain(generation: generation, remaining: remaining - 1) }
         }
     }
 
@@ -176,10 +194,9 @@ nonisolated final class MainQueueProgressGuard: @unchecked Sendable {
     }
 }
 
-/// `MainQueueProgressGuard` sibling of `awaitBoundedValue`: `nil` only after
-/// two `bound` intervals in which the main queue drained and `operation`
-/// still had not finished, after cancelling it. Use it for an operation
-/// whose steps hop through the main actor.
+/// `nil` only after two `bound` intervals in which the main queue drained and
+/// `operation` still had not finished, after cancelling it.
+/// `awaitBoundedValue` forwards here.
 nonisolated func awaitMainQueueBoundedValue<T: Sendable>(
     bound: TimeInterval = TestBounds.hangGuard,
     scheduler: ProgressGuardScheduler = .live,

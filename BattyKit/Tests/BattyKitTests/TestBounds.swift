@@ -22,10 +22,12 @@ import Foundation
 ///   make each of those tests take the full 60s to *pass*, not fail.
 /// - `PendingTeardownReapRegistry.register(process:label:bound:)`'s
 ///   production reap bound: real production behavior, not a test wait.
-/// Waits whose steps run on the main queue use it as the interval of a
+///
+/// The shared helpers (`AsyncMailbox`, `awaitBounded`, `awaitBoundedValue`,
+/// `TestClock.waitForSleepers`) use it as the interval of a
 /// `MainQueueProgressGuard`, which expires only after two quiet intervals
-/// with a drained main queue (#0678), as does
-/// `FakeSharedImageTransport.waitForHeldRead` (#0797).
+/// with a drained main queue (#0678, #0979). A one-shot timeout of this
+/// length is only for a wait that never touches the main actor.
 nonisolated enum TestBounds {
     static let hangGuard: TimeInterval = 60
 }

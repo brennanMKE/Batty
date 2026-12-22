@@ -1402,11 +1402,11 @@ struct AppXPCServiceServerTests {
         #expect(fixture.store.servers.entries.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(2))) func serverWaitByNameResolvesWhenAnUnnamedSharesNewListenerTakesTheName() async throws {
+    @Test func serverWaitByNameResolvesWhenAnUnnamedSharesNewListenerTakesTheName() async throws {
         let fixture = ServerStoreFixture()
         let payload = try waitPayload(ServerWaitRequest(name: "python3", waitTimeoutSeconds: 30))
         let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
-        await fixture.store.servers.waitForPendingEntryWaiters(1)
+        try #require(await awaitBounded { @MainActor in await fixture.store.servers.waitForPendingEntryWaiters(1) })
         #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
         fixture.scanner.listener = FakeProcessTable.listener
         let shared = try await fixture.share(processView: false)
@@ -1415,7 +1415,7 @@ struct AppXPCServiceServerTests {
         fixture.scanner.listener = FakeProcessTable.listener + 1
         await shared.entry.performTick()
         try #require(fixture.store.servers.pendingEntryWaiterCount == 0)
-        let response = await task.value
+        let response = try #require(await awaitTaskValueBounded(task))
         #expect(response.ok)
         let reply = try decodeWait(response)
         #expect(reply.waitResult == .listening)
@@ -1424,17 +1424,17 @@ struct AppXPCServiceServerTests {
         #expect(fixture.store.servers.pendingEntryWaiterCount == 0)
     }
 
-    @Test(.timeLimit(.minutes(2))) func serverWaitByNameResolvesWhenAShareAdoptsAListenerWithThatProgramName() async throws {
+    @Test func serverWaitByNameResolvesWhenAShareAdoptsAListenerWithThatProgramName() async throws {
         let fixture = ServerStoreFixture()
         let payload = try waitPayload(ServerWaitRequest(name: "python3", waitTimeoutSeconds: 30))
         let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
-        await fixture.store.servers.waitForPendingEntryWaiters(1)
+        try #require(await awaitBounded { @MainActor in await fixture.store.servers.waitForPendingEntryWaiters(1) })
         #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
         fixture.commandLine = "python3 -m http.server 8083"
         fixture.scanner.listener = FakeProcessTable.listener
         let shared = try await fixture.share(processView: false)
         try #require(fixture.store.servers.pendingEntryWaiterCount == 0)
-        let response = await task.value
+        let response = try #require(await awaitTaskValueBounded(task))
         #expect(response.ok)
         let reply = try decodeWait(response)
         #expect(reply.waitResult == .listening)
@@ -1442,7 +1442,7 @@ struct AppXPCServiceServerTests {
         #expect(reply.server?.pid == FakeProcessTable.listener)
     }
 
-    @Test(.timeLimit(.minutes(2))) func serverWaitByNameFollowsANewListenersProgramName() async throws {
+    @Test func serverWaitByNameFollowsANewListenersProgramName() async throws {
         let fixture = ServerStoreFixture()
         fixture.commandLine = "node server.js"
         fixture.scanner.listener = FakeProcessTable.listener
@@ -1451,13 +1451,13 @@ struct AppXPCServiceServerTests {
         let payload = try waitPayload(ServerWaitRequest(name: "python3", waitTimeoutSeconds: 30))
         let task = Task { await respond(fixture, verb: XPCVerb.serverWait, payload: payload) }
         await fixture.clock.waitForSleepers(1)
-        await fixture.store.servers.waitForPendingEntryWaiters(1)
+        try #require(await awaitBounded { @MainActor in await fixture.store.servers.waitForPendingEntryWaiters(1) })
         #expect(fixture.store.servers.pendingEntryWaiterCount == 1)
         fixture.commandLine = "python3 -m http.server 8083"
         fixture.scanner.listener = FakeProcessTable.listener + 1
         await shared.entry.performTick()
         try #require(fixture.store.servers.pendingEntryWaiterCount == 0)
-        let response = await task.value
+        let response = try #require(await awaitTaskValueBounded(task))
         #expect(response.ok)
         let reply = try decodeWait(response)
         #expect(reply.waitResult == .listening)
