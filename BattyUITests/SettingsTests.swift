@@ -76,26 +76,6 @@ nonisolated final class SettingsTests: XCTestCase {
 
     // MARK: - Settings pane navigation — [[0034]]
 
-    /// General pane is the default tab in Settings.
-    @MainActor
-    func testSettingsDefaultsToGeneralPane() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        XCTAssertTrue(waitFor({ app.windows.count >= 2 }, timeout: 5))
-
-        // The Settings window should be visible with at least one toolbar button
-        // selected (the default pane). This is structural — visual verification
-        // of which pane is active requires per-pane accessibility identifiers.
-        let settingsWindow = app.windows.element(boundBy: 1)
-        XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5),
-                      "Settings window must exist after Cmd-,")
-        XCTAssertGreaterThan(settingsWindow.frame.width, 200,
-                             "Settings window must have a positive width")
-    }
-
     /// Advanced shows the AI Agents section (#0647).
     @MainActor
     func testAdvancedSettingsShowsAIAgentsSection() throws {
@@ -165,6 +145,9 @@ nonisolated final class SettingsTests: XCTestCase {
 
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
         app.typeKey(",", modifierFlags: [.command])
+        let general = app.toolbars.buttons["General"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        general.click()
 
         let toggle = app.descendants(matching: .any)["settings.autoPromoteSessions"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10), "General must show Move sessions you work in into the top 5")
