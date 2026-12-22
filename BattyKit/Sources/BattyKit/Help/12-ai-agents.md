@@ -21,7 +21,9 @@ Open **Settings → Advanced → Command Line and AI Agents**. There you can ins
 
 ## Instructions files (optional)
 
-In **Agent Instructions (optional)**, **Add to Project…** adds a marked Batty section to a project's `AGENTS.md` or `CLAUDE.md` after showing a preview. **Copy Prompt** copies a prompt to give your agent; the agent then adds or updates a Batty section in its own global instructions file. Batty never edits those global files itself. Both sections also tell an agent in a remote terminal not to drive that Mac's Batty unless you ask.
+In **Agent Instructions (optional)**, **Add to Project…** adds a marked Batty section to a project's `AGENTS.md` or `CLAUDE.md` after showing a preview. **Copy Prompt** copies a prompt to give your agent; the agent then adds or updates a Batty section in its own global instructions file. Batty never edits those global files itself. Both sections also tell an agent in a remote terminal that it can't control the Batty on your Mac, except to get your attention with `batty notify`, and to use the server commands there only when you ask.
+
+A section you already added doesn't change when Batty updates. If you added one before Batty 1.6.5 and use remote terminals, add it again with **Add to Project…** or **Copy Prompt**: the new section replaces the old one. Agents in a remote terminal read the files on the server, so do the same there: give the prompt to an agent on the server, and add the section to the project's folder there, or pull the changed file.
 
 ## Removing it
 

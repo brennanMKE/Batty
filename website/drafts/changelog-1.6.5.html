@@ -22,6 +22,12 @@
                 <code>batty server</code>, <code>batty status</code> and <code>batty ping</code> still work.
                 <code>batty capabilities</code> says which commands work there, and Batty's MCP server lists only those
                 tools. (#1039)</li>
+                <li><strong>Agent instructions for remote terminals.</strong> The Batty section for a project's or an
+                agent's instructions file told agents in a remote terminal to skip <code>batty notify</code>. It now says
+                what works there. A section you already added doesn't change by itself: use <strong>Add to
+                Project…</strong> or <strong>Copy Prompt</strong> in Settings → Advanced → Command Line and AI Agents
+                again. Agents in a remote terminal read the files on the other Mac, so do the same there, or pull the
+                changed project file. (#1057)</li>
                 <li><strong>Save Session as Project fills in the server.</strong> When every terminal in a Session was on one
                 Paired Server, the saved Project still opened local shells unless you set the server by hand. The Project
                 Editor now starts with the server, the folder your Tabs share there and <strong>Open on</strong> filled in,

@@ -306,6 +306,41 @@ extension AgentContextNoteTests {
         #expect(note.contains("But `batty-beta notify` reaches the user's Mac."))
     }
 
+    @Test func remoteTerminalGuidanceSaysWhatWorksThere() {
+        let guidance = AgentContextNote.remoteTerminalGuidance
+        #expect(!guidance.contains("\n"))
+        #expect(guidance.count < 600)
+        for needle in ["`batty`", "`batty-beta`", "`batty notify --title", "`batty capabilities`", "`belfry context`", "`belfry-beta context`"] {
+            #expect(guidance.contains(needle), "missing \(needle)")
+        }
+        #expect(!guidance.contains("drive that Mac"))
+        // The docs checks read this span as a command, and it isn't one.
+        #expect(!guidance.contains("`batty server`"))
+    }
+
+    @Test func remoteTerminalGuidanceAgreesWithTheVerbTable() {
+        let spans = AgentContextNote.ruleLines(cliName: "batty")
+            .flatMap { $0.components(separatedBy: "`").enumerated().filter { $0.offset % 2 == 1 }.map(\.element) }
+        let verbs = Set(spans.filter { $0.hasPrefix("batty ") }.map { span in
+            let words = span.split(separator: " ").dropFirst().map(String.init)
+            let path = words.prefix(2).joined(separator: " ")
+            return RemoteVerbTable.rules[path] == nil ? words[0] : path
+        })
+        #expect(verbs.count >= 8)
+        for verb in verbs {
+            #expect(RemoteVerbTable.rules[verb] != nil, "\(verb) isn't in the table")
+            let expected: RemoteTerminalPlace = switch verb {
+            case "notify": .client
+            case "capabilities": .local
+            case _ where verb.hasPrefix("server "): .host
+            default: .refused
+            }
+            #expect(RemoteVerbTable.place(for: verb) == expected, "\(verb)")
+        }
+        let working = RemoteVerbTable.rules.keys.filter(RemoteVerbTable.works).count
+        #expect(RemoteVerbTable.rules.count - working > working)
+    }
+
     @Test func remoteMessagesNameTheHost() {
         let named = NoteBelfryFixture.context
         let unnamed = BelfryTerminalContext(terminalID: "t-0988abcd", host: nil)
