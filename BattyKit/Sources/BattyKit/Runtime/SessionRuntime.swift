@@ -82,8 +82,10 @@ public final class SessionRuntime: Identifiable {
     /// restored, never from a view.
     public internal(set) var remoteHome: SessionRemoteHome?
     /// The server a one-off Open on Server chose, used in place of the saved
-    /// Project's remote while this Session lives. Written when the Session is
-    /// built or restored, never from a view; the Project is never changed.
+    /// Project's remote until the Project itself is saved to open on that
+    /// server, in any folder, or the Session is linked to another Project.
+    /// Never written from a view; the Project is never changed. Where folders
+    /// are measured from is `oneOffRemote(for:)`.
     public internal(set) var remoteOverride: ProjectRemote?
     /// The backing Project's symbol, copied at open and refreshed when the
     /// Project is saved. Persisted only with `projectID`; the Sidebar row
@@ -319,6 +321,14 @@ extension SessionRuntime {
         projectID = id
         projectSymbol = symbol
         projectSymbolName = symbolName
+    }
+
+    /// The one-off server and folder this Session's folders are measured from,
+    /// or nil when it has none or `project` opens on that server itself: the
+    /// Session is then an ordinary one, and the Project's Remote folder counts.
+    func oneOffRemote(for project: Project) -> ProjectRemote? {
+        guard let remoteOverride else { return nil }
+        return project.opensRemotely && project.remote?.serverKeyHash == remoteOverride.serverKeyHash ? nil : remoteOverride
     }
 
     /// Turns a restored Session whose Project is gone into a plain Session:

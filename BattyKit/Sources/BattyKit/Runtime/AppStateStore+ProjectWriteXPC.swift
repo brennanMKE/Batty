@@ -172,7 +172,6 @@ extension AppStateStore {
             if stored.remote != saved.remote || stored.opensOn != saved.opensOn { appliesOnNextOpen.append("remote") }
         }
         if let sessionSource {
-            if request.hasRemoteFields { dropRedundantOverride(of: sessionSource.sessionID, for: saved) }
             linkSession(sessionSource, to: saved)
         }
         var warnings = Self.lines(validation.warnings)
@@ -220,23 +219,12 @@ extension AppStateStore {
     /// the remote options only move the folder. `placed` is the Project as the
     /// edit leaves it.
     private static func sessionRemote(of session: SessionRuntime, stored: Project, placed: Project, request: ProjectWriteRequest) -> ProjectRemote? {
-        guard session.projectID == stored.id, var opened = session.remoteOverride ?? (stored.opensRemotely ? stored.remote : nil) else { return nil }
+        guard session.projectID == stored.id, var opened = session.oneOffRemote(for: stored) ?? (stored.opensRemotely ? stored.remote : nil) else { return nil }
         if request.remoteRoot != nil || request.remoteServer != nil || (request.hasRemoteFields && placed.opensRemotely),
            let folder = placed.remote?.rootPath {
             opened.rootPath = folder
         }
         return opened
-    }
-
-    /// A one-off Open on Server is an ordinary open once `project` opens on
-    /// that server. Kept, its old folder would be the one the next
-    /// `--from-session` edit measures from.
-    private func dropRedundantOverride(of sessionID: UUID, for project: Project) {
-        guard let session = session(id: sessionID), session.projectID == project.id, let override = session.remoteOverride,
-              project.opensRemotely, project.remote?.serverKeyHash == override.serverKeyHash
-        else { return }
-        session.remoteOverride = nil
-        refreshRemoteHomes()
     }
 
     private static func leftOutLine(_ views: [SessionProjectCapture.LeftOutView]) -> String? {

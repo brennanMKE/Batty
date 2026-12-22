@@ -2011,7 +2011,8 @@ public final class AppStateStore {
     /// it. When the save adds, removes or changes the kind of a Pane, or adds
     /// or removes a Tab, those wait for the next open, with the layout, Tab
     /// directories and mute. Startup commands are never typed here; each Tab's
-    /// record of its saved command is brought up to date.
+    /// record of its saved command is brought up to date. A Session forgets
+    /// its one-off Open on Server once the Project opens on that server.
     ///
     /// `source` names the Session the save was captured from, whose Tabs are
     /// matched exactly instead of by the place they opened at.
@@ -2026,8 +2027,13 @@ public final class AppStateStore {
         let themeChanged = previous?.theme != saved.theme
         let resolution = saved.tabImages.isEmpty ? (project: saved, cachedDigests: Set<String>()) : resolveTabImages(of: saved)
         var waiting = false
+        var forgotOneOff = false
         for window in windows {
             for session in window.sessions where session.projectID == saved.id {
+                if session.remoteOverride != nil, session.oneOffRemote(for: saved) == nil {
+                    session.remoteOverride = nil
+                    forgotOneOff = true
+                }
                 if session.projectSymbol != saved.symbol { session.projectSymbol = saved.symbol }
                 if session.projectSymbolName != saved.customSymbolName { session.projectSymbolName = saved.customSymbolName }
                 if nameChanged {
@@ -2051,6 +2057,7 @@ public final class AppStateStore {
                 }
             }
         }
+        if forgotOneOff { refreshRemoteHomes() }
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests, userInitiated: userInitiated) }
         if userInitiated, let previous, nameChanged {
             retagRemoteProjectTerminals(projectID: saved.id, from: previous.name, to: saved.name)

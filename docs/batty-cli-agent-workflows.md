@@ -542,9 +542,11 @@ set to the server. Most other verbs are refused there too; `remoteTerminal` in
   folder, and Panes that read a server the Project doesn't open on are left
   out. From one of the Project's own Sessions, Panes that read the server that
   Session opened on are kept too, even when the Project now opens on this Mac
-  or on another server. Folder and server options in the same edit count
-  first. A Tab or Git Status Pane outside that folder is saved as `.`; the save
-  goes ahead, and `warnings` names each one by its place
+  or on another server. In a Session opened with `--server`, folders on that
+  server count from the folder it opened in, unless the Project now opens on
+  that server; then they count from the Project's remote folder. Folder and
+  server options in the same edit count first. A Tab or Git Status Pane outside
+  that folder is saved as `.`; the save goes ahead, and `warnings` names each one by its place
   (`layout.panes[0].tabs[1].cwd: …`) and lists the Panes left out. To move a
   Project to a new folder and keep its layout, pass `--path` without
   `--from-session`.
