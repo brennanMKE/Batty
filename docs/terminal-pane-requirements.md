@@ -58,6 +58,7 @@ Batty adds its own overlays on top of the terminal:
 | Focus border (accent stroke) | Must use `.allowsHitTesting(false)` — already correct. |
 | Bell flash border | Must use `.allowsHitTesting(false)` — already correct. |
 | File-drop highlight (`isDragHovering` stroke) | Must use `.allowsHitTesting(false)` — already correct. |
+| Pane notice (`PaneNoticeView`, #1040) | Must use `.allowsHitTesting(false)`, a plain fill (no material), and never take focus or change layout — already correct. |
 | **Pane-swap drop target (#0127)** | Must not claim drags of types other than its own UUID string; must not absorb pointer events; see #0143 for the unsolved problem. |
 
 **Rule:** Every overlay added to the pane body must carry `.allowsHitTesting(false)` unless it has an explicit, tested reason to receive input. A view that receives input must be proven not to intercept any of the events in sections 1–3 above.

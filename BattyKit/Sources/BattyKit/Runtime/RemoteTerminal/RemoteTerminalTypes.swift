@@ -410,6 +410,8 @@ public nonisolated enum RemoteTabStatusText {
         String(localized: "Close Tab. The remote terminal keeps running on \(server).")
     }
 
+    static func pathCopied(server: String) -> String { String(localized: "Path on \(server) copied") }
+
     public static var missedOutput: String { String(localized: "Some output was missed while disconnected.") }
 
     static func forgetText(_ error: GatewayCallError, server: String) -> String {

@@ -101,6 +101,11 @@
             <li><strong>Open on Remote</strong> opens any Project on a server this one time, without changing it. Press ⌃Return in the Open Project picker, choose <strong>File › Open Project on Remote</strong>, which lists Projects by name, <strong>Open Project on Remote…</strong> in the Command Palette, or <strong>Open on Remote…</strong> on a Project in the Project Editor&#x27;s list. With one server it opens there at once; with several you choose one, with the Project&#x27;s own server or the default selected. The Tabs open in the Project&#x27;s remote folder on its own server, or else in the Project&#x27;s folder written from <code>~</code>. Startup commands ask first, and that approval isn&#x27;t remembered. The Session keeps that server after a relaunch.</li>
             <li>With Remote Terminals off, the Project opens on this Mac if its folder is here, and otherwise says to turn Remote Terminals on.</li>
         </ul>
+        <h2 id="links">Links</h2>
+        <ul>
+            <li><strong>⌘-click a web link</strong> to open it on this Mac. Batty opens it, not the server.</li>
+            <li><strong>⌘-click a file link or a path</strong> to copy the path. The file is on the server, so Batty never opens it on this Mac. A label at the bottom of the Pane says &quot;Path on cameron copied&quot;.</li>
+        </ul>
         <h2 id="limits-and-permissions">Limits and permissions</h2>
         <p>The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server&#x27;s reason in the Tab&#x27;s strip, in Settings or in the command&#x27;s error, for example &quot;gordon already has 32 of 32 terminals from this Mac running. End one to start another.&quot; or &quot;Too many new terminals on gordon. Try again in 20 seconds.&quot;</p>
         <h2 id="from-the-command-line-and-ai-agents">From the command line and AI agents</h2>

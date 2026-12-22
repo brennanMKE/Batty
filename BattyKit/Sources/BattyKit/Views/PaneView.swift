@@ -112,6 +112,13 @@ public struct PaneView: View {
                 .animation(.easeInOut(duration: 0.12), value: hasSiblingPanes && isPaneFocused)
                 .allowsHitTesting(false)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if let notice = pane.activeTab?.remote?.linkNotice {
+                PaneNoticeView(text: notice, paneID: pane.id)
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay {
             let state = PaneSwapDragState.shared
             if state.isDragging,
