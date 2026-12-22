@@ -567,6 +567,7 @@ private struct ProjectHeaderFields: View {
                 if model.showsRemoteRows {
                     ProjectRemoteRows(model: model, validation: validation)
                 }
+                FieldMessages(error: nil, warning: validation.warnings[.opensOn], identifier: "project-editor.opens-on")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -755,7 +756,9 @@ private struct ProjectLayoutSection: View {
                 Button("Copy from current Session") {
                     if model.copyFromCurrentSession() == .needsConfirmation { pendingCopy = true }
                 }
-                .help(String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help"))
+                .help(model.showsRemoteRows
+                    ? String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. If no server is chosen and all its terminals are on one, fills it in. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help, with the Remote rows shown")
+                    : String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help"))
                 .accessibilityIdentifier("project-editor.copy-from-session")
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], alignment: .leading, spacing: 10) {

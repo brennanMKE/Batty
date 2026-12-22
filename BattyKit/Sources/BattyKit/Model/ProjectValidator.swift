@@ -12,8 +12,11 @@ enum ProjectValidator {
         directoryExists: (String) -> Bool,
         imageState: (String) -> BackgroundImageState,
         captureNotes: [ProjectEditorField: String] = [:],
+        origins: CaptureOrigins = CaptureOrigins(),
         flags: FeatureFlags,
-        remoteGateOpen: Bool = false
+        remoteGateOpen: Bool = false,
+        viewsReadServers: Bool = false,
+        isAnotherServer: (String) -> Bool = { _ in true }
     ) -> ProjectEditorValidation {
         var result = ProjectEditorValidation()
 
@@ -27,6 +30,7 @@ enum ProjectValidator {
 
         // With the gate closed a remote Project is checked as a local one.
         let opensRemotely = remoteGateOpen && project.opensRemotely
+        let gitStatusReadsServer = opensRemotely && viewsReadServers
         let rootIsUsable: Bool
         if rootNeedsChoosing {
             result.errors[.root] = String(localized: "Batty could not tell which folder this Session works in. Choose the Project's root folder.", comment: "Project Editor validation: a captured Session with no known folder")
@@ -39,7 +43,10 @@ enum ProjectValidator {
             rootIsUsable = false
         } else if !directoryExists(project.rootPath) {
             if opensRemotely, let remote = project.remote {
-                result.warnings[.root] = String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName); Git Status Panes need the folder here.", comment: "Project Editor warning: a Project that opens on a server has no local folder; the argument is the server's name")
+                let needsFolderHere = !gitStatusReadsServer && project.layout.panes.contains { $0.kind == .gitStatus }
+                result.warnings[.root] = needsFolderHere
+                    ? String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName); Git Status Panes need the folder here.", comment: "Project Editor warning: a Project that opens on a server has no local folder; the argument is the server's name")
+                    : String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName).", comment: "Project Editor warning: a Project that opens on a server has no local folder, and no view needs it; the argument is the server's name")
             } else {
                 result.errors[.root] = String(localized: "This folder does not exist.", comment: "Project Editor validation")
             }
@@ -81,7 +88,7 @@ enum ProjectValidator {
                 }
             case .gitStatus:
                 checkDirectory(
-                    pane.repositoryPath ?? ".", field: .repository(slot: slot), project: project, rootIsUsable: rootIsUsable,
+                    pane.repositoryPath ?? ".", field: .repository(slot: slot), project: project, rootIsUsable: rootIsUsable && !gitStatusReadsServer,
                     directoryExists: directoryExists,
                     missingFolderWarning: String(localized: "This folder does not exist yet; the Git Status view will not find a repository there.", comment: "Project Editor warning"),
                     into: &result)
@@ -105,7 +112,15 @@ enum ProjectValidator {
         if let name = unavailableThemeNames(project.theme).first {
             result.warnings[.theme] = String(localized: "“\(name)” isn't available in this version of Batty. Sessions opened from this Project use the Settings Theme instead until it is. Saving keeps it.", comment: "Project Editor: the Project names a Theme this Mac doesn't have; the argument is the name")
         }
-        for (field, note) in captureNotes where result.errors[field] == nil && result.warnings[field] == nil {
+        // Nil when the server may be this Mac: opening then decides.
+        let tabsOpen: CaptureOrigins.Place? = if opensRemotely, let remote = project.remote {
+            isAnotherServer(remote.serverKeyHash) ? CaptureOrigins.Place(remote) : nil
+        } else {
+            .thisMac
+        }
+        let messages = origins.messages(for: project, notes: captureNotes, tabsOpen: tabsOpen, viewsOpen: tabsOpen == nil || viewsReadServers ? tabsOpen : .thisMac)
+        result.warnings[.opensOn] = messages.line
+        for (field, note) in messages.notes where result.errors[field] == nil && result.warnings[field] == nil {
             result.warnings[field] = note
         }
         return result
@@ -188,6 +203,7 @@ extension ProjectEditorField {
         case .theme: "theme"
         case .remoteServer: "remote"
         case .remoteFolder: "remote-root"
+        case .opensOn: "opens-on"
         case .startupCommands: "startup-commands"
         }
     }

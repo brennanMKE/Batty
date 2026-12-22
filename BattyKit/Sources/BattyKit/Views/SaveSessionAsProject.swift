@@ -2,6 +2,16 @@
 
 import Foundation
 
+/// What "Copy from current Session" puts in the Project Editor's draft.
+struct SessionCopy {
+    var capture: SessionProjectCapture
+    /// The draft's Remote with what the Session fills in, or nil to leave the
+    /// Remote rows alone.
+    var remote: ProjectRemote?
+    /// The line under Remote.
+    var remoteNote: String?
+}
+
 /// The shared action behind every "Save as Project" entry point. It captures
 /// the Session, builds a draft, and opens the Project Editor on it; the
 /// Project is stored only when the user clicks Save there.
@@ -69,7 +79,7 @@ enum SaveSessionAsProject {
             draft.remote = remote
             draft.opensOn = .remote
         case .mixed:
-            draft.captureNotes[.remoteServer] = String(localized: "This Session has terminals on more than one computer, so no server is filled in and its Tabs open on this Mac. To open them all on one server, choose it here.", comment: "Project Editor: Save Session as Project for a Session with terminals on more than one computer")
+            draft.captureNotes[.remoteServer] = mixedNote
         }
         if session.projectID == nil, let symbolName = session.sessionSymbolName, !symbolName.isEmpty {
             let resolved = ProjectAppearance.resolve(symbol: draft.symbol, customName: symbolName)
@@ -101,6 +111,66 @@ enum SaveSessionAsProject {
         captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
         return draft
+    }
+
+    private static var mixedNote: String {
+        String(localized: "This Session has terminals on more than one computer, so no server is filled in and its Tabs open on this Mac. To open them all on one server, choose it here.", comment: "Project Editor: Save Session as Project for a Session with terminals on more than one computer")
+    }
+
+    /// `session`'s layout for the open draft. A draft with no Remote takes the
+    /// one Paired Server all the terminals are on, as a new Project does. One
+    /// with a Remote keeps it, and the folders on that server are measured
+    /// from its Remote folder wherever the Project opens. Writes nothing.
+    static func copy(
+        of session: SessionRuntime,
+        into draft: ProjectDraft,
+        store: AppStateStore,
+        gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
+    ) -> SessionCopy {
+        let project = draft.makeProject()
+        let servers = store.remoteServerDirectory
+        func home(folder: String?) -> SessionTerminalHome {
+            SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: folder)
+        }
+        let chosen = project.remote
+        var found = home(folder: nil)
+        if case .server(let remote, _) = found, let chosen, remote.serverKeyHash == chosen.serverKeyHash {
+            // The matching root is that of the draft's own Remote folder.
+            found = home(folder: chosen.rootPath)
+        }
+
+        var measured = chosen
+        var filledIn: ProjectRemote?
+        var localRoot: String?
+        var note: String?
+        switch found {
+        case .thisMac: break
+        case .mixed:
+            if chosen == nil { note = mixedNote }
+        case .server(let remote, let root):
+            localRoot = root
+            if chosen == nil {
+                measured = remote
+                filledIn = remote
+                if store.projectStore.project(id: draft.id) != nil { note = filledInNote(remote) }
+            } else if remote.serverKeyHash != chosen?.serverKeyHash {
+                note = String(localized: "This Session's terminals are on \(remote.serverName), not on the server chosen here, so Remote is unchanged.", comment: "Project Editor: Copy from current Session when the Session is on another server than the Project's; the argument is the Session's server")
+            } else if chosen?.rootPath.isEmpty == true, !remote.rootPath.isEmpty {
+                measured?.rootPath = remote.rootPath
+                filledIn = measured
+            }
+        }
+        let opensOnServer = chosen == nil || project.opensOn == .remote
+        let captured = capture(
+            session, root: project.rootPath.hasPrefix("/") ? project.rootPath : localRoot,
+            remote: opensOnServer ? measured : nil, sessionRemote: measured, store: store, gitDirectory: gitDirectory)
+        return SessionCopy(capture: captured, remote: filledIn, remoteNote: note)
+    }
+
+    private static func filledInNote(_ remote: ProjectRemote) -> String {
+        remote.rootPath.isEmpty
+            ? String(localized: "Remote and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server, but the folder there isn't known; the argument is the server's name")
+            : String(localized: "Remote, Remote folder and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server; the argument is its name")
     }
 
     private static func capture(

@@ -143,11 +143,11 @@ struct ProjectValidatorTests {
     @Test func cliPathNamesEveryField() {
         let fields: [ProjectEditorField] = [
             .name, .root, .repository(slot: 1), .tabDirectory(slot: 0, tab: 2), .tabCommand(slot: 0, tab: 1),
-            .background, .tabBackground(slot: 2, tab: 0), .paneBackground(slot: 3), .theme, .remoteFolder,
+            .background, .tabBackground(slot: 2, tab: 0), .paneBackground(slot: 3), .theme, .remoteFolder, .opensOn,
         ]
         #expect(fields.map(\.cliPath) == [
             "name", "path", "layout.panes[1].repository", "layout.panes[0].tabs[2].cwd", "layout.panes[0].tabs[1].command",
-            "background", "layout.panes[2].tabs[0].background", "layout.panes[3].background", "theme", "remote-root",
+            "background", "layout.panes[2].tabs[0].background", "layout.panes[3].background", "theme", "remote-root", "opens-on",
         ])
     }
 

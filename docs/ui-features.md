@@ -1394,7 +1394,8 @@ the root is stored as the root and flagged with a warning on its field.
   (`project-editor.copy-from-session`). Captures `defaultTargetWindow()`'s
   selected Session relative to the draft's root, keeps the draft's name, root,
   color and run toggle, and asks first when Tabs, commands or views would be
-  replaced.
+  replaced. If every terminal in it is on one Paired Server and the Project has
+  no Remote, it also fills in Remote, Remote folder and Open on.
 - A Session opened from a stored Project (`projectID` set, Project still
   exists) shows "Edit Project..." first, then two items instead: `Update "<name>"...` (layout and Tabs
   replaced, commands kept where the slot and Tab line up) and "Save as New

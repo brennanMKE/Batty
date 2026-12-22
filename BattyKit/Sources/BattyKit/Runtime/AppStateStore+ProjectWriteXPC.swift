@@ -48,6 +48,7 @@ extension AppStateStore {
         var base: Project
         var rootNeedsChoosing = false
         var captureNotes: [ProjectEditorField: String] = [:]
+        var captureOrigins = CaptureOrigins()
         var leftOutViews: [SessionProjectCapture.LeftOutView] = []
         var sessionSource: ProjectSessionSource?
         if case .fromSession(let id) = request.layout {
@@ -60,6 +61,7 @@ extension AppStateStore {
                 let draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self)
                 sessionSource = draft.sessionSource
                 captureNotes = draft.captureNotes
+                captureOrigins = draft.captureOrigins
                 // Only the layout is taken, so the Project keeps its own image.
                 captureNotes[.background] = nil
                 leftOutViews = draft.leftOutViews
@@ -73,6 +75,7 @@ extension AppStateStore {
                 base.approvedCommandsHash = nil
                 rootNeedsChoosing = draft.rootNeedsChoosing && request.rootPath == nil
                 captureNotes = draft.captureNotes
+                captureOrigins = draft.captureOrigins
                 leftOutViews = draft.leftOutViews
                 if remoteServer != nil { captureNotes[.remoteServer] = nil }
             }
@@ -152,8 +155,11 @@ extension AppStateStore {
             directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
             imageState: { projectBackgrounds.imageState(ofPath: $0) },
             captureNotes: captureNotes,
+            origins: captureOrigins,
             flags: featureFlags,
-            remoteGateOpen: remoteTerminalsEnabled)
+            remoteGateOpen: remoteTerminalsEnabled,
+            viewsReadServers: projectViewsReadServers,
+            isAnotherServer: { isAnotherServer(pin: $0) })
         if !validation.isValid {
             return .failure(Self.lines(validation.errors).joined(separator: "; "))
         }

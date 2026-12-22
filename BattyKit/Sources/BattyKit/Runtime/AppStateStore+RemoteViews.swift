@@ -10,6 +10,15 @@ struct ViewServerRefusal: Error, Equatable {
     let message: String
 }
 
+/// Whether the view Panes of a Project that opens on a server read it.
+enum ProjectViewsGate: Equatable {
+    /// They read this Mac.
+    case closed
+    /// The paired servers haven't loaded; the views wait for them.
+    case waiting
+    case open
+}
+
 extension AppStateStore {
     /// The remote views gate: both flags, the opt-in and a paired server.
     var remoteViewsGateOpen: Bool {
@@ -110,28 +119,43 @@ extension AppStateStore {
         }
     }
 
+    /// Right after launch the paired servers haven't loaded, and
+    /// `remoteViewsGateOpen` reads that empty list as closed; with the flags
+    /// and the opt-in on, that is `waiting`.
+    var projectViewsGate: ProjectViewsGate {
+        if remoteViewsGateOpen { return .open }
+        let mayOpen = SettingsPreference.remoteViewsEnabled(flags: featureFlags, defaults: preferences, hasPairedServer: true)
+        return mayOpen && !remoteServerDirectory.hasLoaded ? .waiting : .closed
+    }
+
+    /// Whether a Project that opens on a server has its view Panes read that
+    /// server, by the rule opening it uses.
+    var projectViewsReadServers: Bool { projectViewsGate != .closed }
+
+    /// Whether the server with this pin is certainly another computer than
+    /// this Mac: paired, and not this Mac's own Belfry. False when that can't
+    /// be told, and it never depends on a folder found here.
+    func isAnotherServer(pin: String) -> Bool {
+        let directory = remoteServerDirectory
+        return directory.hasLoaded && directory.servers.contains { $0.pin == pin } && !directory.localServerKeyHashes.contains(pin)
+    }
+
     /// The server a Project's view Panes read when it opens on `target`: its
-    /// server while the remote views gate is open. Right after launch the
-    /// paired servers haven't loaded, and the gate reads that empty list as
-    /// closed; with the flags and the opt-in on, the views wait for the list
-    /// (`resolveRestoredRemoteViews`) instead of reading this Mac. Nil
-    /// otherwise, so the views are built as on this Mac.
+    /// server unless `projectViewsGate` is closed. While that is waiting, the
+    /// views wait for the list (`resolveRestoredRemoteViews`) instead of
+    /// reading this Mac. Nil otherwise, so the views are built as on this Mac.
     func projectRemoteViews(for target: ProjectOpenTarget) -> ProjectTreeBuilder.RemoteViews? {
         guard case .remote(let server, _, _) = target else {
             logger.info("openProject: views=local reason=target")
             return nil
         }
-        let directory = remoteServerDirectory
-        let waits: Bool
-        if remoteViewsGateOpen {
-            waits = false
-        } else if !directory.hasLoaded,
-                  SettingsPreference.remoteViewsEnabled(flags: featureFlags, defaults: preferences, hasPairedServer: true) {
-            waits = true
-        } else {
+        let gate = projectViewsGate
+        guard gate != .closed else {
             logger.info("openProject: views=local reason=gate")
             return nil
         }
+        let directory = remoteServerDirectory
+        let waits = gate == .waiting
         logger.info("openProject: views server=\(server.logLabel, privacy: .public) waiting=\(waits, privacy: .public)")
         return ProjectTreeBuilder.RemoteViews(
             server: server, waitsForServers: waits, data: remoteViewData,

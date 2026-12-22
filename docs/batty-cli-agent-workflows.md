@@ -547,7 +547,10 @@ set to the server. Most other verbs are refused there too; `remoteTerminal` in
   that server; then they count from the Project's remote folder. Folder and
   server options in the same edit count first. A Tab or Git Status Pane outside
   that folder is saved as `.`; the save goes ahead, and `warnings` names each one by its place
-  (`layout.panes[0].tabs[1].cwd: …`) and lists the Panes left out. To move a
+  (`layout.panes[0].tabs[1].cwd: …`) and lists the Panes left out. With
+  `project create` too, an `opens-on: …` line in `warnings` says how many of the
+  Session's Tabs and views will open on another computer than the one they are
+  on. To move a
   Project to a new folder and keep its layout, pass `--path` without
   `--from-session`.
 - **Startup commands still need the user's approval** at the first

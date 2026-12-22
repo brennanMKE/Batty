@@ -357,6 +357,60 @@ struct ProjectRemoteValidatorTests {
         let local = validate(project(opensOn: .thisMac), gateOpen: true, existing: [root])
         #expect(local.warnings[.tabDirectory(slot: 0, tab: 0)] != nil, "the fixture's folder is missing, so a local check warns")
     }
+
+    // MARK: - Git Status folders
+
+    private static let missingRepository = "This folder does not exist yet; the Git Status view will not find a repository there."
+
+    private func withRepository(_ path: String, opensOn: ProjectOpensOn = .remote) -> Project {
+        Project(name: "App", rootPath: root, layout: ProjectLayout(root: .split(direction: .horizontal, children: [
+            .pane(.terminal(tabs: [ProjectTab(workingDirectory: "src")])), .pane(ProjectPane(kind: .gitStatus, repositoryPath: path)),
+        ])), remote: gordon, opensOn: opensOn)
+    }
+
+    /// The result, and the folders looked for on this Mac.
+    private func looked(_ project: Project, gateOpen: Bool = true, viewsReadServers: Bool, existing: Set<String>) -> (result: ProjectEditorValidation, asked: [String]) {
+        var asked: [String] = []
+        let result = ProjectValidator.validate(
+            project, others: [], directoryExists: { asked.append($0); return existing.contains($0) }, imageState: { _ in .none },
+            flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: gateOpen, viewsReadServers: viewsReadServers)
+        return (result, asked)
+    }
+
+    @Test func aRepositoryOnTheServerIsNotLookedForHere() {
+        let (result, asked) = looked(withRepository("repo"), viewsReadServers: true, existing: [root])
+        #expect(result.warnings.isEmpty && result.errors.isEmpty)
+        #expect(asked == [root])
+    }
+
+    @Test func aRepositoryReadHereIsStillChecked() {
+        let cases: [(name: String, project: Project, gateOpen: Bool, viewsReadServers: Bool)] = [
+            ("Remote Terminals off", withRepository("repo"), false, true),
+            ("opens here", withRepository("repo", opensOn: .thisMac), true, true),
+            ("views read this Mac", withRepository("repo"), true, false),
+        ]
+        for c in cases {
+            let missing = looked(c.project, gateOpen: c.gateOpen, viewsReadServers: c.viewsReadServers, existing: [root, root + "/src"])
+            #expect(missing.result.warnings == [.repository(slot: 1): Self.missingRepository], "\(c.name)")
+            let found = looked(c.project, gateOpen: c.gateOpen, viewsReadServers: c.viewsReadServers, existing: [root, root + "/src", root + "/repo"])
+            #expect(found.result.warnings.isEmpty, "\(c.name)")
+        }
+    }
+
+    @Test func aRepositoryOutsideTheRootIsAlwaysAnError() {
+        for (gateOpen, opensOn, viewsReadServers) in [(true, .remote, true), (false, .remote, true), (true, .thisMac, true), (true, .remote, false)] as [(Bool, ProjectOpensOn, Bool)] {
+            let (result, _) = looked(withRepository("../x", opensOn: opensOn), gateOpen: gateOpen, viewsReadServers: viewsReadServers, existing: [root, root + "/src"])
+            #expect(result.errors == [.repository(slot: 1): "This path leaves the Project's root folder."])
+        }
+    }
+
+    @Test func theRootWarningNamesGitStatusOnlyWhenOneReadsThisMac() {
+        let tabsOnly = "This folder isn't on this Mac. Tabs open on gordon."
+        #expect(looked(project(), viewsReadServers: false, existing: []).result.warnings == [.root: tabsOnly])
+        #expect(looked(withRepository("repo"), viewsReadServers: true, existing: []).result.warnings == [.root: tabsOnly])
+        #expect(looked(withRepository("repo"), viewsReadServers: false, existing: []).result.warnings
+            == [.root: "This folder isn't on this Mac. Tabs open on gordon; Git Status Panes need the folder here."])
+    }
 }
 
 @MainActor
