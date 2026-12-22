@@ -18,7 +18,7 @@ struct ProjectRemoteCLIAppTests {
                        servers: [GatewayPairedServer] = [RemoteCLIFixture.gordon, RemoteCLIFixture.joe]) -> AppStateStore {
         f.testDefaults.defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         let store = f.appStore(featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: flag))
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         directory.replace(with: servers)
         store.remoteServerDirectory = directory
         return store

@@ -109,7 +109,7 @@ struct RemoteTabRestoreTests {
         defer { testDefaults.tearDown() }
         let log = SpecLog()
         let store = makeStore(Fixture().snapshot, log: log)
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("test") }, gateOn: { true }, localHostName: "Cameron")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("test") }, gateOn: { true }, localHostName: "Cameron", defaults: TestDefaults().defaults, clock: TestClock())
         store.remoteServerDirectory = directory
         let tab = try #require(store.remoteTabs().first)
         let model = try #require(tab.remote)

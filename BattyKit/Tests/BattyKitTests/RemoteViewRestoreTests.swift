@@ -29,7 +29,7 @@ struct RemoteViewRestoreTests {
             return RemoteTabSpec(server: server, request: request, channel: fakes.channel, clock: TestClock())
         }, remoteViewData: fakes.data)
         store.isBattyActiveProvider = { false }
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("test") }, gateOn: { true }, localHostName: "MacBook")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("test") }, gateOn: { true }, localHostName: "MacBook", defaults: TestDefaults().defaults, clock: TestClock())
         store.remoteServerDirectory = directory
         return (store, directory)
     }

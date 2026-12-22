@@ -13,7 +13,7 @@ struct RemoteServerSheetLayoutTests {
     static let error = "Can't reach \(host):7632. Check the address, and that Belfry is running there."
     static let width = RemoteServerSheetLayout<EmptyView, EmptyView>.width
 
-    let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Brennan's MacBook Air")
+    let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Brennan's MacBook Air", defaults: TestDefaults().defaults)
 
     private func servers() -> RemoteServersModel {
         RemoteServersModel(calls: FakeGatewayCalls(), pairing: FakePairing(), variant: .beta, localHostName: "Brennan's MacBook Air", directory: directory)

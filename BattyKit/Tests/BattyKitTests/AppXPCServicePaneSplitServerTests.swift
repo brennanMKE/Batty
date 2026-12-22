@@ -24,7 +24,7 @@ struct AppXPCServicePaneSplitServerTests {
         let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
         session = SessionRuntime(tree: SplitTree(root: .leaf(pane)))
         store = AppStateStore(sessions: [session], preferences: defaults, featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: remoteFlags, remoteViews: remoteFlags))
-        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x")
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         directory.replace(with: [Self.gordon])
         store.remoteServerDirectory = directory
     }

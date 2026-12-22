@@ -25,7 +25,7 @@ struct RemoteTerminalsSettingsModelTests {
         let flags = Self.flagOn
         return RemoteServerDirectory(calls: calls, awaitConnected: { Self.connected },
                                      gateOn: { SettingsPreference.remoteTerminalsEnabled(flags: flags, defaults: defaults) },
-                                     localHostName: "Cameron")
+                                     localHostName: "Cameron", defaults: TestDefaults().defaults)
     }
 
     private func model(agent: FakeHostAgent = FakeHostAgent(), flags: FeatureFlags = flagOn, calls: Calls = Calls(), directory: RemoteServerDirectory? = nil) -> RemoteTerminalsSettingsModel {

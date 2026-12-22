@@ -77,7 +77,7 @@ struct AppStateStoreReadFromTests {
             store = AppStateStore(sessions: [SessionRuntime(tree: tree)], preferences: defaults, featureFlags: flags)
             store.isBattyActiveProvider = { false }
             let status: GatewayClient.Status = connected ? RemoteServerDirectoryTests.connected : .disabled
-            let directory = RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { true }, localHostName: "x")
+            let directory = RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults, clock: TestClock())
             directory.replace(with: servers)
             store.remoteServerDirectory = directory
         }

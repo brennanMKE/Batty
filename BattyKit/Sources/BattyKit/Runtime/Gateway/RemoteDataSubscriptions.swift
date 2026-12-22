@@ -21,8 +21,9 @@ public nonisolated enum RemoteDataEvent: Sendable, Equatable {
     /// A log batch; `droppedHere` counts records the gateway dropped for this
     /// subscriber since the last batch it delivered.
     case events(seq: UInt64, json: Data, droppedHere: UInt64)
-    /// The connection dropped; the subscription is still alive. With
-    /// `retrying` false the gateway waits for a resume.
+    /// The connection to the server, or to BattyGateway itself, dropped; the
+    /// subscription is still alive and `opened` follows. With `retrying`
+    /// false it waits for a resume.
     case interrupted(RemoteTerminalError, attempt: Int, retrying: Bool)
     /// The server refused the open for want of a permission. Not final: the
     /// subscription stays, and `opened` follows if the server's permissions
@@ -115,7 +116,8 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
     private(set) var isCancelled = false
     private var isEnded = false
     /// Keeps the network watched while the subscription lives; the gateway
-    /// reconnects it when the network comes back.
+    /// reconnects it when the network comes back. A lost connection to the
+    /// gateway itself is `GatewayClient`'s to retry.
     private let network: RemoteNetworkCoordinator?
     private let presence = RemoteNetworkPresence()
 

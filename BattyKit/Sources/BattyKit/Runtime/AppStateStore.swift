@@ -412,6 +412,11 @@ public final class AppStateStore {
     /// Time source for the startup-command readiness deadline. Tests inject a
     /// `TestClock`.
     @ObservationIgnored var startupReadinessClock: any SchedulingClock = SystemClock()
+    /// Bounds a Project open's wait for the paired servers. Tests inject a
+    /// `TestClock`.
+    @ObservationIgnored var remoteListWaitClock: any SchedulingClock = SystemClock()
+    /// The last Project open that waited for the paired servers; tests await it.
+    @ObservationIgnored var projectServerListWait: Task<Void, Never>?
     /// Wall clock for `Project.lastOpenedAt`. Tests assign a fixed closure.
     @ObservationIgnored var projectUsageClock: () -> Date = Date.init
 
@@ -2202,6 +2207,19 @@ public final class AppStateStore {
             remoteFlag: featureFlags.remoteTerminals,
             gateOpen: remoteTerminalsEnabled,
             pairedServers: remoteServerDirectory.servers,
+            serversLoaded: remoteServerDirectory.hasLoaded,
+            directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
+            home: NSHomeDirectory(),
+            localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
+    }
+
+    /// Whether `project` should wait for the paired servers before it opens.
+    func projectNeedsServerList(_ project: Project) -> Bool {
+        ProjectOpenTarget.needsServerList(
+            project: project,
+            remoteFlag: featureFlags.remoteTerminals,
+            gateOpen: remoteTerminalsEnabled,
+            serversLoaded: remoteServerDirectory.hasLoaded,
             directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
             home: NSHomeDirectory(),
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)

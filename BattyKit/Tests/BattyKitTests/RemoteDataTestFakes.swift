@@ -135,8 +135,8 @@ nonisolated final class HeldRequestProgress: @unchecked Sendable {
 nonisolated enum RemoteDataFixtures {
     static let server = RemoteServerRef(pin: "aa11bb22cc33dd44", name: "cameron")
 
-    static func error(_ kind: RemoteErrorKind, remedy: RemoteErrorRemedy = .none) -> RemoteTerminalError {
-        RemoteTerminalError(kind: kind, category: .retryable, message: "\(kind.rawValue) message", remedy: remedy)
+    static func error(_ kind: RemoteErrorKind, category: RemoteErrorCategory = .retryable, remedy: RemoteErrorRemedy = .none) -> RemoteTerminalError {
+        RemoteTerminalError(kind: kind, category: category, message: "\(kind.rawValue) message", remedy: remedy)
     }
 
     static let macSnapshot = HostSnapshot(

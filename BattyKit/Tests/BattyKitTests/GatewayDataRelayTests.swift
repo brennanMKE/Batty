@@ -1162,7 +1162,7 @@ nonisolated struct GatewayClientDataTests {
         return await statuses.next { if case .connected = $0 { true } else { false } } != nil
     }
 
-    @Test func gatewayClosingEndsOpenDataSubscriptions() async throws {
+    @Test func gatewayClosingInterruptsOpenDataSubscriptions() async throws {
         let opener = GatewaySocketPairOpener()
         let peer = RawGatewayPeer(fd: opener.peerFD)
         let client = GatewayClient(opener: opener, clock: TestClock())
@@ -1178,10 +1178,11 @@ nonisolated struct GatewayClientDataTests {
         peer.send(.dataOpened(GatewayDataOpened(subscriptionID: open.subscriptionID, opened: GatewayDataRelayTests.opened, epoch: "e1")))
         #expect(await events.next() == .opened(GatewayDataRelayTests.opened, epoch: "e1"))
         peer.close()
-        guard case .ended(.failed(.gatewayUnavailable))? = await events.next() else {
-            Issue.record("expected gatewayUnavailable")
+        guard case .interrupted(let interrupted)? = await events.next(), case .gatewayUnavailable = interrupted.error else {
+            Issue.record("expected interrupted")
             return
         }
+        #expect(interrupted.retrying)
         client.stop()
     }
 

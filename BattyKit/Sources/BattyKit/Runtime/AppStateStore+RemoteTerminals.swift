@@ -76,8 +76,10 @@ extension AppStateStore {
     /// Creates a remote terminal at once, with no sheet: on `server` (nil:
     /// the folder rule's server) in `paneID` (nil: the focused terminal Pane
     /// of `window`, else of the key Window), in the folder the rule picks
-    /// from `source` (nil: the Pane's active Tab). Call from user-event
-    /// handlers: focus moves to the new Tab.
+    /// from `source` (nil: the Pane's active Tab). Before the paired servers
+    /// have loaded, only on the Session's own server: the Tab keeps
+    /// connecting, rather than a local one opening instead. Call from
+    /// user-event handlers: focus moves to the new Tab.
     @discardableResult
     func createRemoteTerminal(
         on server: RemoteServerRef? = nil,
@@ -87,11 +89,14 @@ extension AppStateStore {
         in window: WindowRuntime? = nil
     ) -> RemoteCreateOutcome {
         let state = remoteMenuState()
-        guard state.isVisible else { return .gateClosed }
-        guard let (_, pane) = remoteTargetPane(paneID: paneID, in: window), pane.kind == .terminal else { return .unavailable }
-        let creatable = RemoteTerminalsMenu.createServers(state.servers, denied: state.denied)
+        let target = remoteTargetPane(paneID: paneID, in: window)
+        let session = target.flatMap { locate(paneID: $0.1.id)?.1 }
+        let unlistedHome: RemoteServerRef? = if let server, remoteTerminalsEnabled, !remoteServerDirectory.hasLoaded,
+                                               server == session?.remoteHome?.server { server } else { nil }
+        guard state.isVisible || unlistedHome != nil else { return .gateClosed }
+        guard let (_, pane) = target, pane.kind == .terminal else { return .unavailable }
+        let creatable = unlistedHome.map { [$0] } ?? RemoteTerminalsMenu.createServers(state.servers, denied: state.denied)
         let src = RemoteCreateRule.source(for: source ?? pane.activeTab)
-        let session = locate(paneID: pane.id)?.1
         let home = session?.remoteHome.map { RemoteCreateRule.ProjectHome(pin: $0.server.pin, folder: $0.folder) }
         guard let pick = RemoteCreateRule.server(
             creatable: creatable, explicit: server, source: src,
