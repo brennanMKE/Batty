@@ -96,6 +96,7 @@ actor DownloadedImageCache {
         limits: Limits = .standard,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
+        UserDataFolders.checkNotRealUserData(directory, "DownloadedImageCache")
         self.directory = directory
         self.fetcher = fetcher
         self.temporaryRoot = temporaryRoot

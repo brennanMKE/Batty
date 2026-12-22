@@ -424,6 +424,7 @@ public nonisolated final class BellCaptureWriter: @unchecked Sendable {
     private var byteCount = 0
 
     public init(directory: URL, maxRecords: Int = BellCaptureWriter.defaultMaxRecords, maxBytes: Int = BellCaptureWriter.defaultMaxBytes) {
+        UserDataFolders.checkNotRealUserData(directory, "BellCaptureWriter")
         self.directory = directory
         self.maxRecords = maxRecords
         self.maxBytes = maxBytes
@@ -431,9 +432,10 @@ public nonisolated final class BellCaptureWriter: @unchecked Sendable {
 
     @MainActor public static func defaultDirectory(
         fileManager: FileManager = .default,
-        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        processBundleIdentifier: String? = Bundle.main.bundleIdentifier
     ) -> URL? {
-        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        guard let appSupport = UserDataFolders.applicationSupport(fileManager: fileManager, processBundleIdentifier: processBundleIdentifier) else { return nil }
         return appSupport.appendingPathComponent(SessionNameCache.resolvedDirectoryName(bundleIdentifier: bundleIdentifier), isDirectory: true)
     }
 

@@ -21,6 +21,7 @@ final class ProjectBackgroundLibrary {
 
     /// `inspect` is a seam so tests can count reads.
     init(directory: URL, adoptableFrom: [URL], downloadedDirectory: URL? = nil, inspect: ((String) -> BackgroundImageState)? = nil) {
+        UserDataFolders.checkNotRealUserData(directory, "ProjectBackgroundLibrary")
         self.directory = directory
         self.adoptableFrom = adoptableFrom
         self.downloadedDirectory = downloadedDirectory

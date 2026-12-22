@@ -60,10 +60,11 @@ nonisolated final class ICloudDriveImageFolder: SharedImageTransport, Sendable {
         self.folder = cloudDrive
             .appendingPathComponent(variantFolderName, isDirectory: true)
             .appendingPathComponent("Project Backgrounds", isDirectory: true)
+        UserDataFolders.checkNotRealUserData(folder, "ICloudDriveImageFolder")
     }
 
-    static func defaultCloudDrive() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
+    static func defaultCloudDrive(processBundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URL {
+        UserDataFolders.home(processBundleIdentifier: processBundleIdentifier)
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
     }
 

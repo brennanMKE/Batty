@@ -188,3 +188,12 @@ A short summary listing:
 - Each test file updated.
 - Any `@AppStorage` usages found.
 - Results of the parallel test runs.
+
+## Files in Application Support and Caches
+
+The same rule holds for Batty's own files (`session-name-cache.json`, `projects.json`, `terminal-layout.json`, the background image folders and the rest): no test may read or write the user's (#1063).
+
+- **`nil` means no file.** `SessionNameCache(fileURL: nil)` and `ProjectStore(fileURL: nil)` load and save nothing, and a write to that `ProjectStore` throws. A default `AppStateStore(...)` therefore has neither file. Only `AppStateStore.shared` asks for the real ones, by name.
+- **A test that needs a file passes its own**, in a folder from `TestTemporaryDirectory.directory(_:)`.
+- **A new default location goes through `UserDataFolders`** (`Model/UserDataFolders.swift`), never `FileManager.urls(for:in:)`. It gives the real folders only to a process with Prod's or Beta's bundle identifier, and a temporary stand-in to any other. `UserDataFoldersAuditTests` fails on a direct lookup. A type that takes a folder calls `UserDataFolders.checkNotRealUserData` in its `init`.
+- **A `fatalError` naming a store and "the user's real Batty folder"** means a test passed that store a path inside one of those folders. Give it a temporary folder; don't loosen the check.

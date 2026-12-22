@@ -56,6 +56,7 @@ actor TerminalBackgroundImageImporter {
         cleanup: Cleanup,
         isProcessAlive: @escaping @Sendable (Int32) -> Bool = TerminalBackgroundImageImporter.processIsAlive
     ) {
+        UserDataFolders.checkNotRealUserData(directory, "TerminalBackgroundImageImporter")
         self.directory = directory
         self.cleanup = cleanup
         self.isProcessAlive = isProcessAlive
@@ -67,9 +68,9 @@ actor TerminalBackgroundImageImporter {
     }
 
     /// For Pane overrides: per variant and per process.
-    nonisolated static func defaultDirectory() -> URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let bundleID = Bundle.main.bundleIdentifier ?? ServiceNames.appBundleIdentifier
+    nonisolated static func defaultDirectory(processBundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URL {
+        let caches = UserDataFolders.caches(processBundleIdentifier: processBundleIdentifier)
+        let bundleID = processBundleIdentifier ?? ServiceNames.appBundleIdentifier
         return caches
             .appendingPathComponent(bundleID, isDirectory: true)
             .appendingPathComponent("TerminalBackgrounds", isDirectory: true)
@@ -78,10 +79,10 @@ actor TerminalBackgroundImageImporter {
 
     /// For the app-wide default: per variant, and in Application Support
     /// because Caches can be purged and this is a setting.
-    @MainActor static func appWideDirectory() -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    @MainActor static func appWideDirectory(processBundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URL {
+        let support = UserDataFolders.applicationSupport(processBundleIdentifier: processBundleIdentifier)!
         return support
-            .appendingPathComponent(SessionNameCache.resolvedDirectoryName(), isDirectory: true)
+            .appendingPathComponent(SessionNameCache.resolvedDirectoryName(bundleIdentifier: processBundleIdentifier), isDirectory: true)
             .appendingPathComponent("TerminalBackgrounds", isDirectory: true)
     }
 

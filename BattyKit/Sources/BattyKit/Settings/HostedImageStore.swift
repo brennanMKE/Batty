@@ -85,6 +85,7 @@ actor HostedImageStore {
         now: @escaping @Sendable () -> Date = Date.init,
         importImage: (@Sendable (URL) async throws -> String)? = nil
     ) {
+        UserDataFolders.checkNotRealUserData(directory, "HostedImageStore")
         self.directory = directory
         self.fetcher = fetcher
         self.temporaryRoot = temporaryRoot

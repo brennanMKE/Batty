@@ -1466,11 +1466,25 @@ nonisolated struct HostLayoutFile: Sendable {
 
     let url: URL
 
+    init(url: URL) {
+        UserDataFolders.checkNotRealUserData(url, "HostLayoutFile")
+        self.url = url
+    }
+
     @MainActor
     static func standard(bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> HostLayoutFile? {
-        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        let directory = support.appendingPathComponent(SessionNameCache.resolvedDirectoryName(bundleIdentifier: bundleIdentifier), isDirectory: true)
-        return HostLayoutFile(url: directory.appendingPathComponent(fileName))
+        standardURL(bundleIdentifier: bundleIdentifier).map(HostLayoutFile.init(url:))
+    }
+
+    @MainActor
+    static func standardURL(
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        processBundleIdentifier: String? = Bundle.main.bundleIdentifier
+    ) -> URL? {
+        guard let support = UserDataFolders.applicationSupport(processBundleIdentifier: processBundleIdentifier) else { return nil }
+        return support
+            .appendingPathComponent(SessionNameCache.resolvedDirectoryName(bundleIdentifier: bundleIdentifier), isDirectory: true)
+            .appendingPathComponent(fileName)
     }
 
     func read() -> HostLayoutSnapshot? {

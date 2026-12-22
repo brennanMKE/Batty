@@ -286,6 +286,27 @@ struct ProjectStoreTests {
         #expect(prod.pathComponents.suffix(2) == ["Batty", "projects.json"])
     }
 
+    @Test func nilMeansNoFileAndAWriteIsRefused() {
+        let store = ProjectStore(fileURL: nil)
+        #expect(store.url == nil)
+        #expect(store.projects.isEmpty)
+        #expect(throws: ProjectStoreError.noFileURL) { try store.upsert(project("Alpha")) }
+        #expect(store.projects.isEmpty)
+    }
+
+    /// The app passes its `projects.json` by name, and the image folders beside
+    /// it must be the ones a store without a file finds beside the app-wide folder.
+    @Test func theAppsImageFoldersAreBesideItsProjectsFile() throws {
+        let file = try ProjectStore.canonicalFileURL()
+        #expect(ProjectBackgroundLibrary.directory(forProjectsFile: file).path == ProjectBackgroundLibrary.directory(forProjectsFile: nil).path)
+        #expect(BackgroundImageLibrary.directory(forProjectsFile: file).path == BackgroundImageLibrary.directory(forProjectsFile: nil).path)
+        for identifier in ["co.sstools.Batty", "co.sstools.Batty.beta"] {
+            let real = try ProjectStore.canonicalFileURL(bundleIdentifier: identifier, processBundleIdentifier: identifier)
+            let appWide = TerminalBackgroundImageImporter.appWideDirectory(processBundleIdentifier: identifier)
+            #expect(real.deletingLastPathComponent().path == appWide.deletingLastPathComponent().path)
+        }
+    }
+
     @Test func neverReadingTheProjectStoreBuildsNothingAndTouchesNoFile() throws {
         let url = makeTempURL()
         defer { cleanup(url) }

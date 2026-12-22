@@ -28,6 +28,7 @@ actor BackgroundImageLibrary {
     /// `hostedDirectory` holds hosted images, which stay in their Background
     /// Sets: a scan never promotes a digest found there.
     init(directory: URL, sources: [URL], hostedDirectory: URL? = nil) {
+        UserDataFolders.checkNotRealUserData(directory, "BackgroundImageLibrary")
         self.directory = directory
         self.sources = sources
         self.hostedDirectory = hostedDirectory
