@@ -88,7 +88,7 @@ nonisolated final class RemoteFileLinkTests: XCTestCase {
             copied = notice.waitForExistence(timeout: 2)
         }
         XCTAssertTrue(copied, "⌘-click on the link shows the notice")
-        XCTAssertEqual(notice.label, "Path on UITest Server copied")
+        XCTAssertEqual(BattyUITestHarness.text(of: notice), "Path on UITest Server copied")
         return terminal
     }
 }
