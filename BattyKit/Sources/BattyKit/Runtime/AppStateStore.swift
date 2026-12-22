@@ -3190,8 +3190,8 @@ public final class AppStateStore {
     /// required here means that mistake fails to compile instead.
     public func applyReportedWorkingDirectory(_ path: String, to tab: TabRuntime) {
         tab.applyReportedWorkingDirectory(path)
-        applySessionAutoNaming(forTabID: tab.id, cwdOverride: path)
-        applyTabAutoNaming(for: tab, cwdOverride: path)
+        applySessionAutoNaming(forTabID: tab.id, reportedPath: path)
+        applyTabAutoNaming(for: tab, reportedPath: path)
     }
 
     // MARK: - CWD-driven auto-naming (global — AI machinery stays process-wide)
@@ -3219,17 +3219,18 @@ public final class AppStateStore {
     /// goes through ``applyReportedWorkingDirectory(_:to:)`` instead, which
     /// takes the reported path directly (#0436).
     public func handleWorkingDirectoryChange(forTabID tabID: UUID) {
-        applySessionAutoNaming(forTabID: tabID, cwdOverride: nil)
+        applySessionAutoNaming(forTabID: tabID, reportedPath: nil)
     }
 
     /// Shared core of ``handleWorkingDirectoryChange(forTabID:)`` and
-    /// ``applyReportedWorkingDirectory(_:to:)``. `cwdOverride`, when given,
+    /// ``applyReportedWorkingDirectory(_:to:)``. `reportedPath`, when given,
     /// is used as-is instead of re-reading `terminal.workingDirectory`;
     /// `nil` falls back to the live property for the on-demand callers.
+    /// A remote anchor Tab's folder is on its server, so nothing is looked up.
     /// Kept `private` and defaulted only internally — the public surface
     /// has no optional-path entry point a caller could silently pass `nil`
     /// to and reintroduce the stale read (round-1 review finding).
-    private func applySessionAutoNaming(forTabID tabID: UUID, cwdOverride: String?) {
+    private func applySessionAutoNaming(forTabID tabID: UUID, reportedPath: String?) {
         // Search across ALL windows — the `sessions` shim resolves to
         // windows[0] only, so using it here would silently skip sessions in
         // every other window (#0248 trigger bug).
@@ -3237,13 +3238,16 @@ public final class AppStateStore {
             for (index, session) in window.sessions.enumerated() {
                 let anchorTab = session.tree.root.firstLeafPane.tabs[0]
                 guard anchorTab.id == tabID else { continue }
-                let cwd = cwdOverride
-                    ?? anchorTab.terminal.workingDirectory
-                    ?? anchorTab.terminal.configuration.workingDirectory
-                guard let cwd, !cwd.isEmpty else { return }
-                applyRememberedColor(to: session, cwd: cwd)
-                applySessionSymbol(to: session, cwd: cwd)
-                scheduleAppearanceSettle(for: session, cwd: cwd)
+                guard !anchorTab.isRemote else {
+                    dropAutomaticLook(for: session)
+                    return
+                }
+                let current = if let reportedPath { anchorTab.localFolder(reported: reportedPath) } else { anchorTab.localFolder }
+                guard let folder = current else { return }
+                let cwd = folder.path
+                applyRememberedColor(to: session, folder: folder)
+                applySessionSymbol(to: session, folder: folder)
+                scheduleAppearanceSettle(for: session, folder: folder)
                 guard !session.titleOverride else { return }
                 guard session.tree.allPanes.count == 1 else { return }
                 var resolved = Self.resolveAutoTitle(
@@ -3267,7 +3271,7 @@ public final class AppStateStore {
                             resolved = name
                         }
                     } else {
-                        scheduleNameSuggestion(for: session, cwd: cwd)
+                        scheduleNameSuggestion(for: session, folder: folder)
                     }
                 } else {
                     cancelNameSuggestion(forSessionID: session.id)
@@ -3280,15 +3284,25 @@ public final class AppStateStore {
         }
     }
 
+    /// Stops the name, symbol and appearance work running for a Session whose
+    /// first Tab is now remote: it was asked for the folder of a local Tab.
+    /// What the Session shows stays. Does nothing while the first Tab is local.
+    func dropAutomaticLook(for session: SessionRuntime) {
+        guard session.tree.root.firstLeafPane.tabs[0].isRemote else { return }
+        cancelNameSuggestion(forSessionID: session.id)
+        cancelSymbolSuggestion(forSessionID: session.id)
+        cancelAppearanceSettle(forSessionID: session.id)
+    }
+
     /// A folder's remembered color (#0723) on an unpinned, single-Pane,
     /// non-Project Session. Never sets `colorOverride`; a folder with no
     /// record leaves the color as it is.
-    private func applyRememberedColor(to session: SessionRuntime, cwd: String) {
+    private func applyRememberedColor(to session: SessionRuntime, folder: LocalFolder) {
         guard session.tree.allPanes.count == 1,
               session.projectID == nil,
               !session.colorOverride,
-              nameCache.isProjectDirectory(cwd),
-              let index = nameCache.rememberedColorIndex(forPath: cwd),
+              nameCache.isProjectDirectory(folder.path),
+              let index = nameCache.rememberedColorIndex(forPath: folder.path),
               index != session.colorIndex else { return }
         session.colorIndex = index
     }
@@ -3296,14 +3310,14 @@ public final class AppStateStore {
     /// Unlike color, a symbol has a "none" state, so leaving a remembered
     /// folder returns an unpinned Session to the dot, as the name does.
     /// A remembered symbol outranks the AI symbol (#0725).
-    private func applySessionSymbol(to session: SessionRuntime, cwd: String) {
+    private func applySessionSymbol(to session: SessionRuntime, folder: LocalFolder) {
         guard session.tree.allPanes.count == 1,
               session.projectID == nil,
               !session.symbolOverride else {
             cancelSymbolSuggestion(forSessionID: session.id)
             return
         }
-        let remembered = nameCache.isProjectDirectory(cwd) ? nameCache.rememberedSymbolName(forPath: cwd) : nil
+        let remembered = nameCache.isProjectDirectory(folder.path) ? nameCache.rememberedSymbolName(forPath: folder.path) : nil
         let target: String?
         if let remembered {
             cancelSymbolSuggestion(forSessionID: session.id)
@@ -3312,17 +3326,18 @@ public final class AppStateStore {
             cancelSymbolSuggestion(forSessionID: session.id)
             target = picked
         } else {
-            target = aiSymbolName(for: session, cwd: cwd)
+            target = aiSymbolName(for: session, folder: folder)
         }
         if session.sessionSymbolName != target {
             session.sessionSymbolName = target
         }
     }
 
-    /// The memoized AI symbol for `cwd`, or `nil` while a request runs or
+    /// The memoized AI symbol for `folder`, or `nil` while a request runs or
     /// when the feature doesn't apply. Shows the deterministic result (the
     /// dot) first; `applySuggestedSymbol` fills it in later.
-    private func aiSymbolName(for session: SessionRuntime, cwd: String) -> String? {
+    private func aiSymbolName(for session: SessionRuntime, folder: LocalFolder) -> String? {
+        let cwd = folder.path
         guard SettingsPreference.resolvedAutoSymbolWithAI(defaults: preferences),
               !SettingsPreference.resolvedAutoAppearanceWithAI(defaults: preferences),
               symbolSuggester != nil,
@@ -3341,7 +3356,7 @@ public final class AppStateStore {
             cancelSymbolSuggestion(forSessionID: session.id)
             return nil
         }
-        scheduleSymbolSuggestion(for: session, cwd: cwd, ruleID: ruleID)
+        scheduleSymbolSuggestion(for: session, folder: folder, ruleID: ruleID)
         return nil
     }
 
@@ -3351,8 +3366,9 @@ public final class AppStateStore {
         symbolSuggestionTasks[sessionID] = nil
     }
 
-    private func scheduleSymbolSuggestion(for session: SessionRuntime, cwd: String, ruleID: String?) {
+    private func scheduleSymbolSuggestion(for session: SessionRuntime, folder: LocalFolder, ruleID: String?) {
         guard let suggester = symbolSuggester else { return }
+        let cwd = folder.path
         if let inflight = symbolSuggestionTasks[session.id] {
             if inflight.path == cwd { return }
             inflight.task.cancel()
@@ -3370,7 +3386,7 @@ public final class AppStateStore {
             }
             self.symbolSuggestionMemo.updateValue(accepted, forKey: cwd)
             guard let accepted else { return }
-            self.applySuggestedSymbol(accepted, toSessionID: sessionID, forCWD: cwd)
+            self.applySuggestedSymbol(accepted, toSessionID: sessionID, for: folder)
         }
         symbolSuggestionTasks[sessionID] = (path: cwd, task: task)
     }
@@ -3378,15 +3394,14 @@ public final class AppStateStore {
     /// Applies only if nothing moved on since the request. Never writes
     /// `nameCache` and never sets `symbolOverride`: an AI symbol has the
     /// standing of an AI name.
-    private func applySuggestedSymbol(_ symbol: ProjectSymbol, toSessionID sessionID: UUID, forCWD cwd: String) {
+    private func applySuggestedSymbol(_ symbol: ProjectSymbol, toSessionID sessionID: UUID, for folder: LocalFolder) {
+        let cwd = folder.path
         for window in windows {
             guard let session = window.sessions.first(where: { $0.id == sessionID }) else { continue }
-            let anchorTab = session.tree.root.firstLeafPane.tabs[0]
-            let liveCWD = anchorTab.terminal.workingDirectory ?? anchorTab.terminal.configuration.workingDirectory
             guard session.tree.allPanes.count == 1,
                   session.projectID == nil,
                   !session.symbolOverride,
-                  liveCWD == cwd,
+                  session.anchorLocalFolder == folder,
                   nameCache.rememberedSymbolName(forPath: cwd) == nil,
                   session.declinedAISymbolCWD != cwd,
                   SettingsPreference.resolvedAutoSymbolWithAI(defaults: preferences) else { return }
@@ -3411,6 +3426,9 @@ public final class AppStateStore {
             self?.cancelAIWork(forClosingTabIDs: ids)
             self?.noteClosingRemoteTabs(ids)
             for id in ids { self?.remoteEndsInFlight[id] = nil }
+        }
+        window.tabsClosedHandler = { [weak self] session in
+            self?.dropAutomaticLook(for: session)
         }
         window.remoteEndHandler = { [weak self] request in
             self?.confirmRemoteEnd(request)
@@ -3458,12 +3476,13 @@ public final class AppStateStore {
         nameSuggestionTasks[sessionID] = nil
     }
 
-    /// Kicks off the async AI naming request for `cwd`. The deterministic
+    /// Kicks off the async AI naming request for `folder`. The deterministic
     /// title has already settled synchronously; the suggestion applies later
     /// only if nothing superseded it (see `applySuggestedName`). The result —
     /// including "no name" — is memoized so repeat visits don't re-prompt.
-    private func scheduleNameSuggestion(for session: SessionRuntime, cwd: String) {
+    private func scheduleNameSuggestion(for session: SessionRuntime, folder: LocalFolder) {
         guard let suggester = nameSuggester else { return }
+        let cwd = folder.path
         if let inflight = nameSuggestionTasks[session.id] {
             if inflight.path == cwd { return }
             inflight.task.cancel()
@@ -3481,7 +3500,7 @@ public final class AppStateStore {
             }
             self.nameSuggestionMemo.updateValue(name, forKey: cwd)
             guard let name else { return }
-            self.applySuggestedName(name, toSessionID: sessionID, forCWD: cwd)
+            self.applySuggestedName(name, toSessionID: sessionID, for: folder)
         }
         nameSuggestionTasks[sessionID] = (path: cwd, task: task)
     }
@@ -3493,7 +3512,7 @@ public final class AppStateStore {
     /// Deliberately never writes `nameCache` and never sets `titleOverride` —
     /// an AI suggestion has the same standing as a rules-derived name: a
     /// later cd re-resolves it and only an explicit user rename is stored.
-    private func applySuggestedName(_ name: String, toSessionID sessionID: UUID, forCWD cwd: String) {
+    private func applySuggestedName(_ name: String, toSessionID sessionID: UUID, for folder: LocalFolder) {
         // Search across ALL windows — the `sessions` shim resolves to
         // windows[0] only, so using it here would silently fail for sessions
         // in other windows (#0248).
@@ -3501,12 +3520,9 @@ public final class AppStateStore {
         guard let session else { return }
         guard !session.titleOverride else { return }
         guard session.tree.allPanes.count == 1 else { return }
-        let anchorTab = session.tree.root.firstLeafPane.tabs[0]
-        let currentCWD = anchorTab.terminal.workingDirectory
-            ?? anchorTab.terminal.configuration.workingDirectory
-        guard currentCWD == cwd else { return }
+        guard session.anchorLocalFolder == folder else { return }
         guard Self.isDefaultSessionTitle(session.title) else { return }
-        logger.info("AI auto-name session \(session.title, privacy: .public) -> \(name, privacy: .public) for cwd=\(cwd, privacy: .public)")
+        logger.info("AI auto-name session \(session.title, privacy: .public) -> \(name, privacy: .public) for cwd=\(folder.path, privacy: .public)")
         session.title = name
     }
 
@@ -3576,15 +3592,15 @@ public final class AppStateStore {
     /// the callback path goes through
     /// ``applyReportedWorkingDirectory(_:to:)`` instead (#0436).
     public func updateTabAutoName(for tab: TabRuntime) {
-        applyTabAutoNaming(for: tab, cwdOverride: nil)
+        applyTabAutoNaming(for: tab, reportedPath: nil)
     }
 
     /// Shared core of ``updateTabAutoName(for:)`` and
     /// ``applyReportedWorkingDirectory(_:to:)``. See
-    /// ``applySessionAutoNaming(forTabID:cwdOverride:)`` for why this stays
+    /// ``applySessionAutoNaming(forTabID:reportedPath:)`` for why this stays
     /// `private` with an internally-defaulted override rather than exposing
     /// an optional-path parameter publicly.
-    private func applyTabAutoNaming(for tab: TabRuntime, cwdOverride: String?) {
+    private func applyTabAutoNaming(for tab: TabRuntime, reportedPath: String?) {
         guard tab.titleOverride == nil else {
             cancelTabNameSuggestion(forTabID: tab.id)
             return
@@ -3593,15 +3609,15 @@ public final class AppStateStore {
             cancelTabNameSuggestion(forTabID: tab.id)
             return
         }
-        let cwd = cwdOverride ?? tab.terminal.workingDirectory ?? tab.terminal.configuration.workingDirectory
-        guard let cwd, !cwd.isEmpty, nameCache.isProjectDirectory(cwd) else {
+        let current = if let reportedPath { tab.localFolder(reported: reportedPath) } else { tab.localFolder }
+        guard let folder = current, nameCache.isProjectDirectory(folder.path) else {
             cancelTabNameSuggestion(forTabID: tab.id)
             if tab.aiSuggestedName != nil {
                 tab.aiSuggestedName = nil
             }
             return
         }
-        if let memoized = nameSuggestionMemo[cwd] {
+        if let memoized = nameSuggestionMemo[folder.path] {
             cancelTabNameSuggestion(forTabID: tab.id)
             if tab.aiSuggestedName != memoized {
                 tab.aiSuggestedName = memoized
@@ -3616,7 +3632,7 @@ public final class AppStateStore {
         if tab.aiSuggestedName != nil {
             tab.aiSuggestedName = nil
         }
-        scheduleTabNameSuggestion(for: tab, cwd: cwd)
+        scheduleTabNameSuggestion(for: tab, folder: folder)
     }
 
     private func cancelTabNameSuggestion(forTabID tabID: UUID) {
@@ -3625,8 +3641,9 @@ public final class AppStateStore {
         tabNameSuggestionTasks[tabID] = nil
     }
 
-    private func scheduleTabNameSuggestion(for tab: TabRuntime, cwd: String) {
+    private func scheduleTabNameSuggestion(for tab: TabRuntime, folder: LocalFolder) {
         guard let suggester = nameSuggester else { return }
+        let cwd = folder.path
         let tabID = tab.id
         if let inflight = tabNameSuggestionTasks[tabID] {
             if inflight.path == cwd { return }
@@ -3644,7 +3661,7 @@ public final class AppStateStore {
             }
             self.nameSuggestionMemo.updateValue(name, forKey: cwd)
             guard let name, let tab else { return }
-            self.applySuggestedTabName(name, tab: tab, forCWD: cwd)
+            self.applySuggestedTabName(name, tab: tab, for: folder)
         }
         tabNameSuggestionTasks[tabID] = (path: cwd, task: task)
     }
@@ -3654,11 +3671,10 @@ public final class AppStateStore {
     /// released), no user rename landed, and the cwd is unchanged.
     /// Never writes `titleOverride` — same standing as session naming, a
     /// later `cd` re-resolves it.
-    private func applySuggestedTabName(_ name: String, tab: TabRuntime, forCWD cwd: String) {
+    private func applySuggestedTabName(_ name: String, tab: TabRuntime, for folder: LocalFolder) {
         guard !TerminalHostStore.shared.isReleased(tabID: tab.id) else { return }
         guard tab.titleOverride == nil else { return }
-        let currentCWD = tab.terminal.workingDirectory ?? tab.terminal.configuration.workingDirectory
-        guard currentCWD == cwd else { return }
+        guard tab.localFolder == folder else { return }
         tab.aiSuggestedName = name
     }
 

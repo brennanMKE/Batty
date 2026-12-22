@@ -300,6 +300,13 @@ public final class SessionRuntime: Identifiable {
         let pane = focusedPaneAnyKind
         return pane.kind == .terminal ? pane : nil
     }
+
+    /// The folder on this Mac that names the Session and is remembered with
+    /// its name, color and symbol: its first Pane's first Tab's. Nil when that
+    /// Tab is remote or has no folder yet.
+    var anchorLocalFolder: LocalFolder? {
+        tree.root.firstLeafPane.tabs[0].localFolder
+    }
 }
 
 /// Where a remote-first Session's new terminals go.

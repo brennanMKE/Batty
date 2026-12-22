@@ -51,7 +51,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
             store: projectStore,
             initialSelection: newDraft == nil ? projectID : nil,
             defaultRoot: { [weak store] in
-                store?.defaultTargetWindow()?.selectedSession?.focusedTerminalPane?.activeTab?.workingDirectory
+                store?.defaultTargetWindow()?.selectedSession?.focusedTerminalPane?.activeTab?.localFolder?.path
             },
             openProject: { [weak store] id in
                 guard let store else { return }

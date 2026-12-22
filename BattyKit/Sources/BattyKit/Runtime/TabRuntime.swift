@@ -140,6 +140,9 @@ public final class TabRuntime: Identifiable {
     /// callback, with the reported path) and
     /// ``syncWorkingDirectoryFromTerminal()`` (the on-demand path, reading
     /// the live property) — both event-origin, not view-update code.
+    ///
+    /// For a remote Tab this is a path on its server. Anything that looks at
+    /// this Mac's files or remembered names uses ``localFolder`` instead.
     public internal(set) var workingDirectory: String?
 
     /// Observation-tracked mirror of `terminal.title` (the #0260 pattern).
@@ -231,6 +234,19 @@ public final class TabRuntime: Identifiable {
     public let remote: RemoteTabModel?
 
     public var isRemote: Bool { remote != nil }
+
+    /// The Tab's folder when it is on this Mac: the live value, else the
+    /// configured one. Nil for a remote Tab, whose folder is on its server.
+    /// For event code; not observed, and stale inside the pwd callback, which
+    /// uses ``localFolder(reported:)``.
+    var localFolder: LocalFolder? {
+        isRemote ? nil : LocalFolder(onThisMac: terminal.workingDirectory ?? terminal.configuration.workingDirectory)
+    }
+
+    /// A path this Tab's terminal just reported, when it is on this Mac.
+    func localFolder(reported path: String) -> LocalFolder? {
+        isRemote ? nil : LocalFolder(onThisMac: path)
+    }
 
     /// The user committed a rename (nil resets it). A remote Tab also names
     /// its terminal on the server, on every commit, so committing again

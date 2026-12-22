@@ -671,6 +671,8 @@ public final class SplitTree {
             case recentTerminal
         }
 
+        /// A folder on this Mac: nil when the folder `step` found came from
+        /// a remote Tab or a server's Git Status Pane.
         var workingDirectory: String?
         var followedTabID: UUID?
         var processTarget: ProcessStatusPaneContent.Target?
@@ -717,6 +719,10 @@ public final class SplitTree {
     /// before the Tab reported a folder can wait for it. A server view source
     /// carries its server into both `directoryServer` and `followedServer`,
     /// and a server Process Status source's target into `serverProcessTarget`.
+    /// `workingDirectory` is nil when the folder the precedence picked is on
+    /// a server, so a local terminal split starts in the home folder. That
+    /// depends on where the folder came from, not on `directoryServer`: a
+    /// remote active Tab with no folder still gives a local sibling's.
     ///
     /// `tree` is nil only for a Pane built before its tree exists
     /// (`withFirstPane`), which has no `source` either, so the result is
@@ -762,7 +768,7 @@ public final class SplitTree {
             let activeServer = source.activeTab?.remote?.server
             let remoteTab = source.activeTab?.remote != nil ? source.activeTab : (directoryTab?.remote != nil ? directoryTab : nil)
             result = InheritedSource(
-                workingDirectory: directoryPath,
+                workingDirectory: directoryTab?.isRemote == true ? nil : directoryPath,
                 followedTabID: source.activeTabID,
                 processTarget: nil,
                 step: step,
@@ -773,6 +779,7 @@ public final class SplitTree {
             )
         default:
             var directoryPath: String?
+            var directoryIsOnServer = false
             var step = InheritedSource.Step.none
             var followedTabID: UUID?
             var processTarget: ProcessStatusPaneContent.Target?
@@ -798,6 +805,7 @@ public final class SplitTree {
                 if let server = git.server {
                     directoryServer = server
                     followedServer = server
+                    directoryIsOnServer = true
                     serverFolderPath = git.directoryPath.isEmpty ? nil : git.directoryPath
                 }
             } else if let process = source.content as? ProcessStatusPaneContent {
@@ -815,6 +823,7 @@ public final class SplitTree {
                         }
                         if let cwd = directory(of: tab) {
                             directoryPath = cwd
+                            directoryIsOnServer = tab.isRemote
                             step = .followedTab
                         }
                     }
@@ -825,6 +834,7 @@ public final class SplitTree {
             let fallbackTab = tree?.mostRecentTerminalPane(includingHidden: true)?.activeTab
             if directoryPath == nil {
                 directoryPath = fallbackTab.flatMap(directory(of:))
+                directoryIsOnServer = fallbackTab?.isRemote == true
                 step = directoryPath == nil ? .none : .recentTerminal
                 // A remote fallback Tab counts even before it has a folder,
                 // so a Git Status split never scans this Mac for it.
@@ -838,7 +848,7 @@ public final class SplitTree {
                 followedServer = followedServer ?? fallbackTab?.remote?.server
             }
             result = InheritedSource(
-                workingDirectory: directoryPath,
+                workingDirectory: directoryIsOnServer ? nil : directoryPath,
                 followedTabID: followedTabID ?? fallbackTab?.id,
                 processTarget: processTarget,
                 step: step,

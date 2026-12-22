@@ -67,6 +67,8 @@ The list remembers the terminals you started, so after Batty relaunches the butt
 
 Renaming a remote Tab you started also names its terminal on the server, where the server supports it, so the name shows on your other Macs and in the server's own tools. **Reset Title** clears it there too. The Remote Terminals list shows a terminal's name in place of its title, with the title in the row's tooltip, and a Tab opened from the list is titled with the name. A remote Project Tab with a saved title gives its new terminal that name. A Disconnected row says how long ago its terminal was last controlled, where the server reports it.
 
+A name, color or symbol you give a Session whose first Tab is remote belongs to that Session and isn't remembered for a folder.
+
 ## Disconnect or End
 
 - **⌘W**, or **Disconnect** in the Tab's context menu, closes the Tab on this Mac. The terminal keeps running on the server, and you can open it again from Show Remote Terminals.

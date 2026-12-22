@@ -378,9 +378,7 @@ public final class PaneRuntime: Identifiable {
             logger.error("addTab called on a non-terminal pane (kind=\(kindName, privacy: .public)); ignoring")
             return activeTab ?? tabs[0]
         }
-        // A remote Tab's directory is a path on its server.
-        let local = source?.isRemote == true ? nil : source
-        let cwd = workingDirectory ?? local?.terminal.workingDirectory ?? local?.terminal.configuration.workingDirectory
+        let cwd = workingDirectory ?? source?.localFolder?.path
         let tab = TabRuntime(workingDirectory: cwd, command: command, notifyOnExit: notifyOnExit, backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride)
         let sibling = activeTabID
         tabs.append(tab)

@@ -61,6 +61,10 @@ extension AppStateStore {
         wireCreateRefusal(tab)
         wireRegistry(tab, spec: spec)
         wireDemotion(tab)
+        // A reconnect can put the Tab first in its Session.
+        if let session = window.sessions.first(where: { $0.tree.allPanes.contains { $0 === pane } }) {
+            dropAutomaticLook(for: session)
+        }
         logger.notice("opened remote tab \(tab.id, privacy: .public) on \(spec.server.logLabel, privacy: .public)")
         return tab
     }

@@ -38,31 +38,32 @@ extension AppStateStore {
     /// Any user choice, remembered folder choice, Project, AI symbol
     /// declined in this folder, or split keeps the Session out of the pick.
     /// No filesystem access.
-    func appearanceSkipReason(_ session: SessionRuntime, cwd: String) -> AppearanceSkip? {
+    func appearanceSkipReason(_ session: SessionRuntime, folder: LocalFolder) -> AppearanceSkip? {
         if !SettingsPreference.resolvedAutoAppearanceWithAI(defaults: preferences) { return .toggleOff }
         if appearanceSuggester == nil { return .noSuggester }
         if session.appearancePicked { return .picked }
         if session.tree.allPanes.count != 1 { return .multiPane }
         if session.projectID != nil { return .project }
         if session.colorOverride || session.symbolOverride { return .pinned }
-        if session.declinedAISymbolCWD == cwd { return .declined }
-        if !nameCache.isProjectDirectory(cwd) { return .notProject }
-        if nameCache.rememberedColorIndex(forPath: cwd) != nil
-            || nameCache.rememberedSymbolName(forPath: cwd) != nil { return .remembered }
+        if session.declinedAISymbolCWD == folder.path { return .declined }
+        if !nameCache.isProjectDirectory(folder.path) { return .notProject }
+        if nameCache.rememberedColorIndex(forPath: folder.path) != nil
+            || nameCache.rememberedSymbolName(forPath: folder.path) != nil { return .remembered }
         return nil
     }
 
-    func isAppearanceEligible(_ session: SessionRuntime, cwd: String) -> Bool {
-        appearanceSkipReason(session, cwd: cwd) == nil
+    func isAppearanceEligible(_ session: SessionRuntime, folder: LocalFolder) -> Bool {
+        appearanceSkipReason(session, folder: folder) == nil
     }
 
-    func scheduleAppearanceSettle(for session: SessionRuntime, cwd: String) {
-        if let reason = appearanceSkipReason(session, cwd: cwd) {
+    func scheduleAppearanceSettle(for session: SessionRuntime, folder: LocalFolder) {
+        if let reason = appearanceSkipReason(session, folder: folder) {
             cancelAppearanceSettle(forSessionID: session.id)
-            logAppearanceDecision(reason.rawValue, sessionID: session.id, cwd: cwd)
+            logAppearanceDecision(reason.rawValue, sessionID: session.id, cwd: folder.path)
             return
         }
         guard let suggester = appearanceSuggester else { return }
+        let cwd = folder.path
         // OSC 7 repeats on every prompt; a repeat of the same folder must
         // not push the deadline out.
         if let inflight = appearanceSettleTasks[session.id], inflight.path == cwd { return }
@@ -88,12 +89,12 @@ extension AppStateStore {
                 self.appearanceSettleTasks[sessionID] = nil
                 return
             }
-            guard self.anchorCWD(of: session) == cwd else {
+            guard session.anchorLocalFolder == folder else {
                 self.appearanceSettleTasks[sessionID] = nil
                 self.logAppearanceDecision(AppearanceSkip.moved.rawValue, sessionID: sessionID, cwd: cwd)
                 return
             }
-            if let reason = self.appearanceSkipReason(session, cwd: cwd) {
+            if let reason = self.appearanceSkipReason(session, folder: folder) {
                 self.appearanceSettleTasks[sessionID] = nil
                 self.logAppearanceDecision(reason.rawValue, sessionID: sessionID, cwd: cwd)
                 return
@@ -107,7 +108,7 @@ extension AppStateStore {
             let suggestion = await suggester.suggestAppearance(request)
             guard !Task.isCancelled else { return }
             self.appearanceSettleTasks[sessionID] = nil
-            self.applyAppearance(suggestion, toSessionID: sessionID, forCWD: cwd, ruleID: resolution.ruleID)
+            self.applyAppearance(suggestion, toSessionID: sessionID, for: folder, ruleID: resolution.ruleID)
         }
         appearanceSettleTasks[sessionID] = (path: cwd, task: task)
     }
@@ -122,20 +123,20 @@ extension AppStateStore {
     /// moved or been given a user choice while the model ran. A `nil`
     /// answer, or one that changes neither the color nor the symbol,
     /// leaves the Session unpicked so a settle in another project can try.
-    func applyAppearance(_ suggestion: SessionAppearanceSuggestion?, toSessionID sessionID: UUID, forCWD cwd: String, ruleID: String?) {
+    func applyAppearance(_ suggestion: SessionAppearanceSuggestion?, toSessionID sessionID: UUID, for folder: LocalFolder, ruleID: String?) {
         guard let session = appearanceSession(id: sessionID) else { return }
-        guard anchorCWD(of: session) == cwd else {
-            logAppearanceDecision(AppearanceSkip.moved.rawValue, sessionID: sessionID, cwd: cwd)
+        guard session.anchorLocalFolder == folder else {
+            logAppearanceDecision(AppearanceSkip.moved.rawValue, sessionID: sessionID, cwd: folder.path)
             return
         }
-        if let reason = appearanceSkipReason(session, cwd: cwd) {
-            logAppearanceDecision(reason.rawValue, sessionID: sessionID, cwd: cwd)
+        if let reason = appearanceSkipReason(session, folder: folder) {
+            logAppearanceDecision(reason.rawValue, sessionID: sessionID, cwd: folder.path)
             return
         }
         guard let suggestion else {
             // The suggester can't say whether the model was unavailable,
             // failed or was cancelled.
-            logAppearanceDecision(AppearanceSkip.modelUnavailable.rawValue, sessionID: sessionID, cwd: cwd)
+            logAppearanceDecision(AppearanceSkip.modelUnavailable.rawValue, sessionID: sessionID, cwd: folder.path)
             return
         }
         // Recomputed now: another Session may have taken the color while
@@ -147,7 +148,7 @@ extension AppStateStore {
         let newSymbol = symbol.flatMap { session.sessionSymbolName != $0.systemName ? $0 : nil }
         guard newColor != nil || newSymbol != nil else {
             let detail = "\(AppearanceSkip.noChange.rawValue) color=\(suggestion.color.map { String(describing: $0) } ?? "none") symbol=\(suggestion.symbol.map { "\($0.symbol.rawValue)/\($0.confidence.rawValue)" } ?? "none") rule=\(ruleID ?? "none")"
-            logAppearanceDecision(detail, sessionID: sessionID, cwd: cwd)
+            logAppearanceDecision(detail, sessionID: sessionID, cwd: folder.path)
             return
         }
         if let newColor {
@@ -161,7 +162,7 @@ extension AppStateStore {
         }
         session.appearancePicked = true
         let detail = "applied color=\(color.map { String(describing: $0) } ?? "none") symbol=\(symbol?.rawValue ?? "none")"
-        logAppearanceDecision(detail, sessionID: sessionID, cwd: cwd)
+        logAppearanceDecision(detail, sessionID: sessionID, cwd: folder.path)
     }
 
     /// Logs one `notice` line per decision, only when the Session's
@@ -198,10 +199,5 @@ extension AppStateStore {
             if let session = window.sessions.first(where: { $0.id == id }) { return session }
         }
         return nil
-    }
-
-    private func anchorCWD(of session: SessionRuntime) -> String? {
-        let anchorTab = session.tree.root.firstLeafPane.tabs[0]
-        return anchorTab.terminal.workingDirectory ?? anchorTab.terminal.configuration.workingDirectory
     }
 }

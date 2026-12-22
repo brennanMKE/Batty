@@ -216,6 +216,11 @@ public final class WindowRuntime {
     /// close, so their in-flight AI Tab-name suggestions are cancelled. Set
     /// by `AppStateStore`; nil for a bare `WindowRuntime` in a unit test.
     @ObservationIgnored var tabsClosingHandler: ((Set<UUID>) -> Void)?
+    /// Called at the end of `closeTab`, `closeOtherTabs(in:keeping:)` and
+    /// `closePane` with the Session the Tabs left, when it survives: another
+    /// Tab may now be its first. Set by `AppStateStore`; nil for a bare
+    /// `WindowRuntime` in a unit test.
+    @ObservationIgnored var tabsClosedHandler: ((SessionRuntime) -> Void)?
     /// Ends a remote Tab's terminal once the user confirms
     /// `pendingRemoteEnd`. Set by `AppStateStore`.
     @ObservationIgnored var remoteEndHandler: ((PendingRemoteEnd) -> Void)?
@@ -370,8 +375,8 @@ public final class WindowRuntime {
         guard session.colorIndex != colorIndex || !session.colorOverride else { return }
         session.colorIndex = colorIndex
         session.colorOverride = true
-        if session.projectID == nil, let cwd = anchorCWD(of: session) {
-            nameCache.recordColor(path: cwd, colorIndex: colorIndex)
+        if session.projectID == nil, let folder = session.anchorLocalFolder {
+            nameCache.recordColor(path: folder.path, colorIndex: colorIndex)
         }
     }
 
@@ -380,15 +385,8 @@ public final class WindowRuntime {
     public func hasRememberedColor(forSessionID id: UUID) -> Bool {
         guard let session = sessions.first(where: { $0.id == id }),
               session.projectID == nil,
-              let cwd = anchorCWD(of: session) else { return false }
-        return nameCache.hasRememberedColor(forPath: cwd)
-    }
-
-    private func anchorCWD(of session: SessionRuntime) -> String? {
-        let anchorTab = session.tree.root.firstLeafPane.tabs[0]
-        let cwd = anchorTab.terminal.workingDirectory ?? anchorTab.terminal.configuration.workingDirectory
-        guard let cwd, !cwd.isEmpty else { return nil }
-        return cwd
+              let folder = session.anchorLocalFolder else { return false }
+        return nameCache.hasRememberedColor(forPath: folder.path)
     }
 
     /// Returns a Session to automatic assigner control (#0336). Leaves
@@ -398,8 +396,8 @@ public final class WindowRuntime {
     /// isn't explicitly colored.
     public func resetSessionColor(id: UUID) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
-        if session.projectID == nil, let cwd = anchorCWD(of: session) {
-            nameCache.removeColor(forPath: cwd)
+        if session.projectID == nil, let folder = session.anchorLocalFolder {
+            nameCache.removeColor(forPath: folder.path)
         }
         guard session.colorOverride else { return }
         session.colorOverride = false
@@ -415,8 +413,8 @@ public final class WindowRuntime {
         if session.sessionSymbolName == trimmed && session.symbolOverride { return true }
         session.sessionSymbolName = trimmed
         session.symbolOverride = true
-        if let cwd = anchorCWD(of: session) {
-            nameCache.recordSymbol(path: cwd, symbolName: trimmed)
+        if let folder = session.anchorLocalFolder {
+            nameCache.recordSymbol(path: folder.path, symbolName: trimmed)
         }
         return true
     }
@@ -426,10 +424,10 @@ public final class WindowRuntime {
     public func resetSessionSymbol(id: UUID) -> Bool {
         guard let session = sessions.first(where: { $0.id == id }),
               session.projectID == nil else { return false }
-        if let cwd = anchorCWD(of: session) {
-            nameCache.removeSymbol(forPath: cwd)
+        if let folder = session.anchorLocalFolder {
+            nameCache.removeSymbol(forPath: folder.path)
         }
-        session.declinedAISymbolCWD = anchorCWD(of: session)
+        session.declinedAISymbolCWD = session.anchorLocalFolder?.path
         session.pickedSymbolName = nil
         if session.sessionSymbolName != nil { session.sessionSymbolName = nil }
         if session.symbolOverride { session.symbolOverride = false }
@@ -440,8 +438,8 @@ public final class WindowRuntime {
     public func hasRememberedSymbol(forSessionID id: UUID) -> Bool {
         guard let session = sessions.first(where: { $0.id == id }),
               session.projectID == nil,
-              let cwd = anchorCWD(of: session) else { return false }
-        return nameCache.hasRememberedSymbol(forPath: cwd)
+              let folder = session.anchorLocalFolder else { return false }
+        return nameCache.hasRememberedSymbol(forPath: folder.path)
     }
 
     public var selectedSession: SessionRuntime? {
@@ -460,31 +458,20 @@ public final class WindowRuntime {
         // kind-aware accessor makes "nothing to inherit" explicit instead
         // of an accident of the placeholder never being spawned.
         let sourceTab = selectedSession?.focusedTerminalPane?.activeTab
-        // An explicit workingDirectory overrides CWD inheritance.
-        let effectiveCWD: String?
-        if let explicit = workingDirectory, !explicit.isEmpty {
-            effectiveCWD = explicit
-        } else {
-            effectiveCWD = sourceTab?.terminal.workingDirectory
-                ?? sourceTab?.terminal.configuration.workingDirectory
-        }
-        let cachedName: String? = {
-            guard title == nil, let cwd = effectiveCWD, !cwd.isEmpty else { return nil }
-            return nameCache.lookup(path: cwd)
-        }()
+        // An explicit workingDirectory overrides CWD inheritance. A remote
+        // Tab's folder isn't inherited: it is on its server.
+        let folder = LocalFolder(onThisMac: workingDirectory) ?? sourceTab?.localFolder
+        let cachedName = title == nil ? folder.flatMap { nameCache.lookup(path: $0.path) } : nil
         let resolvedTitle = title ?? cachedName ?? String(localized: "Session \(sessions.count + 1)")
-        let firstPane = PaneRuntime(tabs: [TabRuntime(workingDirectory: effectiveCWD)])
+        let firstPane = PaneRuntime(tabs: [TabRuntime(workingDirectory: folder?.path)])
         let tree = SplitTree(root: .leaf(firstPane))
-        let rememberedColor: Int? = {
-            guard let cwd = effectiveCWD, !cwd.isEmpty else { return nil }
-            return nameCache.rememberedColorIndex(forPath: cwd)
-        }()
+        let rememberedColor = folder.flatMap { nameCache.rememberedColorIndex(forPath: $0.path) }
         let session = SessionRuntime(title: resolvedTitle, tree: tree, colorIndex: rememberedColor ?? nextColorIndex())
         if title != nil {
             session.titleOverride = true
         }
-        if let cwd = effectiveCWD, !cwd.isEmpty {
-            session.sessionSymbolName = nameCache.rememberedSymbolName(forPath: cwd)
+        if let folder {
+            session.sessionSymbolName = nameCache.rememberedSymbolName(forPath: folder.path)
         }
         sessions.append(session)
         selectedSessionID = session.id
@@ -653,25 +640,27 @@ public final class WindowRuntime {
         session.title = trimmed
         session.titleOverride = true
         guard !AppStateStore.isDefaultSessionTitle(trimmed) else { return }
-        let firstTab = session.tree.root.firstLeafPane.tabs[0]
-        let cwd = firstTab.terminal.workingDirectory
-            ?? firstTab.terminal.configuration.workingDirectory
-        guard let cwd, !cwd.isEmpty else { return }
-        nameCache.record(path: cwd, name: trimmed)
+        guard let folder = session.anchorLocalFolder else { return }
+        nameCache.record(path: folder.path, name: trimmed)
     }
 
     public func clearSessionName(id: UUID) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
         session.titleOverride = false
-        let anchorTab = session.tree.root.firstLeafPane.tabs[0]
-        let cwd = anchorTab.terminal.workingDirectory
-            ?? anchorTab.terminal.configuration.workingDirectory
-        guard let cwd, !cwd.isEmpty else { return }
+        func showDefaultName() {
+            guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+            session.title = String(localized: "Session \(index + 1)")
+        }
+        guard let folder = session.anchorLocalFolder else {
+            // No folder on this Mac will ever name a remote Session. A local
+            // one with no folder yet keeps its name until its shell reports.
+            if session.tree.root.firstLeafPane.tabs[0].isRemote { showDefaultName() }
+            return
+        }
+        let cwd = folder.path
         nameCache.removeName(forPath: cwd)
         guard nameCache.isProjectDirectory(cwd) else {
-            if let index = sessions.firstIndex(where: { $0.id == id }) {
-                session.title = String(localized: "Session \(index + 1)")
-            }
+            showDefaultName()
             return
         }
         if let derivedName = ProjectNameResolver.shared.resolve(at: cwd) {
@@ -854,9 +843,11 @@ public final class WindowRuntime {
                         // `closePane` branch.
                         resolveHiddenFocusFallback(in: session)
                         notePassiveFocusMove(in: session, since: focusBefore)
+                        tabsClosedHandler?(session)
                     }
                 } else {
                     notePassiveFocusMove(in: session, since: focusBefore)
+                    tabsClosedHandler?(session)
                 }
                 return
             }
@@ -997,6 +988,7 @@ public final class WindowRuntime {
         pane.closeOtherTabs(keeping: keptTabID)
         if let session, let focusBefore {
             notePassiveFocusMove(in: session, since: focusBefore)
+            tabsClosedHandler?(session)
         }
     }
 
@@ -1181,6 +1173,7 @@ public final class WindowRuntime {
             } else {
                 resolveHiddenFocusFallback(in: session)
                 notePassiveFocusMove(in: session, since: focusBefore)
+                tabsClosedHandler?(session)
             }
             return .closed
         }

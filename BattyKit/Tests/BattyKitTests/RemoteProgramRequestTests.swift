@@ -334,31 +334,46 @@ struct RemoteProgramRequestTests {
         nameCache.recordColor(path: colored, colorIndex: SessionColor.teal.rawValue)
         nameCache.recordSymbol(path: symboled, symbolName: "sailboat")
 
-        // The Tab's title and folder are the server's own, so they are held the same.
+        // A local first Tab takes this Mac's names and looks for its folder. The remote Tab beside it must not learn them.
+        let first = localTab()
         let tab = remoteTab(title: "deploy")
-        let mine = session([PaneRuntime(tabs: [tab])])
+        let mine = session([PaneRuntime(tabs: [first, tab])])
         let store = makeStore([mine])
-        func answers(afterReporting path: String) throws -> [Data] {
-            store.applyReportedWorkingDirectory(path, to: tab)
+        func answers(afterReporting path: String, on reporter: TabRuntime) throws -> [Data] {
+            store.applyReportedWorkingDirectory(path, to: reporter)
+            // The remote Tab's own folder is the server's to know, so it is held the same.
             tab.workingDirectory = "/srv/app"
             return [try bytes(.list, store, tab), try bytes(.sessionInfo, store, tab)]
         }
 
         // Each `require` shows that the probe did reach this Mac's own state.
-        let baseline = try answers(afterReporting: missing)
+        let baseline = try answers(afterReporting: missing, on: first)
         try #require(AppStateStore.isDefaultSessionTitle(mine.title))
         let plainColor = mine.colorIndex
         try #require(plainColor != SessionColor.teal.rawValue)
 
-        #expect(try answers(afterReporting: real.path) == baseline, "a project folder")
+        #expect(try answers(afterReporting: real.path, on: first) == baseline, "a project folder")
         try #require(mine.title == "HIDDEN-PACKAGE")
-        #expect(try answers(afterReporting: named) == baseline, "a remembered name")
+        #expect(try answers(afterReporting: named, on: first) == baseline, "a remembered name")
         try #require(mine.title == "HIDDEN-NAME")
-        #expect(try answers(afterReporting: symboled) == baseline, "a remembered symbol")
+        #expect(try answers(afterReporting: symboled, on: first) == baseline, "a remembered symbol")
         try #require(mine.sessionSymbolName == "sailboat")
-        #expect(try answers(afterReporting: colored) == baseline, "a remembered color")
+        #expect(try answers(afterReporting: colored, on: first) == baseline, "a remembered color")
         try #require(mine.colorIndex == SessionColor.teal.rawValue)
-        #expect(try answers(afterReporting: missing) == baseline, "a missing folder again")
+        #expect(try answers(afterReporting: missing, on: first) == baseline, "a missing folder again")
+
+        // The server's own reports reach none of it.
+        let alone = remoteTab(title: "deploy")
+        let theirs = session([PaneRuntime(tabs: [alone])])
+        let remoteStore = makeStore([theirs])
+        let color = theirs.colorIndex
+        try #require(color != SessionColor.teal.rawValue)
+        for path in [missing, real.path, named, symboled, colored] {
+            remoteStore.applyReportedWorkingDirectory(path, to: alone)
+            #expect(theirs.title == "Session 1", "\(path)")
+            #expect(theirs.colorIndex == color, "\(path)")
+            #expect(theirs.sessionSymbolName == nil, "\(path)")
+        }
     }
 
     @Test func aDeletedProjectIsLeftOut() throws {

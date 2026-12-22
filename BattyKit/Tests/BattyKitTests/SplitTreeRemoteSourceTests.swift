@@ -182,11 +182,52 @@ struct SplitTreeRemoteSourceTests {
         expectUnavailable(try split(tree, from: remote, kind: .processStatus), kind: .processStatus)
     }
 
-    @Test func terminalSplitFromARemoteTabIsUnchanged() throws {
-        let (tree, pane, _) = try remoteTree()
+    @Test func terminalSplitFromARemoteTabDoesNotInheritItsFolder() throws {
+        let (tree, pane, remote) = try remoteTree()
+        let inherited = SplitTree.inheritedSource(from: pane, in: tree, tabLookup: lookup(tree))
+        #expect(inherited.step == .terminal)
+        #expect(inherited.workingDirectory == nil)
+        #expect(inherited.serverFolder == Self.remoteFolder)
         let newPane = tree.splitFocusedPane(direction: .vertical, inheritingFrom: pane)
         #expect(newPane.kind == .terminal)
-        #expect(newPane.activeTab?.terminal.configuration.workingDirectory == Self.remoteFolder)
+        #expect(newPane.activeTab?.isRemote == false)
+        #expect(newPane.activeTab?.terminal.configuration.workingDirectory == nil)
+
+        // A view that follows the remote Tab.
+        let following = PaneRuntime(
+            tabs: [TabRuntime(hostBridgeFactory: .disabled)], kind: .processStatus,
+            contentFactory: { _ in ProcessStatusPaneContent(target: .followingTab(remote.id), tabLookup: lookup(tree)) })
+        let followed = SplitTree.inheritedSource(from: following, in: tree, tabLookup: lookup(tree))
+        #expect(followed.step == .followedTab)
+        #expect(followed.workingDirectory == nil)
+        following.content?.tearDown()
+
+        // A view with no folder of its own falls back to the remote Tab.
+        let metrics = try split(tree, from: pane, kind: .systemMetrics)
+        defer { tearDown(tree) }
+        let fallback = SplitTree.inheritedSource(from: metrics, in: SplitTree(root: .leaf(pane)), tabLookup: lookup(tree))
+        #expect(fallback.step == .recentTerminal)
+        #expect(fallback.workingDirectory == nil)
+    }
+
+    @Test func terminalSplitFromARemoteTabKeepsALocalSiblingsFolder() throws {
+        let (tree, pane, _) = try remoteTree(keepLocal: true, remoteFolder: nil)
+        #expect(pane.activeTab?.isRemote == true)
+        let newPane = tree.splitFocusedPane(direction: .vertical, inheritingFrom: pane)
+        #expect(newPane.activeTab?.terminal.configuration.workingDirectory == Self.localFolder)
+    }
+
+    @Test func terminalSplitFromAServerGitStatusPaneDoesNotInheritItsFolder() throws {
+        let (tree, pane, _) = try remoteTree()
+        let git = try split(tree, from: pane, kind: .gitStatus, gate: true)
+        defer { tearDown(tree) }
+        #expect(try serverGit(git).directoryPath == Self.remoteFolder)
+        let inherited = SplitTree.inheritedSource(from: git, in: tree, tabLookup: lookup(tree))
+        #expect(inherited.step == .gitStatusDirectory)
+        #expect(inherited.workingDirectory == nil)
+        #expect(inherited.serverFolder == Self.remoteFolder)
+        let newPane = tree.splitFocusedPane(direction: .vertical, inheritingFrom: git)
+        #expect(newPane.activeTab?.terminal.configuration.workingDirectory == nil)
     }
 
     @Test(arguments: [PaneContentKind.gitStatus, .processStatus])

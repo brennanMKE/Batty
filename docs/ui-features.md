@@ -102,7 +102,8 @@ records the most recent user-chosen Session title per working directory. When a
 new Session opens in a directory that matches a cached entry, the cached name is
 applied automatically. Writes are atomic and debounced; the cache is capped at
 100 entries with LRU eviction. Default `Session N` names are not written to the
-cache.
+cache. The first Tab of the Session's first Pane decides the directory. A remote
+Tab's directory is on its server, so it is never looked up or remembered here.
 
 **Invariants:**
 
@@ -113,7 +114,13 @@ cache.
 - Reset Title/Reset Name returns the title to the resolver-derived or shell
   value, not to the previous override.
 - Reset Name in a non-project directory (`$HOME`, `/`, a top-level folder, a
-  temp root) gives `Session N`, never the basename or `~`.
+  temp root) gives `Session N`, never the basename or `~`. So does Reset Name on
+  a Session whose first Tab is remote.
+- A folder a remote Tab reports never gives a Tab or Session a name, color or
+  symbol from this Mac, reads no files here and asks the on-device model nothing.
+  A name, color or symbol the user picks for a Session whose first Tab is remote
+  stays on that Session; picking or resetting one leaves this Mac's cache alone
+  (`TabRuntime.localFolder`, `SessionRuntime.anchorLocalFolder`).
 - The name cache never stores, and auto-naming (rules, AI, Tab AI) never
   derives, a name for a non-project directory.
 - An empty rename (no text entered) must be treated as a no-op or as a clear,
