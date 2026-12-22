@@ -32,8 +32,34 @@ nonisolated struct CodexConfigBlockTests {
         #expect(text.hasPrefix("# batty:begin"))
         #expect(text.contains("\n[mcp_servers.batty]\n"))
         #expect(text.contains("\nargs = [\"mcp\"]\n"))
-        #expect(text.contains("\nenv_vars = [\"BATTY_SESSION_ID\", \"BATTY_TAB_ID\", \"BATTY_PANE_ID\", \"BATTY_BUNDLE_ID\"]\n"))
+        #expect(text.contains("\nenv_vars = [\"BATTY_SESSION_ID\", \"BATTY_TAB_ID\", \"BATTY_PANE_ID\", \"BATTY_BUNDLE_ID\", \"BELFRY_TERMINAL_ID\", \"BELFRY_HOST\"]\n"))
         #expect(text.hasSuffix("# batty:end\n"))
+    }
+
+    /// What Codex leaves `batty mcp`: its fixed allow-list plus the block's `env_vars`.
+    private func environmentUnderCodex(_ environment: [String: String]) -> [String: String] {
+        environment.filter { ["HOME", "PATH", "TERM"].contains($0.key) || CodexConfigBlock.forwardedVariables.contains($0.key) }
+    }
+
+    private static let belfry = [
+        "HOME": "/Users/x", "PATH": "/usr/bin:/bin", "TERM_PROGRAM": "Belfry",
+        "BELFRY_TERMINAL_ID": "t-0996abcd", "BELFRY_HOST": "cameron",
+        "BELFRY_SOCKET": "/tmp/x.sock", "BELFRY_EXAMPLE_SECRET": "s",
+    ]
+
+    @Test func forwardedVariablesDetectARemoteTerminal() {
+        let environment = environmentUnderCodex(Self.belfry)
+        #expect(AgentContextNote.resolve(environment: environment) == .remoteTerminal(BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")))
+        #expect(AgentContextNote.remoteRefusal(.projectCreate(fromSession: true), environment: environment) != nil)
+    }
+
+    @Test func forwardedVariablesKeepABattyPaneInBatty() {
+        let environment = environmentUnderCodex(Self.belfry.merging(AgentContextNoteTests.full) { $1 })
+        #expect(AgentContextNote.resolve(environment: environment) == .inBatty(AgentContextNoteTests.context))
+    }
+
+    @Test func onlyTwoBelfryNamesAreForwarded() {
+        #expect(CodexConfigBlock.forwardedVariables.filter { $0.hasPrefix("BELFRY") } == ["BELFRY_TERMINAL_ID", "BELFRY_HOST"])
     }
 
     @Test func commandPathIsTOMLEscaped() {

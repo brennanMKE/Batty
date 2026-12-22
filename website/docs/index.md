@@ -61,10 +61,12 @@ Add this to `~/.codex/config.toml`. `batty agent install` writes this marked blo
 [mcp_servers.batty]
 command = "batty"
 args = ["mcp"]
-env_vars = ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID", "BATTY_BUNDLE_ID"]
+env_vars = ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID", "BATTY_BUNDLE_ID", "BELFRY_TERMINAL_ID", "BELFRY_HOST"]
 # batty:end
 ```
 <!-- /generated -->
+
+`BELFRY_TERMINAL_ID` and `BELFRY_HOST` tell Batty's tools they are in a remote terminal. Batty 1.6.5 added them: if you set Codex up earlier on a Mac you open remote terminals on, update Batty there, run `batty agent install` again and start a new Codex session.
 
 ### Cursor
 

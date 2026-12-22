@@ -99,6 +99,7 @@ nonisolated struct MCPHarness {
             serverName: "batty",
             serverVersion: "1.5.0",
             startupGroups: startupGroups,
+            remoteTerminal: AgentContextNote.resolve(environment: environment).isRemoteTerminal,
             instructions: { MCPInstructions.text(environment: environment, listing: $0, cliName: "batty") }
         )
         SIGPIPESuppression.apply(to: input.fileHandleForWriting.fileDescriptor)
@@ -698,6 +699,29 @@ nonisolated extension MCPServerTests {
             #expect(fallback.contains("search for or select"))
             #expect(fallback.contains("call and arguments"))
         }
+    }
+
+    private func enableProjectsHints(environment: [String: String]) async throws -> [String] {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), environment: environment) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["projects"]}"#)
+            _ = try await harness.reply("list_changed")
+            let body = try json(try await harness.reply("enable projects"))
+            guard case let .array(hints)? = body["hints"] else {
+                Issue.record("no hints array")
+                return []
+            }
+            return hints.compactMap(\.stringValue)
+        }
+    }
+
+    @Test func enableProjectsInARemoteTerminalReturnsNoFromSessionHint() async throws {
+        #expect(try await enableProjectsHints(environment: AgentContextNoteRemoteRefusalTests.belfry) == [])
+    }
+
+    @Test(arguments: [[:], inBatty, inBatty.merging(AgentContextNoteRemoteRefusalTests.belfry) { $1 }])
+    func enableProjectsOutsideARemoteTerminalKeepsTheHint(environment: [String: String]) async throws {
+        let hints = try await enableProjectsHints(environment: environment)
+        #expect(hints.contains { $0.contains("from-session") && $0.contains("background_list") })
     }
 
     @Test func enablingAGroupNotifiesThenListsItsTools() async throws {

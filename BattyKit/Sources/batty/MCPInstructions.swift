@@ -44,8 +44,12 @@ nonisolated enum MCPInstructions {
              line: "Close what you open: `pane_close` with `pane`, `session_close` with `session`."),
     ]
 
-    static func applicableHints(catalog: MCPToolCatalog) -> [Hint] {
-        hints.filter { hint in
+    /// The hints for a remote terminal, where every line in `hints` names a
+    /// tool that is refused or acts on the server's Batty.
+    static let remoteTerminalHints: [Hint] = []
+
+    static func applicableHints(catalog: MCPToolCatalog, remoteTerminal: Bool = false) -> [Hint] {
+        (remoteTerminal ? remoteTerminalHints : hints).filter { hint in
             guard hint.tools.allSatisfy({ catalog.tool(named: $0) != nil }),
                   let first = hint.tools.first, let verb = catalog.verb(forToolName: first)
             else { return false }
@@ -59,14 +63,14 @@ nonisolated enum MCPInstructions {
 
     /// Hints whose tools are all listed, so a group's lines arrive with the
     /// group (`groupHints`) instead of at start-up.
-    static func applicableHints(listing: MCPToolListing) -> [Hint] {
-        applicableHints(catalog: listing.catalog).filter { $0.tools.allSatisfy(listing.isListed) }
+    static func applicableHints(listing: MCPToolListing, remoteTerminal: Bool = false) -> [Hint] {
+        applicableHints(catalog: listing.catalog, remoteTerminal: remoteTerminal).filter { $0.tools.allSatisfy(listing.isListed) }
     }
 
     /// The hints that loading `group` adds to `listing`'s.
-    static func groupHints(for group: MCPToolGroup, listing: MCPToolListing) -> [Hint] {
-        let before = applicableHints(listing: listing)
-        let after = applicableHints(listing: MCPToolListing(catalog: listing.catalog, loaded: listing.loaded.union([group])))
+    static func groupHints(for group: MCPToolGroup, listing: MCPToolListing, remoteTerminal: Bool = false) -> [Hint] {
+        let before = applicableHints(listing: listing, remoteTerminal: remoteTerminal)
+        let after = applicableHints(listing: MCPToolListing(catalog: listing.catalog, loaded: listing.loaded.union([group])), remoteTerminal: remoteTerminal)
         return after.filter { !before.contains($0) }
     }
 
@@ -80,18 +84,20 @@ nonisolated enum MCPInstructions {
     }
 
     /// Nil when every group is loaded.
-    static func groupsLine(listing: MCPToolListing) -> String? {
+    static func groupsLine(listing: MCPToolListing, remoteTerminal: Bool = false) -> String? {
         let unloaded = listing.unloadedGroups.filter { group in
             MCPToolGroup.membership[group, default: []].contains { listing.catalog.tool(named: $0) != nil }
         }
         guard !unloaded.isEmpty else { return nil }
-        return "More tools load by group with `\(MCPToolGroup.metaToolName)` (`enable`): \(unloaded.map(groupSummary).joined(separator: ", ")). Tools not in your list: `\(MCPToolGroup.metaToolName)` with `call` and `arguments`."
+        return "More tools load by group with `\(MCPToolGroup.metaToolName)` (`enable`): \(unloaded.map { remoteTerminal ? $0.rawValue : groupSummary($0) }.joined(separator: ", ")). Tools not in your list: `\(MCPToolGroup.metaToolName)` with `call` and `arguments`."
     }
 
     static func text(environment: [String: String], listing: MCPToolListing, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
         let outside = "You are not running in a Batty Pane (no BATTY_* environment). These tools act on Batty's focused Session, Tab or Pane unless you pass ids; use them only when the user asks for Batty."
+        let resolution = AgentContextNote.resolve(environment: environment, own: own)
+        let remoteTerminal = resolution.isRemoteTerminal
         var lines: [String]
-        switch AgentContextNote.resolve(environment: environment, own: own) {
+        switch resolution {
         case let .otherApp(bundleID):
             lines = AgentContextNote.otherAppLines(bundleID: bundleID, own: own)
         case let .inBatty(context):
@@ -104,9 +110,10 @@ nonisolated enum MCPInstructions {
         case let .incomplete(description):
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }
-        lines.append("These tools mirror the `\(cliName)` CLI (tool name = verb path with underscores; a positional parameter is a bare CLI argument: `\(cliName) list panes`); `capabilities` lists them all.")
-        lines += applicableHints(listing: listing).map { "- " + $0.line }
-        if let groups = groupsLine(listing: listing) { lines.append(groups) }
+        let positional = remoteTerminal ? "" : "; a positional parameter is a bare CLI argument: `\(cliName) list panes`"
+        lines.append("These tools mirror the `\(cliName)` CLI (tool name = verb path with underscores\(positional)); `capabilities` lists them all.")
+        lines += applicableHints(listing: listing, remoteTerminal: remoteTerminal).map { "- " + $0.line }
+        if let groups = groupsLine(listing: listing, remoteTerminal: remoteTerminal) { lines.append(groups) }
         return lines.joined(separator: "\n")
     }
 }

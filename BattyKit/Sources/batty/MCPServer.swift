@@ -75,13 +75,15 @@ actor MCPServer {
     private let runner: MCPToolRunner
     private let serverName: String
     private let serverVersion: String
+    private let remoteTerminal: Bool
     private let instructions: @Sendable (MCPToolListing) -> String
     private var inFlight: [MCPJSONValue: Task<Void, Never>] = [:]
     private var loadedGroups: Set<MCPToolGroup>
 
-    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, instructions: @escaping @Sendable (MCPToolListing) -> String) {
+    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, remoteTerminal: Bool, instructions: @escaping @Sendable (MCPToolListing) -> String) {
         self.catalog = catalog
         self.loadedGroups = startupGroups
+        self.remoteTerminal = remoteTerminal
         self.instructions = instructions
         self.runner = runner
         self.serverName = serverName
@@ -251,7 +253,7 @@ actor MCPServer {
         var hintBase = MCPToolListing(catalog: catalog, loaded: loadedGroups.subtracting(requested))
         var hints: [String] = []
         for group in requested {
-            hints += MCPInstructions.groupHints(for: group, listing: hintBase).map(\.line)
+            hints += MCPInstructions.groupHints(for: group, listing: hintBase, remoteTerminal: remoteTerminal).map(\.line)
             hintBase = MCPToolListing(catalog: catalog, loaded: hintBase.loaded.union([group]))
         }
         let result: MCPJSONValue = .object([

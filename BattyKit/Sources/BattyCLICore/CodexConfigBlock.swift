@@ -12,8 +12,13 @@ public nonisolated enum CodexConfigBlock {
     }
 
     /// Codex starts stdio MCP servers with a filtered environment; `env_vars` lets the
-    /// calling Pane's ids through so tools default to that Pane, not the focused one.
-    public static let forwardedVariables = ["BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID", "BATTY_BUNDLE_ID"]
+    /// calling Pane's ids through so tools default to that Pane, not the focused one, and
+    /// Belfry's terminal id and host so `batty mcp` knows it is in a remote terminal.
+    /// Never forward another `BELFRY_*` name: some hold secrets.
+    public static let forwardedVariables = [
+        "BATTY_SESSION_ID", "BATTY_TAB_ID", "BATTY_PANE_ID", "BATTY_BUNDLE_ID",
+        BelfryTerminalContext.terminalIDKey, BelfryTerminalContext.hostKey,
+    ]
 
     public static func block(identity: AgentGuidanceIdentity, lineEnding: String = "\n") -> String {
         AgentMCPConfigSnippets.codexBlock(key: identity.pluginName, cliCommandName: identity.cliCommandName, command: identity.cliExecutablePath, lineEnding: lineEnding)

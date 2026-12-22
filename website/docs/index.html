@@ -53,8 +53,9 @@
 [mcp_servers.batty]
 command = &quot;batty&quot;
 args = [&quot;mcp&quot;]
-env_vars = [&quot;BATTY_SESSION_ID&quot;, &quot;BATTY_TAB_ID&quot;, &quot;BATTY_PANE_ID&quot;, &quot;BATTY_BUNDLE_ID&quot;]
+env_vars = [&quot;BATTY_SESSION_ID&quot;, &quot;BATTY_TAB_ID&quot;, &quot;BATTY_PANE_ID&quot;, &quot;BATTY_BUNDLE_ID&quot;, &quot;BELFRY_TERMINAL_ID&quot;, &quot;BELFRY_HOST&quot;]
 # batty:end</code></pre>
+        <p><code>BELFRY_TERMINAL_ID</code> and <code>BELFRY_HOST</code> tell Batty&#x27;s tools they are in a remote terminal. Batty 1.6.5 added them: if you set Codex up earlier on a Mac you open remote terminals on, update Batty there, run <code>batty agent install</code> again and start a new Codex session.</p>
         <h3 id="cursor">Cursor</h3>
         <p>Merge this into <code>~/.cursor/mcp.json</code>:</p>
         <pre><code class="language-json">{

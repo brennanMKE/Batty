@@ -119,14 +119,29 @@ struct NewSessionCommand: ParsableCommand {
     private static let coldLaunchPollInterval: TimeInterval = 0.1
 
     nonisolated func run() throws {
+        try run(environment: ProcessInfo.processInfo.environment, open: { try openURL($0) })
+    }
+
+    nonisolated func run(
+        environment: [String: String],
+        connect: () throws -> NSXPCListenerEndpoint = { try resolveProjectAppEndpoint() },
+        open: (URL) throws -> Void
+    ) throws {
         let resolved = try resolvePath(path)
         guard let url = SessionURLBuilder.buildURL(absolutePath: resolved) else {
             fputs("batty: failed to build IPC URL for path: \(resolved)\n", stderr)
             throw ExitCode.failure
         }
 
+        // `open` starts the app and the snapshot below never warns, so in a
+        // remote terminal the connect step, which warns and never launches
+        // there, has to succeed first.
+        if AgentContextNote.resolve(environment: environment).isRemoteTerminal {
+            _ = try connect()
+        }
+
         guard !noWait else {
-            try openURL(url)
+            try open(url)
             return
         }
 
@@ -138,7 +153,7 @@ struct NewSessionCommand: ParsableCommand {
         // about to trigger.
         let state = Self.fetchPreDispatchState()
 
-        try openURL(url)
+        try open(url)
 
         // Round-3 review (B1) also uses this, so it's declared before the
         // `switch state` rather than inside the `.notRunningYet` arm: only

@@ -1,0 +1,17 @@
+<!-- Held draft (website/.deploy-hold). At the 1.6.5 release, paste the
+     article below at the top of changelog.html's list, set the date in its
+     <h2>, and delete this file ("Per-release workflow" step 3 in
+     website/README.md). -->
+        <article id="v1-6-5">
+            <h2>1.6.5 — unreleased</h2>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>batty in a remote terminal.</strong> In a terminal open on another Mac,
+                <code>batty project create</code> and <code>batty project edit</code> saved or changed a Project, and
+                could restyle a Session, in that Mac's Batty instead of yours. They are now refused, and say which menu
+                item to use on your Mac. <code>batty new</code> no longer starts Batty on the other Mac, and warns before
+                opening a Session there. If you use Codex on that Mac, run <code>batty agent install</code> there again after
+                updating and start a new Codex session, so Batty's tools in Codex know they are in a remote terminal.
+                (#1036)</li>
+            </ul>
+        </article>

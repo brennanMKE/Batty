@@ -14,10 +14,10 @@ nonisolated struct AgentMCPConfigSnippetsTests {
         #expect(AgentMCPConfigSnippets.claudeMCPAddCommand(key: "batty-beta", command: path) == "claude mcp add --scope user batty-beta -- '\(path)' mcp")
     }
 
-    @Test func codexSnippetForwardsAllFourBattyVariables() throws {
+    @Test func codexSnippetForwardsTheBattyAndBelfryVariables() throws {
         let codex = try #require(try AgentMCPConfigSnippets.siteFiles().first { $0.name == "codex-config.toml" })
         let list = CodexConfigBlock.forwardedVariables.map { "\"\($0)\"" }.joined(separator: ", ")
-        #expect(list == "\"BATTY_SESSION_ID\", \"BATTY_TAB_ID\", \"BATTY_PANE_ID\", \"BATTY_BUNDLE_ID\"")
+        #expect(list == "\"BATTY_SESSION_ID\", \"BATTY_TAB_ID\", \"BATTY_PANE_ID\", \"BATTY_BUNDLE_ID\", \"BELFRY_TERMINAL_ID\", \"BELFRY_HOST\"")
         #expect(codex.contents.contains("env_vars = [\(list)]"))
     }
 

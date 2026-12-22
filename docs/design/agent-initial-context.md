@@ -74,7 +74,7 @@ Advanced → AI Agents, and nothing is added to a session the user didn't set up
 - `AGENTS.md` in the working folder, and the global `~/.codex/AGENTS.md`.
 - `~/.codex/config.toml`, layered per run with `-p <profile>` (`$CODEX_HOME/<name>.config.toml`)
   or overridden per key with `-c key=value`.
-- `[mcp_servers]` with `env_vars` to forward `BATTY_*`; `agent install` writes this today.
+- `[mcp_servers]` with `env_vars` to forward `BATTY_*`, `BELFRY_TERMINAL_ID` and `BELFRY_HOST`; `agent install` writes this today.
 - `-c developer_instructions="..."` carries the note for one run, the way
   `--append-system-prompt` does.
 - Codex scrubs env from its shell by default, so `BATTY_*` reach the agent's shell calls only with

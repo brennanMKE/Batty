@@ -440,6 +440,26 @@ nonisolated struct AgentGuidanceInstallerTests {
         #expect(configBytes(fixture) == Array((Self.codexFixture + "\n" + CodexConfigBlock.block(identity: identity) + tail).utf8))
     }
 
+    @Test func codexRerunAddsTheBelfryNamesToAnOlderBlock() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        try fixture.mkdir(".codex")
+        let installer = fixture.installer()
+        let identity = try fixture.identity()
+        let current = CodexConfigBlock.block(identity: identity)
+        let older = current.replacingOccurrences(of: ", \"BELFRY_TERMINAL_ID\", \"BELFRY_HOST\"", with: "")
+        #expect(older != current)
+        let tail = "\n[profiles.after]\nk = 2\n"
+        let original = Self.codexFixture + "\n" + older + tail
+        try Data(original.utf8).write(to: codexConfig(fixture))
+        guard case .done = outcome(installer.apply(installer.plan(identity: identity))) else {
+            Issue.record("expected the older block to be replaced")
+            return
+        }
+        #expect(configBytes(fixture) == Array((Self.codexFixture + "\n" + current + tail).utf8))
+        #expect(try Data(contentsOf: backupURL(fixture)) == Data(original.utf8))
+    }
+
     @Test func codexRerunWithCurrentBlockIsUnchanged() throws {
         let fixture = try AgentInstallFixture()
         defer { fixture.cleanUp() }
