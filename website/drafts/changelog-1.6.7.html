@@ -45,6 +45,16 @@
                 <strong>A script that relied on an empty value has to leave the option out.</strong> A <code>~</code> or
                 <code>~name</code> that the shell didn't expand now works for <code>server serve</code> and
                 <code>pane split --path</code>. (#1142)</li>
+                <li><strong><code>batty project edit</code> with an image no longer undoes other changes.</strong> A change
+                saved to the Project while the image was downloading, in the Project Editor, by another command or on
+                another Mac, was put back to what it was. Now only the options you give are changed, so an agent can run
+                several edits at once. (#1104)</li>
+                <li><strong>Batty no longer overwrites a <code>projects.json</code> that changed while it runs.</strong> If you
+                restored the file from a backup, or a dotfiles tool or another copy of Batty changed it, the next save
+                replaced it with the list from launch; opening a Project was enough. Now Batty takes the change over. A
+                Project the change removed or replaced is kept in <code>projects-history.json</code> beside it. A second
+                damaged file no longer replaces the backup of the first, and a <code>projects.json</code> or
+                <code>session-name-cache.json</code> that is a link can be saved and stays a link. (#1100)</li>
                 <li><strong>Changes you save before a Project update stay saved.</strong> If you chose Update for a Session
                 while the Projects window had unsaved changes, and clicked Save in the question, saving the update put the old
                 symbol, color, name and other settings back. They now stay, and so does a change from another Mac that arrives

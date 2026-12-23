@@ -228,7 +228,7 @@ struct ProjectStoreReadFailureTests {
         #expect(fixture.gate.reads == afterLoad + 2)
     }
 
-    @Test func aLoadedStoreDoesNotReadAgain() throws {
+    @Test func aLoadedStoreReadsAgainAndKeepsAnUnchangedList() throws {
         let fixture = try ReadFailureFixture()
         defer { fixture.cleanup() }
         let clean = fixture.gatedStore()
@@ -237,7 +237,12 @@ struct ProjectStoreReadFailureTests {
         try clean.upsert(fixture.project("New"))
         try clean.recordOpen(id: try #require(clean.project(named: "New")).id, at: ReadFailureFixture.stamp)
         clean.retryLoadIfNeeded()
-        #expect(fixture.gate.reads == afterLoad)
+        #expect(fixture.gate.reads == afterLoad + 3)
+        let changed = ObservedFlag()
+        withObservationTracking { _ = clean.projects } onChange: { changed.fired = true }
+        clean.retryLoadIfNeeded()
+        #expect(!changed.fired)
+        #expect(clean.projects.map(\.name) == ReadFailureFixture.seeded + ["New"])
 
         let healed = fixture.gatedStore(failing: ProjectFileReadGate.cocoaReadError(posix: .EIO))
         fixture.gate.failure = nil
@@ -245,7 +250,8 @@ struct ProjectStoreReadFailureTests {
         let afterHeal = fixture.gate.reads
         try healed.upsert(fixture.project("Newer"))
         try healed.recordOpen(id: try #require(healed.project(named: "One")).id, at: ReadFailureFixture.stamp)
-        #expect(fixture.gate.reads == afterHeal)
+        #expect(fixture.gate.reads == afterHeal + 2)
+        #expect(!fixture.hasBackup)
     }
 
     @Test func retryLoadIfNeededHealsWithoutWriting() throws {

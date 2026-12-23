@@ -830,6 +830,34 @@ struct SessionNameCacheSaveTests {
         #expect(try Data(contentsOf: url.appendingPathExtension("bak-2")) == damaged)
     }
 
+    @Test func aDamagedFileBehindASymlinkIsBackedUpAndTheLinkStays() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let real = url.deletingLastPathComponent().appendingPathComponent("dotfiles/names.json")
+        try FileManager.default.createDirectory(at: real.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try damaged.write(to: real)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: real)
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: url.path) == real.path)
+        #expect(try Data(contentsOf: backup(real)) == damaged)
+        #expect(makeCache(real).lookup(path: widget) == "Widget")
+        #expect(try files(beside: url) == ["dotfiles", "session-name-cache.json"])
+    }
+
+    @Test func aBackupMadeAtTheSameMomentIsNotReplaced() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        try damaged.write(to: url)
+        let cache = makeCache(url, fileManager: RivalFileManager(writing: "rival"))
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        #expect(try Data(contentsOf: backup(url)) == Data("rival".utf8))
+        #expect(try Data(contentsOf: url.appendingPathExtension("bak-2")) == damaged)
+        #expect(makeCache(url).lookup(path: widget) == "Widget")
+    }
+
     @Test func aFailedBackupWritesNothingAndKeepsTheChange() throws {
         let url = try makeTempURL()
         defer { cleanup(url) }

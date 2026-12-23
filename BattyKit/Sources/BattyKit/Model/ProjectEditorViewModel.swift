@@ -1095,7 +1095,10 @@ final class ProjectEditorViewModel {
     /// `saveError` or the field messages showing why, when it did not.
     @discardableResult
     func save() -> Project? {
-        // First, since the stored name may be the one that clashes now.
+        // Before anything reads the stored Project: what another copy or
+        // program saved is then rebased on, and not overwritten.
+        store.retryLoadIfNeeded()
+        // Before the checks, since the stored name may be the one that clashes now.
         rebaseOnStored()
         guard let draft else { return nil }
         let source = draft.sessionSource

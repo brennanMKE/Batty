@@ -197,6 +197,42 @@ the shared entry and other Macs keep their copy as local, while deleting
 leaves a tombstone other Macs apply. A tombstone is meant to be pruned after
 30 days by the phase (b) backend.
 
+## The order of a save
+
+No Project and no edit by the user is lost or changed without a trace. A trace
+is a numbered `projects.json.bak…` for a file Batty couldn't fully read, or an
+entry in `projects-history.json` for a Project that something other than this
+Mac's user replaced or removed.
+
+Every change to the list runs on the main actor, with no wait between the steps.
+Steps 1 and 7 are in place since #1100. #1102 and #1103 add the others; until
+then `upsert` and `setShared` publish before they save (see "Store order").
+
+| Step | What | Issue |
+|---|---|---|
+| 1. Read | Read the file. Same bytes as last seen: go on. Different: take over its list, and keep what it replaced in the history | #1100 |
+| 2. Merge | For `upsert` and `setShared`: apply iCloud's records and save them. If that save fails, stop with its error | #1102 |
+| 3. Rebase | Fields the caller didn't change take the stored values | #1102, #1104 |
+| 4. Stamp | Later than now and later than the stored version | #1102 |
+| 5. Check | iCloud's limits. A refusal changes nothing | #1102 |
+| 6. Trace | Write the history entry, if the merge replaces a Project. If that fails, stop | #1102 |
+| 7. Save | Write the file. If that fails, memory goes back and nothing is published. If another process saved after step 1, its file is kept as the next `.bak…` | #1100 |
+| 8. Publish | Send the record | #1102, #1103 |
+
+`recordOpen`, approvals and image paths run 1 and 7 only.
+
+What a changed file does to the list:
+
+| The file now | Result |
+|---|---|
+| Loads fully | Its list is the list. Projects that went, or whose definition differs, go to the history. Then a merge runs |
+| Damaged, a Project dropped, or a newer version | Its readable Projects, plus the ones only memory has. Automatic writes stay in memory, and the next save by the user backs the file up first |
+| Gone | Memory stays, and a save creates the file again |
+| Can't be read | The write is refused and the list stays |
+
+What Batty 1.6.5 does with the new files: it ignores `projects.json.bak-2` and
+up and `projects-history.json`. `projects.json` itself is written as before.
+
 ## Backend protocol
 
 `ProjectSyncBackend` (`@MainActor`): `isAvailable`, `snapshot()`,

@@ -108,6 +108,26 @@ struct ProjectBackgroundLibraryTests {
         #expect(FileManager.default.fileExists(atPath: path))
     }
 
+    @Test func reclaimSkipsWhileOnlyALaterBackupExists() async throws {
+        let fixture = try ProjectBackgroundFixture()
+        let path = try await fixture.copy()
+        try fixture.age(folderOf: path)
+        try fixture.saveProjectsFile()
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: fixture.backupFile.path + "-2"))
+        #expect(fixture.library.reclaim(store: ProjectStore(fileURL: fixture.projectsFile), inUse: []) == nil)
+        #expect(FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func reclaimRunsWithAHistoryFile() async throws {
+        let fixture = try ProjectBackgroundFixture()
+        let path = try await fixture.copy()
+        try fixture.age(folderOf: path)
+        try fixture.saveProjectsFile()
+        try Data("{}".utf8).write(to: fixture.base.appendingPathComponent(ProjectHistory.fileName))
+        try await reclaim(fixture, ProjectStore(fileURL: fixture.projectsFile))
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
     @Test func reclaimSkipsWhenTheFileCannotBeRead() async throws {
         let fixture = try ProjectBackgroundFixture()
         let path = try await fixture.copy()

@@ -53,6 +53,11 @@ struct ProjectsFile: Encodable {
     }()
 }
 
+/// The stored objects as they are, keys this Batty doesn't know included.
+private struct RawProjectsFile: Decodable {
+    let projects: [ProjectJSONValue]
+}
+
 /// Decodes one element without ever throwing, so a bad Project cannot drop
 /// its neighbours.
 private struct LossyProject: Decodable {
@@ -97,9 +102,16 @@ public final class ProjectStore {
     private let fileURL: URL?
     private var fileState: FileState
     @ObservationIgnored private let fileManager: FileManager
-    /// The bytes of a file that could not be fully loaded. Copied to
-    /// `projects.json.bak` before the first save overwrites it.
+    /// The bytes of a file that could not be fully loaded. Copied to the next
+    /// unused `projects.json.bak…` before a save by the user overwrites it.
     @ObservationIgnored private var unreadableOriginal: Data?
+    /// What `projects.json` held when this store last read or wrote it; nil
+    /// when it was missing. Other bytes there are someone else's save.
+    @ObservationIgnored private var seenBytes: Data?
+    /// A merge skipped because the file couldn't be read or fully loaded. It
+    /// runs at the first read when it can, because the backend won't report
+    /// that change again.
+    @ObservationIgnored private var mergeIsDue = false
     @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private let readFile: @MainActor (URL) throws -> Data
     @ObservationIgnored private let backend: (any ProjectSyncBackend)?
@@ -138,10 +150,18 @@ public final class ProjectStore {
         self.readFile = readFile
         UserDataFolders.checkNotRealUserData(fileURL, "ProjectStore")
         self.fileURL = fileURL
-        let loaded = Self.load(fileURL: fileURL, readFile: readFile, isRetry: false)
-        self.projects = loaded.projects
-        self.unreadableOriginal = loaded.unreadableOriginal
-        self.fileState = loaded.state
+        let bytes: Data?
+        let state: FileState
+        switch Self.read(fileURL: fileURL, readFile: readFile, isRetry: false) {
+        case .absent: (bytes, state) = (nil, .absent)
+        case .failed: (bytes, state) = (nil, .readFailed)
+        case .contents(let data): (bytes, state) = (data, .loaded)
+        }
+        let loaded = bytes.map { Self.parse($0) }
+        self.projects = loaded?.projects ?? []
+        self.unreadableOriginal = loaded?.unreadableOriginal
+        self.seenBytes = bytes
+        self.fileState = state
         if let backend {
             backend.onSyncError = { [weak self] error in
                 self?.syncError = error.localizedDescription
@@ -177,10 +197,15 @@ public final class ProjectStore {
         fileState == .readFailed ? fileURL?.path : nil
     }
 
-    /// Reads the file again if the last read didn't load it, so Projects return
-    /// without a relaunch once it can be read. A loaded store does nothing.
+    /// Reads the file again, so Projects return without a relaunch once it can
+    /// be read, and what another program saved in it shows. It may write
+    /// `projects`: call it from an event, never from a view's body.
     public func retryLoadIfNeeded() {
-        reconcileWithFile()
+        do {
+            try reconcileWithFile()
+        } catch {
+            logger.debug("projects not read again: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Whether `projects` may leave out Projects the file holds: the file
@@ -192,13 +217,15 @@ public final class ProjectStore {
 
     /// Whether a Project this list doesn't show may still exist: in a file this
     /// store hasn't read, dropped from a file that didn't fully load, or kept
-    /// in `projects.json.bak`.
+    /// in a `projects.json.bak…`. The history doesn't count: a Project
+    /// restored from it may lack its image.
     var mayReferenceUnlistedImages: Bool {
         if listMayOmitProjects { return true }
         guard let fileURL else { return false }
-        let backup = fileURL.deletingLastPathComponent().appendingPathComponent(Self.backupFileName)
-        return fileManager.fileExists(atPath: backup.path)
+        return !writer.backups(for: fileURL).isEmpty
     }
+
+    private var writer: AtomicFileWriter { AtomicFileWriter(fileManager: fileManager) }
 
     /// The image paths `projects.json` names now, which another running copy may
     /// have saved since this list was read. Nil unless the whole file can be
@@ -362,15 +389,25 @@ public final class ProjectStore {
     /// before. A file that could not be read or fully loaded is left alone.
     func mergeRemote() {
         guard let backend, backend.isAvailable else { return }
-        reconcileWithFile()
-        guard fileState != .readFailed else {
-            logger.notice("mergeRemote: projects file can't be read; skipping")
+        do {
+            try reconcileWithFile()
+        } catch {
+            mergeIsDue = true
+            logger.notice("mergeRemote: projects file can't be read or taken over; skipping")
             return
         }
+        applyRemote()
+    }
+
+    /// The merge itself. The caller has just read the file.
+    private func applyRemote() {
+        guard let backend, backend.isAvailable else { return }
         guard unreadableOriginal == nil else {
+            mergeIsDue = true
             logger.notice("mergeRemote: projects file not fully loaded; skipping")
             return
         }
+        mergeIsDue = false
         let before = projects
         let merged = ProjectSyncMerge.apply(
             remote: backend.snapshot(), to: projects, home: home, now: clock(),
@@ -563,27 +600,115 @@ public final class ProjectStore {
     /// Runs first in every mutator, because each builds its new list from
     /// `projects`, which a heal replaces.
     private func requireReadableFile() throws {
-        reconcileWithFile()
-        if fileState == .readFailed, let fileURL {
-            throw ProjectStoreError.fileUnreadable(path: fileURL.path)
+        try reconcileWithFile()
+    }
+
+    /// Reads the file and takes over what changed in it. Throws when it can't
+    /// be read, or when what it replaces can't be stored in the history; the
+    /// list then stays as it is, and nothing may be written.
+    private func reconcileWithFile() throws {
+        switch Self.read(fileURL: fileURL, readFile: readFile, isRetry: true) {
+        case .absent:
+            // A loaded list stays, and the next save creates the file again.
+            seenBytes = nil
+            if fileState != .loaded { setFileState(.absent) }
+            if mergeIsDue { applyRemote() }
+        case .failed:
+            if fileState != .loaded { setFileState(.readFailed) }
+            throw ProjectStoreError.fileUnreadable(path: fileURL?.path ?? "")
+        case .contents(let data):
+            if fileState == .loaded, data == seenBytes {
+                if mergeIsDue { applyRemote() }
+                return
+            }
+            try takeOver(data)
         }
     }
 
-    /// Reads the file again unless it is loaded. `projects` is empty outside
-    /// the loaded state, since a commit there either moves to loaded or rolls
-    /// back, so a heal can replace the list outright. It also runs a merge,
-    /// because a backend change skipped while unread won't be sent again.
-    private func reconcileWithFile() {
-        guard fileState != .loaded else { return }
-        let result = Self.load(fileURL: fileURL, readFile: readFile, isRetry: true)
-        setFileState(result.state)
-        guard result.state == .loaded else { return }
-        projects = result.projects
-        unreadableOriginal = result.unreadableOriginal
-        mergeRemote()
+    /// Makes `data` the list. A file that didn't fully load can't show that a
+    /// Project was deleted, so the ones only this list has are kept. A merge
+    /// follows, because a backend change skipped while the file was unread
+    /// won't be sent again.
+    private func takeOver(_ data: Data) throws {
+        let parsed = Self.parse(data)
+        let isComplete = parsed.unreadableOriginal == nil
+        let replaced = replacedObjects(by: parsed.projects, missingAreReplaced: isComplete)
+        if !replaced.isEmpty, let fileURL {
+            let url = fileURL.deletingLastPathComponent().appendingPathComponent(ProjectHistory.fileName)
+            do {
+                try ProjectHistory(url: url, fileManager: fileManager).add(replaced, reason: .fileChanged, at: clock())
+            } catch {
+                logger.error("projects file changed, but the replaced projects can't be kept: \(error.localizedDescription, privacy: .public)")
+                throw error
+            }
+        }
+        let updated = isComplete ? parsed.projects : Self.keeping(projects, notIn: parsed.projects)
+        logger.notice("projects file read again (\(updated.count) projects, \(replaced.count) replaced)")
+        if projects != updated { projects = updated }
+        unreadableOriginal = parsed.unreadableOriginal
+        seenBytes = data
+        setFileState(.loaded)
+        applyRemote()
     }
 
-    /// Idempotent; this runs whenever a view appears.
+    /// The stored objects of the Projects in this list that `current` defines
+    /// differently, and of those it lacks if `missingAreReplaced`.
+    private func replacedObjects(by current: [Project], missingAreReplaced: Bool) -> [ProjectJSONValue] {
+        guard !projects.isEmpty else { return [] }
+        let successors = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let stored = seenBytes.map(Self.storedObjects) ?? [:]
+        return projects.compactMap { project in
+            guard let encoded = try? ProjectsFile.encoder.encode(project) else { return nil }
+            // A date in memory is finer than the file's, so compare what a
+            // save and a read would give.
+            let saved = (try? ProjectsFile.decoder.decode(Project.self, from: encoded)) ?? project
+            if let successor = successors[project.id] {
+                guard saved.isReplaced(by: successor) else { return nil }
+            } else if !missingAreReplaced {
+                return nil
+            }
+            if let (original, object) = stored[project.id], !saved.isReplaced(by: original) { return object }
+            return try? ProjectsFile.decoder.decode(ProjectJSONValue.self, from: encoded)
+        }
+    }
+
+    private static func storedObjects(in data: Data) -> [UUID: (project: Project, object: ProjectJSONValue)] {
+        guard let file = try? ProjectsFile.decoder.decode(RawProjectsFile.self, from: data) else { return [:] }
+        var result: [UUID: (project: Project, object: ProjectJSONValue)] = [:]
+        for object in file.projects {
+            guard let encoded = try? ProjectsFile.encoder.encode(object),
+                  let project = try? ProjectsFile.decoder.decode(Project.self, from: encoded),
+                  result[project.id] == nil
+            else { continue }
+            result[project.id] = (project, object)
+        }
+        return result
+    }
+
+    /// `list` in its order with the versions in `file`, then what only `file`
+    /// has. One only `list` has gets another name if `file` uses its name,
+    /// because a load drops the second of two.
+    private static func keeping(_ list: [Project], notIn file: [Project]) -> [Project] {
+        var rest = file
+        var names = Set(file.map { nameKey($0.name) })
+        var result: [Project] = []
+        for project in list {
+            if let index = rest.firstIndex(where: { $0.id == project.id }) {
+                result.append(rest.remove(at: index))
+                continue
+            }
+            var kept = project
+            var counter = 2
+            while !names.insert(nameKey(kept.name)).inserted {
+                kept.name = "\(project.name) \(counter)"
+                counter += 1
+            }
+            result.append(kept)
+        }
+        return result + rest
+    }
+
+    /// Idempotent, because every read sets it and views observe it.
     private func setFileState(_ state: FileState) {
         if fileState != state { fileState = state }
     }
@@ -593,14 +718,14 @@ public final class ProjectStore {
         guard let fileURL else { throw ProjectStoreError.noFileURL }
         guard fileState != .readFailed else { throw ProjectStoreError.fileUnreadable(path: fileURL.path) }
         let data = try ProjectsFile.encoder.encode(ProjectsFile(projects: projects))
-        try ensureContainerExists(for: fileURL)
         if let original = unreadableOriginal {
-            let backup = fileURL.deletingLastPathComponent().appendingPathComponent(Self.backupFileName)
-            try original.write(to: backup, options: [.atomic])
+            try writer.createFolder(for: fileURL)
+            let backup = try writer.keepBackup(of: original, for: fileURL)
             logger.error("preserved unreadable projects file at \(backup.path, privacy: .public)")
-            unreadableOriginal = nil
         }
-        try writeAtomically(data: data, to: fileURL)
+        try writer.write(data, to: fileURL, expecting: .contents(seenBytes))
+        unreadableOriginal = nil
+        seenBytes = data
         setFileState(.loaded)
         logger.debug("projects saved (\(self.projects.count) projects, \(data.count) bytes)")
     }
@@ -609,39 +734,44 @@ public final class ProjectStore {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    private enum ReadResult { case absent, failed, contents(Data) }
+
     /// The read alone tells a missing file from an unreadable one: `fileExists`
     /// is also false under a parent folder that can't be searched.
-    private static func load(
+    private static func read(
         fileURL: URL?,
         readFile: @MainActor (URL) throws -> Data,
         isRetry: Bool
-    ) -> (projects: [Project], unreadableOriginal: Data?, state: FileState) {
-        guard let fileURL else { return ([], nil, .absent) }
-        let data: Data
+    ) -> ReadResult {
+        guard let fileURL else { return .absent }
         do {
-            data = try readFile(fileURL)
+            return .contents(try readFile(fileURL))
         } catch {
             let nsError = error as NSError
             if nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileReadNoSuchFileError {
-                return ([], nil, .absent)
+                return .absent
             }
             if isRetry {
                 logger.debug("projects read still failing (\(error.localizedDescription, privacy: .public))")
             } else {
                 logger.error("projects read failed (\(error.localizedDescription, privacy: .public)); showing none and refusing writes until it can be read")
             }
-            return ([], nil, .readFailed)
+            return .failed
         }
+    }
+
+    /// `unreadableOriginal` is `data` when it didn't fully load.
+    private static func parse(_ data: Data) -> (projects: [Project], unreadableOriginal: Data?) {
         do {
             let file = try decodeFile(data)
             if let newerVersion = file.newerVersion {
                 logger.error("projects file version \(newerVersion) is newer than \(ProjectsFile.currentVersion); keeping the original until the next save")
             }
             logger.debug("projects loaded (\(file.projects.count) projects, \(file.dropped) dropped)")
-            return (file.projects, file.dropped > 0 || file.newerVersion != nil ? data : nil, .loaded)
+            return (file.projects, file.dropped > 0 || file.newerVersion != nil ? data : nil)
         } catch {
-            logger.error("projects file unreadable (\(String(describing: error), privacy: .public)); starting empty and keeping the original until the next save")
-            return ([], data, .loaded)
+            logger.error("projects file unreadable (\(String(describing: error), privacy: .public)); keeping the original until the next save")
+            return ([], data)
         }
     }
 
@@ -664,27 +794,25 @@ public final class ProjectStore {
         let version = file.version ?? 0
         return (projects, dropped, version > ProjectsFile.currentVersion ? version : nil)
     }
+}
 
-    private func ensureContainerExists(for url: URL) throws {
-        let dir = url.deletingLastPathComponent()
-        if !fileManager.fileExists(atPath: dir.path) {
-            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+extension Project {
+    /// Whether `other` lost something the user set in this Project. When it was
+    /// last opened, its startup approval and an image that only arrived don't
+    /// count.
+    fileprivate func isReplaced(by other: Project) -> Bool {
+        func definition(_ project: Project) -> Project {
+            var copy = project
+            copy.lastOpenedAt = nil
+            copy.approvedCommandsHash = nil
+            return copy
         }
-    }
-
-    private func writeAtomically(data: Data, to destination: URL) throws {
-        let tmp = destination.appendingPathExtension("tmp-\(UUID().uuidString)")
-        do {
-            try data.write(to: tmp)
-            if fileManager.fileExists(atPath: destination.path) {
-                _ = try fileManager.replaceItemAt(destination, withItemAt: tmp)
-            } else {
-                try fileManager.moveItem(at: tmp, to: destination)
-            }
-        } catch {
-            try? fileManager.removeItem(at: tmp)
-            throw error
-        }
+        let mine = definition(self)
+        var theirs = definition(other)
+        if mine == theirs { return false }
+        theirs.background = theirs.background?.withImagePath(nil)
+        theirs.layout = theirs.layout.mappingTabBackgrounds { $0.withImagePath(nil) }
+        return mine != theirs
     }
 }
 

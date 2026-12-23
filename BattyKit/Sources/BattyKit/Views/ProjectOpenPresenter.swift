@@ -61,8 +61,9 @@ enum ProjectOpenPresenter {
         })
     }
 
-    /// Reads the Project again: it may have changed while the panel was open.
+    /// Reads the file again: the Project may have changed while the panel was open.
     private static func setRootFolder(_ url: URL, ofProject id: UUID, in store: AppStateStore) throws {
+        store.projectStore.retryLoadIfNeeded()
         guard var project = store.projectStore.project(id: id) else { throw ProjectOpenError.unknownProject(id) }
         project.rootPath = Project.standardizedRoot(url.path)
         try store.projectStore.upsert(project)

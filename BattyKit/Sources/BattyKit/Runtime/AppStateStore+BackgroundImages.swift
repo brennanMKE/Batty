@@ -122,12 +122,15 @@ extension AppStateStore {
     /// would leave that Project pointing at a deleted file.
     func removalRefusal(digest: String) -> String? {
         let projectStore = self.projectStore
+        // Asked before the read below takes such a Project over: the caller has
+        // already counted the image's uses, and that one isn't among them.
+        let isNewUse = projectStore.unreadableFilePath == nil && projectStore.fileNamesImageTheListDoesNot(digest: digest)
         projectStore.retryLoadIfNeeded()
         let refusal = String(localized: "Batty can't read all of your saved Projects, so one of them may use this image. Nothing was removed.", comment: "Background Images: Remove refused because projects.json can't be trusted")
         if projectStore.mayReferenceUnlistedImages { return refusal }
         if projectStore.fileIsAbsent { return nil }
         guard projectStore.imagePathsInFile() != nil else { return refusal }
-        if projectStore.fileNamesImageTheListDoesNot(digest: digest) {
+        if isNewUse || projectStore.fileNamesImageTheListDoesNot(digest: digest) {
             return String(localized: "Another running copy of Batty saved a Project that uses this image. Nothing was removed.", comment: "Background Images: Remove refused because projects.json names the image for a Project this copy hasn't loaded")
         }
         return nil

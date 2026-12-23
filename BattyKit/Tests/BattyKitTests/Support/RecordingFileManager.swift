@@ -1,8 +1,10 @@
 // RecordingFileManager.swift
 
 import Foundation
+@testable import BattyKit
 
-/// Records each replace and move, and fails them on demand.
+/// Records each replace and move, and fails them on demand. An exclusive rename
+/// counts as a move.
 final class RecordingFileManager: FileManager {
     nonisolated(unsafe) var calls: [String] = []
     nonisolated(unsafe) var sources: [URL] = []
@@ -16,6 +18,12 @@ final class RecordingFileManager: FileManager {
         sources.append(newItemURL)
         if failReplace { throw CocoaError(.fileWriteUnknown) }
         try super.replaceItem(at: originalItemURL, withItemAt: newItemURL, backupItemName: backupItemName, options: options, resultingItemURL: resultingURL)
+    }
+
+    nonisolated override func exclusiveRename(from source: URL, to target: URL) -> Int32 {
+        calls.append("move")
+        sources.append(source)
+        return failMove ? EACCES : super.exclusiveRename(from: source, to: target)
     }
 
     nonisolated override func moveItem(at srcURL: URL, to dstURL: URL) throws {

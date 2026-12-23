@@ -141,6 +141,31 @@ struct ProjectRemoteCLIAppTests {
         #expect(saved.remote == nil && saved.opensOn == .thisMac)
     }
 
+    @Test func anEditWithRemoteKeepsAChangeSavedWhileTheServersLoad() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = makeStore(f)
+        let gate = AsyncGate()
+        defer { gate.open() }
+        let calls = FakeGatewayCalls()
+        calls.answer("servers", with: .success(.servers([RemoteCLIFixture.gordon])))
+        let connected = RemoteServerDirectoryTests.connected
+        store.remoteServerDirectory = RemoteServerDirectory(
+            calls: calls, awaitConnected: { await gate.enterAndWait(); return connected },
+            gateOn: { true }, localHostName: "x", defaults: f.testDefaults.defaults, clock: TestClock())
+        try store.projectStore.upsert(f.project(name: "Local", background: nil))
+
+        let edit = Task { await store.editProjectForXPC(ProjectWriteRequest(target: "Local", remoteServer: "gordon", remoteRoot: "~/b")) }
+        try #require(await awaitMainQueueBoundedValue { await gate.waitUntilEntered(); return true } == true)
+        _ = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Local", color: "red"))))
+        gate.open()
+        let outcome = try #require(await awaitTaskValueBounded(edit))
+        #expect(reply(outcome) != nil)
+
+        let saved = try #require(store.projectStore.project(named: "Local"))
+        #expect(saved.color == .red)
+        #expect(saved.remote?.serverKeyHash == RemoteCLIFixture.gordon.pin)
+    }
+
     @Test func editRemoteReportsAppliesOnNextOpen() async throws {
         let f = try ProjectBackgroundFixture()
         let store = makeStore(f)

@@ -538,7 +538,9 @@ the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
   to reset or leave out) go to stderr, or
   `warnings` in `--json`, and don't stop the save. A name already in use,
   ignoring case, is an error.
-- `project edit <name>` changes only the flags given. Name, color, symbol,
+- `project edit <name>` changes only the flags given, also when the Project
+  changes while an image downloads, so several edits can run at once. When two
+  edits set the same field, the one that saves last wins. Name, color, symbol,
   Theme and the Project background reach open Sessions at once; a layout
   change applies the next time the Project opens (`appliesOnNextOpen:
   ["layout"]`).

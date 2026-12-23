@@ -305,13 +305,13 @@ public final class SessionNameCache {
         if loadState == .readFailed { readAgain() }
         let file = SessionNameCacheFile(entries: snapshot())
         do {
-            try ensureContainerExists(for: fileURL)
+            let writer = AtomicFileWriter(fileManager: fileManager)
             let data = try SessionNameCacheFile.prettyEncoder.encode(file)
             if loadState != .loaded {
-                try setAsideUnloadedFile(at: fileURL)
+                try setAsideUnloadedFile(at: fileURL, with: writer)
                 loadState = .loaded
             }
-            try writeAtomically(data: data, to: fileURL)
+            try writer.write(data, to: fileURL)
             hasUnsavedChanges = false
             logger.debug("session name cache saved (\(file.entries.count) entries, \(data.count) bytes)")
         } catch {
@@ -336,29 +336,17 @@ public final class SessionNameCache {
         enforceCap()
     }
 
-    /// Renames a file that didn't load, so the write that follows can't lose
-    /// its entries. A rename also works for a file that can't be read. Throws
-    /// when the original is still in place.
-    private func setAsideUnloadedFile(at url: URL) throws {
-        let backup = unusedBackupURL(for: url)
+    /// Renames a file that didn't load, the real one if `url` is a link, so
+    /// the write that follows can't lose its entries. A rename also works for a
+    /// file that can't be read. Throws when the original is still in place.
+    private func setAsideUnloadedFile(at url: URL, with writer: AtomicFileWriter) throws {
+        let real = try writer.resolved(url)
         do {
-            try fileManager.moveItem(at: url, to: backup)
+            let backup = try writer.moveToBackup(real, for: real)
             logger.notice("session name cache could not be loaded; the original is kept as \(backup.lastPathComponent, privacy: .public)")
         } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
             logger.info("session name cache that could not be loaded is gone; nothing to keep")
         }
-    }
-
-    /// Never the name of an earlier backup, which may hold more names.
-    private func unusedBackupURL(for url: URL) -> URL {
-        let first = url.appendingPathExtension("bak")
-        var candidate = first
-        var number = 2
-        while fileManager.fileExists(atPath: candidate.path) {
-            candidate = URL(fileURLWithPath: "\(first.path)-\(number)")
-            number += 1
-        }
-        return candidate
     }
 
     private func enforceCap() {
@@ -411,23 +399,6 @@ public final class SessionNameCache {
         } catch {
             logger.error("session name cache decode failed (\(error.localizedDescription, privacy: .public)); starting empty and leaving the file alone")
             return ([:], .damaged)
-        }
-    }
-
-    private func ensureContainerExists(for url: URL) throws {
-        let dir = url.deletingLastPathComponent()
-        if !fileManager.fileExists(atPath: dir.path) {
-            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-    }
-
-    private func writeAtomically(data: Data, to destination: URL) throws {
-        let tmp = destination.appendingPathExtension("tmp-\(UUID().uuidString)")
-        try data.write(to: tmp, options: [.atomic])
-        if fileManager.fileExists(atPath: destination.path) {
-            _ = try fileManager.replaceItemAt(destination, withItemAt: tmp)
-        } else {
-            try fileManager.moveItem(at: tmp, to: destination)
         }
     }
 }

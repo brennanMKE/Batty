@@ -250,4 +250,37 @@ struct ProjectEditorUpdateBaseTests {
         #expect(w.model.draft?.sessionSource != nil)
         #expect(try w.stored() == w.project)
     }
+
+    /// Another running copy, or a program, changes `projects.json` while the
+    /// Update draft is open. What the draft changed wins, and the rest is kept.
+    @Test func anUpdateIsRebasedOnWhatAnotherCopySavedInTheFile() throws {
+        let w = try world()
+        w.session.colorIndex = SessionColor.pink.rawValue
+        #expect(w.model.requestNavigation(.newDraft(w.updateDraft())))
+        var theirs = w.project
+        theirs.color = .amber
+        theirs.symbol = .hammer
+        theirs.runStartupCommandsOnOpen.toggle()
+        try ProjectStore(fileURL: w.fixture.projectsFile).upsert(theirs)
+
+        let saved = try #require(w.model.save())
+
+        #expect(saved.color == .pink)
+        #expect(saved.symbol == .hammer)
+        #expect(saved.runStartupCommandsOnOpen == theirs.runStartupCommandsOnOpen)
+        let onDisk = try #require(ProjectStore(fileURL: w.fixture.projectsFile).project(id: w.project.id))
+        #expect(onDisk.color == .pink && onDisk.symbol == .hammer)
+    }
+
+    @Test func aSaveWithoutEditsTakesTheFileOverAndDoesNotUndoIt() throws {
+        let w = try world()
+        var theirs = w.project
+        theirs.symbol = .hammer
+        try ProjectStore(fileURL: w.fixture.projectsFile).upsert(theirs)
+        let before = try Data(contentsOf: w.fixture.projectsFile)
+
+        #expect(w.model.save()?.symbol == .hammer)
+        #expect(w.model.draft?.symbol == .hammer && !w.model.isDirty)
+        #expect(try Data(contentsOf: w.fixture.projectsFile) == before)
+    }
 }

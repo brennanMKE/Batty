@@ -139,6 +139,17 @@ struct BackgroundImagesModelTests {
         #expect(plan.refusal != nil)
     }
 
+    @Test func aLaterBackupAloneRefusesAndAHistoryDoesNot() async throws {
+        let path = try await f.copy(in: f.paneFolder)
+        try f.saveProjectsFile()
+        try Data("{}".utf8).write(to: f.base.appendingPathComponent(ProjectHistory.fileName))
+        let store = f.appStore()
+        let model = store.backgroundImages
+        #expect(model.prepareRemoval(try await entry(model, forPath: path)).refusal == nil)
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: f.backupFile.path + "-2"))
+        #expect(model.prepareRemoval(try await entry(model, forPath: path)).refusal != nil)
+    }
+
     @Test func refusesWhenTheFileNamesTheImageForAnUnlistedProject() async throws {
         let path = try await f.copy()
         let store = f.appStore()
@@ -148,6 +159,9 @@ struct BackgroundImagesModelTests {
         await model.remove(try await entry(model, forPath: path))
         #expect(FileManager.default.fileExists(atPath: path))
         #expect(model.entries.count == 1)
+        // Refused once, when the use wasn't known yet. Now it is listed.
+        let plan = model.prepareRemoval(try await entry(model, forPath: path))
+        #expect(plan.uses.count == 1 && plan.refusal == nil)
     }
 
     @Test func allowsRemovalWhenTheProjectsFileIsAbsent() async throws {

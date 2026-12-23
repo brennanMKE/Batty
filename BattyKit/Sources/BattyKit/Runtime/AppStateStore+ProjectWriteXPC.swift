@@ -18,7 +18,7 @@ extension AppStateStore {
         guard let stored = UUID(uuidString: target).flatMap(projectStore.project(id:)) ?? projectStore.project(named: target) else {
             return .failure(Self.unknownProjectMessage(target, names: projectStore.projects.map(\.name)))
         }
-        return await writeProjectForXPC(request, editing: stored)
+        return await writeProjectForXPC(request, editing: stored.id)
     }
 
     /// A rename must not suggest editing the other Project, so only a create
@@ -29,20 +29,57 @@ extension AppStateStore {
         return head + "; change it with batty project edit \(clash.id.uuidString)\(fromSession ? " --from-session" : ""), or pick another name"
     }
 
-    private func writeProjectForXPC(_ request: ProjectWriteRequest, editing stored: Project?) async -> CLIOutcome<ProjectWriteReply> {
+    private func writeProjectForXPC(_ request: ProjectWriteRequest, editing storedID: UUID?) async -> CLIOutcome<ProjectWriteReply> {
         if let problem = projectFileProblemForXPC() { return .failure(problem) }
 
         // Only a request that touches the remote passes the gate, so a plain
         // edit of a remote Project works with the opt-in off.
+        if request.hasRemoteFields, let refusal = remoteCLIRefusal() { return .failure("remote: \(refusal.message)") }
+        // Settled before the waits, because the focus may move during them.
+        var sessionID: UUID?
+        if case .fromSession(let id) = request.layout {
+            sessionID = id ?? request.callerSessionID ?? focusedSessionIDFallback()
+            guard sessionID.flatMap({ self.session(id: $0) }) != nil else { return .failure("unknown session id") }
+        }
+        var document: ProjectLayoutDocument?
+        if case .document(let value) = request.layout {
+            do { try value.check(flags: featureFlags) } catch { return .failure(error.message) }
+            document = value
+        }
+
         var remoteServer: RemoteServerRef?
-        if request.hasRemoteFields {
-            if let refusal = remoteCLIRefusal() { return .failure("remote: \(refusal.message)") }
-            if let typed = request.remoteServer {
-                switch await remoteCLIServers(named: typed) {
-                case .failure(let error): return .failure("remote: \(error.message)")
-                case .success(let servers): remoteServer = servers.first
-                }
+        if let typed = request.remoteServer {
+            switch await remoteCLIServers(named: typed) {
+            case .failure(let error): return .failure("remote: \(error.message)")
+            case .success(let servers): remoteServer = servers.first
             }
+        }
+
+        var references = document?.imageReferences() ?? []
+        let projectReference: ProjectBackgroundReference?? = switch request.background {
+        case nil: nil
+        case .none?: .some(nil)
+        case .hosted(let set, let title)?: .hosted(set: set, title: title)
+        case .hostedID(let id)?: .hostedID(id)
+        case .myImage(let digest)?: .myImage(digest: digest)
+        case .file(let path)?: .file(path)
+        }
+        if case .some(.some(let reference)) = projectReference, !references.contains(reference) { references.append(reference) }
+        var resolved: [ProjectBackgroundReference: ResolvedProjectImage] = [:]
+        switch await resolveBackgroundImages(references, importer: projectBackgrounds.importer, destination: "the Project") {
+        case .success(let images): resolved = images
+        case .failure(let message): return .failure(message)
+        }
+
+        // No `await` from here to the end: the Project is read, changed and
+        // saved in one stretch, so nothing saved during the waits is undone.
+        if let problem = projectFileProblemForXPC() { return .failure(problem) }
+        var stored: Project?
+        if let storedID {
+            guard let current = projectStore.project(id: storedID) else {
+                return .failure("the Project was deleted while its image was loading; nothing was saved")
+            }
+            stored = current
         }
 
         var base: Project
@@ -51,8 +88,8 @@ extension AppStateStore {
         var captureOrigins = CaptureOrigins()
         var leftOutViews: [SessionProjectCapture.LeftOutView] = []
         var sessionSource: ProjectSessionSource?
-        if case .fromSession(let id) = request.layout {
-            guard let sessionID = id ?? request.callerSessionID ?? focusedSessionIDFallback(), let session = session(id: sessionID) else {
+        if let sessionID {
+            guard let session = self.session(id: sessionID) else {
                 return .failure("unknown session id")
             }
             if var kept = stored {
@@ -85,28 +122,6 @@ extension AppStateStore {
             base = Project(name: request.name ?? "", rootPath: request.rootPath ?? "", runStartupCommandsOnOpen: true, isShared: false)
         }
 
-        var document: ProjectLayoutDocument?
-        if case .document(let value) = request.layout {
-            do { try value.check(flags: featureFlags) } catch { return .failure(error.message) }
-            document = value
-        }
-
-        var references = document?.imageReferences() ?? []
-        let projectReference: ProjectBackgroundReference?? = switch request.background {
-        case nil: nil
-        case .none?: .some(nil)
-        case .hosted(let set, let title)?: .hosted(set: set, title: title)
-        case .hostedID(let id)?: .hostedID(id)
-        case .myImage(let digest)?: .myImage(digest: digest)
-        case .file(let path)?: .file(path)
-        }
-        if case .some(.some(let reference)) = projectReference, !references.contains(reference) { references.append(reference) }
-        var resolved: [ProjectBackgroundReference: ResolvedProjectImage] = [:]
-        switch await resolveBackgroundImages(references, importer: projectBackgrounds.importer, destination: "the Project") {
-        case .success(let images): resolved = images
-        case .failure(let message): return .failure(message)
-        }
-
         let imagePath: String?? = switch projectReference {
         case nil: nil
         case .some(nil): .some(nil)
@@ -135,10 +150,9 @@ extension AppStateStore {
             return .failure(error.localizedDescription)
         }
 
-        // Read again: an image download above may have let a change in.
         var startupCommandWarning: String?
         if let sessionSource, let stored {
-            let missing = (projectStore.project(id: stored.id) ?? stored).startupCommands(missingFrom: project.layout)
+            let missing = stored.startupCommands(missingFrom: project.layout)
             if !missing.isEmpty {
                 let places = missing.map { "Pane \($0.paneIndex + 1) \u{00B7} Tab \($0.tabIndex + 1)" }.joined(separator: ", ")
                 let unsure = session(id: sessionSource.sessionID)?.tree.allPanes.contains { $0.tabs.contains { $0.startupCommandRecord != .sure } } ?? true
@@ -150,9 +164,7 @@ extension AppStateStore {
         }
 
         if let clash = projectStore.projects.first(where: { $0.id != project.id && $0.name.lowercased() == project.name.lowercased() }) {
-            var fromSession = false
-            if case .fromSession = request.layout { fromSession = true }
-            return .failure(Self.nameClashMessage(clash, isOpen: openProjectIDs.contains(clash.id), creating: stored == nil, fromSession: fromSession))
+            return .failure(Self.nameClashMessage(clash, isOpen: openProjectIDs.contains(clash.id), creating: stored == nil, fromSession: sessionID != nil))
         }
         let projectBackgrounds = self.projectBackgrounds
         let validation = ProjectValidator.validate(
