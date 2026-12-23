@@ -26,6 +26,7 @@ private final class Fixture {
     func store() -> AppStateStore {
         AppStateStore(
             nameCache: SessionNameCache(fileURL: base.appendingPathComponent("cache.json")),
+            localFolders: .unhurried(),
             projectsFileURL: projectsFile
         )
     }

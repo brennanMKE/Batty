@@ -613,11 +613,12 @@ final class AppStateStoreReminderTests {
         #expect(manual.remindersStillNotifyAfterQuit == false)
     }
 
-    @Test func tapOnUnknownReminderWithProjectIDOpensTheProject() throws {
+    @Test func tapOnUnknownReminderWithProjectIDOpensTheProject() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-0566-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         let projectStore = AppStateStore(
+            localFolders: .unhurried(),
             notifier: SpyReminderNotifier(),
             preferences: testDefaults.defaults,
             projectsFileURL: base.appendingPathComponent("projects.json")
@@ -627,6 +628,7 @@ final class AppStateStoreReminderTests {
         let payload = NotificationTapPayload(reminderID: UUID(), projectID: project.id)
         #expect(projectStore.notificationTapRoute(for: payload) == .openProject(project.id))
         projectStore.handleNotificationTap(payload)
+        await awaitTaskBounded(projectStore.projectOpenTask)
         #expect(projectStore.windows.flatMap(\.sessions).contains { $0.projectID == project.id })
     }
 

@@ -380,6 +380,9 @@ public final class PaneRuntime: Identifiable {
         }
         let cwd = workingDirectory ?? source?.localFolder?.path
         let tab = TabRuntime(workingDirectory: cwd, command: command, notifyOnExit: notifyOnExit, backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride)
+        if let title = source?.folderTitle, title.folder == cwd, !title.isFromPreviousFolder {
+            tab.setFolderTitle(title)
+        }
         let sibling = activeTabID
         tabs.append(tab)
         if select {

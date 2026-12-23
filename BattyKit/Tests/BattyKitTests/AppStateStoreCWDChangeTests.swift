@@ -21,7 +21,7 @@ final class AppStateStoreCWDChangeTests {
             .appendingPathComponent("batty-cwd-change-\(UUID().uuidString)")
             .appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: cacheURL, debounce: .zero, homeDirectory: "/Users/test")
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         return (store, cacheURL)
     }
 
@@ -42,7 +42,7 @@ final class AppStateStoreCWDChangeTests {
         #expect(session.title == "Batty")
     }
 
-    @Test func anchorTabCWDChangeWithNoCacheHitLeavesTitleAlone() {
+    @Test func anchorTabCWDChangeWithNoCacheHitLeavesTitleAlone() async {
         let (store, url) = makeStore()
         defer { cleanup(url) }
         let session = store.sessions[0]
@@ -50,7 +50,7 @@ final class AppStateStoreCWDChangeTests {
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/never-seen"
 
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
 
         #expect(session.title == originalTitle)
     }
@@ -124,7 +124,7 @@ final class AppStateStoreCWDChangeTests {
 
     // MARK: - #0213 single-pane live-update behavior
 
-    @Test func leavingProjectDirResetsTitleToDefault() {
+    @Test func leavingProjectDirResetsTitleToDefault() async {
         let (store, url) = makeStore()
         defer { cleanup(url) }
         store.nameCache.record(path: "/Users/test/Developer/Batty", name: "Batty")
@@ -136,7 +136,7 @@ final class AppStateStoreCWDChangeTests {
         #expect(session.title == "Batty")
 
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/no-project-here"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
 
         #expect(session.title == "Session 1")
         #expect(session.titleOverride == false)
@@ -201,7 +201,7 @@ final class AppStateStoreCWDChangeTests {
     // Repro for the reported release blocker: a session created via addSession
     // (not the launch session) inherits the current cwd and its name, but must
     // still reset when the user cd's it elsewhere.
-    @Test func newlyCreatedSessionResetsNameAfterLeavingInheritedProjectDir() {
+    @Test func newlyCreatedSessionResetsNameAfterLeavingInheritedProjectDir() async {
         let (store, url) = makeStore()
         defer { cleanup(url) }
         store.nameCache.record(path: "/Users/test/Developer/Batty", name: "Batty")
@@ -220,7 +220,7 @@ final class AppStateStoreCWDChangeTests {
 
         // User cd's the new session to a non-project folder: name must drop "Batty".
         anchorB.terminal.configuration.workingDirectory = "/Users/test/no-project-here"
-        store.handleWorkingDirectoryChange(forTabID: anchorB.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorB.id)?.value
 
         #expect(sessionB.title == "Session 2")
     }
@@ -256,7 +256,7 @@ final class AppStateStoreCWDChangeTests {
             forCWD: "/Users/test/Developer/Cached",
             sessionIndex: 4,
             cache: cache,
-            resolver: ProjectNameResolver.shared
+            names: nil
         )
 
         #expect(title == "CachedName")
@@ -273,7 +273,7 @@ final class AppStateStoreCWDChangeTests {
             forCWD: "/var/empty/no-project-here",
             sessionIndex: 2,
             cache: cache,
-            resolver: ProjectNameResolver.shared
+            names: nil
         )
 
         #expect(title == "Session 3")
@@ -316,12 +316,14 @@ final class AppStateStoreCWDChangeTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data(#"{"name": "wrong-name"}"#.utf8).write(to: folder.appendingPathComponent("package.json"))
 
+        let names = ProjectNameResolver.shared.resolve(at: folder.path, disk: .real)
+        #expect(names.projectName == "wrong-name")
         let homeCache = SessionNameCache(fileURL: nil, debounce: .zero, homeDirectory: folder.path)
         let gated = AppStateStore.resolveAutoTitle(
             forCWD: folder.path,
             sessionIndex: 0,
             cache: homeCache,
-            resolver: ProjectNameResolver.shared
+            names: names
         )
         #expect(gated == "Session 1")
 
@@ -329,7 +331,7 @@ final class AppStateStoreCWDChangeTests {
             forCWD: folder.path,
             sessionIndex: 0,
             cache: SessionNameCache(fileURL: nil, debounce: .zero),
-            resolver: ProjectNameResolver.shared
+            names: names
         )
         #expect(control == "wrong-name")
     }

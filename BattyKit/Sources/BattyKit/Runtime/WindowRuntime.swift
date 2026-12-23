@@ -253,6 +253,7 @@ public final class WindowRuntime {
     @ObservationIgnored let bellFeed: BellFeedStore
     @ObservationIgnored let firedReminders: FiredReminderStore
     @ObservationIgnored let nameCache: SessionNameCache
+    @ObservationIgnored let localFolders: LocalFolders
 
     /// Palette index most recently handed out by `nextColorIndex()`, so
     /// consecutive Session creations keep walking `SessionColor`'s palette
@@ -266,12 +267,14 @@ public final class WindowRuntime {
         sessions: [SessionRuntime] = [],
         bellFeed: BellFeedStore,
         firedReminders: FiredReminderStore = FiredReminderStore(),
-        nameCache: SessionNameCache
+        nameCache: SessionNameCache,
+        localFolders: LocalFolders = LocalFolders()
     ) {
         self.id = id
         self.bellFeed = bellFeed
         self.firedReminders = firedReminders
         self.nameCache = nameCache
+        self.localFolders = localFolders
         if sessions.isEmpty {
             // First-ever Session in an empty window: least-used-with-no-
             // usage always resolves to palette index 0, the same result
@@ -473,6 +476,10 @@ public final class WindowRuntime {
         }
         if let folder {
             session.sessionSymbolName = nameCache.rememberedSymbolName(forPath: folder.path)
+            session.titleFolder = folder.path
+            if let kept = localFolders.keptNames(of: folder.path) {
+                firstPane.tabs[0].setFolderTitle(FolderTitle(folder: folder.path, text: kept.projectName))
+            }
         }
         sessions.append(session)
         selectedSessionID = session.id
@@ -656,6 +663,7 @@ public final class WindowRuntime {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard let session = sessions.first(where: { $0.id == id }) else { return }
+        session.dropNameRequest()
         session.title = trimmed
         session.titleOverride = true
         guard remembering, !AppStateStore.isDefaultSessionTitle(trimmed) else { return }
@@ -663,8 +671,13 @@ public final class WindowRuntime {
         nameCache.record(path: folder.path, name: trimmed)
     }
 
-    public func clearSessionName(id: UUID, remembering: Bool = true) {
-        guard let session = sessions.first(where: { $0.id == id }) else { return }
+    /// Names the Session after its folder again: a kept project name at once,
+    /// otherwise the project name or the folder's own once the folder answers
+    /// or the wait is over. Returns that wait, or nil when the name is set.
+    @discardableResult
+    public func clearSessionName(id: UUID, remembering: Bool = true) -> Task<Void, Never>? {
+        guard let session = sessions.first(where: { $0.id == id }) else { return nil }
+        session.dropNameRequest()
         session.titleOverride = false
         func showDefaultName() {
             guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
@@ -674,22 +687,31 @@ public final class WindowRuntime {
             // No folder on this Mac will ever name a remote Session. A local
             // one with no folder yet keeps its name until its shell reports.
             if session.tree.root.firstLeafPane.tabs[0].isRemote { showDefaultName() }
-            return
+            return nil
         }
         let cwd = folder.path
         if remembering { nameCache.removeName(forPath: cwd) }
         guard nameCache.isProjectDirectory(cwd) else {
             showDefaultName()
-            return
+            return nil
         }
-        if let derivedName = ProjectNameResolver.shared.resolve(at: cwd) {
-            session.title = derivedName
-            return
+        let kept = localFolders.keptNames(of: cwd)
+        if let name = kept?.projectName { session.title = name }
+        // Until the answer the title is still the cleared one and belongs to
+        // no folder, so a prompt that takes over the question never keeps it.
+        session.titleFolder = kept?.projectName == nil ? "" : cwd
+        let folders = localFolders
+        let task = Task { [weak session] in
+            let names = await folders.names(of: cwd) ?? kept
+            guard !Task.isCancelled, let session else { return }
+            session.nameRequest = nil
+            guard !session.titleOverride else { return }
+            session.titleFolder = cwd
+            let name = names?.projectName ?? (cwd as NSString).lastPathComponent
+            if !name.isEmpty, session.title != name { session.title = name }
         }
-        let basename = URL(fileURLWithPath: cwd).lastPathComponent
-        if !basename.isEmpty {
-            session.title = basename
-        }
+        session.nameRequest = task
+        return task
     }
 
     @discardableResult

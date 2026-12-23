@@ -517,7 +517,7 @@ struct ProjectStoreReadFailureTests {
 /// no mode change.
 @MainActor
 struct ProjectFileProblemXPCTests {
-    @Test func aProblemNamesThePathAndOpenFailsWithIt() throws {
+    @Test func aProblemNamesThePathAndOpenFailsWithIt() async throws {
         let fixture = try ProjectBackgroundFixture()
         try FileManager.default.createDirectory(at: fixture.projectsFile, withIntermediateDirectories: true)
         let store = fixture.appStore()
@@ -527,6 +527,7 @@ struct ProjectFileProblemXPCTests {
 
         var outcome: AppStateStore.ProjectOpenXPCOutcome?
         let opened = store.openProjectForXPC(name: "Anything", openNew: false) { outcome = $0 }
+        await awaitTaskBounded(store.projectOpenTask)
         #expect(opened == nil)
         #expect(outcome == .failed(problem))
     }

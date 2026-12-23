@@ -13,7 +13,7 @@ struct ProjectBackgroundEditorTests {
     }
 
     private func model(_ fixture: ProjectBackgroundFixture, _ store: ProjectStore, selecting id: UUID? = nil) -> ProjectEditorViewModel {
-        ProjectEditorViewModel(store: store, initialSelection: id ?? store.projects.first?.id, directoryExists: { _ in true }, backgrounds: fixture.library, sharedImagesAvailable: true)
+        ProjectEditorViewModel(store: store, initialSelection: id ?? store.projects.first?.id, folders: .allPresent(), backgrounds: fixture.library, sharedImagesAvailable: true)
     }
 
     private func editor(_ model: ProjectEditorViewModel, appWide: TerminalBackgroundSettings = .off) -> BackgroundOverrideEditor {
@@ -215,7 +215,7 @@ struct ProjectBackgroundEditorTests {
         let fixture = try ProjectBackgroundFixture()
         let model = ProjectEditorViewModel(
             store: try store(fixture, fixture.project(background: projectBackgroundValue(path: "/tmp/nope.png"))),
-            directoryExists: { _ in true }
+            folders: .allPresent()
         )
         #expect(!model.showsBackground)
         #expect(model.backgroundImageState == .none)
@@ -282,7 +282,7 @@ struct ProjectBackgroundEditorTests {
         let fixture = try ProjectBackgroundFixture()
         let (_, store, project) = try pendingModel(fixture)
         #expect(store.project(id: project.id)?.pendingSharedImage != nil)
-        let model = ProjectEditorViewModel(store: store, initialSelection: project.id, directoryExists: { _ in true }, backgrounds: fixture.library)
+        let model = ProjectEditorViewModel(store: store, initialSelection: project.id, folders: .allPresent(), backgrounds: fixture.library)
         #expect(model.draft?.sharedImage == store.project(id: project.id)?.sharedImage)
         #expect(model.sharedImageCaption == nil)
     }

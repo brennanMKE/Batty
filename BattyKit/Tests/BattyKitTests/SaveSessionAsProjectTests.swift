@@ -541,7 +541,7 @@ struct CopyFromCurrentSessionTests {
         _ projectStore: ProjectStore,
         capture: @escaping @MainActor (String?) -> SessionProjectCapture?
     ) -> ProjectEditorViewModel {
-        ProjectEditorViewModel(store: projectStore, initialSelection: projectStore.projects.first?.id, directoryExists: { _ in true }, captureSession: capture)
+        ProjectEditorViewModel(store: projectStore, initialSelection: projectStore.projects.first?.id, folders: .allPresent(), captureSession: capture)
     }
 
     private func capture(_ fixture: Fixture, root requested: String?) -> SessionProjectCapture {
@@ -683,9 +683,9 @@ struct CopyFromCurrentSessionTests {
         #expect(model.validate().warnings[field] == nil)
     }
 
-    @Test func anUnchangedFolderKeepsItsNoteAndChoosingItAgainDoesNot() throws {
+    @Test func anUnchangedFolderKeepsItsNoteAndChoosingItAgainDoesNot() async throws {
         let fixture = try Fixture()
-        let model = ProjectEditorViewModel(store: ProjectStore(fileURL: fixture.projectsFile), directoryExists: { _ in true })
+        let model = ProjectEditorViewModel(store: ProjectStore(fileURL: fixture.projectsFile), folders: .allPresent())
         var draft = ProjectDraft(name: "Notes", rootPath: fixture.root.path, color: .pink, layout: ProjectLayout(root: .split(direction: .horizontal, children: [
             .pane(.terminal(tabs: [ProjectTab(workingDirectory: ".")])), .pane(ProjectPane(kind: .gitStatus)),
         ])))
@@ -699,10 +699,10 @@ struct CopyFromCurrentSessionTests {
         model.setRepositoryPath("")
         #expect(model.draft?.captureNotes == [tab: "tab", repository: "repository"])
 
-        #expect(model.applyChosenDirectory(fixture.root, tab: nil))
+        #expect(await model.applyChosenDirectory(fixture.root, tab: nil))
         #expect(model.draft?.captureNotes == [tab: "tab"])
         model.selectSlot(0)
-        #expect(model.applyChosenDirectory(fixture.root, tab: 0))
+        #expect(await model.applyChosenDirectory(fixture.root, tab: 0))
         #expect(model.draft?.captureNotes == [:])
     }
 
@@ -710,7 +710,7 @@ struct CopyFromCurrentSessionTests {
         let fixture = try Fixture()
         let projectStore = ProjectStore(fileURL: fixture.projectsFile)
         let bare = SessionProjectCapture.capture(session: fixture.session(.leaf(fixture.pane([TabRuntime()]))), homeDirectory: fixture.root.path)
-        let model = ProjectEditorViewModel(store: projectStore, initialSelection: projectStore.projects.first?.id, directoryExists: { _ in true })
+        let model = ProjectEditorViewModel(store: projectStore, initialSelection: projectStore.projects.first?.id, folders: .allPresent())
         model.requestNavigation(.newDraft(bare.newDraft(name: "Placeholder", existingNames: [])))
 
         #expect(model.save() == nil)
@@ -859,7 +859,7 @@ struct SaveSessionAsProjectBackgroundTests {
         session.tree.allPanes[0].tabs[0].setBackgroundOverride(secondBackgroundValue(path: nil))
         let model = ProjectEditorViewModel(
             store: projectStore, initialSelection: projectStore.projects.first?.id,
-            directoryExists: { _ in true },
+            folders: .allPresent(),
             captureSession: { SessionProjectCapture.capture(session: session, root: $0, gitDirectory: { _ in nil }) }
         )
         #expect(model.copyFromCurrentSession(confirmDiscard: true) == .applied)
@@ -1004,7 +1004,7 @@ struct SaveSessionAsProjectBackgroundTests {
         session.setBackgroundOverride(secondBackgroundValue(path: nil))
         let model = ProjectEditorViewModel(
             store: projectStore, initialSelection: projectStore.projects.first?.id,
-            directoryExists: { _ in true },
+            folders: .allPresent(),
             captureSession: { SessionProjectCapture.capture(session: session, root: $0, gitDirectory: { _ in nil }) }
         )
         #expect(model.copyFromCurrentSession(confirmDiscard: true) == .applied)
@@ -1152,7 +1152,7 @@ struct SaveSessionAsProjectLinkTests {
 
     private func makeModel(_ store: AppStateStore, capture: @escaping @MainActor (String?) -> SessionProjectCapture? = { _ in nil }) -> ProjectEditorViewModel {
         let model = ProjectEditorViewModel(
-            store: store.projectStore, initialSelection: nil, directoryExists: { _ in true },
+            store: store.projectStore, initialSelection: nil, folders: .allPresent(),
             captureSession: capture, backgrounds: store.projectBackgrounds)
         model.projectSaved = { store.applyProjectSave(previous: $0, saved: $1, isDark: true) }
         model.sessionSourceSaved = {

@@ -18,6 +18,15 @@ enum StartupCommandRecord {
     case unsure
 }
 
+/// The project name of a Tab's folder, or nil text for the folder's own name.
+nonisolated struct FolderTitle: Equatable, Sendable {
+    var folder: String
+    var text: String?
+    /// `text` is the title of the folder the Tab was in before, shown until
+    /// this one answers.
+    var isFromPreviousFolder = false
+}
+
 @Observable
 public final class TabRuntime: Identifiable {
     static let appBundleIdentifier: String? = Bundle.main.bundleIdentifier
@@ -177,6 +186,16 @@ public final class TabRuntime: Identifiable {
     /// ``TabTitleFormatter`` only consults this after every more specific
     /// signal (override, live title, running command) has come up empty.
     public internal(set) var aiSuggestedName: String?
+
+    /// What the Tab's folder is called, for a title that nothing more specific
+    /// gives. Stored because `body` reads it and may not look at the disk;
+    /// `AppStateStore` writes it from events. For ``workingDirectory`` only
+    /// when the folders match.
+    private(set) var folderTitle: FolderTitle?
+
+    func setFolderTitle(_ title: FolderTitle?) {
+        if folderTitle != title { folderTitle = title }
+    }
 
     /// Set by ``TerminalHostView`` while a Finder drag is hovering over
     /// this tab's terminal subview; cleared on drag exit or drop. Drives

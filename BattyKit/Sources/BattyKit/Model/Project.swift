@@ -804,7 +804,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// standardized URL. Returns nil when it escapes the root after
     /// standardization. Symlinks are not resolved.
     public func resolve(_ path: String) -> URL? {
-        resolvedPath(path).map { URL(fileURLWithPath: $0) }
+        resolvedPath(path).map { URL(filePath: $0, directoryHint: .notDirectory) }
     }
 
     /// ``resolve(_:)`` as text. Making a file URL looks at the disk; this

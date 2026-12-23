@@ -9,6 +9,8 @@ struct UnopenedProjectFolder: Equatable, Sendable {
         case missing
         case notAFolder
         case outsideRoot
+        /// Its disk didn't say whether it is there.
+        case noAnswer
         /// There when the Project opened, but the shell reported this folder
         /// instead: it was refused, or its configuration moves on.
         case shellElsewhere(String)
@@ -35,6 +37,7 @@ struct UnopenedProjectFolder: Equatable, Sendable {
         case .missing: "this Tab\u{2019}s folder, \(displayName), doesn\u{2019}t exist"
         case .notAFolder: "this Tab\u{2019}s folder, \(displayName), isn\u{2019}t a folder"
         case .outsideRoot: "this Tab\u{2019}s folder, \(displayName), is outside the Project\u{2019}s folder"
+        case .noAnswer: "this Tab\u{2019}s folder, \(displayName), didn\u{2019}t answer"
         case .shellElsewhere(let path): "the shell wasn\u{2019}t in this Tab\u{2019}s folder, \(displayName), but in \(Self.shown(path))"
         case .unconfirmed(let path): "Batty couldn\u{2019}t tell whether the shell was in this Tab\u{2019}s folder, \(displayName). It was in \(Self.shown(path))"
         }

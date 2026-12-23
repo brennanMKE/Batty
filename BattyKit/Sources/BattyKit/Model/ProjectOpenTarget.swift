@@ -32,7 +32,7 @@ enum ProjectOpenTarget: Equatable, Sendable {
         gateOpen: Bool,
         pairedServers: [RemoteServerRef],
         serversLoaded: Bool,
-        directoryExists: (String) -> Bool,
+        presence: (String) -> FolderPresence,
         home: String,
         localServerKeyHashes: Set<String> = []
     ) throws(ProjectOpenError) -> ProjectOpenTarget {
@@ -40,19 +40,46 @@ enum ProjectOpenTarget: Equatable, Sendable {
         guard remoteFlag, project.opensRemotely, let remote = project.remote else {
             return try here(localRoot, project)
         }
-        let localExists = localRoot.map(directoryExists) ?? false
+        let local = localRoot.map(presence) ?? .missing
         guard gateOpen else {
-            if let localRoot, localExists { return .thisMac(root: localRoot) }
+            if let localRoot, local == .folder { return .thisMac(root: localRoot) }
+            if let localRoot, local == .noAnswer { throw .folderNotAnswering(localRoot) }
             throw .remoteOff(remote.serverName)
         }
         if localServerKeyHashes.contains(remote.serverKeyHash) {
             return try here(remote.rootPathOnThisMac(home: home) ?? localRoot, project)
         }
         let paired = pairedServers.first { $0.pin == remote.serverKeyHash }
-        if serversLoaded, paired == nil, localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home), directoryExists(expanded) {
+        if serversLoaded, paired == nil, localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home), presence(expanded) == .folder {
             return .thisMac(root: expanded)
         }
-        return .remote(server: paired ?? remote.label, root: remote.rootPath, localRoot: localExists ? localRoot : nil)
+        return .remote(server: paired ?? remote.label, root: remote.rootPath, localRoot: local == .folder ? localRoot : nil)
+    }
+
+    /// Whether commands run on the same computer and in the same root.
+    func isSamePlace(as other: ProjectOpenTarget) -> Bool {
+        switch (self, other) {
+        case (.thisMac(let root), .thisMac(let otherRoot)): root == otherRoot
+        case (.remote(let server, let root, _), .remote(let otherServer, let otherRoot, _)): server.pin == otherServer.pin && root == otherRoot
+        default: false
+        }
+    }
+
+    /// The folder on this Mac whose presence decides, by rule 4, whether a
+    /// Project that opens on a server opens here instead. Nil when no folder
+    /// can.
+    static func folderDecidingThePlace(
+        of project: Project,
+        remoteFlag: Bool,
+        gateOpen: Bool,
+        pairedServers: [RemoteServerRef],
+        serversLoaded: Bool,
+        home: String,
+        localServerKeyHashes: Set<String>
+    ) -> String? {
+        guard remoteFlag, gateOpen, serversLoaded, localServerKeyHashes.isEmpty, project.opensRemotely, let remote = project.remote,
+              !pairedServers.contains(where: { $0.pin == remote.serverKeyHash }) else { return nil }
+        return remote.rootPathOnThisMac(home: home)
     }
 
     private static func here(_ root: String?, _ project: Project) throws(ProjectOpenError) -> ProjectOpenTarget {
@@ -68,12 +95,62 @@ enum ProjectOpenTarget: Equatable, Sendable {
         remoteFlag: Bool,
         gateOpen: Bool,
         serversLoaded: Bool,
-        directoryExists: (String) -> Bool,
+        presence: (String) -> FolderPresence,
         home: String,
         localServerKeyHashes: Set<String>
     ) -> Bool {
         guard remoteFlag, gateOpen, !serversLoaded, project.opensRemotely, let remote = project.remote,
               localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home) else { return false }
-        return directoryExists(expanded)
+        return presence(expanded) == .folder
+    }
+
+    /// How long an open waits for a folder it can't do without, and for one it
+    /// only makes use of.
+    static let neededFolderWait: Duration = .seconds(3)
+    static let usefulFolderWait: Duration = .milliseconds(250)
+
+    /// The folders on this Mac that opening `project` depends on, and how long
+    /// each may take to answer: the root, Tab folders and Git Status folders
+    /// wherever it may open here, and, for a Project that opens on a server,
+    /// its folder here, which it can open without. Worked out from paths alone.
+    static func folders(
+        for project: Project,
+        remoteFlag: Bool,
+        gateOpen: Bool,
+        pairedServers: [RemoteServerRef],
+        serversLoaded: Bool,
+        home: String,
+        localServerKeyHashes: Set<String> = []
+    ) -> [String: Duration] {
+        var limits: [String: Duration] = [:]
+        func add(root: String, wait: Duration, tabs: Bool) {
+            var rooted = project
+            rooted.rootPath = root
+            var paths = [rooted.resolve(".")?.path]
+            for pane in project.layout.panes {
+                switch pane.kind {
+                case .terminal where tabs: paths += pane.tabs.map { rooted.resolve($0.workingDirectory)?.path }
+                case .gitStatus: paths.append(rooted.resolve(pane.repositoryPath ?? ".")?.path)
+                default: break
+                }
+            }
+            for path in paths.compactMap({ $0 }) { limits[path] = max(limits[path] ?? .zero, wait) }
+        }
+        let localRoot = project.resolve(".")?.path
+        guard remoteFlag, project.opensRemotely, let remote = project.remote, gateOpen else {
+            if let localRoot { add(root: localRoot, wait: neededFolderWait, tabs: true) }
+            return limits
+        }
+        let place = remote.rootPathOnThisMac(home: home)
+        if localServerKeyHashes.contains(remote.serverKeyHash) {
+            if let root = place ?? localRoot { add(root: root, wait: neededFolderWait, tabs: true) }
+            return limits
+        }
+        if let localRoot { add(root: localRoot, wait: usefulFolderWait, tabs: false) }
+        let isPaired = pairedServers.contains { $0.pin == remote.serverKeyHash }
+        if localServerKeyHashes.isEmpty, !(serversLoaded && isPaired), let place {
+            add(root: place, wait: neededFolderWait, tabs: true)
+        }
+        return limits
     }
 }

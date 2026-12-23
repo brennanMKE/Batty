@@ -9,43 +9,58 @@ import Testing
 struct SessionRenameXPCTests {
     private let testDefaults = TestDefaults()
 
-    @Test func renameSetsTitleAndOverride() throws {
+    @Test func renameSetsTitleAndOverride() async throws {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         let target = try #require(store.addSession(title: "Before"))
-        let reply = EditVerbsTestSupport.reply(store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "  Build ")))
+        let reply = EditVerbsTestSupport.reply(await store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "  Build ")))
         #expect(reply?.title == "Build")
         #expect(target.title == "Build")
         #expect(target.titleOverride)
         #expect(store.sessions[0].title != "Build")
     }
 
-    @Test func renameReplyCarriesName() throws {
+    @Test func renameReplyCarriesName() async throws {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         let target = try #require(store.addSession(title: "Before"))
-        let reply = EditVerbsTestSupport.reply(store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "Build")))
+        let reply = EditVerbsTestSupport.reply(await store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "Build")))
         #expect(reply?.name == "Build")
         #expect(reply?.name == target.title)
     }
 
-    @Test func resetClearsTheName() throws {
+    @Test func resetClearsTheName() async throws {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         let target = try #require(store.addSession(title: "Before"))
-        _ = store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "Build"))
-        _ = EditVerbsTestSupport.reply(store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: nil)))
+        _ = await store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "Build"))
+        _ = EditVerbsTestSupport.reply(await store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: nil)))
         #expect(!target.titleOverride)
     }
 
-    @Test func emptyNameIsRejected() throws {
+    @Test func clearingANameRepliesWithTheFinalName() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let folder = "/Users/test/widget-folder"
+        held.disk.addProject(folder, named: "widget")
+        held.disk.hold(folder)
+        let store = EditVerbsTestSupport.makeStore(testDefaults, localFolders: held.folders)
+        let target = try #require(store.addSession(title: "Before", workingDirectory: folder))
+        let reply = Task { EditVerbsTestSupport.reply(await store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: nil))) }
+        #expect(await held.disk.started.next() == folder)
+        #expect(target.title == "Before")
+        held.disk.releaseAll()
+        #expect(await reply.value?.title == "widget")
+    }
+
+    @Test func emptyNameIsRejected() async throws {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
         let target = try #require(store.addSession(title: "Before"))
-        let message = EditVerbsTestSupport.failure(store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "   ")))
+        let message = EditVerbsTestSupport.failure(await store.sessionRenameForXPC(SessionRenameRequest(sessionID: target.id, name: "   ")))
         #expect(message == "the name can't be empty")
         #expect(target.title == "Before")
     }
 
-    @Test func unknownSessionExits4() {
+    @Test func unknownSessionExits4() async {
         let store = EditVerbsTestSupport.makeStore(testDefaults)
-        #expect(EditVerbsTestSupport.failure(store.sessionRenameForXPC(SessionRenameRequest(sessionID: UUID(), name: "X"))) == "unknown session id")
+        #expect(EditVerbsTestSupport.failure(await store.sessionRenameForXPC(SessionRenameRequest(sessionID: UUID(), name: "X"))) == "unknown session id")
     }
 }
 

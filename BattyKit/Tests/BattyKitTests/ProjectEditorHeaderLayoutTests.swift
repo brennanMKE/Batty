@@ -127,7 +127,7 @@ struct ProjectEditorHeaderLayoutTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("batty-header-\(UUID().uuidString).json")
         let model = ProjectEditorViewModel(
             store: ProjectStore(fileURL: file),
-            directoryExists: { _ in true },
+            folders: .allPresent(),
             featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true),
             remoteServers: { paired },
             remoteGateOpen: { true },

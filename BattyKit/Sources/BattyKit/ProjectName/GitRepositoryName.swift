@@ -35,17 +35,14 @@ enum GitRepositoryName {
     }
 
     /// Reads only a real `.git` directory's `config`; a worktree's `.git`
-    /// file gives `nil`. Checked for readability first so no read can
-    /// raise a privacy prompt.
-    nonisolated static func repositoryName(atFolder path: String) -> String? {
+    /// file gives `nil`. `FolderDisk.read` checks for readability first, so
+    /// no read can raise a privacy prompt.
+    nonisolated static func repositoryName(atFolder path: String, disk: FolderDisk) -> String? {
         let gitDir = (path as NSString).appendingPathComponent(".git")
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: gitDir, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+        guard disk.stampIfThere(gitDir)?.kind == .folder else { return nil }
         let configPath = (gitDir as NSString).appendingPathComponent("config")
-        guard FileManager.default.isReadableFile(atPath: configPath),
-              let handle = FileHandle(forReadingAtPath: configPath) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: maxConfigBytes),
+        guard disk.stampIfThere(configPath)?.kind == .file,
+              let data = disk.read(configPath, maxConfigBytes),
               let text = String(data: data, encoding: .utf8) else { return nil }
         let name = parse(config: text)
         logger.debug("repository name \(name == nil ? "not found" : "found", privacy: .public)")

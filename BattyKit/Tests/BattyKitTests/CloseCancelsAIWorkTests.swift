@@ -85,11 +85,13 @@ final class CloseCancelsAIWorkTests {
             homeDirectory: "/Users/test"
         )
         testDefaults.defaults.set(false, forKey: SettingsPreference.captureBellFeedDataKey)
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         store.isBattyActiveProvider = { false }
         store.nameSuggester = suggester
         store.notificationSummarizer = summarizer
         store.preferences.set(true, forKey: SettingsPreference.autoNameWithAIKey)
+        // A request then runs when the report returns, without the folder.
+        store.preferences.set(false, forKey: SettingsPreference.autoNameFromFilesKey)
         return store
     }
 

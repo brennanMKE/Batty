@@ -57,16 +57,20 @@ public final class FoundationModelsAppearanceSuggester: SessionAppearanceSuggest
         fits. Rate confidence honestly: high only when you are certain.
         """
 
-    public static func makeIfAvailable() -> SessionAppearanceSuggesting? {
+    public static func makeIfAvailable(folders: LocalFolders) -> SessionAppearanceSuggesting? {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
-            return FoundationModelsAppearanceSuggester()
+            return FoundationModelsAppearanceSuggester(folders: folders)
         }
         #endif
         return nil
     }
 
-    public init() {}
+    private let folders: LocalFolders
+
+    public init(folders: LocalFolders) {
+        self.folders = folders
+    }
 
     static func colorName(_ color: SessionColor) -> String {
         String(describing: color)
@@ -101,13 +105,12 @@ public final class FoundationModelsAppearanceSuggester: SessionAppearanceSuggest
             return nil
         }
         let path = request.path
-        let entries = FoundationModelsNameSuggester.topLevelEntries(atPath: path)
+        guard let listing = await folders.promptListing(of: path) else { return nil }
         let session = LanguageModelSession(
-            tools: [ReadFileTool(folderPath: path, allowedNames: Set(entries))],
+            tools: [ReadFileTool(folderPath: path, allowedNames: Set(listing.entries), folders: folders)],
             instructions: Self.instructions
         )
-        let listing = entries.map { FoundationModelsNameSuggester.listingLine(forEntry: $0, inFolderAtPath: path) }
-        let prompt = Self.promptLines(for: request, listing: listing).joined(separator: "\n")
+        let prompt = Self.promptLines(for: request, listing: listing.lines).joined(separator: "\n")
         let start = Date()
         let answer: AppearanceAnswer
         do {

@@ -59,7 +59,7 @@ struct ProjectEditorUpdateBaseTests {
         try store.projectStore.upsert(project)
         let session = try store.openProject(id: project.id, mode: .openNew, contentFactory: noContent).session
         let model = ProjectEditorViewModel(
-            store: store.projectStore, initialSelection: project.id, directoryExists: { _ in true }, backgrounds: store.projectBackgrounds)
+            store: store.projectStore, initialSelection: project.id, folders: .allPresent(), backgrounds: store.projectBackgrounds)
         ProjectEditorWindowController.connectSaves(of: model, to: store)
         return World(
             fixture: fixture, store: store, backend: backend,

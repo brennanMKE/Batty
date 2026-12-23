@@ -1398,6 +1398,7 @@ enum HostLayoutRestorer {
         bellFeed: BellFeedStore,
         firedReminders: FiredReminderStore,
         nameCache: SessionNameCache,
+        localFolders: LocalFolders = LocalFolders(),
         checkBackground: @escaping CheckBackground = { ($0, nil) },
         makeViewContent: @escaping MakeViewContent = liveViewContent,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
@@ -1413,7 +1414,7 @@ enum HostLayoutRestorer {
                 makeSession($0, isSelected: $0.id == selected, checkBackground: checkBackground, makeViewContent: makeViewContent, flags: flags, remote: remote, makeTab: makeTab)
             }
             guard !sessions.isEmpty else { return nil }
-            let runtime = WindowRuntime(id: WindowID(window.id), sessions: sessions, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache)
+            let runtime = WindowRuntime(id: WindowID(window.id), sessions: sessions, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders)
             if let selected, sessions.contains(where: { $0.id == selected }) {
                 // Arrange first, select last: every Session's tree is built.
                 runtime.selectedSessionID = selected

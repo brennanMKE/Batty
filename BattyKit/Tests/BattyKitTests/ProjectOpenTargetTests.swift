@@ -17,7 +17,7 @@ struct ProjectOpenTargetTests {
     }
 
     private func resolve(_ project: Project, flag: Bool = true, gate: Bool = true, paired: [RemoteServerRef] = [gordon], loaded: Bool = true, existing: Set<String> = [], localKeys: Set<String> = []) throws -> ProjectOpenTarget {
-        try ProjectOpenTarget.resolve(project: project, remoteFlag: flag, gateOpen: gate, pairedServers: paired, serversLoaded: loaded, directoryExists: { existing.contains($0) }, home: home,
+        try ProjectOpenTarget.resolve(project: project, remoteFlag: flag, gateOpen: gate, pairedServers: paired, serversLoaded: loaded, presence: { existing.contains($0) ? .folder : .missing }, home: home,
                                       localServerKeyHashes: localKeys)
     }
 
@@ -96,6 +96,50 @@ struct ProjectOpenTargetTests {
         #expect(ProjectOpenError.rootNotADirectory("/etc/hosts").errorDescription == "\u{201C}/etc/hosts\u{201D} on this Mac isn't a folder.")
     }
 
+    // MARK: A folder that doesn't answer (#1109)
+
+    private func resolve(_ project: Project, gate: Bool = true, paired: [RemoteServerRef] = [gordon], answers: [String: FolderPresence]) throws -> ProjectOpenTarget {
+        try ProjectOpenTarget.resolve(
+            project: project, remoteFlag: true, gateOpen: gate, pairedServers: paired, serversLoaded: true,
+            presence: { answers[$0] ?? .missing }, home: home)
+    }
+
+    @Test func noAnswerWithRemoteTerminalsOffNamesTheFolder() {
+        #expect(throws: ProjectOpenError.folderNotAnswering("/Users/test/Developer/Batty")) {
+            try resolve(project(), gate: false, answers: ["/Users/test/Developer/Batty": .noAnswer])
+        }
+        #expect(ProjectOpenError.folderNotAnswering("/Volumes/work/app").errorDescription
+            == "Batty can't reach \u{201C}/Volumes/work/app\u{201D}. The disk or server it is on isn't answering.")
+    }
+
+    @Test func noAnswerForTheServerMacRuleOpensOnTheServer() throws {
+        let target = try resolve(project(remoteRoot: "~/Code/Batty"), paired: [], answers: ["/Users/test/Code/Batty": .noAnswer])
+        #expect(target == .remote(server: RemoteServerRef(pin: "aa11", name: "gordon.local"), root: "~/Code/Batty", localRoot: nil))
+    }
+
+    @Test func noAnswerLeavesNoLocalRoot() throws {
+        let target = try resolve(project(), answers: ["/Users/test/Developer/Batty": .noAnswer])
+        #expect(target == .remote(server: Self.gordon, root: "~/Developer/Batty", localRoot: nil))
+    }
+
+    @Test func theFoldersAskedForDependOnWhereItOpens() {
+        func folders(_ project: Project, gate: Bool = true, paired: [RemoteServerRef] = [Self.gordon], localKeys: Set<String> = []) -> [String: Duration] {
+            ProjectOpenTarget.folders(
+                for: project, remoteFlag: true, gateOpen: gate, pairedServers: paired, serversLoaded: true, home: home, localServerKeyHashes: localKeys)
+        }
+        var here = project(opensOn: .thisMac, remoteRoot: "~/Code/Batty")
+        here.layout.root = here.layout.root.withPanes([.terminal(tabs: [ProjectTab(workingDirectory: "src")])])
+        var away = here
+        away.opensOn = .remote
+        let root = "/Users/test/Developer/Batty", place = "/Users/test/Code/Batty"
+        #expect(folders(here) == [root: .seconds(3), root + "/src": .seconds(3)])
+        #expect(folders(away) == [root: .milliseconds(250)])
+        #expect(folders(away, gate: false) == [root: .seconds(3), root + "/src": .seconds(3)])
+        #expect(folders(away, paired: []) == [root: .milliseconds(250), place: .seconds(3), place + "/src": .seconds(3)])
+        #expect(folders(away, localKeys: ["aa11"]) == [place: .seconds(3), place + "/src": .seconds(3)])
+        #expect(folders(away, localKeys: ["ffee"]) == [root: .milliseconds(250)])
+    }
+
     // MARK: This Mac's own server key (#0910)
 
     @Test func thisMacsServerKeyOpensLocallyWhenUnpaired() throws {
@@ -134,7 +178,7 @@ struct ProjectOpenTargetTests {
         func needs(_ project: Project, flag: Bool = true, gate: Bool = true, loaded: Bool = false,
                    existing: Set<String> = ["/Users/test/Code/Batty"], localKeys: Set<String> = []) -> Bool {
             ProjectOpenTarget.needsServerList(project: project, remoteFlag: flag, gateOpen: gate, serversLoaded: loaded,
-                                              directoryExists: { existing.contains($0) }, home: home, localServerKeyHashes: localKeys)
+                                              presence: { existing.contains($0) ? .folder : .missing }, home: home, localServerKeyHashes: localKeys)
         }
         let here = project(remoteRoot: "~/Code/Batty")
         #expect(needs(here))

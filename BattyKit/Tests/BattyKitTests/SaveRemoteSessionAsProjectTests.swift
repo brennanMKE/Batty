@@ -873,15 +873,17 @@ struct SaveRemoteSessionAsProjectTests {
         #expect(create.isEmpty)
     }
 
-    @Test func theEditorDoesNotWarnAboutAServerRepository() throws {
+    @Test func theEditorDoesNotWarnAboutAServerRepository() async throws {
         let f = try plain()
         defer { f.tearDown() }
         var draft = ProjectDraft(stored: f.project)
         draft.rootPath = f.base.path
         #expect(f.project.opensRemotely && f.project.layout.panes[1].repositoryPath == "repo")
         let model = editor(f, draft)
+        await model.folderCheck?.value
         #expect(model.validate().warnings.isEmpty)
         model.setOpensOn(.thisMac)
+        await model.folderCheck?.value
         #expect(model.validate().warnings[.repository(slot: 1)]?.hasPrefix("This folder does not exist yet") == true)
     }
 
@@ -1191,6 +1193,7 @@ struct SaveRemoteSessionAsProjectTests {
         model.setOpensOn(.remote)
         #expect(model.save() != nil)
         #expect(session.remoteOverride == nil)
+        await f.store.remoteHomeFolderCheck?.value
         #expect(session.remoteHome == SessionRemoteHome(server: Self.gordon, folder: "/srv", localRoot: f.base.path))
         let (saved, warnings) = try await editAgain(f, from: session)
         #expect(saved.layout.panes[0].tabs == Self.movedTabs)

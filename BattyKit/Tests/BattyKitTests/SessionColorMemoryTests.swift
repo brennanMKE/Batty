@@ -17,7 +17,7 @@ struct SessionColorMemoryTests {
             .appendingPathComponent("batty-color-memory-\(UUID().uuidString)")
             .appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: url, debounce: .zero, homeDirectory: "/Users/test")
-        return (AppStateStore(nameCache: cache, preferences: testDefaults.defaults), url)
+        return (AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults), url)
     }
 
     private func cleanup(_ url: URL) {

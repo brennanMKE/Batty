@@ -25,14 +25,14 @@ struct ProgramChangeMemoryTests {
         let tab = TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)
         let session = SessionRuntime(title: "Remembered", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab]))))
         let store = AppStateStore(
-            sessions: [session], nameCache: cache, preferences: testDefaults.defaults,
+            sessions: [session], nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults,
             projectsFileURL: URL(fileURLWithPath: testDefaults.suiteName + "-projects/projects.json"))
         store.nameSuggester = nil
         try #require(session.anchorLocalFolder?.path == folder)
         return (store, session)
     }
 
-    @Test func theMutatorsLeaveTheFolderAloneWhenToldTo() throws {
+    @Test func theMutatorsLeaveTheFolderAloneWhenToldTo() async throws {
         remember()
         let before = cache.snapshot()
         let (store, session) = try makeStore()
@@ -46,7 +46,7 @@ struct ProgramChangeMemoryTests {
         #expect(session.sessionSymbolName == "bolt" && session.symbolOverride)
         #expect(cache.snapshot() == before)
 
-        store.clearSessionName(id: session.id, remembering: false)
+        await store.clearSessionName(id: session.id, remembering: false)?.value
         window.resetSessionColor(id: session.id, remembering: false)
         #expect(window.resetSessionSymbol(id: session.id, remembering: false))
         #expect(session.title == "Widget" && !session.titleOverride)

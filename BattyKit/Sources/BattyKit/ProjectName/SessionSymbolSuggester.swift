@@ -63,7 +63,7 @@ enum SessionSymbolConfidence {
         return suggestion.confidence == .high ? suggestion.symbol : nil
     }
 
-    static func hasProjectSignal(ruleID: String?, entries: [String]) -> Bool {
+    nonisolated static func hasProjectSignal(ruleID: String?, entries: [String]) -> Bool {
         if ruleID != nil { return true }
         return entries.contains(".git") && entries.contains { $0.lowercased().hasPrefix("readme") }
     }
@@ -143,16 +143,20 @@ public final class FoundationModelsSymbolSuggester: SessionSymbolSuggesting {
         clearly fits. Rate confidence honestly: high only when you are certain.
         """
 
-    public static func makeIfAvailable() -> SessionSymbolSuggesting? {
+    public static func makeIfAvailable(folders: LocalFolders) -> SessionSymbolSuggesting? {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
-            return FoundationModelsSymbolSuggester()
+            return FoundationModelsSymbolSuggester(folders: folders)
         }
         #endif
         return nil
     }
 
-    public init() {}
+    private let folders: LocalFolders
+
+    public init(folders: LocalFolders) {
+        self.folders = folders
+    }
 
     public func suggestSymbol(forPath path: String) async -> SessionSymbolSuggestion? {
         #if canImport(FoundationModels)
@@ -161,15 +165,14 @@ public final class FoundationModelsSymbolSuggester: SessionSymbolSuggesting {
             logger.info("system language model unavailable; skipping AI session symbol")
             return nil
         }
-        let entries = FoundationModelsNameSuggester.topLevelEntries(atPath: path)
+        guard let listing = await folders.promptListing(of: path) else { return nil }
         let session = LanguageModelSession(
-            tools: [ReadFileTool(folderPath: path, allowedNames: Set(entries))],
+            tools: [ReadFileTool(folderPath: path, allowedNames: Set(listing.entries), folders: folders)],
             instructions: Self.instructions
         )
         var lines = ["Folder path: \(path)"]
-        if !entries.isEmpty {
-            let listing = entries.map { FoundationModelsNameSuggester.listingLine(forEntry: $0, inFolderAtPath: path) }
-            lines.append("Top-level contents: \(listing.joined(separator: ", "))")
+        if !listing.lines.isEmpty {
+            lines.append("Top-level contents: \(listing.lines.joined(separator: ", "))")
         }
         lines.append("Choose the symbol for this session, or none.")
         let start = Date()

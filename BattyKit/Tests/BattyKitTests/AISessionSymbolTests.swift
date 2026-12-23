@@ -6,7 +6,20 @@ import Testing
 
 private final class FakeSymbolSuggester: SessionSymbolSuggesting {
     var result: SessionSymbolSuggestion?
+    /// Runs while the request does.
+    var onRequest: (() -> Void)?
+    /// Holds every answer until `open()`.
+    var isHeld = false
+    let started = AsyncMailbox<String>()
     private(set) var requestedPaths: [String] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func open() {
+        isHeld = false
+        let resumed = waiting
+        waiting = []
+        for continuation in resumed { continuation.resume() }
+    }
 
     init(_ result: SessionSymbolSuggestion?) {
         self.result = result
@@ -14,6 +27,9 @@ private final class FakeSymbolSuggester: SessionSymbolSuggesting {
 
     func suggestSymbol(forPath path: String) async -> SessionSymbolSuggestion? {
         requestedPaths.append(path)
+        onRequest?()
+        started.put(path)
+        if isHeld { await withCheckedContinuation { waiting.append($0) } }
         return result
     }
 }
@@ -34,7 +50,7 @@ final class AISessionSymbolTests {
         cleanupURLs.append(dir)
         let cacheURL = dir.appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: cacheURL, debounce: .zero, homeDirectory: "/Users/test")
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         store.nameSuggester = nil
         store.preferences.set(false, forKey: SettingsPreference.autoNameWithAIKey)
         store.preferences.set(false, forKey: SettingsPreference.autoAppearanceWithAIKey)
@@ -63,10 +79,12 @@ final class AISessionSymbolTests {
     private func cargoFolder() throws -> String { try folder(["Cargo.toml"]) }
     private func gitReadmeFolder() throws -> String { try folder(["README.md"], directories: [".git"]) }
 
-    private func move(_ session: SessionRuntime, to cwd: String, in store: AppStateStore) {
+    /// Returns once the folder has answered, so a suggestion it allows runs or
+    /// is done.
+    private func move(_ session: SessionRuntime, to cwd: String, in store: AppStateStore) async {
         let anchor = session.tree.root.firstLeafPane.tabs[0]
         anchor.terminal.configuration.workingDirectory = cwd
-        store.handleWorkingDirectoryChange(forTabID: anchor.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchor.id)?.value
     }
 
     private func settle(_ store: AppStateStore, _ session: SessionRuntime) async {
@@ -83,32 +101,34 @@ final class AISessionSymbolTests {
         #expect(SettingsPreference.resolvedAutoSymbolWithAI(defaults: testDefaults.defaults) == false)
     }
 
-    @Test func toggleOffByDefaultMakesNoRequest() throws {
+    @Test func toggleOffByDefaultMakesNoRequest() async throws {
         let fake = pick(.package, .high)
         let (store, _) = makeStore(fake, enable: false)
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths.isEmpty)
         #expect(session.sessionSymbolName == nil)
     }
 
-    @Test func appearanceDefaultOnSuppressesOldToggle() throws {
+    @Test func appearanceDefaultOnSuppressesOldToggle() async throws {
         let fake = pick(.package, .high)
         let (store, _) = makeStore(fake)
         store.preferences.removeObject(forKey: SettingsPreference.autoAppearanceWithAIKey)
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths.isEmpty)
     }
 
     @Test func highConfidenceAgreeingPickIsApplied() async throws {
-        let (store, _) = makeStore(pick(.package, .high))
+        let fake = pick(.package, .high)
+        let (store, _) = makeStore(fake)
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
-        #expect(session.sessionSymbolName == nil)
+        fake.onRequest = { #expect(session.sessionSymbolName == nil) }
+        await move(session, to: try spmFolder(), in: store)
         await settle(store, session)
+        #expect(fake.requestedPaths.count == 1)
         #expect(session.sessionSymbolName == ProjectSymbol.package.systemName)
         #expect(session.symbolOverride == false)
     }
@@ -116,7 +136,7 @@ final class AISessionSymbolTests {
     @Test func mediumConfidenceAgreeingPickIsApplied() async throws {
         let (store, _) = makeStore(pick(.hammer, .medium))
         let session = store.sessions[0]
-        move(session, to: try cargoFolder(), in: store)
+        await move(session, to: try cargoFolder(), in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName == ProjectSymbol.hammer.systemName)
     }
@@ -124,7 +144,7 @@ final class AISessionSymbolTests {
     @Test func disagreeingPickIsDropped() async throws {
         let (store, _) = makeStore(pick(.game, .high))
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName == nil)
     }
@@ -132,7 +152,7 @@ final class AISessionSymbolTests {
     @Test func lowConfidencePickIsDropped() async throws {
         let (store, _) = makeStore(pick(.package, .low))
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName == nil)
     }
@@ -140,7 +160,7 @@ final class AISessionSymbolTests {
     @Test func highConfidenceWithoutTableEntryIsApplied() async throws {
         let (store, _) = makeStore(pick(.document, .high))
         let session = store.sessions[0]
-        move(session, to: try gitReadmeFolder(), in: store)
+        await move(session, to: try gitReadmeFolder(), in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName == ProjectSymbol.document.systemName)
     }
@@ -148,7 +168,7 @@ final class AISessionSymbolTests {
     @Test func mediumConfidenceWithoutTableEntryIsDropped() async throws {
         let (store, _) = makeStore(pick(.document, .medium))
         let session = store.sessions[0]
-        move(session, to: try gitReadmeFolder(), in: store)
+        await move(session, to: try gitReadmeFolder(), in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName == nil)
     }
@@ -158,19 +178,19 @@ final class AISessionSymbolTests {
         let (store, _) = makeStore(fake)
         let session = store.sessions[0]
         let dir = try spmFolder()
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName == nil)
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths == [dir])
     }
 
-    @Test func folderWithoutProjectSignalMakesNoRequest() throws {
+    @Test func folderWithoutProjectSignalMakesNoRequest() async throws {
         let fake = pick(.document, .high)
         let (store, _) = makeStore(fake)
         let session = store.sessions[0]
-        move(session, to: try folder(["notes.txt"]), in: store)
+        await move(session, to: try folder(["notes.txt"]), in: store)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths.isEmpty)
     }
@@ -181,33 +201,33 @@ final class AISessionSymbolTests {
         let window = store.windows[0]
         let session = window.sessions[0]
         window.setSessionSymbol(id: session.id, to: "leaf.fill")
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths.isEmpty)
         #expect(session.sessionSymbolName == "leaf.fill")
 
         let other = window.addSession()
-        move(other, to: try cargoFolder(), in: store)
-        let task = try #require(store.symbolSuggestionTasks[other.id]?.task)
         fake.result = SessionSymbolSuggestion(symbol: .hammer, confidence: .high)
-        window.setSessionSymbol(id: other.id, to: "leaf.fill")
-        await task.value
+        fake.onRequest = { window.setSessionSymbol(id: other.id, to: "leaf.fill") }
+        await move(other, to: try cargoFolder(), in: store)
+        await settle(store, other)
+        #expect(fake.requestedPaths.count == 1)
         #expect(other.sessionSymbolName == "leaf.fill")
     }
 
-    @Test func neverOverridesRememberedSymbol() throws {
+    @Test func neverOverridesRememberedSymbol() async throws {
         let fake = pick(.package, .high)
         let (store, _) = makeStore(fake)
         let dir = try spmFolder()
         store.nameCache.recordSymbol(path: dir, symbolName: ProjectSymbol.hammer.systemName)
         let session = store.sessions[0]
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         #expect(session.sessionSymbolName == ProjectSymbol.hammer.systemName)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths.isEmpty)
     }
 
-    @Test func neverOverridesProjectSymbol() throws {
+    @Test func neverOverridesProjectSymbol() async throws {
         let fake = pick(.package, .high)
         let (store, _) = makeStore(fake)
         let window = store.windows[0]
@@ -215,18 +235,21 @@ final class AISessionSymbolTests {
         let project = Project(name: "Widget", rootPath: dir, color: .amber, symbol: .hammer)
         let tree = SplitTree(root: .leaf(PaneRuntime(tabs: [TabRuntime(workingDirectory: dir)])))
         let session = window.addProjectSession(project, tree: tree)
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
         #expect(fake.requestedPaths.isEmpty)
         #expect(session.sessionSymbolName == nil)
     }
 
     @Test func staleResultAfterCdIsDiscarded() async throws {
-        let (store, _) = makeStore(pick(.package, .high))
+        let fake = pick(.package, .high)
+        let (store, _) = makeStore(fake)
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
-        session.tree.root.firstLeafPane.tabs[0].terminal.configuration.workingDirectory = try folder(["notes.txt"])
+        let notes = try folder(["notes.txt"])
+        fake.onRequest = { session.tree.root.firstLeafPane.tabs[0].terminal.configuration.workingDirectory = notes }
+        await move(session, to: try spmFolder(), in: store)
         await settle(store, session)
+        #expect(fake.requestedPaths.count == 1)
         #expect(session.sessionSymbolName == nil)
     }
 
@@ -234,23 +257,31 @@ final class AISessionSymbolTests {
         let fake = pick(.hammer, .high)
         let (store, _) = makeStore(fake)
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
+        fake.isHeld = true
+        defer { fake.open() }
+        let spm = try spmFolder()
+        await move(session, to: spm, in: store)
+        #expect(await fake.started.next() == spm)
         let first = try #require(store.symbolSuggestionTasks[session.id]?.task)
         let cargo = try cargoFolder()
-        move(session, to: cargo, in: store)
+        await move(session, to: cargo, in: store)
         #expect(first.isCancelled)
         #expect(store.symbolSuggestionTasks[session.id]?.path == cargo)
+        fake.open()
+        await first.value
         await settle(store, session)
-        #expect(fake.requestedPaths == [cargo])
+        #expect(fake.requestedPaths == [spm, cargo])
         #expect(session.sessionSymbolName == ProjectSymbol.hammer.systemName)
     }
 
     @Test func splitDiscardsResult() async throws {
-        let (store, _) = makeStore(pick(.package, .high))
+        let fake = pick(.package, .high)
+        let (store, _) = makeStore(fake)
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
-        session.tree.splitFocusedPane(direction: .horizontal)
+        fake.onRequest = { session.tree.splitFocusedPane(direction: .horizontal) }
+        await move(session, to: try spmFolder(), in: store)
         await settle(store, session)
+        #expect(fake.requestedPaths.count == 1)
         #expect(session.sessionSymbolName == nil)
     }
 
@@ -259,10 +290,10 @@ final class AISessionSymbolTests {
         let (store, _) = makeStore(fake)
         let dir = try spmFolder()
         let first = store.sessions[0]
-        move(first, to: dir, in: store)
+        await move(first, to: dir, in: store)
         await settle(store, first)
         let second = store.windows[0].addSession()
-        move(second, to: dir, in: store)
+        await move(second, to: dir, in: store)
         #expect(second.sessionSymbolName == ProjectSymbol.package.systemName)
         #expect(fake.requestedPaths.count == 1)
     }
@@ -270,10 +301,10 @@ final class AISessionSymbolTests {
     @Test func leavingProjectFolderClearsAISymbol() async throws {
         let (store, _) = makeStore(pick(.package, .high))
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName != nil)
-        move(session, to: "/Users/test", in: store)
+        await move(session, to: "/Users/test", in: store)
         #expect(session.sessionSymbolName == nil)
     }
 
@@ -281,11 +312,11 @@ final class AISessionSymbolTests {
         let (store, _) = makeStore(pick(.package, .high))
         let session = store.sessions[0]
         let dir = try spmFolder()
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName != nil)
         store.preferences.set(false, forKey: SettingsPreference.autoSymbolWithAIKey)
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         #expect(session.sessionSymbolName == nil)
     }
 
@@ -295,15 +326,15 @@ final class AISessionSymbolTests {
         let window = store.windows[0]
         let session = window.sessions[0]
         let dir = try spmFolder()
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName != nil)
         window.resetSessionSymbol(id: session.id)
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         #expect(session.sessionSymbolName == nil)
         #expect(store.symbolSuggestionTasks[session.id] == nil)
-        move(session, to: "/Users/test", in: store)
-        move(session, to: dir, in: store)
+        await move(session, to: "/Users/test", in: store)
+        await move(session, to: dir, in: store)
         #expect(session.sessionSymbolName == nil)
         #expect(fake.requestedPaths.count == 1)
     }
@@ -312,7 +343,7 @@ final class AISessionSymbolTests {
         let (store, cacheURL) = makeStore(pick(.package, .high))
         let session = store.sessions[0]
         let dir = try spmFolder()
-        move(session, to: dir, in: store)
+        await move(session, to: dir, in: store)
         await settle(store, session)
         #expect(session.sessionSymbolName == ProjectSymbol.package.systemName)
         #expect(!store.nameCache.hasRememberedSymbol(forPath: dir))
@@ -324,17 +355,21 @@ final class AISessionSymbolTests {
     @Test func saveAsProjectDraftCarriesAISymbol() async throws {
         let (store, _) = makeStore(pick(.package, .high))
         let session = store.sessions[0]
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
         await settle(store, session)
         let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: store)
         #expect(draft.symbol == .package)
     }
 
-    @Test func closingSessionCancelsSymbolRequest() throws {
-        let (store, _) = makeStore(pick(.package, .high))
+    @Test func closingSessionCancelsSymbolRequest() async throws {
+        let fake = pick(.package, .high)
+        fake.isHeld = true
+        defer { fake.open() }
+        let (store, _) = makeStore(fake)
         let window = store.windows[0]
         let session = window.addSession()
-        move(session, to: try spmFolder(), in: store)
+        await move(session, to: try spmFolder(), in: store)
+        #expect(await fake.started.next() != nil)
         let task = try #require(store.symbolSuggestionTasks[session.id]?.task)
         store.removeSession(id: session.id)
         #expect(task.isCancelled)

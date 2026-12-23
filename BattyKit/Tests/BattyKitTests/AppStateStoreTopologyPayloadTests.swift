@@ -318,4 +318,30 @@ struct AppStateStoreTopologyPayloadTests {
         #expect(w1Session.tree.focusedPaneID == w1FocusBefore)
         #expect(w2Session.tree.focusedPaneID == w2FocusBefore)
     }
+
+    // MARK: - Titles from a folder (#1108)
+
+    @Test func listWaitsForTitlesAtMostOneSecond() async throws {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        held.disk.addProject("/Users/test/live", named: "live-name")
+        held.disk.hold("/Volumes/Dead")
+        let store = AppStateStore(localFolders: held.folders, preferences: defaults.defaults)
+        // Never shown, so no view has asked about their folders.
+        let live = try #require(store.addSession(title: "Live", workingDirectory: "/Users/test/live"))
+        let dead = try #require(store.addSession(title: "Dead", workingDirectory: "/Volumes/Dead/app"))
+        let settled = Task { await store.settleFolderTitles() }
+        #expect(await held.disk.started.next() == "/Volumes/Dead/app")
+        #expect(await held.returned.next() == "/Users/test/live")
+        #expect(await held.clock.waitForSleepers(2))
+        await held.clock.advance(by: .seconds(1))
+        await settled.value
+        #expect(store.sessionInfoPayload(sessionID: live.id)?.root.allPanes.first?.tabs.first?.title == "live-name")
+        #expect(store.sessionInfoPayload(sessionID: dead.id)?.root.allPanes.first?.tabs.first?.title == "app")
+        // Asked once: a second list doesn't wait.
+        await store.settleFolderTitles()
+        #expect(held.clock.pendingCount == 0)
+    }
 }

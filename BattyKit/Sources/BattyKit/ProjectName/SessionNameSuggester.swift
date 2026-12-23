@@ -83,6 +83,9 @@ nonisolated enum SessionNameToolSupport {
     /// of top-level entry names shown in the prompt; any `fileName` outside
     /// it is rejected, which rules out path traversal by construction
     /// (directory listings never contain `/`).
+    ///
+    /// Reads the disk and may wait for it; `LocalFolders.readExcerpt` runs it
+    /// off the main thread.
     static func readExcerpt(
         fileName: String,
         folderPath: String,
@@ -190,9 +193,10 @@ nonisolated struct ReadFileTool: Tool {
 
     let folderPath: String
     let allowedNames: Set<String>
+    let folders: LocalFolders
 
     func call(arguments: Arguments) async throws -> String {
-        SessionNameToolSupport.readExcerpt(
+        await folders.readExcerpt(
             fileName: arguments.fileName,
             folderPath: folderPath,
             allowedNames: allowedNames
@@ -231,7 +235,7 @@ nonisolated struct SetSessionNameTool: Tool {
 /// and the auto-naming chain behaves exactly as before this feature.
 public final class FoundationModelsNameSuggester: SessionNameSuggesting {
     /// Top-level entry cap for the prompt's folder listing.
-    static let entryLimit = 20
+    nonisolated static let entryLimit = 20
 
     static let instructions = """
         You name terminal sessions after the folder the user is working in. \
@@ -247,16 +251,20 @@ public final class FoundationModelsNameSuggester: SessionNameSuggesting {
     /// Returns a live suggester when the OS can possibly host the model,
     /// `nil` otherwise. Model availability (Apple Intelligence toggle,
     /// download state) is re-checked on every call, not just here.
-    public static func makeIfAvailable() -> SessionNameSuggesting? {
+    public static func makeIfAvailable(folders: LocalFolders) -> SessionNameSuggesting? {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
-            return FoundationModelsNameSuggester()
+            return FoundationModelsNameSuggester(folders: folders)
         }
         #endif
         return nil
     }
 
-    public init() {}
+    private let folders: LocalFolders
+
+    public init(folders: LocalFolders) {
+        self.folders = folders
+    }
 
     public func suggestName(forPath path: String) async -> String? {
         #if canImport(FoundationModels)
@@ -265,8 +273,11 @@ public final class FoundationModelsNameSuggester: SessionNameSuggesting {
             logger.info("system language model unavailable; skipping AI session naming")
             return nil
         }
-        let entries = Self.topLevelEntries(atPath: path)
-        logger.info("suggesting name for \(path, privacy: .public) with \(entries.count) top-level entries")
+        guard let listing = await folders.promptListing(of: path) else {
+            logger.info("the folder isn't answering; skipping AI session naming")
+            return nil
+        }
+        logger.info("suggesting name for \(path, privacy: .public) with \(listing.entries.count) top-level entries")
         let box = SuggestedNameBox()
         // A dedicated session per request keeps the naming instructions
         // tight and avoids sharing context with any other model use. The
@@ -275,14 +286,14 @@ public final class FoundationModelsNameSuggester: SessionNameSuggesting {
         // "no good name" outcome.
         let session = LanguageModelSession(
             tools: [
-                ReadFileTool(folderPath: path, allowedNames: Set(entries)),
+                ReadFileTool(folderPath: path, allowedNames: Set(listing.entries), folders: folders),
                 SetSessionNameTool(box: box),
             ],
             instructions: Self.instructions
         )
         let start = Date()
         do {
-            _ = try await session.respond(to: Self.prompt(forPath: path, entries: entries))
+            _ = try await session.respond(to: Self.prompt(forPath: path, listing: listing.lines))
         } catch is CancellationError {
             return nil
         } catch {
@@ -301,15 +312,14 @@ public final class FoundationModelsNameSuggester: SessionNameSuggesting {
         #endif
     }
 
-    static func topLevelEntries(atPath path: String, limit: Int = FoundationModelsNameSuggester.entryLimit) -> [String] {
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: path) else { return [] }
+    nonisolated static func topLevelEntries(atPath path: String, disk: FolderDisk, limit: Int = FoundationModelsNameSuggester.entryLimit) -> [String] {
+        guard let entries = disk.list(path) else { return [] }
         return Array(entries.filter { !$0.hasPrefix(".") }.sorted().prefix(limit))
     }
 
-    static func prompt(forPath path: String, entries: [String]) -> String {
+    static func prompt(forPath path: String, listing: [String]) -> String {
         var lines = ["Folder path: \(path)"]
-        if !entries.isEmpty {
-            let listing = entries.map { listingLine(forEntry: $0, inFolderAtPath: path) }
+        if !listing.isEmpty {
             lines.append("Top-level contents: \(listing.joined(separator: ", "))")
         }
         lines.append("Name this session, or finish without setting a name if there is no meaningful signal.")
@@ -318,12 +328,8 @@ public final class FoundationModelsNameSuggester: SessionNameSuggesting {
 
     /// Prompt-text annotation only: the readFile allowed-name set keeps the
     /// raw entry names, so the model's tool arguments still match the listing.
-    static func listingLine(forEntry entry: String, inFolderAtPath path: String) -> String {
-        let entryPath = URL(fileURLWithPath: path).appendingPathComponent(entry).path
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: entryPath, isDirectory: &isDirectory), isDirectory.boolValue {
-            return "\(entry) (folder)"
-        }
-        return entry
+    nonisolated static func listingLine(forEntry entry: String, inFolderAtPath path: String, disk: FolderDisk) -> String {
+        let entryPath = (path as NSString).appendingPathComponent(entry)
+        return disk.stampIfThere(entryPath)?.kind == .folder ? "\(entry) (folder)" : entry
     }
 }

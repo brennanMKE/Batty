@@ -90,6 +90,7 @@ final class ProjectBackgroundFixture {
         let store = AppStateStore(
             sessions: sessions,
             nameCache: SessionNameCache(fileURL: base.appendingPathComponent("cache.json")),
+            localFolders: .unhurried(),
             preferences: testDefaults.defaults,
             projectsFileURL: projectsFile,
             backgroundGate: .acceptingEveryImage(defaults: testDefaults.defaults),

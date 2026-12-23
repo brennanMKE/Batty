@@ -74,6 +74,7 @@ private final class EditorFixture {
         ProjectEditorViewModel(
             store: store,
             initialSelection: id ?? (browsing ? nil : store.projects.first?.id),
+            folders: .unhurried(),
             defaultRoot: { defaultRoot },
             suggestName: { _ in suggestion }
         )
@@ -450,7 +451,7 @@ struct ProjectEditorValidationTests {
         #expect(!FileManager.default.fileExists(atPath: project.rootPath))
     }
 
-    @Test func rootMustBeAbsoluteAndNeedNotExist() throws {
+    @Test func rootMustBeAbsoluteAndNeedNotExist() async throws {
         let fixture = try EditorFixture()
         let project = fixture.simpleProject(name: "Alpha")
         let store = fixture.store()
@@ -464,9 +465,11 @@ struct ProjectEditorValidationTests {
         for missing in [fixture.root.appendingPathComponent("missing").path, fixture.filePath] {
             model.setRootPath(missing)
             #expect(model.validationIssues[.root] == nil)
+            await model.folderCheck?.value
             #expect(model.validate().warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
         }
         model.setRootPath(fixture.root.path)
+        await model.folderCheck?.value
         #expect(model.validationIssues[.root] == nil)
         #expect(model.validate().warnings[.root] == nil)
         model.setRootPath(fixture.root.path + "/src/..")
@@ -474,7 +477,7 @@ struct ProjectEditorValidationTests {
         #expect(model.draft?.makeProject().rootPath == fixture.root.path)
     }
 
-    @Test func pathsThatEscapeTheRootAreErrorsWhileMissingFoldersAreWarnings() throws {
+    @Test func pathsThatEscapeTheRootAreErrorsWhileMissingFoldersAreWarnings() async throws {
         let fixture = try EditorFixture()
         let project = fixture.richProject()
         let store = fixture.store()
@@ -492,10 +495,12 @@ struct ProjectEditorValidationTests {
 
         model.setTabDirectory(0, "not/created/yet")
         #expect(model.validationIssues[.tabDirectory(slot: 0, tab: 0)] == nil)
+        await model.folderCheck?.value
         #expect(model.validationWarnings[.tabDirectory(slot: 0, tab: 0)] != nil)
         #expect(model.isValid)
 
         model.setTabDirectory(0, fixture.root.path + "/web/app")
+        await model.folderCheck?.value
         #expect(model.validationIssues.isEmpty)
         #expect(model.validationWarnings.isEmpty)
 
@@ -701,10 +706,10 @@ struct ProjectEditorNavigationTests {
     }
 
     @Test func suggestedNameIsNilForHome() {
-        #expect(ProjectEditorViewModel.suggestedName(forRoot: "/Users/test", homeDirectory: "/Users/test") == nil)
-        #expect(ProjectEditorViewModel.suggestedName(forRoot: NSHomeDirectory()) == nil)
-        #expect(ProjectEditorViewModel.suggestedName(forRoot: "/Volumes", homeDirectory: "/Users/test") == nil)
-        #expect(ProjectEditorViewModel.suggestedName(forRoot: "/Users/test/Developer/Widget", homeDirectory: "/Users/test") == "Widget")
+        #expect(ProjectEditorViewModel.suggestedName(forRoot: "/Users/test", projectName: nil, homeDirectory: "/Users/test") == nil)
+        #expect(ProjectEditorViewModel.suggestedName(forRoot: NSHomeDirectory(), projectName: nil) == nil)
+        #expect(ProjectEditorViewModel.suggestedName(forRoot: "/Volumes", projectName: nil, homeDirectory: "/Users/test") == nil)
+        #expect(ProjectEditorViewModel.suggestedName(forRoot: "/Users/test/Developer/Widget", projectName: nil, homeDirectory: "/Users/test") == "Widget")
     }
 
     @Test func newDraftFromAShellAtHomeIsUntitledWithHomeRoot() throws {
@@ -784,11 +789,18 @@ struct ProjectEditorNavigationTests {
         #expect(model.draft?.name == "docs")
     }
 
-    @Test func realResolverAndBasenameFallbackSuggestNames() throws {
+    @Test func realResolverAndBasenameFallbackSuggestNames() async throws {
         let fixture = try EditorFixture()
-        #expect(ProjectEditorViewModel.suggestedName(forRoot: fixture.root.appendingPathComponent("docs").path) == "docs")
+        let model = ProjectEditorViewModel(store: fixture.store(), folders: .unhurried(), defaultRoot: { fixture.root.path })
+        model.requestNewProject()
+        model.applyChosenRoot(fixture.root.appendingPathComponent("docs"))
+        await model.nameCheck?.value
+        #expect(model.draft?.name == "docs")
         try Data("{\"name\":\"widget\"}".utf8).write(to: fixture.root.appendingPathComponent("web/package.json"))
-        #expect(ProjectEditorViewModel.suggestedName(forRoot: fixture.root.appendingPathComponent("web").path) == "widget")
+        model.applyChosenRoot(fixture.root.appendingPathComponent("web"))
+        #expect(model.draft?.name == "docs", "until the folder answers")
+        await model.nameCheck?.value
+        #expect(model.draft?.name == "widget")
     }
 
     @Test func deletingTheSelectedProjectNeedsConfirmationAndSelectsANeighbour() throws {
@@ -1172,7 +1184,7 @@ struct ProjectEditorLayoutTests {
         #expect(model.selectedPane?.tabs.isEmpty == true)
     }
 
-    @Test func chosenFoldersMustLieInsideTheRoot() throws {
+    @Test func chosenFoldersMustLieInsideTheRoot() async throws {
         let fixture = try EditorFixture()
         let project = fixture.richProject()
         let store = fixture.store()
@@ -1180,19 +1192,19 @@ struct ProjectEditorLayoutTests {
         let model = fixture.model(store: store, selecting: project.id)
         model.selectSlot(0)
 
-        #expect(model.relativePath(of: fixture.root) == ".")
-        #expect(model.relativePath(of: fixture.root.appendingPathComponent("web/app")) == "web/app")
-        #expect(model.relativePath(of: fixture.base) == nil)
-        #expect(model.relativePath(of: URL(fileURLWithPath: fixture.root.path + "-sibling")) == nil)
+        #expect(await model.relativePath(of: fixture.root) == ".")
+        #expect(await model.relativePath(of: fixture.root.appendingPathComponent("web/app")) == "web/app")
+        #expect(await model.relativePath(of: fixture.base) == nil)
+        #expect(await model.relativePath(of: URL(fileURLWithPath: fixture.root.path + "-sibling")) == nil)
 
-        #expect(model.applyChosenDirectory(fixture.root.appendingPathComponent("web/app"), tab: 1))
+        #expect(await model.applyChosenDirectory(fixture.root.appendingPathComponent("web/app"), tab: 1))
         #expect(model.selectedPane?.tabs[1].workingDirectory == "web/app")
-        #expect(!model.applyChosenDirectory(fixture.base, tab: 1))
+        #expect(await !model.applyChosenDirectory(fixture.base, tab: 1))
         #expect(model.selectedPane?.tabs[1].workingDirectory == "web/app")
         #expect(model.saveError != nil)
 
         model.selectSlot(1)
-        #expect(model.applyChosenDirectory(fixture.root.appendingPathComponent("docs"), tab: nil))
+        #expect(await model.applyChosenDirectory(fixture.root.appendingPathComponent("docs"), tab: nil))
         #expect(model.selectedPane?.repositoryPath == "docs")
     }
 
@@ -1238,7 +1250,7 @@ struct ProjectEditorLayoutTests {
 
 @MainActor
 struct ProjectEditorFolderAndIdentityTests {
-    @Test func chosenFoldersResolveSymlinksOnBothSides() throws {
+    @Test func chosenFoldersResolveSymlinksOnBothSides() async throws {
         let fixture = try EditorFixture()
         let link = fixture.base.appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.root)
@@ -1247,10 +1259,10 @@ struct ProjectEditorFolderAndIdentityTests {
         try store.upsert(project)
         let model = fixture.model(store: store, selecting: project.id)
 
-        #expect(model.relativePath(of: fixture.root.appendingPathComponent("web/app")) == "web/app")
-        #expect(model.relativePath(of: link.appendingPathComponent("docs")) == "docs")
-        #expect(model.relativePath(of: fixture.root) == ".")
-        #expect(model.relativePath(of: fixture.base) == nil)
+        #expect(await model.relativePath(of: fixture.root.appendingPathComponent("web/app")) == "web/app")
+        #expect(await model.relativePath(of: link.appendingPathComponent("docs")) == "docs")
+        #expect(await model.relativePath(of: fixture.root) == ".")
+        #expect(await model.relativePath(of: fixture.base) == nil)
     }
 
     @Test func removingAnEarlierTabKeepsTheOtherTabsIdentities() throws {
@@ -1272,7 +1284,7 @@ struct ProjectEditorFolderAndIdentityTests {
         #expect(model.selectedTabIDs.prefix(2) == before.dropFirst())
     }
 
-    @Test func aMissingRepositoryFolderIsWarnedAboutInGitStatusTerms() throws {
+    @Test func aMissingRepositoryFolderIsWarnedAboutInGitStatusTerms() async throws {
         let fixture = try EditorFixture()
         let project = fixture.richProject()
         let store = fixture.store()
@@ -1280,6 +1292,7 @@ struct ProjectEditorFolderAndIdentityTests {
         let model = fixture.model(store: store, selecting: project.id)
         model.selectSlot(1)
         model.setRepositoryPath("nowhere")
+        await model.folderCheck?.value
 
         let warning = try #require(model.validationWarnings[.repository(slot: 1)])
         #expect(!warning.contains("Tab"))
@@ -1727,7 +1740,7 @@ struct ProjectEditorThemeTests {
         let model = ProjectEditorViewModel(
             store: store,
             initialSelection: project.id,
-            directoryExists: { _ in true },
+            folders: .allPresent(),
             captureSession: { SessionProjectCapture.capture(session: session, root: $0, gitDirectory: { _ in nil }) }
         )
         #expect(model.copyFromCurrentSession(confirmDiscard: true) == .applied)

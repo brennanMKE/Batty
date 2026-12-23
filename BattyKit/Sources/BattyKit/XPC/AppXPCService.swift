@@ -100,7 +100,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 let includeDimensions = decoded.payload
                     .flatMap { try? JSONDecoder().decode(ListRequest.self, from: $0) }?
                     .includeDimensions ?? false
-                let payload = storeProvider().topologyPayload(includeDimensions: includeDimensions)
+                let store = storeProvider()
+                await store.settleFolderTitles()
+                let payload = store.topologyPayload(includeDimensions: includeDimensions)
                 guard let payloadData = try? JSONEncoder().encode(payload) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode topology payload")))
                     return
@@ -122,7 +124,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 let request = decoded.payload.flatMap { try? JSONDecoder().decode(SessionInfoRequest.self, from: $0) }
                 let sessionID = request?.sessionID
                 let includeDimensions = request?.includeDimensions ?? false
-                guard let payload = storeProvider().sessionInfoPayload(sessionID: sessionID, includeDimensions: includeDimensions) else {
+                let store = storeProvider()
+                await store.settleFolderTitles()
+                guard let payload = store.sessionInfoPayload(sessionID: sessionID, includeDimensions: includeDimensions) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "session not found")))
                     return
                 }

@@ -343,11 +343,14 @@ public enum UITestDriver {
                 logger.notice("ui-test: openProject unknown mode=\(modeName ?? "", privacy: .public)")
                 return
             }
-            do {
-                let result = try store.openProject(id: project.id, mode: mode)
-                logger.info("ui-test: openProject session=\(result.session.id, privacy: .public) created=\(result.wasCreated, privacy: .public)")
-            } catch {
-                logger.error("ui-test: openProject failed error=\(String(describing: error), privacy: .public)")
+            store.projectOpenTask = Task {
+                do {
+                    let folders = await store.localFolders.presence(of: store.projectFolders(for: project))
+                    let result = try store.openProject(id: project.id, folders: folders, mode: mode)
+                    logger.info("ui-test: openProject session=\(result.session.id, privacy: .public) created=\(result.wasCreated, privacy: .public)")
+                } catch {
+                    logger.error("ui-test: openProject failed error=\(String(describing: error), privacy: .public)")
+                }
             }
         }
     }

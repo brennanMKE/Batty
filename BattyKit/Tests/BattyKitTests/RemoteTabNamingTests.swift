@@ -142,7 +142,7 @@ final class RemoteTabNamingTests {
         defaults.set(appearance, forKey: SettingsPreference.autoAppearanceWithAIKey)
         defaults.set(nameFromFiles, forKey: SettingsPreference.autoNameFromFilesKey)
         let store = AppStateStore(
-            sessions: sessions, nameCache: cache, preferences: defaults,
+            sessions: sessions, nameCache: cache, localFolders: .unhurried(), preferences: defaults,
             projectsFileURL: root.appendingPathComponent("projects/projects.json"),
             featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true))
         store.isBattyActiveProvider = { false }
@@ -293,7 +293,7 @@ final class RemoteTabNamingTests {
         #expect(cache.rememberedSymbolName(forPath: folder) == "bolt")
         #expect(window.hasRememberedColor(forSessionID: mine.id) && window.hasRememberedSymbol(forSessionID: mine.id))
 
-        window.clearSessionName(id: mine.id)
+        await window.clearSessionName(id: mine.id)?.value
         window.resetSessionColor(id: mine.id)
         window.resetSessionSymbol(id: mine.id)
         #expect(mine.title == "FromFiles")
@@ -360,12 +360,13 @@ final class RemoteTabNamingTests {
         case tab, otherTabs, pane
     }
 
-    /// Starts every suggestion `appearance` allows and returns their tasks.
+    /// Starts every suggestion `appearance` allows and returns their tasks. The
+    /// symbol's first asks the folder whether it is a project.
     private func startSuggestions(
         _ store: AppStateStore, _ session: SessionRuntime, _ tab: TabRuntime, appearance: Bool
     ) throws -> [Task<Void, Never>] {
         report(folder, on: tab, in: store)
-        let look = appearance ? store.appearanceSettleTasks[session.id]?.task : store.symbolSuggestionTasks[session.id]?.task
+        let look = appearance ? store.appearanceSettleTasks[session.id]?.task : session.symbolRequest
         return [try #require(store.nameSuggestionTasks[session.id]?.task), try #require(look)]
     }
 
@@ -438,12 +439,13 @@ final class RemoteTabNamingTests {
         let local = localTab()
         let mine = session([local])
         let store = makeStore([mine], suggester: gated, appearance: appearance, nameFromFiles: false)
-        let tasks = try startSuggestions(store, mine, local, appearance: appearance)
+        var tasks = try startSuggestions(store, mine, local, appearance: appearance)
         if appearance {
             #expect(await settleClock.waitForSleepers(1))
             await settleClock.advance(by: AppStateStore.appearanceSettleInterval)
         }
         #expect(await gated.waitUntilStarted(3), "the Session's name, its look and the Tab's name")
+        if !appearance { tasks.append(try #require(store.symbolSuggestionTasks[mine.id]?.task)) }
 
         let remote = remoteTab()
         remote.terminal.configuration.workingDirectory = folder

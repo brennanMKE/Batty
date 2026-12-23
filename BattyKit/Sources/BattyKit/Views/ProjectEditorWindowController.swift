@@ -50,6 +50,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         let model = ProjectEditorViewModel(
             store: projectStore,
             initialSelection: newDraft == nil ? projectID : nil,
+            folders: store.localFolders,
             defaultRoot: { [weak store] in
                 store?.defaultTargetWindow()?.selectedSession?.focusedTerminalPane?.activeTab?.localFolder?.path
             },
@@ -146,9 +147,15 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         return false
     }
 
+    /// A folder may have been created or a disk connected in the meantime.
+    func windowDidBecomeKey(_ notification: Notification) {
+        model?.checkFolders()
+    }
+
     func windowWillClose(_ notification: Notification) {
         window?.delegate = nil
         window = nil
+        model?.stopAskingFolders()
         model?.abandonQuit()
         model = nil
         store?.projectEditorDidClose()

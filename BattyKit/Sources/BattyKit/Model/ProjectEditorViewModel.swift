@@ -98,9 +98,10 @@ final class ProjectEditorViewModel {
     /// Which Pane kinds a slot may hold (`PaneContentKind.projectSlotKinds(flags:)`).
     @ObservationIgnored let featureFlags: FeatureFlags
 
-    @ObservationIgnored private let directoryExists: @MainActor (String) -> Bool
+    @ObservationIgnored private let folders: LocalFolders
     @ObservationIgnored private let defaultRoot: @MainActor () -> String?
-    @ObservationIgnored private let suggestName: @MainActor (String) -> String?
+    /// Tests substitute the suggested name; nil asks the folder.
+    @ObservationIgnored private let suggestName: (@MainActor (String) -> String?)?
     /// Open: starts the open of a stored Project; the editor stays open.
     @ObservationIgnored var openProject: @MainActor (UUID) -> Void
     /// Open on Server for a stored Project; nil while that isn't offered.
@@ -150,7 +151,26 @@ final class ProjectEditorViewModel {
     /// Folders used recently on a server (by pin), newest first.
     @ObservationIgnored private let recentRemoteFolders: @MainActor (String) -> [String]
 
-    private(set) var draft: ProjectDraft?
+    private(set) var draft: ProjectDraft? {
+        didSet { draftChanged() }
+    }
+    /// The last answer for the folder each field of the draft names. Stored
+    /// because `validate()` runs from `body`, which must not look at a disk.
+    /// A field without an answer counts as present, and one whose path changed
+    /// keeps its old answer until the new one is there, so no warning blinks.
+    /// Written only when all have answered or the wait is over.
+    private(set) var folderPresence: [ProjectEditorField: FolderPresence] = [:]
+    /// The running question about the draft's folders. A newer one, another
+    /// Project and closing the editor cancel it, which drops its answer.
+    @ObservationIgnored private(set) var folderCheck: Task<Void, Never>?
+    @ObservationIgnored private var askedFolders: [ProjectEditorField: String] = [:]
+    /// The folders `folderPresence` is about, which after an edit differ from
+    /// the ones the draft names until the new answers are there.
+    @ObservationIgnored private var answeredFolders: [ProjectEditorField: String] = [:]
+    @ObservationIgnored private var askedDraftID: UUID?
+    @ObservationIgnored private(set) var folderChoice: Task<Void, Never>?
+    /// The running question for a name for the draft's root.
+    @ObservationIgnored private(set) var nameCheck: Task<Void, Never>?
     /// The draft as it was loaded, for the dirty check. `draft.base` is what
     /// it was made from; for an Update those differ.
     private var baseline: Project?
@@ -187,9 +207,9 @@ final class ProjectEditorViewModel {
     init(
         store: ProjectStore,
         initialSelection: UUID? = nil,
-        directoryExists: @escaping @MainActor (String) -> Bool = ProjectEditorViewModel.fileSystemDirectoryExists,
+        folders: LocalFolders = LocalFolders(),
         defaultRoot: @escaping @MainActor () -> String? = { nil },
-        suggestName: @escaping @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:),
+        suggestName: (@MainActor (String) -> String?)? = nil,
         openProject: @escaping @MainActor (UUID) -> Void = { _ in },
         captureSession: @escaping @MainActor (String?) -> SessionProjectCapture? = { _ in nil },
         copySession: (@MainActor (ProjectDraft) -> SessionCopy?)? = nil,
@@ -222,7 +242,7 @@ final class ProjectEditorViewModel {
         self.imageLibrary = imageLibrary
         self.appWideBackground = appWideBackground
         self.store = store
-        self.directoryExists = directoryExists
+        self.folders = folders
         self.defaultRoot = defaultRoot
         self.suggestName = suggestName
         self.openProject = openProject
@@ -238,21 +258,19 @@ final class ProjectEditorViewModel {
 
     // MARK: - Defaults
 
+    /// Looks at the disk and waits for it. Only `SaveSessionAsProject` still does.
     static func fileSystemDirectoryExists(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
-    /// `ProjectNameResolver` first, the folder's basename otherwise.
-    static func suggestedName(forRoot path: String) -> String? {
-        suggestedName(forRoot: path, homeDirectory: NSHomeDirectory())
-    }
-
+    /// `projectName`, which the folder's own files give, first, the folder's
+    /// basename otherwise.
     /// Nil for the home folder and other non-project folders (`NonProjectDirectory`).
-    static func suggestedName(forRoot path: String, homeDirectory: String) -> String? {
+    static func suggestedName(forRoot path: String, projectName: String?, homeDirectory: String = NSHomeDirectory()) -> String? {
         if NonProjectDirectory.contains(path, home: homeDirectory) { return nil }
-        if let resolved = ProjectNameResolver.shared.resolve(at: path), !resolved.isEmpty { return resolved }
-        let base = URL(fileURLWithPath: path).lastPathComponent
+        if let projectName, !projectName.isEmpty { return projectName }
+        let base = (path as NSString).lastPathComponent
         return base.isEmpty || base == "/" ? nil : base
     }
 
@@ -551,15 +569,88 @@ final class ProjectEditorViewModel {
 
     // MARK: - Validation
 
+    /// The folder each field of `draft` names on this Mac.
+    private func folderPaths(of draft: ProjectDraft) -> [ProjectEditorField: String] {
+        let project = draft.makeProject()
+        return ProjectValidator.folders(of: project, opensRemotely: remoteGateOpen() && project.opensRemotely, viewsReadServers: viewsReadServers())
+    }
+
+    private func draftChanged() {
+        guard let draft else {
+            stopAskingFolders()
+            askedDraftID = nil
+            askedFolders = [:]
+            if !folderPresence.isEmpty { folderPresence = [:] }
+            return
+        }
+        let paths = folderPaths(of: draft)
+        if draft.id != askedDraftID {
+            nameCheck?.cancel()
+            nameCheck = nil
+            let known = paths.compactMapValues { folders.keptPresence(of: $0) }
+            answeredFolders = paths
+            if folderPresence != known { folderPresence = known }
+            askedDraftID = draft.id
+            askFolders(paths, keeping: true)
+            return
+        } else if paths == askedFolders {
+            return
+        }
+        askFolders(paths, keeping: false)
+    }
+
+    /// Asks about the draft's folders again, for changes made outside Batty.
+    func checkFolders() {
+        guard let draft else { return }
+        askFolders(folderPaths(of: draft), keeping: false)
+    }
+
+    /// `keeping` false for folders that may only be typed so far: `LocalFolders`
+    /// then doesn't remember one more folder for each keystroke.
+    private func askFolders(_ paths: [ProjectEditorField: String], keeping: Bool) {
+        askedFolders = paths
+        folderCheck?.cancel()
+        guard !paths.isEmpty else {
+            folderCheck = nil
+            if !folderPresence.isEmpty { folderPresence = [:] }
+            return
+        }
+        let folders = folders
+        let limits = Dictionary(paths.values.map { ($0, FolderReads.waitLimit) }, uniquingKeysWith: max)
+        folderCheck = Task { [weak self] in
+            let answers = await folders.presence(of: limits, keeping: keeping)
+            guard !Task.isCancelled, let self else { return }
+            let found = paths.compactMapValues { answers[$0] }
+            self.answeredFolders = paths
+            if self.folderPresence != found { self.folderPresence = found }
+        }
+    }
+
+    func stopAskingFolders() {
+        folderCheck?.cancel()
+        folderCheck = nil
+        nameCheck?.cancel()
+        nameCheck = nil
+    }
+
     func validate() -> ProjectEditorValidation {
         guard let draft else { return ProjectEditorValidation() }
+        var presences: [String: FolderPresence] = [:]
+        // Fields can name the same folder. An answer for that very folder wins
+        // over one a field still has from before, then the one that warns.
+        let paths = folderPaths(of: draft)
+        for (field, path) in paths {
+            guard let presence = folderPresence[field], presences[path] == nil || presence != .folder else { continue }
+            presences[path] = presence
+        }
+        for (field, path) in paths where answeredFolders[field] == path { presences[path] = folderPresence[field] }
         let projectPath = draft.background?.imagePath
         let project = draft.makeProject()
         var result = ProjectValidator.validate(
             project,
             others: store.projects,
             rootNeedsChoosing: draft.rootNeedsChoosing,
-            directoryExists: directoryExists,
+            presence: { presences[$0] ?? .folder },
             imageState: { [backgroundImageState, tabImageStates] path in
                 path == projectPath ? backgroundImageState : tabImageStates[path] ?? .none
             },
@@ -742,6 +833,7 @@ final class ProjectEditorViewModel {
         case .newProject:
             let made = makeNewDraftReportingSuggestion()
             load(newDraft: made.draft, autoSuggestedName: made.suggested)
+            askForNewProjectName()
         case .newDraft(let draft):
             load(newDraft: draft, handedIn: true)
         case .closeWindow:
@@ -762,7 +854,7 @@ final class ProjectEditorViewModel {
             if let provided = defaultRoot(), provided.hasPrefix("/") { return provided }
             return NSHomeDirectory()
         }()
-        let suggested = suggestName(root)
+        let suggested = knownName(forRoot: root)
         let taken = Set(store.projects.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         let name: String
         var usedSuggestion = false
@@ -780,6 +872,46 @@ final class ProjectEditorViewModel {
         }
         let colors = SessionColor.allCases
         return (ProjectDraft(name: name, rootPath: root, color: colors[store.projects.count % colors.count]), usedSuggestion)
+    }
+
+    /// What to call a Project in `root` without looking at a disk: the kept
+    /// project name, else the folder's own.
+    private func knownName(forRoot root: String) -> String? {
+        if let suggestName { return suggestName(root) }
+        return Self.suggestedName(forRoot: root, projectName: folders.keptNames(of: root)?.projectName)
+    }
+
+    /// Asks `root` for its project name and hands it to `apply` when it
+    /// answers in time, nil otherwise. Nothing when the draft or its root has
+    /// changed since.
+    private func askForName(ofRoot root: String, _ apply: @escaping (String?) -> Void) {
+        nameCheck?.cancel()
+        nameCheck = nil
+        // The home folder and its like name no Project, so they aren't looked at.
+        guard suggestName == nil, let id = draft?.id, Self.suggestedName(forRoot: root, projectName: nil) != nil else { return }
+        let folders = folders
+        let shown = draft?.rootPath
+        nameCheck = Task { [weak self] in
+            let names = await folders.names(of: root)
+            guard !Task.isCancelled, let self, self.draft?.id == id, self.draft?.rootPath == shown else { return }
+            self.nameCheck = nil
+            apply(names?.projectName)
+        }
+    }
+
+    /// A New Project shows the folder's own name first. The project name
+    /// replaces it once, as part of the new Project and not as an edit of it.
+    private func askForNewProjectName() {
+        guard let root = draft?.rootPath, let shown = draft?.name else { return }
+        askForName(ofRoot: root) { [weak self] projectName in
+            guard let self, projectName != nil, self.nameIsAutoSuggested || Self.isUntitled(shown), self.draft?.name == shown,
+                  let name = Self.suggestedName(forRoot: root, projectName: projectName), name != shown,
+                  !self.store.projects.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == name.lowercased() })
+            else { return }
+            self.baseline?.name = name
+            self.draft?.name = name
+            self.nameIsAutoSuggested = true
+        }
     }
 
     static func isUntitled(_ name: String) -> Bool {
@@ -820,10 +952,19 @@ final class ProjectEditorViewModel {
         draft?.rootPath = path
         draft?.rootNeedsChoosing = false
         draft?.captureNotes = [:]
-        if let current = draft?.name, nameIsAutoSuggested || Self.isUntitled(current), let suggested = suggestName(path) {
-            draft?.name = suggested
-        }
         saveError = nil
+        nameCheck?.cancel()
+        nameCheck = nil
+        guard let current = draft?.name, nameIsAutoSuggested || Self.isUntitled(current) else { return }
+        if suggestName != nil || folders.keptNames(of: path) != nil {
+            if let suggested = knownName(forRoot: path) { draft?.name = suggested }
+            return
+        }
+        // The name stays until the folder answers, then changes once.
+        askForName(ofRoot: path) { [weak self] projectName in
+            guard let self, self.draft?.name == current, let suggested = Self.suggestedName(forRoot: path, projectName: projectName) else { return }
+            self.draft?.name = suggested
+        }
     }
 
     /// A palette swatch. Clears any custom color.
@@ -1060,24 +1201,39 @@ final class ProjectEditorViewModel {
     }
 
     /// The path of `url` relative to the draft's root, or nil when it lies
-    /// outside the root. "." for the root itself.
-    func relativePath(of url: URL) -> String? {
+    /// outside the root. "." for the root itself. Compares the paths as they
+    /// are; only when that fails are their links followed, off the main thread.
+    func relativePath(of url: URL) async -> String? {
         guard let draft else { return nil }
         let typedRoot = ProjectDraft.normalizedRoot(draft.rootPath)
         guard typedRoot.hasPrefix("/") else { return nil }
-        let root = URL(fileURLWithPath: typedRoot).resolvingSymlinksInPath().path
-        let target = url.resolvingSymlinksInPath().path
+        let chosen = Project.standardizedRoot(url.path)
+        if let relative = Self.relativePath(of: chosen, inRoot: Project.standardizedRoot(typedRoot)) { return relative }
+        guard let root = await folders.resolvedPath(typedRoot), let target = await folders.resolvedPath(chosen) else { return nil }
+        return Self.relativePath(of: target, inRoot: root)
+    }
+
+    private static func relativePath(of target: String, inRoot root: String) -> String? {
         if target == root { return "." }
         let prefix = root.hasSuffix("/") ? root : root + "/"
         guard target.hasPrefix(prefix) else { return nil }
         return String(target.dropFirst(prefix.count))
     }
 
+    /// The chooser's answer. Tests await `folderChoice`.
+    func chooseDirectory(_ url: URL, tab: Int?) {
+        folderChoice = Task { await applyChosenDirectory(url, tab: tab) }
+    }
+
     /// The folder chooser for a Tab or repository is limited to the root.
-    /// Returns false, and says why, for a folder outside it.
+    /// Returns false, and says why, for a folder outside it. Does nothing when
+    /// the draft or the selected Pane has changed by the time it is known.
     @discardableResult
-    func applyChosenDirectory(_ url: URL, tab: Int?) -> Bool {
-        guard let relative = relativePath(of: url) else {
+    func applyChosenDirectory(_ url: URL, tab: Int?) async -> Bool {
+        let asked = (draft?.id, draft?.rootPath, selectedSlot)
+        let relative = await relativePath(of: url)
+        guard asked == (draft?.id, draft?.rootPath, selectedSlot) else { return false }
+        guard let relative else {
             saveError = String(localized: "Choose a folder inside the Project's root folder.", comment: "Project Editor: a folder chooser result outside the root")
             return false
         }
@@ -1101,6 +1257,9 @@ final class ProjectEditorViewModel {
         // Before the checks, since the stored name may be the one that clashes now.
         rebaseOnStored()
         guard let draft else { return nil }
+        // A name that arrives after this would be an edit of the saved Project.
+        nameCheck?.cancel()
+        nameCheck = nil
         let source = draft.sessionSource
         guard validationIssues.isEmpty else {
             saveError = String(localized: "Fix the highlighted fields before saving.", comment: "Project Editor")

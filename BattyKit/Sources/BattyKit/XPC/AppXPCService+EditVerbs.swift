@@ -14,13 +14,17 @@ extension AppXPCService {
         switch verb {
         case XPCVerb.sessionRename:
             guard let request = decode(SessionRenameRequest.self, payload) else { return malformed("session rename") }
-            return respond(verb, store.sessionRenameForXPC(request))
+            return respond(verb, await store.sessionRenameForXPC(request))
         case XPCVerb.sessionSet:
             guard let request = decode(SessionSetRequest.self, payload) else { return malformed("session set") }
             return respond(verb, store.sessionSetForXPC(request))
         case XPCVerb.tabRename:
             guard let request = decode(TabRenameRequest.self, payload) else { return malformed("tab rename") }
-            return respond(verb, store.tabRenameForXPC(request))
+            let outcome = store.tabRenameForXPC(request)
+            guard case .success(let reply) = outcome, store.tabRuntime(id: reply.tabID)?.titleOverride == nil else {
+                return respond(verb, outcome)
+            }
+            return respond(verb, CLIOutcome.success(await store.settledTabRename(reply)))
         case XPCVerb.tabClose:
             guard let request = decode(TabCloseRequest.self, payload) else { return malformed("tab close") }
             guard let id = request.tabID ?? store.focusedTabIDFallback() else { return failure(verb, "no tab to target") }

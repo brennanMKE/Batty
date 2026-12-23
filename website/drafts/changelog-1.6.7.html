@@ -13,6 +13,14 @@
             </ul>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>A disk that doesn't answer no longer freezes Batty.</strong> To name a Session or Tab, Batty
+                looked at its folder at every prompt, and all of Batty waited when that folder was on a network share or
+                iCloud folder that didn't answer. The name now appears when the folder answers, and a folder with very
+                many files no longer makes each prompt stutter. (#1108)</li>
+                <li><strong>Projects don't wait for a disk that doesn't answer.</strong> With a Project's folder on such a
+                disk, typing in the Projects window and opening the Project froze Batty. Typing is never held up now, opening
+                says within a few seconds that the folder can't be reached, and a Project that opens on a server opens there at
+                once. (#1109)</li>
                 <li><strong>A remote Tab stays as it was after a lost connection.</strong> It keeps its history and the
                 program's keyboard, paste and mouse settings. Before, a program that had printed a lot could lose them:
                 a paste of several lines could be sent half finished, and the mouse stopped working. (#1114)</li>

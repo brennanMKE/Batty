@@ -96,7 +96,7 @@ enum ProjectEditorPanels {
         present: Presenter = sheetPresenter
     ) {
         // An empty path would mean the current directory.
-        let current = model.draft.map { ProjectDraft.normalizedRoot($0.rootPath) }.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        let current = model.draft.map { ProjectDraft.normalizedRoot($0.rootPath) }.flatMap { $0.isEmpty ? nil : URL(filePath: $0, directoryHint: .isDirectory) }
         chooseDirectory(
             startingAt: current,
             message: String(localized: "Choose the Project's root folder", comment: "Project Editor: open panel message"),
@@ -115,14 +115,14 @@ enum ProjectEditorPanels {
         present: Presenter = sheetPresenter
     ) {
         guard let draft = model.draft else { return }
-        let root = URL(fileURLWithPath: ProjectDraft.normalizedRoot(draft.rootPath), isDirectory: true)
+        let root = URL(filePath: ProjectDraft.normalizedRoot(draft.rootPath), directoryHint: .isDirectory)
         chooseDirectory(
             startingAt: root,
             message: String(localized: "Choose a folder inside the Project's root folder", comment: "Project Editor: open panel message"),
             window: window,
             present: present
         ) { [weak model] url in
-            model?.applyChosenDirectory(url, tab: tab)
+            model?.chooseDirectory(url, tab: tab)
         }
     }
 }

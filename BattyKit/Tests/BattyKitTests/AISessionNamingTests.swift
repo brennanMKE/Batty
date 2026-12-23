@@ -32,14 +32,17 @@ final class AISessionNamingTests {
 
     @MainActor deinit { testDefaults.tearDown() }
 
-    private func makeStore(suggester: SessionNameSuggesting?) -> (AppStateStore, URL) {
+    /// Without names from files the folder isn't asked first, so a request is
+    /// running when the report returns, for tests that change something then.
+    private func makeStore(suggester: SessionNameSuggesting?, nameFromFiles: Bool = true) -> (AppStateStore, URL) {
         let cacheURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("batty-ai-naming-\(UUID().uuidString)")
             .appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: cacheURL, debounce: .zero, homeDirectory: "/Users/test")
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         store.nameSuggester = suggester
         store.preferences.set(true, forKey: SettingsPreference.autoNameWithAIKey)
+        store.preferences.set(nameFromFiles, forKey: SettingsPreference.autoNameFromFilesKey)
         return (store, cacheURL)
     }
 
@@ -72,7 +75,7 @@ final class AISessionNamingTests {
 
     @Test func cdHomeCancelsAnInFlightSuggestion() async throws {
         let suggester = RecordingSuggester(result: "Meeting Notes")
-        let (store, url) = makeStore(suggester: suggester)
+        let (store, url) = makeStore(suggester: suggester, nameFromFiles: false)
         defer { cleanup(url) }
 
         let session = store.sessions[0]
@@ -92,7 +95,7 @@ final class AISessionNamingTests {
 
     @Test func aiSuggestionAppliesWhenCacheAndRulesMiss() async {
         let suggester = RecordingSuggester(result: "Meeting Notes")
-        let (store, url) = makeStore(suggester: suggester)
+        let (store, url) = makeStore(suggester: suggester, nameFromFiles: false)
         defer { cleanup(url) }
 
         let session = store.sessions[0]
@@ -141,21 +144,21 @@ final class AISessionNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = projectDir.path
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
 
         #expect(session.title == "Demo")
         #expect(suggester.requestedPaths.isEmpty)
     }
 
-    @Test func nilSuggesterLeavesChainUnchanged() {
+    @Test func nilSuggesterLeavesChainUnchanged() async {
         let (store, url) = makeStore(suggester: nil)
         defer { cleanup(url) }
 
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/no-project-here"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
 
         #expect(session.title == "Session 1")
         #expect(store.nameSuggestionTasks[session.id] == nil)
@@ -171,13 +174,13 @@ final class AISessionNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/untitled folder 3"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
 
         #expect(session.title == "Session 1")
 
         // Repeat report of the same cwd: the NONE memo answers, no re-prompt.
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
 
         #expect(session.title == "Session 1")
@@ -194,7 +197,7 @@ final class AISessionNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/junk-folder"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
 
         #expect(session.title == "Session 1")
@@ -204,7 +207,7 @@ final class AISessionNamingTests {
 
     @Test func staleCwdResultIsDropped() async {
         let suggester = RecordingSuggester(result: "Cool Name")
-        let (store, url) = makeStore(suggester: suggester)
+        let (store, url) = makeStore(suggester: suggester, nameFromFiles: false)
         defer { cleanup(url) }
 
         let session = store.sessions[0]
@@ -223,7 +226,7 @@ final class AISessionNamingTests {
 
     @Test func userRenamePinsAgainstLateSuggestion() async {
         let suggester = RecordingSuggester(result: "Cool Name")
-        let (store, url) = makeStore(suggester: suggester)
+        let (store, url) = makeStore(suggester: suggester, nameFromFiles: false)
         defer { cleanup(url) }
 
         let session = store.sessions[0]
@@ -241,7 +244,7 @@ final class AISessionNamingTests {
 
     @Test func splitBeforeResultDropsSuggestion() async {
         let suggester = RecordingSuggester(result: "Cool Name")
-        let (store, url) = makeStore(suggester: suggester)
+        let (store, url) = makeStore(suggester: suggester, nameFromFiles: false)
         defer { cleanup(url) }
 
         let session = store.sessions[0]
@@ -264,8 +267,8 @@ final class AISessionNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/folder-a"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
 
         #expect(session.title == "Cool Name")
@@ -281,17 +284,17 @@ final class AISessionNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/folder-a"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
         #expect(session.title == "Cool Name")
 
         // Visit a cached project, then come back: memo answers synchronously.
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/Developer/Batty"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         #expect(session.title == "Batty")
 
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/folder-a"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
 
         #expect(session.title == "Cool Name")
         #expect(suggester.requestedPaths.count == 1)
@@ -308,7 +311,7 @@ final class AISessionNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/meeting notes 2026"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
 
         #expect(session.title == "Meeting Notes")
@@ -325,7 +328,7 @@ final class AISessionNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/meeting notes 2026"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
         #expect(session.title == "Meeting Notes")
         store.nameCache.save()
@@ -339,14 +342,14 @@ final class AISessionNamingTests {
         let restoredSession = restoredStore.sessions[0]
         let restoredTab = restoredSession.tree.root.firstLeafPane.tabs[0]
         restoredTab.terminal.configuration.workingDirectory = "/Users/test/meeting notes 2026"
-        restoredStore.handleWorkingDirectoryChange(forTabID: restoredTab.id)
+        await restoredStore.handleWorkingDirectoryChange(forTabID: restoredTab.id)?.value
 
         #expect(restoredSession.title == "Session 1")
     }
 
     // MARK: - Settings toggles (#0233)
 
-    @Test func fileDerivationSkippedWhenToggleOff() throws {
+    @Test func fileDerivationSkippedWhenToggleOff() async throws {
         let projectDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("batty-toggle-project-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
@@ -362,7 +365,7 @@ final class AISessionNamingTests {
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = projectDir.path
         store.preferences.set(false, forKey: SettingsPreference.autoNameFromFilesKey)
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
 
         #expect(session.title == "Session 1")
     }
@@ -384,14 +387,14 @@ final class AISessionNamingTests {
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = projectDir.path
         store.preferences.set(false, forKey: SettingsPreference.autoNameFromFilesKey)
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         await awaitSuggestion(store, sessionID: session.id)
 
         #expect(session.title == "AI Name")
         #expect(suggester.requestedPaths == [projectDir.path])
     }
 
-    @Test func aiNeverScheduledWhenToggleOff() {
+    @Test func aiNeverScheduledWhenToggleOff() async {
         let suggester = RecordingSuggester(result: "AI Name")
         let (store, url) = makeStore(suggester: suggester)
         defer { cleanup(url) }
@@ -400,7 +403,7 @@ final class AISessionNamingTests {
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/no-project-here"
         store.preferences.set(false, forKey: SettingsPreference.autoNameWithAIKey)
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
 
         #expect(session.title == "Session 1")
         #expect(store.nameSuggestionTasks[session.id] == nil)
@@ -442,7 +445,7 @@ final class AISessionNamingTests {
 
     @Test func nextCwdReportWithAIToggleOffCancelsInFlightSuggestion() async {
         let suggester = RecordingSuggester(result: "Cool Name")
-        let (store, url) = makeStore(suggester: suggester)
+        let (store, url) = makeStore(suggester: suggester, nameFromFiles: false)
         defer { cleanup(url) }
 
         let session = store.sessions[0]

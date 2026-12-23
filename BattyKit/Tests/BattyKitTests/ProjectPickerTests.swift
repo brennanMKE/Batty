@@ -77,8 +77,11 @@ struct ProjectPickerModelTests {
         #expect(m.cards.isEmpty)
     }
 
-    @Test func withoutAFolderNothingSaysFolderNotFound() {
-        let m = model([onAServer("Beta"), onAServer("Gamma", opensOn: .thisMac), project("Alpha", root: "/nope/\(UUID().uuidString)")])
+    @Test func withoutAFolderNothingSaysFolderNotFound() async {
+        let projects = [onAServer("Beta"), onAServer("Gamma", opensOn: .thisMac), project("Alpha", root: "/nope/\(UUID().uuidString)")]
+        let roots = ProjectPickerRoots(model(projects).rootsOnThisMac, folders: .unhurried())
+        await roots.ask(for: model(projects).rootsOnThisMac)
+        let m = model(projects).refreshed(projects: projects, openProjectIDs: [], missingRoots: roots.missing)
         #expect(m.cards.filter(\.rootIsMissing).map(\.name) == ["Alpha"])
     }
 
@@ -519,6 +522,7 @@ private final class StoreFixture {
     func store(seeding projects: [Project] = []) throws -> AppStateStore {
         let store = AppStateStore(
             nameCache: SessionNameCache(fileURL: directory.appendingPathComponent("cache.json")),
+            localFolders: .unhurried(),
             projectsFileURL: projectsFile
         )
         for project in projects { try store.projectStore.upsert(project) }
@@ -716,7 +720,7 @@ struct ProjectPickerViewTests {
         for (projects, open) in [(four, Set<UUID>()), ([project("Alpha"), project("Beta")], Set<UUID>()), ([], Set<UUID>()), (withOpen, Set([withOpen[1].id, withOpen[4].id]))] {
             let view = ProjectPickerView(
                 projects: { projects }, openProjectIDs: { open }, homeDirectory: "/Users/test", flags: FeatureFlags(sharedProjectImages: false),
-                onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
+                folders: LocalFolders(), onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: 860, height: 600)
             host.layoutSubtreeIfNeeded()

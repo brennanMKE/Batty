@@ -68,6 +68,17 @@ runtime warning `"onChange(of:) action tried to update multiple times per
 frame"` means an action is feeding back into its own trigger — treat it as a
 loop, not noise.
 
+### `body` never looks at a user's folder
+
+A disk or share that doesn't answer holds the thread that asks it, and on the
+main thread that is all of Batty (#1108, #1109). So neither `body` nor any
+other main-actor code reads a folder the user chose: no `contentsOfDirectory`,
+no `fileExists`, and **no `URL(fileURLWithPath:)`**, which checks the disk to
+see whether the path is a folder. Use `NSString`'s path methods, or
+`URL(filePath:directoryHint:)` with a hint other than `.checkFileSystem`. A
+view reads a stored answer; an event asks `LocalFolders` for it, which reads on
+its own thread and gives up after a limit.
+
 ## Ownership and passing rules for observed state
 
 | Situation | Use |

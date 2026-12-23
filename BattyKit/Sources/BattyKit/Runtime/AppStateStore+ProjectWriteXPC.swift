@@ -71,7 +71,13 @@ extension AppStateStore {
         case .failure(let message): return .failure(message)
         }
 
-        // No `await` from here to the end: the Project is read, changed and
+        // A new Project's draft suggests a name from what is known of its root.
+        if storedID == nil, request.name == nil, let asked = sessionID.flatMap({ self.session(id: $0) }),
+           let root = request.rootPath.flatMap({ $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }) ?? SessionProjectCapture.derivedRoot(of: asked.tree) {
+            _ = await localFolders.names(of: root)
+        }
+
+        // No `await` from here to the save: the Project is read, changed and
         // saved in one stretch, so nothing saved during the waits is undone.
         if let problem = projectFileProblemForXPC() { return .failure(problem) }
         var stored: Project?
@@ -167,16 +173,20 @@ extension AppStateStore {
             return .failure(Self.nameClashMessage(clash, isOpen: openProjectIDs.contains(clash.id), creating: stored == nil, fromSession: sessionID != nil))
         }
         let projectBackgrounds = self.projectBackgrounds
-        let validation = ProjectValidator.validate(
-            project, others: projectStore.projects, rootNeedsChoosing: rootNeedsChoosing,
-            directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
-            imageState: { projectBackgrounds.imageState(ofPath: $0) },
-            captureNotes: captureNotes,
-            origins: captureOrigins,
-            flags: featureFlags,
-            remoteGateOpen: remoteTerminalsEnabled,
-            viewsReadServers: projectViewsReadServers,
-            isAnotherServer: { isAnotherServer(pin: $0) })
+        func validate(_ project: Project, presence: (String) -> FolderPresence) -> ProjectEditorValidation {
+            ProjectValidator.validate(
+                project, others: projectStore.projects, rootNeedsChoosing: rootNeedsChoosing,
+                presence: presence,
+                imageState: { projectBackgrounds.imageState(ofPath: $0) },
+                captureNotes: captureNotes,
+                origins: captureOrigins,
+                flags: featureFlags,
+                remoteGateOpen: remoteTerminalsEnabled,
+                viewsReadServers: projectViewsReadServers,
+                isAnotherServer: { isAnotherServer(pin: $0) })
+        }
+        // No error depends on a folder being there.
+        let validation = validate(project, presence: { _ in .noAnswer })
         if !validation.isValid {
             return .failure(Self.lines(validation.errors).joined(separator: "; "))
         }
@@ -197,7 +207,11 @@ extension AppStateStore {
         if let sessionSource {
             linkSession(sessionSource, to: saved)
         }
-        var warnings = Self.lines(validation.warnings)
+        // Asked after the save, which a folder never stops: only for warnings.
+        let limits = ProjectValidator.folders(of: project, opensRemotely: remoteTerminalsEnabled && project.opensRemotely, viewsReadServers: projectViewsReadServers)
+            .values.map { ($0, ProjectOpenTarget.neededFolderWait) }
+        let folders = await localFolders.presence(of: Dictionary(limits, uniquingKeysWith: max))
+        var warnings = Self.lines(validate(project, presence: { folders[$0] ?? .noAnswer }).warnings)
         if let line = Self.leftOutLine(leftOutViews) { warnings.append(line) }
         if let startupCommandWarning { warnings.append(startupCommandWarning) }
         if request.symbolName != nil, let name = saved.customSymbolName, !ProjectSymbol.exists(name) {

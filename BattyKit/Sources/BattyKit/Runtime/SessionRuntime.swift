@@ -127,6 +127,13 @@ public final class SessionRuntime: Identifiable {
     /// the Session to the dot. Set only by that pick, by restore, and
     /// cleared by Reset Symbol.
     @ObservationIgnored var pickedSymbolName: String?
+    /// The folder the automatic title was last settled for, answer or not.
+    /// Nil until then, as in a restored Session.
+    @ObservationIgnored var titleFolder: String?
+    /// The questions to the Session's folder that its name and its AI symbol
+    /// wait for. Cancelling one is what makes its answer count for nothing.
+    @ObservationIgnored var nameRequest: Task<Void, Never>?
+    @ObservationIgnored var symbolRequest: Task<Void, Never>?
     @ObservationIgnored public let paneFrames: PaneFrameTracker
 
     /// Clipboard-read confirmation awaiting the user's answer, shown via
@@ -313,6 +320,21 @@ public final class SessionRuntime: Identifiable {
     /// Tab is remote or has no folder yet.
     var anchorLocalFolder: LocalFolder? {
         tree.root.firstLeafPane.tabs[0].localFolder
+    }
+
+    func dropNameRequest() {
+        nameRequest?.cancel()
+        nameRequest = nil
+    }
+
+    func dropSymbolRequest() {
+        symbolRequest?.cancel()
+        symbolRequest = nil
+    }
+
+    func dropFolderRequests() {
+        dropNameRequest()
+        dropSymbolRequest()
     }
 }
 

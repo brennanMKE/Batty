@@ -227,3 +227,93 @@ struct RemoteTabTitleFolderTests {
         #expect(TabTitleFormatter.chipTitle(for: home) == "~")
     }
 }
+
+/// A local Tab's title when only its folder names it.
+struct FolderTabTitleTests {
+    private let folder = "/Users/test/app"
+
+    private func makeStore(_ held: HeldFolders, _ defaults: TestDefaults) -> AppStateStore {
+        defaults.defaults.set(false, forKey: SettingsPreference.autoNameWithAIKey)
+        return AppStateStore(
+            nameCache: SessionNameCache(fileURL: nil, debounce: .zero, homeDirectory: "/Users/test"),
+            localFolders: held.folders,
+            preferences: defaults.defaults)
+    }
+
+    @Test func chipTitleReadsNoDisk() async {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let held = HeldFolders()
+        held.disk.addProject(folder, named: "widget")
+        let store = makeStore(held, defaults)
+        let tab = TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "app")
+        #expect(held.disk.calls.isEmpty)
+        await store.updateTabAutoName(for: tab)?.value
+        let calls = held.disk.calls.count
+        #expect(calls > 0)
+        for _ in 0..<3 { #expect(TabTitleFormatter.chipTitle(for: tab) == "widget") }
+        #expect(held.disk.calls.count == calls)
+        #expect(!held.disk.touchedTheMainThread)
+    }
+
+    @Test func chipTitleUsesTheFolderTitleOfItsOwnFolder() {
+        let tab = TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)
+        tab.setFolderTitle(FolderTitle(folder: "/Users/test/other", text: "other-name"))
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "app")
+        tab.setFolderTitle(FolderTitle(folder: folder, text: "widget"))
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "widget")
+        tab.runningCommandDisplayName = "vim"
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "vim")
+    }
+
+    @Test func aTabNamedByItsTitleAsksNoFolder() {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let held = HeldFolders()
+        let store = makeStore(held, defaults)
+        let tab = TabRuntime(titleOverride: "Mine", workingDirectory: folder, hostBridgeFactory: .disabled)
+        #expect(store.updateTabAutoName(for: tab) == nil)
+        tab.titleOverride = nil
+        tab.terminalTitle = "vim - notes.txt"
+        #expect(store.updateTabAutoName(for: tab) == nil)
+        #expect(held.disk.calls.isEmpty)
+    }
+
+    @Test func theOldTitleStaysWhileTheNewFolderIsRead() async {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        held.disk.addProject(folder, named: "widget")
+        held.disk.addProject("/Users/test/next", named: "gadget")
+        let store = makeStore(held, defaults)
+        let tab = TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)
+        await store.updateTabAutoName(for: tab)?.value
+
+        held.disk.hold("/Users/test/next")
+        let wait = store.applyReportedWorkingDirectory("/Users/test/next", to: tab)
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "widget")
+        #expect(await held.disk.started.next() == "/Users/test/next")
+        #expect(await held.clock.waitForSleepers(2))
+        await held.clock.advance(by: .seconds(1))
+        await wait?.value
+        // No answer: the folder's own name, not the old project's.
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "next")
+
+        held.disk.releaseAll()
+        #expect(await held.returned.next(where: { $0 == "/Users/test/next" }) != nil)
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "next")
+        store.applyReportedWorkingDirectory("/Users/test/next", to: tab)
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "gadget")
+    }
+
+    @Test func aNewTabInTheSameFolderHasItsTitleAtOnce() {
+        let source = TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)
+        source.setFolderTitle(FolderTitle(folder: folder, text: "widget"))
+        let pane = PaneRuntime(tabs: [source])
+        #expect(TabTitleFormatter.chipTitle(for: pane.addTab(inheritingCWDFrom: source)) == "widget")
+        let elsewhere = pane.addTab(inheritingCWDFrom: source, workingDirectory: "/Users/test/other")
+        #expect(TabTitleFormatter.chipTitle(for: elsewhere) == "other")
+    }
+}

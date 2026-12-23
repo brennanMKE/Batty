@@ -103,7 +103,7 @@ struct ProgramSessionChangeTests {
         },
     ]
 
-    @Test func eachFieldChangesTheRequestingSessionOnly() throws {
+    @Test func eachFieldChangesTheRequestingSessionOnly() async throws {
         let before = Look(mine)
         let others = Look(other)
         for one in Self.cases {
@@ -123,6 +123,7 @@ struct ProgramSessionChangeTests {
             #expect(question.action == .allow)
 
             try f.allow(tab)
+            await mine.nameRequest?.value
             var expected = before
             one.change(&expected)
             #expect(Look(mine) == expected, "\(one.args)")

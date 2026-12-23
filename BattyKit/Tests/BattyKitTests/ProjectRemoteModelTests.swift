@@ -317,7 +317,7 @@ struct ProjectRemoteValidatorTests {
     private func validate(_ project: Project, gateOpen: Bool, existing: Set<String> = []) -> ProjectEditorValidation {
         ProjectValidator.validate(
             project, others: [],
-            directoryExists: { existing.contains($0) },
+            presence: { existing.contains($0) ? .folder : .missing },
             imageState: { _ in .none },
             flags: FeatureFlags(sharedProjectImages: false),
             remoteGateOpen: gateOpen)
@@ -376,7 +376,7 @@ struct ProjectRemoteValidatorTests {
     private func looked(_ project: Project, gateOpen: Bool = true, viewsReadServers: Bool, existing: Set<String>) -> (result: ProjectEditorValidation, asked: [String]) {
         var asked: [String] = []
         let result = ProjectValidator.validate(
-            project, others: [], directoryExists: { asked.append($0); return existing.contains($0) }, imageState: { _ in .none },
+            project, others: [], presence: { asked.append($0); return existing.contains($0) ? .folder : .missing }, imageState: { _ in .none },
             flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: gateOpen, viewsReadServers: viewsReadServers)
         return (result, asked)
     }
@@ -457,7 +457,7 @@ struct ProjectRemoteCaptureTests {
 struct ProjectRemotePickerTests {
     private func card(servers: [RemoteServerRef]?, opensOn: ProjectOpensOn = .remote) -> ProjectPickerCard {
         let project = Project(name: "Batty", rootPath: "/Users/test/missing", remote: gordon, opensOn: opensOn)
-        return ProjectPickerModel(projects: [project], openProjectIDs: [], homeDirectory: "/Users/test", rootExists: { _ in false }, remoteServers: servers).cards[0]
+        return ProjectPickerModel(projects: [project], openProjectIDs: [], homeDirectory: "/Users/test", missingRoots: [project.rootPath], remoteServers: servers).cards[0]
     }
 
     @Test func remoteProjectCardSaysOpensOnServer() {

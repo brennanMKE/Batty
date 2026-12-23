@@ -52,7 +52,7 @@ final class SessionAppearanceSettleTests {
         cleanupURLs.append(dir)
         let cacheURL = dir.appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: cacheURL, debounce: .zero, homeDirectory: "/Users/test")
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         store.nameSuggester = nil
         store.symbolSuggester = nil
         store.preferences.set(false, forKey: SettingsPreference.autoNameWithAIKey)
@@ -92,6 +92,11 @@ final class SessionAppearanceSettleTests {
         let anchor = session.tree.root.firstLeafPane.tabs[0]
         anchor.terminal.configuration.workingDirectory = cwd
         store.handleWorkingDirectoryChange(forTabID: anchor.id)
+    }
+
+    /// For a folder that starts no timer: returns once it has said so.
+    private func ended(_ store: AppStateStore, _ session: SessionRuntime) async {
+        await store.appearanceSettleTasks[session.id]?.task.value
     }
 
     /// Fires the settle timer on the test clock and awaits the request.
@@ -401,11 +406,12 @@ final class SessionAppearanceSettleTests {
         #expect(fake.requests.first?.repositoryName == "gadget")
     }
 
-    @Test func plainFolderMakesNoRequest() throws {
+    @Test func plainFolderMakesNoRequest() async throws {
         let fake = FakeAppearanceSuggester(answer(.teal, .package))
         let (store, clock, _) = makeStore(fake)
         let session = store.sessions[0]
         move(session, to: try folder(["notes.txt"]), in: store)
+        await ended(store, session)
         expectNoSettle(store, clock, fake, session)
     }
 
@@ -477,6 +483,7 @@ final class SessionAppearanceSettleTests {
         try await settle(store, clock, session)
         #expect(!session.appearancePicked)
         move(session, to: sources, in: store)
+        await ended(store, session)
         #expect(store.appearanceSettleTasks[session.id] == nil)
         #expect(clock.pendingCount == 0)
         #expect(fake.requests.count == 1)
@@ -781,11 +788,66 @@ final class SessionAppearanceSettleTests {
         move(session, to: dir, in: store)
         #expect(store.appearanceSettleTasks[session.id] == nil)
         #expect(clock.pendingCount == 0)
-        let task = try #require(store.symbolSuggestionTasks[session.id]?.task)
-        await task.value
+        await session.symbolRequest?.value
+        await store.symbolSuggestionTasks[session.id]?.task.value
         #expect(symbols.requestedPaths == [dir])
         #expect(session.sessionSymbolName == ProjectSymbol.package.systemName)
         #expect(session.colorIndex == SessionColor.pink.rawValue)
         #expect(fake.requests.isEmpty)
+    }
+
+    // MARK: - A folder that doesn't answer (#1108)
+
+    private func heldStore(_ fake: FakeAppearanceSuggester) -> (AppStateStore, TestClock, HeldFolders) {
+        let held = HeldFolders()
+        let defaults = testDefaults.defaults
+        defaults.set(false, forKey: SettingsPreference.autoNameWithAIKey)
+        defaults.set(false, forKey: SettingsPreference.autoNameFromFilesKey)
+        defaults.set(true, forKey: SettingsPreference.autoAppearanceWithAIKey)
+        let store = AppStateStore(
+            nameCache: SessionNameCache(fileURL: nil, debounce: .zero, homeDirectory: "/Users/test"),
+            localFolders: held.folders,
+            preferences: defaults)
+        store.appearanceSuggester = fake
+        let clock = TestClock()
+        store.appearanceClock = clock
+        held.disk.addProject("/Users/test/app", named: "app")
+        return (store, clock, held)
+    }
+
+    @Test func theTenSecondsStartAfterTheFolderAnswers() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, nil))
+        let (store, clock, held) = heldStore(fake)
+        defer { held.disk.releaseAll() }
+        held.disk.hold("/Users/test/app")
+        let session = store.sessions[0]
+        move(session, to: "/Users/test/app", in: store)
+        #expect(await held.disk.started.next() == "/Users/test/app")
+        #expect(clock.pendingCount == 0)
+        held.disk.releaseAll()
+        try await settle(store, clock, session)
+        #expect(fake.requests.map(\.path) == ["/Users/test/app"])
+    }
+
+    @Test func aFolderThatDoesNotAnswerIsTriedAgainLater() async throws {
+        let fake = FakeAppearanceSuggester(answer(.teal, nil))
+        let (store, clock, held) = heldStore(fake)
+        defer { held.disk.releaseAll() }
+        held.disk.hold("/Users/test/app")
+        let session = store.sessions[0]
+        move(session, to: "/Users/test/app", in: store)
+        let task = try #require(store.appearanceSettleTasks[session.id]?.task)
+        #expect(await held.disk.started.next() != nil)
+        #expect(await held.clock.waitForSleepers(2))
+        await held.clock.advance(by: .seconds(1))
+        await task.value
+        expectNoSettle(store, clock, fake, session)
+        #expect(session.appearanceTriedFolders.isEmpty)
+
+        held.disk.releaseAll()
+        #expect(await held.returned.next() != nil)
+        move(session, to: "/Users/test/app", in: store)
+        try await settle(store, clock, session)
+        #expect(fake.requests.count == 1)
     }
 }

@@ -20,7 +20,7 @@ final class MultiWindowCWDNamingTests {
             .appendingPathComponent("batty-mw-naming-\(UUID().uuidString)")
             .appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: cacheURL, debounce: .zero)
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         return (store, cacheURL)
     }
 
@@ -205,7 +205,7 @@ final class MultiWindowCWDNamingTests {
             .appendingPathComponent("batty-mw-ai-\(UUID().uuidString)")
             .appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: cacheURL, debounce: .zero)
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         defer { try? FileManager.default.removeItem(at: cacheURL.deletingLastPathComponent()) }
 
         final class FixedSuggester: SessionNameSuggesting {
@@ -226,7 +226,7 @@ final class MultiWindowCWDNamingTests {
         // A path that won't match any cache/rules entry → AI fallback fires.
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/unique-path-\(UUID())"
         store.preferences.set(true, forKey: SettingsPreference.autoNameWithAIKey)
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
 
         // Await the in-flight task.
         if let inflight = store.nameSuggestionTasks[session.id] {

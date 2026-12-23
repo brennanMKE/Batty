@@ -318,7 +318,7 @@ struct RemoteProgramRequestTests {
 
     /// The server picks the folder its terminal reports, and Batty looks that path up on this Mac
     /// for the Session's name and look. No answer may show what it found.
-    @Test func aReportedFolderTellsNothingAboutThisMac() throws {
+    @Test func aReportedFolderTellsNothingAboutThisMac() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("batty-probe-\(UUID().uuidString)")
         let real = root.appendingPathComponent("HIDDEN-PACKAGE")
         try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
@@ -339,28 +339,28 @@ struct RemoteProgramRequestTests {
         let tab = remoteTab(title: "deploy")
         let mine = session([PaneRuntime(tabs: [first, tab])])
         let store = makeStore([mine])
-        func answers(afterReporting path: String, on reporter: TabRuntime) throws -> [Data] {
-            store.applyReportedWorkingDirectory(path, to: reporter)
+        func answers(afterReporting path: String, on reporter: TabRuntime) async throws -> [Data] {
+            await store.applyReportedWorkingDirectory(path, to: reporter)?.value
             // The remote Tab's own folder is the server's to know, so it is held the same.
             tab.workingDirectory = "/srv/app"
             return [try bytes(.list, store, tab), try bytes(.sessionInfo, store, tab)]
         }
 
         // Each `require` shows that the probe did reach this Mac's own state.
-        let baseline = try answers(afterReporting: missing, on: first)
+        let baseline = try await answers(afterReporting: missing, on: first)
         try #require(AppStateStore.isDefaultSessionTitle(mine.title))
         let plainColor = mine.colorIndex
         try #require(plainColor != SessionColor.teal.rawValue)
 
-        #expect(try answers(afterReporting: real.path, on: first) == baseline, "a project folder")
+        #expect(try await answers(afterReporting: real.path, on: first) == baseline, "a project folder")
         try #require(mine.title == "HIDDEN-PACKAGE")
-        #expect(try answers(afterReporting: named, on: first) == baseline, "a remembered name")
+        #expect(try await answers(afterReporting: named, on: first) == baseline, "a remembered name")
         try #require(mine.title == "HIDDEN-NAME")
-        #expect(try answers(afterReporting: symboled, on: first) == baseline, "a remembered symbol")
+        #expect(try await answers(afterReporting: symboled, on: first) == baseline, "a remembered symbol")
         try #require(mine.sessionSymbolName == "sailboat")
-        #expect(try answers(afterReporting: colored, on: first) == baseline, "a remembered color")
+        #expect(try await answers(afterReporting: colored, on: first) == baseline, "a remembered color")
         try #require(mine.colorIndex == SessionColor.teal.rawValue)
-        #expect(try answers(afterReporting: missing, on: first) == baseline, "a missing folder again")
+        #expect(try await answers(afterReporting: missing, on: first) == baseline, "a missing folder again")
 
         // The server's own reports reach none of it.
         let alone = remoteTab(title: "deploy")

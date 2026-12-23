@@ -6,13 +6,14 @@ import Testing
 
 @MainActor
 enum EditVerbsTestSupport {
-    static func makeStore(_ defaults: TestDefaults) -> AppStateStore {
+    static func makeStore(_ defaults: TestDefaults, localFolders: LocalFolders = .unhurried()) -> AppStateStore {
         let cacheURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("batty-edit-verbs-\(UUID().uuidString)")
             .appendingPathComponent("session-name-cache.json")
         defaults.defaults.set(true, forKey: ThemePreference.migrationDoneKey)
         return AppStateStore(
             nameCache: SessionNameCache(fileURL: cacheURL, debounce: .zero, homeDirectory: "/Users/test"),
+            localFolders: localFolders,
             preferences: defaults.defaults,
             reminderClock: TestClock(now: ReminderFixture.anchor),
             reminderCalendar: { ReminderFixture.calendar() })

@@ -968,12 +968,48 @@ extension AppStateStore {
     /// terminals only: view Panes keep the source they opened with, as
     /// remote Tabs do, until Read from or reopening the Project moves them.
     func refreshRemoteHomes() {
-        for session in windows.flatMap(\.sessions) {
-            guard let id = session.projectID, let saved = projectStore.project(id: id) else { continue }
+        updateRemoteHomes()
+        askForRemoteHomeFolders()
+    }
+
+    /// Asks for the folders the homes depend on. A changed answer, however
+    /// late, updates the homes through `folderPresenceChanged`.
+    /// `onlyUnknown` leaves out those that have an answer.
+    func askForRemoteHomeFolders(onlyUnknown: Bool = false) {
+        var limits: [String: Duration] = [:]
+        for (_, project) in remoteHomeProjects() { limits.merge(projectFolders(for: project), uniquingKeysWith: max) }
+        if onlyUnknown { limits = limits.filter { localFolders.keptPresence(of: $0.key) == nil } }
+        guard !limits.isEmpty else { return }
+        let folders = localFolders
+        remoteHomeFolderCheck = Task { _ = await folders.presence(of: limits) }
+    }
+
+    func folderPresenceChanged(_ path: String) {
+        guard remoteHomeFolders().contains(path) else { return }
+        updateRemoteHomes()
+        // A Project changed since the last question can name a new folder.
+        askForRemoteHomeFolders(onlyUnknown: true)
+    }
+
+    /// The folders on this Mac that the homes of the open Sessions depend on.
+    func remoteHomeFolders() -> Set<String> {
+        Set(remoteHomeProjects().flatMap { projectFolders(for: $0.project).keys })
+    }
+
+    private func remoteHomeProjects() -> [(session: SessionRuntime, project: Project)] {
+        let linked = windows.flatMap(\.sessions).filter { $0.projectID != nil }
+        return linked.compactMap { session in
+            guard let id = session.projectID, let saved = projectStore.project(id: id) else { return nil }
             let project = effectiveProject(saved, for: session)
-            guard project.opensRemotely else { continue }
+            return project.opensRemotely ? (session, project) : nil
+        }
+    }
+
+    /// Decides every open Session's home by what is known of the folders.
+    func updateRemoteHomes() {
+        for (session, project) in remoteHomeProjects() {
             let home: SessionRemoteHome?
-            if case .remote(let server, let root, let localRoot)? = try? projectOpenTarget(for: project) {
+            if case .remote(let server, let root, let localRoot)? = try? keptProjectOpenTarget(for: project) {
                 home = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
             } else {
                 home = nil

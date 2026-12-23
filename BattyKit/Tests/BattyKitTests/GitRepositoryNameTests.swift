@@ -61,7 +61,7 @@ struct GitRepositoryNameTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("gitdir: /somewhere/.git/worktrees/x\n".utf8).write(to: dir.appendingPathComponent(".git"))
-        #expect(GitRepositoryName.repositoryName(atFolder: dir.path) == nil)
+        #expect(GitRepositoryName.repositoryName(atFolder: dir.path, disk: .real) == nil)
     }
 
     @Test func readsFromGitDirectory() throws {
@@ -70,6 +70,6 @@ struct GitRepositoryNameTests {
         let git = dir.appendingPathComponent(".git")
         try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
         try Data(config([("origin", "git@host.example:owner/gadget.git")]).utf8).write(to: git.appendingPathComponent("config"))
-        #expect(GitRepositoryName.repositoryName(atFolder: dir.path) == "gadget")
+        #expect(GitRepositoryName.repositoryName(atFolder: dir.path, disk: .real) == "gadget")
     }
 }

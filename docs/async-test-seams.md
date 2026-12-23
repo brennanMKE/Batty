@@ -519,3 +519,18 @@ The test process, like the app, keeps SIGPIPE at its default, so one write to a 
 - Any fd that test or production code writes in-process gets `SIGPIPESuppression.apply(to:)` (`HostProtocol`). It sets `F_SETNOSIGPIPE`, which covers pipes and sockets, is harmless on a PTY master, and stays with the open file description across `dup` and fd passing. The write then fails with `EPIPE`.
 - Never change the process's SIGPIPE disposition in a test. A test that needs a non-default disposition to prove something uses another signal (`PTYShimTests/childSignalDispositionsAreDefault()` uses SIGVTALRM).
 - `SIGPIPEAuditTests` scans `Sources/` and `Tests/BattyKitTests/` and requires `SIGPIPESuppression.apply` within 8 lines of every `socketpair(` and `pipe(&`. Its allowlist names each exempt file with the reason. `FakePTYSpawner.suppressesSIGPIPE = false` leaves a fake master unprotected, to prove the code under test protects it.
+
+## 10. Folders that don't answer: `FolderDisk` and `HeldFolderDisk` (#1108)
+
+The app reads the user's folders only through `LocalFolders`, which runs `FolderDisk`'s closures on threads of their own (`FolderReads`). `HeldFolders` (`HeldFolderDisk.swift`) is the whole set for a test: a made-up disk, a `TestClock`, and `LocalFolders` over both.
+
+- `disk.hold(path)` makes every look at `path`, and at anything in it, wait until `release(path)` or `releaseAll()`. Release in a `defer`: the looks are real threads. On the main thread a held path isn't held, but the look is recorded, so `#expect(!disk.touchedTheMainThread)` fails instead of the test hanging.
+- `await disk.started.next()` is "the read has started", `await returned.next()` is "a read returned, in time or not, and its answer is kept".
+- To let a wait run out: `await clock.waitForSleepers(n)`, then `clock.advance(by: .seconds(1))`. `n` is one per caller plus one for each running read.
+- What a report leaves waiting is returned: `await store.handleWorkingDirectoryChange(forTabID: id)?.value`. A test that asserts that nothing happened awaits it first. A remembered name must apply without an await.
+- A test on real temporary folders passes `localFolders: .unhurried()`, the real disk without a time limit, so a busy machine can't make a folder look dead.
+- Limits run by `uptime`: `clock.sleepMac(for:)` ends the clock's sleeps, but the waits start again for the time that is left. Await `waitForSleepers` before the next `advance`.
+
+## 11. No real alert, sheet or panel (#1109, #1167)
+
+`ModalAlert.run` shows nothing in a test process and records an issue in the running test, so a test that reaches one by accident fails instead of covering the user's screen. It finds the function that records it by name (`Support/ModalAlertGuard.swift`), so this also holds under `swift test`. Other code that shows a sheet or panel asks `ModalAlert.mayShow` first, as `ProjectOpenPresenter.folderPanel` does. A test passes `runModal` to stand in for the loop, and `ModalLoopProbe` tells whether the main queue runs meanwhile. Await `store.projectOpenTask` before a test removes its folders, or its open fails and ends here.

@@ -480,7 +480,7 @@ struct ProjectEditorPanelTests {
         #expect(f.model.draft?.name == "Unsaved Edit")
     }
 
-    @Test func theFolderChooserAppliesToTheTabItWasOpenedFor() throws {
+    @Test func theFolderChooserAppliesToTheTabItWasOpenedFor() async throws {
         let f = try QuitFixture()
         let recorder = Recorder()
         let inside = f.base.appendingPathComponent("root/web")
@@ -491,12 +491,13 @@ struct ProjectEditorPanelTests {
         #expect(recorder.windows == [editor])
         #expect(f.model.selectedPane?.tabs[0].workingDirectory != "web", "nothing applies before the panel completes")
         recorder.completions[0](inside)
+        await f.model.folderChoice?.value
 
         #expect(f.model.selectedPane?.tabs[0].workingDirectory == "web")
         #expect(f.model.saveError == nil)
     }
 
-    @Test func theFolderChooserAppliesToTheRepositoryOfAGitStatusPane() throws {
+    @Test func theFolderChooserAppliesToTheRepositoryOfAGitStatusPane() async throws {
         let f = try QuitFixture()
         let recorder = Recorder()
         let inside = f.base.appendingPathComponent("root/repo")
@@ -506,17 +507,19 @@ struct ProjectEditorPanelTests {
 
         ProjectEditorPanels.chooseFolder(for: f.model, tab: nil, window: window(), present: recorder.presenter)
         recorder.completions[0](inside)
+        await f.model.folderChoice?.value
 
         #expect(f.model.selectedPane?.repositoryPath == "repo")
     }
 
-    @Test func aFolderOutsideTheRootIsRefusedAndAppliesNothing() throws {
+    @Test func aFolderOutsideTheRootIsRefusedAndAppliesNothing() async throws {
         let f = try QuitFixture()
         let recorder = Recorder()
         let before = f.model.selectedPane?.tabs[0].workingDirectory
 
         ProjectEditorPanels.chooseFolder(for: f.model, tab: 0, window: window(), present: recorder.presenter)
         recorder.completions[0](f.base)
+        await f.model.folderChoice?.value
 
         #expect(f.model.saveError != nil)
         #expect(f.model.selectedPane?.tabs[0].workingDirectory == before)

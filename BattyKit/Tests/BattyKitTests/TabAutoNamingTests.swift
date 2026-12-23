@@ -36,7 +36,7 @@ final class TabAutoNamingTests {
             .appendingPathComponent("batty-tab-ai-naming-\(UUID().uuidString)")
             .appendingPathComponent("session-name-cache.json")
         let cache = SessionNameCache(fileURL: cacheURL, debounce: .zero, homeDirectory: "/Users/test")
-        let store = AppStateStore(nameCache: cache, preferences: testDefaults.defaults)
+        let store = AppStateStore(nameCache: cache, localFolders: .unhurried(), preferences: testDefaults.defaults)
         store.nameSuggester = suggester
         store.preferences.set(true, forKey: SettingsPreference.autoNameWithAIKey)
         return (store, cacheURL)
@@ -196,7 +196,7 @@ final class TabAutoNamingTests {
         let session = store.sessions[0]
         let anchorTab = session.tree.root.firstLeafPane.tabs[0]
         anchorTab.terminal.configuration.workingDirectory = "/Users/test/shared-folder"
-        store.handleWorkingDirectoryChange(forTabID: anchorTab.id)
+        await store.handleWorkingDirectoryChange(forTabID: anchorTab.id)?.value
         if let inflight = store.nameSuggestionTasks[session.id] {
             await inflight.task.value
         }

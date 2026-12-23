@@ -16,7 +16,7 @@ enum TabCloseOutcome: Equatable {
 /// `background apply` verbs. Each runs from an XPC request, so its writes
 /// are event-origin and go through the same mutators the GUI uses.
 extension AppStateStore {
-    func sessionRenameForXPC(_ request: SessionRenameRequest) -> CLIOutcome<SessionEditReply> {
+    func sessionRenameForXPC(_ request: SessionRenameRequest) async -> CLIOutcome<SessionEditReply> {
         guard let id = request.sessionID ?? focusedSessionIDFallback(), let session = session(id: id) else {
             return .failure("unknown session id")
         }
@@ -25,7 +25,8 @@ extension AppStateStore {
             guard !trimmed.isEmpty else { return .failure("the name can't be empty") }
             renameSession(id: id, to: trimmed)
         } else {
-            clearSessionName(id: id)
+            // The reply names the Session, so it waits for the folder.
+            await clearSessionName(id: id)?.value
         }
         return .success(editReply(for: session))
     }
@@ -134,6 +135,13 @@ extension AppStateStore {
         }
         renameTab(tab, to: request.title)
         return .success(TabRenameReply(tabID: id, title: TabTitleFormatter.chipTitle(for: tab)))
+    }
+
+    /// The reply to a cleared title, sent once the folder has named the Tab.
+    func settledTabRename(_ reply: TabRenameReply) async -> TabRenameReply {
+        await settleFolderTitles()
+        guard let tab = tabRuntime(id: reply.tabID) else { return reply }
+        return TabRenameReply(tabID: reply.tabID, title: TabTitleFormatter.chipTitle(for: tab))
     }
 
     func closeTabForXPC(id: UUID, force: Bool = false) -> TabCloseOutcome {

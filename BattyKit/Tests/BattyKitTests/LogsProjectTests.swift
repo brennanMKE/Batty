@@ -288,18 +288,18 @@ struct LogsProjectTests {
         defer { cleanUp() }
         let root = try makeRoot()
         let candidate = project(root: root.path, panes: [.terminal(), ProjectPane(kind: .logs, logPredicate: "eventMessage CONTAINS \"x\"", logLevel: "debug")])
-        let result = ProjectValidator.validate(candidate, others: [], directoryExists: { _ in true }, imageState: { _ in .usable }, flags: Self.on)
+        let result = ProjectValidator.validate(candidate, others: [], presence: { _ in .folder }, imageState: { _ in .usable }, flags: Self.on)
         #expect(result.warnings[.logPredicate(slot: 1)] == "The Logs Pane opens waiting for a valid predicate.")
         #expect(result.errors.isEmpty)
         let valid = project(root: root.path, panes: [.terminal(), logsPane()])
-        #expect(ProjectValidator.validate(valid, others: [], directoryExists: { _ in true }, imageState: { _ in .usable }, flags: Self.on).warnings[.logPredicate(slot: 1)] == nil)
+        #expect(ProjectValidator.validate(valid, others: [], presence: { _ in .folder }, imageState: { _ in .usable }, flags: Self.on).warnings[.logPredicate(slot: 1)] == nil)
     }
 
     @Test func anInvalidPredicateDoesNotWarnWithTheFlagOff() throws {
         defer { cleanUp() }
         let root = try makeRoot()
         let candidate = project(root: root.path, panes: [.terminal(), ProjectPane(kind: .logs, logPredicate: "eventMessage CONTAINS \"x\"", logLevel: "debug")])
-        let result = ProjectValidator.validate(candidate, others: [], directoryExists: { _ in true }, imageState: { _ in .usable }, flags: Self.off)
+        let result = ProjectValidator.validate(candidate, others: [], presence: { _ in .folder }, imageState: { _ in .usable }, flags: Self.off)
         #expect(result.warnings[.logPredicate(slot: 1)] == nil)
         #expect(result.errors.isEmpty)
     }
@@ -334,9 +334,9 @@ struct LogsProjectTests {
 
     @Test func pickerThumbnailDrawsAStoredLogsSlotAsUnavailableWithTheFlagOff() throws {
         let stored = project(root: "/tmp/logs", panes: [.terminal(), logsPane()])
-        let off = ProjectPickerModel(projects: [stored], openProjectIDs: [], homeDirectory: "/Users/test", flags: Self.off, rootExists: { _ in true })
+        let off = ProjectPickerModel(projects: [stored], openProjectIDs: [], homeDirectory: "/Users/test", flags: Self.off)
         #expect(try #require(off.cards.first).slots.map(\.kind) == [.terminal, .unavailable])
-        let on = ProjectPickerModel(projects: [stored], openProjectIDs: [], homeDirectory: "/Users/test", flags: Self.on, rootExists: { _ in true })
+        let on = ProjectPickerModel(projects: [stored], openProjectIDs: [], homeDirectory: "/Users/test", flags: Self.on)
         #expect(try #require(on.cards.first).slots.map(\.kind) == [.terminal, .logs])
     }
 }

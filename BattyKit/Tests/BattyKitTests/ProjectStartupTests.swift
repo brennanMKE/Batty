@@ -78,9 +78,10 @@ private final class Fixture {
         try? FileManager.default.removeItem(at: root.deletingLastPathComponent())
     }
 
-    func store() -> AppStateStore {
+    func store(folders: LocalFolders = .unhurried()) -> AppStateStore {
         let store = AppStateStore(
             nameCache: SessionNameCache(fileURL: root.deletingLastPathComponent().appendingPathComponent("cache.json")),
+            localFolders: folders,
             projectsFileURL: projectsFile
         )
         let box = sinks
@@ -474,6 +475,7 @@ struct ProjectStartupOpenTests {
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try result?.get().session)
         #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
@@ -492,6 +494,7 @@ struct ProjectStartupOpenTests {
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try result?.get().session)
         #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
@@ -510,6 +513,7 @@ struct ProjectStartupOpenTests {
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
 
         #expect(result == nil)
         #expect(store.windows.flatMap(\.sessions).count == sessionsBefore)
@@ -530,18 +534,164 @@ struct ProjectStartupOpenTests {
 
     /// Not paired, no key of this Mac known, and the server's folder is here:
     /// the Project opens on this Mac, so the row must not name the server.
-    @Test func aServersProjectThatOpensHereShowsThisMacsFolder() throws {
+    @Test func aServersProjectThatOpensHereShowsThisMacsFolder() async throws {
         let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [])
         defer { f.tearDown() }
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         f.store.requestOpenProject(id: f.project.id, completion: { result = $0 })
+        await awaitTaskBounded(f.store.projectOpenTask)
         let request = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
         #expect(request.rows.map(\.folder) == [ProjectPickerModel.abbreviate(path: f.localRoot.path, homeDirectory: NSHomeDirectory())])
 
         f.store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
+        await awaitTaskBounded(f.store.projectOpenTask)
         let tab = try #require(try result?.get().session.tree.allPanes.first?.tabs.first)
         #expect(!tab.isRemote)
         #expect(tab.workingDirectory == f.localRoot.path)
+    }
+
+    /// The folder with the server's path decides which computer is named, so
+    /// the sheet waits for it, and can be withdrawn meanwhile.
+    @Test func theSheetWaitsForTheFolderThatDecidesThePlace() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [], localFolders: held.folders)
+        defer { f.tearDown() }
+        held.disk.hold(f.localRoot.path)
+        let window = try #require(f.store.defaultTargetWindow())
+        var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
+        let withdrawn = try #require(f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) }))
+        let first = f.store.projectOpenTask
+        #expect(await held.disk.started.next() == f.localRoot.path)
+        #expect(window.pendingStartupTrusts.isEmpty)
+        f.store.cancelStartupTrust(requestID: withdrawn)
+        #expect(throws: ProjectOpenError.cancelled) { _ = try #require(results.first).get() }
+
+        let asked = f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) })
+        held.disk.makeEveryFolderExist()
+        held.disk.releaseAll()
+        await awaitTaskBounded(first)
+        await awaitTaskBounded(f.store.projectOpenTask)
+        #expect(window.pendingStartupTrusts.map(\.id) == [asked])
+        #expect(window.pendingStartupTrusts.first?.rows.map(\.folder) == [ProjectPickerModel.abbreviate(path: f.localRoot.path, homeDirectory: NSHomeDirectory())])
+        #expect(!held.disk.touchedTheMainThread)
+    }
+
+    @Test func aSecondClickJoinsTheRequestThatWaitsForItsSheet() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [], localFolders: held.folders)
+        defer { f.tearDown() }
+        held.disk.makeEveryFolderExist()
+        held.disk.hold(f.localRoot.path)
+        let window = try #require(f.store.defaultTargetWindow())
+        var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
+        let first = f.store.requestOpenProject(id: f.project.id, mode: .openNew, completion: { results.append($0) })
+        let waiting = f.store.projectOpenTask
+        #expect(await held.disk.started.next() == f.localRoot.path)
+        #expect(f.store.requestOpenProject(id: f.project.id, mode: .openNew, completion: { results.append($0) }) == first)
+        let other = f.store.requestOpenProject(id: f.project.id, completion: { _ in })
+        #expect(other != first, "another mode is another request")
+        let cli = f.store.requestOpenProject(id: f.project.id, mode: .openNew, fromCli: true, completion: { _ in })
+        #expect(cli != first, "the CLI withdraws its own")
+        for id in [other, cli].compactMap({ $0 }) { f.store.cancelStartupTrust(requestID: id) }
+
+        held.disk.releaseAll()
+        await awaitTaskBounded(waiting)
+        await awaitTaskBounded(f.store.projectOpenTask)
+        #expect(window.pendingStartupTrusts.map(\.id) == [first].compactMap { $0 })
+        f.store.resolveStartupTrust(requestID: try #require(first), choice: .run(rememberApproval: false))
+        await awaitTaskBounded(f.store.projectOpenTask)
+        #expect(try results.map { try $0.get().session.id }.count == 2, "both callers get the answer")
+        #expect(Set(try results.map { try $0.get().session.id }).count == 1)
+        #expect(f.store.windows.flatMap(\.sessions).filter { $0.projectID == f.project.id }.count == 1)
+    }
+
+    @Test func commandsChangedBeforeTheSheetIsUpAreTheOnesItShows() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [], localFolders: held.folders)
+        defer { f.tearDown() }
+        held.disk.makeEveryFolderExist()
+        held.disk.hold(f.localRoot.path)
+        let window = try #require(f.store.defaultTargetWindow())
+        var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
+        let asked = f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) })
+        let waiting = f.store.projectOpenTask
+        #expect(await held.disk.started.next() == f.localRoot.path)
+        var edited = try #require(f.store.projectStore.project(id: f.project.id))
+        var panes = edited.layout.panes
+        panes[0].tabs[0].startupCommand = "make install"
+        edited.layout.root = edited.layout.root.withPanes(panes)
+        try f.store.projectStore.upsert(edited)
+
+        held.disk.releaseAll()
+        await awaitTaskBounded(waiting)
+        // The question asked again for the changed Project.
+        await awaitTaskBounded(f.store.projectOpenTask)
+        #expect(window.pendingStartupTrusts.map(\.id) == [asked].compactMap { $0 }, "one sheet, under the id the caller has")
+        #expect(window.pendingStartupTrusts.first?.rows.map(\.command) == ["make install"])
+        #expect(window.pendingStartupTrusts.first?.commandsHash == edited.startupCommandsHash)
+        #expect(results.isEmpty)
+    }
+
+    @Test func aProjectDeletedBeforeTheSheetIsUpFailsOnce() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [], localFolders: held.folders)
+        defer { f.tearDown() }
+        held.disk.hold(f.localRoot.path)
+        var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
+        f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) })
+        let waiting = f.store.projectOpenTask
+        #expect(await held.disk.started.next() == f.localRoot.path)
+        try f.store.projectStore.delete(id: f.project.id)
+        held.disk.releaseAll()
+        await awaitTaskBounded(waiting)
+        #expect(results.count == 1)
+        #expect(throws: ProjectOpenError.unknownProject(f.project.id)) { _ = try #require(results.first).get() }
+        #expect(f.store.defaultTargetWindow()?.pendingStartupTrusts.isEmpty == true)
+    }
+
+    /// It didn't answer for the sheet, which then names the server, but does
+    /// when the Project opens.
+    @Test func aPlaceThatChangesAfterTheSheetAsksAgain() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [], localFolders: held.folders)
+        defer { f.tearDown() }
+        let window = try #require(f.store.defaultTargetWindow())
+        var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
+        f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) })
+        await awaitTaskBounded(f.store.projectOpenTask)
+        let first = try #require(window.pendingStartupTrusts.first)
+        #expect(first.rows.first?.folder.hasPrefix("gordon") == true)
+
+        held.disk.makeEveryFolderExist()
+        f.store.resolveStartupTrust(requestID: first.id, choice: .run(rememberApproval: true))
+        // The open, and then the question it asked again.
+        let opening = f.store.projectOpenTask
+        await awaitTaskBounded(opening)
+        await awaitTaskBounded(f.store.projectOpenTask)
+        #expect(results.isEmpty && f.store.openProjectIDs.isEmpty)
+        #expect(f.store.projectStore.project(id: f.project.id)?.approvedCommandsHash == nil)
+        let second = try #require(window.pendingStartupTrusts.first)
+        #expect(second.rows.map(\.folder) == [ProjectPickerModel.abbreviate(path: f.localRoot.path, homeDirectory: NSHomeDirectory())])
+
+        f.store.resolveStartupTrust(requestID: second.id, choice: .run(rememberApproval: false))
+        await awaitTaskBounded(f.store.projectOpenTask)
+        let session = try #require(results.first).get().session
+        #expect(session.tree.allPanes.flatMap(\.tabs).allSatisfy { !$0.isRemote })
+    }
+
+    /// A paired server's sheet depends on no folder here.
+    @Test func aPairedServersSheetWaitsForNothing() throws {
+        let held = HeldFolders()
+        let f = try RemoteProjectFixture(startupCommand: "make", remoteRootIsTheLocalRoot: true, localFolders: held.folders)
+        defer { f.tearDown() }
+        f.store.requestOpenProject(id: f.project.id, completion: { _ in })
+        #expect(f.store.defaultTargetWindow()?.pendingStartupTrusts.count == 1)
+        #expect(held.disk.calls.isEmpty)
     }
 
     @Test func aOneTimeOpenOnAServerShowsThatServersFolder() throws {
@@ -569,10 +719,12 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(project)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         let request = try #require(window.pendingStartupTrusts.first)
 
         store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: true))
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try result?.get().session)
         #expect(window.pendingStartupTrusts.isEmpty)
@@ -584,6 +736,7 @@ struct ProjectStartupOpenTests {
 
         var again: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, mode: .openNew, completion: { again = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         _ = try #require(try again?.get())
         #expect(window.pendingStartupTrusts.isEmpty)
     }
@@ -596,6 +749,7 @@ struct ProjectStartupOpenTests {
         let opened = Date(timeIntervalSince1970: 1_900_000_000)
         store.projectUsageClock = { opened }
         store.requestOpenProject(id: project.id, completion: { _ in })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         let request = try #require(window.pendingStartupTrusts.first)
         var edited = project
@@ -603,6 +757,7 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(edited)
 
         store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: true))
+        await awaitTaskBounded(store.projectOpenTask)
 
         let stored = try #require(store.projectStore.project(id: project.id))
         #expect(stored.color == .cyan)
@@ -617,11 +772,13 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(project)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
 
         store.resolveStartupTrust(
             requestID: try #require(window.pendingStartupTrusts.first).id,
             choice: .run(rememberApproval: false))
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try result?.get().session)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == nil)
@@ -638,11 +795,13 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(project)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
 
         store.resolveStartupTrust(
             requestID: try #require(window.pendingStartupTrusts.first).id,
             choice: .openWithoutRunning)
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try result?.get().session)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == "stale")
@@ -660,6 +819,7 @@ struct ProjectStartupOpenTests {
         let sessionsBefore = store.windows.flatMap(\.sessions).count
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
 
         store.cancelStartupTrust(requestID: try #require(window.pendingStartupTrusts.first).id)
@@ -681,6 +841,7 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(edited)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
 
         #expect(try result?.get().wasCreated == false)
         #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
@@ -701,6 +862,7 @@ struct ProjectStartupOpenTests {
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let panes = try #require(try result?.get().session).tree.allPanes
         for pane in panes { for tab in pane.tabs { reportOwnFolder(tab) } }
 
@@ -720,6 +882,7 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(project)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         #expect(window.pendingStartupTrusts.count == 1)
 
@@ -738,6 +901,7 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(project)
         var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
         store.requestOpenProject(id: project.id, completion: { results.append($0) })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         let original = try #require(window.pendingStartupTrusts.first)
 
@@ -747,6 +911,7 @@ struct ProjectStartupOpenTests {
         ])))
         try store.projectStore.upsert(edited)
         store.resolveStartupTrust(requestID: original.id, choice: .run(rememberApproval: true))
+        await awaitTaskBounded(store.projectOpenTask)
 
         #expect(results.isEmpty)
         let renewed = try #require(window.pendingStartupTrusts.first)
@@ -771,6 +936,7 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(project)
         var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
         store.requestOpenProject(id: project.id, completion: { results.append($0) })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         let original = try #require(window.pendingStartupTrusts.first)
 
@@ -778,6 +944,7 @@ struct ProjectStartupOpenTests {
         edited.runStartupCommandsOnOpen = false
         try store.projectStore.upsert(edited)
         store.resolveStartupTrust(requestID: original.id, choice: .run(rememberApproval: true))
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try results.first?.get().session)
         #expect(window.pendingStartupTrusts.isEmpty)
@@ -793,12 +960,15 @@ struct ProjectStartupOpenTests {
         try store.projectStore.upsert(project)
         var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
         store.requestOpenProject(id: project.id, completion: { results.append($0) })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         let request = try #require(window.pendingStartupTrusts.first)
 
         store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
+        await awaitTaskBounded(store.projectOpenTask)
         let sessionsAfterFirst = store.windows.flatMap(\.sessions).count
         store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
+        await awaitTaskBounded(store.projectOpenTask)
         store.cancelStartupTrust(requestID: request.id)
 
         #expect(results.count == 1)
@@ -818,6 +988,7 @@ struct ProjectStartupOpenTests {
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try result?.get().session)
         let tabs = session.tree.allPanes[0].tabs
@@ -1110,6 +1281,7 @@ struct ProjectStartupReadinessOpenTests {
         try store.projectStore.upsert(project)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let session = try #require(try result?.get().session)
         let tab = session.tree.allPanes[0].tabs[0]
         #expect(fixture.clock.pendingCount == 0)
@@ -1129,6 +1301,7 @@ struct ProjectStartupReadinessOpenTests {
         try store.projectStore.upsert(project)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let session = try #require(try result?.get().session)
         let tab = session.tree.allPanes[0].tabs[0]
 
@@ -1145,9 +1318,11 @@ struct ProjectStartupReadinessOpenTests {
         try store.projectStore.upsert(project)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         let request = try #require(window.pendingStartupTrusts.first)
         store.resolveStartupTrust(requestID: request.id, choice: .openWithoutRunning)
+        await awaitTaskBounded(store.projectOpenTask)
         let session = try #require(try result?.get().session)
         let tab = session.tree.allPanes[0].tabs[0]
 
@@ -1191,7 +1366,7 @@ struct ProjectStartupOneOffServerTests {
             == ProjectStartupOutcome(runCommands: true, hashToStore: effective.startupCommandsHash))
     }
 
-    @Test func oneOffOnTheSavedServerUsesTheStoredApproval() throws {
+    @Test func oneOffOnTheSavedServerUsesTheStoredApproval() async throws {
         let fixture = try Fixture()
         let store = fixture.store()
         var project = fixture.project()
@@ -1206,12 +1381,13 @@ struct ProjectStartupOneOffServerTests {
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, onServer: server, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
         let session = try #require(try result?.get().session)
         #expect(session.remoteOverride == nil)
     }
 
-    @Test func trustRequestForAOneOffCannotRemember() throws {
+    @Test func trustRequestForAOneOffCannotRemember() async throws {
         let fixture = try Fixture()
         let store = fixture.store()
         var project = fixture.project()
@@ -1219,16 +1395,18 @@ struct ProjectStartupOneOffServerTests {
         try store.projectStore.upsert(project)
 
         store.requestOpenProject(id: project.id, onServer: server, completion: { _ in })
+        await awaitTaskBounded(store.projectOpenTask)
         let request = try #require(store.defaultTargetWindow()?.pendingStartupTrusts.first)
         #expect(!request.canRemember)
         #expect(request.serverName == "rimu")
         #expect(request.commandsHash == project.opening(on: server).startupCommandsHash)
 
         store.requestOpenProject(id: project.id, mode: .openNew, completion: { _ in })
+        await awaitTaskBounded(store.projectOpenTask)
         #expect(store.defaultTargetWindow()?.pendingStartupTrusts.count == 1, "the plain open is approved and asks nothing")
     }
 
-    @Test func resolvingAOneOffTrustLeavesApprovedHashUnchanged() throws {
+    @Test func resolvingAOneOffTrustLeavesApprovedHashUnchanged() async throws {
         let fixture = try Fixture()
         let store = fixture.store()
         var project = fixture.project()
@@ -1238,9 +1416,11 @@ struct ProjectStartupOneOffServerTests {
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, onServer: server, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let window = try #require(store.defaultTargetWindow())
         let request = try #require(window.pendingStartupTrusts.first)
         store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: true))
+        await awaitTaskBounded(store.projectOpenTask)
 
         let session = try #require(try result?.get().session)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == approved)
@@ -1257,20 +1437,22 @@ struct ProjectStartupFolderTests {
     private static let command = ProjectTab(title: "web", workingDirectory: "web", startupCommand: "rm -rf dist")
 
     /// Opens `project` approved, or answers its sheet.
-    private func open(_ project: Project, in store: AppStateStore, approval: Approval = .remembered) throws -> [TabRuntime] {
+    private func open(_ project: Project, in store: AppStateStore, approval: Approval = .remembered) async throws -> [TabRuntime] {
         var project = project
         if approval == .remembered { project.approvedCommandsHash = project.startupCommandsHash }
         try store.projectStore.upsert(project)
-        return try reopen(project, in: store, approval: approval)
+        return try await reopen(project, in: store, approval: approval)
     }
 
-    private func reopen(_ project: Project, in store: AppStateStore, approval: Approval = .remembered) throws -> [TabRuntime] {
+    private func reopen(_ project: Project, in store: AppStateStore, approval: Approval = .remembered) async throws -> [TabRuntime] {
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, mode: .openNew, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
         let requests = store.windows.flatMap(\.pendingStartupTrusts)
         #expect(requests.count == (approval == .answered ? 1 : 0))
         if let request = requests.first {
             store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: true))
+            await awaitTaskBounded(store.projectOpenTask)
         }
         return try #require(try result?.get().session).tree.allPanes.flatMap(\.tabs)
     }
@@ -1284,7 +1466,7 @@ struct ProjectStartupFolderTests {
         let fixture = try Fixture()
         let store = fixture.store()
         let project = fixture.project(tabs: [Self.command])
-        let tab = try #require(try open(project, in: store, approval: approval).first)
+        let tab = try #require(try await open(project, in: store, approval: approval).first)
 
         report(fixture.root.path, on: tab)
         #expect(await drainMainQueue())
@@ -1297,7 +1479,7 @@ struct ProjectStartupFolderTests {
     @Test func aCommandDoesNotRunWhenItsFolderIsAFile() async throws {
         let fixture = try Fixture()
         try Data().write(to: fixture.root.appendingPathComponent("web"))
-        let tab = try #require(try open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
+        let tab = try #require(try await open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
 
         report(fixture.root.path, on: tab)
         #expect(await drainMainQueue())
@@ -1311,7 +1493,7 @@ struct ProjectStartupFolderTests {
         try FileManager.default.createDirectory(
             at: fixture.root.deletingLastPathComponent().appendingPathComponent("other"), withIntermediateDirectories: true)
         let project = fixture.project(tabs: [ProjectTab(workingDirectory: folder, startupCommand: "rm -rf dist")])
-        let tab = try #require(try open(project, in: fixture.store()).first)
+        let tab = try #require(try await open(project, in: fixture.store()).first)
 
         report(fixture.root.path, on: tab)
         #expect(await drainMainQueue())
@@ -1328,7 +1510,7 @@ struct ProjectStartupFolderTests {
         await f.directory.refreshLocalServerKeys()
         let sinks = SinkBox()
         f.store.startupInputSinkFactory = { sinks.sink(for: $0.id) }
-        let tabs = try open(f.project, in: f.store)
+        let tabs = try await open(f.project, in: f.store)
         try #require(tabs.count == 2)
         #expect(tabs.allSatisfy { !$0.isRemote })
 
@@ -1348,9 +1530,9 @@ struct ProjectStartupFolderTests {
         #expect(await drainMainQueue())
     }
 
-    private func openInSrc(_ fixture: Fixture, in store: AppStateStore? = nil) throws -> TabRuntime {
+    private func openInSrc(_ fixture: Fixture, in store: AppStateStore? = nil) async throws -> TabRuntime {
         let project = fixture.project(tabs: [ProjectTab(workingDirectory: "src", startupCommand: "rm -rf dist")])
-        return try #require(try open(project, in: store ?? fixture.store()).first)
+        return try #require(try await open(project, in: store ?? fixture.store()).first)
     }
 
     /// `/` and the home folder are where a refused shell lands; the third is
@@ -1358,7 +1540,7 @@ struct ProjectStartupFolderTests {
     @Test(arguments: ["/", NSHomeDirectory(), "/work/last"], [false, true])
     func aShellThatCouldNotEnterItsFolderRunsNothing(reported: String, afterTheDeadline: Bool) async throws {
         let fixture = try Fixture()
-        let tab = try openInSrc(fixture)
+        let tab = try await openInSrc(fixture)
         #expect(tab.startupCommandNotRun == nil)
         try FileManager.default.removeItem(at: fixture.root.appendingPathComponent("src"))
         if afterTheDeadline {
@@ -1381,7 +1563,7 @@ struct ProjectStartupFolderTests {
 
     @Test func aShellThatChangedFolderItselfRunsNothing() async throws {
         let fixture = try Fixture()
-        let tab = try openInSrc(fixture)
+        let tab = try await openInSrc(fixture)
         await firstReport(fixture.root.path, on: tab)
         #expect(typed(in: tab, fixture).isEmpty)
         #expect(tab.startupCommandNotRun?.folder.problem == .shellElsewhere(fixture.root.path))
@@ -1398,9 +1580,9 @@ struct ProjectStartupFolderTests {
         #expect(real != src.path, "the fixture's folder has two spellings, /var and /private/var")
         let store = fixture.store()
         let project = fixture.project(tabs: [ProjectTab(workingDirectory: "src", startupCommand: "rm -rf dist")])
-        _ = try open(project, in: store)
+        _ = try await open(project, in: store)
         for spelling in [src.path + "/", link.path, real] {
-            let tab = try #require(try reopen(project, in: store).first)
+            let tab = try #require(try await reopen(project, in: store).first)
             await firstReport(spelling, on: tab)
             #expect(typed(in: tab, fixture) == ["paste:rm -rf dist", "return"], "\(spelling)")
             #expect(tab.startupCommandNotRun == nil)
@@ -1416,44 +1598,49 @@ struct ProjectStartupFolderTests {
         #expect(sink.events == ["paste:make", "return"])
     }
 
-    /// A look that is held as a dead share would hold it.
-    private nonisolated final class HeldLook: Sendable {
-        private let gate = DispatchSemaphore(value: 0)
-        private let looks = AsyncStream.makeStream(of: Bool.self)
+    /// `/link` leads to the fixture's `src`, on a disk that is held as a dead
+    /// share would be.
+    private struct HeldLink {
+        let disk = HeldFolderDisk()
+        let folders: LocalFolders
+        let returned = AsyncMailbox<String>()
 
-        var look: SameFolder.Look {
-            { [self] _, _ in
-                looks.continuation.yield(Thread.isMainThread)
-                gate.wait()
-                return true
-            }
+        init(_ fixture: Fixture) {
+            let root = fixture.root.path
+            disk.addFolder(root)
+            disk.addFolder(root + "/src")
+            disk.addLink("/link", to: root + "/src")
+            disk.hold("/link")
+            let reads = FolderReads(clock: fixture.clock)
+            reads.onReturn = { [returned] in returned.put($0) }
+            folders = LocalFolders(disk: disk.disk, reads: reads)
         }
 
-        /// Once a look has begun: whether it is on the main thread.
-        func begunOnMain() async -> Bool {
-            for await isMain in looks.stream { return isMain }
-            return true
+        /// Reports `/link`, and returns once its look is held and the Tab's
+        /// own folder has answered.
+        func reportLink(on tab: TabRuntime, _ fixture: Fixture) async {
+            while returned.buffered.count > 0 { _ = await returned.next() }
+            report("/link", on: tab)
+            #expect(await disk.started.next() == "/link")
+            #expect(await returned.next() == fixture.root.path + "/src")
         }
-
-        func release() { gate.signal() }
     }
 
     @Test func nothingIsTypedUntilTheDiskAnswers() async throws {
         let fixture = try Fixture()
-        let store = fixture.store()
-        let held = HeldLook()
-        store.startupFolderLook = held.look
-        let tab = try openInSrc(fixture, in: store)
-        report("/link", on: tab)
-        let onMain = await awaitMainQueueBoundedValue { await held.begunOnMain() }
-        #expect(onMain == false)
+        let held = HeldLink(fixture)
+        defer { held.disk.releaseAll() }
+        let store = fixture.store(folders: held.folders)
+        let tab = try await openInSrc(fixture, in: store)
+        await held.reportLink(on: tab, fixture)
+        #expect(!held.disk.touchedTheMainThread)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
         #expect(tab.startupCommandNotRun == nil)
 
         report("/link", on: tab)
         let check = tab.terminalDelegate.startupFolderCheck
-        held.release()
+        held.disk.releaseAll()
         await awaitTaskBounded(check)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture) == ["paste:rm -rf dist", "return"])
@@ -1461,31 +1648,66 @@ struct ProjectStartupFolderTests {
 
     @Test func aDiskThatDoesNotAnswerRunsNothing() async throws {
         let fixture = try Fixture()
-        let store = fixture.store()
-        let held = HeldLook()
-        defer { held.release() }
-        store.startupFolderLook = held.look
-        let tab = try openInSrc(fixture, in: store)
-        report("/link", on: tab)
+        let held = HeldLink(fixture)
+        defer { held.disk.releaseAll() }
+        let store = fixture.store(folders: held.folders)
+        let tab = try await openInSrc(fixture, in: store)
+        await held.reportLink(on: tab, fixture)
         let check = tab.terminalDelegate.startupFolderCheck
-        #expect(await fixture.clock.waitForSleepers(1))
-        await fixture.clock.advance(by: SameFolder.waitLimit)
+        // The caller, and the read's own limit.
+        #expect(await fixture.clock.waitForSleepers(2))
+        await fixture.clock.advance(by: LocalFolders.sameFolderWait)
         await awaitTaskBounded(check)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
         #expect(tab.startupCommandNotRun?.folder.problem == .unconfirmed("/link"))
     }
 
+    @Test func closingTheTabOrDismissDropsTheQuestion() async throws {
+        let fixture = try Fixture()
+        let held = HeldLink(fixture)
+        defer { held.disk.releaseAll() }
+        let tab = try await openInSrc(fixture, in: fixture.store(folders: held.folders))
+        await held.reportLink(on: tab, fixture)
+        let check = tab.terminalDelegate.startupFolderCheck
+        tab.terminalDelegate.dismissStartupCommand()
+        held.disk.releaseAll()
+        await awaitTaskBounded(check)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandNotRun == nil)
+    }
+
+    /// Not the root instead, and nothing typed anywhere (#1109, #1207).
+    @Test func aFolderThatDoesNotAnswerOpensNothingAndTypesNothing() async throws {
+        let fixture = try Fixture()
+        let held = HeldFolders()
+        let root = fixture.root.path
+        held.disk.addFolder(root)
+        held.disk.fail(root + "/web", with: ETIMEDOUT)
+        let store = fixture.store(folders: held.folders)
+        var project = fixture.project(tabs: [ProjectTab(workingDirectory: ".", startupCommand: "make"), Self.command])
+        project.approvedCommandsHash = project.startupCommandsHash
+        try store.projectStore.upsert(project)
+        var result: Result<AppStateStore.ProjectOpenResult, Error>?
+        store.requestOpenProject(id: project.id, mode: .openNew, completion: { result = $0 })
+        await awaitTaskBounded(store.projectOpenTask)
+        #expect(throws: ProjectOpenError.folderNotAnswering(root + "/web")) { _ = try #require(result).get() }
+        #expect(store.openProjectIDs.isEmpty)
+        #expect(await drainMainQueue())
+        #expect(fixture.sinks.isEmpty)
+    }
+
     @Test func aShellThatMovesOnDuringTheLookRunsNothing() async throws {
         let fixture = try Fixture()
-        let store = fixture.store()
-        let held = HeldLook()
-        store.startupFolderLook = held.look
-        let tab = try openInSrc(fixture, in: store)
-        report("/link", on: tab)
+        let held = HeldLink(fixture)
+        defer { held.disk.releaseAll() }
+        let store = fixture.store(folders: held.folders)
+        let tab = try await openInSrc(fixture, in: store)
+        await held.reportLink(on: tab, fixture)
         let check = tab.terminalDelegate.startupFolderCheck
         report("/elsewhere", on: tab)
-        held.release()
+        held.disk.releaseAll()
         await awaitTaskBounded(check)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
@@ -1507,7 +1729,7 @@ struct ProjectStartupFolderTests {
 
     @Test func theTabSaysWhyItsCommandDidNotRun() async throws {
         let fixture = try Fixture()
-        let tab = try #require(try open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
+        let tab = try #require(try await open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
         let mark = StartupCommandNotRun(command: "rm -rf dist", folder: UnopenedProjectFolder(root: fixture.root.path, relative: "web", problem: .missing))
         #expect(tab.startupCommandNotRun == mark)
         report(fixture.root.path, on: tab)
@@ -1519,6 +1741,7 @@ struct ProjectStartupFolderTests {
         }
         #expect(help(.missing) == "Startup command not run \u{2014} this Tab\u{2019}s folder, web, doesn\u{2019}t exist")
         #expect(help(.notAFolder) == "Startup command not run \u{2014} this Tab\u{2019}s folder, web, isn\u{2019}t a folder")
+        #expect(help(.noAnswer) == "Startup command not run \u{2014} this Tab\u{2019}s folder, web, didn\u{2019}t answer")
         #expect(help(.outsideRoot, "..") == "Startup command not run \u{2014} this Tab\u{2019}s folder, .., is outside the Project\u{2019}s folder")
         #expect(help(.shellElsewhere("/srv/x")) == "Startup command not run \u{2014} the shell wasn\u{2019}t in this Tab\u{2019}s folder, web, but in /srv/x")
         #expect(help(.shellElsewhere(NSHomeDirectory()), ".") == "Startup command not run \u{2014} the shell wasn\u{2019}t in this Tab\u{2019}s folder, app, but in ~")
@@ -1528,7 +1751,7 @@ struct ProjectStartupFolderTests {
 
     @Test func dismissRemovesTheMark() async throws {
         let fixture = try Fixture()
-        let tab = try #require(try open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
+        let tab = try #require(try await open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
         #expect(tab.startupCommandNotRun != nil)
         tab.dismissStartupCommandNotRun()
         #expect(tab.startupCommandNotRun == nil)
@@ -1539,7 +1762,7 @@ struct ProjectStartupFolderTests {
 
     @Test func theOtherTabsStillRunTheirs() async throws {
         let fixture = try Fixture()
-        let tabs = try open(fixture.project(tabs: [
+        let tabs = try await open(fixture.project(tabs: [
             Self.command, ProjectTab(workingDirectory: "src", startupCommand: "make"), ProjectTab(workingDirectory: "gone"),
         ]), in: fixture.store())
         try #require(tabs.count == 3)
@@ -1554,7 +1777,7 @@ struct ProjectStartupFolderTests {
 
     @Test func aTabSavedInTheRootStillRunsItsCommand() async throws {
         let fixture = try Fixture()
-        let tab = try #require(try open(fixture.project(), in: fixture.store()).first)
+        let tab = try #require(try await open(fixture.project(), in: fixture.store()).first)
         report(fixture.root.path, on: tab)
         #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
         #expect(tab.startupCommandNotRun == nil)
@@ -1564,7 +1787,7 @@ struct ProjectStartupFolderTests {
         let fixture = try Fixture()
         var project = fixture.project()
         project.rootPath = "/"
-        let tab = try #require(try open(project, in: fixture.store()).first)
+        let tab = try #require(try await open(project, in: fixture.store()).first)
         report("/", on: tab)
         #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
         #expect(tab.startupCommandNotRun == nil)
@@ -1574,11 +1797,12 @@ struct ProjectStartupFolderTests {
         let fixture = try Fixture()
         let store = fixture.store()
         let project = fixture.project(tabs: [Self.command])
-        #expect(try open(project, in: store).first?.startupCommandNotRun != nil)
+        let marked = try await open(project, in: store).first
+        #expect(marked?.startupCommandNotRun != nil)
 
         let web = fixture.root.appendingPathComponent("web")
         try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
-        let tab = try #require(try reopen(project, in: store).first)
+        let tab = try #require(try await reopen(project, in: store).first)
         report(web.path, on: tab)
         #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
         #expect(typed(in: tab, fixture) == ["paste:rm -rf dist", "return"])
@@ -1589,7 +1813,7 @@ struct ProjectStartupFolderTests {
         let fixture = try Fixture()
         let store = fixture.store()
         let project = fixture.project(tabs: [Self.command])
-        let tab = try #require(try open(project, in: store).first)
+        let tab = try #require(try await open(project, in: store).first)
         #expect(tab.startupCommandNotRun != nil)
         let session = try #require(store.windows.flatMap(\.sessions).first { $0.projectID == project.id })
         let captured = SessionProjectCapture.capture(session: session)

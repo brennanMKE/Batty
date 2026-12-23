@@ -35,9 +35,15 @@ final class ProjectFolderSignalTests {
         (path as NSString).standardizingPath
     }
 
+    private func signal(cwd: String, home: String) -> ProjectFolderSignal.Resolution? {
+        let resolver = ProjectNameResolver.shared
+        return ProjectFolderSignal.resolve(
+            cwd: cwd, home: home, ruleID: resolver.resolve(at: cwd, disk: .real).ruleID, resolver: resolver, disk: .real)
+    }
+
     @Test func projectFileFolderResolvesToItself() throws {
         let dir = try make("pkg", files: ["Package.swift"])
-        let resolution = try #require(ProjectFolderSignal.resolve(cwd: dir, home: fakeHome))
+        let resolution = try #require(signal(cwd: dir, home: fakeHome))
         #expect(resolution.root == dir)
         #expect(resolution.ruleID == "swift-spm")
         #expect(resolution.gitRoot == nil)
@@ -45,7 +51,7 @@ final class ProjectFolderSignalTests {
 
     @Test func gitRootWithoutReadmeCounts() throws {
         let dir = try make("repo", directories: [".git"])
-        let resolution = try #require(ProjectFolderSignal.resolve(cwd: dir, home: fakeHome))
+        let resolution = try #require(signal(cwd: dir, home: fakeHome))
         #expect(resolution.root == dir)
         #expect(resolution.gitRoot == standardized(dir))
         #expect(resolution.ruleID == nil)
@@ -53,7 +59,7 @@ final class ProjectFolderSignalTests {
 
     @Test func gitFileWorktreeCounts() throws {
         let dir = try make("worktree", files: [".git"])
-        let resolution = try #require(ProjectFolderSignal.resolve(cwd: dir, home: fakeHome))
+        let resolution = try #require(signal(cwd: dir, home: fakeHome))
         #expect(resolution.root == dir)
         #expect(resolution.gitRoot == standardized(dir))
     }
@@ -61,7 +67,7 @@ final class ProjectFolderSignalTests {
     @Test func subfolderResolvesToGitRoot() throws {
         let repo = try make("repo", files: ["Package.swift"], directories: [".git"])
         let cwd = try make("repo/docs/notes")
-        let resolution = try #require(ProjectFolderSignal.resolve(cwd: cwd, home: fakeHome))
+        let resolution = try #require(signal(cwd: cwd, home: fakeHome))
         #expect(resolution.root == standardized(repo))
         #expect(resolution.gitRoot == standardized(repo))
         #expect(resolution.ruleID == "swift-spm")
@@ -70,7 +76,7 @@ final class ProjectFolderSignalTests {
     @Test func projectFileInSubfolderKeepsCwdAsRoot() throws {
         let repo = try make("repo", directories: [".git"])
         let cwd = try make("repo/tools", files: ["Cargo.toml"])
-        let resolution = try #require(ProjectFolderSignal.resolve(cwd: cwd, home: fakeHome))
+        let resolution = try #require(signal(cwd: cwd, home: fakeHome))
         #expect(resolution.root == cwd)
         #expect(resolution.ruleID == "rust")
         #expect(resolution.gitRoot == standardized(repo))
@@ -78,17 +84,17 @@ final class ProjectFolderSignalTests {
 
     @Test func plainFolderDoesNotCount() throws {
         let cwd = try make("plain/inner", files: ["notes.txt"])
-        #expect(ProjectFolderSignal.resolve(cwd: cwd, home: fakeHome) == nil)
+        #expect(signal(cwd: cwd, home: fakeHome) == nil)
     }
 
     @Test func walkStopsBeforeHome() throws {
         let home = try make("home", directories: [".git"])
         let cwd = try make("home/projects/notes", files: ["notes.txt"])
-        #expect(ProjectFolderSignal.resolve(cwd: cwd, home: home) == nil)
+        #expect(signal(cwd: cwd, home: home) == nil)
     }
 
     @Test func homeItselfIsNeverAGitRoot() throws {
         let home = try make("home", directories: [".git"])
-        #expect(ProjectFolderSignal.resolve(cwd: home, home: home) == nil)
+        #expect(signal(cwd: home, home: home) == nil)
     }
 }

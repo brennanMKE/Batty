@@ -418,7 +418,7 @@ struct SessionProjectCapture: Equatable {
     static func suggestedName(
         session: SessionRuntime,
         capture: SessionProjectCapture,
-        nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
+        nameForRoot: @MainActor (String) -> String?
     ) -> String {
         if let title = givenTitle(of: session) { return title }
         if !capture.rootIsFallback, let name = nameForRoot(capture.rootPath), !name.isEmpty { return name }

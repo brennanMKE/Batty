@@ -532,34 +532,18 @@ struct ProjectSharingPickerTests {
     @Test func cardsCarryTheSharedFlagAndTheMissingRootFromTheInjectedCheck() {
         let shared = project("Alpha", shared: true)
         let missing = project("Beta", root: "/Users/test/Gone")
-        let m = ProjectPickerModel(projects: [shared, missing], openProjectIDs: [], homeDirectory: home, rootExists: { $0 != "/Users/test/Gone" })
+        let m = ProjectPickerModel(projects: [shared, missing], openProjectIDs: [], homeDirectory: home, missingRoots: ["/Users/test/Gone"])
         let alpha = m.cards.first { $0.name == "Alpha" }
         let beta = m.cards.first { $0.name == "Beta" }
         #expect(alpha?.isShared == true && alpha?.rootIsMissing == false)
         #expect(beta?.isShared == false && beta?.rootIsMissing == true)
     }
 
-    @Test func refreshingNeverRechecksARootItHasAlreadySeen() {
-        var checked: [String] = []
-        let a = project("Alpha", root: "/a"), b = project("Beta", root: "/b")
-        let base = ProjectPickerModel(projects: [a], openProjectIDs: [], homeDirectory: home, rootExists: { checked.append($0); return true })
-        #expect(checked.isEmpty, "building the model checks nothing")
-        // The view keeps `base` in @State and renders `base.refreshed(...)`, which is a copy.
-        _ = base.refreshed(projects: [a], openProjectIDs: []).cards
-        _ = base.refreshed(projects: [a], openProjectIDs: []).cards
-        _ = base.refreshed(projects: [a], openProjectIDs: []).tiers
-        #expect(checked == ["/a"], "later renders read the shared cache and never reach the filesystem")
-        _ = base.refreshed(projects: [a, b], openProjectIDs: []).cards
-        #expect(checked == ["/a", "/b"], "a Project that appears while the sheet is up is checked once")
-        _ = base.refreshed(projects: [a, b], openProjectIDs: []).cards
-        #expect(checked == ["/a", "/b"])
-    }
-
     @Test func flippingTheSharedFlagOfTheSelectedCardKeepsSelectionAndPosition() throws {
         let a = project("Alpha", opened: 3000)
         let b = project("Beta", shared: true, opened: 2000)
         let c = project("Gamma", opened: 1000)
-        var m = ProjectPickerModel(projects: [a, b, c], openProjectIDs: [], homeDirectory: home, rootExists: { _ in true })
+        var m = ProjectPickerModel(projects: [a, b, c], openProjectIDs: [], homeDirectory: home)
         m.select(b.id)
         let position = try #require(m.selectedPosition)
         let hint = m.hint
@@ -584,7 +568,7 @@ struct ProjectSharingPickerTests {
         let open: Set<UUID> = [projects[0].id]
         let view = ProjectPickerView(
             projects: { projects }, openProjectIDs: { open }, homeDirectory: home, flags: FeatureFlags(sharedProjectImages: false),
-            rootExists: { $0 != "/Users/test/Gone" }, onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
+            folders: LocalFolders(), onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 860, height: 600)
         host.layoutSubtreeIfNeeded()
@@ -593,7 +577,7 @@ struct ProjectSharingPickerTests {
 
     @Test func theModelCarriesTheSyncErrorOnlyForTheRefreshThatPassesItAndClearsOnTheNext() {
         let projects = [project("Alpha"), project("Beta", shared: true)]
-        let model = ProjectPickerModel(projects: projects, openProjectIDs: [], homeDirectory: home, rootExists: { _ in true })
+        let model = ProjectPickerModel(projects: projects, openProjectIDs: [], homeDirectory: home)
         #expect(model.syncError == nil)
 
         let failed = model.refreshed(projects: projects, openProjectIDs: [], syncError: "Too big")
@@ -605,7 +589,7 @@ struct ProjectSharingPickerTests {
         let chipWidth: CGFloat = (860 - 32 - 30) / 4
         func fixedWidth(shared: Bool) -> CGFloat {
             let p = project("", shared: shared)
-            let card = ProjectPickerModel(projects: [p], openProjectIDs: [], homeDirectory: home, rootExists: { _ in true }).cards[0]
+            let card = ProjectPickerModel(projects: [p], openProjectIDs: [], homeDirectory: home).cards[0]
             return NSHostingView(rootView: ProjectPickerOpenChipView(
                 card: card, isSelected: false, onSelect: {}, onSwitch: {}, onAnother: {}, onSetShared: { _ in })).fittingSize.width
         }

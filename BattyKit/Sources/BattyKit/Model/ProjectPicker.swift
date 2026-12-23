@@ -90,7 +90,9 @@ struct ProjectPickerModel: Equatable {
     private var openProjectIDs: Set<UUID>
     private let homeDirectory: String
     private let flags: FeatureFlags
-    private let rootCache: RootExistenceCache
+    /// Roots that answered that they aren't there. One that didn't answer isn't
+    /// in it, so its card shows its path as usual.
+    private var missingRoots: Set<String>
     /// The Remote Terminals gate and the paired servers, read once when the
     /// picker opens. Nil with the gate closed.
     private let remoteServers: [RemoteServerRef]?
@@ -102,34 +104,12 @@ struct ProjectPickerModel: Equatable {
     /// Presented by Open Project on Remote…: Return opens on a server.
     let onServerMode: Bool
 
-    /// Answers whether a root folder exists, once per root, and shares the
-    /// answers across every copy of the model (`refreshed` returns copies),
-    /// so the view's per-render path never repeats a check. It is a class
-    /// so a copy made for one render writes back to the cache the next
-    /// render reads. A folder created or deleted while the sheet is up is
-    /// not noticed.
-    final class RootExistenceCache: Equatable {
-        private let exists: (String) -> Bool
-        private var answers: [String: Bool] = [:]
-
-        init(_ exists: @escaping (String) -> Bool) { self.exists = exists }
-
-        func isMissing(_ path: String) -> Bool {
-            if let known = answers[path] { return !known }
-            let found = exists(path)
-            answers[path] = found
-            return !found
-        }
-
-        static func == (lhs: RootExistenceCache, rhs: RootExistenceCache) -> Bool { true }
-    }
-
     init(
         projects: [Project],
         openProjectIDs: Set<UUID>,
         homeDirectory: String,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
-        rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
+        missingRoots: Set<String> = [],
         remoteServers: [RemoteServerRef]? = nil,
         localServerKeyHashes: Set<String> = [],
         offersOnServer: Bool = false,
@@ -144,15 +124,16 @@ struct ProjectPickerModel: Equatable {
         self.openProjectIDs = openProjectIDs
         self.homeDirectory = homeDirectory
         self.flags = flags
-        rootCache = RootExistenceCache(rootExists)
+        self.missingRoots = missingRoots
         selectedID = ranked.first?.id
     }
 
     /// The same query and selection over current data, for a view that reads
     /// Projects and open Sessions live. The selection stays on its Project by
     /// id; if that Project is gone or filtered out, the best match is chosen.
-    func refreshed(projects: [Project], openProjectIDs: Set<UUID>, syncError: String? = nil, unreadableFilePath: String? = nil) -> ProjectPickerModel {
+    func refreshed(projects: [Project], openProjectIDs: Set<UUID>, syncError: String? = nil, unreadableFilePath: String? = nil, missingRoots: Set<String>? = nil) -> ProjectPickerModel {
         var copy = self
+        if let missingRoots { copy.missingRoots = missingRoots }
         copy.syncError = syncError
         copy.unreadableFilePath = unreadableFilePath
         copy.projects = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
@@ -411,16 +392,74 @@ struct ProjectPickerModel: Equatable {
             slots: zip(frames, panes).map { ProjectPickerCard.Slot(frame: $0, kind: ProjectEditorViewModel.editorKind($1.kind, flags: flags)) },
             lastOpenedAt: project.lastOpenedAt,
             isShared: project.isShared,
-            rootIsMissing: project.hasLocalFolder && rootCache.isMissing(project.rootPath),
+            rootIsMissing: project.hasLocalFolder && missingRoots.contains(project.rootPath),
             opensOnServer: opensOnServer(project)?.name,
             serverIsPaired: opensOnServer(project)?.paired ?? false
         )
     }
 
+    /// The roots of the Projects that open on this Mac.
+    var rootsOnThisMac: Set<String> {
+        Self.rootsOnThisMac(projects, remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes)
+    }
+
+    static func rootsOnThisMac(_ projects: [Project], remoteServers: [RemoteServerRef]?, localServerKeyHashes: Set<String>) -> Set<String> {
+        Set(projects.filter {
+            $0.hasLocalFolder && opensOnServer($0, remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes) == nil
+        }.map(\.rootPath))
+    }
+
     private func opensOnServer(_ project: Project) -> (name: String, paired: Bool)? {
+        Self.opensOnServer(project, remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes)
+    }
+
+    private static func opensOnServer(_ project: Project, remoteServers: [RemoteServerRef]?, localServerKeyHashes: Set<String>) -> (name: String, paired: Bool)? {
         guard let remoteServers, project.opensRemotely, let remote = project.remote,
               !localServerKeyHashes.contains(remote.serverKeyHash) else { return nil }
         if let paired = remoteServers.first(where: { $0.pin == remote.serverKeyHash }) { return (paired.name, true) }
         return (remote.serverName, false)
+    }
+}
+
+/// Which roots are missing, for the picker's cards. Asks for each root on its
+/// own, so one that doesn't answer delays no other card, and for each once
+/// while the sheet is up.
+@MainActor
+@Observable
+final class ProjectPickerRoots {
+    private(set) var missing: Set<String> = []
+    @ObservationIgnored private var answered: Set<String> = []
+    @ObservationIgnored private let folders: LocalFolders
+
+    /// Starts from what is known about `roots`, without a look at any disk.
+    init(_ roots: Set<String>, folders: LocalFolders) {
+        self.folders = folders
+        missing = roots.filter { Self.isMissing(folders.keptPresence(of: $0)) }
+    }
+
+    /// Returns when every root has answered or its time is up. Cancelling it
+    /// leaves the unanswered ones to the next call.
+    func ask(for roots: Set<String>) async {
+        await withTaskGroup(of: Void.self) { group in
+            for root in roots.subtracting(answered) {
+                group.addTask { await self.ask(for: root) }
+            }
+        }
+    }
+
+    private func ask(for root: String) async {
+        let presence = await folders.presence(of: root)
+        guard !Task.isCancelled else { return }
+        answered.insert(root)
+        guard presence != .noAnswer else { return }
+        if Self.isMissing(presence) {
+            if !missing.contains(root) { missing.insert(root) }
+        } else if missing.contains(root) {
+            missing.remove(root)
+        }
+    }
+
+    private static func isMissing(_ presence: FolderPresence?) -> Bool {
+        presence == .missing || presence == .notAFolder
     }
 }

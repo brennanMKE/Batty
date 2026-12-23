@@ -232,7 +232,7 @@ struct TabImageResolutionTests {
         let project = tabbed([.hosted(url: url, name: "Canal")])
         try store.projectStore.upsert(project)
         let model = ProjectEditorViewModel(
-            store: store.projectStore, initialSelection: project.id, directoryExists: { _ in true },
+            store: store.projectStore, initialSelection: project.id, folders: .allPresent(),
             backgrounds: f.library, projectLoaded: { [weak store] in store?.projectEditorShowed($0) })
         store.projectEditorModelOverride = { model }
         await settle(store)

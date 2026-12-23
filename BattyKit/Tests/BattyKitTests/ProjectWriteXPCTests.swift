@@ -841,3 +841,64 @@ struct ProjectWriteBuilderTests {
         #expect(result.background?.terminalOpacity == 0.7)
     }
 }
+
+/// `batty project create` and `edit` with a folder that doesn't answer (#1109).
+@MainActor
+struct ProjectWriteFolderTests {
+    private let held = HeldFolders()
+
+    private func store(_ defaults: TestDefaults, _ base: URL) -> AppStateStore {
+        AppStateStore(
+            nameCache: SessionNameCache(fileURL: nil, debounce: .zero), localFolders: held.folders, preferences: defaults.defaults,
+            projectsFileURL: base.appendingPathComponent("projects.json"))
+    }
+
+    private func message(_ outcome: CLIOutcome<ProjectWriteReply>) -> String? {
+        if case .failure(let message) = outcome { return message }
+        return nil
+    }
+
+    @Test func aHeldFolderIsAWarning() async throws {
+        let defaults = TestDefaults()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-write-folders-\(UUID().uuidString)")
+        defer {
+            held.disk.releaseAll()
+            defaults.tearDown()
+            try? FileManager.default.removeItem(at: base)
+        }
+        let store = store(defaults, base)
+        held.disk.hold("/Volumes/Dead")
+        let made = Task { await store.createProjectForXPC(ProjectWriteRequest(name: "Demo", rootPath: "/Volumes/Dead/app")) }
+        #expect(await held.disk.started.next() == "/Volumes/Dead/app")
+        #expect(await held.clock.waitForSleepers(2))
+        await held.clock.advance(by: .seconds(3))
+        guard case .success(let reply) = await made.value else {
+            Issue.record("the Project wasn't saved")
+            return
+        }
+        #expect(reply.warnings.contains { $0.contains("isn't answering") })
+        #expect(store.projectStore.project(named: "Demo")?.rootPath == "/Volumes/Dead/app")
+        #expect(!held.disk.touchedTheMainThread)
+    }
+
+    @Test func aChangeMadeWhileTheFolderIsAskedAboutIsKept() async throws {
+        let defaults = TestDefaults()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-write-folders-\(UUID().uuidString)")
+        defer {
+            held.disk.releaseAll()
+            defaults.tearDown()
+            try? FileManager.default.removeItem(at: base)
+        }
+        let store = store(defaults, base)
+        held.disk.addFolder("/Users/test/app")
+        held.disk.hold("/Users/test/app")
+        let made = Task { await store.createProjectForXPC(ProjectWriteRequest(name: "Demo", rootPath: "/Users/test/app")) }
+        #expect(await held.disk.started.next() == "/Users/test/app")
+        var saved = try #require(store.projectStore.project(named: "Demo"), "saved before the folder answers")
+        saved.color = .pink
+        try store.projectStore.upsert(saved)
+        held.disk.releaseAll()
+        #expect(message(await made.value) == nil)
+        #expect(store.projectStore.projects.map(\.color) == [.pink])
+    }
+}

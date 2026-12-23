@@ -11,6 +11,8 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
     case invalidRoot(String)
     case rootMissing(String)
     case rootNotADirectory(String)
+    /// The disk or server this folder is on didn't answer in time.
+    case folderNotAnswering(String)
     /// The Project, by name, opens on this Mac and names no folder here.
     case noLocalFolder(String)
     case cancelled
@@ -29,6 +31,8 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
             String(localized: "\u{201C}\(path)\u{201D} doesn't exist on this Mac.", comment: "Opening a Project failed; the argument is its root folder")
         case .rootNotADirectory(let path):
             String(localized: "\u{201C}\(path)\u{201D} on this Mac isn't a folder.", comment: "Opening a Project failed; the argument is its root folder")
+        case .folderNotAnswering(let path):
+            String(localized: "Batty can't reach \u{201C}\(path)\u{201D}. The disk or server it is on isn't answering.", comment: "Opening a Project failed; the argument is one of its folders")
         case .noLocalFolder(let name):
             String(localized: "\u{201C}\(name)\u{201D} has no folder on this Mac.", comment: "Opening a Project on this Mac failed; the argument is the Project's name")
         case .cancelled:
@@ -59,9 +63,13 @@ enum ProjectTreeBuilder {
         var capabilities: @MainActor (String) -> [String]? = { RemoteServerDirectory.shared.capabilities[$0] }
     }
 
-    /// Throws before constructing anything when the Project root is unusable.
+    /// Throws before constructing anything when the Project root is unusable,
+    /// or when a Tab's directory doesn't answer: its startup command would
+    /// otherwise run in the wrong folder.
     /// A Tab or repository directory that is missing, or that escapes the
     /// root, falls back to the root instead of failing the open.
+    /// Looks at no disk: `presence` answers for every folder of
+    /// `ProjectOpenTarget.folders`.
     /// `checkBackground` checks each Pane's and Tab's own background before it
     /// is applied; the caller records any problem it finds. Sizes, the active
     /// Tab and each Pane's background are restored here, before any view
@@ -76,7 +84,7 @@ enum ProjectTreeBuilder {
         logsContent: @escaping (LogsStreamSettings) -> (any PaneContentLifecycle)? = { LogsPaneContent(settings: $0) },
         isSessionSelected: Bool,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
-        fileManager: FileManager = .default,
+        presence: (String) -> FolderPresence,
         checkBackground: (TerminalBackgroundSettings) -> TerminalBackgroundSettings = { $0 },
         target: ProjectOpenTarget? = nil,
         remoteTab: @escaping (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) },
@@ -108,12 +116,16 @@ enum ProjectTreeBuilder {
             guard rooted.hasLocalFolder else { throw ProjectOpenError.noLocalFolder(project.name) }
             guard let rootURL = rooted.resolve(".") else { throw ProjectOpenError.invalidRoot(rooted.rootPath) }
             root = rootURL.path
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: root, isDirectory: &isDirectory) else {
-                throw ProjectOpenError.rootMissing(root)
+            switch presence(root) {
+            case .folder: break
+            case .notAFolder: throw ProjectOpenError.rootNotADirectory(root)
+            case .missing: throw ProjectOpenError.rootMissing(root)
+            case .noAnswer: throw ProjectOpenError.folderNotAnswering(root)
             }
-            guard isDirectory.boolValue else {
-                throw ProjectOpenError.rootNotADirectory(root)
+            for pane in project.layout.panes where pane.kind == .terminal {
+                for path in pane.tabs.compactMap({ rooted.resolve($0.workingDirectory)?.path }) where presence(path) == .noAnswer {
+                    throw ProjectOpenError.folderNotAnswering(path)
+                }
             }
             hasLocalRoot = true
         }
@@ -123,11 +135,15 @@ enum ProjectTreeBuilder {
                 logger.notice("project-open: folder can't be used; using root problem=\(String(describing: problem), privacy: .public) relative=\(relative, privacy: .private)")
                 return (root, UnopenedProjectFolder(root: root, relative: relative, problem: problem))
             }
-            guard let url = rooted.resolve(relative) else { return fallBack(.outsideRoot) }
-            var isDir: ObjCBool = false
-            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir) else { return fallBack(.missing) }
-            guard isDir.boolValue else { return fallBack(.notAFolder) }
-            return (url.path, nil)
+            guard let path = rooted.resolvedPath(relative) else { return fallBack(.outsideRoot) }
+            switch presence(path) {
+            case .folder: return (path, nil)
+            case .missing: return fallBack(.missing)
+            case .notAFolder: return fallBack(.notAFolder)
+            // Stopped above for a Tab. Marked all the same, so that no
+            // command can run in the root for it.
+            case .noAnswer: return fallBack(.noAnswer)
+            }
         }
 
         func terminalTab(_ tab: ProjectTab, paneIndex: Int, tabIndex: Int, title: String?, background: TerminalBackgroundSettings?) -> TabRuntime {

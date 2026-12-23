@@ -233,7 +233,7 @@ struct ProjectRemoteCLIAppTests {
     }
 
     /// No panel is asked for: only `ProjectOpenPresenter` shows one.
-    @Test func openWithoutAFolderNamesThePathOption() throws {
+    @Test func openWithoutAFolderNamesThePathOption() async throws {
         let f = try ProjectBackgroundFixture()
         let store = makeStore(f)
         var project = remoteProject(f, opensOn: .thisMac)
@@ -242,6 +242,7 @@ struct ProjectRemoteCLIAppTests {
         let sessions = store.windows.flatMap(\.sessions).count
         var outcomes: [AppStateStore.ProjectOpenXPCOutcome] = []
         store.openProjectForXPC(name: "remote", openNew: false) { outcomes.append($0) }
+        await awaitTaskBounded(store.projectOpenTask)
         #expect(outcomes == [.failed("\"Remote\" has no folder on this Mac; set one with: batty project edit \"Remote\" --path <folder>")])
         #expect(store.windows.flatMap(\.sessions).count == sessions)
     }

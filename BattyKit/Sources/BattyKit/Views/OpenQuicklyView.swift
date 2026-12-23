@@ -181,7 +181,7 @@ enum OpenQuicklyAction: Equatable {
 
     func perform(
         in store: AppStateStore,
-        showError: @escaping @MainActor (Error) -> Void = { NSAlert(error: $0).runModal() }
+        showError: @escaping @MainActor (Error) -> Void = { ProjectOpenPresenter.showErrorAlert($0) }
     ) {
         switch self {
         case .openProject(let id, let mode):

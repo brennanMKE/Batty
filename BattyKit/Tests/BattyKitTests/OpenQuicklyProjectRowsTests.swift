@@ -51,6 +51,7 @@ private final class Fixture {
     func store(seeding projects: [Project] = []) throws -> AppStateStore {
         let store = AppStateStore(
             nameCache: SessionNameCache(fileURL: directory.appendingPathComponent("cache.json")),
+            localFolders: .unhurried(),
             projectsFileURL: projectsFile
         )
         for project in projects { try store.projectStore.upsert(project) }
@@ -416,7 +417,7 @@ struct OpenQuicklyRoutingTests {
         #expect(store.windows[0].sessions.count == sessionCount)
     }
 
-    @Test func theTabRowActionOpensAnotherCopyOnlyWhenTheHostPerformsTheValue() throws {
+    @Test func theTabRowActionOpensAnotherCopyOnlyWhenTheHostPerformsTheValue() async throws {
         let fixture = Fixture()
         let alpha = project("Alpha")
         let store = try fixture.store(seeding: [alpha])
@@ -431,6 +432,7 @@ struct OpenQuicklyRoutingTests {
         #expect(window.sessions.count == sessionCount)
 
         afterDismiss?.perform(in: store)
+        await awaitTaskBounded(store.projectOpenTask)
         #expect(window.sessions.count == sessionCount + 1)
         #expect(window.sessions.filter { $0.projectID == alpha.id }.count == 2)
     }

@@ -11,7 +11,7 @@ A **Project** is a saved recipe for a session: a name, a root folder, a session 
 
 In the editor, set the name, the **Folder**, the **Color** and **Symbol**, then click panes in the layout to choose what each one shows and to add **Tabs**. **Copy from current Session** fills the layout from the session you have selected. Click **Save**, then **Open** to open it.
 
-The **Folder** is checked when the Project opens, not when you save it. If the folder isn't on this Mac, for example because its drive isn't connected, the editor shows a warning and still saves your changes. A Project that opens on another computer doesn't need a folder here at all.
+The **Folder** is checked when the Project opens, not when you save it. If the folder isn't on this Mac, for example because its drive isn't connected, the editor shows a warning and still saves your changes. If the folder is on a disk or server that doesn't answer, opening the Project says so after a few seconds. A Project that opens on another computer doesn't need a folder here at all.
 
 ## Opening a Project
 

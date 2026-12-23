@@ -21,6 +21,7 @@ enum AppearanceSkip: String {
     case moved
     case modelUnavailable = "model-unavailable"
     case noChange = "no-change"
+    case noAnswer = "no-answer"
 }
 
 /// The settle pick (#0924): once a plain Session's anchor folder counts as
@@ -72,18 +73,17 @@ extension AppStateStore {
             logAppearanceDecision(AppearanceSkip.tried.rawValue, sessionID: session.id, cwd: cwd)
             return
         }
-        guard let resolution = ProjectFolderSignal.resolve(cwd: cwd, home: nameCache.homeDirectory) else {
-            logAppearanceDecision(AppearanceSkip.notProject.rawValue, sessionID: session.id, cwd: cwd)
-            return
-        }
-        if session.appearanceTriedFolders.contains(resolution.root) {
-            logAppearanceDecision(AppearanceSkip.tried.rawValue, sessionID: session.id, cwd: cwd)
-            return
-        }
         let sessionID = session.id
         let clock = appearanceClock
+        let folders = localFolders
+        let home = nameCache.homeDirectory
         let task = Task { [weak self] in
+            let signal = await folders.projectSignal(cwd: cwd, home: home)
+            guard !Task.isCancelled,
+                  let resolution = self?.resolutionToSettle(signal, sessionID: sessionID, cwd: cwd) else { return }
             await clock.sleep(for: Self.appearanceSettleInterval)
+            guard !Task.isCancelled else { return }
+            let repositoryName = await folders.repositoryName(atFolder: resolution.gitRoot ?? resolution.root)
             guard let self, !Task.isCancelled else { return }
             guard let session = self.appearanceSession(id: sessionID) else {
                 self.appearanceSettleTasks[sessionID] = nil
@@ -104,13 +104,29 @@ extension AppStateStore {
             // this folder on every prompt.
             session.appearanceTriedFolders.insert(cwd)
             session.appearanceTriedFolders.insert(resolution.root)
-            let request = self.appearanceRequest(for: session, resolution: resolution)
+            let request = self.appearanceRequest(for: session, resolution: resolution, repositoryName: repositoryName)
             let suggestion = await suggester.suggestAppearance(request)
             guard !Task.isCancelled else { return }
             self.appearanceSettleTasks[sessionID] = nil
             self.applyAppearance(suggestion, toSessionID: sessionID, for: folder, ruleID: resolution.ruleID)
         }
         appearanceSettleTasks[sessionID] = (path: cwd, task: task)
+    }
+
+    /// What the settle waits for, or nil when it ends here. A folder that
+    /// didn't answer isn't recorded as tried, so a later prompt asks again.
+    private func resolutionToSettle(_ signal: LocalFolders.ProjectSignal, sessionID: UUID, cwd: String) -> ProjectFolderSignal.Resolution? {
+        let skip: AppearanceSkip
+        switch signal {
+        case .project(let resolution):
+            if let session = appearanceSession(id: sessionID), !session.appearanceTriedFolders.contains(resolution.root) { return resolution }
+            skip = .tried
+        case .notProject: skip = .notProject
+        case .noAnswer: skip = .noAnswer
+        }
+        appearanceSettleTasks[sessionID] = nil
+        logAppearanceDecision(skip.rawValue, sessionID: sessionID, cwd: cwd)
+        return nil
     }
 
     func cancelAppearanceSettle(forSessionID sessionID: UUID) {
@@ -173,7 +189,7 @@ extension AppStateStore {
         logger.notice("settle pick \(reason, privacy: .public) session=\(sessionID.uuidString, privacy: .public)")
     }
 
-    func appearanceRequest(for session: SessionRuntime, resolution: ProjectFolderSignal.Resolution) -> SessionAppearanceRequest {
+    func appearanceRequest(for session: SessionRuntime, resolution: ProjectFolderSignal.Resolution, repositoryName: String?) -> SessionAppearanceRequest {
         let others = otherSessions(than: session.id)
         let shown = others.map {
             SessionAppearancePicker.SymbolShown(
@@ -186,7 +202,7 @@ extension AppStateStore {
             path: resolution.root,
             availableColors: SessionAppearancePicker.availableColors(otherSessionColorIndices: others.map(\.colorIndex)),
             usedSymbols: SessionAppearancePicker.usedSymbols(otherSessions: shown),
-            repositoryName: GitRepositoryName.repositoryName(atFolder: resolution.gitRoot ?? resolution.root)
+            repositoryName: repositoryName
         )
     }
 

@@ -185,6 +185,11 @@ public final class SessionNameCache {
         return entry.name
     }
 
+    /// Pure read (no LRU touch, no save).
+    public func hasRememberedName(forPath path: String) -> Bool {
+        entriesByPath[path]?.name != nil
+    }
+
     public func removeName(forPath path: String) {
         guard var entry = entriesByPath[path], entry.name != nil else { return }
         entry.name = nil

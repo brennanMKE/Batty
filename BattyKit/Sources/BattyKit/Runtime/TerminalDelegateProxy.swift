@@ -237,9 +237,8 @@ final class TerminalDelegateProxy: NSObject,
         }
         pendingStartupCommand = delivery
         startupRequirement = requirement
-        let clock = readinessClock ?? SystemClock()
         startupFolderCheck = Task { [weak self] in
-            let isSame = await SameFolder.check(first, requirement.folder.path, look: requirement.look, clock: clock)
+            let isSame = await requirement.folders.isSameFolder(first, requirement.folder.path)
             guard !Task.isCancelled, let self, pendingStartupCommand === delivery else { return }
             _ = takePendingStartupCommand()
             switch isSame {

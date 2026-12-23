@@ -19,11 +19,11 @@ enum StartupCommandReadiness {
     static let deadline: Duration = .seconds(10)
 }
 
-/// The folder a startup command was approved for, and how to tell whether
+/// The folder a startup command was approved for, and who can tell whether
 /// its shell is there.
 struct StartupFolderRequirement {
     let folder: ProjectStartFolder
-    var look: SameFolder.Look = SameFolder.look
+    var folders = LocalFolders()
 }
 
 /// What happened to a delivery, for a caller waiting on the typed command.

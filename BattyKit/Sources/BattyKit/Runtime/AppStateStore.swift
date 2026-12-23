@@ -36,6 +36,9 @@ public final class AppStateStore {
     /// `BattyKit`.
     let bellDecisionHistory = BellDecisionHistory()
     public let nameCache: SessionNameCache
+    /// What the folders of Tabs and Projects say, read off the main thread.
+    /// Every look at a user's folder from the app goes through it.
+    public let localFolders: LocalFolders
     /// Owns the footprint sampling timer (#0290). Constructed in `init` from
     /// this store's `preferences` — never started here, though: `start()` is
     /// production-only wiring (`BattyAppDelegate`), so constructing an
@@ -79,7 +82,7 @@ public final class AppStateStore {
     }
     /// AI fallback for session auto-naming (#0231). Nil disables the AI
     /// step entirely — the deterministic chain behaves exactly as before.
-    /// The app delegate wires `FoundationModelsNameSuggester.makeIfAvailable()`.
+    /// The app delegate wires `FoundationModelsNameSuggester.makeIfAvailable(folders:)`.
     @ObservationIgnored public var nameSuggester: SessionNameSuggesting?
     @ObservationIgnored public var symbolSuggester: SessionSymbolSuggesting?
     /// Color and symbol pick on settle (#0924). Nil disables it.
@@ -414,13 +417,14 @@ public final class AppStateStore {
     /// Time source for the startup-command readiness deadline. Tests inject a
     /// `TestClock`.
     @ObservationIgnored var startupReadinessClock: any SchedulingClock = SystemClock()
-    /// Test seam: how a startup command's folder is compared with its shell's.
-    @ObservationIgnored var startupFolderLook: SameFolder.Look = SameFolder.look
     /// Bounds a Project open's wait for the paired servers. Tests inject a
     /// `TestClock`.
     @ObservationIgnored var remoteListWaitClock: any SchedulingClock = SystemClock()
-    /// The last Project open that waited for the paired servers; tests await it.
-    @ObservationIgnored var projectServerListWait: Task<Void, Never>?
+    /// The last Project open, which waits for the Project's folders and, when
+    /// they decide where it opens, the paired servers; tests await it.
+    @ObservationIgnored var projectOpenTask: Task<Void, Never>?
+    /// The last question about the folders of open Projects on a server.
+    @ObservationIgnored var remoteHomeFolderCheck: Task<Void, Never>?
     /// Wall clock for `Project.lastOpenedAt`. Tests assign a fixed closure.
     @ObservationIgnored var projectUsageClock: () -> Date = Date.init
 
@@ -535,6 +539,8 @@ public final class AppStateStore {
     /// answers every other tab's request for that same directory without
     /// a second on-device model call.
     @ObservationIgnored var tabNameSuggestionTasks: [UUID: (path: String, task: Task<Void, Never>)] = [:]
+    /// One question per Tab about the folder its title comes from.
+    @ObservationIgnored private var folderTitleTasks: [UUID: Task<Void, Never>] = [:]
     /// One in-flight AI symbol request per Session (#0725), keyed and
     /// tagged like `nameSuggestionTasks`.
     @ObservationIgnored var symbolSuggestionTasks: [UUID: (path: String, task: Task<Void, Never>)] = [:]
@@ -636,7 +642,8 @@ public final class AppStateStore {
             sessions: [],
             bellFeed: bellFeed,
             firedReminders: firedReminders,
-            nameCache: nameCache
+            nameCache: nameCache,
+            localFolders: localFolders
         )
         // Wire onAllSessionsClosed: closing the last session in a window
         // closes the window itself. RootWindowView maps this to an NSWindow
@@ -1735,6 +1742,7 @@ public final class AppStateStore {
         bellFeed: BellFeedStore = BellFeedStore(),
         firedReminders: FiredReminderStore = FiredReminderStore(),
         nameCache: SessionNameCache = SessionNameCache(),
+        localFolders: LocalFolders = LocalFolders(),
         notifier: BellNotifying? = nil,
         preferences: UserDefaults = .standard,
         projectsFileURL: URL? = nil,
@@ -1766,6 +1774,7 @@ public final class AppStateStore {
         self.bellFeed = bellFeed
         self.firedReminders = firedReminders
         self.nameCache = nameCache
+        self.localFolders = localFolders
         self.notifier = notifier
         self.preferences = preferences
         self.tomorrowReminderTime = SettingsPreference.resolvedReminderTomorrowTime(defaults: preferences)
@@ -1809,7 +1818,7 @@ public final class AppStateStore {
                 spec.savedModes = stored.remote?.modes
                 return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
             }
-            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
+            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
                 restore.makeTab($0, sessionTheme: $1, factory: factory)
             }
         } ?? []
@@ -1817,7 +1826,8 @@ public final class AppStateStore {
             sessions: sessions,
             bellFeed: bellFeed,
             firedReminders: firedReminders,
-            nameCache: nameCache
+            nameCache: nameCache,
+            localFolders: localFolders
         )] : restoredWindows
         var frames: [WindowID: CGRect] = [:]
         if let layoutSnapshot, !restoredWindows.isEmpty {
@@ -1881,10 +1891,15 @@ public final class AppStateStore {
             self?.tailnet.entryRemoved(port: entry.port)
             self?.serverRemoved(entry)
         }
+        localFolders.foldersInUse = { [weak self] in self?.remoteHomeFolders() ?? [] }
+        localFolders.presenceChanged = { [weak self] path in self?.folderPresenceChanged(path) }
         unlinkDeletedProjects(in: restoredWindows)
         restoreRemoteHomes(in: restoredWindows)
         if restoredWindows.contains(where: { $0.sessions.contains { $0.tree.allPanes.contains { $0.tabs.contains(where: \.isRemote) || $0.content is RemoteViewRestoringPaneContent } } }) {
             startFollowingRemoteServers()
+        }
+        if !restoredWindows.isEmpty {
+            requestMissingFolderTitles()
         }
     }
 
@@ -2068,7 +2083,13 @@ public final class AppStateStore {
                 }
             }
         }
-        if forgotOneOff { refreshRemoteHomes() }
+        if forgotOneOff {
+            refreshRemoteHomes()
+        } else {
+            // A folder that is known already brings no changed answer.
+            if previous?.rootPath != saved.rootPath { updateRemoteHomes() }
+            askForRemoteHomeFolders(onlyUnknown: true)
+        }
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests, userInitiated: userInitiated) }
         if userInitiated, let previous, nameChanged {
             retagRemoteProjectTerminals(projectID: saved.id, from: previous.name, to: saved.name)
@@ -2094,6 +2115,10 @@ public final class AppStateStore {
     /// `fromCli` marks the `session_created` / `session_focused` watch events
     /// as driven by a `batty` call.
     ///
+    /// `folders` holds the answer for each folder of `projectFolders(for:)`;
+    /// nothing here looks at a disk, and a folder without an answer counts as
+    /// one that didn't. It isn't read when a Session of the Project is focused.
+    ///
     /// `contentFactory` is a test seam forwarded to every non-terminal
     /// Pane; production callers leave it nil.
     ///
@@ -2103,8 +2128,9 @@ public final class AppStateStore {
     /// seen; in an occluded window they start suspended and
     /// `WindowRuntime.setWindowVisible(true)` resumes them.
     @discardableResult
-    public func openProject(
+    func openProject(
         id projectID: UUID,
+        folders: [String: FolderPresence],
         mode: ProjectOpenMode = .focusExistingOrOpen,
         onServer requested: ProjectRemote? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
@@ -2143,12 +2169,14 @@ public final class AppStateStore {
         let opened = onServer.map(resolved.project.opening(on:)) ?? resolved.project
         let projectBackgrounds = self.projectBackgrounds
         var tabProblem: BackgroundImageState?
-        let openTarget = try projectOpenTarget(for: opened)
+        let presence = { (path: String) in folders[path] ?? .noAnswer }
+        let openTarget = try projectOpenTarget(for: opened, presence: presence)
         let tree = try ProjectTreeBuilder.build(
             project: opened,
             contentFactory: contentFactory,
             isSessionSelected: target.isWindowVisible,
             flags: featureFlags,
+            presence: presence,
             checkBackground: { value in
                 let checked = projectBackgrounds.checked(value)
                 if tabProblem == nil { tabProblem = checked.problem }
@@ -2222,34 +2250,65 @@ public final class AppStateStore {
         session.remoteOverride.map(project.opening(on:)) ?? project
     }
 
+    /// The folders to ask about before `project` opens (`ProjectOpenTarget.folders`).
+    func projectFolders(for project: Project) -> [String: Duration] {
+        ProjectOpenTarget.folders(
+            for: project,
+            remoteFlag: featureFlags.remoteTerminals,
+            gateOpen: remoteTerminalsEnabled,
+            pairedServers: remoteServerDirectory.servers,
+            serversLoaded: remoteServerDirectory.hasLoaded,
+            home: NSHomeDirectory(),
+            localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
+    }
+
+    /// Where `project` opens, by what was last known of its folders.
+    func keptProjectOpenTarget(for project: Project) throws(ProjectOpenError) -> ProjectOpenTarget {
+        try projectOpenTarget(for: project) { localFolders.keptPresence(of: $0) ?? .noAnswer }
+    }
+
     /// Where `project` opens on this Mac now (`ProjectOpenTarget.resolve`).
-    func projectOpenTarget(for project: Project) throws(ProjectOpenError) -> ProjectOpenTarget {
+    func projectOpenTarget(for project: Project, presence: (String) -> FolderPresence) throws(ProjectOpenError) -> ProjectOpenTarget {
         try ProjectOpenTarget.resolve(
             project: project,
             remoteFlag: featureFlags.remoteTerminals,
             gateOpen: remoteTerminalsEnabled,
             pairedServers: remoteServerDirectory.servers,
             serversLoaded: remoteServerDirectory.hasLoaded,
-            directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
+            presence: presence,
+            home: NSHomeDirectory(),
+            localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
+    }
+
+    /// The folder that decides whether `project` opens here or on its server
+    /// (`ProjectOpenTarget.folderDecidingThePlace`).
+    func folderDecidingWhereItOpens(_ project: Project) -> String? {
+        ProjectOpenTarget.folderDecidingThePlace(
+            of: project,
+            remoteFlag: featureFlags.remoteTerminals,
+            gateOpen: remoteTerminalsEnabled,
+            pairedServers: remoteServerDirectory.servers,
+            serversLoaded: remoteServerDirectory.hasLoaded,
             home: NSHomeDirectory(),
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
     }
 
     /// Whether `project` should wait for the paired servers before it opens.
-    func projectNeedsServerList(_ project: Project) -> Bool {
+    func projectNeedsServerList(_ project: Project, presence: (String) -> FolderPresence) -> Bool {
         ProjectOpenTarget.needsServerList(
             project: project,
             remoteFlag: featureFlags.remoteTerminals,
             gateOpen: remoteTerminalsEnabled,
             serversLoaded: remoteServerDirectory.hasLoaded,
-            directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
+            presence: presence,
             home: NSHomeDirectory(),
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
     }
 
     /// A restored Session of a Project that opens on a server makes new
     /// terminals there again. A Project that can't open remotely now leaves
-    /// the Session local, until the paired servers arrive.
+    /// the Session local, until the paired servers arrive. A folder here that
+    /// nobody has asked about yet counts as not there until it answers.
     func restoreRemoteHomes(in restored: [WindowRuntime]) {
         var opensRemotely = false
         for session in restored.flatMap(\.sessions) {
@@ -2257,9 +2316,10 @@ public final class AppStateStore {
             let project = effectiveProject(saved, for: session)
             guard project.opensRemotely else { continue }
             opensRemotely = true
-            guard case .remote(let server, let root, let localRoot)? = try? projectOpenTarget(for: project) else { continue }
+            guard case .remote(let server, let root, let localRoot)? = try? keptProjectOpenTarget(for: project) else { continue }
             session.remoteHome = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)
         }
+        if opensRemotely { askForRemoteHomeFolders() }
         if opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
     }
 
@@ -2292,7 +2352,9 @@ public final class AppStateStore {
         cancelNameSuggestion(forSessionID: id)
     }
 
-    public func clearSessionName(id: UUID, remembering: Bool = true) {
+    /// Returns the wait for the folder's name, or nil when the name is set.
+    @discardableResult
+    public func clearSessionName(id: UUID, remembering: Bool = true) -> Task<Void, Never>? {
         // Locate the owning window by session ID — the session may be in any window.
         windowOwning(sessionID: id)?.clearSessionName(id: id, remembering: remembering)
     }
@@ -3256,10 +3318,22 @@ public final class AppStateStore {
     /// fixes (passing `nil`, or a call site that dropped the argument,
     /// compiled and passed every existing test). Making the reported path
     /// required here means that mistake fails to compile instead.
-    public func applyReportedWorkingDirectory(_ path: String, to tab: TabRuntime) {
+    ///
+    /// Returns the wait for the folder to answer, or nil when everything was
+    /// settled in this turn. Only tests await it.
+    @discardableResult
+    public func applyReportedWorkingDirectory(_ path: String, to tab: TabRuntime) -> Task<Void, Never>? {
         tab.applyReportedWorkingDirectory(path)
-        applySessionAutoNaming(forTabID: tab.id, reportedPath: path)
-        applyTabAutoNaming(for: tab, reportedPath: path)
+        return Self.joined([
+            applySessionAutoNaming(forTabID: tab.id, reportedPath: path),
+            applyTabAutoNaming(for: tab, reportedPath: path),
+        ])
+    }
+
+    private static func joined(_ tasks: [Task<Void, Never>?]) -> Task<Void, Never>? {
+        let waiting = tasks.compactMap { $0 }
+        guard waiting.count > 1 else { return waiting.first }
+        return Task { for task in waiting { await task.value } }
     }
 
     // MARK: - CWD-driven auto-naming (global — AI machinery stays process-wide)
@@ -3286,7 +3360,11 @@ public final class AppStateStore {
     /// main-queue turn (`publishSoon`, libghostty-spm). The callback path
     /// goes through ``applyReportedWorkingDirectory(_:to:)`` instead, which
     /// takes the reported path directly (#0436).
-    public func handleWorkingDirectoryChange(forTabID tabID: UUID) {
+    ///
+    /// Returns the wait for the folder to answer, or nil when everything was
+    /// settled in this turn. Only tests await it.
+    @discardableResult
+    public func handleWorkingDirectoryChange(forTabID tabID: UUID) -> Task<Void, Never>? {
         applySessionAutoNaming(forTabID: tabID, reportedPath: nil)
     }
 
@@ -3298,7 +3376,12 @@ public final class AppStateStore {
     /// Kept `private` and defaulted only internally — the public surface
     /// has no optional-path entry point a caller could silently pass `nil`
     /// to and reintroduce the stale read (round-1 review finding).
-    private func applySessionAutoNaming(forTabID tabID: UUID, reportedPath: String?) {
+    ///
+    /// Remembered names, colors and symbols, and a folder that is never a
+    /// project, are settled in this turn. A name from project files needs the
+    /// folder: the last answer applies now and a new one is asked for, and
+    /// the old title stays until it comes. Returns that wait.
+    private func applySessionAutoNaming(forTabID tabID: UUID, reportedPath: String?) -> Task<Void, Never>? {
         // Search across ALL windows — the `sessions` shim resolves to
         // windows[0] only, so using it here would silently skip sessions in
         // every other window (#0248 trigger bug).
@@ -3308,48 +3391,118 @@ public final class AppStateStore {
                 guard anchorTab.id == tabID else { continue }
                 guard !anchorTab.isRemote else {
                     dropAutomaticLook(for: session)
-                    return
+                    return nil
                 }
                 let current = if let reportedPath { anchorTab.localFolder(reported: reportedPath) } else { anchorTab.localFolder }
-                guard let folder = current else { return }
-                let cwd = folder.path
+                guard let folder = current else { return nil }
                 applyRememberedColor(to: session, folder: folder)
-                applySessionSymbol(to: session, folder: folder)
+                let symbolWait = applySessionSymbol(to: session, folder: folder, anchorTabID: tabID)
                 scheduleAppearanceSettle(for: session, folder: folder)
-                guard !session.titleOverride else { return }
-                guard session.tree.allPanes.count == 1 else { return }
-                var resolved = Self.resolveAutoTitle(
-                    forCWD: cwd,
-                    sessionIndex: index,
-                    cache: nameCache,
-                    resolver: ProjectNameResolver.shared,
-                    nameFromFiles: SettingsPreference.resolvedAutoNameFromFiles(defaults: preferences)
-                )
-                if Self.isDefaultSessionTitle(resolved), nameCache.isProjectDirectory(cwd) {
-                    // Deterministic chain missed — AI fallback (#0231). A
-                    // memoized suggestion stands in for the default directly;
-                    // an unknown path kicks off an async request. The settings
-                    // toggle (#0233) gates the whole AI step, memo included —
-                    // a memoized AI name is still automatic naming.
-                    if !SettingsPreference.resolvedAutoNameWithAI(defaults: preferences) {
-                        cancelNameSuggestion(forSessionID: session.id)
-                    } else if let memoized = nameSuggestionMemo[cwd] {
-                        cancelNameSuggestion(forSessionID: session.id)
-                        if let name = memoized {
-                            resolved = name
-                        }
-                    } else {
-                        scheduleNameSuggestion(for: session, folder: folder)
-                    }
-                } else {
-                    cancelNameSuggestion(forSessionID: session.id)
+                session.dropNameRequest()
+                guard !session.titleOverride, session.tree.allPanes.count == 1 else { return symbolWait }
+                guard nameNeedsFolder(folder) else {
+                    settleAutoTitle(of: session, at: index, folder: folder, names: nil)
+                    return symbolWait
                 }
-                guard resolved != session.title else { return }
-                logger.info("auto-rename session \(session.title, privacy: .public) -> \(resolved, privacy: .public) for cwd=\(cwd, privacy: .public)")
-                session.title = resolved
-                return
+                if let kept = localFolders.keptNames(of: folder.path) {
+                    settleAutoTitle(of: session, at: index, folder: folder, names: kept, asksForSuggestion: false)
+                } else {
+                    cancelNameSuggestion(forSessionID: session.id, unlessFor: folder.path)
+                }
+                return Self.joined([symbolWait, requestAutoTitle(for: session, folder: folder, anchorTabID: tabID)])
             }
         }
+        return nil
+    }
+
+    /// Whether naming a Session in `folder` depends on its project files.
+    private func nameNeedsFolder(_ folder: LocalFolder) -> Bool {
+        nameCache.isProjectDirectory(folder.path)
+            && !nameCache.hasRememberedName(forPath: folder.path)
+            && SettingsPreference.resolvedAutoNameFromFiles(defaults: preferences)
+    }
+
+    /// Asks the folder for its names and settles the title with the answer.
+    /// A newer report, a rename, a cleared name and closing the Session cancel
+    /// the request, which is how an answer for an earlier folder is told
+    /// apart: inside the pwd callback libghostty's own folder is still the
+    /// previous one, so comparing folders would not do.
+    private func requestAutoTitle(for session: SessionRuntime, folder: LocalFolder, anchorTabID: UUID) -> Task<Void, Never> {
+        let sessionID = session.id
+        let folders = localFolders
+        let task = Task { [weak self] in
+            let names = await folders.names(of: folder.path)
+            guard !Task.isCancelled, let self else { return }
+            self.finishAutoTitle(forSessionID: sessionID, anchorTabID: anchorTabID, folder: folder, names: names)
+        }
+        session.nameRequest = task
+        return task
+    }
+
+    private func finishAutoTitle(forSessionID sessionID: UUID, anchorTabID: UUID, folder: LocalFolder, names: FolderNames?) {
+        guard let (session, index) = sessionAndIndex(id: sessionID) else { return }
+        session.nameRequest = nil
+        let anchorTab = session.tree.root.firstLeafPane.tabs[0]
+        guard anchorTab.id == anchorTabID, !anchorTab.isRemote,
+              !session.titleOverride, session.tree.allPanes.count == 1 else { return }
+        if let names {
+            settleAutoTitle(of: session, at: index, folder: folder, names: names)
+        } else if let settled = session.titleFolder, settled != folder.path {
+            // The folder it came from named the title, which would be wrong here.
+            session.titleFolder = folder.path
+            setAutoTitle(String(localized: "Session \(index + 1)"), of: session, folder: folder)
+        }
+        // No answer in the folder the title is from, or a restored Session's
+        // first report: the title stays.
+    }
+
+    private func sessionAndIndex(id: UUID) -> (SessionRuntime, Int)? {
+        for window in windows {
+            if let index = window.sessions.firstIndex(where: { $0.id == id }) { return (window.sessions[index], index) }
+        }
+        return nil
+    }
+
+    /// Names the Session now. `asksForSuggestion` is off for a kept answer,
+    /// whose folder may no longer be there to show to the model.
+    private func settleAutoTitle(of session: SessionRuntime, at index: Int, folder: LocalFolder, names: FolderNames?, asksForSuggestion: Bool = true) {
+        let cwd = folder.path
+        var resolved = Self.resolveAutoTitle(
+            forCWD: cwd,
+            sessionIndex: index,
+            cache: nameCache,
+            names: names,
+            nameFromFiles: SettingsPreference.resolvedAutoNameFromFiles(defaults: preferences)
+        )
+        if Self.isDefaultSessionTitle(resolved), nameCache.isProjectDirectory(cwd) {
+            // Deterministic chain missed — AI fallback (#0231). A
+            // memoized suggestion stands in for the default directly;
+            // an unknown path kicks off an async request. The settings
+            // toggle (#0233) gates the whole AI step, memo included —
+            // a memoized AI name is still automatic naming.
+            if !SettingsPreference.resolvedAutoNameWithAI(defaults: preferences) {
+                cancelNameSuggestion(forSessionID: session.id)
+            } else if let memoized = nameSuggestionMemo[cwd] {
+                cancelNameSuggestion(forSessionID: session.id)
+                if let name = memoized {
+                    resolved = name
+                }
+            } else if asksForSuggestion {
+                scheduleNameSuggestion(for: session, folder: folder)
+            } else {
+                cancelNameSuggestion(forSessionID: session.id, unlessFor: cwd)
+            }
+        } else {
+            cancelNameSuggestion(forSessionID: session.id)
+        }
+        session.titleFolder = cwd
+        setAutoTitle(resolved, of: session, folder: folder)
+    }
+
+    private func setAutoTitle(_ title: String, of session: SessionRuntime, folder: LocalFolder) {
+        guard title != session.title else { return }
+        logger.info("auto-rename session \(session.title, privacy: .public) -> \(title, privacy: .public) for cwd=\(folder.path, privacy: .public)")
+        session.title = title
     }
 
     /// Stops the name, symbol and appearance work running for a Session whose
@@ -3357,6 +3510,7 @@ public final class AppStateStore {
     /// What the Session shows stays. Does nothing while the first Tab is local.
     func dropAutomaticLook(for session: SessionRuntime) {
         guard session.tree.root.firstLeafPane.tabs[0].isRemote else { return }
+        session.dropFolderRequests()
         cancelNameSuggestion(forSessionID: session.id)
         cancelSymbolSuggestion(forSessionID: session.id)
         cancelAppearanceSettle(forSessionID: session.id)
@@ -3378,15 +3532,18 @@ public final class AppStateStore {
     /// Unlike color, a symbol has a "none" state, so leaving a remembered
     /// folder returns an unpinned Session to the dot, as the name does.
     /// A remembered symbol outranks the AI symbol (#0725).
-    private func applySessionSymbol(to session: SessionRuntime, folder: LocalFolder) {
+    /// Returns the wait for the folder when the AI symbol depends on it.
+    private func applySessionSymbol(to session: SessionRuntime, folder: LocalFolder, anchorTabID: UUID) -> Task<Void, Never>? {
+        session.dropSymbolRequest()
         guard session.tree.allPanes.count == 1,
               session.projectID == nil,
               !session.symbolOverride else {
             cancelSymbolSuggestion(forSessionID: session.id)
-            return
+            return nil
         }
         let remembered = nameCache.isProjectDirectory(folder.path) ? nameCache.rememberedSymbolName(forPath: folder.path) : nil
         let target: String?
+        var wait: Task<Void, Never>?
         if let remembered {
             cancelSymbolSuggestion(forSessionID: session.id)
             target = remembered
@@ -3394,17 +3551,21 @@ public final class AppStateStore {
             cancelSymbolSuggestion(forSessionID: session.id)
             target = picked
         } else {
-            target = aiSymbolName(for: session, folder: folder)
+            let asked = aiSymbolName(for: session, folder: folder, anchorTabID: anchorTabID)
+            target = asked.name
+            wait = asked.wait
         }
         if session.sessionSymbolName != target {
             session.sessionSymbolName = target
         }
+        return wait
     }
 
     /// The memoized AI symbol for `folder`, or `nil` while a request runs or
     /// when the feature doesn't apply. Shows the deterministic result (the
-    /// dot) first; `applySuggestedSymbol` fills it in later.
-    private func aiSymbolName(for session: SessionRuntime, folder: LocalFolder) -> String? {
+    /// dot) first; `applySuggestedSymbol` fills it in later. A folder without
+    /// a memoized answer is asked whether it is a project first.
+    private func aiSymbolName(for session: SessionRuntime, folder: LocalFolder, anchorTabID: UUID) -> (name: String?, wait: Task<Void, Never>?) {
         let cwd = folder.path
         guard SettingsPreference.resolvedAutoSymbolWithAI(defaults: preferences),
               !SettingsPreference.resolvedAutoAppearanceWithAI(defaults: preferences),
@@ -3412,20 +3573,39 @@ public final class AppStateStore {
               nameCache.isProjectDirectory(cwd),
               session.declinedAISymbolCWD != cwd else {
             cancelSymbolSuggestion(forSessionID: session.id)
-            return nil
+            return (nil, nil)
         }
         if let memoized = symbolSuggestionMemo[cwd] {
             cancelSymbolSuggestion(forSessionID: session.id)
-            return memoized?.systemName
+            return (memoized?.systemName, nil)
         }
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: cwd)) ?? []
-        let ruleID = ProjectNameResolver.shared.matchedRuleID(entries: entries)
-        guard SessionSymbolConfidence.hasProjectSignal(ruleID: ruleID, entries: entries) else {
+        if let inflight = symbolSuggestionTasks[session.id] {
+            if inflight.path == cwd { return (nil, nil) }
             cancelSymbolSuggestion(forSessionID: session.id)
-            return nil
         }
-        scheduleSymbolSuggestion(for: session, folder: folder, ruleID: ruleID)
-        return nil
+        let sessionID = session.id
+        let folders = localFolders
+        let task = Task { [weak self] in
+            let names = await folders.names(of: cwd)
+            guard !Task.isCancelled, let self else { return }
+            self.finishSymbolRequest(forSessionID: sessionID, anchorTabID: anchorTabID, folder: folder, names: names)
+        }
+        session.symbolRequest = task
+        return (nil, task)
+    }
+
+    /// `applySuggestedSymbol` checks everything again before the symbol is
+    /// shown; this only keeps the model from being asked for nothing.
+    private func finishSymbolRequest(forSessionID sessionID: UUID, anchorTabID: UUID, folder: LocalFolder, names: FolderNames?) {
+        guard let (session, _) = sessionAndIndex(id: sessionID) else { return }
+        session.symbolRequest = nil
+        let anchorTab = session.tree.root.firstLeafPane.tabs[0]
+        guard let names, names.hasProjectSignal,
+              anchorTab.id == anchorTabID, !anchorTab.isRemote,
+              session.tree.allPanes.count == 1, session.projectID == nil,
+              !session.symbolOverride, session.pickedSymbolName == nil,
+              session.declinedAISymbolCWD != folder.path else { return }
+        scheduleSymbolSuggestion(for: session, folder: folder, ruleID: names.ruleID)
     }
 
     private func cancelSymbolSuggestion(forSessionID sessionID: UUID) {
@@ -3506,6 +3686,7 @@ public final class AppStateStore {
             self?.confirmTakeOver(request)
         }
         window.sessionClosingHandler = { [weak self] id in
+            self?.sessionAndIndex(id: id)?.0.dropFolderRequests()
             self?.cancelNameSuggestion(forSessionID: id)
             self?.cancelSymbolSuggestion(forSessionID: id)
             self?.cancelAppearanceSettle(forSessionID: id)
@@ -3527,6 +3708,7 @@ public final class AppStateStore {
     private func cancelAIWork(forClosingTabIDs tabIDs: Set<UUID>) {
         for tabID in tabIDs {
             cancelTabNameSuggestion(forTabID: tabID)
+            folderTitleTasks.removeValue(forKey: tabID)?.cancel()
         }
     }
 
@@ -3539,8 +3721,9 @@ public final class AppStateStore {
         }
     }
 
-    private func cancelNameSuggestion(forSessionID sessionID: UUID) {
-        guard let inflight = nameSuggestionTasks[sessionID] else { return }
+    /// Keeps a request for the folder at `path`, when one is given.
+    private func cancelNameSuggestion(forSessionID sessionID: UUID, unlessFor path: String? = nil) {
+        guard let inflight = nameSuggestionTasks[sessionID], path == nil || inflight.path != path else { return }
         inflight.task.cancel()
         nameSuggestionTasks[sessionID] = nil
     }
@@ -3602,12 +3785,13 @@ public final class AppStateStore {
     /// for the single-pane and `titleOverride` gates, and for resolving
     /// `nameFromFiles` from settings (#0233) — no `UserDefaults` reads here.
     /// Cache hits stay live with `nameFromFiles` off: they record explicit
-    /// user renames, not automatic naming.
+    /// user renames, not automatic naming. `names` is what the folder's
+    /// project files say, or nil when they weren't asked.
     static func resolveAutoTitle(
         forCWD cwd: String,
         sessionIndex: Int,
         cache: SessionNameCache,
-        resolver: ProjectNameResolver.Resolver,
+        names: FolderNames?,
         nameFromFiles: Bool = true
     ) -> String {
         let defaultTitle = String(localized: "Session \(sessionIndex + 1)")
@@ -3615,7 +3799,7 @@ public final class AppStateStore {
         if let cachedName = cache.lookup(path: cwd) {
             return cachedName
         }
-        if nameFromFiles, let derivedName = resolver.resolve(at: cwd) {
+        if nameFromFiles, let derivedName = names?.projectName {
             return derivedName
         }
         return defaultTitle
@@ -3660,7 +3844,11 @@ public final class AppStateStore {
     /// ``handleWorkingDirectoryChange(forTabID:)``'s doc comment for why;
     /// the callback path goes through
     /// ``applyReportedWorkingDirectory(_:to:)`` instead (#0436).
-    public func updateTabAutoName(for tab: TabRuntime) {
+    ///
+    /// Returns the wait for the folder the title comes from, if any. Only
+    /// tests await it.
+    @discardableResult
+    public func updateTabAutoName(for tab: TabRuntime) -> Task<Void, Never>? {
         applyTabAutoNaming(for: tab, reportedPath: nil)
     }
 
@@ -3669,7 +3857,14 @@ public final class AppStateStore {
     /// ``applySessionAutoNaming(forTabID:reportedPath:)`` for why this stays
     /// `private` with an internally-defaulted override rather than exposing
     /// an optional-path parameter publicly.
-    private func applyTabAutoNaming(for tab: TabRuntime, reportedPath: String?) {
+    private func applyTabAutoNaming(for tab: TabRuntime, reportedPath: String?) -> Task<Void, Never>? {
+        let current = if let reportedPath { tab.localFolder(reported: reportedPath) } else { tab.localFolder }
+        let wait = current.flatMap { requestFolderTitle(for: tab, folder: $0) }
+        applyTabSuggestion(to: tab, folder: current)
+        return wait
+    }
+
+    private func applyTabSuggestion(to tab: TabRuntime, folder current: LocalFolder?) {
         guard tab.titleOverride == nil else {
             cancelTabNameSuggestion(forTabID: tab.id)
             return
@@ -3678,7 +3873,6 @@ public final class AppStateStore {
             cancelTabNameSuggestion(forTabID: tab.id)
             return
         }
-        let current = if let reportedPath { tab.localFolder(reported: reportedPath) } else { tab.localFolder }
         guard let folder = current, nameCache.isProjectDirectory(folder.path) else {
             cancelTabNameSuggestion(forTabID: tab.id)
             if tab.aiSuggestedName != nil {
@@ -3702,6 +3896,63 @@ public final class AppStateStore {
             tab.aiSuggestedName = nil
         }
         scheduleTabNameSuggestion(for: tab, folder: folder)
+    }
+
+    // MARK: - Tab titles from a folder
+
+    /// Asks `folder` for the name the Tab's title ends on, when nothing more
+    /// specific names the Tab. The Tab keeps the title it had until the
+    /// answer comes or the wait is over, then shows the project name or the
+    /// folder's own.
+    private func requestFolderTitle(for tab: TabRuntime, folder: LocalFolder) -> Task<Void, Never>? {
+        let tabID = tab.id
+        folderTitleTasks.removeValue(forKey: tabID)?.cancel()
+        let path = folder.path
+        guard TabTitleFormatter.needsFolderTitle(tab), path != "~", path != NSHomeDirectory() else {
+            // The question that would have replaced the borrowed title is gone.
+            if tab.folderTitle?.isFromPreviousFolder == true { tab.setFolderTitle(nil) }
+            return nil
+        }
+        if let kept = localFolders.keptNames(of: path) {
+            tab.setFolderTitle(FolderTitle(folder: path, text: kept.projectName))
+        } else if let before = tab.folderTitle {
+            if before.folder != path {
+                let shown = before.text ?? TabTitleFormatter.prettifyPath(before.folder)
+                tab.setFolderTitle(FolderTitle(folder: path, text: shown, isFromPreviousFolder: true))
+            }
+        } else {
+            tab.setFolderTitle(FolderTitle(folder: path, text: nil))
+        }
+        let folders = localFolders
+        let task = Task { [weak self, weak tab] in
+            let names = await folders.names(of: path)
+            guard !Task.isCancelled else { return }
+            self?.folderTitleTasks[tabID] = nil
+            guard let tab, let waiting = tab.folderTitle, waiting.folder == path else { return }
+            if let names {
+                tab.setFolderTitle(FolderTitle(folder: path, text: names.projectName))
+            } else if waiting.isFromPreviousFolder {
+                tab.setFolderTitle(FolderTitle(folder: path, text: nil))
+            }
+        }
+        folderTitleTasks[tabID] = task
+        return task
+    }
+
+    /// Asks once for every local Tab whose title depends on a folder nobody
+    /// has asked about: after a restore, and for Tabs no view has shown yet.
+    private func requestMissingFolderTitles() {
+        for tab in windows.flatMap(\.sessions).flatMap({ $0.tree.allPanes }).filter({ $0.kind == .terminal }).flatMap(\.tabs) {
+            guard let folder = tab.localFolder, tab.folderTitle?.folder != folder.path else { continue }
+            _ = requestFolderTitle(for: tab, folder: folder)
+        }
+    }
+
+    /// For a reply that lists titles: returns when each Tab's title is the
+    /// final one, after the time one folder gets at most.
+    func settleFolderTitles() async {
+        requestMissingFolderTitles()
+        for task in Array(folderTitleTasks.values) { await task.value }
     }
 
     private func cancelTabNameSuggestion(forTabID tabID: UUID) {

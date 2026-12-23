@@ -176,10 +176,10 @@ struct SessionNameToolTests {
             withIntermediateDirectories: true
         )
 
-        #expect(FoundationModelsNameSuggester.listingLine(forEntry: "src", inFolderAtPath: folder.path) == "src (folder)")
-        #expect(FoundationModelsNameSuggester.listingLine(forEntry: "README.md", inFolderAtPath: folder.path) == "README.md")
+        #expect(FoundationModelsNameSuggester.listingLine(forEntry: "src", inFolderAtPath: folder.path, disk: .real) == "src (folder)")
+        #expect(FoundationModelsNameSuggester.listingLine(forEntry: "README.md", inFolderAtPath: folder.path, disk: .real) == "README.md")
 
-        let prompt = FoundationModelsNameSuggester.prompt(forPath: folder.path, entries: ["README.md", "src"])
+        let prompt = FoundationModelsNameSuggester.prompt(forPath: folder.path, listing: ["README.md", "src (folder)"])
         #expect(prompt.contains("README.md, src (folder)"))
     }
 

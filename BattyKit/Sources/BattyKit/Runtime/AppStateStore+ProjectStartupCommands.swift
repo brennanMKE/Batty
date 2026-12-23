@@ -22,7 +22,7 @@ extension AppStateStore {
         let landedOnItsServer = project.opensRemotely && landed != nil && landed?.serverKeyHash == project.remote?.serverKeyHash
         var opensHere = !project.opensRemotely
         if project.opensRemotely {
-            if case .thisMac(let root)? = try? projectOpenTarget(for: project) {
+            if case .thisMac(let root)? = try? keptProjectOpenTarget(for: project) {
                 add(root)
                 opensHere = true
             }

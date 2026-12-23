@@ -29,11 +29,12 @@ extension RemoteProjectOpenTests {
         return ProjectServerChoice.remote(for: project, on: server)
     }
 
-    @Test func openOnServerBuildsRemoteSlotsOnTheChosenServer() throws {
+    @Test func openOnServerBuildsRemoteSlotsOnTheChosenServer() async throws {
         let f = try RemoteProjectFixture()
         defer { f.tearDown() }
         let saved = try savedOnThisMac(f)
         #expect(f.store.openProjectOnServer(id: saved.id) == .opening(Self.gordonRef))
+        await awaitTaskBounded(f.store.projectOpenTask)
         let session = try #require(f.store.windows.flatMap(\.sessions).first { $0.projectID == saved.id })
         #expect(session.tree.allPanes.filter { $0.kind == .terminal }.flatMap(\.tabs).allSatisfy { $0.isRemote })
         #expect(f.requests.allSatisfy { $0.0.pin == "aa11" })
@@ -89,10 +90,11 @@ extension RemoteProjectOpenTests {
         #expect(!plain.wasCreated, "a plain open still focuses a Session of the Project")
     }
 
-    @Test func openOnServerWithTheSavedServerIsAPlainOpen() throws {
+    @Test func openOnServerWithTheSavedServerIsAPlainOpen() async throws {
         let f = try RemoteProjectFixture()
         defer { f.tearDown() }
         #expect(f.store.openProjectOnServer(id: f.project.id, server: Self.gordonRef) == .opening(Self.gordonRef))
+        await awaitTaskBounded(f.store.projectOpenTask)
         let session = try #require(f.store.windows.flatMap(\.sessions).first { $0.projectID == f.project.id })
         #expect(session.remoteOverride == nil)
         #expect(session.remoteHome?.folder == RemoteProjectFixture.remoteRoot)
@@ -110,30 +112,33 @@ extension RemoteProjectOpenTests {
         #expect(saved.session.remoteOverride == nil, "the saved server is a plain open")
     }
 
-    @Test func requestOpenOnTheSavedServerDoesNotFocusAOneOffOnAnother() throws {
+    @Test func requestOpenOnTheSavedServerDoesNotFocusAOneOffOnAnother() async throws {
         let f = try RemoteProjectFixture(servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
         let away = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.rimuRef))
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         f.store.requestOpenProject(id: f.project.id, onServer: try oneOff(f, on: Self.gordonRef), completion: { result = $0 })
+        await awaitTaskBounded(f.store.projectOpenTask)
         let opened = try #require(try result?.get())
         #expect(opened.wasCreated)
         #expect(opened.session.id != away.session.id)
         #expect(opened.session.remoteHome?.server.pin == "aa11")
     }
 
-    @Test func requestOpenOnTheSavedServerAsksTrustInsteadOfSkippingToAOneOff() throws {
+    @Test func requestOpenOnTheSavedServerAsksTrustInsteadOfSkippingToAOneOff() async throws {
         let f = try RemoteProjectFixture(startupCommand: "make", servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
         let away = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.rimuRef))
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         let requestID = f.store.requestOpenProject(
             id: f.project.id, onServer: try oneOff(f, on: Self.gordonRef), completion: { result = $0 })
+        await awaitTaskBounded(f.store.projectOpenTask)
         #expect(result == nil, "the rimu Session is not focused in its place")
         let request = try #require(f.store.windows.flatMap(\.pendingStartupTrusts).first)
         #expect(request.id == requestID)
         #expect(request.canRemember, "the saved server keeps its stored approval")
         f.store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
+        await awaitTaskBounded(f.store.projectOpenTask)
         let opened = try #require(try result?.get())
         #expect(opened.wasCreated)
         #expect(opened.session.id != away.session.id)
@@ -141,7 +146,7 @@ extension RemoteProjectOpenTests {
         #expect(opened.session.startupCommandsHashRun == f.project.startupCommandsHash)
     }
 
-    @Test func openOnServerOnTheSavedServerFocusesASessionThere() throws {
+    @Test func openOnServerOnTheSavedServerFocusesASessionThere() async throws {
         let f = try RemoteProjectFixture(servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
         let plain = try f.store.openProject(id: f.project.id)
@@ -152,29 +157,33 @@ extension RemoteProjectOpenTests {
         #expect(again.session.id == plain.session.id)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         f.store.requestOpenProject(id: f.project.id, onServer: try oneOff(f, on: Self.gordonRef), completion: { result = $0 })
+        await awaitTaskBounded(f.store.projectOpenTask)
         let requested = try #require(try result?.get())
         #expect(!requested.wasCreated)
         #expect(requested.session.id == plain.session.id)
     }
 
-    @Test func openOnServerWithTheGateClosedOpensNothing() throws {
+    @Test func openOnServerWithTheGateClosedOpensNothing() async throws {
         let f = try RemoteProjectFixture(optIn: false, localRootExists: true, plainSession: true)
         defer { f.tearDown() }
         let window = f.store.windows[0]
         #expect(f.store.openProjectOnServer(id: f.project.id, in: window) == .gateClosed)
+        await awaitTaskBounded(f.store.projectOpenTask)
         #expect(f.store.openProjectOnServer(id: f.project.id, server: Self.gordonRef) == .gateClosed)
+        await awaitTaskBounded(f.store.projectOpenTask)
         #expect(!f.store.windows.flatMap(\.sessions).contains { $0.projectID == f.project.id })
         #expect(window.remoteSheet == nil)
         #expect(f.requests.isEmpty)
     }
 
-    @Test func openOnServerWithSeveralServersPresentsTheSelector() throws {
+    @Test func openOnServerWithSeveralServersPresentsTheSelector() async throws {
         let f = try RemoteProjectFixture(plainSession: true, servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
         let saved = try savedOnThisMac(f, remote: nil)
         RemoteCreateMemory.setDefaultServerPin("bb22", defaults: f.defaults)
         let window = f.store.windows[0]
         #expect(f.store.openProjectOnServer(id: saved.id, in: window) == .choosing)
+        await awaitTaskBounded(f.store.projectOpenTask)
         #expect(window.remoteSheet == .openProjectOnServer(projectID: saved.id, servers: [Self.rimuRef, Self.gordonRef], preselectedPin: "bb22"))
         #expect(!f.store.windows.flatMap(\.sessions).contains { $0.projectID == saved.id })
     }
@@ -322,6 +331,7 @@ extension RemoteProjectOpenTests {
         }
         var outcome: AppStateStore.ProjectOpenXPCOutcome?
         f.store.openProjectForXPC(name: f.project.name, openNew: false, server: server) { outcome = $0 }
+        await awaitTaskBounded(f.store.projectOpenTask)
         return (outcome, nil)
     }
 
@@ -482,10 +492,12 @@ extension RemoteProjectOpenTests {
         let imaged = try await savedWithImages(f)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         let requestID = f.store.requestOpenProject(id: imaged.saved.id, onServer: try oneOff(f, on: Self.gordonRef), completion: { result = $0 })
+        await awaitTaskBounded(f.store.projectOpenTask)
         #expect(result == nil)
         let request = try #require(f.store.windows.flatMap(\.pendingStartupTrusts).first)
         #expect(request.id == requestID)
         f.store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
+        await awaitTaskBounded(f.store.projectOpenTask)
         let opened = try #require(try result?.get())
         await f.store.tabImageRequest?.value
         expectResolved(f, imaged)
@@ -509,6 +521,7 @@ extension RemoteProjectOpenTests {
         #expect(ProjectStartupTrust.decide(approved.opening(on: remote)) == .runWithoutPrompt)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         let requestID = f.store.requestOpenProject(id: imaged.saved.id, onServer: remote, completion: { result = $0 })
+        await awaitTaskBounded(f.store.projectOpenTask)
         #expect(requestID == nil, "no sheet")
         let opened = try #require(try result?.get())
         await f.store.tabImageRequest?.value
@@ -552,6 +565,7 @@ extension RemoteProjectOpenTests {
         let imaged = try await savedWithImages(f)
         var outcome: AppStateStore.ProjectOpenXPCOutcome?
         f.store.openProjectForXPC(name: f.project.name, openNew: false, server: Self.gordonRef) { outcome = $0 }
+        await awaitTaskBounded(f.store.projectOpenTask)
         guard case .opened(let reply)? = outcome else {
             Issue.record("expected opened, got \(String(describing: outcome))")
             return

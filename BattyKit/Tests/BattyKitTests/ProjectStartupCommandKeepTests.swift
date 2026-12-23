@@ -57,6 +57,7 @@ struct ProjectStartupCommandKeepTests {
     private func relaunch(_ f: ProjectBackgroundFixture, _ snapshot: HostLayoutSnapshot) throws -> (AppStateStore, SessionRuntime) {
         let store = AppStateStore(
             nameCache: SessionNameCache(fileURL: nil, debounce: .zero),
+            localFolders: .unhurried(),
             preferences: f.testDefaults.defaults,
             projectsFileURL: f.projectsFile,
             backgroundGate: .acceptingEveryImage(defaults: f.testDefaults.defaults),
@@ -66,7 +67,7 @@ struct ProjectStartupCommandKeepTests {
     }
 
     private func editor(_ store: AppStateStore, selecting id: UUID? = nil) -> ProjectEditorViewModel {
-        let model = ProjectEditorViewModel(store: store.projectStore, initialSelection: id, directoryExists: { _ in true }, backgrounds: store.projectBackgrounds)
+        let model = ProjectEditorViewModel(store: store.projectStore, initialSelection: id, folders: .allPresent(), backgrounds: store.projectBackgrounds)
         ProjectEditorWindowController.connectSaves(of: model, to: store)
         return model
     }

@@ -16,6 +16,7 @@ enum ProjectOpenPresenter {
     typealias FolderChooser = @MainActor (_ projectName: String, _ completion: @escaping @MainActor (URL?) -> Void) -> Void
 
     static let folderPanel: FolderChooser = { name, completion in
+        guard ModalAlert.mayShow("the folder panel for \(name)") else { return completion(nil) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -28,6 +29,12 @@ enum ProjectOpenPresenter {
         }
     }
 
+    /// Shows why an open failed, once no menu, panel or earlier alert is up.
+    /// An open finishes in a task, so this must not hold the main queue.
+    static func showErrorAlert(_ error: Error, runModal: ModalAlert.Runner? = nil) {
+        ModalAlert.run("an alert: \(error.localizedDescription)", inModes: [.default], runModal: runModal, alert: { NSAlert(error: error) })
+    }
+
     static func shouldAlert(for error: Error) -> Bool {
         (error as? ProjectOpenError) != .cancelled
     }
@@ -38,7 +45,7 @@ enum ProjectOpenPresenter {
         onServer: ProjectRemote? = nil,
         in store: AppStateStore,
         chooseFolder: @escaping FolderChooser = folderPanel,
-        showError: @escaping @MainActor (Error) -> Void = { NSAlert(error: $0).runModal() }
+        showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) }
     ) {
         store.requestOpenProject(id: id, mode: mode, onServer: onServer, completion: { result in
             guard case .failure(let error) = result, shouldAlert(for: error) else { return }

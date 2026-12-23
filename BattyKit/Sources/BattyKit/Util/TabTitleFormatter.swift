@@ -2,6 +2,8 @@
 
 import Foundation
 
+/// Titles are drawn in view bodies, so nothing here may read the disk. That
+/// includes `URL(fileURLWithPath:)`, which looks whether the path is a folder.
 public enum TabTitleFormatter {
     public static func chipTitle(for tab: TabRuntime, fallback: String? = nil, usesSuggestedName: Bool = true) -> String {
         let resolvedFallback = fallback ?? String(localized: "Tab")
@@ -56,12 +58,20 @@ public enum TabTitleFormatter {
                 return RemoteHome.displayName(for: remoteFolder, home: remote.home)
             }
         } else if let cwd = tab.workingDirectory, !cwd.isEmpty {
-            if let projectName = ProjectNameResolver.shared.resolve(at: cwd), !projectName.isEmpty {
-                return projectName
+            if let title = tab.folderTitle, title.folder == cwd, let text = title.text, !text.isEmpty {
+                return text
             }
             return prettifyPath(cwd)
         }
         return resolvedFallback
+    }
+
+    /// Whether a local Tab's title comes from its folder, because nothing more
+    /// specific names the Tab. `chipTitle` reads `TabRuntime.folderTitle` only
+    /// then, so its folder is looked at only then too.
+    static func needsFolderTitle(_ tab: TabRuntime) -> Bool {
+        guard !tab.isRemote, nonEmpty(tab.titleOverride) == nil, nonEmpty(tab.runningCommandDisplayName) == nil else { return false }
+        return stripShellPromptPrefix(tab.terminalTitle) == nil
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -96,15 +106,11 @@ public enum TabTitleFormatter {
         let home = NSHomeDirectory()
         if path == home || path == "~" { return "~" }
         if path == "/" { return "/" }
-        if path.hasPrefix(home + "/") {
-            let basename = URL(fileURLWithPath: path).lastPathComponent
-            return basename.isEmpty ? "~" : basename
-        }
-        if path.hasPrefix("~/") {
+        if path.hasPrefix(home + "/") || path.hasPrefix("~/") {
             let basename = (path as NSString).lastPathComponent
             return basename.isEmpty ? "~" : basename
         }
-        let basename = URL(fileURLWithPath: path).lastPathComponent
+        let basename = (path as NSString).lastPathComponent
         return basename.isEmpty ? path : basename
     }
 }

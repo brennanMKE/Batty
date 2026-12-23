@@ -18,7 +18,7 @@ struct ProjectValidatorTests {
     ) -> ProjectEditorValidation {
         ProjectValidator.validate(
             project, others: others, rootNeedsChoosing: rootNeedsChoosing,
-            directoryExists: { existing.contains($0) },
+            presence: { existing.contains($0) ? .folder : .missing },
             imageState: { images[$0] ?? .none },
             captureNotes: notes,
             flags: FeatureFlags(sharedProjectImages: false))
@@ -78,7 +78,7 @@ struct ProjectValidatorTests {
                                 name: "App", rootPath: path, layout: layout,
                                 remote: opens == .noRemote ? nil : remote, opensOn: opens == .server ? .remote : .thisMac)
                             let result = ProjectValidator.validate(
-                                project, others: [], directoryExists: { existing.contains($0) }, imageState: { _ in .none },
+                                project, others: [], presence: { existing.contains($0) ? .folder : .missing }, imageState: { _ in .none },
                                 flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: gateOpen, viewsReadServers: viewsReadServers)
                             let readsHere = gitStatus && !viewsReadServers
                             let (error, warning): (String?, String?) = switch (root, opens) {
@@ -117,7 +117,7 @@ struct ProjectValidatorTests {
         for opensOn in [ProjectOpensOn.thisMac, .remote] {
             var asked: [String] = []
             _ = ProjectValidator.validate(
-                withoutAFolder(tab: "src", repository: "repo", opensOn: opensOn), others: [], directoryExists: { asked.append($0); return true },
+                withoutAFolder(tab: "src", repository: "repo", opensOn: opensOn), others: [], presence: { asked.append($0); return .folder },
                 imageState: { _ in .none }, flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: true)
             #expect(asked.isEmpty)
         }
@@ -206,7 +206,7 @@ struct ProjectValidatorTests {
         #expect(result.warnings[.background] == "note on image")
     }
 
-    @Test func editorValidationMatchesTheValidator() throws {
+    @Test func editorValidationMatchesTheValidator() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("batty-validator-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }
         let rootURL = base.appendingPathComponent("root")
@@ -221,13 +221,14 @@ struct ProjectValidatorTests {
         stored.theme = ThemePair(dark: "No Such Theme 0700", light: nil)
         try store.upsert(stored)
         try store.upsert(Project(name: "Other", rootPath: rootURL.path))
-        let model = ProjectEditorViewModel(store: store, initialSelection: stored.id, defaultRoot: { nil }, suggestName: { _ in nil })
+        let model = ProjectEditorViewModel(store: store, initialSelection: stored.id, folders: .unhurried(), defaultRoot: { nil }, suggestName: { _ in nil })
+        await model.folderCheck?.value
         model.setName("other")
         let editor = model.validate()
         let draft = try #require(model.draft)
         let shared = ProjectValidator.validate(
             draft.makeProject(), others: store.projects, rootNeedsChoosing: draft.rootNeedsChoosing,
-            directoryExists: ProjectEditorViewModel.fileSystemDirectoryExists,
+            presence: { FolderDisk.real.presence($0) },
             imageState: { _ in .none }, captureNotes: draft.captureNotes,
             flags: model.featureFlags)
         #expect(!editor.errors.isEmpty && !editor.warnings.isEmpty)
@@ -260,5 +261,47 @@ struct ProjectValidatorTests {
     @Test(arguments: ["~", "~/Developer/app", "/srv/app", " ~/app "])
     func remoteFolderTildeAndAbsoluteAreValid(folder: String) {
         #expect(validate(remoteProject(folder: folder)).errors[.remoteFolder] == nil)
+    }
+}
+
+@MainActor
+struct ProjectValidatorFolderAnswerTests {
+    private func project(opensOn: ProjectOpensOn = .thisMac) -> Project {
+        var layout = ProjectLayout.preset(.horizontalSplit, kinds: [.terminal, .gitStatus])
+        layout.root = layout.root.withPanes([
+            .terminal(tabs: [ProjectTab(workingDirectory: "src")]), ProjectPane(kind: .gitStatus, repositoryPath: "repo"),
+        ])
+        return Project(
+            name: "App", rootPath: "/projects/app", layout: layout,
+            remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/app"), opensOn: opensOn)
+    }
+
+    private func validate(_ project: Project, _ presence: (String) -> FolderPresence) -> ProjectEditorValidation {
+        ProjectValidator.validate(
+            project, others: [], presence: presence, imageState: { _ in .none },
+            flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: true)
+    }
+
+    @Test func noAnswerIsAWarningOnlyForAProjectThatOpensHere() {
+        let here = validate(project()) { _ in .noAnswer }
+        #expect(here.isValid)
+        #expect(here.warnings == [.root: "This folder isn't answering. The Project can't open here until it does."])
+        let away = validate(project(opensOn: .remote)) { _ in .noAnswer }
+        #expect(away.isValid && away.warnings.isEmpty)
+        // A Tab or Git Status folder that didn't answer says nothing either.
+        let deeper = validate(project()) { $0 == "/projects/app" ? .folder : .noAnswer }
+        #expect(deeper.warnings.isEmpty)
+        #expect(validate(project()) { $0 == "/projects/app" ? .folder : .missing }.warnings.count == 2)
+    }
+
+    @Test func aPathIsCheckedWithoutTheDisk() {
+        var asked: Set<String> = []
+        _ = validate(project()) { asked.insert($0); return .folder }
+        #expect(asked == ["/projects/app", "/projects/app/src", "/projects/app/repo"])
+        #expect(asked == Set(ProjectValidator.folders(of: project(), opensRemotely: false, viewsReadServers: false).values))
+        // An existing folder and a missing one give the same URL.
+        var real = project()
+        real.rootPath = NSTemporaryDirectory()
+        #expect(real.resolve(".")?.hasDirectoryPath == false)
     }
 }

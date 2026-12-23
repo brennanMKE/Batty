@@ -64,7 +64,7 @@ struct SharedProjectImagesScopeTests {
         let path = try await w.fixture.copy()
         try w.store.upsert(w.project(path: nil))
         await w.pass()
-        let model = ProjectEditorViewModel(store: w.store, initialSelection: w.store.projects[0].id, directoryExists: { _ in true }, backgrounds: w.fixture.library)
+        let model = ProjectEditorViewModel(store: w.store, initialSelection: w.store.projects[0].id, folders: .allPresent(), backgrounds: w.fixture.library)
         model.setBackgroundOverride(projectBackgroundValue(path: path))
         #expect(model.draft?.background?.imagePath == path)
         await w.pass()

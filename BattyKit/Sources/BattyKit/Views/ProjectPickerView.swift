@@ -21,6 +21,7 @@ struct ProjectPickerView: View {
     let onCancel: () -> Void
 
     @State private var base: ProjectPickerModel
+    @State private var roots: ProjectPickerRoots
     @FocusState private var filterFocused: Bool
 
     /// `projects` and `openProjectIDs` are read on every render, so the cards
@@ -30,7 +31,7 @@ struct ProjectPickerView: View {
         openProjectIDs: @escaping () -> Set<UUID>,
         homeDirectory: String = NSHomeDirectory(),
         flags: FeatureFlags,
-        rootExists: @escaping (String) -> Bool = { ProjectEditorViewModel.fileSystemDirectoryExists($0) },
+        folders: LocalFolders,
         remoteServers: [RemoteServerRef]? = nil,
         localServerKeyHashes: Set<String> = [],
         offersOnServer: Bool = false,
@@ -41,10 +42,12 @@ struct ProjectPickerView: View {
         unreadableFilePath: @escaping () -> String? = { nil },
         onCancel: @escaping () -> Void
     ) {
-        _base = State(initialValue: ProjectPickerModel(
-            projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags, rootExists: rootExists,
+        let base = ProjectPickerModel(
+            projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags,
             remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes,
-            offersOnServer: offersOnServer, onServerMode: onServerMode))
+            offersOnServer: offersOnServer, onServerMode: onServerMode)
+        _base = State(initialValue: base)
+        _roots = State(initialValue: ProjectPickerRoots(base.rootsOnThisMac, folders: folders))
         self.projects = projects
         self.openProjectIDs = openProjectIDs
         self.onAction = onAction
@@ -55,7 +58,7 @@ struct ProjectPickerView: View {
     }
 
     private var model: ProjectPickerModel {
-        get { base.refreshed(projects: projects(), openProjectIDs: openProjectIDs(), syncError: syncError(), unreadableFilePath: unreadableFilePath()) }
+        get { base.refreshed(projects: projects(), openProjectIDs: openProjectIDs(), syncError: syncError(), unreadableFilePath: unreadableFilePath(), missingRoots: roots.missing) }
         nonmutating set { base = newValue }
     }
 
@@ -104,6 +107,7 @@ struct ProjectPickerView: View {
         .onAppear {
             filterFocused = true
         }
+        .task(id: current.rootsOnThisMac) { await roots.ask(for: current.rootsOnThisMac) }
     }
 
     private var filterField: some View {

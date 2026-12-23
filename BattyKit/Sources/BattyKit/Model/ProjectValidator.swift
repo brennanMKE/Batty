@@ -3,13 +3,14 @@
 import Foundation
 
 /// The Project rules shared by the Project Editor and the CLI's
-/// `project create`/`edit`, so the two can't drift.
+/// `project create`/`edit`, so the two can't drift. Pure: it runs from `body`,
+/// so `presence` gives answers that are already there and never looks.
 enum ProjectValidator {
     static func validate(
         _ project: Project,
         others: [Project],
         rootNeedsChoosing: Bool = false,
-        directoryExists: (String) -> Bool,
+        presence: (String) -> FolderPresence,
         imageState: (String) -> BackgroundImageState,
         captureNotes: [ProjectEditorField: String] = [:],
         origins: CaptureOrigins = CaptureOrigins(),
@@ -50,18 +51,27 @@ enum ProjectValidator {
         } else if !project.rootPath.hasPrefix("/") {
             result.errors[.root] = String(localized: "The root folder must be an absolute path.", comment: "Project Editor validation")
             rootIsUsable = false
-        } else if !directoryExists(project.rootPath) {
-            if opensRemotely, let remote = project.remote {
-                let needsFolderHere = !gitStatusReadsServer && project.layout.panes.contains { $0.kind == .gitStatus }
-                result.warnings[.root] = needsFolderHere
-                    ? String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName); Git Status Panes need the folder here.", comment: "Project Editor warning: a Project that opens on a server has no local folder; the argument is the server's name")
-                    : String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName).", comment: "Project Editor warning: a Project that opens on a server has no local folder, and no view needs it; the argument is the server's name")
-            } else {
-                result.warnings[.root] = String(localized: "This folder isn't on this Mac. The Project can't open here until it is.", comment: "Project Editor warning: the root folder is missing; saving is still allowed")
-            }
-            rootIsUsable = false
         } else {
-            rootIsUsable = true
+            switch presence(project.rootPath) {
+            case .folder:
+                rootIsUsable = true
+            case .noAnswer:
+                // On a server nothing waits for the folder here.
+                if !opensRemotely {
+                    result.warnings[.root] = String(localized: "This folder isn't answering. The Project can't open here until it does.", comment: "Project Editor warning: the disk or server the root folder is on doesn't answer; saving is still allowed")
+                }
+                rootIsUsable = false
+            case .missing, .notAFolder:
+                if opensRemotely, let remote = project.remote {
+                    let needsFolderHere = !gitStatusReadsServer && project.layout.panes.contains { $0.kind == .gitStatus }
+                    result.warnings[.root] = needsFolderHere
+                        ? String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName); Git Status Panes need the folder here.", comment: "Project Editor warning: a Project that opens on a server has no local folder; the argument is the server's name")
+                        : String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName).", comment: "Project Editor warning: a Project that opens on a server has no local folder, and no view needs it; the argument is the server's name")
+                } else {
+                    result.warnings[.root] = String(localized: "This folder isn't on this Mac. The Project can't open here until it is.", comment: "Project Editor warning: the root folder is missing; saving is still allowed")
+                }
+                rootIsUsable = false
+            }
         }
 
         if let remote = project.remote {
@@ -82,7 +92,7 @@ enum ProjectValidator {
                         let hasCommand = StartupCommandText.normalized(tab.startupCommand) != nil
                         checkDirectory(
                         tab.workingDirectory, field: .tabDirectory(slot: slot, tab: index), project: project, rootIsUsable: rootIsUsable,
-                        directoryExists: directoryExists,
+                        presence: presence,
                         missingFolderWarning: hasCommand
                             ? String(localized: "This folder does not exist yet; the Tab opens in the root folder instead, and its startup command doesn't run.", comment: "Project Editor warning: a Tab with a startup command")
                             : String(localized: "This folder does not exist yet; the Tab opens in the root folder instead.", comment: "Project Editor warning"),
@@ -101,7 +111,7 @@ enum ProjectValidator {
             case .gitStatus:
                 checkDirectory(
                     pane.repositoryPath ?? ".", field: .repository(slot: slot), project: project, rootIsUsable: rootIsUsable && !gitStatusReadsServer,
-                    directoryExists: directoryExists,
+                    presence: presence,
                     missingFolderWarning: String(localized: "This folder does not exist yet; the Git Status view will not find a repository there.", comment: "Project Editor warning"),
                     into: &result)
             case .logs:
@@ -138,6 +148,26 @@ enum ProjectValidator {
         return result
     }
 
+    /// The folder on this Mac that each field of `project` names and
+    /// `validate` asks about. Worked out from paths alone.
+    static func folders(of project: Project, opensRemotely: Bool, viewsReadServers: Bool) -> [ProjectEditorField: String] {
+        guard project.rootPath.hasPrefix("/") else { return [:] }
+        var folders: [ProjectEditorField: String] = [.root: project.rootPath]
+        for (slot, pane) in project.layout.panes.enumerated() {
+            switch pane.kind {
+            case .terminal where !opensRemotely:
+                for (index, tab) in pane.tabs.enumerated() {
+                    folders[.tabDirectory(slot: slot, tab: index)] = project.resolve(tab.workingDirectory)?.path
+                }
+            case .gitStatus where !(opensRemotely && viewsReadServers):
+                folders[.repository(slot: slot)] = project.resolve(pane.repositoryPath ?? ".")?.path
+            default:
+                break
+            }
+        }
+        return folders
+    }
+
     /// `~`, `~/…` or `/…`: a relative folder has no meaning on a server.
     /// The CLI's `ProjectWriteOptions.isRemoteRootShape` applies the same rule.
     static func isRemoteFolderShape(_ folder: String) -> Bool {
@@ -170,7 +200,7 @@ enum ProjectValidator {
         field: ProjectEditorField,
         project: Project,
         rootIsUsable: Bool,
-        directoryExists: (String) -> Bool,
+        presence: (String) -> FolderPresence,
         missingFolderWarning: String,
         into result: inout ProjectEditorValidation
     ) {
@@ -182,8 +212,10 @@ enum ProjectValidator {
             result.errors[field] = String(localized: "This path leaves the Project's root folder.", comment: "Project Editor validation")
             return
         }
-        if rootIsUsable, !directoryExists(url.path) {
-            result.warnings[field] = missingFolderWarning
+        guard rootIsUsable else { return }
+        switch presence(url.path) {
+        case .missing, .notAFolder: result.warnings[field] = missingFolderWarning
+        case .folder, .noAnswer: break
         }
     }
 

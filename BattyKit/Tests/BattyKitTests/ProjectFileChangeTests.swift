@@ -286,7 +286,7 @@ struct ProjectFileChangeTests {
         let one = f.store()
         var project = f.project("A", color: .teal)
         try one.upsert(project)
-        let model = ProjectEditorViewModel(store: one, initialSelection: project.id, directoryExists: { _ in true })
+        let model = ProjectEditorViewModel(store: one, initialSelection: project.id, folders: .allPresent())
         project.color = .amber
         try f.store().upsert(project)
 
@@ -303,7 +303,7 @@ struct ProjectFileChangeTests {
         let one = f.store()
         let project = f.project("A")
         try one.upsert(project)
-        let model = ProjectEditorViewModel(store: one, initialSelection: project.id, directoryExists: { _ in true })
+        let model = ProjectEditorViewModel(store: one, initialSelection: project.id, folders: .allPresent())
         try f.store().upsert(f.project("Taken"))
         model.setName("Taken")
         #expect(model.save() == nil)

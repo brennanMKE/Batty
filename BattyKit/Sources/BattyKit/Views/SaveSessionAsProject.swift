@@ -50,7 +50,7 @@ enum SaveSessionAsProject {
         store: AppStateStore,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil,
         directoryExists: @MainActor (String) -> Bool = ProjectEditorViewModel.fileSystemDirectoryExists,
-        nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
+        nameForRoot: (@MainActor (String) -> String?)? = nil
     ) -> ProjectDraft {
         let projectStore = store.projectStore
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
@@ -78,7 +78,9 @@ enum SaveSessionAsProject {
                 session: session, remoteFolder: remote.rootPath,
                 serverHome: SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree)))
         } else {
-            SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot)
+            SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot ?? {
+                ProjectEditorViewModel.suggestedName(forRoot: $0, projectName: store.localFolders.keptNames(of: $0)?.projectName)
+            })
         }
         var draft = captured.newDraft(name: name, existingNames: projectStore.projects.map(\.name))
         switch home {
