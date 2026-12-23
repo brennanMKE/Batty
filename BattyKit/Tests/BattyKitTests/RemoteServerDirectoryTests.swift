@@ -115,6 +115,63 @@ struct RemoteServerDirectoryTests {
         #expect(cleared == 1)
     }
 
+    /// A directory whose load has started and is held at the gateway, so from
+    /// here on only `waitUntilLoaded` asks the gate.
+    private func heldLoad(gate: ScriptedGate) async -> (directory: RemoteServerDirectory, release: AsyncMailbox<Void>) {
+        let asked = AsyncMailbox<Void>()
+        let release = AsyncMailbox<Void>()
+        let directory = RemoteServerDirectory(
+            calls: calls,
+            awaitConnected: {
+                asked.put(())
+                _ = await release.next()
+                return .disabled
+            },
+            gateOn: { gate.answer() }, localHostName: "Cameron", defaults: TestDefaults().defaults, clock: TestClock(), observeConnected: { _ in })
+        directory.connectIfEnabled()
+        #expect(await asked.next() != nil)
+        return (directory, release)
+    }
+
+    private final class ScriptedGate {
+        var answer: () -> Bool = { true }
+    }
+
+    @Test func aWaiterThatRegistersAfterTheGateClosedReturns() async {
+        let gate = ScriptedGate()
+        let (directory, release) = await heldLoad(gate: gate)
+        var questions = 0
+        gate.answer = {
+            questions += 1
+            if questions == 1 { directory.clear() }
+            return questions == 1
+        }
+        await awaitTaskBounded(Task { await directory.waitUntilLoaded(atMost: .seconds(3), clock: TestClock()) })
+        #expect(questions == 2, "the waiter came after the gate closed")
+        release.put(())
+        await awaitTaskBounded(directory.connectionReload)
+    }
+
+    /// The waiter registers in the same main-actor step as its question.
+    @Test func clearEndsAWaitThatHasRegistered() async {
+        let gate = ScriptedGate()
+        let (directory, release) = await heldLoad(gate: gate)
+        let waiterAsked = AsyncMailbox<Void>()
+        var questions = 0
+        gate.answer = {
+            questions += 1
+            if questions == 2 { waiterAsked.put(()) }
+            return true
+        }
+        let wait = Task { await directory.waitUntilLoaded(atMost: .seconds(3), clock: TestClock()) }
+        #expect(await waiterAsked.next() != nil)
+        gate.answer = { false }
+        directory.clear()
+        await awaitTaskBounded(wait)
+        release.put(())
+        await awaitTaskBounded(directory.connectionReload)
+    }
+
     @Test func reloadWithTheGateOffClearsServers() async {
         let gate = Gate()
         let directory = directory(gate: gate)
