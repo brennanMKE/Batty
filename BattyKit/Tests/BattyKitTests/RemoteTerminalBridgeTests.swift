@@ -69,7 +69,18 @@ nonisolated final class RecordingRemoteSink: RemoteSurfaceSink, @unchecked Senda
     var calls: [Call] { lock.withLock { recorded } }
 
     func reset() { lock.withLock { recorded.removeAll() } }
-    func receive(_ data: Data) { lock.withLock { recorded.append(.receive(data)) } }
+    /// Called outside the lock before live output is recorded, so a test can
+    /// act while the bridge hands it over.
+    var onReceive: (@Sendable (Data) -> Void)? {
+        get { lock.withLock { receiveHook } }
+        set { lock.withLock { receiveHook = newValue } }
+    }
+    private var receiveHook: (@Sendable (Data) -> Void)?
+
+    func receive(_ data: Data) {
+        onReceive?(data)
+        lock.withLock { recorded.append(.receive(data)) }
+    }
     /// Called outside the lock after a replay is recorded, so a test can act
     /// while the bridge is feeding it.
     var onReplay: (@Sendable (Data) -> Void)? {
@@ -172,7 +183,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         harness.bridge.handleWrite(Data("ls".utf8))
         // The resize sent at replayEnd, then only the later write.
         #expect(await open.handle.sent.next() == .resize(Self.grid))
-        #expect(await open.handle.sent.next() == .input(Data("ls".utf8)))
+        #expect(await open.handle.sent.next() == .sequencedInput(seq: 1, Data("ls".utf8)))
     }
 
     @Test func liveOutputGoesThroughReceive() async throws {
@@ -208,7 +219,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(await open.handle.sent.next() == .resize(Self.grid))
         let paste = PasteFixture.bracketed(PasteFixture.text(bytes: 700 * 1024))
         harness.bridge.handleWrite(paste)
-        let sent = open.handle.sent.buffered.compactMap { if case .input(let data) = $0 { data } else { nil } }
+        let sent = open.handle.sent.buffered.compactMap { if case .sequencedInput(_, let data) = $0 { data } else { nil } }
         #expect(sent.count == 3)
         #expect(sent.allSatisfy { $0.count <= RemoteTerminalBridge.inputChunk })
         #expect(sent.reduce(Data(), +) == paste)
@@ -604,7 +615,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         open.events(.ended(.controlled, terminal: nil))
         // A fallback would have dropped this stream's handle and replay.
         harness.bridge.handleWrite(Data("x".utf8))
-        #expect(open.handle.sent.buffered == [.input(Data("x".utf8))])
+        #expect(open.handle.sent.buffered == [.sequencedInput(seq: 1, Data("x".utf8))])
     }
 
     @Test func staleOutputDoesNotReachTheSink() async throws {
@@ -1774,7 +1785,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.connection == .live(.controller))
         #expect(await second.handle.sent.next() == .resize(Self.grid))
         harness.bridge.handleWrite(Data("ls".utf8))
-        #expect(await second.handle.sent.next() == .input(Data("ls".utf8)))
+        #expect(await second.handle.sent.next() == .sequencedInput(seq: 1, Data("ls".utf8)))
     }
 
     @Test func takeControlSavesControllerAndClearsTheKeptRole() async throws {
@@ -2030,7 +2041,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(replayed(harness) == Self.uncut)
     }
 
-    @Test func reattachReplayKeepsResetBeforeTrimmedReplay() async throws {
+    @Test func reattachReplayAfterAGapFollowsTheOldScreen() async throws {
         let harness = Harness()
         let first = try await liveWithPositionAtZero(harness)
         harness.bridge.reattach(role: .controller)
@@ -2041,7 +2052,8 @@ nonisolated extension RemoteTerminalBridgeTests {
         second.events(.frame(.replay(payload)))
         second.events(.frame(.replayEnd))
         // The buffer wrapped past the saved offset 0: all of it is unseen.
-        #expect(harness.sink.calls == [.discard, .unseenReplay(RemoteTerminalBridge.reset + Self.afterPayload, from: RemoteTerminalBridge.reset.count)])
+        let gap = RemoteTerminalBridge.gapPrefix
+        #expect(harness.sink.calls == [.unseenReplay(gap + Self.afterPayload, from: gap.count)])
         _ = first
     }
 

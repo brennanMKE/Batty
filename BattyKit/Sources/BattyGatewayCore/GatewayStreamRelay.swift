@@ -53,7 +53,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         case .success(let resolved):
             // Belfry refuses the flag with an observer attach.
             let ifUncontrolled = open.ifUncontrolled && open.role == .controller
-            let replay = open.since.flatMap { since in offersReplayTruncation(resolved) ? StreamReplayRequest(since: since) : nil }
+            let replay = open.since.flatMap { since in offersReplayTruncation(resolved) ? StreamReplayRequest(since: since, resume: open.resume) : nil }
             let advertisement = advertisement(resolved)
             let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement)
             let started = lock.withLock { () -> Bool in
@@ -65,7 +65,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 stream.close()
                 return
             }
-            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public)\(ifUncontrolled ? " ifUncontrolled" : "", privacy: .public)\(replay != nil ? " since" : "", privacy: .public)\(advertisement != nil ? " accepts" : "", privacy: .public) at \(resolved.address.host, privacy: .public)")
+            logger.notice("\(self.logPrefix, privacy: .public) opening as \(self.open.role.rawValue, privacy: .public)\(ifUncontrolled ? " ifUncontrolled" : "", privacy: .public)\(replay.map { $0.resume ? " resume" : " since" } ?? "", privacy: .public)\(advertisement != nil ? " accepts" : "", privacy: .public) at \(resolved.address.host, privacy: .public)")
             let task = Task { [self] in await run(stream, resolved: resolved) }
             lock.withLock { pump = task }
         }

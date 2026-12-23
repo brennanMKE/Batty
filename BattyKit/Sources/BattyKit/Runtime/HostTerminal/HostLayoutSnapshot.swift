@@ -3,6 +3,7 @@
 import BelfryProtocol
 import CoreGraphics
 import Foundation
+import HostProtocol
 import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "HostLayoutSnapshot")
@@ -372,11 +373,15 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var terminalID: String?
         /// A `TerminalRole` raw value: the role the Tab held when saved.
         var role: String?
+        /// The modes the program had set; nil when none are known. Without
+        /// them the server's buffer alone decides, as before.
+        var modes: SavedTerminalModes?
 
-        init(serverPin: String?, terminalID: String?, role: String?) {
+        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil) {
             self.serverPin = serverPin
             self.terminalID = terminalID
             self.role = role
+            self.modes = modes
         }
 
         init(from decoder: Decoder) throws {
@@ -384,6 +389,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             serverPin = try? container.decodeIfPresent(String.self, forKey: .serverPin)
             terminalID = try? container.decodeIfPresent(String.self, forKey: .terminalID)
             role = try? container.decodeIfPresent(String.self, forKey: .role)
+            modes = try? container.decodeIfPresent(SavedTerminalModes.self, forKey: .modes)
         }
 
         struct Record: Sendable, Equatable {
@@ -940,7 +946,7 @@ extension HostLayoutSnapshot {
             workingDirectory: nil,
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
-            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue),
+            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes),
             startup: startup
         )
     }

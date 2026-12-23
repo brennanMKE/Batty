@@ -1804,6 +1804,7 @@ public final class AppStateStore {
                 let server = RemoteServerRef(pin: record.pin, name: String(localized: "server"))
                 var spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
                 if spec.controls == nil { spec.controls = remoteControl }
+                spec.savedModes = stored.remote?.modes
                 return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
             }
             return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {

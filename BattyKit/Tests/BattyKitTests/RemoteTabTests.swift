@@ -823,11 +823,64 @@ struct RemoteTabModelTests {
         #expect(model.stripText == "Some output was missed while disconnected.")
         // The same report again doesn't show it again.
         #expect(await clock.waitForSleepers(1))
-        #expect(await clock.advance(by: RemoteTabModel.missedOutputDuration) == 1)
+        #expect(await clock.advance(by: RemoteTabModel.reconnectNoticeDuration) == 1)
         await model.stripTask?.value
         #expect(model.stripText == nil)
         model.apply(live)
         #expect(model.stripText == nil)
+    }
+
+    private func reconnectedModel(lost: Int?, missed: Int?) -> (RemoteTabModel, TestClock, RemoteTerminalSnapshot) {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        var live = snapshot(.live(.controller))
+        live.lostInput = lost.map(RemoteLostInput.init)
+        live.missedOutput = missed.map { RemoteMissedOutput(sequence: $0, droppedBytes: 4096) }
+        model.apply(live)
+        return (model, clock, live)
+    }
+
+    @Test func lostInputShowsInTheStripThenClears() async {
+        let (model, clock, live) = reconnectedModel(lost: 1, missed: nil)
+        #expect(model.stripText == "Some of what you typed may not have reached gordon.")
+        #expect(!model.dimsScreen)
+        model.updateServerName("gordon-2")
+        #expect(model.stripText == "Some of what you typed may not have reached gordon-2.")
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: RemoteTabModel.reconnectNoticeDuration) == 1)
+        await model.stripTask?.value
+        #expect(model.stripText == nil)
+        // The same report again doesn't show it again.
+        model.apply(live)
+        #expect(model.stripText == nil)
+    }
+
+    @Test func lostInputAndMissedOutputShareOneStrip() {
+        let (model, _, _) = reconnectedModel(lost: 1, missed: 1)
+        #expect(model.stripText == "Some of what you typed may not have reached gordon. Some output was missed while disconnected.")
+    }
+
+    @Test func typingWhileReconnectingShowsTheStripAtOnce() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.live(.controller)))
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        #expect(model.stripText == nil)
+        let waiting = model.stripTask
+        model.noteUserInput { false }
+        #expect(model.stripText == RemoteTabStatusText.strip(.reconnecting(attempt: 1), server: "gordon"))
+        #expect(model.dimsScreen)
+        #expect(waiting?.isCancelled == true)
+        model.apply(snapshot(.live(.controller)))
+        #expect(model.stripText == nil)
+        #expect(!model.dimsScreen)
+    }
+
+    @Test func aQuickReconnectWithoutTypingShowsNothing() {
+        let (model, _, _) = reconnectedModel(lost: nil, missed: nil)
+        #expect(model.stripText == nil)
+        #expect(!model.dimsScreen)
     }
 
     final class DimLog { var values: [Bool] = [] }

@@ -28,8 +28,9 @@ public final class RemoteTabModel {
     static let requestNoticeDuration: Duration = .seconds(8)
     /// At most one request notice in this long, so a program that asks again and again can't keep it up.
     static let requestNoticeInterval: TimeInterval = 60
-    /// How long the missed-output sentence stays after a reconnect.
-    static let missedOutputDuration: Duration = .seconds(10)
+    /// How long the sentences about missed output and lost typing stay after
+    /// a reconnect.
+    static let reconnectNoticeDuration: Duration = .seconds(10)
     /// A demotion this soon after a key interrupted typing.
     static let typingWindow: TimeInterval = 10
     /// An unanswered link offer is declined after this long: under
@@ -123,6 +124,18 @@ public final class RemoteTabModel {
     @ObservationIgnored private var lastAppliedSequence: UInt64 = 0
     @ObservationIgnored private var lastDemotion: RemoteDemotion?
     @ObservationIgnored private var lastMissedOutput: RemoteMissedOutput?
+    @ObservationIgnored private var lastLostInput: RemoteLostInput?
+    /// What a live Tab's strip says while it shows.
+    @ObservationIgnored private var reconnectNotice: ReconnectNotice?
+    private struct ReconnectNotice {
+        var lostInput: Bool
+        var missedOutput: Bool
+
+        func text(server: String) -> String {
+            [lostInput ? RemoteTabStatusText.lostInput(server: server) : nil, missedOutput ? RemoteTabStatusText.missedOutput : nil]
+                .compactMap(\.self).joined(separator: " ")
+        }
+    }
     /// When the user last aimed a key, paste or drop at this Tab.
     @ObservationIgnored private(set) var lastInputAt: Date?
     /// Open while a burst of refused input lasts; tests await it.
@@ -448,8 +461,10 @@ public final class RemoteTabModel {
         guard server.name != name else { return }
         server.name = name
         guard stripText != nil else { return }
-        // A live Tab's strip, the missed-output sentence, names no server.
-        if case .live = connection { return }
+        if case .live = connection {
+            if let reconnectNotice { stripText = reconnectNotice.text(server: name) }
+            return
+        }
         stripText = strip(for: connection)
     }
 
@@ -643,6 +658,8 @@ public final class RemoteTabModel {
         }
         let missedOutput = snapshot.missedOutput.flatMap { $0 != lastMissedOutput ? $0 : nil }
         if let missedOutput { lastMissedOutput = missedOutput }
+        let lostInput = snapshot.lostInput.flatMap { $0 != lastLostInput ? $0 : nil }
+        if let lostInput { lastLostInput = lostInput }
         if connection != snapshot.connection {
             switch snapshot.connection {
             case .unreachable, .stopped: currentHint = localNetworkHint(server.pin)
@@ -657,7 +674,9 @@ public final class RemoteTabModel {
                 onCreateRefused?(server)
             }
         }
-        if missedOutput != nil, case .live = connection { showMissedOutput() }
+        if missedOutput != nil || lostInput != nil, case .live = connection {
+            showReconnectNotice(ReconnectNotice(lostInput: lostInput != nil, missedOutput: missedOutput != nil))
+        }
         updateObservedGrid(snapshot)
     }
 
@@ -675,15 +694,18 @@ public final class RemoteTabModel {
         onObservedGridChange?(grid)
     }
 
-    /// Says in the strip, for a while, that a reconnect's replay couldn't
-    /// cover everything since the Tab last saw output.
-    private func showMissedOutput() {
+    /// Says in the strip, for a while, that typing may not have arrived, or
+    /// that a reconnect's replay couldn't cover everything since the Tab last
+    /// saw output.
+    private func showReconnectNotice(_ notice: ReconnectNotice) {
         stripTask?.cancel()
-        stripText = RemoteTabStatusText.missedOutput
+        reconnectNotice = notice
+        stripText = notice.text(server: server.name)
         let clock = clock
         stripTask = Task { [weak self] in
-            await clock.sleep(for: Self.missedOutputDuration)
+            await clock.sleep(for: Self.reconnectNoticeDuration)
             guard !Task.isCancelled, let self, case .live = connection else { return }
+            reconnectNotice = nil
             stripText = nil
         }
     }
@@ -691,10 +713,21 @@ public final class RemoteTabModel {
     /// A key, paste or drop the user aimed at this Tab. On an observer it is
     /// refused: the glyph pulses and VoiceOver hears *Read-only* once per
     /// burst, which closes after `burstQuiet` without input; `showHint` is
-    /// asked once per burst whether the one-time callout shows. Event-origin
-    /// only.
+    /// asked once per burst whether the one-time callout shows. While the
+    /// Tab connects or reconnects, keys go nowhere, so the strip and the
+    /// dimmed screen stop waiting for `stripDelay`. Event-origin only.
     func noteUserInput(showHint: () -> Bool) {
         lastInputAt = clock.now
+        switch connection {
+        case .connecting, .reconnecting:
+            guard stripText == nil else { return }
+            stripTask?.cancel()
+            stripTask = nil
+            stripText = RemoteTabStatusText.strip(connection, server: server.name)
+            updateDimsScreen()
+            return
+        default: break
+        }
         guard case .live(.observer) = connection else { return }
         if burstTask == nil {
             glyphPulse += 1
@@ -724,6 +757,7 @@ public final class RemoteTabModel {
     private func updateStrip() {
         stripTask?.cancel()
         stripTask = nil
+        reconnectNotice = nil
         let state = connection
         defer { updateDimsScreen() }
         switch state {

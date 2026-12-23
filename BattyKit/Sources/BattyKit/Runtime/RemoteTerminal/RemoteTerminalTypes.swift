@@ -285,6 +285,17 @@ nonisolated enum RemoteRetryDecision: Sendable, Equatable {
     case reconnectNow
 }
 
+/// A reconnect after which something the user typed may not have reached the
+/// program: it was sent and never confirmed, or typed while disconnected.
+public nonisolated struct RemoteLostInput: Sendable, Equatable {
+    /// Bumped on each such reconnect, so each one is reported once.
+    public var sequence: Int
+
+    public init(sequence: Int) {
+        self.sequence = sequence
+    }
+}
+
 /// A reconnect whose replay started after the output this Tab last saw:
 /// `droppedBytes` fell out of the server's replay buffer meanwhile.
 public nonisolated struct RemoteMissedOutput: Sendable, Equatable {
@@ -444,6 +455,10 @@ public nonisolated enum RemoteTabStatusText {
     }
 
     public static var missedOutput: String { String(localized: "Some output was missed while disconnected.") }
+
+    static func lostInput(server: String) -> String {
+        String(localized: "Some of what you typed may not have reached \(server).")
+    }
 
     static func forgetText(_ error: GatewayCallError, server: String) -> String {
         RemoteTerminalError(error, operation: .forget, serverName: server).message

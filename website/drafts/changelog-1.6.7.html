@@ -13,6 +13,12 @@
             </ul>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>A remote Tab stays as it was after a lost connection.</strong> It keeps its history and the
+                program's keyboard, paste and mouse settings. Before, a program that had printed a lot could lose them:
+                a paste of several lines could be sent half finished, and the mouse stopped working. (#1114)</li>
+                <li><strong>Batty says so when typing may not have arrived.</strong> If you typed in a remote Tab just before
+                the connection was lost, or while it reconnected, the Tab tells you once it is connected again. Nothing is
+                typed for you. (#1115)</li>
                 <li><strong>Terminals go on after the Mac sleeps.</strong> With Keep terminals running on, terminals could
                 say "Lost the terminal helper." after the Mac had slept for more than 15 seconds, and the next key closed
                 the Tab. The programs in them were fine. Batty no longer counts time asleep, or time it was busy itself,

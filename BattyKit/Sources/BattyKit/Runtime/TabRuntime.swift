@@ -338,7 +338,7 @@ public final class TabRuntime: Identifiable {
                                        localhostResolver: remote.localhostResolver)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
-                knownDescription: remote.knownDescription
+                knownDescription: remote.knownDescription, savedModes: remote.savedModes
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
             } onLinkRequest: { [weak model] request in

@@ -4,6 +4,7 @@
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
+import HostProtocol
 import Testing
 
 /// Remote Tabs in the layout snapshot: only the fullest copy carries them,
@@ -95,6 +96,45 @@ struct HostLayoutRemoteTabTests {
         #expect(stored.workingDirectory == nil)
         let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
         #expect(!json.contains("gordon"))
+    }
+
+    private static func modes(_ text: String) throws -> SavedTerminalModes {
+        var tracker = OutputModeTracker()
+        tracker.feed(Data(text.utf8))
+        return try #require(tracker.savedModes)
+    }
+
+    @Test func savedModesRoundTripThroughTheLayout() throws {
+        let modes = try Self.modes("\u{1B}[?2004h\u{1B}[>1u\u{1B}[?1049h\u{1B}[>5u\u{1B}[>4;2m")
+        var spec = spec(.restore(terminalID: "t7", savedRole: .controller))
+        spec.savedModes = modes
+        let pane = remoteOnlyPane([spec])
+        let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])])
+        #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.first?.remote?.modes == modes)
+    }
+
+    @Test func unreadableModesKeepTheTab() throws {
+        let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller","modes":{"modes":"?"}}"#.utf8)
+        let tab = try JSONDecoder().decode(HostLayoutSnapshot.RemoteTab.self, from: json)
+        #expect(tab.modes == nil)
+        #expect(tab.record == .init(pin: Self.pin, terminalID: "t7", role: .controller))
+    }
+
+    @Test func outputWithoutAModeChangeDoesNotChangeTheLayout() async throws {
+        let pane = remoteOnlyPane([attachSpec()])
+        let bridge = try #require(pane.tabs.first?.remoteBridge)
+        let windows = [window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])]
+        bridge.handleResize(Self.grid)
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 0, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.output(Data("\u{1B}[?2004h$ ".utf8))))
+        let before = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        #expect(onlyPane(before.windowsWithRemote)?.tabs.first?.remote?.modes == (try Self.modes("\u{1B}[?2004h")))
+        open.events(.frame(.output(Data("\u{1B}[?25lls\r\n\u{1B}[?25h$ ".utf8))))
+        #expect(HostLayoutSnapshot.capture(windows: windows) { _ in nil } == before)
+        open.events(.frame(.output(Data("\u{1B}[?2004l".utf8))))
+        #expect(HostLayoutSnapshot.capture(windows: windows) { _ in nil } != before)
     }
 
     @Test func remoteTabKeepsItsPositionTitleOverrideAndActiveState() throws {

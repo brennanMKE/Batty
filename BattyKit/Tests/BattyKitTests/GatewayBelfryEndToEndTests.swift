@@ -48,6 +48,8 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
 
     func receive(_ frame: StreamFrame) async {
         received.put(frame)
+        // As the shell provider does, once the bytes are written.
+        if case .sequencedInput(let seq, _) = frame { continuation.yield(.inputAck(seq: seq)) }
     }
 
     func detach() async {
@@ -614,9 +616,9 @@ nonisolated struct GatewayBelfryEndToEndTests {
 
     // MARK: - Streams (#0849)
 
-    private func openStream(_ harness: EndToEndHarness, id: String, role: TerminalRole = .controller, since: UInt64? = nil) -> (GatewayStreamHandle, AsyncMailbox<GatewayStreamEvent>) {
+    private func openStream(_ harness: EndToEndHarness, id: String, role: TerminalRole = .controller, since: UInt64? = nil, resume: Bool = false) -> (GatewayStreamHandle, AsyncMailbox<GatewayStreamEvent>) {
         let events = AsyncMailbox<GatewayStreamEvent>()
-        let handle = harness.client.openStream(target: harness.target, terminalID: id, role: role, since: since) { events.put($0) }
+        let handle = harness.client.openStream(target: harness.target, terminalID: id, role: role, since: since, resume: resume) { events.put($0) }
         return (handle, events)
     }
 
@@ -658,6 +660,19 @@ nonisolated struct GatewayBelfryEndToEndTests {
         #expect(await attachment.detached.next() != nil)
         #expect(await harness.provider.terminals().map(\.state) == [.running])
         #expect(events.buffered.isEmpty)
+        await harness.shutdown()
+    }
+
+    @Test func typedInputIsAcknowledgedOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness()
+        harness.provider.add("t1", creator: harness.creator, replay: Data("x".utf8), outputOffset: 1)
+        let (handle, events) = openStream(harness, id: "t1")
+        let attachment = try #require(await harness.provider.attachments.next())
+        #expect(await frames(events, through: .replayEnd).last == .replayEnd)
+        handle.send(.sequencedInput(seq: 7, Data("ls\r".utf8)))
+        #expect(await attachment.received.next() == .sequencedInput(seq: 7, Data("ls\r".utf8)))
+        #expect(await events.next { if case .frame(.inputAck) = $0 { true } else { false } } == .frame(.inputAck(seq: 7)))
+        handle.close()
         await harness.shutdown()
     }
 
@@ -717,6 +732,32 @@ nonisolated struct GatewayBelfryEndToEndTests {
         #expect(await secondEvents.next() == .frame(.replayPosition(ReplayPosition(start: 94, end: 100, truncated: true, droppedBytes: 4))))
         first.close()
         second.close()
+        await harness.shutdown()
+    }
+
+    @Test func resumeReplaysOnlyWhatFollowsSinceOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        guard case .success(.info) = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        let grid = TerminalGrid(columns: 80, rows: 24)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("abcdef".utf8), outputOffset: 100, grid: grid)
+        let (tail, tailEvents) = openStream(harness, id: "t1", since: 96, resume: true)
+        #expect(await frames(tailEvents, through: .replayEnd) == [
+            .replayPosition(ReplayPosition(start: 96, end: 100, truncated: false, droppedBytes: 0)),
+            .geometry(grid), .replay(Data("cdef".utf8)), .replayEnd,
+        ])
+        let (nothing, nothingEvents) = openStream(harness, id: "t1", since: 100, resume: true)
+        #expect(await frames(nothingEvents, through: .replayEnd) == [
+            .replayPosition(ReplayPosition(start: 100, end: 100, truncated: false, droppedBytes: 0)), .geometry(grid), .replayEnd,
+        ])
+        let (gap, gapEvents) = openStream(harness, id: "t1", since: 90, resume: true)
+        #expect(await gapEvents.next() == .frame(.replayPosition(ReplayPosition(start: 94, end: 100, truncated: true, droppedBytes: 4))))
+        tail.close()
+        nothing.close()
+        gap.close()
         await harness.shutdown()
     }
 

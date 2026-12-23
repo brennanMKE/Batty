@@ -325,7 +325,7 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
         #expect(harness.bridge.snapshot.connection == .connecting)
     }
 
-    @Test func heldObserverReplayKeepsItsUnseenStart() async throws {
+    @Test func heldObserverReplayJoinsWithoutAReset() async throws {
         let (harness, first) = try await Self.observer()
         first.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 2, truncated: false, droppedBytes: 0))))
         first.events(.frame(.replay(Data("ab".utf8))))
@@ -342,7 +342,42 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
         second.events(.frame(.replayEnd))
         #expect(harness.sink.calls.isEmpty)
         harness.bridge.handleResize(Self.controller)
-        let reset = RemoteTerminalBridge.reset
-        #expect(harness.sink.calls == [.discard, .unseenReplay(reset + Data("abcd\u{07}!".utf8), from: reset.count + 4)])
+        #expect(harness.sink.calls == [.unseenReplay(Data("\u{07}!".utf8), from: 0)])
+    }
+
+    /// What scrolls the old screen away is right for any grid, also one the
+    /// surface gets after the reply came.
+    @Test func heldObserverGapScrollsTheOldScreenAway() async throws {
+        let (harness, first) = try await Self.observer()
+        first.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 2, truncated: false, droppedBytes: 0))))
+        first.events(.frame(.replay(Data("ab".utf8))))
+        first.events(.frame(.replayEnd))
+        first.events(.frame(.geometry(Self.pane)))
+        harness.bridge.reattach(role: .observer)
+        let second = try await harness.nextOpen()
+        harness.sink.reset()
+        second.events(.frame(.geometry(Self.controller)))
+        second.events(.frame(.replayPosition(ReplayPosition(start: 6, end: 8, truncated: true, droppedBytes: 4))))
+        second.events(.frame(.replay(Data("gh".utf8))))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls.isEmpty)
+        harness.bridge.handleResize(Self.controller)
+        let gap = RemoteTerminalBridge.gapPrefix
+        #expect(harness.sink.calls == [.unseenReplay(gap + Data("gh".utf8), from: gap.count)])
+    }
+
+    /// Take Control reopens the stream: the screen stays as it is.
+    @Test func takeControlKeepsTheScreen() async throws {
+        let (harness, first) = try await Self.heldObserver()
+        first.events(.frame(.geometry(Self.pane)))
+        harness.sink.reset()
+        harness.bridge.takeControl()
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller)
+        #expect(second.since == 6)
+        second.events(.frame(.replayPosition(ReplayPosition(start: 6, end: 6, truncated: false, droppedBytes: 0))))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls.isEmpty)
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
     }
 }

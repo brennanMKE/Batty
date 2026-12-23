@@ -649,3 +649,171 @@ nonisolated struct RemoteStopReasonClassifyTests {
         #expect(!RemoteTerminalBridge.isNetworkFailure(.gatewayUnavailable(reason: "closed")))
     }
 }
+
+// MARK: - Typing that may not have arrived (#1115)
+
+nonisolated extension RemoteTerminalBridgeTests {
+    static let nothingPrinted = StreamFrame.replayPosition(ReplayPosition(start: 0, end: 0, truncated: false, droppedBytes: 0))
+
+    private static func goLive(_ open: FakeRemoteChannel.Open) {
+        open.events(.frame(nothingPrinted))
+        open.events(.frame(.replayEnd))
+    }
+
+    /// Drops the stream and waits out the first backoff.
+    private static func reconnect(_ harness: Harness, dropping open: FakeRemoteChannel.Open, while disconnected: () -> Void = {}) async throws -> FakeRemoteChannel.Open {
+        open.events(.ended(lost, terminal: nil))
+        disconnected()
+        #expect(await harness.clock.waitForSleepers(1))
+        await harness.clock.advance(by: .seconds(1))
+        return try await harness.nextOpen()
+    }
+
+    @Test func keysTypedJustBeforeADropAreMentioned() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("typed\r".utf8))
+        let second = try await Self.reconnect(harness, dropping: first)
+        #expect(harness.bridge.snapshot.lostInput == nil)
+        Self.goLive(second)
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+        // Never sent again.
+        #expect(second.handle.sent.buffered == [.resize(Self.grid)])
+    }
+
+    @Test func keysTypedWhileReconnectingAreMentioned() async throws {
+        let (harness, first) = try await Self.liveController()
+        let second = try await Self.reconnect(harness, dropping: first) { harness.bridge.handleWrite(Data("ls\r".utf8)) }
+        Self.goLive(second)
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+        #expect(second.handle.sent.buffered == [.resize(Self.grid)])
+    }
+
+    @Test func keysTypedWhileUnreachableAreMentioned() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.networkUnavailable()
+        first.events(.ended(Self.lost, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .unreachable)
+        harness.bridge.handleWrite(Data("ls\r".utf8))
+        harness.bridge.networkAvailable(trigger: .network)
+        Self.goLive(try await harness.nextOpen())
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+    }
+
+    @Test func keysTypedBeforeTheReplayEndsAreMentioned() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        harness.bridge.handleWrite(Data("ls\r".utf8))
+        Self.goLive(open)
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+    }
+
+    @Test func acknowledgedKeysAreNotMentioned() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("a".utf8))
+        harness.bridge.handleWrite(Data("b".utf8))
+        first.events(.frame(.inputAck(seq: 1)))
+        first.events(.frame(.inputAck(seq: 2)))
+        Self.goLive(try await Self.reconnect(harness, dropping: first))
+        #expect(harness.bridge.snapshot.lostInput == nil)
+    }
+
+    @Test func partlyAcknowledgedPasteIsMentioned() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(PasteFixture.bracketed(PasteFixture.text(bytes: 700 * 1024)))
+        let numbers = first.handle.sent.buffered.compactMap { if case .sequencedInput(let seq, _) = $0 { seq } else { nil } }
+        #expect(numbers == [1, 2, 3])
+        first.events(.frame(.inputAck(seq: 1)))
+        first.events(.frame(.inputAck(seq: 2)))
+        Self.goLive(try await Self.reconnect(harness, dropping: first))
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+    }
+
+    @Test func aSecondReconnectDoesNotRepeatTheNotice() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("typed\r".utf8))
+        let second = try await Self.reconnect(harness, dropping: first)
+        Self.goLive(second)
+        Self.goLive(try await Self.reconnect(harness, dropping: second))
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+    }
+
+    @Test func severalAttemptsGiveOneNotice() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("typed\r".utf8))
+        let second = try await Self.reconnect(harness, dropping: first) { harness.bridge.handleWrite(Data("more".utf8)) }
+        second.events(.ended(Self.lost, terminal: nil))
+        harness.bridge.handleWrite(Data("still".utf8))
+        #expect(harness.bridge.snapshot.lostInput == nil)
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(2)) == 1)
+        Self.goLive(try await harness.nextOpen())
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+    }
+
+    @Test func mouseFocusAndQueryRepliesAreNotMentioned() async throws {
+        let (harness, first) = try await Self.liveController()
+        let reports = ["\u{1B}[I", "\u{1B}[<35;4;4M\u{1B}[<35;5;4M", "\u{1B}[?62;22c"].map { Data($0.utf8) }
+        for report in reports { harness.bridge.handleWrite(report) }
+        #expect(first.handle.sent.buffered == [.resize(Self.grid)] + reports.map { .input($0) })
+        let second = try await Self.reconnect(harness, dropping: first) {
+            for report in reports { harness.bridge.handleWrite(report) }
+        }
+        Self.goLive(second)
+        #expect(harness.bridge.snapshot.lostInput == nil)
+    }
+
+    @Test func takeControlAndObserveOnlyMentionNothing() async throws {
+        let (harness, _) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("typed\r".utf8))
+        harness.bridge.observeOnly()
+        let observer = try await harness.nextOpen()
+        #expect(observer.role == .observer)
+        Self.goLive(observer)
+        #expect(harness.bridge.snapshot.lostInput == nil)
+        harness.bridge.handleWrite(Data("read-only".utf8))
+        harness.bridge.takeControl()
+        let controller = try await harness.nextOpen()
+        Self.goLive(controller)
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.bridge.snapshot.lostInput == nil)
+    }
+
+    @Test func exitAfterTypingMentionsNothing() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("exit\r".utf8))
+        first.events(.frame(.exited(code: 0, runtimeMilliseconds: 5)))
+        first.events(.ended(.finished, terminal: nil))
+        harness.bridge.handleWrite(Data("x".utf8))
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 0))
+        #expect(harness.bridge.snapshot.lostInput == nil)
+    }
+
+    @Test func anObserversKeysMentionNothing() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        harness.channel.reply(Self.serving([Self.info()], capabilities: nil))
+        let first = try await harness.start()
+        Self.goLive(first)
+        harness.bridge.handleWrite(Data("x".utf8))
+        let second = try await Self.reconnect(harness, dropping: first) { harness.bridge.handleWrite(Data("y".utf8)) }
+        Self.goLive(second)
+        #expect(harness.bridge.snapshot.lostInput == nil)
+    }
+
+    @Test func anAckFromAnOlderStreamIsIgnored() async throws {
+        let (harness, first) = try await Self.liveController()
+        let second = try await Self.reconnect(harness, dropping: first)
+        Self.goLive(second)
+        harness.bridge.handleWrite(Data("typed\r".utf8))
+        first.events(.frame(.inputAck(seq: 1)))
+        Self.goLive(try await Self.reconnect(harness, dropping: second))
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+    }
+
+    @Test func typedInputIsSentBeforeAnyAck() async throws {
+        let (harness, first) = try await Self.liveController()
+        for text in ["a", "b", "c"] { harness.bridge.handleWrite(Data(text.utf8)) }
+        #expect(first.handle.sent.buffered == [
+            .resize(Self.grid), .sequencedInput(seq: 1, Data("a".utf8)), .sequencedInput(seq: 2, Data("b".utf8)), .sequencedInput(seq: 3, Data("c".utf8)),
+        ])
+    }
+}
