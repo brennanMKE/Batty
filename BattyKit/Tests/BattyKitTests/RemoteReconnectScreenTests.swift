@@ -113,6 +113,14 @@ struct RemoteReconnectScreenTests {
             return try #require(state.surface?.readScreenText()).components(separatedBy: "\n").prefix(40).map { $0.trimmingCharacters(in: .whitespaces) }
         }
 
+        /// Scrollback and screen, with the space a line starts with.
+        func allLines() throws -> [String] {
+            #expect(session.waitForPendingOutput())
+            return try #require(state.surface?.readScreenText()).components(separatedBy: "\n").map { line in
+                String(line.reversed().drop { $0 == " " }.reversed())
+            }
+        }
+
         /// The surface's answers to `query`, sent as live output on `open`.
         func answers(on open: FakeRemoteChannel.Open) async -> [String] {
             output(RemoteReconnectScreenTests.query, on: open)
@@ -301,5 +309,50 @@ struct RemoteReconnectScreenTests {
         #expect(try hosted.screen().prefix(5) == ["kept0", "kept1", "kept2", "kept3", ""])
         #expect(try hosted.top().prefix(6) == ["L0", "L1", "L2", "L3", "L4", "half a line"])
         #expect(await hosted.answers(on: second) == Self.modesOn)
+    }
+
+    /// Left and right margins in force at the drop would keep the reply
+    /// inside them, and lose what scrolls there.
+    @Test(arguments: ["\u{1B}[5;20s", "\u{1B}[3;10r\u{1B}[5;20s", "\u{1B}[?1049h\u{1B}[5;20s"])
+    func aGapInsideLeftAndRightMarginsLosesNoLine(_ margins: String) async throws {
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        let first = try await hosted.firstOpen()
+        hosted.output(Self.lines("L", 3) + Data("\u{1B}[?69h\(margins)".utf8), on: first)
+        let second = try await hosted.reconnect(missed: Self.lines("lost", 4))
+        let start = hosted.printed.count
+        hosted.printed.append(Self.lines("kept", 60))
+        hosted.reply(second, start: start, truncated: true)
+        #expect(hosted.bridge.snapshot.missedOutput != nil)
+        let kept = (0 ..< 60).map { "kept\($0)" }
+        if margins.contains("1049") {
+            // The alternate screen has no scrollback: the last lines fill it.
+            #expect(try hosted.screen().first?.hasPrefix("kept") == true)
+            let shown = try hosted.allLines().filter { !$0.isEmpty }
+            #expect(shown == kept.suffix(shown.count))
+        } else {
+            #expect(try hosted.allLines().filter { !$0.isEmpty } == ["L0", "L1", "L2"] + kept)
+        }
+        // The mode is still the program's, and its margins work again.
+        hosted.output(Data("\u{1B}[?69$p".utf8), on: second)
+        #expect(await second.handle.sent.next { Self.text($0) == "ESC[?69;1$y" } != nil)
+        hosted.output(Data("\u{1B}[2J\u{1B}[r\u{1B}[5;20s\u{1B}[1;5H\(String(repeating: "x", count: 17))\u{1B}[6n".utf8), on: second)
+        let position = await second.handle.sent.next { Self.text($0)?.hasSuffix("R") == true }
+        #expect(position.flatMap(Self.text) == "ESC[2;6R")
+    }
+
+    /// With the margins' mode off, `CSI s` saves the cursor: a gap must not.
+    @Test func aGapKeepsTheCursorTheProgramSaved() async throws {
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        let first = try await hosted.firstOpen()
+        hosted.output(Data("\u{1B}[4;8H\u{1B}7\u{1B}[H".utf8), on: first)
+        let second = try await hosted.reconnect(missed: Self.lines("lost", 4))
+        let start = hosted.printed.count
+        hosted.printed.append(Data("kept".utf8))
+        hosted.reply(second, start: start, truncated: true)
+        hosted.output(Data("\u{1B}8\u{1B}[6n".utf8), on: second)
+        let position = await second.handle.sent.next { Self.text($0)?.hasSuffix("R") == true }
+        #expect(position.flatMap(Self.text) == "ESC[4;8R")
     }
 }

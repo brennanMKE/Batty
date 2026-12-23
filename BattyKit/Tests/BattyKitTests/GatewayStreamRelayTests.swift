@@ -441,6 +441,30 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    /// Through the bridge and the app's own channel, as a Tab reconnects.
+    @Test func aTabsReconnectAsksForResumeFromWhereItsScreenEnds() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.streamReplayTruncation]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let states = AsyncMailbox<RemoteTerminalSnapshot>()
+        let bridge = RemoteTerminalBridge(
+            tabID: UUID(), server: RemoteServerRef(pin: RelayHarness.serverPin.hex, name: "mini"),
+            request: .attach(terminalID: "t1", role: .controller), channel: harness.client, clock: TestClock()
+        ) { states.put($0) }
+        bridge.setSink(RecordingRemoteSink())
+        bridge.start()
+        bridge.handleResize(RemoteTerminalBridgeTests.grid)
+        let first = try #require(await harness.fake.openedStreams.next())
+        first.stream.yield(.replayPosition(ReplayPosition(start: 0, end: 5, truncated: false, droppedBytes: 0)), .replay(Data("hello".utf8)), .replayEnd)
+        try #require(await states.next { $0.connection == .live(.controller) } != nil)
+        bridge.reattach(role: .controller)
+        let second = try #require(await harness.fake.openedStreams.next())
+        #expect(second.replay == StreamReplayRequest(since: 5, resume: true))
+        bridge.close()
+        harness.client.stop()
+    }
+
     @Test func resumeIsDroppedForAServerWithoutTheCapability() async throws {
         let harness = try RelayHarness()
         harness.fake.serverInfo.capabilities = [ServerCapability.streamIfUncontrolled]

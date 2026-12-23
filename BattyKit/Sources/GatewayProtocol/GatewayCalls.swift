@@ -391,6 +391,33 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
         if case .transport(Self.belfryStreamDomain, BelfryCloseCode.displaced, _) = self { return true }
         return false
     }
+
+    /// URL loading codes raised before any request byte reached the server:
+    /// the name didn't resolve, the connection was refused or unreachable, or
+    /// TLS failed. `cancelled` is the pin or client-certificate rejection
+    /// (`.cancelAuthenticationChallenge` in Belfry's session delegate) during
+    /// the handshake; the gateway rules out a cancelled task separately, by
+    /// `Task.isCancelled`. Timeouts, lost connections and bad responses are
+    /// absent on purpose: the server may already have acted.
+    private static let urlCodesBeforeSending: Set<Int> = [
+        NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed,
+        NSURLErrorNotConnectedToInternet, NSURLErrorCannotLoadFromNetwork,
+        NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+        NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+        NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
+        NSURLErrorCancelled,
+    ]
+
+    /// POSIX connect failures: no connection, so nothing was sent.
+    private static let posixCodesBeforeSending: Set<Int> = [Int(ECONNREFUSED), Int(EHOSTUNREACH), Int(ENETUNREACH)]
+
+    /// The request provably never reached the server.
+    public var provesNothingWasSent: Bool {
+        guard case .transport(let domain, let code, _) = self else { return false }
+        if domain == NSURLErrorDomain || domain == kCFErrorDomainCFNetwork as String { return Self.urlCodesBeforeSending.contains(code) }
+        if domain == NSPOSIXErrorDomain { return Self.posixCodesBeforeSending.contains(code) }
+        return false
+    }
 }
 
 public nonisolated enum GatewayResult: Codable, Sendable, Equatable {

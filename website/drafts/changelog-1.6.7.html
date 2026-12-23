@@ -19,6 +19,10 @@
                 <li><strong>Batty says so when typing may not have arrived.</strong> If you typed in a remote Tab just before
                 the connection was lost, or while it reconnected, the Tab tells you once it is connected again. Nothing is
                 typed for you. (#1115)</li>
+                <li><strong>A Project's remote Tab always gets its terminal.</strong> If the network changed while a Project was
+                opening on a server, or you clicked Try Again, a Tab could stop for good while its terminal ran on the server
+                unseen. The Tab now waits for the server's answer, and if none comes, it looks for the terminal before it
+                starts another. (#1116)</li>
                 <li><strong>Terminals go on after the Mac sleeps.</strong> With Keep terminals running on, terminals could
                 say "Lost the terminal helper." after the Mac had slept for more than 15 seconds, and the next key closed
                 the Tab. The programs in them were fine. Batty no longer counts time asleep, or time it was busy itself,

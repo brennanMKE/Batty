@@ -20,7 +20,8 @@ nonisolated protocol RemoteControlHolder: AnyObject, Sendable {
 }
 
 /// The app's live remote Tabs, so a Tab doesn't take this Mac's own control
-/// from another Tab here.
+/// from another Tab here, and the terminals its Tabs, open or closed, have
+/// had, so a Tab doesn't take another one's terminal for its own new one.
 ///
 /// Lock order is registry, then holder: `deciding` reads each holder's claim,
 /// and `yield` calls `yieldControl`, while holding the registry's lock. A
@@ -30,7 +31,22 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
         weak var holder: (any RemoteControlHolder)?
     }
 
+    private struct TerminalKey: Hashable {
+        var pin: String
+        var terminalID: String
+    }
+
+    /// A create that may have started a terminal nobody here has the id of.
+    private struct OpenCreate {
+        var tabID: UUID
+        var pin: String
+        var labels: [String: String]
+    }
+
     private let lock = NSLock()
+    /// Never emptied: a closed Tab's terminal runs on.
+    private var known: Set<TerminalKey> = []
+    private var openCreates: [OpenCreate] = []
     private var entries: [Entry] = []
     private var afterDecide: (@Sendable () -> Void)?
 
@@ -49,18 +65,58 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     /// count: of two restored Tabs, the earlier keeps control.
     func deciding<T>(pin: String, terminalID: String, for holder: any RemoteControlHolder, _ decide: (_ heldHere: Bool) -> T) -> T {
         lock.withLock {
-            let position = entries.firstIndex { $0.holder === holder } ?? entries.count
-            var heldHere = false
-            for (index, entry) in entries.enumerated() {
-                guard let other = entry.holder, other !== holder, let claim = other.controlClaim else { continue }
-                guard claim.pin == pin, claim.terminalID == terminalID else { continue }
-                if claim.restoring, index > position { continue }
-                heldHere = true
-                break
-            }
-            let decision = decide(heldHere)
+            let decision = decide(heldHereLocked(pin: pin, terminalID: terminalID, for: holder))
             afterDecide?()
             return decision
+        }
+    }
+
+    /// `deciding` for a Tab that found `terminalID` by its slot's `labels`.
+    /// `othersMade` says that a Tab here made or had that terminal before, or
+    /// that another Tab's create for the same labels may have started it.
+    func decidingFound<T>(pin: String, terminalID: String, labels: [String: String], tabID: UUID, for holder: any RemoteControlHolder, _ decide: (_ heldHere: Bool, _ othersMade: Bool) -> T) -> T {
+        lock.withLock {
+            let othersMade = known.contains(TerminalKey(pin: pin, terminalID: terminalID))
+                || openCreates.contains { $0.tabID != tabID && $0.pin == pin && $0.labels == labels }
+            let decision = decide(heldHereLocked(pin: pin, terminalID: terminalID, for: holder), othersMade)
+            known.insert(TerminalKey(pin: pin, terminalID: terminalID))
+            if !othersMade { openCreates.removeAll { $0.tabID == tabID } }
+            afterDecide?()
+            return decision
+        }
+    }
+
+    private func heldHereLocked(pin: String, terminalID: String, for holder: any RemoteControlHolder) -> Bool {
+        let position = entries.firstIndex { $0.holder === holder } ?? entries.count
+        for (index, entry) in entries.enumerated() {
+            guard let other = entry.holder, other !== holder, let claim = other.controlClaim else { continue }
+            guard claim.pin == pin, claim.terminalID == terminalID else { continue }
+            if claim.restoring, index > position { continue }
+            return true
+        }
+        return false
+    }
+
+    /// A Tab here has this terminal.
+    func noteTerminal(pin: String, terminalID: String) {
+        lock.withLock { _ = known.insert(TerminalKey(pin: pin, terminalID: terminalID)) }
+    }
+
+    /// Before a Tab's create is sent.
+    func createStarted(tabID: UUID, pin: String, labels: [String: String]) {
+        lock.withLock {
+            openCreates.removeAll { $0.tabID == tabID }
+            openCreates.append(OpenCreate(tabID: tabID, pin: pin, labels: labels))
+        }
+    }
+
+    /// The Tab's create made `terminalID`, or nothing. Not called for one
+    /// that may have started a terminal without saying so: that stays open,
+    /// also after the Tab closes, until the Tab finds or makes its terminal.
+    func createEnded(tabID: UUID, pin: String, terminalID: String?) {
+        lock.withLock {
+            if let terminalID { known.insert(TerminalKey(pin: pin, terminalID: terminalID)) }
+            openCreates.removeAll { $0.tabID == tabID }
         }
     }
 

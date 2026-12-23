@@ -120,39 +120,12 @@ public nonisolated struct GatewayRelay: Sendable {
         }
     }
 
-    /// URL loading codes raised before any request byte reached the server:
-    /// the name didn't resolve, the connection was refused or unreachable, or
-    /// TLS failed. `cancelled` is the pin or client-certificate rejection
-    /// (`.cancelAuthenticationChallenge` in Belfry's session delegate) during
-    /// the handshake; a cancelled task is ruled out separately by
-    /// `Task.isCancelled`. Timeouts, lost connections and bad responses are
-    /// absent on purpose: the server may already have acted.
-    static let urlCodesBeforeSending: Set<Int> = [
-        NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed,
-        NSURLErrorNotConnectedToInternet, NSURLErrorCannotLoadFromNetwork,
-        NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
-        NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
-        NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
-        NSURLErrorCancelled,
-    ]
-
-    /// POSIX connect failures: no connection, so nothing was sent.
-    static let posixCodesBeforeSending: Set<Int> = [Int(ECONNREFUSED), Int(EHOSTUNREACH), Int(ENETUNREACH)]
-
-    /// The request provably never reached the server.
-    static func nothingWasSent(_ error: GatewayCallError) -> Bool {
-        guard case .transport(let domain, let code, _) = error else { return false }
-        if domain == NSURLErrorDomain || domain == kCFErrorDomainCFNetwork as String { return urlCodesBeforeSending.contains(code) }
-        if domain == NSPOSIXErrorDomain { return posixCodesBeforeSending.contains(code) }
-        return false
-    }
-
     /// Another address may answer `call` after `error`.
     static func triesNextAddress(after error: GatewayCallError, for call: GatewayCall) -> Bool {
         guard case .transport(let domain, _, _) = error, domain != GatewayCallError.belfryStreamDomain else { return false }
         switch fallback(for: call) {
         case .afterAnyTransportError: return true
-        case .onlyIfNothingWasSent: return nothingWasSent(error)
+        case .onlyIfNothingWasSent: return error.provesNothingWasSent
         case .notRelayed: return false
         }
     }
