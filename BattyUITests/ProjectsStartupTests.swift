@@ -12,7 +12,7 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
     }
 
     /// Each command reads as one element, `project-startup-trust.command.<n>`, whose label
-    /// joins the Pane/Tab label and the command.
+    /// joins the Pane/Tab label, the folder and the command.
     @MainActor
     private func listsCommand(containing text: String, in app: XCUIApplication) -> Bool {
         app.descendants(matching: .any).matching(NSPredicate(
@@ -57,6 +57,7 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         openThroughPicker("Runner", in: app)
         waitForSheet(in: app)
         XCTAssertTrue(listsCommand(containing: first.lastPathComponent, in: app), "the trust sheet does not list the command")
+        XCTAssertTrue(listsCommand(containing: root.lastPathComponent, in: app), "the trust sheet does not show the command's folder")
         XCTAssertNil(BattyCLI.topology().flatMap { sessions(named: "Runner", in: $0).first }, "a Session opened before the trust sheet was answered")
         clickSheetButton("project-startup-trust.open-without-running", "Open Without Running", in: app)
         var runner = try XCTUnwrap(waitForSessions(named: "Runner").first)
@@ -203,5 +204,48 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         XCTAssertTrue(waitFor({ !self.waitingChip(in: app).exists }, timeout: 10), "the indicator stayed after Dismiss")
         assertShellResponds(pane: silent.focusedPaneID, app: app)
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "Dismiss still ran the startup command")
+    }
+
+    /// An approved command whose Tab folder is gone types nothing in the root (#1207).
+    @MainActor
+    func testACommandWithoutItsFolderIsNotRun() throws {
+        let root = try makeDirectory("moved-root")
+        let web = root.appending(path: "web")
+        try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
+        let marker = scratch.appending(path: "ran-moved")
+        let project = ProjectFixture.project(
+            name: "Moved",
+            root: root,
+            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", directory: "web", command: "touch \(BattyCLI.shellQuoted(marker.path))")]),
+            preset: "singlePane",
+            runStartupCommands: true
+        )
+        let (app, _) = try launchApp(projects: [project])
+        defer { app.terminate() }
+
+        openThroughPicker("Moved", in: app)
+        waitForSheet(in: app)
+        let remember = app.checkBoxes["project-startup-trust.remember"]
+        XCTAssertTrue(remember.waitForExistence(timeout: 5), "no remember toggle in the trust sheet")
+        if !isChecked(remember) { remember.click() }
+        clickSheetButton("project-startup-trust.run", "Run Commands", in: app)
+        var moved = try XCTUnwrap(waitForSessions(named: "Moved").first)
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "the command did not run in its folder")
+        closeSession(moved.id)
+
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.removeItem(at: web)
+        openThroughPicker("Moved", in: app)
+        moved = try XCTUnwrap(waitForSessions(named: "Moved").first)
+        XCTAssertFalse(sheet(in: app).exists, "the approval was lost")
+        XCTAssertTrue(waitingChip(in: app).waitForExistence(timeout: 10), "the Tab does not say that its command did not run")
+        XCTAssertTrue(waitingChip(in: app).label.contains("web"), "the mark does not name the folder: \(waitingChip(in: app).label)")
+        assertShellResponds(pane: moved.focusedPaneID, app: app)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran outside its folder")
+
+        // Copy, then Dismiss.
+        chooseWaitingAction(position: 2, in: app)
+        XCTAssertTrue(waitFor({ !self.waitingChip(in: app).exists }, timeout: 10), "the mark stayed after Dismiss")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "Dismiss ran the startup command")
     }
 }

@@ -54,6 +54,9 @@ public struct BattyTabChip: View {
     private let startupWaiting: StartupCommandWaiting?
     private let onRunStartupCommand: (() -> Void)?
     private let onDismissStartupCommand: (() -> Void)?
+    private let startupNotRun: StartupCommandNotRun?
+    private let onCopyStartupNotRun: (() -> Void)?
+    private let onDismissStartupNotRun: (() -> Void)?
     private let remoteIndicator: RemoteIndicator?
     /// Each change pulses the remote glyph once.
     private let glyphPulse: Int
@@ -83,6 +86,9 @@ public struct BattyTabChip: View {
         startupWaiting: StartupCommandWaiting? = nil,
         onRunStartupCommand: (() -> Void)? = nil,
         onDismissStartupCommand: (() -> Void)? = nil,
+        startupNotRun: StartupCommandNotRun? = nil,
+        onCopyStartupNotRun: (() -> Void)? = nil,
+        onDismissStartupNotRun: (() -> Void)? = nil,
         remoteIndicator: RemoteIndicator? = nil,
         glyphPulse: Int = 0,
         readOnlyHint: Bool = false,
@@ -102,6 +108,9 @@ public struct BattyTabChip: View {
         self.startupWaiting = startupWaiting
         self.onRunStartupCommand = onRunStartupCommand
         self.onDismissStartupCommand = onDismissStartupCommand
+        self.startupNotRun = startupNotRun
+        self.onCopyStartupNotRun = onCopyStartupNotRun
+        self.onDismissStartupNotRun = onDismissStartupNotRun
     }
 
     /// What the glyph's pulse animates; at rest it changes nothing.
@@ -126,17 +135,36 @@ public struct BattyTabChip: View {
         }
     }
 
+    static let startupWaitingFolderNote = "Batty doesn\u{2019}t know which folder the shell is in"
     static let startupWaitingHelp = "Startup command not run \u{2014} the shell didn\u{2019}t report it was ready"
 
     /// A menu rather than a popover or sheet: it shows the pending command
     /// without opening a window or moving first responder off the terminal.
     @ViewBuilder
     private func startupWaitingIndicator(_ waiting: StartupCommandWaiting) -> some View {
-        Menu {
+        startupIndicator(help: Self.startupWaitingHelp) {
             Text(waiting.command)
+            Text(Self.startupWaitingFolderNote)
             Divider()
             Button("Run Now") { onRunStartupCommand?() }
             Button("Dismiss") { onDismissStartupCommand?() }
+        }
+    }
+
+    /// Offers no Run Now: the shell isn't in the command's folder.
+    private func startupNotRunIndicator(_ notRun: StartupCommandNotRun) -> some View {
+        startupIndicator(help: notRun.help) {
+            Text(notRun.help)
+            Text(notRun.command)
+            Divider()
+            Button("Copy Startup Command") { onCopyStartupNotRun?() }
+            Button("Dismiss") { onDismissStartupNotRun?() }
+        }
+    }
+
+    private func startupIndicator(help: String, @ViewBuilder items: () -> some View) -> some View {
+        Menu {
+            items()
         } label: {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 10, weight: .bold))
@@ -147,13 +175,14 @@ public struct BattyTabChip: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(Self.startupWaitingHelp)
+        .help(help)
     }
 
-    static func accessibilityLabel(title: String, remoteHelp: String?, requestHelp: String? = nil, isStartupWaiting: Bool, showsReadOnlyHint: Bool) -> String {
+    static func accessibilityLabel(title: String, remoteHelp: String?, requestHelp: String? = nil, isStartupWaiting: Bool, startupNotRunHelp: String? = nil, showsReadOnlyHint: Bool) -> String {
         var parts = [remoteHelp.flatMap { $0.isEmpty ? nil : $0 } ?? title]
         if let requestHelp { parts.append(requestHelp) }
         if isStartupWaiting { parts.append(startupWaitingHelp) }
+        if let startupNotRunHelp { parts.append(startupNotRunHelp) }
         if showsReadOnlyHint { parts.append(readOnlyHintText) }
         return parts.joined(separator: ", ")
     }
@@ -173,6 +202,10 @@ public struct BattyTabChip: View {
         if startupWaiting != nil {
             Button("Run Startup Command Now") { onRunStartupCommand?() }
             Button("Dismiss Startup Command") { onDismissStartupCommand?() }
+        }
+        if startupNotRun != nil {
+            Button("Copy Startup Command") { onCopyStartupNotRun?() }
+            Button("Dismiss Startup Command Warning") { onDismissStartupNotRun?() }
         }
     }
 
@@ -268,6 +301,8 @@ public struct BattyTabChip: View {
 
             if let startupWaiting {
                 startupWaitingIndicator(startupWaiting)
+            } else if let startupNotRun {
+                startupNotRunIndicator(startupNotRun)
             }
 
             if let onClose {
@@ -310,6 +345,7 @@ public struct BattyTabChip: View {
             remoteHelp: remoteIndicator?.help,
             requestHelp: onReviewRequest == nil ? nil : requestHelp,
             isStartupWaiting: startupWaiting != nil,
+            startupNotRunHelp: startupNotRun?.help,
             showsReadOnlyHint: readOnlyHint
         ))
         .accessibilityValue(Self.accessibilityValue(isActive: isActive, showsUnseenDot: showsUnseenDot))

@@ -126,9 +126,18 @@ final class TerminalDelegateProxy: NSObject,
     /// True once libghostty has reported any working directory. The first
     /// report (OSC 7 from the bundled shell integration's prompt hook) is
     /// the signal that the shell is up and drawing a prompt.
-    private(set) var hasReportedWorkingDirectory = false
+    var hasReportedWorkingDirectory: Bool { firstReportedWorkingDirectory != nil }
+    private var firstReportedWorkingDirectory: String?
+    private var lastReportedWorkingDirectory: String?
 
     private var pendingStartupCommand: StartupCommandDelivery?
+    private var startupRequirement: StartupFolderRequirement?
+    /// Set while the disk is asked whether the shell is in its folder;
+    /// exposed so a test can await it.
+    private(set) var startupFolderCheck: Task<Void, Never>?
+    /// Fires when a shell isn't known to be in the folder its startup command
+    /// needs; the command was given up.
+    var onStartupFolderRefused: ((_ command: String, ProjectStartFolder, UnopenedProjectFolder.Problem) -> Void)?
     var hasPendingStartupCommandForTesting: Bool { pendingStartupCommand != nil }
     private var readinessClock: (any SchedulingClock)?
     /// The pending deadline, exposed so a test can await it after advancing
@@ -161,16 +170,27 @@ final class TerminalDelegateProxy: NSObject,
     /// no report, the Tab enters ``startupWaiting`` and the delivery stays
     /// armed until a late report, ``runStartupCommandNow()`` or
     /// ``dismissStartupCommand()``.
+    ///
+    /// With a `requirement`, a first report of any other folder abandons the
+    /// delivery (``onStartupFolderRefused``).
     func armStartupCommand(
         _ delivery: StartupCommandDelivery,
-        clock: any SchedulingClock = SystemClock()
+        clock: any SchedulingClock = SystemClock(),
+        requirement: StartupFolderRequirement? = nil
     ) {
-        if hasReportedWorkingDirectory || !delivery.hasCommand {
+        if hasReportedWorkingDirectory {
+            dismissStartupCommand()
+            readinessClock = clock
+            settle(delivery, requirement: requirement)
+            return
+        }
+        if !delivery.hasCommand {
             delivery.deliverOnNextMainTurn()
             return
         }
         dismissStartupCommand()
         pendingStartupCommand = delivery
+        startupRequirement = requirement
         readinessClock = clock
         if hasAttachedSurface { startReadinessDeadline() }
     }
@@ -198,12 +218,56 @@ final class TerminalDelegateProxy: NSObject,
         takePendingStartupCommand()?.abandon()
     }
 
+    /// Types the command if it needs no folder, or if the shell's first report
+    /// is that folder. While the disk is asked whether two spellings are one
+    /// folder, the delivery stays pending, so everything that ends a pending
+    /// one still does.
+    private func settle(_ delivery: StartupCommandDelivery, requirement: StartupFolderRequirement?) {
+        guard let requirement, let first = firstReportedWorkingDirectory, let last = lastReportedWorkingDirectory else {
+            delivery.deliverOnNextMainTurn()
+            return
+        }
+        guard Self.isSamePath(first, last) else {
+            refuse(delivery, requirement, .shellElsewhere(last))
+            return
+        }
+        guard !Self.isSamePath(first, requirement.folder.path) else {
+            delivery.deliverOnNextMainTurn()
+            return
+        }
+        pendingStartupCommand = delivery
+        startupRequirement = requirement
+        let clock = readinessClock ?? SystemClock()
+        startupFolderCheck = Task { [weak self] in
+            let isSame = await SameFolder.check(first, requirement.folder.path, look: requirement.look, clock: clock)
+            guard !Task.isCancelled, let self, pendingStartupCommand === delivery else { return }
+            _ = takePendingStartupCommand()
+            switch isSame {
+            case true?: delivery.deliverOnNextMainTurn()
+            case false?: refuse(delivery, requirement, .shellElsewhere(first))
+            case nil: refuse(delivery, requirement, .unconfirmed(first))
+            }
+        }
+    }
+
+    private static func isSamePath(_ one: String, _ other: String) -> Bool {
+        Project.standardizedRoot(one) == Project.standardizedRoot(other)
+    }
+
+    private func refuse(_ delivery: StartupCommandDelivery, _ requirement: StartupFolderRequirement, _ problem: UnopenedProjectFolder.Problem) {
+        delivery.abandon()
+        onStartupFolderRefused?(delivery.commandText, requirement.folder, problem)
+    }
+
     private func takePendingStartupCommand() -> StartupCommandDelivery? {
         readinessDeadlineTask?.cancel()
         readinessDeadlineTask = nil
         startupWaiting = nil
         let delivery = pendingStartupCommand
         pendingStartupCommand = nil
+        startupRequirement = nil
+        startupFolderCheck?.cancel()
+        startupFolderCheck = nil
         return delivery
     }
 
@@ -229,6 +293,7 @@ final class TerminalDelegateProxy: NSObject,
 
     deinit {
         readinessDeadlineTask?.cancel()
+        startupFolderCheck?.cancel()
     }
 
     func terminalDidChangeTitle(_ title: String) {
@@ -271,11 +336,15 @@ final class TerminalDelegateProxy: NSObject,
     }
 
     func terminalDidChangeWorkingDirectory(_ path: String) {
-        hasReportedWorkingDirectory = true
+        if firstReportedWorkingDirectory == nil { firstReportedWorkingDirectory = path }
+        lastReportedWorkingDirectory = path
         state.terminalDidChangeWorkingDirectory(path)
         onWorkingDirectoryChange?(path)
+        // The same prompt drawn again doesn't change the question being asked.
+        if startupFolderCheck != nil, let first = firstReportedWorkingDirectory, Self.isSamePath(first, path) { return }
+        let requirement = startupRequirement
         if let delivery = takePendingStartupCommand() {
-            delivery.deliverOnNextMainTurn()
+            settle(delivery, requirement: requirement)
         }
     }
 

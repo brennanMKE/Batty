@@ -414,6 +414,8 @@ public final class AppStateStore {
     /// Time source for the startup-command readiness deadline. Tests inject a
     /// `TestClock`.
     @ObservationIgnored var startupReadinessClock: any SchedulingClock = SystemClock()
+    /// Test seam: how a startup command's folder is compared with its shell's.
+    @ObservationIgnored var startupFolderLook: SameFolder.Look = SameFolder.look
     /// Bounds a Project open's wait for the paired servers. Tests inject a
     /// `TestClock`.
     @ObservationIgnored var remoteListWaitClock: any SchedulingClock = SystemClock()

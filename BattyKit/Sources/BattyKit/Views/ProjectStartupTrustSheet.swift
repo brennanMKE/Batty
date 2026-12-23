@@ -24,6 +24,9 @@ struct ProjectStartupTrustSheet: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(row.label)
                                 .foregroundStyle(.secondary)
+                            Text(row.folder)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text("$ \(row.command)")
                                 .textSelection(.enabled)
                         }
@@ -42,7 +45,7 @@ struct ProjectStartupTrustSheet: View {
                 Toggle("Don\u{2019}t ask again until the commands change", isOn: $rememberApproval)
                     .accessibilityIdentifier("project-startup-trust.remember")
             }
-            Text("Startup commands run like typed input. Batty asks the first time, and again if a command is edited.")
+            Text("Startup commands run like typed input. Batty asks the first time, and again if a command or its folder changes.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             // Return is left unbound: the sheet can appear while the user is

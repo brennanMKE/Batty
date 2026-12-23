@@ -797,6 +797,12 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// standardized URL. Returns nil when it escapes the root after
     /// standardization. Symlinks are not resolved.
     public func resolve(_ path: String) -> URL? {
+        resolvedPath(path).map { URL(fileURLWithPath: $0) }
+    }
+
+    /// ``resolve(_:)`` as text. Making a file URL looks at the disk; this
+    /// doesn't.
+    func resolvedPath(_ path: String) -> String? {
         guard rootPath.hasPrefix("/") else { return nil }
         let root = Project.standardizedRoot(rootPath)
         let candidate = path.hasPrefix("/")
@@ -804,7 +810,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
             : Project.standardizedRoot((root as NSString).appendingPathComponent(path))
         let rootWithSlash = root.hasSuffix("/") ? root : root + "/"
         guard candidate == root || candidate.hasPrefix(rootWithSlash) else { return nil }
-        return URL(fileURLWithPath: candidate)
+        return candidate
     }
 
     private enum CodingKeys: String, CodingKey {

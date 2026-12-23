@@ -204,6 +204,9 @@ public struct PaneView: View {
                         startupWaiting: startupWaiting(for: tab),
                         onRunStartupCommand: { tab.runWaitingStartupCommand() },
                         onDismissStartupCommand: { tab.dismissWaitingStartupCommand() },
+                        startupNotRun: tab.startupCommandNotRun,
+                        onCopyStartupNotRun: { tab.copyStartupCommandNotRun() },
+                        onDismissStartupNotRun: { tab.dismissStartupCommandNotRun() },
                         remoteIndicator: tab.remote?.chipIndicator(title: chipTitle(for: tab)),
                         glyphPulse: tab.remote?.glyphPulse ?? 0,
                         readOnlyHint: tab.remote?.readOnlyHintVisible ?? false,
@@ -740,8 +743,16 @@ public struct PaneView: View {
             Divider()
         }
         if startupWaiting(for: tab) != nil {
+            Text(BattyTabChip.startupWaitingFolderNote)
             Button("Run Startup Command Now") { tab.runWaitingStartupCommand() }
             Button("Dismiss Startup Command") { tab.dismissWaitingStartupCommand() }
+            Divider()
+        }
+        if let notRun = tab.startupCommandNotRun {
+            Text(notRun.help)
+            Text(notRun.command)
+            Button("Copy Startup Command") { tab.copyStartupCommandNotRun() }
+            Button("Dismiss") { tab.dismissStartupCommandNotRun() }
             Divider()
         }
         Button("Rename…") {

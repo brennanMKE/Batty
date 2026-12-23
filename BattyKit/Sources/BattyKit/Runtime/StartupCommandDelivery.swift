@@ -19,6 +19,13 @@ enum StartupCommandReadiness {
     static let deadline: Duration = .seconds(10)
 }
 
+/// The folder a startup command was approved for, and how to tell whether
+/// its shell is there.
+struct StartupFolderRequirement {
+    let folder: ProjectStartFolder
+    var look: SameFolder.Look = SameFolder.look
+}
+
 /// What happened to a delivery, for a caller waiting on the typed command.
 /// Each fires at most once per delivery.
 public enum StartupCommandDeliveryEvent: Sendable, Equatable {

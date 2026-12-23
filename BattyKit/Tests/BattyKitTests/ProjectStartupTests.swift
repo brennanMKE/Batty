@@ -120,6 +120,16 @@ private func report(_ path: String, on tab: TabRuntime) {
     tab.terminalDelegate.terminalDidChangeWorkingDirectory(path)
 }
 
+/// The first prompt of a shell that started where its Tab was opened.
+@MainActor
+private func reportOwnFolder(_ tab: TabRuntime) {
+    guard let folder = tab.workingDirectory else {
+        Issue.record("the Tab has no folder")
+        return
+    }
+    report(folder, on: tab)
+}
+
 @MainActor
 struct ProjectStartupDeliveryTests {
     @Test func firstPwdReportDeliversTextThenReturnExactlyOnce() async {
@@ -359,6 +369,95 @@ struct ProjectStartupTrustLogicTests {
             layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(startupCommand: "ls \u{202E}gnp\nmake")]))))
         #expect(ProjectStartupTrust.rows(for: p).map(\.command) == ["ls gnp\nmake"])
     }
+
+    // MARK: - The folder (#1206)
+
+    private static let home = "/Users/sam"
+    private static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
+
+    private func inFolder(_ folder: String, title: String? = nil, root: String = "/Users/sam/Developer/app", remoteRoot: String? = nil) -> Project {
+        Project(
+            name: "P", rootPath: root,
+            layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(title: title, workingDirectory: folder, startupCommand: "rm -rf dist")]))),
+            remote: remoteRoot.map { ProjectRemote(serverKeyHash: "aa11", serverName: "gordon.local", rootPath: $0) },
+            opensOn: remoteRoot == nil ? .thisMac : .remote)
+    }
+
+    private func folder(_ project: Project, target: ProjectOpenTarget? = nil) -> String? {
+        ProjectStartupTrust.rows(for: project, target: target, homeDirectory: Self.home).first?.folder
+    }
+
+    @Test func aRowShowsTheWholeFolder() {
+        #expect(folder(inFolder("web/dist", root: "/srv/app")) == "/srv/app/web/dist")
+        #expect(folder(inFolder("web/../api", root: "/srv/app")) == "/srv/app/api")
+        #expect(folder(inFolder("web"), target: .thisMac(root: "/srv/other")) == "/srv/other/web", "where it opens, not where it is saved")
+    }
+
+    @Test func aFolderInHomeIsShownWithATilde() {
+        #expect(folder(inFolder("web")) == "~/Developer/app/web")
+    }
+
+    @Test func aTabInTheRootShowsTheRoot() {
+        #expect(folder(inFolder(".")) == "~/Developer/app")
+    }
+
+    @Test func aServersFolderKeepsItsTildeAndNamesTheServer() {
+        let target = ProjectOpenTarget.remote(server: Self.gordon, root: "~/Developer/app", localRoot: nil)
+        #expect(folder(inFolder("web", remoteRoot: "~/Developer/app"), target: target) == "gordon:~/Developer/app/web")
+        let absolute = ProjectOpenTarget.remote(server: Self.gordon, root: "/Users/sam/app", localRoot: nil)
+        #expect(folder(inFolder("web", remoteRoot: "/Users/sam/app"), target: absolute) == "gordon:/Users/sam/app/web", "this Mac's home means nothing there")
+    }
+
+    @Test(arguments: [".", "web", "../web", "web/../../api", "/usr/local"])
+    func theFolderShownOnAServerIsTheOneSentToIt(relative: String) throws {
+        let project = inFolder(relative, remoteRoot: "~/Developer/app")
+        let target = ProjectOpenTarget.remote(server: Self.gordon, root: "~/Developer/app", localRoot: nil)
+        var sent: [String?] = []
+        _ = try ProjectTreeBuilder.build(project: project, isSessionSelected: false, target: target, remoteTab: { server, request in
+            if case .projectSlot(let slot) = request { sent.append(slot.workingDirectory) }
+            return RemoteTabSpec(server: server, request: request, channel: FakeRemoteChannel(), clock: TestClock())
+        })
+        #expect(sent.count == 1)
+        let folderSent = try #require(sent.first ?? nil)
+        #expect(folder(project, target: target) == "gordon:\(folderSent)")
+    }
+
+    @Test func invisibleCharactersInAFolderAreShown() {
+        #expect(folder(inFolder("we\u{200B}b", root: "/srv")) == "/srv/we\\u{200B}b")
+        #expect(folder(inFolder("a\u{202E}b", root: "/srv")) == "/srv/a\\u{202E}b")
+        #expect(folder(inFolder("a\nb\u{2028}c\u{A0}d", root: "/srv")) == "/srv/a\\u{A}b\\u{2028}c\\u{A0}d")
+        #expect(folder(inFolder("web /my app/ x", root: "/srv")) == "/srv/web\\u{20}/my app/\\u{20}x")
+        #expect(folder(inFolder("web\u{FE00}\u{3164}\u{2800}", root: "/srv")) == "/srv/web\\u{FE00}\\u{3164}\\u{2800}", "unseen, though no format characters")
+        #expect(folder(inFolder("caf\u{E9}/\u{2764}\u{FE0F}", root: "/srv")) == "/srv/caf\u{E9}/\u{2764}\u{FE0F}")
+        #expect(folder(inFolder("  ", root: "/srv")) == "/srv/\\u{20}\\u{20}")
+    }
+
+    @Test func aTitleCanNotAddALineToTheSheet() {
+        let rows = ProjectStartupTrust.rows(for: inFolder(".", title: "build\n$ echo\u{202E} safe\u{2028}x"))
+        #expect(rows.map(\.label) == ["Pane 1 \u{00B7} build $ echo safe x"])
+    }
+
+    @Test func aFolderThatLeavesTheRootIsShownAsSaved() {
+        #expect(folder(inFolder("../other")) == "../other")
+        #expect(folder(inFolder("/usr/local")) == "/usr/local")
+    }
+
+    @Test func aChangedFolderChangesTheRowAndTheHash() {
+        func target(_ project: Project) -> ProjectOpenTarget? {
+            project.opensRemotely ? .remote(server: Self.gordon, root: project.remote!.rootPath, localRoot: nil) : nil
+        }
+        func expectBothDiffer(_ a: Project, _ b: Project, sourceLocation: SourceLocation = #_sourceLocation) {
+            #expect(folder(a, target: target(a)) != folder(b, target: target(b)), sourceLocation: sourceLocation)
+            #expect(a.startupCommandsHash != b.startupCommandsHash, sourceLocation: sourceLocation)
+        }
+        expectBothDiffer(inFolder("web"), inFolder("api"))
+        expectBothDiffer(inFolder("web"), inFolder("web", root: "/srv/app"))
+        let remote = inFolder("web", remoteRoot: "~/app")
+        expectBothDiffer(remote, inFolder("web", remoteRoot: "~/other"))
+        var here = remote
+        here.opensOn = .thisMac
+        expectBothDiffer(remote, here)
+    }
 }
 
 @MainActor
@@ -379,7 +478,7 @@ struct ProjectStartupOpenTests {
         let session = try #require(try result?.get().session)
         #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
         let tab = firstTab(of: session)
-        report("/work", on: tab)
+        reportOwnFolder(tab)
         #expect(await drainMainQueue())
         #expect(fixture.sinks.sink(for: tab.id).events.isEmpty)
     }
@@ -397,7 +496,7 @@ struct ProjectStartupOpenTests {
         let session = try #require(try result?.get().session)
         #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
         let tab = firstTab(of: session)
-        report("/work", on: tab)
+        reportOwnFolder(tab)
         #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
         #expect(fixture.sinks.sink(for: tab.id).events == ["paste:./build.sh", "return"])
     }
@@ -420,6 +519,49 @@ struct ProjectStartupOpenTests {
         #expect(request.rows.map(\.command) == ["./build.sh"])
     }
 
+    @Test func theRequestsRowsShowWhereItOpens() throws {
+        let f = try RemoteProjectFixture(startupCommand: "make")
+        defer { f.tearDown() }
+        f.store.requestOpenProject(id: f.project.id, completion: { _ in })
+        let request = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(request.serverName == nil, "the Project's own server, not a one-time open")
+        #expect(request.rows.map(\.folder) == ["gordon:\(RemoteProjectFixture.remoteRoot)"])
+    }
+
+    /// Not paired, no key of this Mac known, and the server's folder is here:
+    /// the Project opens on this Mac, so the row must not name the server.
+    @Test func aServersProjectThatOpensHereShowsThisMacsFolder() throws {
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [])
+        defer { f.tearDown() }
+        var result: Result<AppStateStore.ProjectOpenResult, Error>?
+        f.store.requestOpenProject(id: f.project.id, completion: { result = $0 })
+        let request = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(request.rows.map(\.folder) == [ProjectPickerModel.abbreviate(path: f.localRoot.path, homeDirectory: NSHomeDirectory())])
+
+        f.store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
+        let tab = try #require(try result?.get().session.tree.allPanes.first?.tabs.first)
+        #expect(!tab.isRemote)
+        #expect(tab.workingDirectory == f.localRoot.path)
+    }
+
+    @Test func aOneTimeOpenOnAServerShowsThatServersFolder() throws {
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make")
+        defer { f.tearDown() }
+        let other = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/elsewhere")
+        f.store.requestOpenProject(id: f.project.id, onServer: other, completion: { _ in })
+        let request = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(!request.canRemember)
+        #expect(request.rows.map(\.folder) == ["gordon:~/elsewhere"])
+    }
+
+    @Test func withRemoteTerminalsOffTheRowShowsThisMacsFolder() throws {
+        let f = try RemoteProjectFixture(optIn: false, localRootExists: true, startupCommand: "make")
+        defer { f.tearDown() }
+        f.store.requestOpenProject(id: f.project.id, completion: { _ in })
+        let request = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(request.rows.map(\.folder) == [ProjectPickerModel.abbreviate(path: f.localRoot.path, homeDirectory: NSHomeDirectory())])
+    }
+
     @Test func runCommandsWithRememberStoresTheHashAndRuns() async throws {
         let fixture = try Fixture()
         let store = fixture.store()
@@ -436,7 +578,7 @@ struct ProjectStartupOpenTests {
         #expect(window.pendingStartupTrusts.isEmpty)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == project.startupCommandsHash)
         let tab = firstTab(of: session)
-        report("/work", on: tab)
+        reportOwnFolder(tab)
         #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
         #expect(fixture.sinks.sink(for: tab.id).events == ["paste:./build.sh", "return"])
 
@@ -484,7 +626,7 @@ struct ProjectStartupOpenTests {
         let session = try #require(try result?.get().session)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == nil)
         let tab = firstTab(of: session)
-        report("/work", on: tab)
+        reportOwnFolder(tab)
         #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
         #expect(fixture.sinks.sink(for: tab.id).events == ["paste:./build.sh", "return"])
     }
@@ -505,7 +647,7 @@ struct ProjectStartupOpenTests {
         let session = try #require(try result?.get().session)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == "stale")
         let tab = firstTab(of: session)
-        report("/work", on: tab)
+        reportOwnFolder(tab)
         #expect(await drainMainQueue())
         #expect(fixture.sinks.sink(for: tab.id).events.isEmpty)
     }
@@ -560,7 +702,7 @@ struct ProjectStartupOpenTests {
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
         store.requestOpenProject(id: project.id, completion: { result = $0 })
         let panes = try #require(try result?.get().session).tree.allPanes
-        for pane in panes { for tab in pane.tabs { report("/work", on: tab) } }
+        for pane in panes { for tab in pane.tabs { reportOwnFolder(tab) } }
 
         #expect(await fixture.sinks.sink(for: panes[0].tabs[0].id).waitForEvents(2))
 
@@ -616,7 +758,7 @@ struct ProjectStartupOpenTests {
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == nil)
         #expect(store.openProjectIDs.isEmpty)
         for pane in window.sessions.flatMap({ $0.tree.allPanes }) {
-            for tab in pane.tabs { report("/work", on: tab) }
+            for tab in pane.tabs { report(fixture.root.path, on: tab) }
         }
         #expect(await drainMainQueue())
         #expect(fixture.sinks.isEmpty)
@@ -639,7 +781,7 @@ struct ProjectStartupOpenTests {
 
         let session = try #require(try results.first?.get().session)
         #expect(window.pendingStartupTrusts.isEmpty)
-        report("/work", on: session.tree.allPanes[0].tabs[0])
+        reportOwnFolder(session.tree.allPanes[0].tabs[0])
         #expect(await drainMainQueue())
         #expect(fixture.sinks.isEmpty)
     }
@@ -680,7 +822,7 @@ struct ProjectStartupOpenTests {
         let session = try #require(try result?.get().session)
         let tabs = session.tree.allPanes[0].tabs
         #expect(tabs.map(\.projectStartupCommand) == ["./build.sh", nil, "tail -f log"])
-        report("/work", on: tabs[2])
+        reportOwnFolder(tabs[2])
         #expect(await fixture.sinks.sink(for: tabs[2].id).waitForEvents(2))
         #expect(fixture.sinks.sink(for: tabs[2].id).events == ["paste:tail -f log", "return"])
     }
@@ -1104,5 +1246,353 @@ struct ProjectStartupOneOffServerTests {
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == approved)
         #expect(session.startupCommandsHashRun == project.opening(on: server).startupCommandsHash)
         #expect(session.remoteOverride == nil, "the open landed on this Mac, so no one-off server is recorded")
+    }
+}
+
+/// A startup command runs only in the folder it was approved for.
+@MainActor
+struct ProjectStartupFolderTests {
+    enum Approval: CaseIterable { case remembered, answered }
+
+    private static let command = ProjectTab(title: "web", workingDirectory: "web", startupCommand: "rm -rf dist")
+
+    /// Opens `project` approved, or answers its sheet.
+    private func open(_ project: Project, in store: AppStateStore, approval: Approval = .remembered) throws -> [TabRuntime] {
+        var project = project
+        if approval == .remembered { project.approvedCommandsHash = project.startupCommandsHash }
+        try store.projectStore.upsert(project)
+        return try reopen(project, in: store, approval: approval)
+    }
+
+    private func reopen(_ project: Project, in store: AppStateStore, approval: Approval = .remembered) throws -> [TabRuntime] {
+        var result: Result<AppStateStore.ProjectOpenResult, Error>?
+        store.requestOpenProject(id: project.id, mode: .openNew, completion: { result = $0 })
+        let requests = store.windows.flatMap(\.pendingStartupTrusts)
+        #expect(requests.count == (approval == .answered ? 1 : 0))
+        if let request = requests.first {
+            store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: true))
+        }
+        return try #require(try result?.get().session).tree.allPanes.flatMap(\.tabs)
+    }
+
+    private func typed(in tab: TabRuntime, _ fixture: Fixture) -> [String] {
+        fixture.sinks.sink(for: tab.id).events
+    }
+
+    @Test(arguments: Approval.allCases)
+    func aCommandDoesNotRunWhenItsFolderIsMissing(approval: Approval) async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let project = fixture.project(tabs: [Self.command])
+        let tab = try #require(try open(project, in: store, approval: approval).first)
+
+        report(fixture.root.path, on: tab)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.workingDirectory == fixture.root.path)
+        #expect(tab.startupCommandNotRun?.folder.problem == .missing)
+        #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == project.startupCommandsHash, "the approval is for the saved folder and stays")
+    }
+
+    @Test func aCommandDoesNotRunWhenItsFolderIsAFile() async throws {
+        let fixture = try Fixture()
+        try Data().write(to: fixture.root.appendingPathComponent("web"))
+        let tab = try #require(try open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
+
+        report(fixture.root.path, on: tab)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandNotRun?.folder.problem == .notAFolder)
+    }
+
+    @Test(arguments: ["../other", "/usr"])
+    func aFolderThatLeavesTheRootRunsNothing(folder: String) async throws {
+        let fixture = try Fixture()
+        try FileManager.default.createDirectory(
+            at: fixture.root.deletingLastPathComponent().appendingPathComponent("other"), withIntermediateDirectories: true)
+        let project = fixture.project(tabs: [ProjectTab(workingDirectory: folder, startupCommand: "rm -rf dist")])
+        let tab = try #require(try open(project, in: fixture.store()).first)
+
+        report(fixture.root.path, on: tab)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandNotRun?.folder.problem == .outsideRoot)
+    }
+
+    @Test func aCommandDoesNotRunInTheServersOwnFolderOnThatMac() async throws {
+        let f = try RemoteProjectFixture(
+            localRootExists: true, startupCommand: "unused", remoteRootIsTheLocalRoot: true,
+            panes: [.terminal(tabs: [Self.command, ProjectTab(workingDirectory: "repo", startupCommand: "make")])],
+            localKeyHashes: { ["aa11"] })
+        defer { f.tearDown() }
+        await f.directory.refreshLocalServerKeys()
+        let sinks = SinkBox()
+        f.store.startupInputSinkFactory = { sinks.sink(for: $0.id) }
+        let tabs = try open(f.project, in: f.store)
+        try #require(tabs.count == 2)
+        #expect(tabs.allSatisfy { !$0.isRemote })
+
+        report(f.localRoot.path, on: tabs[0])
+        report(f.localRoot.path + "/repo", on: tabs[1])
+        #expect(await sinks.sink(for: tabs[1].id).waitForEvents(2))
+        #expect(await drainMainQueue())
+        #expect(sinks.sink(for: tabs[0].id).events.isEmpty)
+        #expect(tabs[0].startupCommandNotRun?.folder.problem == .missing)
+    }
+
+    /// Reports `path` as the first folder, and waits until the disk has said
+    /// whether it is the Tab's.
+    private func firstReport(_ path: String, on tab: TabRuntime) async {
+        report(path, on: tab)
+        await awaitTaskBounded(tab.terminalDelegate.startupFolderCheck)
+        #expect(await drainMainQueue())
+    }
+
+    private func openInSrc(_ fixture: Fixture, in store: AppStateStore? = nil) throws -> TabRuntime {
+        let project = fixture.project(tabs: [ProjectTab(workingDirectory: "src", startupCommand: "rm -rf dist")])
+        return try #require(try open(project, in: store ?? fixture.store()).first)
+    }
+
+    /// `/` and the home folder are where a refused shell lands; the third is
+    /// where a shell's own configuration may go from there.
+    @Test(arguments: ["/", NSHomeDirectory(), "/work/last"], [false, true])
+    func aShellThatCouldNotEnterItsFolderRunsNothing(reported: String, afterTheDeadline: Bool) async throws {
+        let fixture = try Fixture()
+        let tab = try openInSrc(fixture)
+        #expect(tab.startupCommandNotRun == nil)
+        try FileManager.default.removeItem(at: fixture.root.appendingPathComponent("src"))
+        if afterTheDeadline {
+            attach(tab)
+            #expect(await fixture.clock.waitForSleepers(1))
+            #expect(await passDeadline(of: tab, on: fixture.clock))
+            #expect(tab.startupCommandWaiting != nil)
+        }
+
+        await firstReport(reported, on: tab)
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandWaiting == nil)
+        #expect(tab.startupCommandNotRun?.folder.problem == .shellElsewhere(reported))
+        #expect(tab.startupCommandNotRun?.command == "rm -rf dist")
+
+        await firstReport(fixture.root.path + "/src", on: tab)
+        #expect(typed(in: tab, fixture).isEmpty, "a later cd doesn't run it")
+        #expect(tab.startupCommandNotRun != nil)
+    }
+
+    @Test func aShellThatChangedFolderItselfRunsNothing() async throws {
+        let fixture = try Fixture()
+        let tab = try openInSrc(fixture)
+        await firstReport(fixture.root.path, on: tab)
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandNotRun?.folder.problem == .shellElsewhere(fixture.root.path))
+    }
+
+    @Test func anotherSpellingOfTheFolderStillRunsItsCommand() async throws {
+        let fixture = try Fixture()
+        let src = fixture.root.appendingPathComponent("src")
+        let link = fixture.root.deletingLastPathComponent().appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: src)
+        let pointer = try #require(realpath(src.path, nil))
+        defer { free(pointer) }
+        let real = String(cString: pointer)
+        #expect(real != src.path, "the fixture's folder has two spellings, /var and /private/var")
+        let store = fixture.store()
+        let project = fixture.project(tabs: [ProjectTab(workingDirectory: "src", startupCommand: "rm -rf dist")])
+        _ = try open(project, in: store)
+        for spelling in [src.path + "/", link.path, real] {
+            let tab = try #require(try reopen(project, in: store).first)
+            await firstReport(spelling, on: tab)
+            #expect(typed(in: tab, fixture) == ["paste:rm -rf dist", "return"], "\(spelling)")
+            #expect(tab.startupCommandNotRun == nil)
+        }
+    }
+
+    @Test func theHomeFolderAsTheTabsOwnStillRunsItsCommand() async {
+        let tab = TabRuntime(hostBridgeFactory: .disabled)
+        let sink = RecordingSink()
+        let home = NSHomeDirectory()
+        tab.armStartupCommand("make", sink: sink, requirement: StartupFolderRequirement(folder: ProjectStartFolder(root: home, relative: ".", path: home)))
+        await firstReport(home, on: tab)
+        #expect(sink.events == ["paste:make", "return"])
+    }
+
+    /// A look that is held as a dead share would hold it.
+    private nonisolated final class HeldLook: Sendable {
+        private let gate = DispatchSemaphore(value: 0)
+        private let looks = AsyncStream.makeStream(of: Bool.self)
+
+        var look: SameFolder.Look {
+            { [self] _, _ in
+                looks.continuation.yield(Thread.isMainThread)
+                gate.wait()
+                return true
+            }
+        }
+
+        /// Once a look has begun: whether it is on the main thread.
+        func begunOnMain() async -> Bool {
+            for await isMain in looks.stream { return isMain }
+            return true
+        }
+
+        func release() { gate.signal() }
+    }
+
+    @Test func nothingIsTypedUntilTheDiskAnswers() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let held = HeldLook()
+        store.startupFolderLook = held.look
+        let tab = try openInSrc(fixture, in: store)
+        report("/link", on: tab)
+        let onMain = await awaitMainQueueBoundedValue { await held.begunOnMain() }
+        #expect(onMain == false)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandNotRun == nil)
+
+        report("/link", on: tab)
+        let check = tab.terminalDelegate.startupFolderCheck
+        held.release()
+        await awaitTaskBounded(check)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture) == ["paste:rm -rf dist", "return"])
+    }
+
+    @Test func aDiskThatDoesNotAnswerRunsNothing() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let held = HeldLook()
+        defer { held.release() }
+        store.startupFolderLook = held.look
+        let tab = try openInSrc(fixture, in: store)
+        report("/link", on: tab)
+        let check = tab.terminalDelegate.startupFolderCheck
+        #expect(await fixture.clock.waitForSleepers(1))
+        await fixture.clock.advance(by: SameFolder.waitLimit)
+        await awaitTaskBounded(check)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandNotRun?.folder.problem == .unconfirmed("/link"))
+    }
+
+    @Test func aShellThatMovesOnDuringTheLookRunsNothing() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let held = HeldLook()
+        store.startupFolderLook = held.look
+        let tab = try openInSrc(fixture, in: store)
+        report("/link", on: tab)
+        let check = tab.terminalDelegate.startupFolderCheck
+        report("/elsewhere", on: tab)
+        held.release()
+        await awaitTaskBounded(check)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+        #expect(tab.startupCommandNotRun?.folder.problem == .shellElsewhere("/elsewhere"))
+    }
+
+    @Test func aReportThatCameBeforeTheCommandIsCheckedToo() async throws {
+        let folder = ProjectStartFolder(root: "/work", relative: "src", path: "/work/src")
+        for (reports, runs) in [(["/", "/work/src"], false), (["/work/src", "/"], false), (["/work/src"], true)] {
+            let tab = TabRuntime(hostBridgeFactory: .disabled)
+            let sink = RecordingSink()
+            for path in reports { report(path, on: tab) }
+            tab.armStartupCommand("make", sink: sink, requirement: StartupFolderRequirement(folder: folder))
+            #expect(await drainMainQueue())
+            #expect(sink.events == (runs ? ["paste:make", "return"] : []))
+            #expect((tab.startupCommandNotRun == nil) == runs)
+        }
+    }
+
+    @Test func theTabSaysWhyItsCommandDidNotRun() async throws {
+        let fixture = try Fixture()
+        let tab = try #require(try open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
+        let mark = StartupCommandNotRun(command: "rm -rf dist", folder: UnopenedProjectFolder(root: fixture.root.path, relative: "web", problem: .missing))
+        #expect(tab.startupCommandNotRun == mark)
+        report(fixture.root.path, on: tab)
+        #expect(await drainMainQueue())
+        #expect(tab.startupCommandNotRun == mark, "the first folder report doesn't clear it")
+
+        func help(_ problem: UnopenedProjectFolder.Problem, _ relative: String = "web") -> String {
+            StartupCommandNotRun(command: "x", folder: UnopenedProjectFolder(root: "/work/app", relative: relative, problem: problem)).help
+        }
+        #expect(help(.missing) == "Startup command not run \u{2014} this Tab\u{2019}s folder, web, doesn\u{2019}t exist")
+        #expect(help(.notAFolder) == "Startup command not run \u{2014} this Tab\u{2019}s folder, web, isn\u{2019}t a folder")
+        #expect(help(.outsideRoot, "..") == "Startup command not run \u{2014} this Tab\u{2019}s folder, .., is outside the Project\u{2019}s folder")
+        #expect(help(.shellElsewhere("/srv/x")) == "Startup command not run \u{2014} the shell wasn\u{2019}t in this Tab\u{2019}s folder, web, but in /srv/x")
+        #expect(help(.shellElsewhere(NSHomeDirectory()), ".") == "Startup command not run \u{2014} the shell wasn\u{2019}t in this Tab\u{2019}s folder, app, but in ~")
+        #expect(help(.unconfirmed("/srv/x")) == "Startup command not run \u{2014} Batty couldn\u{2019}t tell whether the shell was in this Tab\u{2019}s folder, web. It was in /srv/x")
+        #expect(help(.missing, "we\u{200B}b").contains("we\\u{200B}b"))
+    }
+
+    @Test func dismissRemovesTheMark() async throws {
+        let fixture = try Fixture()
+        let tab = try #require(try open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
+        #expect(tab.startupCommandNotRun != nil)
+        tab.dismissStartupCommandNotRun()
+        #expect(tab.startupCommandNotRun == nil)
+        report(fixture.root.path, on: tab)
+        #expect(await drainMainQueue())
+        #expect(typed(in: tab, fixture).isEmpty)
+    }
+
+    @Test func theOtherTabsStillRunTheirs() async throws {
+        let fixture = try Fixture()
+        let tabs = try open(fixture.project(tabs: [
+            Self.command, ProjectTab(workingDirectory: "src", startupCommand: "make"), ProjectTab(workingDirectory: "gone"),
+        ]), in: fixture.store())
+        try #require(tabs.count == 3)
+        report(fixture.root.path, on: tabs[0])
+        report(fixture.root.path + "/src", on: tabs[1])
+        report(fixture.root.path, on: tabs[2])
+        #expect(await fixture.sinks.sink(for: tabs[1].id).waitForEvents(2))
+        #expect(await drainMainQueue())
+        #expect(tabs.map { typed(in: $0, fixture) } == [[], ["paste:make", "return"], []])
+        #expect(tabs.map { $0.startupCommandNotRun == nil } == [false, true, true], "a Tab without a command has nothing to say")
+    }
+
+    @Test func aTabSavedInTheRootStillRunsItsCommand() async throws {
+        let fixture = try Fixture()
+        let tab = try #require(try open(fixture.project(), in: fixture.store()).first)
+        report(fixture.root.path, on: tab)
+        #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
+        #expect(tab.startupCommandNotRun == nil)
+    }
+
+    @Test func aProjectWhoseRootIsSlashStillRunsItsCommand() async throws {
+        let fixture = try Fixture()
+        var project = fixture.project()
+        project.rootPath = "/"
+        let tab = try #require(try open(project, in: fixture.store()).first)
+        report("/", on: tab)
+        #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
+        #expect(tab.startupCommandNotRun == nil)
+    }
+
+    @Test func theCommandRunsAgainOnceTheFolderIsBack() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let project = fixture.project(tabs: [Self.command])
+        #expect(try open(project, in: store).first?.startupCommandNotRun != nil)
+
+        let web = fixture.root.appendingPathComponent("web")
+        try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
+        let tab = try #require(try reopen(project, in: store).first)
+        report(web.path, on: tab)
+        #expect(await fixture.sinks.sink(for: tab.id).waitForEvents(2))
+        #expect(typed(in: tab, fixture) == ["paste:rm -rf dist", "return"])
+        #expect(tab.startupCommandNotRun == nil)
+    }
+
+    @Test func updateKeepsACommandThatDidNotRun() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let project = fixture.project(tabs: [Self.command])
+        let tab = try #require(try open(project, in: store).first)
+        #expect(tab.startupCommandNotRun != nil)
+        let session = try #require(store.windows.flatMap(\.sessions).first { $0.projectID == project.id })
+        let captured = SessionProjectCapture.capture(session: session)
+        #expect(captured.layout.panes.first?.tabs.map(\.startupCommand) == ["rm -rf dist"])
     }
 }

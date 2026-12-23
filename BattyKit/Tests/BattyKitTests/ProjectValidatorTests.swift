@@ -152,6 +152,16 @@ struct ProjectValidatorTests {
         #expect(result.warnings[.tabDirectory(slot: 0, tab: 0)] != nil)
     }
 
+    @Test func theWarningNamesTheCommandOnlyWhenThereIsOne() {
+        func warning(command: String?) -> String? {
+            validate(project(tabs: [ProjectTab(workingDirectory: "gone", startupCommand: command)])).warnings[.tabDirectory(slot: 0, tab: 0)]
+        }
+        #expect(warning(command: "make") == "This folder does not exist yet; the Tab opens in the root folder instead, and its startup command doesn't run.")
+        for blank in [nil, " "] {
+            #expect(warning(command: blank) == "This folder does not exist yet; the Tab opens in the root folder instead.")
+        }
+    }
+
     @Test func controlCharacterCommandIsAnError() {
         let result = validate(project(tabs: [ProjectTab(startupCommand: "echo \u{1B}[31m")]))
         #expect(result.errors[.tabCommand(slot: 0, tab: 0)] != nil)

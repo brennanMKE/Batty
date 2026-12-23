@@ -36,7 +36,7 @@ enum ProjectOpenTarget: Equatable, Sendable {
         home: String,
         localServerKeyHashes: Set<String> = []
     ) throws(ProjectOpenError) -> ProjectOpenTarget {
-        let localRoot = project.resolve(".")?.path
+        let localRoot = project.resolvedPath(".")
         guard remoteFlag, project.opensRemotely, let remote = project.remote else {
             return try here(localRoot, project)
         }

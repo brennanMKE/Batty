@@ -6,6 +6,9 @@ import Combine
 import Foundation
 import GhosttyTerminal
 import Observation
+import os
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "TabRuntime")
 
 enum StartupCommandRecord {
     case sure
@@ -37,6 +40,17 @@ public final class TabRuntime: Identifiable {
     /// shell never reported readiness. Mirrors ``TerminalDelegateProxy``'s
     /// state so views can observe it.
     public internal(set) var startupCommandWaiting: StartupCommandWaiting?
+
+    /// Set when this Tab's approved Project startup command was given up
+    /// because the Tab isn't in the command's folder. Unlike
+    /// ``startupCommandWaiting`` it outlives the shell's first folder report:
+    /// only Dismiss clears it.
+    public private(set) var startupCommandNotRun: StartupCommandNotRun?
+
+    /// The folder this Tab's Project has for it, when the Tab couldn't use it.
+    @ObservationIgnored var unopenedProjectFolder: UnopenedProjectFolder?
+    /// Set on every Tab that a Project opened on this Mac.
+    @ObservationIgnored var projectStartFolder: ProjectStartFolder?
 
     /// The owning pane/session, filled in by ``attachContext(paneID:sessionID:)``
     /// once this tab is placed into a `PaneRuntime` that has joined a
@@ -385,6 +399,11 @@ public final class TabRuntime: Identifiable {
         terminalDelegate.onStartupWaitingChange = { [weak self] waiting in
             self?.startupCommandWaiting = waiting
         }
+        terminalDelegate.onStartupFolderRefused = { [weak self] command, folder, problem in
+            let unopened = UnopenedProjectFolder(root: folder.root, relative: folder.relative, problem: problem)
+            self?.unopenedProjectFolder = unopened
+            self?.startupCommandDidNotRun(command, folder: unopened)
+        }
         terminalDelegate.onRingBell = { [weak self] at in
             self?.receiveRingBell(at: at)
         }
@@ -512,6 +531,7 @@ public final class TabRuntime: Identifiable {
         _ command: String,
         sink: any TerminalInputSink,
         clock: any SchedulingClock = SystemClock(),
+        requirement: StartupFolderRequirement? = nil,
         events: ((StartupCommandDeliveryEvent) -> Void)? = nil
     ) -> StartupCommandDelivery {
         var events = events
@@ -523,8 +543,29 @@ public final class TabRuntime: Identifiable {
             }
         }
         let delivery = StartupCommandDelivery(command: command, sink: sink, events: events)
-        terminalDelegate.armStartupCommand(delivery, clock: clock)
+        terminalDelegate.armStartupCommand(delivery, clock: clock, requirement: requirement)
         return delivery
+    }
+
+    /// Marks this Tab as one whose startup command was not typed. Called
+    /// from the open and from libghostty's folder report (event origin).
+    func startupCommandDidNotRun(_ command: String, folder: UnopenedProjectFolder) {
+        let text = StartupCommandDelivery.lines(from: command).joined(separator: "\n")
+        guard !text.isEmpty else { return }
+        logger.notice("startup command not run: tab=\(self.id.uuidString, privacy: .public) problem=\(String(describing: folder.problem), privacy: .public) folder=\(folder.relative, privacy: .private)")
+        startupCommandNotRun = StartupCommandNotRun(command: text, folder: folder)
+    }
+
+    /// Dismiss on the mark. Event-origin only (a button).
+    public func dismissStartupCommandNotRun() {
+        startupCommandNotRun = nil
+    }
+
+    /// Copy on the mark. Event-origin only (a button).
+    public func copyStartupCommandNotRun() {
+        guard let command = startupCommandNotRun?.command else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
     }
 
     /// ``armStartupCommand(_:events:)`` for a `--wait` command, recorded in

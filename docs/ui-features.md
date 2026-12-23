@@ -545,11 +545,13 @@ untruncated title is exposed via `accessibilityLabel` for assertions.
   XCUITest can't see the open startup-command menu's items either, so pick them
   with the keyboard.
   - Label: the full untruncated title, or for a remote Tab its tooltip text,
-    then "Startup command not run…" while one waits, then the read-only hint
+    then "Startup command not run…" while one waits or was given up because the
+    Tab isn't in its folder (#1207; the text names the folder), then the read-only hint
     while it shows.
   - Value: `active` or `inactive`, plus `, unseen bells` while the dot shows.
   - Actions: "Close Tab", "Move Left", "Move Right", and "Run Startup Command
-    Now" and "Dismiss Startup Command" while one waits.
+    Now" and "Dismiss Startup Command" while one waits, or "Copy Startup
+    Command" and "Dismiss Startup Command Warning" when one was given up.
 - The `+` button has no identifier; find it by its label, "New tab".
 - `tab-bar.<paneID>` — the tab bar container, used to assert the trailing edge.
   Measure what is visible against `pane-terminal.<paneID>` instead.
@@ -1471,11 +1473,14 @@ unchanged; these are the ones they do not cover):
   `project-startup-trust.cancel`, `project-startup-trust.run`. The row reads Open Without Running,
   Cancel, Run Commands. Cancel (Escape) cancels the open through `cancelStartupTrust`, silently.
   No button is the default, so Return does not run commands (#0654).
-  Each listed command is one element `project-startup-trust.command.<n>` (#0484).
+  Each listed command is one element `project-startup-trust.command.<n>` (#0484), which also reads the
+  folder the command runs in (#1206): `~/…/web`, or `<server>:~/…/web` on a server.
 - The Tab chip's menu button shown when a startup command's shell never reported readiness (#0479)
   has no identifier; the chip's label contains "Startup command not run -- the shell didn't report it
   was ready". Its menu items are "Run Now" and "Dismiss"; see Tab chip rendering for how tests reach
-  them (#1015).
+  them (#1015). For a Tab that isn't in its command's folder the label ends "this Tab's folder, <name>,
+  doesn't exist" (or "isn't a folder", "is outside the Project's folder", or that the shell "wasn't in this Tab's folder, <name>, but in <path>"), and the
+  menu items are "Copy Startup Command" and "Dismiss" (#1207).
 - `open-quickly.root`, `open-quickly.row.project.<name>`, `open-quickly.open-badge.<name>`, `open-quickly.hint` (#0491), `open-quickly.tab-hint` (#0499; see Fuzzy finders).
 - `command-palette.root`. Palette rows have no identifiers; the tests find them by their
   title text ("Open Project: <name>", "Open Project...", "Save Session as Project...").
@@ -1540,7 +1545,7 @@ containers, so their children keep their own identifiers (`project-picker.filter
 `project-picker.hint`, `project-editor.pane.<n>`, `project-startup-trust.remember`,
 `.open-without-running`, `.run`). Each Pane card is a button labelled "Pane <n>: <kind>" and each trust
 sheet command is one combined element `project-startup-trust.command.<n>` (one-based) whose label joins
-the Pane/Tab label and `$ <command>`. The Symbol field's inner button is `.focusable(false)`. This list is the contract. It has not yet been run in the Tart VM or
+the Pane/Tab label, the folder and `$ <command>`. The Symbol field's inner button is `.focusable(false)`. This list is the contract. It has not yet been run in the Tart VM or
 checked with Accessibility Inspector.
 
 - A Sidebar row's value carries `, Project, <symbol name> symbol` for a Project-backed Session. `ProjectsHarness.assertProjectGlyph`

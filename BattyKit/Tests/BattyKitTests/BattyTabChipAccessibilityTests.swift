@@ -44,6 +44,13 @@ struct BattyTabChipAccessibilityTests {
         #expect(label(isStartupWaiting: true) == "zsh, \(BattyTabChip.startupWaitingHelp)")
     }
 
+    @Test func aCommandWithoutItsFolderSaysSo() {
+        let notRun = StartupCommandNotRun(command: "make", folder: UnopenedProjectFolder(root: "/work/app", relative: "web", problem: .missing))
+        let label = BattyTabChip.accessibilityLabel(
+            title: "zsh", remoteHelp: nil, isStartupWaiting: false, startupNotRunHelp: notRun.help, showsReadOnlyHint: false)
+        #expect(label == "zsh, Startup command not run \u{2014} this Tab\u{2019}s folder, web, doesn\u{2019}t exist")
+    }
+
     @Test func labelIncludesTheReadOnlyHintWhileShown() {
         #expect(label(showsReadOnlyHint: true) == "zsh, \(BattyTabChip.readOnlyHintText)")
     }

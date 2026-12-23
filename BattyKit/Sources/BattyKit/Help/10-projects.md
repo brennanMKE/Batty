@@ -30,9 +30,11 @@ If you have saved Projects, Open Quickly also lists them: type a Project's name 
 
 Each tab can have a **Startup command**, typed into that tab's shell once the shell is ready. When the command exits, the tab stays open at the prompt. The **Run startup commands when the Project opens** switch in the editor turns them on or off for the whole Project.
 
-Commands run like typed input, so Batty asks first. The confirmation sheet lists every command and appears the first time you open the Project and again whenever a command changes. Choose **Run Commands** or **Open Without Running**. **Don't ask again until the commands change** is on by default, so the sheet stays away until you edit a command; turn it off to be asked every time.
+Commands run like typed input, so Batty asks first. The confirmation sheet lists every command with the folder it runs in, and appears the first time you open the Project and again whenever a command or its folder changes. A folder on a server starts with the server's name. A character that can't be seen in a folder's name is written out, as in `\u{200B}`. Choose **Run Commands** or **Open Without Running**. **Don't ask again until the commands change** is on by default, so the sheet stays away until you edit a command; turn it off to be asked every time.
 
 If a tab's shell never reports its directory, Batty can't tell it is ready and shows an orange warning triangle on that tab instead of typing the command. Click it to **Run Now** or **Dismiss**.
+
+A command runs by itself only when the shell starts in its tab's own folder. If that folder is missing or isn't a folder, the tab opens in the Project's root folder instead and its command doesn't run. It doesn't run either when the shell can't enter the folder, or when your shell configuration, such as `.zshrc`, changes to another folder as it starts. The orange triangle then says why and offers **Copy Startup Command** and **Dismiss**. Your approval stays: once the folder is back, close the session and open the Project again.
 
 ## Background
 

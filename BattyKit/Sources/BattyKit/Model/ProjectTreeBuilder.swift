@@ -118,22 +118,25 @@ enum ProjectTreeBuilder {
             hasLocalRoot = true
         }
 
-        func directory(_ relative: String) -> String {
-            guard let url = rooted.resolve(relative) else {
-                logger.notice("project-open: path escapes root; using root relative=\(relative, privacy: .private)")
-                return root
+        func directory(_ relative: String) -> (path: String, unopened: UnopenedProjectFolder?) {
+            func fallBack(_ problem: UnopenedProjectFolder.Problem) -> (String, UnopenedProjectFolder?) {
+                logger.notice("project-open: folder can't be used; using root problem=\(String(describing: problem), privacy: .public) relative=\(relative, privacy: .private)")
+                return (root, UnopenedProjectFolder(root: root, relative: relative, problem: problem))
             }
+            guard let url = rooted.resolve(relative) else { return fallBack(.outsideRoot) }
             var isDir: ObjCBool = false
-            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
-                logger.notice("project-open: directory missing; using root relative=\(relative, privacy: .private)")
-                return root
-            }
-            return url.path
+            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir) else { return fallBack(.missing) }
+            guard isDir.boolValue else { return fallBack(.notAFolder) }
+            return (url.path, nil)
         }
 
         func terminalTab(_ tab: ProjectTab, paneIndex: Int, tabIndex: Int, title: String?, background: TerminalBackgroundSettings?) -> TabRuntime {
             guard let remoteTarget, let remote = project.remote else {
-                return TabRuntime(titleOverride: title, workingDirectory: directory(tab.workingDirectory), backgroundOverride: background)
+                let folder = directory(tab.workingDirectory)
+                let runtime = TabRuntime(titleOverride: title, workingDirectory: folder.path, backgroundOverride: background)
+                runtime.unopenedProjectFolder = folder.unopened
+                runtime.projectStartFolder = ProjectStartFolder(root: root, relative: tab.workingDirectory, path: folder.path)
+                return runtime
             }
             let request = ProjectSlotRequest(
                 projectID: project.id, paneIndex: paneIndex, tabIndex: tabIndex,
@@ -225,7 +228,7 @@ enum ProjectTreeBuilder {
             guard hasLocalRoot else {
                 return Slot(kind: .gitStatus, tabs: nil, path: root, missingFolder: true)
             }
-            return Slot(kind: .gitStatus, tabs: nil, path: directory(pane.repositoryPath ?? "."))
+            return Slot(kind: .gitStatus, tabs: nil, path: directory(pane.repositoryPath ?? ".").path)
         }
 
         // An `.unavailable` slot always gets its `UnavailableViewPaneContent`;

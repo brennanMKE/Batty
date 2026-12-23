@@ -3,11 +3,14 @@
 import CryptoKit
 import Foundation
 
-/// One line of the trust sheet: where a command lives and what it says.
+/// One entry of the trust sheet: where a command lives, the folder it runs
+/// in and what it says.
 public struct ProjectStartupCommandRow: Sendable, Hashable, Identifiable {
     public var paneIndex: Int
     public var tabIndex: Int
     public var label: String
+    /// The whole path, safe to show. On a server it starts with the server's name.
+    public var folder: String
     public var command: String
 
     public var id: String { "\(paneIndex).\(tabIndex)" }
@@ -62,18 +65,38 @@ public enum ProjectStartupTrust {
         }
     }
 
-    public static func rows(for project: Project) -> [ProjectStartupCommandRow] {
+    /// Whatever the approval covers shows in a row. `target` is where the
+    /// Project opens; nil is its folder on this Mac. Doesn't look
+    /// at the disk itself.
+    static func rows(for project: Project, target: ProjectOpenTarget? = nil, homeDirectory: String = NSHomeDirectory()) -> [ProjectStartupCommandRow] {
         project.startupCommands.map { entry in
-            let pane = project.layout.panes[entry.paneIndex]
-            let title = pane.tabs[entry.tabIndex].title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let label = (title?.isEmpty ?? true) ? "Tab \(entry.tabIndex + 1)" : title!
+            let tab = project.layout.panes[entry.paneIndex].tabs[entry.tabIndex]
+            let title = StartupCommandDelivery.lines(from: tab.title ?? "").joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            let label = title.isEmpty ? "Tab \(entry.tabIndex + 1)" : title
             return ProjectStartupCommandRow(
                 paneIndex: entry.paneIndex,
                 tabIndex: entry.tabIndex,
                 label: "Pane \(entry.paneIndex + 1) \u{00B7} \(label)",
+                folder: VisibleFolder.text(folder(tab.workingDirectory, of: project, target: target, homeDirectory: homeDirectory)),
                 command: StartupCommandDelivery.lines(from: entry.command).joined(separator: "\n")
             )
         }
+    }
+
+    /// The folder the Tab is opened with. On a server `~` is the server's
+    /// home and stays as typed. A folder that leaves the root on this Mac is
+    /// shown as saved; its command doesn't run.
+    private static func folder(_ relative: String, of project: Project, target: ProjectOpenTarget?, homeDirectory: String) -> String {
+        var rooted = project
+        switch target {
+        case .remote(let server, let root, _):
+            return "\(server.name):\(project.remote?.directory(relative) ?? root)"
+        case .thisMac(let root):
+            rooted.rootPath = root
+        case nil:
+            break
+        }
+        return rooted.resolvedPath(relative).map { ProjectPickerModel.abbreviate(path: $0, homeDirectory: homeDirectory) } ?? relative
     }
 }
 

@@ -82,5 +82,12 @@
                 Batty's app was being replaced, the helper that keeps terminals running could end all of them when the Mac
                 woke. It now counts only the time the Mac is awake. The helper that is running does this check, so the
                 update to 1.6.7 itself isn't protected yet; later ones are. (#1198)</li>
+                <li><strong>A startup command runs only in its own folder.</strong> If a Tab's folder was missing when a Project
+                opened, its startup command ran in the Project's root folder instead. It no longer runs there: the Tab shows an
+                orange triangle that says why, and you can copy the command. <strong>If your <code>.zshrc</code> always changes to
+                another folder, a Project's startup commands no longer run by themselves.</strong> The Tab says so in the same
+                way. (#1207)</li>
+                <li><strong>See where a startup command runs before you allow it.</strong> The question that a Project asks before
+                its startup commands run now shows the folder of each command, and the server if it runs on one. (#1206)</li>
             </ul>
         </article>

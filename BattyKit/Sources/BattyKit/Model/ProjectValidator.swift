@@ -79,10 +79,13 @@ enum ProjectValidator {
                 for (index, tab) in pane.tabs.enumerated() {
                     // A remote Project's Tab folders are on the server.
                     if !opensRemotely {
+                        let hasCommand = StartupCommandText.normalized(tab.startupCommand) != nil
                         checkDirectory(
                         tab.workingDirectory, field: .tabDirectory(slot: slot, tab: index), project: project, rootIsUsable: rootIsUsable,
                         directoryExists: directoryExists,
-                        missingFolderWarning: String(localized: "This folder does not exist yet; the Tab opens in the root folder instead.", comment: "Project Editor warning"),
+                        missingFolderWarning: hasCommand
+                            ? String(localized: "This folder does not exist yet; the Tab opens in the root folder instead, and its startup command doesn't run.", comment: "Project Editor warning: a Tab with a startup command")
+                            : String(localized: "This folder does not exist yet; the Tab opens in the root folder instead.", comment: "Project Editor warning"),
                         into: &result)
                     }
                     if let command = tab.startupCommand, let problem = commandProblem(command) {

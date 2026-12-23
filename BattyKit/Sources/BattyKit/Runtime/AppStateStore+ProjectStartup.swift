@@ -68,9 +68,13 @@ extension AppStateStore {
         let onServer = Self.remoteOverride(requested, for: project)
         let effective = onServer.map(project.opening(on:)) ?? project
         let alreadyOpen = focusesOpenSession(projectID: projectID, mode: mode, requestedServer: requested)
+        // Where the open would land now, also when that is this Mac for a
+        // Project of a server: the sheet has to name the folder a command
+        // really runs in.
+        var openTarget: ProjectOpenTarget?
         if !alreadyOpen {
             do {
-                _ = try projectOpenTarget(for: effective)
+                openTarget = try projectOpenTarget(for: effective)
             } catch .noLocalFolder(let name) {
                 completion?(.failure(ProjectOpenError.noLocalFolder(name)))
                 return nil
@@ -99,7 +103,7 @@ extension AppStateStore {
                 projectID: projectID,
                 projectName: project.name,
                 commandsHash: effective.startupCommandsHash,
-                rows: ProjectStartupTrust.rows(for: effective),
+                rows: ProjectStartupTrust.rows(for: effective, target: openTarget),
                 canRemember: onServer == nil,
                 serverName: onServer?.serverName
             )
@@ -240,7 +244,10 @@ extension AppStateStore {
     /// Arms each non-blank startup command on the Tab it belongs to. The
     /// commands type themselves in once that Tab's shell reports its first
     /// working directory; a shell that does not report one in time puts its
-    /// Tab in the waiting state instead (``StartupCommandWaiting``).
+    /// Tab in the waiting state instead (``StartupCommandWaiting``). A command
+    /// is typed only in the folder it was approved for: a Tab on this Mac that
+    /// isn't there gets the ``StartupCommandNotRun`` mark. Belfry refuses such
+    /// a folder itself.
     func armStartupCommands(of project: Project, in session: SessionRuntime) {
         session.startupCommandsHashRun = project.startupCommandsHash
         let panes = session.tree.allPanes
@@ -255,8 +262,11 @@ extension AppStateStore {
             let sink = startupInputSinkFactory?(tab) ?? TerminalViewStateInputSink(tab: tab)
             if let remote = tab.remote {
                 armRemoteStartupCommand(entry.command, on: tab, remote: remote, sink: sink)
+            } else if let folder = tab.unopenedProjectFolder {
+                tab.startupCommandDidNotRun(entry.command, folder: folder)
             } else {
-                tab.armStartupCommand(entry.command, sink: sink, clock: startupReadinessClock)
+                let requirement = tab.projectStartFolder.map { StartupFolderRequirement(folder: $0, look: startupFolderLook) }
+                tab.armStartupCommand(entry.command, sink: sink, clock: startupReadinessClock, requirement: requirement)
             }
         }
     }
