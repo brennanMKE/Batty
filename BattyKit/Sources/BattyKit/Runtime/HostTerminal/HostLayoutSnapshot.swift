@@ -95,6 +95,11 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var remoteServerPin: String?
         var remoteServerName: String?
         var remoteRoot: String?
+        /// `SessionRuntime.landedHere`, written only when there is one. Not
+        /// `remoteServerPin`, which an older Batty reads as a one-off elsewhere.
+        var landedServerPin: String?
+        var landedServerName: String?
+        var landedRoot: String?
         /// The symbol the user chose, unlike `pickedSymbolName`. Written only
         /// when there is one, so older files decode and others encode as
         /// before.
@@ -577,6 +582,9 @@ extension HostLayoutSnapshot {
             remoteServerPin: session.remoteOverride?.serverKeyHash,
             remoteServerName: session.remoteOverride?.serverName,
             remoteRoot: session.remoteOverride?.rootPath,
+            landedServerPin: session.landedHere?.serverKeyHash,
+            landedServerName: session.landedHere?.serverName,
+            landedRoot: session.landedHere?.rootPath,
             chosenSymbolName: session.projectID == nil && session.symbolOverride ? session.sessionSymbolName : nil
         )
     }
@@ -1239,6 +1247,9 @@ enum HostLayoutRestorer {
             runtime.linkProject(id: projectID, symbol: session.projectSymbol.flatMap(ProjectSymbol.init(rawValue:)), symbolName: session.projectSymbolName)
             if let pin = session.remoteServerPin, !pin.isEmpty {
                 runtime.remoteOverride = ProjectRemote(serverKeyHash: pin, serverName: session.remoteServerName ?? "", rootPath: RemoteCreateRule.nonEmpty(session.remoteRoot) ?? "~")
+            }
+            if let pin = session.landedServerPin, !pin.isEmpty, let root = RemoteCreateRule.nonEmpty(session.landedRoot) {
+                runtime.landedHere = ProjectRemote(serverKeyHash: pin, serverName: session.landedServerName ?? "", rootPath: root)
             }
         }
         if let theme = session.themeOverride {

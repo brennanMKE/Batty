@@ -5,6 +5,42 @@ import Foundation
 /// Keeps each open Tab's record of its saved startup command current. Nothing
 /// here types a command or touches an approval.
 extension AppStateStore {
+    /// The folders on this Mac that `session`'s local folders are measured
+    /// from when it is saved in `project`, best first. For a Session
+    /// that opened in the Project's own folder it is the stored root alone.
+    /// One that opened here because this Mac is the server, also as a one-off
+    /// of a Project with no Remote, has its Tabs in that server's folder.
+    func localRoots(of session: SessionRuntime, for project: Project) -> [String] {
+        let home = NSHomeDirectory()
+        let isItsSession = session.projectID == project.id
+        let landed = isItsSession ? session.landedHere : nil
+        let remoteFolder = project.remote?.rootPathOnThisMac(home: home)
+        var roots: [String] = []
+        func add(_ folder: String?) {
+            if let folder, !roots.contains(folder) { roots.append(folder) }
+        }
+        let landedOnItsServer = project.opensRemotely && landed != nil && landed?.serverKeyHash == project.remote?.serverKeyHash
+        var opensHere = !project.opensRemotely
+        if project.opensRemotely {
+            if case .thisMac(let root)? = try? projectOpenTarget(for: project) {
+                add(root)
+                opensHere = true
+            }
+            // Also when it opens elsewhere now: this Mac's key may not be known yet.
+            if landedOnItsServer { add(remoteFolder) }
+        }
+        add(project.storedRootPath)
+        if !landedOnItsServer { add(landed?.rootPathOnThisMac(home: home)) }
+        // Opened before the record existed. Not when the Project opens here: a
+        // Session in its own folder has no record either.
+        if isItsSession, !opensHere, landed == nil, let pin = project.remote?.serverKeyHash,
+           !SessionTerminalHome.terminalTabs(of: session.tree).contains(where: \.isRemote) {
+            let keys = remoteServerDirectory.localServerKeyHashes
+            if keys.isEmpty || keys.contains(pin) { add(remoteFolder) }
+        }
+        return roots
+    }
+
     /// At launch: a Tab takes the command saved at the place it opened at when
     /// it is still there under the same title and nothing says the saved Tabs
     /// moved. That settles Tabs from a layout file without commands, and a
@@ -29,7 +65,7 @@ extension AppStateStore {
         }
         guard !open.isEmpty else { return }
         let captured = SessionProjectCapture.capture(
-            session: session, root: project.storedRootPath,
+            session: session, root: project.storedRootPath, localRoots: localRoots(of: session, for: project),
             remote: project.opensRemotely ? project.remote : nil, sessionRemote: session.oneOffRemote(for: project))
         let capturedPanes = captured.layout.panes
         let savedTabs = slots.flatMap(\.tabs)

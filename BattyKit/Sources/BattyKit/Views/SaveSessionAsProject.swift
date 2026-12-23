@@ -106,7 +106,7 @@ enum SaveSessionAsProject {
     }
 
     /// `project` with its layout replaced by `session`'s, measured from
-    /// `project`'s root on this Mac, and on a server from the folder `project`
+    /// `project`'s root on this Mac (`AppStateStore.localRoots`), and on a server from the folder `project`
     /// opens in. `sessionRemote` is the server the Session opened on; its Tabs
     /// and views are kept too, measured from its folder. A view that reads any
     /// other server is left out. The
@@ -120,7 +120,7 @@ enum SaveSessionAsProject {
         store: AppStateStore,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
     ) -> ProjectDraft {
-        let captured = capture(session, root: project.storedRootPath, remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, store: store, gitDirectory: gitDirectory)
+        let captured = capture(session, root: project.storedRootPath, localRoots: store.localRoots(of: session, for: project), remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, store: store, gitDirectory: gitDirectory)
         var draft = captured.updateDraft(of: project)
         captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
@@ -175,16 +175,19 @@ enum SaveSessionAsProject {
             }
         }
         let opensOnServer = chosen == nil || project.opensOn == .remote
-        let root: String? = if draft.rootNeedsChoosing {
+        var localRoots: [String] = []
+        let root: String?
+        if draft.rootNeedsChoosing {
             // Folders measured from the placeholder would outlive it.
-            Project.noLocalFolderPath
+            root = Project.noLocalFolderPath
         } else if project.rootPath.hasPrefix("/") || (measured != nil && !project.hasLocalFolder) {
-            project.storedRootPath
+            root = project.storedRootPath
+            localRoots = store.localRoots(of: session, for: project)
         } else {
-            localRoot
+            root = localRoot
         }
         let captured = capture(
-            session, root: root,
+            session, root: root, localRoots: localRoots,
             remote: opensOnServer ? measured : nil, sessionRemote: measured, store: store, gitDirectory: gitDirectory)
         return SessionCopy(capture: captured, remote: filledIn, remoteNote: note)
     }
@@ -196,13 +199,13 @@ enum SaveSessionAsProject {
     }
 
     private static func capture(
-        _ session: SessionRuntime, root: String?, remote: ProjectRemote?, sessionRemote: ProjectRemote?,
+        _ session: SessionRuntime, root: String?, localRoots: [String] = [], remote: ProjectRemote?, sessionRemote: ProjectRemote?,
         store: AppStateStore, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> SessionProjectCapture {
         let captured = if let gitDirectory {
-            SessionProjectCapture.capture(session: session, root: root, remote: remote, sessionRemote: sessionRemote, gitDirectory: gitDirectory)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, gitDirectory: gitDirectory)
         } else {
-            SessionProjectCapture.capture(session: session, root: root, remote: remote, sessionRemote: sessionRemote)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote)
         }
         return store.droppingStaleStartupCommands(captured, of: session)
     }

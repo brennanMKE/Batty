@@ -2165,6 +2165,10 @@ public final class AppStateStore {
                 wireDemotion(tab)
             }
         }
+        if opened.opensRemotely, let remote = opened.remote, case .thisMac(let root) = openTarget,
+           root == remote.rootPathOnThisMac(home: NSHomeDirectory()) {
+            session.landedHere = remote
+        }
         if opened.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
         if let problem = background?.problem ?? tabProblem { session.projectBackgroundImageProblem = problem }
         if opened.background != nil, background?.problem != nil || opened.pendingSharedImage != nil {
