@@ -83,6 +83,10 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
     // click on a Reminder that launched Batty is never delivered to it.
     func applicationWillFinishLaunching(_ notification: Notification) {
         AppStateStore.shared.installNotifier()
+        // Before SwiftUI puts up the menu bar, which has every item disabled
+        // until the model starts.
+        MenuTracking.shared.start()
+        MenuBarModel.shared.start()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

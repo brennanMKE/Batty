@@ -87,7 +87,9 @@ enum ReminderActions {
 /// and "Cancel Reminder" while one is pending. Each opens the Quick
 /// Reminder bar; none sets a Reminder without letting the user type.
 ///
-/// `session` is what the items display and are enabled by. `target` is
+/// `hasSession`, `hasReminder` and `shortcut` are what the items display and
+/// are enabled by, passed in because the menu bar may read only its snapshot
+/// (`BattyCommands`). `target` is
 /// resolved only when an item is chosen, because the Session menu's action
 /// window depends on non-observed AppKit state (`BattyCommands.actionWindow`)
 /// and is nil while an auxiliary window is key.
@@ -100,24 +102,27 @@ enum ReminderActions {
 /// the explicit check covers the Sidebar's explicit target.
 struct ReminderMenuItems: View {
     let store: AppStateStore
-    let session: SessionRuntime?
+    let hasSession: Bool
+    let hasReminder: Bool
+    let shortcut: KeyboardShortcut
     var firstItemIdentifier: String?
+    /// False when the items were shown for another Session than `target` is now.
+    var mayCancel: () -> Bool = { true }
     let target: () -> (window: WindowRuntime, session: SessionRuntime)?
 
     var body: some View {
-        let shortcut = ShortcutsStore.shared.keyboardShortcut(for: .remindMe)
-        if session?.reminder != nil {
+        if hasReminder {
             Button("Edit Reminder…") { open() }
                 .keyboardShortcut(shortcut)
                 .accessibilityIdentifier(firstItemIdentifier ?? "menu.remind.edit")
             Button("Cancel Reminder") {
-                guard let target = target() else { return }
+                guard mayCancel(), let target = target() else { return }
                 ReminderActions.cancel(target.session, store: store)
             }
         } else {
             Button("Remind Me…") { open() }
                 .keyboardShortcut(shortcut)
-                .disabled(session == nil)
+                .disabled(!hasSession)
                 .accessibilityIdentifier(firstItemIdentifier ?? "menu.remind.open")
         }
     }

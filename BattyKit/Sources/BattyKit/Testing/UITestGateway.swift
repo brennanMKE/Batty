@@ -31,6 +31,24 @@ nonisolated enum UITestGateway {
     }
 }
 
+/// What a stand-in server does besides its scenario. All off unless the launch sets the
+/// variable, and read only once the stand-in itself was asked for.
+nonisolated struct UITestGatewayOptions: Sendable, Equatable {
+    static let secondServerEnvVar = "BATTY_UI_TEST_SECOND_SERVER"
+    static let titleCountFileEnvVar = "BATTY_UI_TEST_REMOTE_TITLES"
+
+    var secondServer = false
+    /// An attached terminal keeps changing its title and writes how many it sent here.
+    var titleCountFile: String?
+
+    init() {}
+
+    init(environment: [String: String]) {
+        secondServer = environment[Self.secondServerEnvVar] == "1"
+        titleCountFile = environment[Self.titleCountFileEnvVar]
+    }
+}
+
 /// Plays BattyGateway inside the app's own process for UI tests: each `open`
 /// hands the client one end of a fresh socket pair and serves the other from
 /// the scenario's fixture. Reads no Keychain, files or network.
@@ -40,9 +58,9 @@ nonisolated final class UITestGatewayChannelOpener: GatewayChannelOpening, @unch
     private let lock = NSLock()
     private var connections: [UITestGatewayConnection] = []
 
-    init(scenario: UITestGatewayScenario) {
+    init(scenario: UITestGatewayScenario, options: UITestGatewayOptions = UITestGatewayOptions()) {
         self.scenario = scenario
-        fixture = UITestGatewayFixture(scenario: scenario)
+        fixture = UITestGatewayFixture(scenario: scenario, options: options)
     }
 
     func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
@@ -67,6 +85,8 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     static let deviceKeyHash = String(repeating: "d", count: 64)
     static let deviceName = "UITest Mac"
     static let serverName = "UITest Server"
+    static let secondServerName = "UITest Two"
+    static let secondServerPin = String(repeating: "9", count: 64)
     static let capabilities = [ServerCapability.streamIfUncontrolled, ServerCapability.terminalStatus]
     static let me = TerminalCreator.device(name: deviceName, keyHash: deviceKeyHash)
 
@@ -78,9 +98,12 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
         }
     }
 
+    let options: UITestGatewayOptions
     let pin: String
     let server: GatewayPairedServer
     let serverInfo: ServerInfo
+    /// A second paired server with no terminals (`UITestGatewayOptions.secondServer`).
+    let second: GatewayPairedServer?
     let device: DeviceInfo
     private let lock = NSLock()
     private var terminals: [TerminalInfo]
@@ -88,9 +111,16 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     /// sees them end.
     private var endsAfterFirstListing: Set<String>
 
-    init(scenario: UITestGatewayScenario, now: Date = Date()) {
+    init(scenario: UITestGatewayScenario, options: UITestGatewayOptions = UITestGatewayOptions(), now: Date = Date()) {
+        self.options = options
         pin = Self.pin(for: scenario)
         let fixed = Date(timeIntervalSince1970: 1_780_000_000)
+        second = options.secondServer ? GatewayPairedServer(
+            pin: Self.secondServerPin, name: Self.secondServerName, pairedAt: fixed, lastConnectedAt: nil,
+            addresses: [GatewayServerAddress(kind: .manual, host: "uitest-two.invalid", port: 4100)], lastWorkingAddress: nil,
+            shortName: Self.secondServerName,
+            details: GatewayServerDetails(serverVersion: "uitest", platform: nil, capabilities: Self.capabilities, learnedAt: fixed),
+            isDefault: false) : nil
         server = GatewayPairedServer(
             pin: pin, name: Self.serverName, pairedAt: fixed, lastConnectedAt: nil,
             addresses: [GatewayServerAddress(kind: .manual, host: "uitest.invalid", port: 4100)], lastWorkingAddress: nil,
@@ -127,12 +157,21 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     }
 
     func answer(_ call: GatewayCall) -> GatewayResult {
+        if let second, call.target?.pin == second.pin {
+            switch call {
+            case .info: return .success(.info(ServerInfo(name: second.name, serverVersion: "uitest", keyHash: second.pin, capabilities: Self.capabilities)))
+            case .device: return .success(.device(device))
+            case .terminals: return .success(.terminals([]))
+            case .terminalStatuses: return .success(.terminalStatuses([]))
+            default: return .failure(.other("The second stand-in server doesn't answer \(call.kind)."))
+            }
+        }
         if let target = call.target, target.pin != pin {
             return .failure(.other("The UI-test stand-in gateway has no server \(target.pin)."))
         }
         switch call {
         case .servers:
-            return .success(.servers([server]))
+            return .success(.servers([server] + [second].compactMap(\.self)))
         case .info:
             return .success(.info(serverInfo))
         case .device:
@@ -217,6 +256,7 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
     private var decoder = GatewayFrameDecoder()
     private var streams: [UInt64: Stream] = [:]
     private var ended = false
+    private var titleTimers: [any DispatchSourceTimer] = []
 
     init(fd: Int32, fixture: UITestGatewayFixture, onEnded: @escaping @Sendable (UITestGatewayConnection) -> Void) {
         self.fd = fd
@@ -294,7 +334,28 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
             ] {
                 send(.streamData(streamID: open.streamID, frame: frame.encoded()))
             }
+            animateTitle(streamID: open.streamID)
         }
+    }
+
+    /// Ten titles a second, about what a working agent sends: in the terminal's output, which
+    /// names the Tab, and in the server's metadata, as a real server sends both. How many were sent goes
+    /// to the file, so a test can wait for titles instead of time.
+    private func animateTitle(streamID: UInt64) {
+        guard let countFile = fixture.options.titleCountFile else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        var count = 0
+        timer.setEventHandler { [weak self] in
+            guard let self, !ended, streams[streamID] != nil else { return }
+            count += 1
+            try? Data(String(count).utf8).write(to: URL(filePath: countFile), options: .atomic)
+            let title = "remote-title-\(count)"
+            send(.streamData(streamID: streamID, frame: StreamFrame.output(Data("\u{1B}]2;\(title)\u{07}".utf8)).encoded()))
+            send(.streamData(streamID: streamID, frame: StreamFrame.metadata(TerminalMetadata(title: title)).encoded()))
+        }
+        timer.schedule(deadline: .now(), repeating: .milliseconds(100))
+        timer.resume()
+        titleTimers.append(timer)
     }
 
     private func streamFrame(_ frame: StreamFrame, stream: Stream, streamID: UInt64) {
@@ -325,6 +386,8 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
             fixture.releaseControl(terminalID: stream.terminalID)
         }
         streams.removeAll()
+        titleTimers.forEach { $0.cancel() }
+        titleTimers.removeAll()
         writer?.cancel()
         writer = nil
         readSource?.cancel()

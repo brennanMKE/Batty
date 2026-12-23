@@ -709,6 +709,11 @@ gateway agent, Belfry or network, and the runner and guest scripts don't change.
 `BattyUITestHarness.launchBattyWithRemoteServer(scenario:)`, which also turns the Remote Terminals
 opt-in on for that launch through the argument domain.
 
+Two options, both off unless set and both read only with the stand-in (`UITestGatewayOptions`):
+`BATTY_UI_TEST_SECOND_SERVER=1` pairs a second server, which has no terminals, and
+`BATTY_UI_TEST_REMOTE_TITLES=<file>` makes an attached terminal change its title ten times a second and
+write how many it sent to `<file>`. `RemoteTitleMenuTests` uses both (#0976).
+
 ## Demo mode (#0505)
 
 `BATTY_UI_DEMO=1 tools/run-ui-tests-vm.sh BattyUITests/DemoSceneTests` is the recording path for the

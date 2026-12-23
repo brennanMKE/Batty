@@ -32,6 +32,8 @@
             </ul>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>Menus stay open.</strong> While a program in a remote terminal changed its title, as agents
+                do when they work, File → Open Project on Remote closed again and again, so you couldn't choose a Project. An open menu now stays as it is until you close it. (#0976)</li>
                 <li><strong>Pasting no longer freezes Batty.</strong> If the text was copied on another Mac, for example
                 through Screen Sharing, and hadn't arrived yet, ⌘V froze every window until it did. Batty now keeps working
                 and shows "Waiting for the clipboard…" in the Pane. Keys you type there follow the text, Esc cancels, and

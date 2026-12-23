@@ -27,19 +27,38 @@ public enum CloseAllAlternateGuard {
         apply(to: menu, gateOpen: store.isShortcutGateOpen(.remoteTerminals))
     }
 
-    private static var observer: NSObjectProtocol?
+    private static var isInstalled = false
 
-    /// Re-applies whenever a menu opens; the key monitor re-applies before
-    /// each ⌥⌘W, so a chord typed with the menu never opened is covered too.
+    /// Applies now, before the menu bar's first menu opens and after its last
+    /// one closes, never while the user moves between menus. The key monitor
+    /// applies before each ⌥⌘W, so a chord typed with the menu never opened is
+    /// covered too.
     public static func install(store: AppStateStore) {
-        guard observer == nil else { return }
-        applyToMainMenu(store: store)
-        observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak store] _ in
-            MainActor.assumeIsolated {
-                guard let store else { return }
-                applyToMainMenu(store: store)
-            }
+        guard !isInstalled else { return }
+        isInstalled = true
+        install(store: store, tracking: .shared, mainMenu: { NSApp.mainMenu }) { work in
+            DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
         }
+    }
+
+    static func install(
+        store: AppStateStore,
+        tracking: MenuTracking,
+        mainMenu: @escaping @MainActor () -> NSMenu?,
+        schedule: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void
+    ) {
+        let applyNow: @MainActor () -> Void = { [weak store] in
+            guard let store, let menu = mainMenu() else { return }
+            apply(to: menu, gateOpen: store.isShortcutGateOpen(.remoteTerminals))
+        }
+        applyNow()
+        tracking.observe(onBegin: applyNow, onEnd: {
+            schedule {
+                // A menu opened again since, which applied it.
+                guard !tracking.isTracking else { return }
+                applyNow()
+            }
+        })
     }
 
     static func isOptionCommandW(_ event: NSEvent) -> Bool {

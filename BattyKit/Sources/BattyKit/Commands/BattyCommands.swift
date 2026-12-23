@@ -6,18 +6,37 @@ import SwiftUI
 
 private struct NewWindowButton: View {
     @Environment(\.openWindow) private var openWindow
-    let shortcuts: ShortcutsStore
+    let shortcut: KeyboardShortcut
 
     var body: some View {
         Button("New Window") {
             openWindow(value: AppStateStore.shared.windowIDForNewWindow())
         }
-        .keyboardShortcut(shortcuts.keyboardShortcut(for: .newWindow))
+        .keyboardShortcut(shortcut)
+    }
+}
+
+/// Owns `openSettings`, as `NewWindowButton` owns `openWindow`.
+private struct RemoteRemedyButton: View {
+    @Environment(\.openSettings) private var openSettings
+    let remedy: RemoteTabRemedy
+    let tabID: UUID
+    let store: AppStateStore
+
+    var body: some View {
+        Button(remedy.title) {
+            logger.notice("Tab → \(remedy.title, privacy: .public)")
+            store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() })
+        }
     }
 }
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "BattyCommands")
 
+/// `body` and its helpers read only `snapshot`, never the store, a setting or
+/// the environment: anything else they read would rebuild the menu bar while a
+/// menu is open. A value a new item needs goes in `MenuBarSnapshot`. Actions
+/// act on the current state, not on the snapshot.
 public struct BattyCommands: Commands {
     /// The menu item's title as shown, in the running locale. Looked up when
     /// the app opens its first window itself because SwiftUI did not (#0444);
@@ -28,77 +47,29 @@ public struct BattyCommands: Commands {
     /// stays language-independent.
     public static var newWindowMenuTitle: String { ShortcutAction.newWindow.displayName }
 
-    @AppStorage(ThemePreference.darkDefaultsKey) private var darkThemeName: String = ""
-    @AppStorage(ThemePreference.lightDefaultsKey) private var lightThemeName: String = ""
-    @AppStorage(SettingsPreference.cmdNumberTargetKey) private var cmdNumberTarget: String = SettingsPreference.defaultCmdNumberTarget
-    /// #0696: File › Restart shows only with this setting on.
-    @AppStorage(SettingsPreference.keepTerminalsRunningKey) private var keepTerminalsRunning = true
-    @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteTerminalsOptIn = false
-    @AppStorage(NewRemoteTerminalModel.lastServerPinKey) private var lastRemoteServerPin = ""
-    @AppStorage(RemoteCreateMemory.defaultServerPinKey) private var defaultRemoteServerPin = ""
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.openSettings) private var openSettings
+    private let model: MenuBarModel
+    private let injectedStore: AppStateStore?
+    /// Fixed for the process, so not in the snapshot.
+    private let updatesAreConfigured: @MainActor () -> Bool
 
-    /// The theme name for whichever appearance is currently active.
-    private var activeThemeName: String {
-        colorScheme == .dark ? darkThemeName : lightThemeName
-    }
+    private var snapshot: MenuBarSnapshot { model.snapshot }
+    private var store: AppStateStore { injectedStore ?? .shared }
 
-    private var store: AppStateStore { AppStateStore.shared }
-
-    /// The `@AppStorage` read only triggers the menu refresh; the accessor
-    /// interprets the value, since `-key NO` arrives as a string.
-    private var restartAvailable: Bool {
-        _ = keepTerminalsRunning
-        return HostRestart.isAvailable(defaults: store.preferences)
-    }
-    private var remoteDirectory: RemoteServerDirectory { RemoteServerDirectory.shared }
-    private var shortcuts: ShortcutsStore { ShortcutsStore.shared }
-    /// The key content window's runtime, if any. Menu commands that operate
-    /// on sessions, panes, or tabs target this runtime instead of windows[0]
-    /// (#0239: carried over from #0237). Resolves through the observed
-    /// `AppStateStore.keyContentWindowID` (`keyContentWindow`), so switching
-    /// key between content windows, or closing one, re-runs this body.
-    ///
-    /// Deliberately optional, not `store.windows[0]` (#0311): this `Commands`
-    /// body can be re-evaluated by SwiftUI while `windows` is briefly empty —
-    /// e.g. during the last content window's own close teardown, where
-    /// AppKit's `terminate:` path can spin the run loop and flush a pending
-    /// SwiftUI transaction that re-evaluates this body mid-teardown. An
-    /// unguarded `windows[0]` traps (`EXC_BREAKPOINT`) in that window;
-    /// `AppStateStore.keyContentWindow` degrades to `nil` instead. Every
-    /// menu item below must guard/disable on this being nil rather than
-    /// force-unwrap it. The resolution lives in `AppStateStore` so it has a
-    /// real unit test (`KeyContentWindowObservationTests`).
-    private var keyWindow: WindowRuntime? { store.keyContentWindow }
-
-    /// What a menu action acts on: `keyWindow`, except nil while the Project
+    /// What a menu action acts on: the key content window, except nil while the Project
     /// Editor, the Open Project picker or another auxiliary window (Settings,
     /// Help) is key, so a menu-routed chord does not reach the content window
     /// behind it (the picker's Cmd-N and Cmd-E are New Session and Pane >
     /// Open View > System Metrics). Also nil while a sheet or sheet-style
     /// dialog is attached to the target Window, so a chord the sheet did not
     /// consume does not act behind it. Read only inside action closures.
-    /// Enablement and labels read `keyWindow`, not this: the `Commands` body
-    /// can re-run while one of those windows is key, and nothing observed
-    /// changes when focus returns to the same content window
-    /// (`keyContentWindowID` does not move while an auxiliary window is key),
-    /// so enablement derived from this could stay disabled. The same holds
-    /// for an attached sheet: `NSWindow.attachedSheet` is not observed.
+    /// Enablement and labels come from `keyContentWindow` through the
+    /// snapshot, not this: a snapshot can be made while one of those windows
+    /// is key, and nothing observed changes when focus returns to the same
+    /// content window (`keyContentWindowID` does not move while an auxiliary
+    /// window is key), so enablement derived from this could stay disabled.
+    /// The same holds for an attached sheet: `NSWindow.attachedSheet` is not
+    /// observed.
     private var actionWindow: WindowRuntime? { store.menuTargetWindow() }
-
-    private var projectFileMenu: ProjectFileMenuModel {
-        ProjectFileMenuModel.make(
-            projects: store.projectStore.projects,
-            openProjectIDs: store.openProjectIDs
-        )
-    }
-
-    /// The Save Session as Project items for the key Window's selected
-    /// Session. A nil Session gives disabled items.
-    private var saveSessionMenu: SaveSessionAsProjectMenuModel {
-        SaveSessionAsProject.menuModel(store: store, session: keyWindow?.selectedSession)
-    }
 
     /// File › New Remote Terminal, at once on `server`, and its ⌥ (Split
     /// Right) and ⌥⇧ (Split Down) alternates. Unlike the Split items
@@ -114,7 +85,7 @@ public struct BattyCommands: Commands {
                 Text(subtitle)
             }
         }
-        .keyboardShortcut(keyed ? shortcuts.keyboardShortcut(for: .createRemoteTerminal) : nil)
+        .keyboardShortcut(keyed ? snapshot.shortcut(for: .createRemoteTerminal) : nil)
         .modifierKeyAlternate(.option) {
             Button(String(localized: "\(title) in Split Right", comment: "File menu: the Option alternate of New Remote Terminal; the title is New Remote Terminal or a server's short name")) {
                 logger.notice("File → New Remote Terminal in Split Right")
@@ -158,9 +129,8 @@ public struct BattyCommands: Commands {
     /// server that can create, or is a submenu of servers with the Project's
     /// own first and the default marked.
     @ViewBuilder
-    private func openProjectOnServerMenu(creatable: [RemoteServerRef], defaultPin: String?) -> some View {
-        let items = ProjectFileMenuModel.onServerItems(projects: store.projectStore.projects, openProjectIDs: store.openProjectIDs)
-        if creatable.isEmpty {
+    private func openProjectOnServerMenu(_ remote: MenuBarSnapshot.Remote) -> some View {
+        if remote.servers.isEmpty {
             Button {} label: {
                 Text("Open Project on Remote")
                 Text("No server lets this Mac create terminals")
@@ -168,40 +138,33 @@ public struct BattyCommands: Commands {
             .disabled(true)
         } else {
             Menu {
-                ForEach(items) { item in
-                    if case .project(let id, let name, let symbol, _, let customSymbolName) = item {
-                        let label = Label(name, systemImage: ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName))
-                        if creatable.count == 1 {
-                            Button {
-                                logger.notice("File → Open Project on Remote")
-                                store.openProjectOnServer(id: id, server: creatable[0])
-                            } label: { label }
-                        } else {
-                            Menu {
-                                ForEach(ProjectServerChoice.menuServers(
-                                    creatable: creatable,
-                                    projectPin: store.projectStore.project(id: id)?.remote?.serverKeyHash,
-                                    defaultPin: defaultPin,
-                                    lastUsedPin: lastRemoteServerPin
-                                ), id: \.pin) { server in
-                                    Button {
-                                        logger.notice("File → Open Project on Remote")
-                                        store.openProjectOnServer(id: id, server: server)
-                                    } label: {
-                                        Text(server.name)
-                                        if server.pin == defaultPin {
-                                            Text("Default", comment: "File › Open Project on Remote submenu: subtitle on the default server")
-                                        }
+                ForEach(remote.projects) { project in
+                    let label = Label(project.name, systemImage: project.systemImage)
+                    if project.servers.count == 1 {
+                        Button {
+                            logger.notice("File → Open Project on Remote")
+                            store.openProjectOnServer(id: project.id, server: project.servers[0])
+                        } label: { label }
+                    } else {
+                        Menu {
+                            ForEach(project.servers, id: \.pin) { server in
+                                Button {
+                                    logger.notice("File → Open Project on Remote")
+                                    store.openProjectOnServer(id: project.id, server: server)
+                                } label: {
+                                    Text(server.name)
+                                    if server.pin == remote.defaultPin {
+                                        Text("Default", comment: "File › Open Project on Remote submenu: subtitle on the default server")
                                     }
                                 }
-                            } label: { label }
-                        }
+                            }
+                        } label: { label }
                     }
                 }
             } label: {
                 Label("Open Project on Remote", systemImage: "network")
             }
-            .disabled(items.isEmpty || keyWindow == nil)
+            .disabled(remote.projects.isEmpty || !snapshot.hasWindow)
         }
     }
 
@@ -215,7 +178,7 @@ public struct BattyCommands: Commands {
             )) {
                 Label(name, systemImage: ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName))
             }
-            .disabled(keyWindow == nil)
+            .disabled(!snapshot.hasWindow)
         case .divider:
             Divider()
         case .projects:
@@ -236,7 +199,18 @@ public struct BattyCommands: Commands {
         }
     }
 
-    public init() {}
+    public init() {
+        model = .shared
+        injectedStore = nil
+        updatesAreConfigured = { UpdaterController.shared.isConfigured }
+    }
+
+    /// For tests, which must not create Sparkle's updater.
+    init(model: MenuBarModel, store: AppStateStore) {
+        self.model = model
+        injectedStore = store
+        updatesAreConfigured = { false }
+    }
 
     public var body: some Commands {
         // `CommandsBuilder` takes at most 10 items; the Group keeps this body
@@ -244,7 +218,7 @@ public struct BattyCommands: Commands {
         // Session: SwiftUI puts custom menus between View and Window.
         Group {
             CommandGroup(replacing: .newItem) {
-                NewWindowButton(shortcuts: shortcuts)
+                NewWindowButton(shortcut: snapshot.shortcut(for: .newWindow))
 
                 Divider()
 
@@ -263,8 +237,8 @@ public struct BattyCommands: Commands {
                         logger.info("Cmd-N action fired (File → New Session): no target window")
                     }
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .newSession))
-                .disabled(!store.newItemCommandEnabled)
+                .keyboardShortcut(snapshot.shortcut(for: .newSession))
+                .disabled(!snapshot.newItemEnabled)
 
                 Divider()
 
@@ -273,20 +247,20 @@ public struct BattyCommands: Commands {
                 } label: {
                     Label("Open Quickly\u{2026}", systemImage: "bolt")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .openQuickly))
-                .disabled(keyWindow?.selectedSession == nil)
+                .keyboardShortcut(snapshot.shortcut(for: .openQuickly))
+                .disabled(!snapshot.hasSession)
 
                 Divider()
 
                 Menu {
-                    ForEach(projectFileMenu.items) { item in
+                    ForEach(snapshot.projectItems) { item in
                         projectMenuItem(item)
                     }
                 } label: {
                     Label("Open Project", systemImage: "folder")
                 }
 
-                if restartAvailable {
+                if snapshot.restartAvailable {
                     Divider()
 
                     Button {
@@ -298,39 +272,33 @@ public struct BattyCommands: Commands {
                 }
 
                 // Only with the flag, the opt-in and a paired server.
-                if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
-                    let remoteTab = keyWindow?.selectedSession?.focusedTerminalPane?.activeTab
-                    let creatable = RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied)
-                    let defaultPin = defaultRemoteServerPin.isEmpty ? nil : defaultRemoteServerPin
-                    let ordered = RemoteCreateRule.menuOrder(creatable, defaultPin: defaultPin, lastUsedPin: lastRemoteServerPin)
-                    let keyed = RemoteCreateRule.server(creatable: creatable, explicit: nil, source: RemoteCreateRule.source(for: remoteTab), defaultPin: defaultPin, lastUsedPin: lastRemoteServerPin)
-                    let noPane = keyWindow?.selectedSession?.focusedTerminalPane == nil
+                if let remote = snapshot.remote {
                     Divider()
 
-                    if ordered.count > 1 {
+                    if remote.servers.count > 1 {
                         Menu {
-                            ForEach(ordered, id: \.pin) { server in
+                            ForEach(remote.servers, id: \.pin) { server in
                                 createRemoteTerminalButton(
                                     server: server,
                                     title: server.name,
-                                    subtitle: server.pin == defaultPin
+                                    subtitle: server.pin == remote.defaultPin
                                         ? String(localized: "Default", comment: "File › New Remote Terminal submenu: subtitle on the server chosen as default in Settings")
                                         : nil,
-                                    keyed: server.pin == keyed?.pin
+                                    keyed: server.pin == remote.keyedPin
                                 )
                             }
                         } label: {
                             Label("New Remote Terminal", systemImage: "network")
                         }
-                        .disabled(noPane)
+                        .disabled(!snapshot.hasTerminalPane)
                     } else {
                         createRemoteTerminalButton(
-                            server: ordered.first,
+                            server: remote.servers.first,
                             title: String(localized: "New Remote Terminal"),
-                            subtitle: ordered.isEmpty ? String(localized: "No server lets this Mac create terminals") : nil,
+                            subtitle: remote.servers.isEmpty ? String(localized: "No server lets this Mac create terminals") : nil,
                             keyed: true
                         )
-                        .disabled(noPane || ordered.isEmpty)
+                        .disabled(!snapshot.hasTerminalPane || remote.servers.isEmpty)
                     }
 
                     Button {
@@ -339,24 +307,24 @@ public struct BattyCommands: Commands {
                     } label: {
                         Label("New Remote Terminal\u{2026}", systemImage: "network")
                     }
-                    .keyboardShortcut(shortcuts.keyboardShortcut(for: .newRemoteTerminal))
-                    .disabled(keyWindow?.selectedSession?.focusedTerminalPane == nil
-                        || RemoteTerminalsMenu.createServers(remoteDirectory.servers, denied: remoteDirectory.createDenied).isEmpty)
+                    .keyboardShortcut(snapshot.shortcut(for: .newRemoteTerminal))
+                    .disabled(!snapshot.hasTerminalPane || remote.servers.isEmpty)
 
-                    openProjectOnServerMenu(creatable: creatable, defaultPin: defaultPin)
+                    openProjectOnServerMenu(remote)
 
-                    Button(store.endRemoteTerminalTitle(for: remoteTab)) {
+                    let shownTab = snapshot.focusedTabID
+                    Button(remote.endTitle) {
                         guard let actionWindow else { return }
                         logger.notice("File → End Remote Terminal")
-                        if store.requestEndRemoteTerminal(in: actionWindow) == nil { NSSound.beep() }
+                        if endRemoteTerminal(shownFor: shownTab, in: actionWindow) == nil { NSSound.beep() }
                     }
-                    .keyboardShortcut(optionalShortcut(for: .endRemoteTerminal))
-                    .disabled(remoteTab?.remote?.canEndRemoteTerminal != true)
+                    .keyboardShortcut(snapshot.optionalShortcut(for: .endRemoteTerminal))
+                    .disabled(!remote.canEnd)
                 }
             }
 
             CommandMenu("Projects") {
-                saveSessionMenuItems(saveSessionMenu)
+                saveSessionMenuItems(snapshot.saveSession)
             }
         }
 
@@ -369,26 +337,27 @@ public struct BattyCommands: Commands {
                     systemImage: "sidebar.left"
                 )
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleSidebar))
+            .keyboardShortcut(snapshot.shortcut(for: .toggleSidebar))
             Button {
                 postToContentWindow(.battyToggleSidebarStyle)
             } label: {
                 Label(
-                    SidebarStyle.toggleCommandTitle(current: keyWindow?.sidebarStyle ?? .names),
+                    SidebarStyle.toggleCommandTitle(current: snapshot.sidebarStyle),
                     systemImage: "sidebar.squares.left"
                 )
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleSidebarStyle))
+            .keyboardShortcut(snapshot.shortcut(for: .toggleSidebarStyle))
         }
 
         CommandMenu("Session") {
+            let shownSession = snapshot.selectedSessionID
             Button {
                 actionWindow?.addSession()
                 actionWindow?.noteUserSelection()
             } label: {
                 Label("New Session", systemImage: "plus.square")
             }
-            .disabled(keyWindow == nil)
+            .disabled(!snapshot.hasWindow)
 
             Divider()
 
@@ -397,10 +366,10 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Choose Layout\u{2026}", systemImage: "rectangle.3.group")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .layoutPicker))
-            .disabled(keyWindow?.selectedSession?.tree.allPanes.count != 1)
+            .keyboardShortcut(snapshot.shortcut(for: .layoutPicker))
+            .disabled(snapshot.paneCount != 1)
 
-            ReminderMenuItems(store: store, session: keyWindow?.selectedSession, target: {
+            ReminderMenuItems(store: store, hasSession: snapshot.hasSession, hasReminder: snapshot.hasReminder, shortcut: snapshot.shortcut(for: .remindMe), mayCancel: { sessionIsCurrent(shownSession, in: actionWindow) }, target: {
                 guard let window = actionWindow, let session = window.selectedSession else { return nil }
                 return (window, session)
             })
@@ -408,36 +377,39 @@ public struct BattyCommands: Commands {
             Divider()
 
             ForEach(0..<9) { index in
+                let row = Self.row(at: index, in: snapshot.sessionRows)
                 Button {
-                    actionWindow?.selectSession(at: index)
+                    Self.selectSession(row?.id, in: actionWindow)
                 } label: {
-                    Text(sessionMenuTitle(at: index))
+                    Text(row?.title ?? String(localized: "Session \(index + 1)"))
                 }
                 .keyboardShortcut(
                     KeyEquivalent(Character("\(index + 1)")),
-                    modifiers: cmdNumberSwitchesSessions ? .command : [.command, .option]
+                    modifiers: snapshot.cmdNumberSwitchesSessions ? .command : [.command, .option]
                 )
-                .disabled(!sessionExists(at: index))
+                .disabled(row == nil)
             }
         }
 
         CommandMenu("Theme") {
+            let themeName = snapshot.themeName
+            let isPinned = snapshot.themeIsPinned
             Button {
                 postToContentWindow(.battyToggleThemeSelector)
             } label: {
                 Label("Open Theme Selector\u{2026}", systemImage: "paintbrush")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .themeSelector))
+            .keyboardShortcut(snapshot.shortcut(for: .themeSelector))
 
             Button {
-                togglePinCurrentTheme()
+                togglePin(ofTheme: themeName)
             } label: {
                 Label(
-                    isPinnedCurrentTheme ? String(localized: "Unpin Theme") : String(localized: "Pin Theme"),
-                    systemImage: isPinnedCurrentTheme ? "pin.slash" : "pin"
+                    isPinned ? String(localized: "Unpin Theme") : String(localized: "Pin Theme"),
+                    systemImage: isPinned ? "pin.slash" : "pin"
                 )
             }
-            .disabled(activeThemeName.isEmpty)
+            .disabled(themeName.isEmpty)
 
             Divider()
 
@@ -445,7 +417,7 @@ public struct BattyCommands: Commands {
                 Button {
                     selectTheme(theme)
                 } label: {
-                    if theme.name == activeThemeName {
+                    if theme.name == themeName {
                         Label(theme.name, systemImage: "checkmark")
                     } else {
                         Text(theme.name)
@@ -462,7 +434,7 @@ public struct BattyCommands: Commands {
             Button("Check for Updates…") {
                 UpdaterController.shared.checkForUpdates()
             }
-            .disabled(!UpdaterController.shared.isConfigured)
+            .disabled(!updatesAreConfigured())
         }
 
         CommandGroup(replacing: .pasteboard) {
@@ -493,30 +465,30 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Toggle Bell Feed", systemImage: "bell")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleBellFeed))
+            .keyboardShortcut(snapshot.shortcut(for: .toggleBellFeed))
 
             Button {
                 BellJumpAction.run(store: store)
             } label: {
                 Label("Jump to Latest Unread Bell", systemImage: "bell.badge")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .jumpToLatestBell))
-            .disabled(store.bellFeed.unseenCount == 0)
+            .keyboardShortcut(snapshot.shortcut(for: .jumpToLatestBell))
+            .disabled(!snapshot.hasUnseenBells)
 
             Button {
                 postToContentWindow(.battyToggleReminders)
             } label: {
                 Label("Show Reminders", systemImage: "alarm")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleReminders))
+            .keyboardShortcut(snapshot.shortcut(for: .toggleReminders))
 
-            if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
+            if snapshot.remote != nil {
                 Button {
                     postToContentWindow(.battyToggleRemoteTerminals)
                 } label: {
                     Label("Show Remote Terminals", systemImage: "network")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .toggleRemoteTerminals))
+                .keyboardShortcut(snapshot.shortcut(for: .toggleRemoteTerminals))
             }
 
             Button {
@@ -524,14 +496,14 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Mark All Bells Read", systemImage: "bell.slash")
             }
-            .disabled(store.bellFeed.unseenCount == 0)
+            .disabled(!snapshot.hasUnseenBells)
 
             Button {
                 store.clearReadBells()
             } label: {
                 Label("Clear Read Bells", systemImage: "trash")
             }
-            .disabled(store.bellFeed.readCount == 0)
+            .disabled(!snapshot.hasReadBells)
         }
 
         CommandGroup(replacing: .help) {
@@ -556,40 +528,40 @@ public struct BattyCommands: Commands {
                 } label: {
                     Label(PaneContentKind.gitStatus.displayName, systemImage: "arrow.triangle.branch")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitHorizontalGitStatus))
-                .disabled(keyWindow?.selectedSession == nil)
+                .keyboardShortcut(snapshot.shortcut(for: .splitHorizontalGitStatus))
+                .disabled(!snapshot.hasSession)
 
                 Button {
                     actionWindow?.createPane(kind: .processStatus, direction: .horizontal)
                 } label: {
                     Label(PaneContentKind.processStatus.displayName, systemImage: "list.bullet.rectangle")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitHorizontalProcessStatus))
-                .disabled(keyWindow?.selectedSession == nil)
+                .keyboardShortcut(snapshot.shortcut(for: .splitHorizontalProcessStatus))
+                .disabled(!snapshot.hasSession)
 
                 Button {
                     actionWindow?.createPane(kind: .systemMetrics, direction: .horizontal)
                 } label: {
                     Label(PaneContentKind.systemMetrics.displayName, systemImage: "gauge")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitHorizontalSystemMetrics))
-                .disabled(keyWindow?.selectedSession == nil)
+                .keyboardShortcut(snapshot.shortcut(for: .splitHorizontalSystemMetrics))
+                .disabled(!snapshot.hasSession)
 
                 Button {
                     actionWindow?.createPane(kind: .lmStudioDashboard, direction: .horizontal)
                 } label: {
                     Label(PaneContentKind.lmStudioDashboard.displayName, systemImage: "cpu")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitHorizontalLMStudioDashboard))
-                .disabled(keyWindow?.selectedSession == nil)
+                .keyboardShortcut(snapshot.shortcut(for: .splitHorizontalLMStudioDashboard))
+                .disabled(!snapshot.hasSession)
 
-                if LogsViewMenu.isVisible(flags: store.featureFlags) {
+                if snapshot.showsLogs {
                     Button {
                         actionWindow?.createPane(kind: .logs, direction: .horizontal)
                     } label: {
                         Label(PaneContentKind.logs.displayName, systemImage: LogsViewMenu.systemImage)
                     }
-                    .disabled(keyWindow?.selectedSession == nil)
+                    .disabled(!snapshot.hasSession)
                 }
             }
 
@@ -627,7 +599,7 @@ public struct BattyCommands: Commands {
                 } label: {
                     Label(PaneContentKind.terminal.displayName, systemImage: "rectangle.split.2x1")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitHorizontal))
+                .keyboardShortcut(snapshot.shortcut(for: .splitHorizontal))
 
                 Divider()
 
@@ -655,7 +627,7 @@ public struct BattyCommands: Commands {
                     Label(PaneContentKind.lmStudioDashboard.displayName, systemImage: "cpu")
                 }
 
-                if LogsViewMenu.isVisible(flags: store.featureFlags) {
+                if snapshot.showsLogs {
                     Button {
                         actionWindow?.createPane(kind: .logs, direction: .horizontal)
                     } label: {
@@ -665,7 +637,7 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Split Horizontally", systemImage: "rectangle.split.2x1")
             }
-            .disabled(keyWindow?.selectedSession == nil)
+            .disabled(!snapshot.hasSession)
 
             Menu {
                 Button {
@@ -674,7 +646,7 @@ public struct BattyCommands: Commands {
                 } label: {
                     Label(PaneContentKind.terminal.displayName, systemImage: "rectangle.split.1x2")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitVertical))
+                .keyboardShortcut(snapshot.shortcut(for: .splitVertical))
 
                 Divider()
 
@@ -683,30 +655,30 @@ public struct BattyCommands: Commands {
                 } label: {
                     Label(PaneContentKind.gitStatus.displayName, systemImage: "arrow.triangle.branch")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitVerticalGitStatus))
+                .keyboardShortcut(snapshot.shortcut(for: .splitVerticalGitStatus))
 
                 Button {
                     actionWindow?.createPane(kind: .processStatus, direction: .vertical)
                 } label: {
                     Label(PaneContentKind.processStatus.displayName, systemImage: "list.bullet.rectangle")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitVerticalProcessStatus))
+                .keyboardShortcut(snapshot.shortcut(for: .splitVerticalProcessStatus))
 
                 Button {
                     actionWindow?.createPane(kind: .systemMetrics, direction: .vertical)
                 } label: {
                     Label(PaneContentKind.systemMetrics.displayName, systemImage: "gauge")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitVerticalSystemMetrics))
+                .keyboardShortcut(snapshot.shortcut(for: .splitVerticalSystemMetrics))
 
                 Button {
                     actionWindow?.createPane(kind: .lmStudioDashboard, direction: .vertical)
                 } label: {
                     Label(PaneContentKind.lmStudioDashboard.displayName, systemImage: "cpu")
                 }
-                .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitVerticalLMStudioDashboard))
+                .keyboardShortcut(snapshot.shortcut(for: .splitVerticalLMStudioDashboard))
 
-                if LogsViewMenu.isVisible(flags: store.featureFlags) {
+                if snapshot.showsLogs {
                     Button {
                         actionWindow?.createPane(kind: .logs, direction: .vertical)
                     } label: {
@@ -716,7 +688,7 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Split Vertically", systemImage: "rectangle.split.1x2")
             }
-            .disabled(keyWindow?.selectedSession == nil)
+            .disabled(!snapshot.hasSession)
 
             Button {
                 guard let tree = actionWindow?.selectedSession?.tree else { return }
@@ -724,8 +696,8 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Split Full-Height Column", systemImage: "rectangle.split.2x1")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitFullHeightColumn))
-            .disabled(keyWindow?.selectedSession == nil)
+            .keyboardShortcut(snapshot.shortcut(for: .splitFullHeightColumn))
+            .disabled(!snapshot.hasSession)
 
             Button {
                 guard let tree = actionWindow?.selectedSession?.tree else { return }
@@ -733,8 +705,8 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Split Full-Width Row", systemImage: "rectangle.split.1x2")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .splitFullWidthRow))
-            .disabled(keyWindow?.selectedSession == nil)
+            .keyboardShortcut(snapshot.shortcut(for: .splitFullWidthRow))
+            .disabled(!snapshot.hasSession)
 
             Divider()
 
@@ -743,8 +715,8 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Layouts\u{2026}", systemImage: "rectangle.3.group")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .layoutPicker))
-            .disabled(keyWindow?.selectedSession?.tree.allPanes.count != 1)
+            .keyboardShortcut(snapshot.shortcut(for: .layoutPicker))
+            .disabled(snapshot.paneCount != 1)
 
             Divider()
 
@@ -753,32 +725,32 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Focus Pane Left", systemImage: "arrow.left")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .focusPaneLeft))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .focusPaneLeft))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Button {
                 actionWindow?.focusPane(adjacent: .right)
             } label: {
                 Label("Focus Pane Right", systemImage: "arrow.right")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .focusPaneRight))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .focusPaneRight))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Button {
                 actionWindow?.focusPane(adjacent: .up)
             } label: {
                 Label("Focus Pane Above", systemImage: "arrow.up")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .focusPaneUp))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .focusPaneUp))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Button {
                 actionWindow?.focusPane(adjacent: .down)
             } label: {
                 Label("Focus Pane Below", systemImage: "arrow.down")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .focusPaneDown))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .focusPaneDown))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Divider()
 
@@ -787,32 +759,32 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Move Split Divider Left", systemImage: "chevron.left")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .resizeSplitLeft))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .resizeSplitLeft))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Button {
                 actionWindow?.selectedSession?.tree.resizeFocusedSplit(.right)
             } label: {
                 Label("Move Split Divider Right", systemImage: "chevron.right")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .resizeSplitRight))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .resizeSplitRight))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Button {
                 actionWindow?.selectedSession?.tree.resizeFocusedSplit(.up)
             } label: {
                 Label("Move Split Divider Up", systemImage: "chevron.up")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .resizeSplitUp))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .resizeSplitUp))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Button {
                 actionWindow?.selectedSession?.tree.resizeFocusedSplit(.down)
             } label: {
                 Label("Move Split Divider Down", systemImage: "chevron.down")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .resizeSplitDown))
-            .disabled(!canFocusAdjacentPane)
+            .keyboardShortcut(snapshot.shortcut(for: .resizeSplitDown))
+            .disabled(!snapshot.canFocusAdjacentPane)
 
             Divider()
 
@@ -826,10 +798,11 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Background Images\u{2026}", systemImage: "photo.on.rectangle")
             }
-            .disabled(focusedTerminalPane == nil || store.auxiliaryWindowIsKey || store.projectEditorIsKey)
+            .disabled(!snapshot.backgroundImagesEnabled)
         }
 
         CommandMenu("Tab") {
+            let shownTab = snapshot.focusedTabID
             // Every item in this menu resolves its target through
             // `focusedTerminalPane`, not `focusedPane` (#0315 review rounds
             // 1 and 2, finding 2): a non-terminal pane's one `TabRuntime`
@@ -857,51 +830,50 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("New Tab", systemImage: "plus")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .newTab))
-            .disabled(focusedTerminalPane == nil)
+            .keyboardShortcut(snapshot.shortcut(for: .newTab))
+            .disabled(!snapshot.hasTerminalPane)
 
-            if keyWindow?.selectedSession?.remoteHome != nil {
-                let localBinding = shortcuts.binding(for: .newLocalTab)
+            if snapshot.showsNewLocalTab {
                 Button {
                     guard let actionWindow else { return }
                     store.newLocalTab(in: actionWindow)
                 } label: {
                     Label("New Local Tab", systemImage: "laptopcomputer")
                 }
-                .keyboardShortcut(localBinding.isUnbound ? nil : localBinding.keyboardShortcut)
-                .disabled(focusedTerminalPane == nil)
+                .keyboardShortcut(snapshot.optionalShortcut(for: .newLocalTab))
+                .disabled(!snapshot.hasTerminalPane)
             }
 
             Button {
-                let title = keyWindow?.closeFocusedItemTitle ?? "Close Tab"
+                let title = snapshot.closeTitle
                 logger.info("Cmd-W action fired (Tab menu, title=\(title, privacy: .public))")
                 let key = NSApp.keyWindow
                 if store.closeProjectEditor(from: key) || store.closeAuxiliaryWindow(from: key) {
                     return
                 }
-                actionWindow?.requestCloseFocusedTab()
+                closeFocusedTab(shownFor: shownTab, in: actionWindow)
             } label: {
                 // Title reflects what this actually does (#0334): a
                 // focused non-terminal pane has no Tab bar, so ⌘W closes
                 // the Pane itself, not a Tab — the label must say so
                 // rather than claiming "Close Tab" for a close that isn't
                 // one. See `WindowRuntime.closeFocusedItemTitle`.
-                Label(keyWindow?.closeFocusedItemTitle ?? "Close Tab", systemImage: "xmark")
+                Label(snapshot.closeTitle, systemImage: "xmark")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .closeTab))
-            .disabled(!store.closeItemIsEnabled)
+            .keyboardShortcut(snapshot.shortcut(for: .closeTab))
+            .disabled(!snapshot.closeEnabled)
 
             Button {
+                guard tabIsCurrent(shownTab, in: actionWindow) else { return }
                 ExitDispatcher.sendExit(store: store)
             } label: {
                 Label("Exit Shell", systemImage: "power")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .exitShell))
-            .disabled(focusedTerminalPane?.activeTab == nil)
+            .keyboardShortcut(snapshot.shortcut(for: .exitShell))
+            .disabled(!snapshot.hasTab)
 
-            if RemoteTerminalsMenu.isVisible(flags: store.featureFlags, optIn: remoteTerminalsOptIn, servers: remoteDirectory.servers) {
-                let focusedTab = focusedTerminalPane?.activeTab
-                let offers = focusedTab.map { store.remoteTabOffers(for: $0) } ?? .none
+            if let remote = snapshot.remote {
+                let offers = remote.offers
                 Divider()
                 remoteControlItem(.takeControl, offers: offers)
                 remoteControlItem(.observeOnly, offers: offers)
@@ -910,28 +882,28 @@ public struct BattyCommands: Commands {
                     logger.notice("Tab → Try Again")
                     store.retryRemoteTab(in: actionWindow)
                 }
-                .keyboardShortcut(optionalShortcut(for: .retryRemoteTab))
+                .keyboardShortcut(snapshot.optionalShortcut(for: .retryRemoteTab))
                 .disabled(!offers.tryAgain)
-                if let remedy = offers.remedy, let tabID = focusedTab?.id {
-                    Button(remedy.title) {
-                        logger.notice("Tab → \(remedy.title, privacy: .public)")
-                        store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() })
-                    }
+                if let remedy = offers.remedy, let tabID = snapshot.focusedTabID {
+                    RemoteRemedyButton(remedy: remedy, tabID: tabID, store: store)
                 }
                 Button("Forget") {
                     guard let actionWindow else { return }
                     logger.notice("Tab → Forget")
-                    if store.forgetRemoteTab(in: actionWindow) == nil { NSSound.beep() }
+                    guard tabIsCurrent(shownTab, in: actionWindow), store.forgetRemoteTab(in: actionWindow) != nil else {
+                        NSSound.beep()
+                        return
+                    }
                 }
-                .keyboardShortcut(optionalShortcut(for: .forgetRemoteTerminal))
+                .keyboardShortcut(snapshot.optionalShortcut(for: .forgetRemoteTerminal))
                 .disabled(!offers.forget)
                 Button("Reconnect Last Remote Terminal") {
                     guard let actionWindow else { return }
                     logger.notice("Tab → Reconnect Last Remote Terminal")
                     if store.reconnectLastRemoteTerminal(in: actionWindow) == nil { NSSound.beep() }
                 }
-                .keyboardShortcut(optionalShortcut(for: .reconnectLastRemoteTerminal))
-                .disabled(store.reconnectLastTarget() == nil || focusedTerminalPane == nil)
+                .keyboardShortcut(snapshot.optionalShortcut(for: .reconnectLastRemoteTerminal))
+                .disabled(!remote.canReconnectLast || !snapshot.hasTerminalPane)
             }
 
             Divider()
@@ -941,30 +913,31 @@ public struct BattyCommands: Commands {
             } label: {
                 Label("Show Previous Tab", systemImage: "chevron.left")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .previousTab))
-            .disabled((focusedTerminalPane?.tabs.count ?? 0) < 2)
+            .keyboardShortcut(snapshot.shortcut(for: .previousTab))
+            .disabled(!snapshot.hasSeveralTabs)
 
             Button {
                 actionWindow?.selectNextTabInFocusedPane()
             } label: {
                 Label("Show Next Tab", systemImage: "chevron.right")
             }
-            .keyboardShortcut(shortcuts.keyboardShortcut(for: .nextTab))
-            .disabled((focusedTerminalPane?.tabs.count ?? 0) < 2)
+            .keyboardShortcut(snapshot.shortcut(for: .nextTab))
+            .disabled(!snapshot.hasSeveralTabs)
 
             Divider()
 
             ForEach(0..<9) { index in
+                let row = Self.row(at: index, in: snapshot.tabRows)
                 Button {
-                    actionWindow?.selectTabInFocusedPane(at: index)
+                    Self.selectTab(row?.id, in: actionWindow)
                 } label: {
-                    Text(tabMenuTitle(at: index))
+                    Text(row?.title ?? String(localized: "Tab \(index + 1)"))
                 }
                 .keyboardShortcut(
                     KeyEquivalent(Character("\(index + 1)")),
-                    modifiers: cmdNumberSwitchesSessions ? [.command, .option] : .command
+                    modifiers: snapshot.cmdNumberSwitchesSessions ? [.command, .option] : .command
                 )
-                .disabled(!tabExists(at: index))
+                .disabled(row == nil)
             }
         }
     }
@@ -985,65 +958,65 @@ public struct BattyCommands: Commands {
             guard let actionWindow else { return }
             store.performRemoteControl(action, in: actionWindow)
         }
-        .keyboardShortcut(optionalShortcut(for: action == .takeControl ? .takeControl : .observeOnly))
+        .keyboardShortcut(snapshot.optionalShortcut(for: action == .takeControl ? .takeControl : .observeOnly))
         .disabled(offers.control != action)
     }
 
-    /// Nil while the action is unbound, the default for remote Tab actions.
-    private func optionalShortcut(for action: ShortcutAction) -> KeyboardShortcut? {
-        let binding = shortcuts.binding(for: action)
-        return binding.isUnbound ? nil : binding.keyboardShortcut
+    /// Whether an item shown for the focused Tab `shown` may act in `window`.
+    /// Focus can move while a menu is open, and the menu still shows the Tab it
+    /// was opened over, so an item chosen there does nothing to another Tab. A
+    /// shortcut pressed with no menu open always acts on the current Tab, even
+    /// when the snapshot is a turn behind.
+    func tabIsCurrent(_ shown: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) -> Bool {
+        isCurrent(shown, now: MenuBarSnapshot.focusedTabID(in: window), event: event)
     }
 
-    private var cmdNumberSwitchesSessions: Bool {
-        (CmdNumberTarget(rawValue: cmdNumberTarget) ?? .sessions) == .sessions
+    /// `tabIsCurrent` for an item shown for the selected Session.
+    func sessionIsCurrent(_ shown: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) -> Bool {
+        isCurrent(shown, now: window?.selectedSession?.id, event: event)
     }
 
-    private var focusedTerminalPane: PaneRuntime? {
-        keyWindow?.selectedSession?.focusedTerminalPane
+    private func isCurrent(_ shown: UUID?, now: UUID?, event: NSEvent?) -> Bool {
+        if shown == now || model.tracking.isShortcut(event) { return true }
+        logger.notice("menu item dropped: focus moved while the menu was open")
+        return false
     }
 
-    private var canFocusAdjacentPane: Bool {
-        guard let session = keyWindow?.selectedSession else { return false }
-        return session.tree.allPanes.count > 1
+    /// Nil when it doesn't apply, and the caller beeps.
+    func endRemoteTerminal(shownFor tabID: UUID?, in window: WindowRuntime, event: NSEvent? = NSApp?.currentEvent) -> Task<Void, Never>? {
+        guard tabIsCurrent(tabID, in: window, event: event) else { return nil }
+        return store.requestEndRemoteTerminal(in: window)
     }
 
-    private func sessionMenuTitle(at index: Int) -> String {
-        guard let keyWindow, keyWindow.sessions.indices.contains(index) else {
-            return String(localized: "Session \(index + 1)")
-        }
-        return keyWindow.sessions[index].title
+    func closeFocusedTab(shownFor tabID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {
+        guard let window, tabIsCurrent(tabID, in: window, event: event) else { return }
+        window.requestCloseFocusedTab()
     }
 
-    private func sessionExists(at index: Int) -> Bool {
-        keyWindow?.sessions.indices.contains(index) ?? false
+    private static func row(at index: Int, in rows: [MenuBarSnapshot.Row]) -> MenuBarSnapshot.Row? {
+        rows.indices.contains(index) ? rows[index] : nil
     }
 
-    private func tabMenuTitle(at index: Int) -> String {
-        let fallback = String(localized: "Tab \(index + 1)")
-        guard let pane = focusedTerminalPane, pane.tabs.indices.contains(index) else {
-            return fallback
-        }
-        return TabTitleFormatter.chipTitle(for: pane.tabs[index], fallback: fallback)
+    /// Selects the Session the item named, wherever it is now; nothing if it
+    /// closed since.
+    static func selectSession(_ id: UUID?, in window: WindowRuntime?) {
+        guard let window, let index = window.sessions.firstIndex(where: { $0.id == id }) else { return }
+        window.selectSession(at: index)
     }
 
-    private func tabExists(at index: Int) -> Bool {
-        focusedTerminalPane?.tabs.indices.contains(index) ?? false
+    static func selectTab(_ id: UUID?, in window: WindowRuntime?) {
+        guard let window, let index = window.selectedSession?.focusedTerminalPane?.tabs.firstIndex(where: { $0.id == id }) else { return }
+        window.selectTabInFocusedPane(at: index)
     }
 
-    private var isPinnedCurrentTheme: Bool {
-        let pinned = PinnedThemes.load()
-        return PinnedThemes.contains(activeThemeName, in: pinned)
-    }
-
-    private func togglePinCurrentTheme() {
+    private func togglePin(ofTheme name: String) {
         var pinned = PinnedThemes.load()
-        PinnedThemes.toggle(activeThemeName, in: &pinned)
+        PinnedThemes.toggle(name, in: &pinned)
         PinnedThemes.save(pinned)
     }
 
     private func selectTheme(_ theme: GhosttyThemeDefinition) {
-        store.setGlobalTheme(named: theme.name, isDark: colorScheme == .dark)
+        store.setGlobalTheme(named: theme.name, isDark: NSApp.effectiveAppearance.isDark)
     }
 }
 
