@@ -182,7 +182,8 @@ User direction (2026-12-22): a channel that passes data both ways, so a remote t
 if it ran on the Mac the user is looking at, and a change made from it (such as saving the Session
 as a Project) shows there at once. Plan: `docs/design/remote-parity.md`. Umbrella: #1035. Issues
 carry `| **Milestone** | Belfry remote terminals / Remote parity |`, so both lists find them
-(`grep -l 'Remote parity |' issues/*.md`).
+(`grep -l 'Remote parity |' issues/*.md`). #1051 is in the table below too, but carries the
+milestone Coordinator agent.
 
 **Target: 1.6.x for all of it** (user, 2026-12-22): "Why are you pushing fixes to 1.7.0 and later? I want all these problems fixed with 1.6.x releases so the 1.7.0 release is stellar." This replaces the earlier split into 1.6.x,
 1.7.0 and 1.8.0. The other open bugs that were at 1.7.0 or 1.8.0 move too: #0973, #0976, #0980,
@@ -210,6 +211,22 @@ Belfry (its repo): 0187 is the channel, on Belfry's `main` since 2026-12-22 and 
 Batty asks to its outline are in the design, section 7. 0182's change events serve #1021's live
 updates. If 0187 slips, 1.6.x ships P0, P5 and
 whatever of P1 and P2 is ready, inert, and the channel follows in a later 1.6.x.
+
+## Milestone: Coordinator agent (2026-12-23)
+
+An agent in a remote terminal starts terminals on the same server, watches them, and has the Batty
+that shows its own terminal show one that needs the person. The order and the plan are in
+`issues/1234.md`. Umbrella: #1035. Issues carry
+`| **Milestone** | Belfry remote terminals / Coordinator agent |`
+(`grep -l 'Coordinator agent |' issues/*.md`). **Target: 1.7.0,** except #1051, which keeps its own.
+
+| Issues, in order | Needs Belfry | Notes |
+|---|---|---|
+| #1051 parts B and C | 0187: on its `main` | #1051 also belongs to step P3 of Remote parity |
+| #1234 parts A to C | no | Land on `main`, off |
+| #1234 part D | 0208 | Turns `terminal.show` on |
+| #1235 | 0208 | Needs You for terminals with a parent |
+| A Batty release | a tagged Belfry release with both | After the two-Mac check |
 
 ## Milestone: Bring your own server (2026-12-21)
 
