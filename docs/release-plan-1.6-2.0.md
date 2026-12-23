@@ -195,7 +195,8 @@ says why.
 | P2 Verbs (1.7.0) | #1046, #1047, #1048, #1049, #1050, #0986 | no | Each after #1044 and #1045; parallel with care in the handler file |
 | P3 Belfry binding (1.7.0) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
 | P4 Two-Mac tests | #0989, #0990, #0991, #0993, #0994, #0997, and the checklist in #1054 | Belfry 0187 for the channel rows | The user runs them with Beta builds |
-| Later (1.8.0) | #1055, the client side of #0992 | not filed | |
+| Edge cases (1.7.0) | #1084, #1087 | no | #1087 can go any time; #1084 after #1046 and #1050 |
+| Later (1.8.0) | #1055 with #1086, #1085, #1088, #1089, the client side of #0992 | not filed | |
 
 Belfry (its repo): 0187 is the channel, waiting for the user's confirmation there; the changes
 Batty asks to its outline are in the design, section 7. 0182's change events serve #1021's live
