@@ -158,6 +158,7 @@ final class TerminalHostView: NSView {
             return false
         }
         let joined = ShellQuote.joinPaths(paths)
+        guard PasteAdmission.admits(joined, to: tab) else { return false }
         // A remote observer's bridge drops the paste; this reports it.
         RemoteInputCue.note(tab: tab)
         tab.terminal.paste(text: joined)

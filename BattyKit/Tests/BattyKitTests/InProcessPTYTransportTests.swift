@@ -168,6 +168,28 @@ nonisolated struct InProcessPTYTransportTests {
         #expect(transport.childPID != nil)
     }
 
+    @Test func aFiveMegabytePasteReachesASlowReaderWhole() async throws {
+        let paste = PasteFixture.bracketed(PasteFixture.text(bytes: 5 * 1024 * 1024))
+        let reader = try PasteReader()
+        let transport = InProcessPTYTransport()
+        let output = LockedData()
+        let exited = await awaitBounded {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                transport.start(sessionID: UUID(), spec: reader.reading(paste.count), xpixel: 0, ypixel: 0) { event in
+                    if case .exited = event { continuation.resume() }
+                    guard case .output(let data) = event else { return }
+                    let wasReady = String(decoding: output.value, as: UTF8.self).contains("ready")
+                    output.append(data)
+                    guard !wasReady, String(decoding: output.value, as: UTF8.self).contains("ready") else { return }
+                    transport.sendInput(paste)
+                    reader.go()
+                }
+            }
+        }
+        #expect(exited)
+        #expect(reader.received == paste)
+    }
+
     @Test func largeTailBeforeExitArrivesBeforeExited() async throws {
         let transport = InProcessPTYTransport()
         let result = try #require(await runToExit(transport, "read x; seq 1 20000; echo END-MARKER; exit 0") {

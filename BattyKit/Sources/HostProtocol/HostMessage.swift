@@ -44,6 +44,9 @@ public nonisolated enum HostErrorCode: String, Codable, Sendable {
     case spawnFailed
     case unknownSession
     case malformed
+    /// A paste for `sessionID` was refused as a whole: too much input is
+    /// waiting there. The Terminal Session goes on.
+    case inputRefused
 }
 
 public nonisolated struct HostHello: Codable, Sendable, Equatable {
@@ -60,11 +63,14 @@ public nonisolated struct HostHelloAck: Codable, Sendable, Equatable {
     public var protocolVersion: Int
     public var helperVersion: String
     public var helperPID: Int32
+    /// Missing from helpers that cut input past 1 MiB unread.
+    public var keepsAllInput: Bool?
 
-    public init(protocolVersion: Int, helperVersion: String, helperPID: Int32) {
+    public init(protocolVersion: Int, helperVersion: String, helperPID: Int32, keepsAllInput: Bool? = nil) {
         self.protocolVersion = protocolVersion
         self.helperVersion = helperVersion
         self.helperPID = helperPID
+        self.keepsAllInput = keepsAllInput
     }
 }
 

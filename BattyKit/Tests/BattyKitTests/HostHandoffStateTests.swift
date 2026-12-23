@@ -2,6 +2,7 @@
 
 import BattyHostCore
 import Foundation
+import HostProtocol
 import Testing
 
 nonisolated struct HostHandoffStateTests {
@@ -67,6 +68,47 @@ nonisolated struct HostHandoffStateTests {
         state.sessions[0].masterFD = 11
         let data = try HostHandoffEnvelope.encode(state, helperPID: 1)
         #expect(HostHandoffEnvelope.salvageTable(data) == [HostHandoffSalvageEntry(pid: 501, masterFD: 11), HostHandoffSalvageEntry(pid: 502, masterFD: 9)])
+    }
+
+    private static func stateInsideAPaste() -> HostHandoffState {
+        var state = sampleState()
+        var queue = PTYInputQueue(waiting: Data("\u{1B}[200~".utf8), written: nil)
+        queue.closeOpenPaste()
+        state.sessions[1].writtenPaste = queue.written
+        return state
+    }
+
+    @Test func stateWithoutThePasteFieldDecodes() throws {
+        let encoded = try PropertyListEncoder().encode(Self.stateInsideAPaste())
+        var plist = try #require(try PropertyListSerialization.propertyList(from: encoded, format: nil) as? [String: Any])
+        var sessions = try #require(plist["sessions"] as? [[String: Any]])
+        #expect(sessions[1].removeValue(forKey: "writtenPaste") != nil)
+        plist["sessions"] = sessions
+        let older = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        let decoded = try PropertyListDecoder().decode(HostHandoffState.self, from: older)
+        #expect(decoded.sessions[1].writtenPaste == nil)
+        #expect(decoded.sessions[1].pendingInput == Data("ls\n".utf8))
+    }
+
+    /// What a helper from before the field reads of a Session.
+    private struct OlderState: Decodable {
+        struct Session: Decodable {
+            var id: UUID
+            var pendingInput: Data
+            var unclaimedDeadline: Date?
+            var modes: OutputModeTracker
+        }
+
+        var stateVersion: Int
+        var sessions: [Session]
+    }
+
+    @Test func anOlderHelperIgnoresThePasteField() throws {
+        let state = Self.stateInsideAPaste()
+        #expect(HostHandoffVersion.readable.contains(state.stateVersion) && state.stateVersion == 1)
+        let decoded = try PropertyListDecoder().decode(OlderState.self, from: PropertyListEncoder().encode(state))
+        #expect(decoded.stateVersion == 1)
+        #expect(decoded.sessions[1].pendingInput == Data("ls\n".utf8))
     }
 
     @Test func rejectsForeignHelperPID() throws {

@@ -26,7 +26,7 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
     private let childWaiter: any ChildWaiting
     private let exitObserver: any ProcessExitObserving
     private let blockingQueue: DispatchQueue
-    private var pendingWrites = Data()
+    private var input = PTYInputQueue()
     private var events: (@Sendable (TransportEvent) -> Void)?
     private var startedAt: DispatchTime = .now()
     private var closed = false
@@ -102,9 +102,16 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
     func sendInput(_ data: Data) {
         guard !data.isEmpty else { return }
         queue.async { [self] in
-            guard child != nil, !closed, !reaped else { return }
-            pendingWrites.append(data)
-            flushWrites()
+            guard !closed, !reaped, let child, readSource != nil else { return }
+            if input.cancels(data) {
+                finishWrite(input.interrupt(with: data, master: child.masterFD))
+                return
+            }
+            if input.accept(data) {
+                logger.notice("input refused pid=\(child.pid, privacy: .public) waiting=\(self.input.count, privacy: .public)")
+                events?(.inputRefused)
+            }
+            if writeSourceSuspended { flushWrites() }
         }
     }
 
@@ -129,7 +136,7 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
             guard !closed else { return }
             closed = true
             events = nil
-            pendingWrites.removeAll()
+            input.removeAll()
             if let child, !reaped {
                 ProcessSignal.send(SIGHUP, toGroup: child.pid)
             }
@@ -160,23 +167,20 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
 
     private func flushWrites() {
         guard let child, readSource != nil else { return }
-        while !pendingWrites.isEmpty {
-            let written = pendingWrites.withUnsafeBytes { Darwin.write(child.masterFD, $0.baseAddress, $0.count) }
-            if written > 0 {
-                pendingWrites.removeFirst(written)
-                continue
+        finishWrite(input.write(to: child.masterFD))
+    }
+
+    private func finishWrite(_ outcome: PTYInputQueue.WriteOutcome) {
+        if case .waiting = outcome {
+            if writeSourceSuspended {
+                writeSourceSuspended = false
+                writeSource?.resume()
             }
-            if written < 0, errno == EINTR { continue }
-            if written < 0, errno == EAGAIN {
-                if writeSourceSuspended {
-                    writeSourceSuspended = false
-                    writeSource?.resume()
-                }
-                return
-            }
-            logger.error("write to master failed pid=\(child.pid, privacy: .public) errno=\(errno, privacy: .public)")
-            pendingWrites.removeAll()
-            break
+            return
+        }
+        if case .failed(let code) = outcome {
+            logger.error("write to master failed pid=\(self.child?.pid ?? -1, privacy: .public) errno=\(code, privacy: .public)")
+            input.removeAll()
         }
         if !writeSourceSuspended {
             writeSourceSuspended = true

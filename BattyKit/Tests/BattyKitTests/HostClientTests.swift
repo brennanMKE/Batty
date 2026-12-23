@@ -164,6 +164,62 @@ nonisolated struct HostClientTests {
         helper.close()
     }
 
+    @Test func inputRefusedDoesNotEndTheTab() async throws {
+        let (client, helper, _) = try await connected()
+        let transport = HostSocketTransport(client: client)
+        let events = AsyncMailbox<TransportEvent>()
+        let id = UUID()
+        transport.attach(sessionID: id) { events.put($0) }
+        guard case .attach? = await helper.next() else {
+            Issue.record("expected attach")
+            return
+        }
+        helper.send(.error(HostErrorReply(code: .inputRefused, message: "m", sessionID: id)))
+        helper.send(.output(sessionID: id, Data("still here".utf8)))
+        #expect(await events.next() == .inputRefused)
+        #expect(await events.next() == .output(Data("still here".utf8)))
+        helper.close()
+    }
+
+    @Test func helloAckWithoutTheFieldMeansAnOlderHelper() async throws {
+        let older = try JSONDecoder().decode(HostHelloAck.self, from: Data(#"{"protocolVersion":1,"helperVersion":"x","helperPID":7}"#.utf8))
+        #expect(older.keepsAllInput == nil)
+        let (client, helper, _) = try await connected()
+        #expect(!client.helperKeepsAllInput)
+        #expect(!HostSocketTransport(client: client).keepsAllInput)
+        helper.close()
+
+        let opener = SocketPairOpener()
+        let newer = HostClient(opener: opener, clock: TestClock(), helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
+        let status = statuses(newer)
+        newer.start()
+        _ = await opener.helper.next()
+        opener.helper.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 1, keepsAllInput: true)))
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        #expect(newer.helperKeepsAllInput)
+        opener.helper.close()
+        _ = await status.next { if case .unavailable = $0 { true } else { false } }
+        #expect(!newer.helperKeepsAllInput)
+    }
+
+    /// What an app from before `inputRefused` does with it.
+    @Test func anUnknownErrorCodeIsIgnored() async throws {
+        let (client, helper, _) = try await connected()
+        let transport = HostSocketTransport(client: client)
+        let events = AsyncMailbox<TransportEvent>()
+        let id = UUID()
+        transport.attach(sessionID: id) { events.put($0) }
+        guard case .attach? = await helper.next() else {
+            Issue.record("expected attach")
+            return
+        }
+        let frame = HostFrame(type: .error, payload: Data(#"{"code":"fromTheFuture","message":"m","sessionID":"\#(id.uuidString)"}"#.utf8)).encoded()
+        #expect(frame.withUnsafeBytes { Darwin.write(helper.fd, $0.baseAddress, $0.count) } == frame.count)
+        helper.send(.output(sessionID: id, Data("on".utf8)))
+        #expect(await events.next() == .output(Data("on".utf8)))
+        helper.close()
+    }
+
     @Test func messagesWaitForHelloAck() async throws {
         let opener = SocketPairOpener()
         let client = HostClient(opener: opener, clock: TestClock(), helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)

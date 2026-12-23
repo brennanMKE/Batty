@@ -385,6 +385,7 @@ nonisolated final class HostClient: @unchecked Sendable {
     private var status: Status = .disabled
     private let statusLock = NSLock()
     private var publishedStatus: Status = .disabled
+    private var publishedKeepsAllInput = false
     private var fd: Int32 = -1
     private var readSource: DispatchSourceRead?
     private var writeSource: DispatchSourceWrite?
@@ -432,6 +433,12 @@ nonisolated final class HostClient: @unchecked Sendable {
     /// blocked on a parse.
     var currentStatus: Status {
         statusLock.withLock { publishedStatus }
+    }
+
+    /// Whether the connected helper keeps all input. False while no helper
+    /// has said so: an older one doesn't know the field.
+    var helperKeepsAllInput: Bool {
+        statusLock.withLock { publishedKeepsAllInput }
     }
 
     var helperPID: pid_t? {
@@ -755,6 +762,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         case .helloAck(let ack):
             guard case .connecting = status else { return }
             attemptInFlight = false
+            statusLock.withLock { publishedKeepsAllInput = ack.keepsAllInput ?? false }
             logger.info("connected to helper pid=\(ack.helperPID, privacy: .public) version=\(ack.helperVersion, privacy: .public)")
             setStatus(.connected(helperPID: ack.helperPID, helperVersion: ack.helperVersion, protocolVersion: ack.protocolVersion))
             let waiting = waitingForConnection
@@ -859,7 +867,10 @@ nonisolated final class HostClient: @unchecked Sendable {
             attemptInFlight = false
             readySeen = false
         }
-        statusLock.withLock { publishedStatus = newStatus }
+        statusLock.withLock {
+            publishedStatus = newStatus
+            if case .connected = newStatus {} else { publishedKeepsAllInput = false }
+        }
         if self === Self.shared {
             if case .connected(let pid, _, _) = newStatus {
                 HostProcessIdentity.helperPID = pid
