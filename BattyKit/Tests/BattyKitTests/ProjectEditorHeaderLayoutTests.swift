@@ -24,8 +24,9 @@ final class HeaderSnapshot {
         let frame: CGRect
         let lines: Int
         let isTruncated: Bool
+        let characters: Int
 
-        var description: String { "text \(frame.integral) lines=\(lines) truncated=\(isTruncated)" }
+        var description: String { "text \(frame.integral) lines=\(lines) truncated=\(isTruncated) characters=\(characters)" }
     }
 
     struct ControlItem: CustomStringConvertible {
@@ -57,7 +58,8 @@ final class HeaderSnapshot {
                             let rect = item.layout.reduce(CGRect.null) { $0.union($1.typographicBounds.rect) }
                             return TextItem(
                                 frame: rect.offsetBy(dx: origin.x, dy: origin.y),
-                                lines: item.layout.count, isTruncated: item.layout.isTruncated)
+                                lines: item.layout.count, isTruncated: item.layout.isTruncated,
+                                characters: item.layout.reduce(0) { $0 + $1.reduce(0) { $0 + $1.characterIndices.count } })
                         })
                         Color.clear
                     }
