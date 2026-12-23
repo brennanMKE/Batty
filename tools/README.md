@@ -30,6 +30,21 @@ paths under `build/` (`scripts/release-cleanup.sh`, #0721).
 `notary-auth-selftest.py` checks the shared notary login (`scripts/notary-auth.sh`, #1078)
 with a fake `xcrun`, so it never contacts Apple.
 
+## run-remote-loop-vm.sh (#1251)
+
+Tests Batty Beta's remote terminals in a disposable Tart VM with no person: builds the app,
+drives the embedded CLI against the stand-in Paired Server, and ends in
+`build/remote-loop/<run-id>/result.json` and `CHECK REMOTE: PASSED|FAILED|ERROR`.
+See `docs/ui-testing-vm.md`, "Remote loop runner (#1251)".
+
+```bash
+tools/run-remote-loop-vm.sh --if-needed          # after a merge
+tools/run-remote-loop-vm.sh --scenario detach    # one scenario, alone
+```
+
+Helpers: `vm-lib.zsh`, `vm-guest-remote.sh` (guest steps), `remote-loop-check.py` (the
+verdict; `remote-loop-check-selftest.py`) and `remote-loop-paths.txt` (what makes a run due).
+
 ## run-ui-tests-vm.sh
 
 Runs `BattyUITests` inside a disposable Tart VM (#0412). UI tests never run

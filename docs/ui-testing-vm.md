@@ -840,3 +840,82 @@ throwaway merge commit (no branch, no working-tree change).
 the builds while iterating on guest steps.
 
 **First baseline result (2026-11-22):** run `20261122-010537-9057`, `tools/run-sparkle-update-vm.sh --ref issue/0696 --merge main --merge issue/0715` → `CHECK SPARKLE: FAILED (relaunch: helper unavailable after update: -67065; onquit: helper unavailable after update: -67065)`, exit 1. In both modes these failed: `helper-connection` (-67065), `restore-attach` (no `restore: tabs=` line), `host-binary` (the running host is still A's), and `orphans` (an in-process `-zsh` outside BattyHost). These passed: `host-pid`, `shell-pids` and `counter` (the old host and its shells are still alive), and `topology` and `project-link`. A broker restart was needed after each update (`warnings.txt`).
+
+## Remote loop runner (#1251)
+
+`tools/run-remote-loop-vm.sh` tests Batty Beta's remote terminals with no person: it builds the app in a
+disposable clone, drives the embedded CLI there and ends in one `result.json` and one `CHECK REMOTE:` line.
+It shares the golden, the `batty-uitest-<YYYYMMDD-HHMMSS>-<pid>` clone shape, the lease label `batty` and
+the memory protocol with the two runners above, through `tools/vm-lib.zsh`. `AGENTS.md`, "Remote loop
+runner", says what it may do. It uses no XCUITest so far.
+
+Part A, described here, runs against the stand-in Paired Server (#0952), scenario `mixed`. A real Belfry
+server comes with part C, requests and clicks with part E.
+
+```bash
+tools/run-remote-loop-vm.sh                      # all scenarios against HEAD
+tools/run-remote-loop-vm.sh --if-needed          # after a merge; ends at once when nothing on the remote path changed
+tools/run-remote-loop-vm.sh --scenario detach    # one scenario, alone
+tools/run-remote-loop-vm.sh --ref <commit>       # another commit
+tools/run-remote-loop-vm.sh --dry-run            # plan, syntax and self-test; always ERROR, nothing is tested
+```
+
+Commit first: `git archive` of the ref is what is built. The scripts themselves come from the checkout the
+runner is started in, and `run.txt` says so when `tools/` has uncommitted changes.
+
+**In the guest.** `tools/vm-guest-remote.sh` refuses to run outside a VM. `setup` extracts and resolves,
+runs the UI runner's `build-for-testing`, and bootstraps the broker with `vm-guest-broker.sh`. `launch`
+opens the app with `open --env BATTY_UI_TEST_MODE=1 --env BATTY_UI_TEST_FAKE_GATEWAY=mixed`, with the Remote
+Terminals opt-in on and Keep terminals running off as launch arguments. `osascript` quits it for `off`. The
+setting "Let agents open remote terminals as controller" is written with `defaults`, in the guest only.
+
+| Scenario | Does | Checks |
+|---|---|---|
+| `servers` | `remote servers` | One server, its name and pin |
+| `list` | `remote list`, and with `--disconnected` | The five fixture terminals, the question on `uitest-needs-you`, which two are disconnected |
+| `refused` | `remote attach` with the setting off | `agent-control-off`; the ids and selection in `list` are the same; the terminal is still disconnected |
+| `attach` | `remote attach uitest-disconnected` with the setting on | Role, `controlledHere`, `openTabID`, that Tab in the reply's Pane, and the terminal's own title on it, which shows that the stream arrived |
+| `observe` | `remote attach uitest-controlled-elsewhere --observe` | The same as observer: `controlledHere` stays false |
+| `detach` | `tab close`, then `remote attach --last` | Listed as disconnected in between, then back in a new Tab |
+| `off` | Quits, reopens with the opt-in off | `feature-off` from `servers`, `list` and `attach --observe`, and no server named in any output |
+
+Each scenario can run alone; together they always run in this order. Every scenario also checks that the
+app's pid is the same before and after (`off`: that it changed), and the exit code of each call; the run
+checks that no crash report was written.
+
+**The verdict** is made on the host by `tools/remote-loop-check.py`, from files the guest saved
+(`python3 -I tools/remote-loop-check-selftest.py` tests it without a VM). The guest only records.
+
+- **FAILED**, exit 1: an expectation doesn't hold. The line names the check, what was expected and what came.
+- **ERROR**, exit 2: something couldn't be judged: a host precondition, the build, a wait that ran out (the
+  line names the state it waited for), or a missing, empty or cut-off file. A scenario that stops doesn't
+  stop the ones after it.
+- **FAILED outranks ERROR**, so a broken check is never hidden behind another scenario's stop.
+- Text from the guest is printed as a JSON string, with control characters escaped and cut to a fixed length.
+
+**Output:** `build/remote-loop/<run-id>/`: `result.json`, `summary.txt`, `run.txt`, `host/` (step output,
+`tart-run.log`), `setup/` (`build.log`, `broker-diagnostics.log`), one folder per scenario (`<call>.json`,
+`.err`, `.rc`, `meta.json`, `screen.png`) and `collect/` (`app.log`, `crashes/`, `defaults.txt`).
+`result.json` lists the scenarios that didn't run, and why, under `notRun`.
+
+**Screenshots.** Taking the first one makes the guest ask whether `tart-guest-agent` may record the screen.
+Nobody answers, so that dialog covers part of the later ones. It takes no input from the CLI, but clicks
+(part E) will have to come before it or do without `screencapture`.
+
+**Measured** (2026-12-23, all seven scenarios): 520 s and 621 s from start to verdict. The build took 260 to
+407 s of that, the seven scenarios together 16 to 24 s.
+
+**When a run is due.** A PASSED run of all scenarios records its commit in `build/remote-loop/last-green.json`
+of the checkout it ran in. `--if-needed` compares that commit with the ref over the pathspecs in
+`tools/remote-loop-paths.txt` and ends with `CHECK REMOTE: PASSED (not needed)` when they are the same. Add
+a path there when remote terminals start to depend on it. SlidingTabs is another repository, so a change
+there doesn't make a run due; the daily run covers it. A green commit is recorded only when the loop's
+scripts in the checkout are the tested commit's own.
+
+**Proving that a check can fail.** `--expect <check-id>=<json>` changes one expected value for a real run:
+`--scenario servers --expect servers/count=2` ends FAILED. Such a run can never end PASSED and never records
+a green commit.
+
+**One at a time.** The runner holds a lock (`batty-remote-loop.lock` in the user's temporary folder), and waits
+while another `batty-uitest-*` clone of a live run exists or any VM runs. The other two runners don't look for
+it before they clone, so the session that starts runs still puts them in order.

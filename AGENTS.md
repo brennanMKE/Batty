@@ -236,6 +236,10 @@ this approval:
 
 **Sparkle update runner (user, 2026-11-21).** The same standing authorization covers `tools/run-sparkle-update-vm.sh` on the same terms: Tart lease, the memory-signal protocol, disposable `batty-uitest-*` clones, results in the gitignored `build/sparkle-tests/`, one VM at a time. On the host it also builds two Beta packages with `./build.sh package --sign` (Manual signing, committed profile, never `--notarize`) in exported trees under `build/sparkle-tests/work/`, and signs a test appcast with a throwaway Ed25519 key from a temporary file (`sign_update --ed-key-file`, never the Keychain). Inside the guest only, it may disable Gatekeeper, bootstrap the broker and BattyHost agents, and quit the app with `osascript`. For the #0726 D scenarios (user, 2026-11-30: "Ok, do it."), also inside the guest only: `kill -9` and `kill -SEGV` of the app and of BattyHost, `chmod -x`/`chmod +x` of the installed BattyHost, mounting the B package's DMG and swapping app bundles in the guest's `/Applications`, and writing the `co.sstools.Batty.hostProtocolVersionOverride` and `confirmQuit` defaults. For the #0965 `stale-host` scenario (user, 2026-12-17), also inside the guest only: copying BattyHost, ad-hoc re-signing the copy, and `launchctl bootout`/`bootstrap` of a substitute host LaunchAgent plist.
 
+**Remote loop runner (user, 2026-12-23: "You need to automate this work with a feedback loop so you are never blocked.").** The same standing authorization covers `tools/run-remote-loop-vm.sh` (#1251) on the same terms: Tart lease, the memory-signal protocol, disposable `batty-uitest-*` clones, one Batty VM at a time, results in the gitignored `build/remote-loop/`. Agents run it without asking after a merge that touches the remote path, and daily. On the host it also builds `belfry-beta` from a `git archive` of Belfry's `main` under `build/remote-loop/work/`; it never changes Belfry's checkout. Inside the guest only, it may bootstrap the broker, BattyHost and BattyGateway agents, start and stop a throwaway Belfry server (`belfry-beta test-server`), pair Batty Beta with that server using the code the server prints, set Batty Beta's defaults, stop and continue that server and its relay, quit and open the app with `osascript`, and click Batty's questions through XCUITest.
+
+The loop pairs only with a server it started itself in the same run. Never run `belfry pair` for the user, never get around its refusal of agents, never write a server's paired devices by hand, and never pair, connect or change anything on the user's servers. Never add a CLI verb or a setting that answers a request's question for the user.
+
 The approval covers only those runners and read-only `tart list` / `tart-lease status` checks.
 It does **not** cover:
 
@@ -243,6 +247,7 @@ It does **not** cover:
 - touching the golden image or other projects' VMs;
 - unloading models or killing processes by hand;
 - starting a second concurrent Batty VM;
+- running the remote loop's app, clicks or test server pairing against the Batty or Batty Beta installed on a host;
 - a notarized run of either runner (needs the user's go-ahead each time);
 - copying a test-feed package anywhere but the VM and the results folder.
 

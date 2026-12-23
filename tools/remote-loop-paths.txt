@@ -1,0 +1,56 @@
+# Paths that make a remote loop run due (#1251): tools/run-remote-loop-vm.sh
+# --if-needed compares them between the last green commit and the tested one.
+# One git pathspec per line; every line must match a tracked file.
+
+# The loop itself
+tools/run-remote-loop-vm.sh
+tools/vm-guest-remote.sh
+tools/vm-guest-broker.sh
+tools/vm-guest-cli-relay.sh
+tools/vm-lib.zsh
+tools/remote-loop-check.py
+tools/remote-loop-paths.txt
+
+# Dependencies, Belfry and the terminal library among them
+BattyKit/Package.swift
+BattyKit/Package.resolved
+
+# The app's start, and what embeds the CLI, the broker and the gateway in it
+Batty/BattyApp.swift
+Batty/main.swift
+Batty.xcodeproj/project.pbxproj
+Configuration/co.sstools.Batty.beta.broker.plist
+
+# The CLI, the broker and what they share with the app
+BattyKit/Sources/batty
+BattyKit/Sources/BattyCLICore
+BattyKit/Sources/BattyChannelCore
+BattyKit/Sources/BattyBroker
+BattyKit/Sources/BattyXPCCore
+BattyKit/Sources/BattyKit/XPC
+
+# The gateway
+BattyKit/Sources/BattyGateway
+BattyKit/Sources/BattyGatewayCore
+BattyKit/Sources/GatewayProtocol
+BattyKit/Sources/HostProtocol
+Configuration/co.sstools.Batty.beta.gateway.plist
+
+# Remote terminals in the app
+BattyKit/Sources/BattyKit/Runtime/Gateway
+BattyKit/Sources/BattyKit/Runtime/RemoteTerminal
+BattyKit/Sources/BattyKit/Runtime/AppStateStore.swift
+BattyKit/Sources/BattyKit/Runtime/AppStateStore+ProgramRequests.swift
+:(glob)BattyKit/Sources/BattyKit/Runtime/AppStateStore+Project*.swift
+BattyKit/Sources/BattyKit/Runtime/PaneRuntime.swift
+BattyKit/Sources/BattyKit/Runtime/SessionRuntime.swift
+BattyKit/Sources/BattyKit/Runtime/TabRuntime.swift
+BattyKit/Sources/BattyKit/Runtime/TerminalHostStore.swift
+BattyKit/Sources/BattyKit/Runtime/WindowRuntime.swift
+BattyKit/Sources/BattyKit/Runtime/HostTerminal/TerminalTransport.swift
+BattyKit/Sources/BattyKit/Model/PaneSource.swift
+BattyKit/Sources/BattyKit/Views/RemoteTerminals
+BattyKit/Sources/BattyKit/Views/PaneView.swift
+:(glob)BattyKit/Sources/BattyKit/**/*Remote*
+BattyKit/Sources/BattyKit/Settings/SettingsPreferences.swift
+BattyKit/Sources/BattyKit/Testing/UITestGateway.swift
