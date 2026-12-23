@@ -23,6 +23,9 @@ enum ProjectOpenTarget: Equatable, Sendable {
     /// 5. Otherwise remote, on the paired server or, when it isn't listed, on
     ///    the Project's stored server. Its Tabs stop as not paired if it
     ///    isn't, and keep connecting while the list hasn't loaded.
+    ///
+    /// Where rule 1 or 3 needs the Project's own folder on this Mac and it
+    /// names none, `noLocalFolder`.
     static func resolve(
         project: Project,
         remoteFlag: Bool,
@@ -35,7 +38,7 @@ enum ProjectOpenTarget: Equatable, Sendable {
     ) throws(ProjectOpenError) -> ProjectOpenTarget {
         let localRoot = project.resolve(".")?.path
         guard remoteFlag, project.opensRemotely, let remote = project.remote else {
-            return .thisMac(root: localRoot ?? project.rootPath)
+            return try here(localRoot, project)
         }
         let localExists = localRoot.map(directoryExists) ?? false
         guard gateOpen else {
@@ -43,13 +46,19 @@ enum ProjectOpenTarget: Equatable, Sendable {
             throw .remoteOff(remote.serverName)
         }
         if localServerKeyHashes.contains(remote.serverKeyHash) {
-            return .thisMac(root: remote.rootPathOnThisMac(home: home) ?? localRoot ?? project.rootPath)
+            return try here(remote.rootPathOnThisMac(home: home) ?? localRoot, project)
         }
         let paired = pairedServers.first { $0.pin == remote.serverKeyHash }
         if serversLoaded, paired == nil, localServerKeyHashes.isEmpty, let expanded = remote.rootPathOnThisMac(home: home), directoryExists(expanded) {
             return .thisMac(root: expanded)
         }
         return .remote(server: paired ?? remote.label, root: remote.rootPath, localRoot: localExists ? localRoot : nil)
+    }
+
+    private static func here(_ root: String?, _ project: Project) throws(ProjectOpenError) -> ProjectOpenTarget {
+        if let root { return .thisMac(root: root) }
+        guard project.hasLocalFolder else { throw .noLocalFolder(project.name) }
+        return .thisMac(root: project.rootPath)
     }
 
     /// Whether loading the paired servers could still move `project` to this

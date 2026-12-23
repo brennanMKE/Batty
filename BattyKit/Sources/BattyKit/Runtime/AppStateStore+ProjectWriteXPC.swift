@@ -24,7 +24,7 @@ extension AppStateStore {
     /// A rename must not suggest editing the other Project, so only a create
     /// points at `project edit`.
     static func nameClashMessage(_ clash: Project, isOpen: Bool, creating: Bool, fromSession: Bool) -> String {
-        let head = "a Project named \"\(clash.name)\" already exists (id \(clash.id.uuidString), root \(clash.rootPath), \(isOpen ? "open" : "not open"))"
+        let head = "a Project named \"\(clash.name)\" already exists (id \(clash.id.uuidString), root \(clash.hasLocalFolder ? clash.rootPath : clash.displayFolder(homeDirectory: NSHomeDirectory())), \(isOpen ? "open" : "not open"))"
         guard creating else { return head + "; pick another name" }
         return head + "; change it with batty project edit \(clash.id.uuidString)\(fromSession ? " --from-session" : ""), or pick another name"
     }
@@ -115,7 +115,12 @@ extension AppStateStore {
         var project: Project
         do {
             project = try ProjectWriteBuilder.apply(request, to: base, imagePath: imagePath)
-            project = try ProjectWriteBuilder.applyRemote(request, server: remoteServer, to: project, creating: stored == nil, home: NSHomeDirectory())
+            // Before the remote is applied, which fills in the Remote folder from the root.
+            if rootNeedsChoosing, request.clearRemote != true, request.remoteServer != nil || project.remote != nil {
+                project.rootPath = ""
+                rootNeedsChoosing = false
+            }
+            project = try ProjectWriteBuilder.applyRemote(request, server: remoteServer, to: project, home: NSHomeDirectory())
             if let document {
                 project.layout = try document.makeLayout(images: resolved, flags: featureFlags)
             }
@@ -206,7 +211,7 @@ extension AppStateStore {
     /// here; the write reports it.
     private static func newProjectPlace(for session: SessionRuntime, request: ProjectWriteRequest, server: RemoteServerRef?) -> SaveSessionAsProject.NewProjectPlace {
         let root = request.rootPath.flatMap { $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }
-        let start = Project(name: "", rootPath: root ?? SessionProjectCapture.derivedRoot(of: session.tree) ?? NSHomeDirectory())
+        let start = Project(name: "", rootPath: root ?? SessionProjectCapture.derivedRoot(of: session.tree) ?? "")
         return SaveSessionAsProject.NewProjectPlace(
             root: root,
             remoteFolder: request.remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -245,8 +250,9 @@ extension AppStateStore {
     /// write reports it.
     private static func placed(_ project: Project, by request: ProjectWriteRequest, server: RemoteServerRef?) -> Project {
         var placed = project
+        if request.clearRoot == true { placed.rootPath = "" }
         if let root = request.rootPath, root.hasPrefix("/") { placed.rootPath = Project.standardizedRoot(root) }
-        return (try? ProjectWriteBuilder.applyRemote(request, server: server, to: placed, creating: false, home: NSHomeDirectory())) ?? placed
+        return (try? ProjectWriteBuilder.applyRemote(request, server: server, to: placed, home: NSHomeDirectory())) ?? placed
     }
 
     private static func lines(_ messages: [ProjectEditorField: String]) -> [String] {

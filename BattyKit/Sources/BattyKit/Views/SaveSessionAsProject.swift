@@ -49,6 +49,7 @@ enum SaveSessionAsProject {
         place: NewProjectPlace = NewProjectPlace(),
         store: AppStateStore,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil,
+        directoryExists: @MainActor (String) -> Bool = ProjectEditorViewModel.fileSystemDirectoryExists,
         nameForRoot: @MainActor (String) -> String? = ProjectEditorViewModel.suggestedName(forRoot:)
     ) -> ProjectDraft {
         let projectStore = store.projectStore
@@ -67,7 +68,8 @@ enum SaveSessionAsProject {
         let servers = store.remoteServerDirectory
         let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: place.remoteFolder)
         let captured = if case .server(let remote, let localRoot) = home {
-            capture(session, root: place.root ?? localRoot, remote: place.opening(remote), sessionRemote: remote, store: store, gitDirectory: gitDirectory)
+            // With no known server folder, `localRoot` is only this Mac's home.
+            capture(session, root: place.root ?? (remote.rootPath.isEmpty ? nil : localRoot), remote: place.opening(remote), sessionRemote: remote, store: store, gitDirectory: gitDirectory)
         } else {
             capture(session, root: place.root, remote: place.opening(nil), sessionRemote: nil, store: store, gitDirectory: gitDirectory)
         }
@@ -81,9 +83,15 @@ enum SaveSessionAsProject {
         var draft = captured.newDraft(name: name, existingNames: projectStore.projects.map(\.name))
         switch home {
         case .thisMac: break
-        case .server(let remote, _):
+        case .server(let remote, let localRoot):
             draft.remote = remote
             draft.opensOn = .remote
+            // The matching folder here is only a guess, so it is kept only
+            // when the server's is known and it exists.
+            if place.root == nil, remote.rootPath.isEmpty || !directoryExists(localRoot) {
+                draft.rootPath = ""
+                draft.rootNeedsChoosing = false
+            }
         case .mixed:
             draft.captureNotes[.remoteServer] = mixedNote
         }
@@ -112,7 +120,7 @@ enum SaveSessionAsProject {
         store: AppStateStore,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
     ) -> ProjectDraft {
-        let captured = capture(session, root: project.rootPath, remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, store: store, gitDirectory: gitDirectory)
+        let captured = capture(session, root: project.storedRootPath, remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, store: store, gitDirectory: gitDirectory)
         var draft = captured.updateDraft(of: project)
         captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
@@ -154,7 +162,7 @@ enum SaveSessionAsProject {
         case .mixed:
             if chosen == nil { note = mixedNote }
         case .server(let remote, let root):
-            localRoot = root
+            localRoot = remote.rootPath.isEmpty ? nil : root
             if chosen == nil {
                 measured = remote
                 filledIn = remote
@@ -167,8 +175,16 @@ enum SaveSessionAsProject {
             }
         }
         let opensOnServer = chosen == nil || project.opensOn == .remote
+        let root: String? = if draft.rootNeedsChoosing {
+            // Folders measured from the placeholder would outlive it.
+            Project.noLocalFolderPath
+        } else if project.rootPath.hasPrefix("/") || (measured != nil && !project.hasLocalFolder) {
+            project.storedRootPath
+        } else {
+            localRoot
+        }
         let captured = capture(
-            session, root: project.rootPath.hasPrefix("/") ? project.rootPath : localRoot,
+            session, root: root,
             remote: opensOnServer ? measured : nil, sessionRemote: measured, store: store, gitDirectory: gitDirectory)
         return SessionCopy(capture: captured, remote: filledIn, remoteNote: note)
     }

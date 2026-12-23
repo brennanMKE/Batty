@@ -261,7 +261,7 @@ extension AppStateStore {
         case .openReminderSession(let sessionID):
             openReminderSession(sessionID: sessionID)
         case .openProject(let id):
-            requestOpenProject(id: id, mode: .focusExistingOrOpen)
+            ProjectOpenPresenter.open(id: id, mode: .focusExistingOrOpen, in: self)
         case .activateOnly:
             if let reminderID = payload.reminderID {
                 let why = payload.projectID == nil ? "no project" : "project gone"

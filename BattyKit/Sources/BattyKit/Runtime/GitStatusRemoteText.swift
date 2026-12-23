@@ -12,8 +12,13 @@ public nonisolated enum GitStatusRemoteText {
     }
 
     /// A Project that opens on a server, opened on a Mac without its folder.
+    /// `Project.noLocalFolderPath` stands for no folder and is never shown.
     public static func neededOnThisMac(path: String) -> String {
-        String(localized: "This needs \(path) on this Mac.",
+        if path == Project.noLocalFolderPath {
+            return String(localized: "This Project has no folder on this Mac.",
+                          comment: "Git Status in a Project that opens on a server and names no folder on this Mac")
+        }
+        return String(localized: "This needs \(path) on this Mac.",
                comment: "Git Status in a Project that opens on a server: the Project's folder isn't on this Mac; the path abbreviated with ~")
     }
 

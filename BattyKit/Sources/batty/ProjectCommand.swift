@@ -67,7 +67,7 @@ struct ProjectListCommand: ParsableCommand {
         """
     )
 
-    @Flag(name: .long, help: "Emit JSON instead of a plain-text table. Root paths stay absolute.")
+    @Flag(name: .long, help: "Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.")
     var json = false
 
     nonisolated func run() throws {
@@ -98,9 +98,15 @@ struct ProjectListCommand: ParsableCommand {
         return path
     }
 
+    /// The folder on this Mac, or for a Project that names none the server's.
+    static func folder(of entry: ProjectListEntry, home: String) -> String {
+        if entry.rootPath.isEmpty, let remote = entry.remote { return "\(remote.server):\(remote.rootPath)" }
+        return abbreviatingHome(entry.rootPath, home: home)
+    }
+
     static func table(_ entries: [ProjectListEntry], home: String) -> String {
         guard !entries.isEmpty else { return "No saved Projects." }
-        let rows = entries.map { ($0.name, abbreviatingHome($0.rootPath, home: home), String($0.paneCount), $0.isOpen) }
+        let rows = entries.map { ($0.name, folder(of: $0, home: home), String($0.paneCount), $0.isOpen) }
         let nameWidth = max("NAME".count, rows.map(\.0.count).max() ?? 0) + 2
         let rootWidth = max("ROOT".count, rows.map(\.1.count).max() ?? 0) + 2
         func pad(_ text: String, _ width: Int) -> String {
@@ -117,7 +123,7 @@ struct ProjectListCommand: ParsableCommand {
 extension ProjectListCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text table. Root paths stay absolute.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.", required: false, defaultValue: "false"),
         ])
     }
 }

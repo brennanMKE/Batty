@@ -92,7 +92,7 @@ extension Project {
             bytes.append(contentsOf: Array(field.utf8))
             bytes.append(0x1F)
         }
-        append(Project.standardizedRoot(rootPath))
+        append(Project.standardizedRoot(storedRootPath))
         bytes.append(0x1E)
         for entry in startupCommands {
             let directory = layout.panes[entry.paneIndex].tabs[entry.tabIndex].workingDirectory

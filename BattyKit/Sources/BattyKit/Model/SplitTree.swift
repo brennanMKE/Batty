@@ -792,7 +792,7 @@ public final class SplitTree {
             } else if let metrics = source.content as? SystemMetricsPaneContent, let server = metrics.server {
                 directoryServer = server
                 followedServer = server
-            } else if let git = source.content as? GitStatusPaneContent {
+            } else if let git = source.content as? GitStatusPaneContent, git.directoryPath != Project.noLocalFolderPath {
                 directoryPath = git.directoryPath
                 step = .gitStatusDirectory
                 if let server = git.server {

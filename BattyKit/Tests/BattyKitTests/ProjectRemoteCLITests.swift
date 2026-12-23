@@ -95,11 +95,34 @@ nonisolated struct ProjectRemoteCLITests {
         #expect(throws: ValidationError.self) { try options.validateRemote(flags: Self.on, creating: false) }
     }
 
-    @Test func createWithoutPathNeedsRemoteRootAndOpensOnRemote() {
-        #expect(throws: (any Error).self) { try ProjectCreateCommand.parse(["--name", "A", "--remote", "gordon", "--remote-root", "~/b"]) }
+    @Test func createWithoutPathNeedsARemoteAndItsFolder() {
         #expect(throws: (any Error).self) { try ProjectCreateCommand.parse(["--name", "A", "--remote", "gordon", "--opens-on", "remote"]) }
-        #expect(throws: (any Error).self) { try ProjectCreateCommand.parse(["--name", "A", "--remote", "gordon", "--remote-root", "~/b", "--opens-on", "this-mac"]) }
+        #expect(throws: (any Error).self) { try ProjectCreateCommand.parse(["--name", "A"]) }
+        #expect(throws: Never.self) { try ProjectCreateCommand.parse(["--name", "A", "--remote", "gordon", "--remote-root", "~/b"]) }
+        #expect(throws: Never.self) { try ProjectCreateCommand.parse(["--name", "A", "--remote", "gordon", "--remote-root", "~/b", "--opens-on", "this-mac"]) }
         #expect(throws: Never.self) { try ProjectCreateCommand.parse(["--name", "A", "--remote", "gordon", "--remote-root", "~/b", "--opens-on", "remote"]) }
+    }
+
+    @Test func noPathAndPathAreExclusive() throws {
+        #expect(throws: (any Error).self) { try ProjectEditCommand.parse(["A", "--no-path", "--path", "/tmp"]) }
+        #expect(throws: (any Error).self) { try ProjectCreateCommand.parse(["--name", "A", "--path", "/tmp", "--no-path"]) }
+        let edit = try ProjectEditCommand.parse(["A", "--no-path"])
+        #expect(edit.noPath)
+        let made = try edit.options.request(target: "A", cwd: "/tmp", environment: [:], standardInput: .nullDevice, noPath: edit.noPath)
+        #expect(made.clearRoot == true && made.rootPath == nil && !made.hasRemoteFields)
+        #expect(ProjectWriteOptions.remoteProperties(edit: true)["no-path"] != nil)
+        #expect(ProjectWriteOptions.remoteProperties(edit: false)["no-path"] == nil)
+    }
+
+    @Test func anOlderAppThatIgnoresNoPathIsReported() throws {
+        func reply(_ root: String) -> ProjectWriteReply {
+            ProjectWriteReply(id: UUID(), name: "A", rootPath: root, paneCount: 1, tabCount: 1, created: false, warnings: [], appliesOnNextOpen: [])
+        }
+        let request = ProjectWriteRequest(target: "A", clearRoot: true)
+        #expect(ProjectWriteOptions.ignoredNoPathError(request: request, reply: reply("/tmp")) == "this Batty ignored --no-path; update Batty")
+        #expect(ProjectWriteOptions.ignoredNoPathError(request: request, reply: reply("")) == nil)
+        #expect(ProjectWriteOptions.ignoredNoPathError(request: ProjectWriteRequest(target: "A"), reply: reply("/tmp")) == nil)
+        #expect(!String(decoding: try JSONEncoder().encode(ProjectWriteRequest(target: "A")), as: UTF8.self).contains("clearRoot"))
     }
 
     @Test(arguments: ["--remote", "--remote-root", "--opens-on", "--no-remote"])

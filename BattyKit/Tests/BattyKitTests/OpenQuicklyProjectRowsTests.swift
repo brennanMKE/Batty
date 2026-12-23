@@ -60,6 +60,16 @@ private final class Fixture {
 
 @MainActor
 struct OpenQuicklyProjectMatchingTests {
+    @Test func withoutAFolderTheRemoteFolderIsShownAndFound() throws {
+        let fixture = Fixture()
+        let remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/Developer/zebra")
+        let store = try fixture.store(seeding: [project("Local"), Project(name: "Beta", rootPath: "", remote: remote, opensOn: .remote)])
+        let rows = OpenQuicklyFilter.projectRows(in: store, homeDirectory: "/Users/test")
+        #expect(rows.first { $0.name == "Beta" }?.displayPath == "gordon:~/Developer/zebra")
+        #expect(names(OpenQuicklyFilter.apply(query: "per/zebra", tabs: [], projects: rows)) == ["project:Beta"])
+        #expect(names(OpenQuicklyFilter.apply(query: "no-local", tabs: [], projects: rows)).isEmpty)
+    }
+
     @Test func prefixInteriorAndScatteredNamesRankInThatOrder() {
         let scattered = row("bxexta"), interior = row("xbeta"), prefix = row("beta")
         let given = [scattered, interior, prefix]

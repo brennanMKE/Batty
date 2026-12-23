@@ -478,7 +478,7 @@ struct MCPToolCatalogTests {
         let create = try catalog(MCPToolGroupsTests.remoteOn).arguments(forToolName: "project_create", callArguments: [
             "name": .string("R"), "remote": .string("gordon"), "remote-root": .string("~/b"), "opens-on": .string("remote"),
         ])
-        #expect(try ProjectCreateCommand.parse(Array(create.dropFirst(2))).options.opensOnlyRemotely)
+        #expect(try ProjectCreateCommand.parse(Array(create.dropFirst(2))).options.hasFolderOnAServer)
     }
 
     @Test func projectRemoteArgumentsStayWithinBudget() throws {

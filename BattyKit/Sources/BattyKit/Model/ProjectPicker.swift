@@ -384,7 +384,7 @@ struct ProjectPickerModel: Equatable {
         guard !trimmed.isEmpty else { return projects }
         let scored: [(offset: Int, project: Project, score: Int)] = projects.enumerated().compactMap { offset, project in
             let nameScore = FuzzyMatcher.score(trimmed, in: project.name) * 2
-            let shownPath = Self.abbreviate(path: project.rootPath, homeDirectory: homeDirectory)
+            let shownPath = project.displayFolder(homeDirectory: homeDirectory)
             let pathMatches = [project.rootPath, shownPath].contains { $0.range(of: trimmed, options: .caseInsensitive) != nil }
             let pathScore = pathMatches ? 1 : 0
             let best = max(nameScore, pathScore)
@@ -405,13 +405,13 @@ struct ProjectPickerModel: Equatable {
             symbol: project.symbol,
             customColorHex: project.customColorHex,
             customSymbolName: project.customSymbolName,
-            displayPath: Self.abbreviate(path: project.rootPath, homeDirectory: homeDirectory),
+            displayPath: project.displayFolder(homeDirectory: homeDirectory),
             summary: Self.summary(panes: project.paneCount, tabs: project.tabCount, startupCommands: project.startupCommandCount),
             isOpen: openProjectIDs.contains(project.id),
             slots: zip(frames, panes).map { ProjectPickerCard.Slot(frame: $0, kind: ProjectEditorViewModel.editorKind($1.kind, flags: flags)) },
             lastOpenedAt: project.lastOpenedAt,
             isShared: project.isShared,
-            rootIsMissing: rootCache.isMissing(project.rootPath),
+            rootIsMissing: project.hasLocalFolder && rootCache.isMissing(project.rootPath),
             opensOnServer: opensOnServer(project)?.name,
             serverIsPaired: opensOnServer(project)?.paired ?? false
         )

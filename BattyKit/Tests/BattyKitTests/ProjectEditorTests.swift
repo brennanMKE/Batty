@@ -425,7 +425,29 @@ struct ProjectEditorValidationTests {
         #expect(model.validationIssues.isEmpty)
     }
 
-    @Test func rootMustExistAndBeADirectory() throws {
+    @Test func aLocalProjectWhoseFolderIsMissingCanBeRenamedAndRecolored() throws {
+        let fixture = try EditorFixture()
+        var project = fixture.richProject()
+        project.rootPath = fixture.base.appendingPathComponent("unplugged").path
+        let store = fixture.store()
+        try store.upsert(project)
+        let model = fixture.model(store: store, selecting: project.id)
+        #expect(!model.isDirty)
+
+        model.setName("Renamed")
+        model.setColor(.teal)
+        #expect(model.canSave)
+        #expect(model.save() != nil)
+
+        let saved = try #require(fixture.reloaded().project(id: project.id))
+        var expected = project
+        expected.name = "Renamed"
+        expected.color = .teal
+        #expect(saved == expected)
+        #expect(!FileManager.default.fileExists(atPath: project.rootPath))
+    }
+
+    @Test func rootMustBeAbsoluteAndNeedNotExist() throws {
         let fixture = try EditorFixture()
         let project = fixture.simpleProject(name: "Alpha")
         let store = fixture.store()
@@ -436,12 +458,14 @@ struct ProjectEditorValidationTests {
         #expect(model.validationIssues[.root] != nil)
         model.setRootPath("relative/path")
         #expect(model.validationIssues[.root] != nil)
-        model.setRootPath(fixture.root.appendingPathComponent("missing").path)
-        #expect(model.validationIssues[.root] != nil)
-        model.setRootPath(fixture.filePath)
-        #expect(model.validationIssues[.root] != nil)
+        for missing in [fixture.root.appendingPathComponent("missing").path, fixture.filePath] {
+            model.setRootPath(missing)
+            #expect(model.validationIssues[.root] == nil)
+            #expect(model.validate().warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
+        }
         model.setRootPath(fixture.root.path)
         #expect(model.validationIssues[.root] == nil)
+        #expect(model.validate().warnings[.root] == nil)
         model.setRootPath(fixture.root.path + "/src/..")
         #expect(model.validationIssues[.root] == nil)
         #expect(model.draft?.makeProject().rootPath == fixture.root.path)
@@ -506,7 +530,7 @@ struct ProjectEditorValidationTests {
         try store.upsert(project)
         let before = try Data(contentsOf: fixture.projectsFile)
         let model = fixture.model(store: store, selecting: project.id)
-        model.setRootPath(fixture.root.appendingPathComponent("gone").path)
+        model.setRootPath("relative/dir")
 
         #expect(!model.canSave)
         #expect(model.save() == nil)
@@ -2032,6 +2056,125 @@ struct ProjectEditorRemoteTests {
         let saved = try #require(fixture.reloaded().project(id: project.id))
         #expect(saved.remote == ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/Developer/Site"))
         #expect(saved.opensOn == .remote)
+    }
+
+    @Test func aServerProjectSavesWithoutAFolder() throws {
+        let fixture = try EditorFixture()
+        let (store, project) = try stored(fixture)
+        let m = model(fixture, store: store)
+        m.setRemoteServer(pin: Self.pin)
+        m.setRemoteRoot("~/Developer/Site")
+        m.setOpensOn(.remote)
+        m.setRootPath("")
+        #expect(m.validate().errors.isEmpty && m.validate().warnings.isEmpty)
+        #expect(!m.hasLocalFolder)
+        #expect(m.save()?.rootPath == "")
+        let saved = try #require(fixture.reloaded().project(id: project.id))
+        #expect(saved.rootPath == "" && saved.opensRemotely)
+        #expect(m.draft?.rootPath == "" && !m.isDirty)
+        #expect(m.listEntries.map(\.path) == ["gordon:~/Developer/Site"])
+        m.setName("Renamed")
+        #expect(m.listEntries.map(\.path) == ["gordon:~/Developer/Site"])
+        #expect(m.save() != nil)
+        let raw = String(decoding: try Data(contentsOf: fixture.projectsFile), as: UTF8.self)
+        #expect(raw.contains("no-local-folder") && !raw.contains("\"rootPath\" : \"\""))
+    }
+
+    @Test func clearingTheRemoteAsksForAFolderAgain() throws {
+        let fixture = try EditorFixture()
+        let (store, _) = try stored(fixture, remote: ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/x"), opensOn: .remote)
+        let m = model(fixture, store: store)
+        m.setRootPath("")
+        #expect(m.canSave)
+        m.setRemoteServer(pin: nil)
+        #expect(m.validate().errors == [.root: "Choose the Project's root folder."])
+        #expect(m.save() == nil)
+    }
+
+    @Test func choosingAServerDropsThePlaceholderRoot() throws {
+        let fixture = try EditorFixture()
+        let m = model(fixture, store: fixture.store())
+        var draft = ProjectDraft(name: "Captured", rootPath: NSHomeDirectory(), color: .pink)
+        draft.rootNeedsChoosing = true
+        m.requestNavigation(.newDraft(draft))
+        #expect(m.validate().errors[.root] != nil)
+        m.setRemoteServer(pin: Self.pin)
+        #expect(m.draft?.rootPath == "")
+        #expect(m.draft?.remote?.rootPath == "~/recent", "the placeholder isn't written as the server's folder")
+        #expect(m.validate().errors.isEmpty)
+        m.setRemoteServer(pin: nil)
+        #expect(m.validate().errors == [.root: "Choose the Project's root folder."])
+    }
+
+    @Test func theSameRootTextIsNotAChoice() throws {
+        let fixture = try EditorFixture()
+        let m = model(fixture, store: fixture.store())
+        let field = ProjectEditorField.tabDirectory(slot: 0, tab: 0)
+        var draft = ProjectDraft(name: "Captured", rootPath: NSHomeDirectory(), color: .pink)
+        draft.rootNeedsChoosing = true
+        draft.captureNotes = [field: "note"]
+        m.requestNavigation(.newDraft(draft))
+        m.setRootPath(NSHomeDirectory())
+        #expect(m.draft?.captureNotes == [field: "note"])
+        #expect(m.validate().errors[.root]?.hasPrefix("Batty could not tell") == true)
+        #expect(m.save() == nil)
+        m.setRemoteServer(pin: Self.pin)
+        #expect(m.draft?.rootPath == "")
+        #expect(m.draft?.remote?.rootPath == "~/recent")
+
+        // The home folder typed out is a choice.
+        m.requestNavigation(.newDraft(draft))
+        m.resolveUnsaved(.discard)
+        #expect(m.draft?.rootNeedsChoosing == true)
+        m.setRootPath("~")
+        #expect(m.draft?.rootNeedsChoosing == false)
+        #expect(m.validate().errors.isEmpty)
+    }
+
+    @Test func theSameNameKeepsTheSaveError() throws {
+        let fixture = try EditorFixture()
+        let m = model(fixture, store: fixture.store())
+        m.requestNavigation(.newDraft(ProjectDraft(name: "Captured", rootPath: "", color: .pink)))
+        #expect(m.save() == nil && m.saveError != nil)
+        m.setName("Captured")
+        #expect(m.saveError != nil)
+        m.setName("Other")
+        #expect(m.saveError == nil)
+    }
+
+    @Test func aRecentRemoteFolderNamesAnUntitledProject() throws {
+        let fixture = try EditorFixture()
+        let m = model(fixture, store: fixture.store())
+        m.requestNavigation(.newDraft(ProjectDraft(name: ProjectEditorViewModel.untitledName, rootPath: "", color: .pink)))
+        m.setRemoteServer(pin: Self.pin)
+        m.chooseRecentRemoteFolder("~/Developer/notes")
+        #expect(m.draft?.remote?.rootPath == "~/Developer/notes")
+        #expect(m.draft?.name == "notes")
+        m.chooseRecentRemoteFolder("/srv/site")
+        #expect(m.draft?.name == "site", "an automatic name follows the folder")
+        m.setName("Mine")
+        m.chooseRecentRemoteFolder("/srv/other")
+        #expect(m.draft?.name == "Mine")
+        m.setName("")
+        m.setRootPath(fixture.root.path)
+        m.chooseRecentRemoteFolder("/srv/third")
+        #expect(m.draft?.name == "", "with a folder on this Mac that one names it")
+    }
+
+    @Test func theRootPanelStartsNowhereWithoutAFolder() throws {
+        let fixture = try EditorFixture()
+        let (store, _) = try stored(fixture)
+        let m = model(fixture, store: store)
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        var starts: [URL?] = []
+        m.setRootPath(fixture.root.path)
+        ProjectEditorPanels.chooseRoot(for: m, window: window) { panel, _, _ in starts.append(panel.directoryURL) }
+        m.setRootPath("")
+        ProjectEditorPanels.chooseRoot(for: m, window: window) { panel, _, _ in starts.append(panel.directoryURL) }
+        #expect(starts.first??.standardizedFileURL.path == fixture.root.standardizedFileURL.path)
+        // An empty path as a URL is the current directory.
+        #expect(starts.last??.standardizedFileURL.path != URL(fileURLWithPath: "").standardizedFileURL.path)
     }
 
     @Test func saveKeepsANewerSyncedRemoteNotEditedHere() {

@@ -1927,7 +1927,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON instead of a plain-text table. Root paths stay absolute.",
+            "description" : "Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.",
             "names" : [
               "--json"
             ],
@@ -2297,7 +2297,7 @@
           "path" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's root folder: an absolute path to an existing directory (a relative one is resolved against the CLI's current folder). Required on create unless from-session.",
+            "description" : "The Project's root folder on this Mac: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to exist yet. Required on create unless from-session, or a remote with a remote-root.",
             "names" : [
               "--path"
             ],
@@ -2611,6 +2611,14 @@
               "no-remote",
               "opens-on"
             ]
+          },
+          {
+            "description" : "--path and --no-path can't be used together",
+            "kind" : "mutuallyExclusive",
+            "parameters" : [
+              "path",
+              "no-path"
+            ]
           }
         ],
         "properties" : {
@@ -2746,6 +2754,16 @@
             ],
             "type" : "boolean"
           },
+          "no-path" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Remove the Project's root folder on this Mac; the Project needs a remote.",
+            "names" : [
+              "--no-path"
+            ],
+            "type" : "boolean"
+          },
           "no-remote" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -2803,7 +2821,7 @@
           "path" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's root folder: an absolute path to an existing directory (a relative one is resolved against the CLI's current folder). Required on create unless from-session.",
+            "description" : "The Project's root folder on this Mac: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to exist yet. Required on create unless from-session, or a remote with a remote-root.",
             "names" : [
               "--path"
             ],

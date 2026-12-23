@@ -132,6 +132,16 @@ struct ProjectCLITests {
             == lines[0].distance(from: lines[0].startIndex, to: rootColumn))
     }
 
+    @Test func listShowsTheServersFolder() {
+        func entry(_ root: String) -> ProjectListEntry {
+            ProjectListEntry(id: UUID(), name: "App", rootPath: root, paneCount: 1, isOpen: false,
+                             remote: ProjectRemotePayload(server: "gordon", pin: "aa11", rootPath: "~/Developer/app"), opensOn: "remote")
+        }
+        #expect(ProjectListCommand.table([entry("")], home: "/Users/me").contains("gordon:~/Developer/app"))
+        let here = ProjectListCommand.table([entry("/Users/me/app")], home: "/Users/me")
+        #expect(here.contains("~/app") && !here.contains("gordon"))
+    }
+
     @Test func tableIsUnchangedByALook() {
         let look = ProjectLookPayload(
             color: "green", colorHex: "#123456", symbol: "hammer", symbolName: nil, themeDark: nil, themeLight: nil,

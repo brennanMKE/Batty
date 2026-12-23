@@ -117,6 +117,14 @@ struct ProjectDraft: Equatable {
         !runStartupCommandsOnOpen && !makeProject().startupCommands.isEmpty
     }
 
+    /// For a draft with a server, which needs no folder on this Mac: the
+    /// placeholder must never be saved as if it had been chosen.
+    mutating func dropPlaceholderRoot() {
+        guard rootNeedsChoosing else { return }
+        rootPath = ""
+        rootNeedsChoosing = false
+    }
+
     /// `~` expanded and the path standardized. Empty stays empty.
     static func normalizedRoot(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

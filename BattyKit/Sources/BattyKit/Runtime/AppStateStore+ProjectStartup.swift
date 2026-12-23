@@ -36,7 +36,9 @@ extension AppStateStore {
     /// Session exists or the open failed; if the user answers the sheet it
     /// runs after that answer, and with `ProjectOpenError.cancelled` if they
     /// dismiss it. Focusing a Project that is already open never prompts and
-    /// never runs commands.
+    /// never runs commands. A Project that opens on this Mac and names no
+    /// folder here fails with `ProjectOpenError.noLocalFolder` before anything
+    /// is asked: the folder is part of what an approval covers.
     ///
     /// Call from an event handler (menu, palette, sheet button, XPC
     /// request), never from `body`/`onAppear`: it appends to
@@ -66,6 +68,16 @@ extension AppStateStore {
         let onServer = Self.remoteOverride(requested, for: project)
         let effective = onServer.map(project.opening(on:)) ?? project
         let alreadyOpen = focusesOpenSession(projectID: projectID, mode: mode, requestedServer: requested)
+        if !alreadyOpen {
+            do {
+                _ = try projectOpenTarget(for: effective)
+            } catch .noLocalFolder(let name) {
+                completion?(.failure(ProjectOpenError.noLocalFolder(name)))
+                return nil
+            } catch {
+                // `openProject` reports the others.
+            }
+        }
         let decision = alreadyOpen ? ProjectStartupDecision.skip : ProjectStartupTrust.decide(effective)
         switch decision {
         case .skip:

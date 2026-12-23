@@ -287,6 +287,30 @@ struct ProjectEditorHeaderLayoutTests {
         }
     }
 
+    /// SwiftUI writes the unchanged text back when a field loses focus.
+    @Test func passingThroughTheFolderFieldIsNotAChoice() async throws {
+        let model = Self.model(.noneChosen)
+        var draft = ProjectDraft(name: Self.name, rootPath: Self.folder, color: .pink)
+        draft.rootNeedsChoosing = true
+        model.requestNavigation(.newDraft(draft))
+        model.resolveUnsaved(.discard)
+        try #require(model.draft?.rootNeedsChoosing == true)
+        let probe = LayoutConvergenceProbe(
+            ProjectHeaderFields(model: model, validation: model.validate()).fixedSize(horizontal: false, vertical: true),
+            size: CGSize(width: 899, height: 400))
+        defer { probe.tearDown() }
+        await probe.settleConverged()
+        let field = try #require(probe.allViews().compactMap { $0 as? NSTextField }.first { $0.stringValue == Self.folder })
+        #expect(probe.window.makeFirstResponder(field))
+        #expect(field.currentEditor() != nil)
+        await probe.settleConverged()
+        #expect(probe.window.makeFirstResponder(nil))
+        await probe.settleConverged()
+        #expect(model.draft?.rootNeedsChoosing == true)
+        #expect(model.draft?.rootPath == Self.folder)
+        #expect(model.save() == nil)
+    }
+
     @Test(arguments: [HeaderCase.serverChosen, .longNames], widths)
     func typingALongPathDoesNotMoveOpenOn(header: HeaderCase, width: CGFloat) async throws {
         var frames: [CGRect] = []

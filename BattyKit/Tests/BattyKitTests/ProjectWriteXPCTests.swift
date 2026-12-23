@@ -89,11 +89,21 @@ struct ProjectWriteXPCTests {
         #expect(!message.contains("not open"))
     }
 
-    @Test func createRejectsARelativeOrMissingRoot() async throws {
+    @Test func createWithAMissingFolderWarns() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let gone = f.base.appendingPathComponent("gone").path
+        let created = try #require(reply(await create(store, ProjectWriteRequest(name: "A", rootPath: gone))))
+        #expect(created.rootPath == gone)
+        #expect(created.warnings == ["path: This folder isn't on this Mac. The Project can't open here until it is."])
+        #expect(store.projectStore.project(named: "A")?.rootPath == gone)
+        #expect(!FileManager.default.fileExists(atPath: gone))
+    }
+
+    @Test func createRejectsARelativeRoot() async throws {
         let f = try ProjectBackgroundFixture()
         let store = f.appStore()
         #expect(failure(await create(store, ProjectWriteRequest(name: "A", rootPath: "relative")))?.hasPrefix("path:") == true)
-        #expect(failure(await create(store, ProjectWriteRequest(name: "A", rootPath: f.base.appendingPathComponent("gone").path)))?.hasPrefix("path:") == true)
         #expect(store.projectStore.projects.isEmpty)
     }
 

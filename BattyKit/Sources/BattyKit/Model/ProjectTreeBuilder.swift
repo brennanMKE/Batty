@@ -11,6 +11,8 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
     case invalidRoot(String)
     case rootMissing(String)
     case rootNotADirectory(String)
+    /// The Project, by name, opens on this Mac and names no folder here.
+    case noLocalFolder(String)
     case cancelled
     /// The Project opens on this server and Remote Terminals is off.
     case remoteOff(String)
@@ -24,9 +26,11 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
         case .invalidRoot(let path):
             String(localized: "The Project folder \u{201C}\(path)\u{201D} is not an absolute path.")
         case .rootMissing(let path):
-            String(localized: "The Project folder \u{201C}\(path)\u{201D} no longer exists.")
+            String(localized: "\u{201C}\(path)\u{201D} doesn't exist on this Mac.", comment: "Opening a Project failed; the argument is its root folder")
         case .rootNotADirectory(let path):
-            String(localized: "The Project folder \u{201C}\(path)\u{201D} is not a folder.")
+            String(localized: "\u{201C}\(path)\u{201D} on this Mac isn't a folder.", comment: "Opening a Project failed; the argument is its root folder")
+        case .noLocalFolder(let name):
+            String(localized: "\u{201C}\(name)\u{201D} has no folder on this Mac.", comment: "Opening a Project on this Mac failed; the argument is the Project's name")
         case .cancelled:
             String(localized: "Opening the Project was cancelled.")
         case .remoteOff(let server):
@@ -94,15 +98,16 @@ enum ProjectTreeBuilder {
         // Only a Project that opens on a server reads it from its views.
         let remoteViews = remoteTarget == nil ? nil : requestedViews
         let viewRemote = remoteViews == nil ? nil : project.remote
-        guard let rootURL = rooted.resolve(".") else {
-            throw ProjectOpenError.invalidRoot(rooted.rootPath)
-        }
-        let root = rootURL.path
         // A remote Project builds without its local folder; only local views need it.
+        let root: String
         let hasLocalRoot: Bool
         if let remoteTarget {
+            root = rooted.resolve(".")?.path ?? rooted.storedRootPath
             hasLocalRoot = remoteTarget.localRoot != nil
         } else {
+            guard rooted.hasLocalFolder else { throw ProjectOpenError.noLocalFolder(project.name) }
+            guard let rootURL = rooted.resolve(".") else { throw ProjectOpenError.invalidRoot(rooted.rootPath) }
+            root = rootURL.path
             var isDirectory: ObjCBool = false
             guard fileManager.fileExists(atPath: root, isDirectory: &isDirectory) else {
                 throw ProjectOpenError.rootMissing(root)
@@ -253,8 +258,7 @@ enum ProjectTreeBuilder {
                 }
             }
             if slot.missingFolder, let path = slot.path {
-                let shown = (path as NSString).abbreviatingWithTildeInPath
-                return { _ in GitStatusPaneContent(directoryPath: path, source: MissingFolderGitStatusSource(path: shown)) }
+                return { _ in MissingFolderGitStatusSource.content(path: path) }
             }
             if slot.kind == .logs, let stored = slot.stored {
                 let settings = logsSettings(stored)

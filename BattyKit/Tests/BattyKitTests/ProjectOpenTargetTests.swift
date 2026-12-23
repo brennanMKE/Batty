@@ -57,6 +57,45 @@ struct ProjectOpenTargetTests {
                 "a paired Mac opens remotely even with the folder here")
     }
 
+    // MARK: No folder on this Mac (#1090)
+
+    private func withoutAFolder(opensOn: ProjectOpensOn = .remote, remoteRoot: String = "~/Developer/Batty") -> Project {
+        var project = project(opensOn: opensOn, remoteRoot: remoteRoot)
+        project.rootPath = ""
+        return project
+    }
+
+    @Test func withoutAFolderItOpensOnItsServer() throws {
+        #expect(try resolve(withoutAFolder()) == .remote(server: Self.gordon, root: "~/Developer/Batty", localRoot: nil))
+        #expect(try resolve(withoutAFolder(), paired: [], loaded: false, existing: ["/Users/test/Developer/Batty"])
+            == .remote(server: RemoteServerRef(pin: "aa11", name: "gordon.local"), root: "~/Developer/Batty", localRoot: nil))
+    }
+
+    @Test func withoutAFolderTheServerMacUsesTheRemoteFolder() throws {
+        #expect(try resolve(withoutAFolder(), localKeys: ["aa11"]) == .thisMac(root: "/Users/test/Developer/Batty"))
+        #expect(try resolve(withoutAFolder(), paired: [], existing: ["/Users/test/Developer/Batty"]) == .thisMac(root: "/Users/test/Developer/Batty"))
+    }
+
+    @Test func withoutAFolderThisMacThrowsNoLocalFolder() {
+        #expect(throws: ProjectOpenError.noLocalFolder("Batty")) { try resolve(withoutAFolder(opensOn: .thisMac)) }
+        #expect(throws: ProjectOpenError.noLocalFolder("Batty")) { try resolve(withoutAFolder(opensOn: .thisMac), gate: false) }
+        #expect(throws: ProjectOpenError.noLocalFolder("Batty")) { try resolve(withoutAFolder(), flag: false) }
+        #expect(throws: ProjectOpenError.noLocalFolder("Batty")) { try resolve(withoutAFolder(remoteRoot: "~ann/x"), localKeys: ["aa11"]) }
+        #expect(throws: ProjectOpenError.noLocalFolder("Batty")) {
+            try ProjectTreeBuilder.build(project: withoutAFolder(opensOn: .thisMac), isSessionSelected: false)
+        }
+    }
+
+    @Test func withoutAFolderRemoteTerminalsOffSaysToTurnItOn() {
+        #expect(throws: ProjectOpenError.remoteOff("gordon.local")) { try resolve(withoutAFolder(), gate: false, existing: ["/Users/test/Developer/Batty"]) }
+    }
+
+    @Test func eachMessageNamesItsComputer() {
+        #expect(ProjectOpenError.noLocalFolder("App").errorDescription == "\u{201C}App\u{201D} has no folder on this Mac.")
+        #expect(ProjectOpenError.rootMissing("/Users/me/app").errorDescription == "\u{201C}/Users/me/app\u{201D} doesn't exist on this Mac.")
+        #expect(ProjectOpenError.rootNotADirectory("/etc/hosts").errorDescription == "\u{201C}/etc/hosts\u{201D} on this Mac isn't a folder.")
+    }
+
     // MARK: This Mac's own server key (#0910)
 
     @Test func thisMacsServerKeyOpensLocallyWhenUnpaired() throws {

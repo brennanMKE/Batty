@@ -139,20 +139,76 @@ struct CopyRemoteSessionTests {
         #expect(model.validate().warnings.isEmpty && model.validate().errors.isEmpty)
     }
 
-    @Test func anEmptyRootTakesTheMatchingFolder() throws {
+    @Test func copyLeavesAnEmptyRootEmptyWithARemote() throws {
         let f = try fixture()
         defer { f.tearDown() }
         try select(f, tabs: [remoteTab("/Users/ann/dev/app/web"), remoteTab("/Users/ann/dev/app/api")])
         let names = NameCalls()
         let filled = newDraft(f, root: "", names: names)
-        try copy(f, filled, remote: Self.folder("/Users/ann/dev/app"), opensOn: .remote, root: NSHomeDirectory() + "/dev/app")
+        try copy(f, filled, remote: Self.folder("/Users/ann/dev/app"), opensOn: .remote)
         #expect(folders(filled) == ["web", "api"])
         #expect(filled.draft?.rootNeedsChoosing == false)
 
         let own = newDraft(f, root: "", remote: Self.folder("/Users/ann/dev"), opensOn: .remote, names: names)
-        try copy(f, own, remote: Self.folder("/Users/ann/dev"), opensOn: .remote, root: NSHomeDirectory() + "/dev")
+        try copy(f, own, remote: Self.folder("/Users/ann/dev"), opensOn: .remote)
         #expect(folders(own) == ["app/web", "app/api"])
         #expect(names.roots.isEmpty)
+    }
+
+    /// A captured draft whose root is only the home folder, standing in.
+    private func placeholderDraft(_ f: RemoteProjectFixture) -> ProjectEditorViewModel {
+        let model = model(f)
+        var draft = ProjectDraft(name: "Captured", rootPath: NSHomeDirectory(), color: .pink, symbol: .hammer)
+        draft.rootNeedsChoosing = true
+        model.requestNavigation(.newDraft(draft))
+        return model
+    }
+
+    @Test func copyingAServerSessionDropsThePlaceholderRoot() throws {
+        let f = try fixture()
+        defer { f.tearDown() }
+        try select(f, [
+            PaneRuntime(tabs: [remoteTab("/srv/app/web"), remoteTab("/srv/app/api")]),
+            PaneRuntime(kind: .gitStatus, isSessionSelected: false, contentFactory: { _ in GitStatusPaneContent(directoryPath: NSHomeDirectory() + "/dev/other") }),
+        ])
+        let model = placeholderDraft(f)
+        try copy(f, model, remote: Self.folder("/srv/app"), opensOn: .remote, root: "")
+        #expect(model.draft?.rootNeedsChoosing == false)
+        #expect(folders(model) == ["web", "api"])
+        #expect(model.panes.last?.repositoryPath == nil, "nothing is measured from the placeholder")
+        model.setOpensOn(.thisMac)
+        #expect(model.validate().warnings[.root] == "There is no folder on this Mac. Batty asks for one when the Project opens here.")
+        let saved = try #require(model.save())
+        #expect(saved.rootPath == "")
+        #expect(f.store.projectStore.project(id: saved.id)?.rootPath == "")
+        #expect(saved.syncRecord(home: NSHomeDirectory()).rootPath == Project.noLocalFolderPath)
+    }
+
+    @Test func copyingWithoutAServerKeepsThePlaceholderAnError() throws {
+        let f = try fixture()
+        defer { f.tearDown() }
+        for tabs in [[localTab(NSHomeDirectory() + "/dev/app")], [localTab(NSHomeDirectory() + "/dev/app"), remoteTab("/srv/app")]] {
+            try select(f, tabs: tabs)
+            let model = placeholderDraft(f)
+            try copy(f, model, remote: nil, opensOn: .thisMac)
+            #expect(model.draft?.rootNeedsChoosing == true)
+            #expect(model.validate().errors[.root]?.hasPrefix("Batty could not tell") == true)
+            #expect(model.save() == nil)
+            #expect(folders(model).allSatisfy { $0 == "." }, "nothing is measured from the placeholder")
+        }
+    }
+
+    /// The Session's server is known and its folder is not, so the matching
+    /// folder here would be the home folder.
+    @Test func aRelativeRootNeverBecomesTheHomeFolder() throws {
+        let f = try fixture()
+        defer { f.tearDown() }
+        try select(f, tabs: [remoteTab(nil)])
+        let model = newDraft(f, root: "typed")
+        try copy(f, model, remote: Self.folder(""), opensOn: .remote, root: "")
+        #expect(model.draft?.rootNeedsChoosing == false)
+        model.setRemoteRoot("/srv/app")
+        #expect(model.save()?.rootPath == "")
     }
 
     @Test func aMixedSessionFillsInNothing() throws {

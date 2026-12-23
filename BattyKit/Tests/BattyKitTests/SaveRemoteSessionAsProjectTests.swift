@@ -269,13 +269,13 @@ struct SaveRemoteSessionAsProjectTests {
         #expect(SessionTerminalHome.commonFolder(of: [], home: "/Users/ann") == nil)
     }
 
-    @Test func unknownFolderLeavesRemoteFolderEmptyAndBlocksSave() throws {
+    @Test func anUnknownServerFolderLeavesTheRootEmpty() throws {
         let f = try plain()
         defer { f.tearDown() }
         let model = editor(f, newDraft(f, try session(f, tabs: [remoteTab(title: "one"), remoteTab()])))
         #expect(model.draft?.remote?.rootPath == "")
         #expect(model.draft?.opensOn == .remote)
-        #expect(model.draft?.rootPath == NSHomeDirectory())
+        #expect(model.draft?.rootPath == "")
         #expect(model.draft?.captureNotes.isEmpty == true)
         #expect(model.validate().errors == [.remoteFolder: "Enter the folder on gordon."])
         #expect(model.save() == nil)
@@ -311,28 +311,58 @@ struct SaveRemoteSessionAsProjectTests {
         #expect(try localRoot(remoteTab()) == "/Users/me")
     }
 
-    @Test func missingLocalRootWarnsButSaves() throws {
+    @Test func aMirroredFolderIsFilledInOnlyWhenItExists() throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try session(f, tabs: [remoteTab("/srv/app/web"), remoteTab("/srv/app/api")])
+        func draft(exists: Bool, place: SaveSessionAsProject.NewProjectPlace = .init()) -> ProjectDraft {
+            SaveSessionAsProject.draft(for: session, destination: .newProject, place: place, store: f.store,
+                                       directoryExists: { exists && $0 == "/srv/app" }, nameForRoot: { _ in nil })
+        }
+        #expect(draft(exists: true).rootPath == "/srv/app")
+        #expect(draft(exists: false).rootPath == "")
+        #expect(draft(exists: false, place: .init(root: "/chosen/gone")).rootPath == "/chosen/gone")
+        #expect(folders(draft(exists: false)) == ["web", "api"], "still measured on the server")
+        #expect(draft(exists: false).captureNotes.isEmpty)
+    }
+
+    @Test func aServerSessionWithNoMatchingFolderHereSavesWithoutAFolder() throws {
         let f = try plain()
         defer { f.tearDown() }
         let missing = f.base.path + "/not-here"
         let model = editor(f, newDraft(f, try session(f, tabs: [remoteTab(missing)])))
         #expect(model.validate().errors.isEmpty)
-        #expect(model.validate().warnings[.root]?.hasPrefix("This folder isn't on this Mac.") == true)
-        #expect(model.save()?.rootPath == missing)
+        #expect(model.validate().warnings[.root] == nil)
+        #expect(model.save()?.rootPath == "")
         #expect(!FileManager.default.fileExists(atPath: missing))
     }
 
-    @Test func switchingToThisMacRequiresTheFolder() throws {
+    @Test func switchingToThisMacWarnsAboutTheFolderButSaves() throws {
         let f = try plain()
         defer { f.tearDown() }
         let model = editor(f, newDraft(f, try session(f, tabs: [remoteTab(f.base.path + "/not-here")])))
         #expect(model.canSave)
         model.setOpensOn(.thisMac)
-        #expect(model.validate().errors[.root] == "This folder does not exist.")
-        #expect(!model.canSave)
+        #expect(model.validate().warnings[.root] == "There is no folder on this Mac. Batty asks for one when the Project opens here.")
+        #expect(model.canSave)
     }
 
     // MARK: - Update Project
+
+    @Test func updatingWithoutAFolderNeverTakesALocalTabsFolder() throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        var project = f.project
+        project.rootPath = ""
+        project.remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+        try f.store.projectStore.upsert(project)
+        let session = try session(f, tabs: [localTab(f.base.path), remoteTab("/srv/app/web")])
+        session.projectID = project.id
+        let draft = SaveSessionAsProject.draft(for: session, destination: .update(project.id), store: f.store)
+        #expect(draft.rootPath == "")
+        #expect(folders(draft) == [".", "web"])
+        #expect(Array(draft.captureNotes.keys) == [.tabDirectory(slot: 0, tab: 0)])
+    }
 
     @Test func updateNeverChangesRemoteOrOpenOn() throws {
         let elsewhere = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv")
@@ -1604,6 +1634,53 @@ struct SaveRemoteSessionAsProjectTests {
         #expect(warnings == ["layout.panes[0].tabs[0].cwd: " + Self.resetTab])
     }
 
+    /// The home folder only stands in for a folder nobody knows, so it is
+    /// neither the root nor, as `~`, the folder on the server.
+    @Test func createOnAServerFromAnUnknownFolderNeverSavesTheHomeFolder() async throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try session(f, [
+            PaneRuntime(tabs: [localTab(nil), remoteTab("/Users/ann/dev/app")]),
+            view(.gitStatus, GitStatusPaneContent(directoryPath: NSHomeDirectory() + "/dev/other")),
+        ])
+        for opensOn in [nil, "this-mac", "remote"] {
+            let request = ProjectWriteRequest(name: "Made", layout: .fromSession(session.id), remoteServer: "gordon", opensOn: opensOn)
+            guard case .failure(let message) = await f.store.createProjectForXPC(request) else { Issue.record("saved"); continue }
+            #expect(message == "remote-root: Enter the folder on gordon.")
+        }
+        #expect(f.store.projectStore.projects.map(\.id) == [f.project.id])
+
+        for opensOn in [nil, "remote"] {
+            let (saved, _) = try await created(f, from: session, name: "Made \(opensOn ?? "here")") {
+                $0.remoteServer = "gordon"
+                $0.remoteRoot = "~/x"
+                $0.opensOn = opensOn
+            }
+            #expect(saved.rootPath == "")
+            #expect(saved.remote == ProjectRemote(serverKeyHash: Self.gordon.pin, serverName: "gordon", rootPath: "~/x"))
+            #expect(repositories(saved) == [nil])
+        }
+
+        let local = ProjectWriteRequest(name: "Local", layout: .fromSession(session.id))
+        guard case .failure(let message) = await f.store.createProjectForXPC(local) else { Issue.record("saved"); return }
+        #expect(message.hasPrefix("path: Batty could not tell which folder"))
+    }
+
+    /// Belfry hasn't said where the Tab is, so the matching folder here is
+    /// this Mac's home.
+    @Test func aServerSessionInAnUnknownFolderMeasuresNothingFromHome() throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try session(f, [
+            PaneRuntime(tabs: [remoteTab()]),
+            view(.gitStatus, GitStatusPaneContent(directoryPath: NSHomeDirectory() + "/dev/other")),
+        ])
+        let draft = newDraft(f, session)
+        #expect(draft.remote?.serverKeyHash == Self.gordon.pin && draft.remote?.rootPath == "")
+        #expect(draft.rootPath == "" && !draft.rootNeedsChoosing)
+        #expect(repositories(draft.makeProject()) == [nil])
+    }
+
     @Test func createWithRemoteRootMeasuresFromIt() async throws {
         let f = try plain()
         defer { f.tearDown() }
@@ -1611,14 +1688,16 @@ struct SaveRemoteSessionAsProjectTests {
         #expect(saved.remote == Self.srv && saved.opensOn == .remote)
         #expect(folders(saved) == ["app/web", "app/api"])
         #expect(repositories(saved) == ["app/repo"])
-        #expect(saved.rootPath == "/srv")
+        #expect(saved.rootPath == "")
         #expect(!warnings.contains { $0.hasPrefix("layout") })
 
         let home = try session(f, tabs: [remoteTab("/Users/ann/dev/app/web"), remoteTab("/Users/ann/dev/app/api")])
         let (inHome, _) = try await created(f, from: home, name: "Home") { $0.remoteRoot = "~/dev" }
         #expect(folders(inHome) == ["app/web", "app/api"])
         #expect(inHome.remote?.rootPath == "~/dev")
-        #expect(inHome.rootPath == NSHomeDirectory() + "/dev")
+        // This Mac may have the matching folder.
+        let mirrored = NSHomeDirectory() + "/dev"
+        #expect(inHome.rootPath == (ProjectEditorViewModel.fileSystemDirectoryExists(mirrored) ? mirrored : ""))
     }
 
     @Test func createOfAMixedSessionOnAServerMeasuresFromItsFolder() async throws {

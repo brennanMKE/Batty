@@ -659,6 +659,8 @@ struct CopyFromCurrentSessionTests {
         #expect(!model.canSave)
 
         model.setRootPath(fixture.root.path)
+        #expect(!model.canSave, "the same text again is not a choice")
+        model.applyChosenRoot(fixture.root)
         #expect(model.validate().errors[.root] == nil)
         #expect(model.canSave)
     }
@@ -679,6 +681,29 @@ struct CopyFromCurrentSessionTests {
 
         model.setTabDirectory(1, "docs")
         #expect(model.validate().warnings[field] == nil)
+    }
+
+    @Test func anUnchangedFolderKeepsItsNoteAndChoosingItAgainDoesNot() throws {
+        let fixture = try Fixture()
+        let model = ProjectEditorViewModel(store: ProjectStore(fileURL: fixture.projectsFile), directoryExists: { _ in true })
+        var draft = ProjectDraft(name: "Notes", rootPath: fixture.root.path, color: .pink, layout: ProjectLayout(root: .split(direction: .horizontal, children: [
+            .pane(.terminal(tabs: [ProjectTab(workingDirectory: ".")])), .pane(ProjectPane(kind: .gitStatus)),
+        ])))
+        let tab = ProjectEditorField.tabDirectory(slot: 0, tab: 0), repository = ProjectEditorField.repository(slot: 1)
+        draft.captureNotes = [tab: "tab", repository: "repository"]
+        model.requestNavigation(.newDraft(draft))
+
+        model.selectSlot(0)
+        model.setTabDirectory(0, ".")
+        model.selectSlot(1)
+        model.setRepositoryPath("")
+        #expect(model.draft?.captureNotes == [tab: "tab", repository: "repository"])
+
+        #expect(model.applyChosenDirectory(fixture.root, tab: nil))
+        #expect(model.draft?.captureNotes == [tab: "tab"])
+        model.selectSlot(0)
+        #expect(model.applyChosenDirectory(fixture.root, tab: 0))
+        #expect(model.draft?.captureNotes == [:])
     }
 
     @Test func aHandedInDraftWithAPlaceholderRootCannotBeSavedUntilItIsChosen() throws {

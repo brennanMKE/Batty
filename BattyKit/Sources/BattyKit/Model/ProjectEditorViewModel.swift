@@ -262,14 +262,14 @@ final class ProjectEditorViewModel {
 
     var listEntries: [ProjectEditorListEntry] {
         var entries = store.projects.map {
-            ProjectEditorListEntry(id: $0.id, name: $0.name, path: Self.abbreviated($0.rootPath), color: $0.color, symbol: $0.symbol, isUnsavedNew: false, isShared: $0.isShared, customColorHex: $0.customColorHex, customSymbolName: $0.customSymbolName)
+            ProjectEditorListEntry(id: $0.id, name: $0.name, path: $0.displayFolder(homeDirectory: NSHomeDirectory()), color: $0.color, symbol: $0.symbol, isUnsavedNew: false, isShared: $0.isShared, customColorHex: $0.customColorHex, customSymbolName: $0.customSymbolName)
         }
         if let draft, isNewDraft {
             let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
             entries.append(ProjectEditorListEntry(
                 id: draft.id,
                 name: name.isEmpty ? Self.untitledName : name,
-                path: Self.abbreviated(ProjectDraft.normalizedRoot(draft.rootPath)),
+                path: draft.makeProject().displayFolder(homeDirectory: NSHomeDirectory()),
                 color: draft.color,
                 symbol: draft.symbol,
                 isUnsavedNew: true,
@@ -471,6 +471,8 @@ final class ProjectEditorViewModel {
         return remoteServers().contains { $0.pin == remote.serverKeyHash }
     }
 
+    var hasLocalFolder: Bool { draft.map { !ProjectDraft.normalizedRoot($0.rootPath).isEmpty } ?? false }
+
     var recentRemoteFolderChoices: [String] {
         guard let pin = draft?.remote?.serverKeyHash else { return [] }
         return recentRemoteFolders(pin)
@@ -490,6 +492,7 @@ final class ProjectEditorViewModel {
         }
         guard current.remote?.serverKeyHash != pin else { return }
         let name = remoteServers().first { $0.pin == pin }?.name ?? current.remote?.serverName ?? ""
+        current.dropPlaceholderRoot()
         if var remote = current.remote {
             remote.serverKeyHash = pin
             remote.serverName = name
@@ -508,6 +511,17 @@ final class ProjectEditorViewModel {
     func setRemoteRoot(_ path: String) {
         guard draft?.remote != nil, draft?.remote?.rootPath != path else { return }
         draft?.remote?.rootPath = path
+    }
+
+    /// A folder from the recent folders menu. Without a folder on this Mac it
+    /// also names a Project that has no name of its own yet.
+    func chooseRecentRemoteFolder(_ path: String) {
+        setRemoteRoot(path)
+        guard let current = draft, current.remote != nil, ProjectDraft.normalizedRoot(current.rootPath).isEmpty,
+              nameIsAutoSuggested || Self.isUntitled(current.name),
+              let name = SessionProjectCapture.nameForRemoteFolder(path, serverHome: nil) else { return }
+        draft?.name = name
+        nameIsAutoSuggested = true
     }
 
     func setOpensOn(_ value: ProjectOpensOn) {
@@ -754,13 +768,19 @@ final class ProjectEditorViewModel {
 
     // MARK: - Header edits
 
+    // SwiftUI's TextField calls its setter with the same text when it loses
+    // focus. That is not an edit, so the setters behind a field ignore it
+    // where a write does more than set the value.
+
     func setName(_ name: String) {
-        if name != draft?.name { nameIsAutoSuggested = false }
+        guard draft?.name != name else { return }
+        nameIsAutoSuggested = false
         draft?.name = name
         saveError = nil
     }
 
     func setRootPath(_ path: String) {
+        guard draft?.rootPath != path else { return }
         draft?.rootPath = path
         draft?.rootNeedsChoosing = false
         draft?.captureNotes = [:]
@@ -895,7 +915,8 @@ final class ProjectEditorViewModel {
     /// (`SaveSessionAsProject.copy(of:into:store:)`). Name, color, the run
     /// toggle and the background stay.
     /// Asks first (`.needsConfirmation`) when that would discard configured
-    /// Tabs, commands or views. An empty root takes the Session's folder.
+    /// Tabs, commands or views. A relative root takes the Session's folder, and
+    /// so does an empty one unless the result has a Remote.
     @discardableResult
     func copyFromCurrentSession(confirmDiscard: Bool = false) -> ProjectCopyOutcome {
         guard let current = draft else { return .noSession }
@@ -913,7 +934,10 @@ final class ProjectEditorViewModel {
         edited.captureNotes[.remoteServer] = copy.remoteNote
         edited.captureOrigins = copy.capture.origins
         edited.sessionSource = nil
-        if !ProjectDraft.normalizedRoot(current.rootPath).hasPrefix("/") {
+        let root = ProjectDraft.normalizedRoot(current.rootPath)
+        if root.isEmpty, (copy.remote ?? current.remote) != nil {
+            edited.rootNeedsChoosing = false
+        } else if !root.hasPrefix("/") {
             edited.rootPath = copy.capture.rootPath
             edited.rootNeedsChoosing = copy.capture.rootIsFallback
         }
@@ -921,6 +945,7 @@ final class ProjectEditorViewModel {
             if current.remote == nil { edited.opensOn = .remote }
             edited.remote = remote
         }
+        if edited.remote != nil { edited.dropPlaceholderRoot() }
         draft = edited
         layoutReplaced()
         return .applied
@@ -973,6 +998,7 @@ final class ProjectEditorViewModel {
 
     func setTabTitle(_ index: Int, _ title: String) { updateTab(index) { $0.title = title } }
     func setTabDirectory(_ index: Int, _ path: String) {
+        guard let tabs = selectedPane?.tabs, tabs.indices.contains(index), tabs[index].workingDirectory != path else { return }
         draft?.captureNotes[.tabDirectory(slot: selectedSlot, tab: index)] = nil
         updateTab(index) { $0.workingDirectory = path }
     }
@@ -1000,6 +1026,7 @@ final class ProjectEditorViewModel {
     }
 
     func setRepositoryPath(_ path: String) {
+        guard (selectedPane?.repositoryPath ?? "") != path else { return }
         draft?.captureNotes[.repository(slot: selectedSlot)] = nil
         updateSelectedPane { pane in
             guard pane.kind == .gitStatus else { return }
@@ -1030,6 +1057,8 @@ final class ProjectEditorViewModel {
             return false
         }
         saveError = nil
+        // Choosing the same folder is still a choice.
+        draft?.captureNotes[tab.map { .tabDirectory(slot: selectedSlot, tab: $0) } ?? .repository(slot: selectedSlot)] = nil
         if let tab { setTabDirectory(tab, relative) } else { setRepositoryPath(relative) }
         return true
     }

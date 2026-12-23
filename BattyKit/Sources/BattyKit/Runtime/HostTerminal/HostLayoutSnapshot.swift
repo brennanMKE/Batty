@@ -1117,6 +1117,7 @@ enum HostLayoutRestorer {
     static func liveViewContent(_ spec: ViewSpec, tabLookup: @escaping (UUID) -> TabRuntime?) -> (any PaneContentLifecycle)? {
         switch spec {
         case .gitStatus(let path):
+            if path == Project.noLocalFolderPath { return MissingFolderGitStatusSource.content(path: path) }
             return GitStatusPaneContent(directoryPath: path)
         case .processStatus(let target, let pinnedIdentity):
             return ProcessStatusPaneContent(target: target, restoredPin: .init(identity: pinnedIdentity), tabLookup: tabLookup)

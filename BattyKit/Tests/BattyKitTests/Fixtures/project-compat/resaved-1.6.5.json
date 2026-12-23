@@ -1,0 +1,129 @@
+{
+  "projects" : [
+    {
+      "approvedCommandsHash" : "43c26ca8c179571e5317525c9b0d22d91bcf1007497d1bc036b02d95461937a9",
+      "background" : {
+        "fit" : "cover",
+        "imageOpacity" : 1,
+        "opacityAffectsCells" : false,
+        "position" : "center",
+        "terminalOpacity" : 0.5
+      },
+      "color" : 5,
+      "id" : "10900000-0000-4000-8000-000000000001",
+      "isShared" : true,
+      "lastOpenedAt" : "2026-09-21T14:13:20.000Z",
+      "layout" : {
+        "focusedSlot" : 1,
+        "root" : {
+          "children" : [
+            {
+              "pane" : {
+                "kind" : "terminal",
+                "tabs" : [
+                  {
+                    "startupCommand" : "make watch",
+                    "title" : "Build",
+                    "workingDirectory" : "app"
+                  },
+                  {
+                    "workingDirectory" : "docs"
+                  }
+                ]
+              },
+              "type" : "pane"
+            },
+            {
+              "pane" : {
+                "kind" : "git-status",
+                "repositoryPath" : "app",
+                "tabs" : [
+
+                ]
+              },
+              "type" : "pane"
+            }
+          ],
+          "direction" : "horizontal",
+          "type" : "split"
+        },
+        "splitFractions" : [
+          [
+            0.7,
+            0.3
+          ]
+        ]
+      },
+      "modifiedAt" : "2026-11-18T11:06:40.000Z",
+      "name" : "Notes",
+      "notificationsMuted" : true,
+      "opensOn" : "remote",
+      "paneListExpanded" : true,
+      "remote" : {
+        "rootPath" : "~\/Developer\/notes",
+        "serverKeyHash" : "aa11aa11aa11",
+        "serverName" : "gordon"
+      },
+      "rootPath" : "\/no-local-folder",
+      "runStartupCommandsOnOpen" : true,
+      "symbol" : "hammer",
+      "theme" : {
+        "dark" : "Dracula"
+      }
+    },
+    {
+      "color" : 5,
+      "id" : "10900000-0000-4000-8000-000000000002",
+      "lastOpenedAt" : "2026-11-06T21:20:00.000Z",
+      "layout" : {
+        "root" : {
+          "pane" : {
+            "kind" : "terminal",
+            "tabs" : [
+              {
+                "startupCommand" : "npm run dev",
+                "title" : "Dev",
+                "workingDirectory" : "web"
+              }
+            ]
+          },
+          "type" : "pane"
+        }
+      },
+      "modifiedAt" : "2026-09-21T14:16:40.000Z",
+      "name" : "Site",
+      "rootPath" : "\/Users\/test\/Code\/site",
+      "runStartupCommandsOnOpen" : false,
+      "symbol" : "chip"
+    },
+    {
+      "color" : 6,
+      "id" : "10900000-0000-4000-8000-000000000003",
+      "isShared" : true,
+      "layout" : {
+        "root" : {
+          "pane" : {
+            "kind" : "terminal",
+            "tabs" : [
+              {
+                "workingDirectory" : "server"
+              }
+            ]
+          },
+          "type" : "pane"
+        }
+      },
+      "modifiedAt" : "2026-09-21T14:18:20.000Z",
+      "name" : "Api",
+      "remote" : {
+        "rootPath" : "\/srv\/api",
+        "serverKeyHash" : "aa11aa11aa11",
+        "serverName" : "gordon"
+      },
+      "rootPath" : "\/Users\/test\/Code\/api",
+      "runStartupCommandsOnOpen" : false,
+      "symbol" : "chip"
+    }
+  ],
+  "version" : 1
+}

@@ -19,6 +19,7 @@ enum ProjectWriteBuilder {
         if let name = request.name {
             project.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        if request.clearRoot == true { project.rootPath = "" }
         if let root = request.rootPath {
             guard root.hasPrefix("/") else { throw ProjectWriteError("path: must be an absolute path") }
             project.rootPath = Project.standardizedRoot(root)
@@ -70,7 +71,7 @@ enum ProjectWriteBuilder {
     /// The remote fields, as the Project Editor applies them. `server` is
     /// the paired server `request.remoteServer` matched. A request without remote
     /// fields returns `project` unchanged.
-    static func applyRemote(_ request: ProjectWriteRequest, server: RemoteServerRef?, to project: Project, creating: Bool, home: String) throws(ProjectWriteError) -> Project {
+    static func applyRemote(_ request: ProjectWriteRequest, server: RemoteServerRef?, to project: Project, home: String) throws(ProjectWriteError) -> Project {
         guard request.hasRemoteFields else { return project }
         var project = project
         if request.clearRemote == true {
@@ -101,9 +102,6 @@ enum ProjectWriteBuilder {
                 guard project.remote != nil else { throw ProjectWriteError("opens-on: remote needs --remote; the Project has no remote") }
                 project.opensOn = .remote
             }
-        }
-        if creating, project.rootPath.isEmpty, project.opensRemotely, let here = project.remote?.rootPathOnThisMac(home: home) {
-            project.rootPath = here
         }
         return project
     }

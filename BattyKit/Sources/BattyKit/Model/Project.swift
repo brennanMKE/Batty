@@ -589,8 +589,10 @@ public enum ProjectOpensOn: String, Codable, Sendable {
 public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var id: UUID
     public var name: String
-    /// Absolute and lexically standardized. A non-absolute value is rejected
-    /// at decode and resolves no paths.
+    /// The folder on this Mac, absolute and lexically standardized, or `""`
+    /// when the Project has none, as one that opens on a server need not.
+    /// A relative value is rejected at decode and resolves no paths. Only
+    /// `storedRootPath` may be written to a file or a sync record.
     public var rootPath: String
     /// The legacy palette color: the exact entry that was picked, or the
     /// entry nearest `customColorHex`. Always written, so older Batty
@@ -666,7 +668,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         let resolvedSymbol = ProjectAppearance.resolve(symbol: symbol, customName: customSymbolName)
         self.id = id
         self.name = name
-        self.rootPath = Project.standardizedRoot(rootPath)
+        self.rootPath = Project.localRoot(fromStored: rootPath)
         self.color = resolvedColor.color
         self.customColorHex = resolvedColor.customHex
         self.symbol = resolvedSymbol.symbol
@@ -684,6 +686,31 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.paneListExpanded = paneListExpanded
         self.remote = remote
         self.opensOn = remote == nil ? .thisMac : opensOn
+    }
+
+    /// What `rootPath` is written as when there is no folder on this Mac.
+    /// Batty 1.6.5 and older leave a Project whose folder is empty or relative
+    /// out of the list, and their next save erases it. They keep this one as
+    /// a missing folder and write it back. It can't be a real folder by
+    /// accident, because the root of a macOS system volume is read-only.
+    /// Never shown, and never changed: Projects are stored with it.
+    public nonisolated static let noLocalFolderPath = "/no-local-folder"
+
+    public var hasLocalFolder: Bool { !rootPath.isEmpty }
+
+    /// `rootPath` as files, iCloud and approvals hold it: never empty.
+    public var storedRootPath: String { rootPath.isEmpty ? Project.noLocalFolderPath : rootPath }
+
+    /// The folder a list shows: the one on this Mac with the home folder as
+    /// `~`, or without one the server's, as in `gordon:~/Developer/app`.
+    public func displayFolder(homeDirectory: String) -> String {
+        if hasLocalFolder { return ProjectPickerModel.abbreviate(path: rootPath, homeDirectory: homeDirectory) }
+        return remote.map { "\($0.serverName):\($0.rootPath)" } ?? ""
+    }
+
+    static func localRoot(fromStored path: String) -> String {
+        let standardized = standardizedRoot(path)
+        return standardized == noLocalFolderPath ? "" : standardized
     }
 
     /// Opens with its terminals on `remote`'s server.
@@ -790,7 +817,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(name, forKey: .name)
-        try c.encode(rootPath, forKey: .rootPath)
+        try c.encode(storedRootPath, forKey: .rootPath)
         try c.encode(color, forKey: .color)
         try c.encodeIfPresent(customColorHex, forKey: .customColor)
         try c.encode(symbol, forKey: .symbol)
@@ -814,11 +841,11 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        let decodedRoot = try c.decode(String.self, forKey: .rootPath)
-        guard decodedRoot.hasPrefix("/") else {
+        let decodedRoot = try c.decodeIfPresent(String.self, forKey: .rootPath) ?? ""
+        guard decodedRoot.isEmpty || decodedRoot.hasPrefix("/") else {
             throw DecodingError.dataCorruptedError(forKey: .rootPath, in: c, debugDescription: "rootPath must be absolute")
         }
-        rootPath = Project.standardizedRoot(decodedRoot)
+        rootPath = Project.localRoot(fromStored: decodedRoot)
         if let raw = try? c.decodeIfPresent(Int.self, forKey: .color), let decoded = SessionColor(rawValue: raw) {
             color = decoded
         } else {

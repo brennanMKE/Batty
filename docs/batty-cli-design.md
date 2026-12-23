@@ -295,12 +295,18 @@ every paired server (an id on two servers is an error naming them).
   the remote and sets `this-mac`, as choosing None in the Project Editor does.
   A first remote without `--remote-root` takes `--path` written `~`-relative;
   changing the server keeps the folder; `--opens-on` defaults to `this-mac`.
-  `create` may leave out `--path` when all three of `--remote`, `--remote-root`
-  and `--opens-on remote` are given: the local root is then the remote folder
-  read on this Mac, a warning if it's missing. `project list --json` and the
+  `create` may leave out `--path` when both `--remote` and `--remote-root` are
+  given, whatever `--opens-on` says: the Project then names no folder on this
+  Mac (#1090). `edit --no-path` clears the folder; it excludes `--path`, needs
+  a remote (else exit `4`, `path: Choose the Project's root folder.`), and an
+  app that predates it is reported as `this Batty ignored --no-path; update
+  Batty`, exit `1`. `rootPath` in JSON is then `""`, never the stored form, and
+  the text list shows `gordon:~/Developer/app`. `project open` never asks for a
+  folder: it exits `4` and names `project edit --path`. A `--path` that doesn't
+  exist is a warning, not an error. `project list --json` and the
   create/edit `--json` reply carry `remote {server, pin, rootPath}` and
   `opensOn` only in a build with the flag and only for a Project with a remote;
-  the text output doesn't change. The one exception: a create/edit reply to a
+  otherwise the text output doesn't change. The one exception: a create/edit reply to a
   request that used any of the four options always carries `opensOn`
   (`this-mac` when the Project has no remote), and when it is missing the CLI
   exits `1` with `this Batty ignored --<option>; update Batty`, naming the first

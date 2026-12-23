@@ -3,7 +3,7 @@
 import Foundation
 
 /// A local Git Status Pane whose folder isn't on this Mac: a remote
-/// Project opened where its folder is missing. Reports the folder as missing
+/// Project opened where its folder is missing, or that names none. Reports the folder as missing
 /// and nothing else.
 @MainActor
 final class MissingFolderGitStatusSource: GitStatusSource {
@@ -11,6 +11,13 @@ final class MissingFolderGitStatusSource: GitStatusSource {
     private var onState: (@MainActor (GitStatusPaneState) -> Void)?
     private var isPaused = true
     private var isStopped = false
+
+    /// A Pane for `path`, which is `Project.noLocalFolderPath` when the Project
+    /// names no folder on this Mac. Not an empty path: a Pane with one takes
+    /// the first folder a Tab reports.
+    static func content(path: String) -> GitStatusPaneContent {
+        GitStatusPaneContent(directoryPath: path, source: MissingFolderGitStatusSource(path: (path as NSString).abbreviatingWithTildeInPath))
+    }
 
     init(path: String) {
         missingPath = path

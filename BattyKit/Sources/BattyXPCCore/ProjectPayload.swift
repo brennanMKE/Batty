@@ -6,7 +6,7 @@ import Foundation
 /// other payload in this module.
 
 /// One saved Project as `batty project list` shows it. `rootPath` is the
-/// absolute path as stored; the human-readable listing abbreviates the home
+/// absolute path on this Mac, or empty for a Project that names none; the human-readable listing abbreviates the home
 /// directory to `~` on the CLI side, `--json` keeps it absolute. `look` is
 /// nil from an app older than the field, so `--json` then omits it.
 public nonisolated struct ProjectListEntry: Codable, Sendable, Equatable {
@@ -219,6 +219,9 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
     public var target: String?
     public var name: String?
     public var rootPath: String?
+    /// `--no-path`: the Project names no folder on this Mac. Optional so an
+    /// older app still decodes the request, and one without it keeps its bytes.
+    public var clearRoot: Bool?
     public var color: String?
     public var colorHex: String?
     public var symbol: String?
@@ -251,7 +254,7 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
     public static let timeoutSeconds = 90
 
     public init(
-        target: String? = nil, name: String? = nil, rootPath: String? = nil,
+        target: String? = nil, name: String? = nil, rootPath: String? = nil, clearRoot: Bool? = nil,
         color: String? = nil, colorHex: String? = nil, symbol: String? = nil, symbolName: String? = nil,
         themeDark: String? = nil, themeLight: String? = nil, clearTheme: Bool = false,
         layout: LayoutSource? = nil, background: BackgroundChoice? = nil,
@@ -263,6 +266,7 @@ public nonisolated struct ProjectWriteRequest: Codable, Sendable, Equatable {
         self.target = target
         self.name = name
         self.rootPath = rootPath
+        self.clearRoot = clearRoot
         self.color = color
         self.colorHex = colorHex
         self.symbol = symbol

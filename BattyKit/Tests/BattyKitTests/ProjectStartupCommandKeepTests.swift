@@ -745,6 +745,38 @@ struct ProjectStartupCommandKeepTests {
         #expect(tabs(session).map(\.projectStartupCommand) == [nil, "make root"])
     }
 
+    /// With no folder on this Mac a local Tab's folder is unknown. It must not
+    /// become the root, which would make it look like the third saved Tab.
+    @Test func restoredCommandsSettleWithoutAFolder() throws {
+        let f = try RemoteProjectFixture(plainSession: true)
+        defer { f.tearDown() }
+        var project = f.project
+        project.rootPath = ""
+        project.remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+        project.layout = layout([
+            ProjectTab(workingDirectory: "web", startupCommand: "make web"), ProjectTab(workingDirectory: "src", startupCommand: "make src"),
+            ProjectTab(startupCommand: "make root"),
+        ])
+        try f.store.projectStore.upsert(project)
+        func remote(_ folder: String) -> TabRuntime {
+            let tab = TabRuntime(remote: RemoteTabSpec(
+                server: RemoteServerRef(pin: "aa11", name: "gordon"),
+                request: .create(workingDirectory: nil, command: nil, labels: [:], tags: []), channel: FakeRemoteChannel(), clock: TestClock()))
+            tab.applyReportedWorkingDirectory(folder)
+            return tab
+        }
+        let session = try #require(f.store.windows.first?.sessions.first)
+        let pane = PaneRuntime(tabs: [remote("/srv/app/web"), TabRuntime(workingDirectory: f.base.path, hostBridgeFactory: .disabled), remote("/srv/app")])
+        session.tree.root = .leaf(pane)
+        session.tree.focusedPaneID = pane.id
+        session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        forgetCommandsAndPlaces(session)
+        for (index, tab) in tabs(session).enumerated() { tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: 0, tab: index, value: nil) }
+        f.store.settleRestoredStartupCommands(of: session, from: project)
+        #expect(tabs(session).map(\.projectStartupCommand) == ["make web", "make src", "make root"])
+        #expect(tabs(session).allSatisfy { $0.startupCommandRecord == .sure })
+    }
+
     // MARK: - Approvals
 
     private func approved(_ f: ProjectBackgroundFixture) throws -> (AppStateStore, SessionRuntime) {

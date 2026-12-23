@@ -35,12 +35,14 @@ enum ProjectServerChoice {
 
     /// The Project's saved folder on its own server; on another server, the
     /// Project's root written `~`-relative, or absolute outside this Mac's
-    /// home. `~` is never expanded.
+    /// home. Without a root here it is the saved Remote folder, else `~`.
+    /// `~` is never expanded.
     static func remote(for project: Project, on server: RemoteServerRef, home: String = NSHomeDirectory()) -> ProjectRemote {
         if let saved = project.remote, saved.serverKeyHash == server.pin {
             return ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: saved.rootPath)
         }
-        let root = RemoteCreateRule.nonEmpty(RemoteFolderPrefill.folder(forLocalPath: project.rootPath, home: home)) ?? "~"
+        let root = RemoteCreateRule.nonEmpty(RemoteFolderPrefill.folder(forLocalPath: project.rootPath, home: home))
+            ?? RemoteCreateRule.nonEmpty(project.remote?.rootPath) ?? "~"
         return ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: root)
     }
 }
