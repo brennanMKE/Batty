@@ -66,6 +66,30 @@ nonisolated enum MCPErrorCode {
     static let invalidParams = -32602
 }
 
+/// What a refusal needs from a message too deep for `MCPJSONValue`, whose decoding recurses.
+private nonisolated struct MCPDeepMessage: Decodable {
+    /// `.null` when it is neither a number nor a string.
+    let id: MCPJSONValue
+    /// It has a method and no `id`, so JSON-RPC forbids an answer.
+    let isNotification: Bool
+
+    private enum CodingKeys: String, CodingKey { case id, method }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let number = try? container.decode(Int.self, forKey: .id) {
+            id = .int(number)
+        } else if let number = try? container.decode(Double.self, forKey: .id) {
+            id = .double(number)
+        } else if let text = try? container.decode(String.self, forKey: .id) {
+            id = .string(text)
+        } else {
+            id = .null
+        }
+        isNotification = !container.contains(.id) && (try? container.decode(String.self, forKey: .method)) != nil
+    }
+}
+
 /// A stdio MCP server: newline-delimited JSON-RPC 2.0, one message per line.
 /// Nothing but protocol messages is ever written to `output`.
 actor MCPServer {
@@ -121,6 +145,21 @@ actor MCPServer {
 
     private func handle(line: Data, output: FileHandle) {
         guard line.contains(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D }) else { return }
+        // JSONDecoder also reads UTF-16, which the nesting scan can't. UTF-8 JSON has no zero byte.
+        guard !line.contains(0) else {
+            send(error: MCPErrorCode.parseError, message: "Parse error", id: .null, output: output)
+            return
+        }
+        guard !JSONNesting.exceeds(JSONNesting.agentLimit, in: line) else {
+            // Nil when it isn't an object, or is too deep for Foundation's parser too.
+            let message = try? JSONDecoder().decode(MCPDeepMessage.self, from: line)
+            if message?.isNotification == true {
+                logger.error("mcp notification ignored: nested too deeply")
+                return
+            }
+            send(error: MCPErrorCode.invalidRequest, message: "Message is nested too deeply", id: message?.id ?? .null, output: output)
+            return
+        }
         guard let message = try? JSONDecoder().decode(MCPJSONValue.self, from: line) else {
             send(error: MCPErrorCode.parseError, message: "Parse error", id: .null, output: output)
             return
@@ -377,7 +416,9 @@ actor MCPServer {
             .joined(separator: "\n")
         if hint.isEmpty { return stdout.isEmpty ? [] : [stdout] }
         if stdout.isEmpty { return [stderr] }
-        guard case var .object(fields)? = try? JSONDecoder().decode(MCPJSONValue.self, from: Data(stdout.utf8)),
+        let reply = Data(stdout.utf8)
+        guard !JSONNesting.exceeds(JSONNesting.agentLimit, in: reply),
+              case var .object(fields)? = try? JSONDecoder().decode(MCPJSONValue.self, from: reply),
               fields["hint"] == nil
         else { return [stdout, stderr] }
         fields["hint"] = .string(hint)

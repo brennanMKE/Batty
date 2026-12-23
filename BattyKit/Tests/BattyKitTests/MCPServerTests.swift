@@ -359,6 +359,11 @@ nonisolated struct MCPServerTests {
         #expect(MCPServer.waitResultTexts(stdout: "not json", stderr: "batty: command exited 2\n") == ["not json", "batty: command exited 2\n"])
     }
 
+    @Test func waitResultWithDeeplyNestedStdoutKeepsBothItems() {
+        let stdout = #"{"a":"# + String(repeating: "[", count: 64) + String(repeating: "]", count: 64) + "}"
+        #expect(MCPServer.waitResultTexts(stdout: stdout, stderr: "batty: command exited 2\n") == [stdout, "batty: command exited 2\n"])
+    }
+
     @Test func waitResultKeepsAnExistingHintKey() {
         let stdout = #"{"hint":"original","waitResult":"exited"}"#
         #expect(MCPServer.waitResultTexts(stdout: stdout, stderr: "batty: command exited 2\n") == [stdout, "batty: command exited 2\n"])
@@ -463,6 +468,107 @@ nonisolated struct MCPServerTests {
         try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
             harness.send("{not json")
             let reply = try await harness.reply("malformed line")
+            #expect(reply["error"]?["code"] == .int(-32700))
+            #expect(reply["id"] == .null)
+        }
+    }
+
+    /// A `notify` call of `levels` levels in all; the message, `params` and `arguments` are three.
+    private static func nestedCall(_ levels: Int, objects: Bool = false, id: String = "1") -> String {
+        let inner = levels - 3
+        let value = objects
+            ? String(repeating: #"{"":"#, count: inner) + "1" + String(repeating: "}", count: inner)
+            : String(repeating: "[", count: inner) + String(repeating: "]", count: inner)
+        return #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"name":"notify","arguments":{"title":\#(value)}}}"#
+    }
+
+    @Test(arguments: [65, 400, 8_000], [false, true])
+    func aDeeplyNestedLineIsRefusedAndTheServerGoesOn(_ levels: Int, objects: Bool) async throws {
+        let runner = ScriptedRunner(result: Self.ok)
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(Self.nestedCall(levels, objects: objects))
+            let refusal = try await harness.reply("nested call")
+            #expect(refusal["error"]?["code"] == .int(-32600))
+            #expect(refusal["error"]?["message"] == .string("Message is nested too deeply"))
+            harness.send(#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#)
+            let ping = try await harness.reply("ping (id 2)")
+            #expect(ping["id"] == .int(2))
+            #expect(ping["result"] == .object([:]))
+        }
+        #expect(runner.calls.withLock { $0 }.isEmpty)
+    }
+
+    @Test func theRefusalCarriesTheRequestsID() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            harness.send(Self.nestedCall(400, id: "41"))
+            let number = try await harness.reply("nested call (id 41)")
+            #expect(number["id"] == .int(41))
+            harness.send(Self.nestedCall(400, id: #""call-7""#))
+            let string = try await harness.reply("nested call (id call-7)")
+            #expect(string["id"] == .string("call-7"))
+        }
+    }
+
+    @Test func aDeepNotificationGetsNoReply() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            for levels in [100, 400] {
+                let value = String(repeating: "[", count: levels) + String(repeating: "]", count: levels)
+                harness.send(#"{"jsonrpc":"2.0","method":"notifications/progress","params":\#(value)}"#)
+            }
+            harness.send(#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#)
+            let first = try await harness.reply("ping (id 2)")
+            #expect(first["id"] == .int(2))
+            #expect(first["result"] == .object([:]))
+        }
+    }
+
+    @Test(arguments: ["null", "true", "[1]"])
+    func aDeepMessageWithAnUnusableIDIsAnsweredWithANullID(_ id: String) async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            harness.send(Self.nestedCall(100, id: id))
+            let reply = try await harness.reply("nested call")
+            #expect(reply["error"]?["code"] == .int(-32600))
+            #expect(reply["id"] == .null)
+        }
+    }
+
+    @Test func aDeepMessageThatIsNoRequestIsAnsweredWithANullID() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            let value = String(repeating: "[", count: 100) + String(repeating: "]", count: 100)
+            for line in [value, #"{"jsonrpc":"2.0","params":\#(value)}"#] {
+                harness.send(line)
+                let reply = try await harness.reply("deep message without a method")
+                #expect(reply["error"]?["code"] == .int(-32600))
+                #expect(reply["id"] == .null)
+            }
+        }
+    }
+
+    @Test func theRefusalHasNoIDWhenItCannotBeRead() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            harness.send(Self.nestedCall(8_000, id: "41"))
+            let reply = try await harness.reply("nested call")
+            #expect(reply["error"]?["code"] == .int(-32600))
+            #expect(reply["id"] == .null)
+        }
+    }
+
+    @Test func aMessageAtTheNestingLimitIsRead() async throws {
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            // The message itself is one level.
+            let params = String(repeating: "[", count: 63) + String(repeating: "]", count: 63)
+            harness.send(#"{"jsonrpc":"2.0","id":3,"method":"ping","params":\#(params)}"#)
+            let reply = try await harness.reply("ping (id 3)")
+            #expect(reply["id"] == .int(3))
+            #expect(reply["result"] == .object([:]))
+        }
+    }
+
+    @Test func aLineInUTF16IsAParseError() async throws {
+        let ping = try #require(#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#.data(using: .utf16LittleEndian))
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok)) { harness in
+            harness.sendRaw(ping + [0x0A])
+            let reply = try await harness.reply("UTF-16 ping")
             #expect(reply["error"]?["code"] == .int(-32700))
             #expect(reply["id"] == .null)
         }

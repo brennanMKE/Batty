@@ -1,5 +1,6 @@
 // ChannelJSON.swift
 
+import BattyXPCCore
 import Foundation
 
 /// Any JSON value. Bytes from the other computer come in through `parse` only, which limits
@@ -19,44 +20,14 @@ public nonisolated indirect enum ChannelJSON: Codable, Sendable, Equatable {
 
     public static func parse(_ data: Data, maxDepth: Int) throws(ParseError) -> ChannelJSON {
         guard data.count <= ChannelLimits.maxBytes else { throw .tooBig }
-        // JSONDecoder also reads UTF-16 and UTF-32, which the byte scan below can't.
+        // JSONDecoder also reads UTF-16 and UTF-32, which the nesting scan can't.
         guard !data.contains(0), String(validating: data, as: UTF8.self) != nil else { throw .notUTF8 }
-        guard isNested(data, atMost: maxDepth) else { throw .tooDeep }
+        guard !JSONNesting.exceeds(maxDepth, in: data) else { throw .tooDeep }
         do {
             return try JSONDecoder().decode(ChannelJSON.self, from: data)
         } catch {
             throw .notJSON
         }
-    }
-
-    private static func isNested(_ data: Data, atMost maxDepth: Int) -> Bool {
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for byte in data {
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if byte == UInt8(ascii: "\\") {
-                    escaped = true
-                } else if byte == UInt8(ascii: "\"") {
-                    inString = false
-                }
-                continue
-            }
-            switch byte {
-            case UInt8(ascii: "\""):
-                inString = true
-            case UInt8(ascii: "["), UInt8(ascii: "{"):
-                depth += 1
-                if depth > maxDepth { return false }
-            case UInt8(ascii: "]"), UInt8(ascii: "}"):
-                depth -= 1
-            default:
-                break
-            }
-        }
-        return true
     }
 
     public init(from decoder: any Decoder) throws {

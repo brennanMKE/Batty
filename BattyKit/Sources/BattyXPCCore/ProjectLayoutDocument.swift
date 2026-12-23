@@ -178,6 +178,7 @@ public nonisolated struct ProjectLayoutDocument: Codable, Sendable, Equatable {
     }
 
     public static func parse(_ data: Data) throws(ProjectLayoutDocumentError) -> ProjectLayoutDocument {
+        guard !JSONNesting.exceeds(JSONNesting.agentLimit, in: data) else { throw .tooDeep }
         do {
             return try JSONDecoder().decode(ProjectLayoutDocument.self, from: data)
         } catch let error as ProjectLayoutDocumentError {
@@ -265,6 +266,7 @@ public nonisolated struct ProjectLayoutDocument: Codable, Sendable, Equatable {
 
 public nonisolated enum ProjectLayoutDocumentError: Error, Equatable, Sendable {
     case invalidJSON
+    case tooDeep
     case unknownKey(path: String, key: String)
     case wrongType(path: String)
     case missingKey(path: String)
@@ -278,6 +280,8 @@ public nonisolated enum ProjectLayoutDocumentError: Error, Equatable, Sendable {
         switch self {
         case .invalidJSON:
             "layout: not valid JSON"
+        case .tooDeep:
+            "layout: nested too deeply; the limit is \(JSONNesting.agentLimit) levels"
         case .unknownKey(let path, let key):
             "\(path == "layout" ? "" : "\(path).")\(key): unknown key"
         case .wrongType(let path):

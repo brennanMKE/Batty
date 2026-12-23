@@ -36,6 +36,9 @@
                 <li><strong>Batty's MCP server survives a NUL character.</strong> One in an agent's text ended the server and
                 all of the agent's Batty tools. That call is now refused. A tool call whose <code>batty</code> process was
                 killed is reported as an error instead of a success. (#1128)</li>
+                <li><strong>Batty's MCP server survives deeply nested JSON.</strong> A message with hundreds of lists or
+                objects inside each other ended the server and all of the agent's Batty tools. A message or a Project layout
+                with more than 64 levels is now refused. (#1194)</li>
                 <li><strong>An empty folder or command is refused.</strong> With an unset variable,
                 <code>batty new "$DIR"</code> opened the current folder, and <code>pane split --command ""</code> a bare
                 shell. These and the other path and command options now stop with exit code 64 and name the option.

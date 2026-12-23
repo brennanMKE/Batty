@@ -42,6 +42,39 @@ struct ProjectLayoutDocumentTests {
         #expect(inner == [.pane(.init(kind: "terminal")), .pane(.init(kind: "git-status"))])
     }
 
+    /// On 512 KB of stack, far less than the main threads that decode a layout in `batty` and the app.
+    private nonisolated func errorOnSmallStack(_ json: String) async -> ProjectLayoutDocumentError? {
+        await withCheckedContinuation { continuation in
+            let thread = Thread {
+                do throws(ProjectLayoutDocumentError) {
+                    _ = try ProjectLayoutDocument.parse(Data(json.utf8))
+                    continuation.resume(returning: nil)
+                } catch {
+                    continuation.resume(returning: error)
+                }
+            }
+            thread.stackSize = 512 * 1024
+            thread.start()
+        }
+    }
+
+    /// `splits` splits inside each other: two levels each, and two for the document and a Pane.
+    private nonisolated func nestedLayout(splits: Int) -> String {
+        #"{"root":"# + String(repeating: #"{"split":"vertical","children":[{"kind":"terminal"},"#, count: splits)
+            + #"{"kind":"terminal"}"# + String(repeating: "]}", count: splits) + "}"
+    }
+
+    @Test func aDeeplyNestedLayoutIsRefused() async {
+        for splits in [32, 200, 4_000] {
+            #expect(await errorOnSmallStack(nestedLayout(splits: splits)) == .tooDeep, "\(splits) splits")
+        }
+        #expect(ProjectLayoutDocumentError.tooDeep.message == "layout: nested too deeply; the limit is 64 levels")
+    }
+
+    @Test func aLayoutAtTheNestingLimitIsRead() async {
+        #expect(await errorOnSmallStack(nestedLayout(splits: 31)) == nil)
+    }
+
     @Test func rejectsAnUnknownKeyNamingItsPath() {
         let e = error(#"{"preset":"singlePane","panes":[{"kind":"terminal","tabs":[{"comand":"ls"}]}]}"#)
         #expect(e == .unknownKey(path: "panes[0].tabs[0]", key: "comand"))
