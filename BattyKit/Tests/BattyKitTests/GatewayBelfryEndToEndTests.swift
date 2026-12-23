@@ -95,6 +95,25 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
         return lock.withLock { scripts[id]?.outputOffset }
     }
 
+    /// As the shell provider: the end of the replay buffer, also of an ended terminal.
+    func outputTail(_ id: String, maxBytes: Int) async throws -> TerminalOutputTail {
+        try lock.withLock {
+            guard let info = list.first(where: { $0.id == id }), let script = scripts[id] else { throw PTYProviderError.notFound(id) }
+            let bytes = Data(script.replay.suffix(maxBytes))
+            return TerminalOutputTail(bytes: bytes, grid: script.grid, state: info.state, lastOutputAt: info.lastOutputAt, truncated: script.outputOffset > UInt64(bytes.count))
+        }
+    }
+
+    func terminalRecords(_ ids: [String]) async -> [String: TerminalRecord] {
+        lock.withLock {
+            var records: [String: TerminalRecord] = [:]
+            for info in list where ids.contains(info.id) {
+                records[info.id] = TerminalRecord(info, outputOffset: tracksOutputOffsets ? scripts[info.id]?.outputOffset : nil)
+            }
+            return records
+        }
+    }
+
     /// Refuses every later create as the provider's own ceiling.
     func refuseCreatesAtCapacity() {
         lock.withLock { refuseAtCapacity = true }
@@ -147,6 +166,7 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
     func attach(_ id: String, role: TerminalRole, for client: ClientIdentity) async throws -> any TerminalAttachment {
         let (attachment, demoted) = try lock.withLock { () -> (ScriptedTestAttachment, ScriptedTestAttachment?) in
             guard let script = scripts[id], list.contains(where: { $0.id == id }) else { throw PTYProviderError.notFound(id) }
+            if list.contains(where: { $0.id == id && $0.state != .running }) { throw PTYProviderError.conflict("terminal \(id) has exited") }
             let attachment = ScriptedTestAttachment(terminalID: id, role: role, replay: script.replay,
                                                     replayEndOffset: tracksOutputOffsets ? script.outputOffset : nil, grid: script.grid)
             guard role == .controller else { return (attachment, nil) }
@@ -660,6 +680,115 @@ nonisolated struct GatewayBelfryEndToEndTests {
         #expect(await attachment.detached.next() != nil)
         #expect(await harness.provider.terminals().map(\.state) == [.running])
         #expect(events.buffered.isEmpty)
+        await harness.shutdown()
+    }
+
+    @Test func theOutputOfAnEndedTerminalIsReadOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        let output = Data([0x1B, 0x5B, 0x33, 0x31, 0x6D]) + Data("failed\r\n".utf8) + Data([0xFF])
+        harness.provider.add("t1", creator: harness.creator, replay: output, outputOffset: 100)
+        #expect(await harness.call(.terminate(harness.target, id: "t1")) == .success(.done))
+        #expect(await harness.call(.rawOutput(harness.target, id: "t1", bytes: TerminalOutputRequest.maxBytes))
+            == .success(.rawOutput(GatewayRawOutput(bytes: output, truncated: true))))
+        if case .success(.terminalStatuses(let answers)) = await harness.call(.terminalStatuses(harness.target, ids: ["t1"])) {
+            #expect(answers.map(\.state) == [.exited])
+            #expect(answers.first?.record?.outputOffset == 100)
+        } else {
+            Issue.record("expected the terminal's status")
+        }
+        await harness.shutdown()
+    }
+
+    /// A Tab observing `t1` over the real gateway.
+    private struct ObservingTab {
+        let clock = TestClock()
+        let states = AsyncMailbox<RemoteTerminalSnapshot>()
+        let sink = RecordingRemoteSink()
+        let bridge: RemoteTerminalBridge
+
+        init(_ harness: EndToEndHarness) {
+            let states = states
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteServerRef(pin: harness.target.pin, name: "cameron"), request: .attach(terminalID: "t1", role: .observer),
+                                          channel: harness.client, clock: clock) { states.put($0) }
+            bridge.setSink(sink)
+            bridge.start()
+            bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        }
+
+        /// The connection once the Tab stops trying, each wait passed at once.
+        /// Reports that still say `leaving` are passed over first.
+        func settled(leaving: RemoteConnectionState? = nil) async -> RemoteConnectionState {
+            var last = leaving
+            while let connection = await states.next()?.connection {
+                if last == leaving, connection == leaving { continue }
+                defer { last = connection }
+                switch connection {
+                case .live, .unreachable, .stopped, .ended:
+                    return connection
+                case .reconnecting(let attempt) where attempt > 0 && connection != last:
+                    guard await clock.waitForSleepers(1) else { return connection }
+                    await clock.advance(by: .seconds(30))
+                case .connecting, .reconnecting:
+                    break
+                }
+            }
+            return bridge.snapshot.connection
+        }
+    }
+
+    @Test func observerOfATerminalThatEndedWhileAwaySaysSo() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        // The gateway learns that the server takes `since`.
+        guard case .success(.info) = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        harness.provider.add("t1", creator: harness.creator, replay: Data("hi".utf8), outputOffset: 2)
+        let tab = ObservingTab(harness)
+        #expect(await tab.settled() == .live(.observer))
+        let drawn = tab.sink.calls
+        let attachment = try #require(await harness.provider.attachments.next())
+        #expect(await harness.call(.terminate(harness.target, id: "t1")) == .success(.done))
+        await attachment.detach()
+        #expect(await tab.settled(leaving: .live(.observer)) == .ended(exitCode: 0))
+        await tab.bridge.pendingEndedOutput?.value
+        #expect(tab.bridge.snapshot.endedOutput == .complete)
+        #expect(tab.sink.calls == drawn, "nothing was missed")
+        #expect(harness.provider.attachments.buffered.isEmpty)
+        tab.bridge.close()
+        await harness.shutdown()
+    }
+
+    /// Nothing listens there.
+    private static let dead = GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: 1)
+
+    @Test func observerReconnectTriesTheServersOtherAddresses() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        try harness.folder.store().recordSuccess(pin: harness.serverIdentity.pin, address: Self.dead, at: EndToEndHarness.now)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("hi".utf8), outputOffset: 2)
+        let tab = ObservingTab(harness)
+        #expect(await tab.settled() == .live(.observer))
+        tab.bridge.close()
+        await harness.shutdown()
+    }
+
+    @Test func observerReconnectTriesTheServersOtherAddressesAfterANetworkChange() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("hi".utf8), outputOffset: 2)
+        let tab = ObservingTab(harness)
+        #expect(await tab.settled() == .live(.observer))
+        // Its look at who controls the terminal records the live address.
+        await tab.bridge.pendingControlLookup?.value
+        let attachment = try #require(await harness.provider.attachments.next())
+        tab.bridge.networkUnavailable()
+        await attachment.detach()
+        #expect(await tab.states.next { $0.connection == .unreachable } != nil)
+        try harness.folder.store().recordSuccess(pin: harness.serverIdentity.pin, address: Self.dead, at: EndToEndHarness.now)
+        tab.bridge.networkAvailable(trigger: .network)
+        #expect(await tab.settled() == .live(.observer))
+        #expect(await harness.provider.attachments.next() != nil)
+        tab.bridge.close()
         await harness.shutdown()
     }
 

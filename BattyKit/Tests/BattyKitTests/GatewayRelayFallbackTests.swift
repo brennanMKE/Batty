@@ -259,7 +259,7 @@ nonisolated extension GatewayRelayTests {
     }
 
     @Test(arguments: [
-        GatewayCall.info(target), .device(target), .terminals(target, labels: [:]), .output(target, id: "t1", lines: nil),
+        GatewayCall.info(target), .device(target), .terminals(target, labels: [:]), .output(target, id: "t1", lines: nil), .rawOutput(target, id: "t1", bytes: 1),
     ])
     func readOnlyCallTimeoutStillFallsBack(call: GatewayCall) async throws {
         let folder = PairedServerFolder()

@@ -62,6 +62,11 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var control: RemoteControlInfo? = nil
     /// Why the last Forget of an ended terminal failed; cleared by the next.
     var forgetError: GatewayCallError? = nil
+    /// What became of the last output of a terminal that ended while the Tab
+    /// was away; nil until known.
+    var endedOutput: RemoteEndedOutput? = nil
+    /// Why the server refused the last try, while the Tab keeps trying.
+    var refusal: String? = nil
     /// The last time another client took control from this Tab.
     var demotion: RemoteDemotion? = nil
     /// The last reconnect whose replay couldn't cover everything since the
@@ -117,6 +122,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// limit closes the gateway connection for every remote Tab.
     static let inputChunk = 256 * 1024
     static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
+    /// The waits before the second and third read of an ended terminal's output.
+    static let endedOutputRetries: [Duration] = [.seconds(1), .seconds(2)]
     static let reset = Data("\u{1B}c".utf8)
     /// The pinned libghostty-spm fork keeps at most this many bytes of live
     /// output for a surface not yet attached and drops the oldest
@@ -165,11 +172,23 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var requested = false
     private var begun = false
     private var closed = false
+    /// Closing forgets the terminal. For one that ended while the Tab was
+    /// away, only once its last output is drawn: the server's is the only copy.
     private var exitedAsController = false
     /// Forget removed the record, so closing sends no second forget.
     private var forgotten = false
     private var forgetError: GatewayCallError?
+    private var endedOutput: RemoteEndedOutput?
+    /// The role to forget by once the output is read, for a terminal that
+    /// ended while the Tab was away; nil for any other.
+    private var endedSavedRole: TerminalRole?
+    /// Its output is being read.
+    private var readsEndedOutput = false
+    /// A network or helper event came during that read.
+    private var readsEndedOutputAgain = false
     private var hasAttached = false
+    /// A reply went to the surface. A held one that was dropped didn't.
+    private var hasDrawn = false
     private var replayDone = false
     private var pendingReplay = Data()
     /// An observer's replay waiting for its surface to have `grid`, and the
@@ -191,6 +210,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var heldFallback: Task<Void, Never>?
     private var bytesSinceWait = 0
     private var failures = 0
+    /// The server's reason when it was reached and refused the last attach.
+    private var attachRefusal: String?
     /// A restored Tab asks the server before every attach until its first
     /// replay completes.
     private var restoring = false
@@ -307,6 +328,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     /// The attach in flight, so tests can await it.
     var pendingAttach: Task<Void, Never>? { lock.withLock { retryTask } }
+    /// The read of an ended terminal's last output, so tests can await it.
+    var pendingEndedOutput: Task<Void, Never>? {
+        lock.withLock { if case .ended = connection { retryTask } else { nil } }
+    }
     /// The who-controls lookup in flight, so tests can await it.
     var pendingControlLookup: Task<Void, Never>? { lock.withLock { controlLookup } }
     /// The fallback release of a held replay, so tests can await it.
@@ -383,7 +408,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
     }
 
     /// Under the lock: whether events of stream `generation` still apply.
@@ -906,20 +931,198 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// The terminal ended while Batty was closed, or while the Tab was
-    /// disconnected. The Tab stays on the ended sentence; closing it forgets
-    /// the record only if it was the controller.
-    private func endedWhileAway(exitCode: Int32, savedRole: TerminalRole) {
+    /// disconnected. The Tab stays on the ended sentence, and what it missed
+    /// is read from the server. `generation` is the stream whose failure told
+    /// of the end; nil when the list did.
+    private func endedWhileAway(exitCode: Int32, savedRole: TerminalRole, generation: Int? = nil) {
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
-            guard !closed else { return nil }
-            retryTask = nil
+            guard isCurrentLocked(generation) else { return nil }
+            retryTask?.cancel()
+            declinePendingLinkLocked()
+            streamHandle?.close()
+            streamHandle = nil
+            replayDone = false
+            dropHeldLocked()
             restoring = false
-            exitedAsController = savedRole == .controller
+            if takingControl {
+                takingControl = false
+                role = .observer
+            }
             connection = .ended(exitCode: exitCode)
+            endedSavedRole = savedRole
+            // Replaces the task that found the end, which does nothing more.
+            startReadingEndedOutputLocked(savedRole: savedRole)
             return snapshotLocked()
         }
         guard let snapshot else { return }
         logger.notice("\(self.logLabel, privacy: .public) ended while away code=\(exitCode, privacy: .public)")
         onStateChange(snapshot)
+    }
+
+    private func startReadingEndedOutputLocked(savedRole: TerminalRole) {
+        readsEndedOutput = true
+        readsEndedOutputAgain = false
+        let generation = generation
+        retryTask = Task { [self] in await loadEndedOutput(savedRole: savedRole, generation: generation) }
+    }
+
+    /// The network or the helper came back: reads an output that couldn't be
+    /// loaded again, once per event. An event during a read counts once that
+    /// read has failed.
+    private func readEndedOutputAgain() {
+        let starts = lock.withLock { () -> Bool in
+            guard awaitsEndedOutputLocked(generation), let savedRole = endedSavedRole else { return false }
+            if readsEndedOutput {
+                readsEndedOutputAgain = true
+                return false
+            }
+            guard endedOutput == .unavailable else { return false }
+            startReadingEndedOutputLocked(savedRole: savedRole)
+            return true
+        }
+        guard starts else { return }
+        logger.notice("\(self.logLabel, privacy: .public) reading the ended output again")
+    }
+
+    private enum EndedRead {
+        /// `end` is the output offset just past the last byte; nil when the
+        /// server doesn't say.
+        case output(GatewayRawOutput, end: UInt64?)
+        /// The output came, but not where it ends; asking again may tell.
+        case outputWithoutEnd(GatewayRawOutput)
+        case failed
+        case refused(RemoteEndedOutput)
+    }
+
+    /// Belfry refuses to attach to an ended terminal, but still reads out the
+    /// end of its output until it is forgotten or evicted.
+    private func loadEndedOutput(savedRole: TerminalRole, generation: Int) async {
+        var tries = Self.endedOutputRetries[...]
+        while true {
+            let read = await readEndedOutput()
+            guard !Task.isCancelled else { return }
+            switch read {
+            case .output(let output, let end):
+                drawEndedOutput(output, end: end, savedRole: savedRole, generation: generation)
+                return
+            case .outputWithoutEnd(let output) where tries.isEmpty:
+                drawEndedOutput(output, end: nil, savedRole: savedRole, generation: generation)
+                return
+            case .refused(let reason):
+                reportEndedOutput(reason, generation: generation)
+                return
+            case .outputWithoutEnd, .failed:
+                break
+            }
+            guard let wait = tries.popFirst() else {
+                reportEndedOutput(.unavailable, generation: generation)
+                return
+            }
+            await clock.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+        }
+    }
+
+    private func readEndedOutput() async -> EndedRead {
+        guard case .connected(let ack) = await channel.awaitConnected() else { return .failed }
+        guard ack.readsRawOutput, let id = lock.withLock({ terminalID }) else { return .refused(.unavailable) }
+        async let statusReply = answer(to: .terminalStatuses(server.target, ids: [id]))
+        async let outputReply = answer(to: .rawOutput(server.target, id: id, bytes: TerminalOutputRequest.maxBytes))
+        let (status, output) = await (statusReply, outputReply)
+        switch output {
+        case .failure(let error):
+            return switch RemoteStopReason.classify(.failed(error)) {
+            case .stop(.gone): .refused(.gone)
+            case .stop: .refused(.unavailable)
+            case .retry, .observe, .reconnectNow: .failed
+            }
+        case .success(.rawOutput(let raw)):
+            switch status {
+            case .success(.terminalStatuses(let answers)):
+                let answer = answers.first { $0.id == id }
+                // A record written before the end has an older offset.
+                return .output(raw, end: answer?.state == .exited ? answer?.record?.outputOffset : nil)
+            case .success:
+                return .output(raw, end: nil)
+            case .failure(let error):
+                if case .stop = RemoteStopReason.classify(.failed(error)) { return .output(raw, end: nil) }
+                return .outputWithoutEnd(raw)
+            }
+        case .success:
+            return .refused(.unavailable)
+        }
+    }
+
+    private func answer(to call: GatewayCall) async -> Result<GatewayReply, GatewayCallError> {
+        do throws(GatewayCallError) {
+            return .success(try await channel.call(call))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Under the lock: the Tab still shows the end of the terminal whose
+    /// output was asked for at `generation`.
+    private func awaitsEndedOutputLocked(_ generation: Int) -> Bool {
+        guard isCurrentLocked(generation), !forgotten, case .ended = connection else { return false }
+        return true
+    }
+
+    private func reportEndedOutput(_ outcome: RemoteEndedOutput, generation: Int) {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard awaitsEndedOutputLocked(generation) else { return nil }
+            endedOutput = outcome
+            readsEndedOutput = false
+            if outcome == .unavailable, readsEndedOutputAgain, let endedSavedRole {
+                startReadingEndedOutputLocked(savedRole: endedSavedRole)
+            }
+            return snapshotLocked()
+        }
+        guard let snapshot else { return }
+        logger.notice("\(self.logLabel, privacy: .public) ended output: \(String(describing: outcome), privacy: .public)")
+        onStateChange(snapshot)
+    }
+
+    /// Joins an ended terminal's output to the screen as a reconnect's reply
+    /// is, except that a reply which can't be placed goes below the old screen
+    /// instead of replacing it: nothing more will come from the server.
+    private func drawEndedOutput(_ output: GatewayRawOutput, end: UInt64?, savedRole: TerminalRole, generation: Int) {
+        deliveryLock.lock()
+        defer { deliveryLock.unlock() }
+        let drawn = lock.withLock { () -> (Reply, ReplayJoin, RemoteEndedOutput, any RemoteSurfaceSink)? in
+            guard awaitsEndedOutputLocked(generation), let sink else { return nil }
+            let count = UInt64(output.bytes.count)
+            let position = end.flatMap { end in
+                end >= count ? ReplayPosition(start: end - count, end: end, truncated: false, droppedBytes: 0) : nil
+            }
+            // A cut screen can't be joined, and a new surface has none.
+            let keepsScreen = hasDrawn && !needsCleanReplay
+            let since = keepsScreen ? outputOffset : nil
+            var join = Self.join(since: since, sentSavedOffset: since != nil, position: position, received: output.bytes.count)
+            if join == .rebuild, keepsScreen { join = .gap }
+            let missed = if let seen = outputOffset, let start = position?.start { start > seen } else { hasDrawn && output.truncated }
+            var reply = replyLocked(output.bytes, join: join, position: position, since: since, sentSavedOffset: since != nil)
+            if join == .gap, output.bytes.isEmpty { reply.data = Data() }
+            hasAttached = true
+            hasDrawn = true
+            if join == .rebuild {
+                liveBytesUnattached = 0
+                needsCleanReplay = false
+            }
+            outputOffset = position?.end
+            tracker = reply.modes
+            savedModes = nil
+            return (reply, join, missed ? .partial : .complete, sink)
+        }
+        guard let (reply, join, outcome, sink) = drawn else { return }
+        if join == .rebuild { sink.discardPendingOutput() }
+        deliverReplay(reply.data, unseenFrom: reply.unseenFrom, to: sink)
+        logger.notice("\(self.logLabel, privacy: .public) ended output drawn (\(String(describing: join), privacy: .public))")
+        lock.withLock {
+            guard awaitsEndedOutputLocked(generation) else { return }
+            exitedAsController = savedRole == .controller
+        }
+        reportEndedOutput(outcome, generation: generation)
     }
 
     private func attach(role: TerminalRole, ifUncontrolled: Bool = false) async {
@@ -1135,6 +1338,51 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return index < prefix + received - skipped ? index : nil
     }
 
+    /// A stream's reply as it goes to the surface.
+    private struct Reply {
+        var data: Data
+        /// Where in `data` the output this Tab never drew begins.
+        var unseenFrom: Int?
+        /// The modes once `data` is drawn.
+        var modes: OutputModeTracker?
+        /// Bytes left out at the front, the rest of a string's payload.
+        var skipped: Int
+    }
+
+    /// Under the lock: turns the server's `received` bytes into what the
+    /// surface gets for `join`.
+    private func replyLocked(_ received: Data, join: ReplayJoin, position: ReplayPosition?, since: UInt64?, sentSavedOffset: Bool) -> Reply {
+        var modes = tracker
+        switch join {
+        case .append(let skip):
+            // Not trimmed at a string's end: the surface's parser is
+            // still inside whatever sequence the drop cut.
+            let replay = Data(received.dropFirst(skip))
+            modes?.feed(replay)
+            return Reply(data: replay, unseenFrom: 0, modes: modes, skipped: 0)
+        case .gap, .rebuild:
+            var replay = if join == .gap { Self.gapPrefix } else { hasAttached ? Self.reset : Data() }
+            let prefix = replay.count
+            // A server that cut its buffer at any byte (Belfry before
+            // 642e03a) can start inside a string payload, which would
+            // print as text. Only the string rule: a server that already
+            // starts at a line or sequence loses nothing to it.
+            // `streamOffset` counted every byte sent, so it stays exact.
+            let skipped = (position?.start ?? 0) > 0 ? ReplayBoundary.dropCount(received, newlineFallback: false) : 0
+            let body = Data(received.dropFirst(skipped))
+            if let start = position?.start {
+                replay.append(Self.trackReplay(&modes, saved: savedModes, body: body, start: start + UInt64(skipped), gap: join == .gap))
+            } else {
+                modes = nil
+                replay.append(body)
+            }
+            let unseenFrom = Self.unseenStart(
+                since: since, sentSavedOffset: sentSavedOffset, positionKnown: position != nil, start: position?.start,
+                received: received.count, skipped: skipped, prefix: prefix)
+            return Reply(data: replay, unseenFrom: unseenFrom, modes: modes, skipped: skipped)
+        }
+    }
+
     /// Under the lock: forgets a held replay, for a new stream, a stop or a close.
     private func dropHeldLocked() {
         heldReplay = nil
@@ -1163,6 +1411,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let join = heldJoin
             heldJoin = .rebuild
             releasingHeld = true
+            hasDrawn = true
             let output = heldOutput
             heldOutput = []
             heldBytes = 0
@@ -1262,50 +1511,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             defer { deliveryLock.unlock() }
             let ready = lock.withLock { () -> (Data?, Int?, ReplayJoin, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot, Int)? in
                 guard isCurrentLocked(generation) else { return nil }
-                let received = pendingReplay.count
-                let join = Self.join(since: streamSince, sentSavedOffset: streamSentSavedOffset, position: streamPosition, received: received)
-                var replay: Data
-                let skipped: Int
-                let unseenFrom: Int?
-                var modes = tracker
-                switch join {
-                case .append(let skip):
-                    // Not trimmed at a string's end: the surface's parser is
-                    // still inside whatever sequence the drop cut.
-                    replay = Data(pendingReplay.dropFirst(skip))
-                    skipped = 0
-                    unseenFrom = 0
-                    modes?.feed(replay)
-                case .gap, .rebuild:
-                    if join == .gap {
-                        replay = Self.gapPrefix
-                    } else {
-                        replay = hasAttached ? Self.reset : Data()
-                    }
-                    let prefix = replay.count
-                    // A server that cut its buffer at any byte (Belfry before
-                    // 642e03a) can start inside a string payload, which would
-                    // print as text. Only the string rule: a server that already
-                    // starts at a line or sequence loses nothing to it.
-                    // `streamOffset` counted every byte sent, so it stays exact.
-                    skipped = (streamPosition?.start ?? 0) > 0 ? ReplayBoundary.dropCount(pendingReplay, newlineFallback: false) : 0
-                    let body = Data(pendingReplay.dropFirst(skipped))
-                    if let start = streamPosition?.start {
-                        replay.append(Self.trackReplay(&modes, saved: savedModes, body: body, start: start + UInt64(skipped), gap: join == .gap))
-                    } else {
-                        modes = nil
-                        replay.append(body)
-                    }
-                    unseenFrom = Self.unseenStart(
-                        since: streamSince,
-                        sentSavedOffset: streamSentSavedOffset,
-                        positionKnown: streamPosition != nil,
-                        start: streamPosition?.start,
-                        received: received,
-                        skipped: skipped,
-                        prefix: prefix,
-                    )
-                }
+                let join = Self.join(since: streamSince, sentSavedOffset: streamSentSavedOffset, position: streamPosition, received: pendingReplay.count)
+                let reply = replyLocked(pendingReplay, join: join, position: streamPosition, since: streamSince, sentSavedOffset: streamSentSavedOffset)
+                let (replay, unseenFrom, modes, skipped) = (reply.data, reply.unseenFrom, reply.modes, reply.skipped)
                 pendingReplay = Data()
                 // The surface must have the controller's grid first; a
                 // controller's own grid is the surface's.
@@ -1327,6 +1535,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 }
                 restoring = false
                 failures = 0
+                attachRefusal = nil
                 afterNetworkBack = false
                 reconnectedNowSinceLive = false
                 sinceRefusals = 0
@@ -1339,6 +1548,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     scheduleHeldFallbackLocked(generation: generation)
                 } else {
                     outputOffset = replayOffset
+                    hasDrawn = true
                     tracker = modes
                     savedModes = nil
                 }
@@ -1549,6 +1759,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             settleTypedInputLocked()
         }
         if case .refused(let text) = reason, retriedWithoutSince(text, generation: generation) { return }
+        // The helper asks the server about a terminal it couldn't attach to.
+        // One that ended is refused in every role, so nothing is tried again.
+        if case .exited(let code)? = terminal?.state {
+            // Take Control never got it: it isn't this Tab's to forget.
+            let savedRole = lock.withLock { takingControl ? .observer : role }
+            endedWhileAway(exitCode: code, savedRole: savedRole, generation: generation)
+            return
+        }
         let decision = RemoteStopReason.classify(reason)
         if lock.withLock({ isCurrentLocked(generation) && takingControl }), decision != .stop(.gone) {
             let error: RemoteStopReason? = switch (decision, reason) {
@@ -1563,8 +1781,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .stop(let stopReason):
             stop(stopReason, generation: generation)
         case .retry:
-            let networkFailure = if case .failed(let error) = reason { Self.isNetworkFailure(error) } else { false }
-            scheduleRetry(networkFailure: networkFailure, generation: generation)
+            // `terminal` is an answer from the server, so it can be reached.
+            let networkFailure = if terminal == nil, case .failed(let error) = reason { Self.isNetworkFailure(error) } else { false }
+            let refusal: String? = if terminal != nil, case .failed(.transport(GatewayCallError.belfryStreamDomain, _, let text)) = reason, !text.isEmpty { text } else { nil }
+            scheduleRetry(networkFailure: networkFailure, refusal: refusal, generation: generation)
         case .reconnectNow:
             if !reconnectNow(generation: generation) {
                 scheduleRetry(networkFailure: false, generation: generation)
@@ -1574,13 +1794,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
-    /// A transport failure that a changed network can explain. A 1013 is
-    /// the server restarting, a 4003 is a release on the server, a 4004 is
-    /// another client taking control, and a helper that isn't connected is
-    /// this Mac's own, so none of them is.
+    /// A transport failure that a changed network can explain. A close code
+    /// of Belfry's came from the server, so it was reached, and a helper that
+    /// isn't connected is this Mac's own: neither is.
     static func isNetworkFailure(_ error: GatewayCallError) -> Bool {
-        guard case .transport = error else { return false }
-        return !error.isServerRestarting && !error.isDetached && !error.isDisplaced
+        guard case .transport(let domain, _, _) = error else { return false }
+        return domain != GatewayCallError.belfryStreamDomain
     }
 
     /// How to attach again after the server refused a stream's `since`.
@@ -1657,6 +1876,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             guard isCurrentLocked(generation), !reconnectedNowSinceLive else { return nil }
             reconnectedNowSinceLive = true
+            attachRefusal = nil
             streamHandle = nil
             replayDone = false
             dropHeldLocked()
@@ -1730,16 +1950,18 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Reconnects after the backoff. The role is read when it fires; an
     /// automatic controller reconnect probes first (`connect(role:)`), so it
     /// never takes control back by itself from another client.
-    private func scheduleRetry(networkFailure: Bool, generation: Int? = nil) {
+    private func scheduleRetry(networkFailure: Bool, refusal: String? = nil, generation: Int? = nil) {
         let scheduled = lock.withLock { () -> (Duration, Int, TerminalRole, RemoteTerminalSnapshot)? in
             guard isCurrentLocked(generation) else { return nil }
             streamHandle = nil
             replayDone = false
             dropHeldLocked()
             failures += 1
+            attachRefusal = nil
             if parksLocked(networkFailure: networkFailure) { return (.zero, failures, role, snapshotLocked()) }
             let delay = Self.backoff[min(failures, Self.backoff.count) - 1]
             let nextRole = role
+            attachRefusal = refusal
             connection = .reconnecting(attempt: failures)
             retryTask?.cancel()
             let clock = clock
@@ -1818,6 +2040,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             restoring = false
             keepsSavedController = false
             exitedAsController = false
+            endedOutput = nil
+            endedSavedRole = nil
+            readsEndedOutput = false
             failures = 0
             outputOffset = nil
             tracker = nil
@@ -2012,11 +2237,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             surfaceHasAttached = true
             liveBytesUnattached = 0
             guard needsCleanReplay else { return nil }
+            // Not live: the next stream or an ended terminal's output finds it set.
+            guard !closed, terminalID != nil, case .live = connection else { return nil }
             needsCleanReplay = false
             // From the start of what the server keeps, as a first attach
-            // asks, now or at the next reconnect: a cut screen can't be joined.
+            // asks: a cut screen can't be joined.
             outputOffset = nil
-            guard !closed, terminalID != nil, case .live = connection else { return nil }
             return role
         }
         guard let role else { return }
@@ -2192,7 +2418,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Detaches when the Tab closes. Forgets the record only when this Tab
-    /// controlled the terminal and saw it end, unless Forget already did.
+    /// controlled the terminal, and saw it end or drew what it printed until
+    /// then, unless Forget already did.
     /// Idempotent.
     func close() {
         let channel = channel
@@ -2296,6 +2523,7 @@ nonisolated extension RemoteTerminalBridge: RemoteNetworkFollower {
     /// in its current role. Live, connecting, stopped and ended Tabs are
     /// left alone, and so is one whose create waits for its answer.
     func networkAvailable(trigger: RemoteNetworkTrigger) {
+        readEndedOutputAgain()
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             networkOnline = true
             guard !closed, !creating else { return nil }
@@ -2307,6 +2535,7 @@ nonisolated extension RemoteTerminalBridge: RemoteNetworkFollower {
             guard terminalID != nil || unresolvedSlot != nil else { return nil }
             retryTask?.cancel()
             failures = 0
+            attachRefusal = nil
             afterNetworkBack = true
             connection = .reconnecting(attempt: 0)
             retryTask = Task { [weak self] in
@@ -2321,5 +2550,10 @@ nonisolated extension RemoteTerminalBridge: RemoteNetworkFollower {
         guard let snapshot else { return }
         logger.notice("\(self.logLabel, privacy: .public) reconnecting now (\(trigger.rawValue, privacy: .public))")
         onStateChange(snapshot)
+    }
+
+    /// A Tab that reconnects finds the helper by itself.
+    func gatewayConnected() {
+        readEndedOutputAgain()
     }
 }

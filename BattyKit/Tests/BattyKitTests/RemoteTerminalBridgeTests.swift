@@ -29,7 +29,7 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
     }
 
     private let lock = NSLock()
-    private var currentStatus: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey))
+    private var currentStatus: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey, readsRawOutput: true))
     private var replies: (GatewayCall) -> Result<GatewayReply, GatewayCallError> = { _ in .success(.done) }
     let opens = AsyncMailbox<Open>()
     let calls = AsyncMailbox<GatewayCall>()
@@ -368,7 +368,6 @@ nonisolated struct RemoteTerminalBridgeTests {
 
     @Test func closeAfterForgetDoesNotForgetAgain() async throws {
         let harness = await restoreExited(savedRole: .controller)
-        #expect(Self.isList(await harness.channel.calls.next()))
         guard case .success = await harness.bridge.forgetOnServer() else {
             Issue.record("expected success")
             return
@@ -888,12 +887,23 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(harness.bridge.persistedRecord == nil)
     }
 
+    /// A restored Tab whose terminal ended, once it has read the last output
+    /// and with no call left in the mailbox.
     private func restoreExited(savedRole: TerminalRole) async -> Harness {
         let harness = Harness(request: .restore(terminalID: "t1", savedRole: savedRole))
-        harness.channel.reply(Self.listing([Self.info(state: .exited(code: 3))]))
+        harness.channel.reply { call in
+            switch call {
+            case .terminals: .success(.terminals([Self.info(state: .exited(code: 3))]))
+            case .rawOutput: .success(.rawOutput(GatewayRawOutput(bytes: Data("bye\r\n".utf8), truncated: false)))
+            default: .success(.done)
+            }
+        }
         harness.bridge.start()
         harness.bridge.handleResize(Self.grid)
         _ = await harness.state { $0 == .ended(exitCode: 3) }
+        await harness.bridge.pendingEndedOutput?.value
+        #expect(Self.isList(await harness.channel.calls.next()))
+        while !harness.channel.calls.buffered.isEmpty { _ = await harness.channel.calls.next() }
         return harness
     }
 
@@ -907,14 +917,12 @@ nonisolated struct RemoteTerminalBridgeTests {
 
     @Test func closingARestoredExitedControllerTabForgets() async throws {
         let harness = await restoreExited(savedRole: .controller)
-        #expect(Self.isList(await harness.channel.calls.next()))
         harness.bridge.close()
         #expect(await harness.channel.calls.next() == .forget(Self.server.target, id: "t1"))
     }
 
     @Test func closingARestoredExitedObserverTabDoesNotForget() async throws {
         let harness = await restoreExited(savedRole: .observer)
-        #expect(Self.isList(await harness.channel.calls.next()))
         harness.bridge.close()
         await harness.bridge.closeForget?.value
         #expect(harness.bridge.closeForget == nil)

@@ -20,6 +20,12 @@ nonisolated protocol RemoteNetworkFollower: AnyObject, Sendable {
     func networkUnavailable()
     /// The network is back, or changed: reconnect now what is waiting.
     func networkAvailable(trigger: RemoteNetworkTrigger)
+    /// The helper's connection came up. Called on the gateway client's queue.
+    func gatewayConnected()
+}
+
+nonisolated extension RemoteNetworkFollower {
+    func gatewayConnected() {}
 }
 
 /// Tells the gateway, so its data subscriptions follow the same signal. A
@@ -126,7 +132,11 @@ nonisolated final class RemoteNetworkCoordinator: @unchecked Sendable {
         self.clock = clock
         gateway?.observeConnected { [weak self] in
             guard let self else { return }
-            lock.withLock { notifyGatewayLocked(online: online) }
+            let toTell = lock.withLock { () -> [any RemoteNetworkFollower] in
+                notifyGatewayLocked(online: online)
+                return followers.values.compactMap(\.follower)
+            }
+            for follower in toTell { follower.gatewayConnected() }
         }
     }
 

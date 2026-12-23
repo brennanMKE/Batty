@@ -70,6 +70,24 @@ nonisolated struct GatewayCallCodingTests {
         #expect(call.target == Self.target)
     }
 
+    @Test func rawOutputRoundTrips() throws {
+        let call = GatewayCall.rawOutput(Self.target, id: "t1", bytes: 4096)
+        #expect(try roundTrip(call) == call)
+        #expect(call.kind == "rawOutput")
+        #expect(call.target == Self.target)
+        // Any byte, also what isn't UTF-8.
+        let reply = GatewayReply.rawOutput(GatewayRawOutput(bytes: Data(0 ... 255), truncated: true))
+        #expect(try roundTrip(reply) == reply)
+    }
+
+    @Test func helloAckWithoutRawOutputDecodes() throws {
+        let json = #"{"protocolVersion":12,"gatewayVersion":"1114.1","pid":7,"key":{"failed":{"reason":"locked"}}}"#
+        let older = try BelfryJSON.decoder().decode(GatewayHelloAck.self, from: Data(json.utf8))
+        #expect(!older.readsRawOutput)
+        let newer = GatewayHelloAck(protocolVersion: 12, gatewayVersion: "t", pid: 7, key: .failed(reason: "locked"), readsRawOutput: true)
+        #expect(try roundTrip(newer) == newer)
+    }
+
     @Test func updateDescriptionNamesItsKindAndTarget() {
         let call = GatewayCall.updateDescription(Self.target, id: "t1", description: "secret plan")
         #expect(call.kind == "updateDescription")

@@ -72,6 +72,7 @@ nonisolated final class RecordingNetworkFollower: RemoteNetworkFollower, @unchec
     enum Call: Equatable, Sendable {
         case unavailable
         case available(RemoteNetworkTrigger)
+        case gatewayConnected
     }
 
     private let lock = NSLock()
@@ -80,6 +81,7 @@ nonisolated final class RecordingNetworkFollower: RemoteNetworkFollower, @unchec
 
     func networkUnavailable() { lock.withLock { recorded.append(.unavailable) } }
     func networkAvailable(trigger: RemoteNetworkTrigger) { lock.withLock { recorded.append(.available(trigger)) } }
+    func gatewayConnected() { lock.withLock { recorded.append(.gatewayConnected) } }
 }
 
 /// `dropNext` loses the next notice, as `call` does while the helper isn't
@@ -199,6 +201,15 @@ nonisolated struct RemoteNetworkCoordinatorTests {
             #expect(await clock.advance(by: RemoteNetworkCoordinator.settle) == 1)
             await coordinator.pendingSettle?.value
         }
+    }
+
+    @Test func followersHearThatTheHelperConnected() {
+        let harness = Harness()
+        harness.gateway.simulateConnected()
+        #expect(harness.follower.calls == [.gatewayConnected])
+        harness.coordinator.unregister(harness.follower)
+        harness.gateway.simulateConnected()
+        #expect(harness.follower.calls == [.gatewayConnected])
     }
 
     @Test func sourceStartsWithTheFirstFollowerAndStopsWithTheLast() {

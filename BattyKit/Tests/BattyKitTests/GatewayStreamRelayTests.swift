@@ -3,6 +3,7 @@
 @testable import BattyKit
 import BattyGatewayCore
 import BelfryClient
+import BelfryIdentity
 import BelfryProtocol
 import Darwin
 import Foundation
@@ -213,6 +214,91 @@ nonisolated struct GatewayStreamRelayTests {
         attached.opened.stream.finish(throwing: URLError(.badServerResponse))
         #expect(await ended(attached.events)?.0 == .failed(.belfry(.http(status: 409, message: "not permitted"))))
         harness.client.stop()
+    }
+
+    // MARK: - The server's other addresses (#1117)
+
+    /// A relay for a server with a LAN and a tailnet address, whose LAN
+    /// address is gone. The LAN one is tried first.
+    private struct MovedAway {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay: GatewayRelay
+        let ends = AsyncMailbox<GatewayStreamEnded>()
+        var lan: FakeBelfryServer { servers.server(GatewayRelayTests.lan.host) }
+        var tail: FakeBelfryServer { servers.server(GatewayRelayTests.tail.host) }
+
+        init() throws {
+            let store = try folder.store()
+            for address in [GatewayRelayTests.lan, GatewayRelayTests.tail] {
+                try store.save(PairedDevice(pin: GatewayRelayTests.pin, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: address)
+            }
+            relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: servers.factory, now: { RelayHarness.now })
+            lan.fail(with: GatewayRelayTests.refused)
+            tail.list = [TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24)]
+        }
+
+        func open(address: GatewayServerAddress? = nil) -> GatewayStreamRelay {
+            let ends = ends
+            let stream = GatewayStreamRelay(
+                open: GatewayStreamOpen(streamID: 1, target: GatewayServerTarget(pin: GatewayRelayTests.pin.hex, address: address), terminalID: "t1", role: .observer),
+                relay: relay, deliver: { _ in true }, onEnd: { ends.put($0) })
+            stream.start()
+            return stream
+        }
+
+        /// Opens a stream at the LAN address and returns how it ended.
+        func failAtLAN(address: GatewayServerAddress? = nil) async throws -> GatewayStreamEnded {
+            let stream = open(address: address)
+            try #require(await lan.openedStreams.next()).stream.finish(throwing: GatewayRelayTests.refused)
+            let ended = try #require(await ends.next())
+            stream.close()
+            return ended
+        }
+    }
+
+    @Test func aFailedStreamLooksForTheServerAtEveryAddress() async throws {
+        let moved = try MovedAway()
+        let ended = try await moved.failAtLAN()
+        #expect(ended.terminal?.id == "t1")
+        guard case .failed(.transport(NSURLErrorDomain, NSURLErrorCannotConnectToHost, _)) = ended.reason else {
+            Issue.record("expected the stream's own error, got \(ended.reason)")
+            return
+        }
+        #expect(moved.tail.calls == [.terminals([:])])
+    }
+
+    @Test func theNextStreamUsesTheAddressThatAnswered() async throws {
+        let moved = try MovedAway()
+        _ = try await moved.failAtLAN()
+        let next = moved.open()
+        #expect(await moved.tail.openedStreams.next()?.terminalID == "t1")
+        #expect(moved.lan.openedStreams.buffered.isEmpty)
+        next.close()
+    }
+
+    @Test func aTargetWithItsOwnAddressStaysOnIt() async throws {
+        let moved = try MovedAway()
+        let ended = try await moved.failAtLAN(address: GatewayRelayTests.lan)
+        #expect(ended.terminal == nil)
+        guard case .failed(.transport) = ended.reason else {
+            Issue.record("expected a transport failure, got \(ended.reason)")
+            return
+        }
+        #expect(!moved.servers.attempts.contains(GatewayRelayTests.tail.host))
+    }
+
+    @Test func noAddressAnsweringIsATransportFailure() async throws {
+        let moved = try MovedAway()
+        moved.tail.fail(with: GatewayRelayTests.refused)
+        let ended = try await moved.failAtLAN()
+        #expect(ended.terminal == nil)
+        guard case .failed(let error) = ended.reason else {
+            Issue.record("expected a failure, got \(ended.reason)")
+            return
+        }
+        #expect(RemoteTerminalBridge.isNetworkFailure(error))
+        #expect(moved.tail.calls == [.terminals([:])])
     }
 
     @Test func failureAfterReplayEndIsFailed() async throws {

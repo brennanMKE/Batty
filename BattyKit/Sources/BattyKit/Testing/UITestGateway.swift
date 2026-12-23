@@ -188,6 +188,8 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             return .success(.terminals(listed.filter { info in labels.allSatisfy { info.labels[$0.key] == $0.value } }))
         case .terminalStatuses:
             return .success(.terminalStatuses([]))
+        case .rawOutput:
+            return .success(.rawOutput(GatewayRawOutput(bytes: Data(), truncated: false)))
         case .networkChanged, .discoveryStart, .discoveryStop, .signOut, .setDefault:
             return .success(.done)
         case .forget(_, let id):
@@ -300,7 +302,7 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
         switch message {
         case .hello:
             let key = GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: UITestGatewayFixture.deviceKeyHash)
-            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "uitest", pid: getpid(), key: .ready(key))))
+            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "uitest", pid: getpid(), key: .ready(key), readsRawOutput: true)))
         case .request(let request):
             send(.response(GatewayResponse(id: request.id, result: fixture.answer(request.call))))
         case .streamOpen(let open):

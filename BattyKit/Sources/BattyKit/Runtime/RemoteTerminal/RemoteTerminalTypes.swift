@@ -309,6 +309,19 @@ public nonisolated struct RemoteMissedOutput: Sendable, Equatable {
     }
 }
 
+/// What became of the last output of a terminal that ended while its Tab was
+/// away. The Tab reads it from the server once it knows of the end.
+public nonisolated enum RemoteEndedOutput: Sendable, Equatable {
+    /// All that the server had is shown, and nothing before it was missed.
+    case complete
+    /// What the server had is shown, but it had dropped earlier output.
+    case partial
+    /// It couldn't be read. The server still has the terminal.
+    case unavailable
+    /// The server no longer has it, or can't read out an ended terminal.
+    case gone
+}
+
 extension RemoteStopReason {
     /// The one table of which stream ends are retried. A clean finish
     /// without an exit (the server restarted) is retried too.
@@ -349,11 +362,13 @@ public nonisolated enum RemoteTabStatusText {
     /// `startOwnError` is a failed Start My Own's create and
     /// `takeControlError` a failed Take Control, each shown while the Tab is
     /// back to observing. `control` names who holds control. `forgetError`
-    /// is a refused Forget, shown while the Tab stays ended.
+    /// is a refused Forget, shown while the Tab stays ended, and
+    /// `endedOutput` what became of the terminal's last output. `refusal` is
+    /// why the server refuses a Tab that keeps trying.
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
         takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil,
-        hint: RemoteLocalNetworkHint? = nil
+        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, hint: RemoteLocalNetworkHint? = nil
     ) -> String {
         if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
         if case .live(.observer) = state {
@@ -378,7 +393,7 @@ public nonisolated enum RemoteTabStatusText {
                 return String(localized: "Observing · \(agent.agent) in control")
             }
             return String(localized: "Observing · no one in control")
-        default: return strip(state, server: server, hint: hint)
+        default: return strip(state, server: server, endedOutput: endedOutput, refusal: refusal, hint: hint)
         }
     }
 
@@ -473,7 +488,8 @@ public nonisolated enum RemoteTabStatusText {
     }
 
     /// `hint` explains an unreachable server known only by a `.local` name.
-    public static func strip(_ state: RemoteConnectionState, server: String, hint: RemoteLocalNetworkHint? = nil) -> String {
+    /// `endedOutput` says whether an ended terminal's last output is missing.
+    public static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, hint: RemoteLocalNetworkHint? = nil) -> String {
         if case .unreachable = state, let hint {
             let parked = String(localized: "\(server) isn't reachable on this network. \(hint.reason) Batty will reconnect when the network changes.",
                                 comment: "Remote Tab strip: parked Tab whose server is known only by a .local name")
@@ -483,7 +499,12 @@ public nonisolated enum RemoteTabStatusText {
         return switch state {
         case .connecting: String(localized: "Connecting to \(server)…")
         case .live: ""
-        case .reconnecting: String(localized: "Reconnecting to \(server)…")
+        case .reconnecting:
+            if let refusal {
+                String(localized: "\(server) refused the connection (\(refusal)). Batty keeps trying.")
+            } else {
+                String(localized: "Reconnecting to \(server)…")
+            }
         case .unreachable: String(localized: "\(server) isn't reachable on this network. Batty will reconnect when the network changes.")
         case .stopped(.gone): String(localized: "This terminal no longer exists on \(server).")
         case .stopped(.refused(let text)): String(localized: "\(server) refused the connection: \(text)")
@@ -494,7 +515,17 @@ public nonisolated enum RemoteTabStatusText {
         case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).explaining(hint, serverName: server).message
         case .stopped(.released): RemoteTerminalListStrings.releasedStrip(server: server)
         case .stopped(.displaced): RemoteTerminalListStrings.displacedStrip(server: server)
-        case .ended(let code): String(localized: "Ended on \(server) (exit \(code))")
+        case .ended(let code): endedText(code, server: server, output: endedOutput)
+        }
+    }
+
+    private static func endedText(_ code: Int32, server: String, output: RemoteEndedOutput?) -> String {
+        let ended = String(localized: "Ended on \(server) (exit \(code))")
+        return switch output {
+        case nil, .complete: ended
+        case .partial: String(localized: "\(ended). \(missedOutput)")
+        case .unavailable: String(localized: "\(ended). Its last output couldn't be loaded. It is still on \(server).")
+        case .gone: String(localized: "\(ended). Its last output couldn't be loaded.")
         }
     }
 }

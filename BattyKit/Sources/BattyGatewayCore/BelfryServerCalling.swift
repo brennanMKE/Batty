@@ -19,6 +19,8 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func terminalStatuses(_ ids: [String]) async throws -> [TerminalRecordStatus]
     /// The last `lines` of a terminal's output as plain text, without attaching.
     func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput
+    /// The last `bytes` of a terminal's output, unaltered, without attaching.
+    func rawOutput(_ id: String, bytes: Int) async throws -> GatewayRawOutput
     /// Sets a terminal's description, or clears it when nil; returns the server's value.
     func updateDescription(_ id: String, to description: String?) async throws -> String?
     /// Removes `remove`, then adds `add`; returns the terminal's full tag set.
@@ -93,6 +95,13 @@ nonisolated extension BelfryClient: BelfryServerCalling {
             throw BelfryClientError.invalidResponse
         }
         return output
+    }
+
+    public func rawOutput(_ id: String, bytes: Int) async throws -> GatewayRawOutput {
+        guard case .raw(let output) = try await output(id, bytes: bytes, format: .raw) else {
+            throw BelfryClientError.invalidResponse
+        }
+        return GatewayRawOutput(bytes: output.bytes, truncated: output.truncated)
     }
 
     public func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?) -> any BelfryStreaming {

@@ -185,6 +185,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// The last `lines` of a terminal's output as plain text (Belfry's
     /// default and cap when nil or larger). Never attaches.
     case output(GatewayServerTarget, id: String, lines: Int?)
+    /// The last `bytes` of a terminal's output, unaltered (Belfry caps them
+    /// at 256 KiB). Never attaches, and also answers for an ended terminal.
+    /// Only for a gateway whose hello says `readsRawOutput`.
+    case rawOutput(GatewayServerTarget, id: String, bytes: Int)
     /// Belfry's `PATCH /v1/terminals/{id}/description`: sets the terminal's
     /// description, or clears it when nil. Needs `terminals.description`;
     /// answered with `.terminalDescription`. The text is never logged.
@@ -235,6 +239,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .forget: "forget"
         case .terminalStatuses: "terminalStatuses"
         case .output: "output"
+        case .rawOutput: "rawOutput"
         case .updateDescription: "updateDescription"
         case .updateTags: "updateTags"
         case .rename: "rename"
@@ -258,8 +263,21 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _),
+             .rawOutput(let target, _, _),
              .updateDescription(let target, _, _), .updateTags(let target, _, _, _): target
         }
+    }
+}
+
+/// The end of a terminal's output, unaltered.
+public nonisolated struct GatewayRawOutput: Codable, Sendable, Equatable {
+    public var bytes: Data
+    /// The terminal printed more before `bytes`.
+    public var truncated: Bool
+
+    public init(bytes: Data, truncated: Bool) {
+        self.bytes = bytes
+        self.truncated = truncated
     }
 }
 
@@ -277,6 +295,8 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case paired(GatewayPairedServer)
     /// A terminal's recent output as plain text. Untrusted.
     case output(TerminalOutput)
+    /// A terminal's recent output as it printed it. Untrusted; never logged.
+    case rawOutput(GatewayRawOutput)
     /// A terminal's description after an `updateDescription`; nil when it has none.
     case terminalDescription(String?)
     /// A terminal's full tag set after an `updateTags`.

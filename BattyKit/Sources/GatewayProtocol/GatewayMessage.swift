@@ -61,12 +61,29 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
     public var gatewayVersion: String
     public var pid: Int32
     public var key: GatewayKeyStatus
+    /// The gateway takes `GatewayCall.rawOutput`. An older one closes the
+    /// connection on a call it can't decode, so it must not be sent there.
+    public var readsRawOutput: Bool
 
-    public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus) {
+    public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus, readsRawOutput: Bool = false) {
         self.protocolVersion = protocolVersion
         self.gatewayVersion = gatewayVersion
         self.pid = pid
         self.key = key
+        self.readsRawOutput = readsRawOutput
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case protocolVersion, gatewayVersion, pid, key, readsRawOutput
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        protocolVersion = try container.decode(Int.self, forKey: .protocolVersion)
+        gatewayVersion = try container.decode(String.self, forKey: .gatewayVersion)
+        pid = try container.decode(Int32.self, forKey: .pid)
+        key = try container.decode(GatewayKeyStatus.self, forKey: .key)
+        readsRawOutput = try container.decodeIfPresent(Bool.self, forKey: .readsRawOutput) ?? false
     }
 }
 

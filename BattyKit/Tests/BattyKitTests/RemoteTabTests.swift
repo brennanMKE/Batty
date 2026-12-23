@@ -513,12 +513,51 @@ struct RemoteTabModelTests {
         #expect(model.stripText == "Reconnecting to gordon\u{2026}")
     }
 
+    @Test func theReconnectingStripSaysWhyTheServerRefuses() async {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        var refused = snapshot(.reconnecting(attempt: 1))
+        refused.refusal = "too many observers"
+        model.apply(refused)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(2)) == 1)
+        await model.stripTask?.value
+        let text = "gordon refused the connection (too many observers). Batty keeps trying."
+        #expect(model.stripText == text)
+        #expect(model.statusLine == text)
+        model.apply(snapshot(.reconnecting(attempt: 2)))
+        #expect(model.stripText == "Reconnecting to gordon\u{2026}")
+    }
+
     @Test func stripShowsAtOnceWhenStopped() {
         let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
         model.apply(snapshot(.stopped(.gone)))
         #expect(model.stripText == "This terminal no longer exists on gordon.")
         model.apply(snapshot(.ended(exitCode: 1)))
         #expect(model.stripText == "Ended on gordon (exit 1)")
+    }
+
+    @Test func theEndedStripSaysWhatIsMissing() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        var ended = snapshot(.ended(exitCode: 1))
+        model.apply(ended)
+        for (output, text) in [
+            (RemoteEndedOutput.partial, "Ended on gordon (exit 1). Some output was missed while disconnected."),
+            (.unavailable, "Ended on gordon (exit 1). Its last output couldn't be loaded. It is still on gordon."),
+            (.gone, "Ended on gordon (exit 1). Its last output couldn't be loaded."),
+            (.complete, "Ended on gordon (exit 1)"),
+        ] {
+            ended.endedOutput = output
+            model.apply(ended)
+            #expect(model.stripText == text)
+            #expect(model.statusLine == text)
+        }
+        // A refused Forget has the last word.
+        let refusal = GatewayCallError.belfry(.http(status: 403, message: "not yours"))
+        ended.endedOutput = .partial
+        ended.forgetError = refusal
+        model.apply(ended)
+        #expect(model.stripText == RemoteTerminalError(refusal, operation: .forget, serverName: "gordon").message)
     }
 
     @Test func stripNamesTheReleaseAtOnce() {

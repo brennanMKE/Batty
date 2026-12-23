@@ -76,6 +76,22 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.clock.pendingCount == 0)
     }
 
+    /// The helper found the server at another address: the next try goes there.
+    @Test func afterANetworkChangeAnAnsweredLookupRetries() async throws {
+        let (harness, open) = try await Self.liveController()
+        harness.bridge.networkUnavailable()
+        open.events(.ended(Self.lost, terminal: nil))
+        harness.bridge.networkAvailable(trigger: .network)
+        let second = try await harness.nextOpen()
+        second.events(.ended(Self.lost, terminal: Self.info()))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 1))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let third = try await harness.nextOpen()
+        third.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+    }
+
     @Test func backoffReachingTheCapParksAsUnreachable() async throws {
         let (harness, first) = try await Self.liveController()
         var open = first
@@ -89,6 +105,70 @@ nonisolated extension RemoteTerminalBridgeTests {
         open.events(.ended(Self.lost, terminal: nil))
         #expect(harness.bridge.snapshot.connection == .unreachable)
         #expect(harness.clock.pendingCount == 0)
+    }
+
+    /// How Belfry refuses to attach to a terminal that has ended.
+    static let refusedAttach = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.policy, message: "terminal t1 has exited"))
+
+    @Test(arguments: [TerminalRole.controller, .observer])
+    func aFailedAttachNamingAnEndedTerminalEndsTheTab(role: TerminalRole) async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: role))
+        let all = Data("a\r\nb\r\n".utf8)
+        harness.channel.reply(RemoteTerminalEndedOutputTests.server(kept: all, end: UInt64(all.count)))
+        let open = try await harness.start()
+        open.events(.ended(Self.refusedAttach, terminal: Self.info(state: .exited(code: 3))))
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 3))
+        await harness.bridge.pendingEndedOutput?.value
+        #expect(harness.sink.calls == [.discard, .replay(all)])
+        #expect(harness.clock.pendingCount == 0)
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(await RemoteTerminalEndedOutputTests.forgetsOnClose(harness) == (role == .controller))
+    }
+
+    /// Control was never had, so the terminal isn't this Tab's to forget.
+    @Test func takeControlOfAnEndedTerminalEndsTheTab() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        harness.channel.reply(RemoteTerminalEndedOutputTests.server(kept: Data(), end: 0))
+        let first = try await harness.start()
+        first.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 0, truncated: false, droppedBytes: 0))))
+        first.events(.frame(.replayEnd))
+        harness.bridge.takeControl()
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller)
+        second.events(.ended(Self.refusedAttach, terminal: Self.info(state: .exited(code: 0))))
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 0))
+        #expect(harness.bridge.snapshot.role == .observer)
+        #expect(harness.bridge.snapshot.takeControlError == nil)
+        await harness.bridge.pendingEndedOutput?.value
+        #expect(harness.bridge.snapshot.endedOutput == .complete)
+        #expect(!(await RemoteTerminalEndedOutputTests.forgetsOnClose(harness)))
+    }
+
+    @Test func aFailureWithAnAnswerFromTheServerNeverParks() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        var open = try await harness.start()
+        for index in 0..<(RemoteTerminalBridge.backoff.count + 1) {
+            open.events(.ended(Self.lost, terminal: Self.info()))
+            #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: index + 1))
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect(await harness.clock.advance(by: .seconds(30)) == 1)
+            open = try await harness.nextOpen()
+        }
+    }
+
+    @Test func aServerThatKeepsRefusingSaysWhy() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        let full = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.policy, message: "too many observers"))
+        var open = try await harness.start()
+        for (reason, terminal, refusal) in [(full, Self.info(), "too many observers"), (Self.lost, Self.info(), nil), (full, Self.info(), "too many observers"), (full, nil, nil), (full, Self.info(), "too many observers")] {
+            open.events(.ended(reason, terminal: terminal))
+            #expect(harness.bridge.snapshot.refusal == refusal)
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect(await harness.clock.advance(by: .seconds(30)) == 1)
+            open = try await harness.nextOpen()
+        }
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.refusal == nil)
     }
 
     @Test func gatewayUnavailableKeepsBackingOffAndNeverParks() async throws {
@@ -641,6 +721,11 @@ nonisolated struct RemoteStopReasonClassifyTests {
 
     @Test func networkFailureExcludesDetached() {
         #expect(!RemoteTerminalBridge.isNetworkFailure(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.detached, message: "detached")))
+    }
+
+    @Test(arguments: [BelfryCloseCode.policy, BelfryCloseCode.permissionsChanged, BelfryCloseCode.controlled, 1011])
+    func belfryCloseCodesAreNotNetworkFailures(code: Int) {
+        #expect(!RemoteTerminalBridge.isNetworkFailure(.transport(domain: GatewayCallError.belfryStreamDomain, code: code, message: "x")))
     }
 
     @Test func networkFailureExcludes1013AndAMissingHelper() {

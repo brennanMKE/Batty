@@ -221,8 +221,11 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         // id the same way as any other attach (an `error` frame, then 1008),
         // so ask the server what it knows.
         let streamError = failure.map { GatewayCallError($0) } ?? .other("The stream closed before its replay.")
-        do {
-            let list = try await resolved.client.terminals(labels: [:])
+        // At every address, not only the stream's: that one may be gone after a
+        // network change. The one that answers is recorded, so the next stream
+        // goes there.
+        switch await relay.perform(.terminals(open.target, labels: [:])) {
+        case .success(.terminals(let list)):
             if let terminal = list.first(where: { $0.id == open.terminalID }) {
                 if let refusal {
                     endRefused(refusal)
@@ -232,12 +235,14 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             } else {
                 end(.gone, terminal: nil)
             }
-        } catch {
+        case .failure(let error):
             if let refusal {
                 endRefused(refusal)
             } else {
-                end(.failed(GatewayCallError(error)), terminal: nil)
+                end(.failed(error), terminal: nil)
             }
+        case .success:
+            end(.failed(streamError), terminal: nil)
         }
     }
 

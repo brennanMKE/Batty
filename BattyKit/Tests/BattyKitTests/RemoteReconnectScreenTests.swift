@@ -294,6 +294,32 @@ struct RemoteReconnectScreenTests {
         #expect(try hosted.screen().prefix(3) == ["shell0", "shell1", "shell2"])
     }
 
+    /// The terminal printed its last lines and ended while the Tab was away.
+    @Test func theLastOutputFollowsTheOldScreen() async throws {
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        let first = try await hosted.firstOpen()
+        hosted.output(Self.lines("before", 3) + Data("half ".utf8), on: first)
+        let kept = hosted.printed + Data("a line\r\n".utf8) + Self.lines("last", 2)
+        let info = RemoteTerminalBridgeTests.info(state: .exited(code: 3))
+        hosted.channel.reply { call in
+            switch call {
+            case .terminals: .success(.terminals([info]))
+            case .rawOutput: .success(.rawOutput(GatewayRawOutput(bytes: kept, truncated: false)))
+            case .terminalStatuses:
+                .success(.terminalStatuses([TerminalRecordStatus(id: "t1", state: .exited, record: TerminalRecord(info, outputOffset: UInt64(kept.count)), terminal: info)]))
+            default: .success(.done)
+            }
+        }
+        hosted.bridge.networkUnavailable()
+        first.events(.ended(RemoteTerminalBridgeTests.lost, terminal: nil))
+        hosted.bridge.networkAvailable(trigger: .wake)
+        await hosted.bridge.pendingAttach?.value
+        await hosted.bridge.pendingEndedOutput?.value
+        #expect(hosted.bridge.snapshot.connection == .ended(exitCode: 3))
+        #expect(try hosted.screen().filter { !$0.isEmpty } == ["before0", "before1", "before2", "half a line", "last0", "last1"])
+    }
+
     /// More was missed than the server kept: the old screen goes to the
     /// scrollback and the reply follows it.
     @Test func aGapKeepsModesAndOlderHistory() async throws {

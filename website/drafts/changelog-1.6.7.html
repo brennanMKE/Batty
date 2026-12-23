@@ -38,6 +38,17 @@
                 say "Lost the terminal helper." after the Mac had slept for more than 15 seconds, and the next key closed
                 the Tab. The programs in them were fine. Batty no longer counts time asleep, or time it was busy itself,
                 as the helper not answering. (#1175)</li>
+                <li><strong>The last output of a remote command is shown.</strong> If a command in a remote Tab ended while the
+                Mac slept or was offline, the Tab said so but didn't show what the command had printed meanwhile, and closing
+                the Tab deleted it from the server. The Tab now shows it, and says so if some is missing. If it can't be
+                loaded, closing the Tab leaves it on the server. (#1119)</li>
+                <li><strong>An observed terminal that ended is shown as ended.</strong> If a terminal you only observe ended
+                while your Mac was disconnected, the Tab said that the server isn't reachable. It now says that the terminal
+                ended, with its exit code and last output. If the server refuses the connection while the terminal still runs, the Tab
+                now says why. (#1118)</li>
+                <li><strong>A remote Tab finds its server at its other address.</strong> After a change of network, such as
+                from home Wi-Fi to a hotspot with Tailscale, a Tab that only observes said that the server isn't reachable,
+                though it was. It now tries the server's other addresses too. (#1117)</li>
                 <li><strong>Terminals opened after you closed the last Window are kept.</strong> If you closed the last
                 Window while the Project Editor had unsaved changes and then carried on in a new one, Batty no longer saved
                 your layout. At the next launch the old Window came back, and the new terminals were ended. Batty now saves

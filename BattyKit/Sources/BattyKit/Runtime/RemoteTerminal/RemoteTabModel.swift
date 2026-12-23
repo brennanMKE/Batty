@@ -76,6 +76,11 @@ public final class RemoteTabModel {
     public private(set) var control: RemoteControlInfo?
     /// Why the last Forget failed, while the Tab stays ended.
     public private(set) var forgetError: GatewayCallError?
+    /// What became of the last output of a terminal that ended while this
+    /// Tab was away; nil until known.
+    public private(set) var endedOutput: RemoteEndedOutput?
+    /// Why the server refused the last try, while the Tab keeps trying.
+    public private(set) var refusal: String?
     /// The Pane's one-line strip; nil while live.
     public private(set) var stripText: String?
     /// Bumped once per demotion and once per burst of refused input; the
@@ -468,10 +473,11 @@ public final class RemoteTabModel {
         stripText = strip(for: connection)
     }
 
-    /// The strip for `state`; an ended Tab whose Forget failed says why.
+    /// The strip for `state`; an ended Tab whose Forget failed says why, and
+    /// one whose last output isn't all there says so.
     private func strip(for state: RemoteConnectionState) -> String {
         if case .ended = state, let forgetError { return RemoteTabStatusText.forgetText(forgetError, server: server.name) }
-        return RemoteTabStatusText.strip(state, server: server.name, hint: currentHint)
+        return RemoteTabStatusText.strip(state, server: server.name, endedOutput: endedOutput, refusal: refusal, hint: currentHint)
     }
 
     /// Calls `body` once with the server-reported folder, once the stream is
@@ -512,7 +518,7 @@ public final class RemoteTabModel {
     public var statusLine: String {
         RemoteTabStatusText.statusLine(
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
-            takeControlError: takeControlError, control: control, forgetError: forgetError, hint: currentHint)
+            takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: refusal, hint: currentHint)
     }
 
     /// What the terminal is for (its Belfry description), ready to show; nil
@@ -638,10 +644,13 @@ public final class RemoteTabModel {
         if observedSlot != snapshot.observedSlot { observedSlot = snapshot.observedSlot }
         if takeControlError != snapshot.takeControlError { takeControlError = snapshot.takeControlError }
         if control != snapshot.control { control = snapshot.control }
-        if forgetError != snapshot.forgetError {
-            forgetError = snapshot.forgetError
+        if forgetError != snapshot.forgetError || endedOutput != snapshot.endedOutput {
+            if forgetError != snapshot.forgetError { forgetError = snapshot.forgetError }
+            if endedOutput != snapshot.endedOutput { endedOutput = snapshot.endedOutput }
             if case .ended = connection, connection == snapshot.connection { stripText = strip(for: connection) }
         }
+        // Changes only together with the connection, which updates the strip.
+        if refusal != snapshot.refusal { refusal = snapshot.refusal }
         if let demotion = snapshot.demotion, demotion != lastDemotion {
             lastDemotion = demotion
             glyphPulse += 1
@@ -723,7 +732,7 @@ public final class RemoteTabModel {
             guard stripText == nil else { return }
             stripTask?.cancel()
             stripTask = nil
-            stripText = RemoteTabStatusText.strip(connection, server: server.name)
+            stripText = strip(for: connection)
             updateDimsScreen()
             return
         default: break
@@ -768,14 +777,14 @@ public final class RemoteTabModel {
         case .connecting, .reconnecting:
             // Already showing: a later attempt keeps the strip up.
             if stripText != nil {
-                stripText = RemoteTabStatusText.strip(state, server: server.name)
+                stripText = strip(for: state)
                 return
             }
             let clock = clock
             stripTask = Task { [weak self] in
                 await clock.sleep(for: Self.stripDelay)
                 guard !Task.isCancelled, let self, connection == state else { return }
-                stripText = RemoteTabStatusText.strip(state, server: server.name)
+                stripText = strip(for: state)
                 updateDimsScreen()
             }
         }

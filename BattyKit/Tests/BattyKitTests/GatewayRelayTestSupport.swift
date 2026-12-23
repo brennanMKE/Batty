@@ -20,6 +20,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         case forget(String)
         case terminalStatuses([String])
         case output(String, lines: Int?)
+        case rawOutput(String, bytes: Int)
         case updateDescription(String, String?)
         case updateTags(String, add: [String], remove: [String])
     }
@@ -121,6 +122,13 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
         try record(.output(id, lines: lines))
         return TerminalOutput(id: id, state: .running, truncated: false, text: outputText)
+    }
+
+    var rawBytes = Data()
+
+    func rawOutput(_ id: String, bytes: Int) async throws -> GatewayRawOutput {
+        try record(.rawOutput(id, bytes: bytes))
+        return GatewayRawOutput(bytes: rawBytes, truncated: true)
     }
 
     /// The value `updateDescription` answers with; the sent value when nil.

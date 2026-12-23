@@ -91,6 +91,21 @@ nonisolated struct GatewayRelayTests {
         harness.client.stop()
     }
 
+    @Test func rawOutputIsReadUnaltered() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        guard case .connected(let ack) = await harness.client.awaitConnected() else {
+            Issue.record("expected a connected helper")
+            return
+        }
+        #expect(ack.readsRawOutput)
+        harness.fake.rawBytes = Data([0x1B, 0x5B, 0x33, 0x31, 0x6D, 0xFF, 0x00, 0xC3])
+        let reply = try await harness.call(.rawOutput(RelayHarness.target, id: "t1", bytes: 4096)).get()
+        #expect(reply == .rawOutput(GatewayRawOutput(bytes: harness.fake.rawBytes, truncated: true)))
+        #expect(harness.fake.calls == [.rawOutput("t1", bytes: 4096)])
+        harness.client.stop()
+    }
+
     @Test func outputNotFoundMapsToGone() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
@@ -549,6 +564,11 @@ nonisolated final class BoundFakeServer: @unchecked Sendable {
         func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
             try await authorize(.signedIn)
             return TerminalOutput(id: id, state: .running, truncated: false, text: "")
+        }
+
+        func rawOutput(_ id: String, bytes: Int) async throws -> GatewayRawOutput {
+            try await authorize(.signedIn)
+            return GatewayRawOutput(bytes: Data(), truncated: false)
         }
 
         func updateDescription(_ id: String, to description: String?) async throws -> String? {
