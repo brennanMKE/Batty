@@ -1475,6 +1475,8 @@ unchanged; these are the ones they do not cover):
   No button is the default, so Return does not run commands (#0654).
   Each listed command is one element `project-startup-trust.command.<n>` (#0484), which also reads the
   folder the command runs in (#1206): `~/…/web`, or `<server>:~/…/web` on a server.
+  `project-startup-trust.here` is the line under the title that says why a Project of a server opens on
+  this Mac; it is absent for every other Project (#1208). That case has an approval of its own.
 - The Tab chip's menu button shown when a startup command's shell never reported readiness (#0479)
   has no identifier; the chip's label contains "Startup command not run -- the shell didn't report it
   was ready". Its menu items are "Run Now" and "Dismiss"; see Tab chip rendering for how tests reach
@@ -1498,6 +1500,7 @@ unchanged; these are the ones they do not cover):
 | Open Quickly: type a Project name, Return opens it as a Session (#0491) | `ProjectsOpenTests.testOpenQuicklyOpensAProjectByTypingItsName` |
 | Open Quickly: Return finds the open Session, Option-Return opens another; OPEN marker (#0491) | `ProjectsOpenTests.testOpenQuicklyReturnFindsTheOpenSessionAndOptionReturnOpensAnother` |
 | Open Quickly: Option-Return on the Project's own Tab row opens another copy, Return jumps (#0499) | `ProjectsOpenTests.testOpenQuicklyOptionReturnOnTheProjectsOwnTabRowOpensAnotherAndReturnJumps` |
+| A server's Project that opens on this Mac asks once more, says why, and remembers it apart (#1208) | `ProjectsStartupTests.testAServersProjectOpenedHereAsksOnceMoreAndSaysWhy` |
 | Open Quickly: the trust sheet presents only after Open Quickly has closed (#0491) | `ProjectsOpenTests.testOpenQuicklyShowsTheTrustSheetOnlyAfterItHasClosed` |
 | Tiers follow recency; an opened Project moves to All Projects with its OPEN badge; footer New Project hint (#0493) | `ProjectsPickerTierTests.testTiersFollowRecencyAndAnOpenedProjectMovesToTheCompactTier` |
 | Down/Up cross the tiers, Home/End, Down-Right-Return opens a compact card (#0493) | `ProjectsPickerTierTests.testArrowKeysCrossTheTiersAndHomeAndEndJumpToTheEnds` |

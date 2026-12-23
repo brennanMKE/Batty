@@ -1,5 +1,6 @@
 // ProjectsStartupTests.swift
 
+import CryptoKit
 import XCTest
 
 /// Startup commands and the trust sheet (#0478, covering #0473). The
@@ -106,6 +107,54 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         clickSheetButton("project-startup-trust.open-without-running", "Open Without Running", in: app)
         _ = waitForSessions(named: "Runner")
         XCTAssertFalse(FileManager.default.fileExists(atPath: edited.path), "the unapproved edited command ran")
+    }
+
+    /// What Batty stores for **Don't ask again** on the server: one command in
+    /// the root folder of a Project that opens there.
+    private func serverApproval(root: String, command: String, server: String, folder: String) -> String {
+        func fields(_ values: [String]) -> String { values.map { "\($0.utf8.count):\($0)\u{1F}" }.joined() }
+        let text = fields([root]) + "\u{1E}" + fields(["0", "0", ".", command]) + "\u{1E}\u{1D}" + fields([server, folder, "remote"])
+        return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Remote Terminals is off by default, so a Project that names a server
+    /// opens on this Mac, where its command isn't approved (#1208).
+    @MainActor
+    func testAServersProjectOpenedHereAsksOnceMoreAndSaysWhy() throws {
+        let root = try makeDirectory("server-root")
+        let marker = scratch.appending(path: "ran-here")
+        let command = "touch \(BattyCLI.shellQuoted(marker.path))"
+        var project = ProjectFixture.project(
+            name: "Served",
+            root: root,
+            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", command: command)]),
+            preset: "singlePane",
+            runStartupCommands: true
+        )
+        project["remote"] = ["serverKeyHash": "aa11", "serverName": "gordon", "rootPath": "~/Developer/served"]
+        project["opensOn"] = "remote"
+        let approval = serverApproval(root: root.path, command: command, server: "aa11", folder: "~/Developer/served")
+        project["approvedCommandsHash"] = approval
+        let (app, _) = try launchApp(projects: [project])
+        defer { app.terminate() }
+
+        openThroughPicker("Served", in: app)
+        waitForSheet(in: app)
+        let reason = element("project-startup-trust.here", in: app)
+        XCTAssertTrue(reason.waitForExistence(timeout: 5), "the sheet doesn't say why the Project opens here")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran before it was allowed here")
+        clickSheetButton("project-startup-trust.run", "Run Commands", in: app)
+        let served = try XCTUnwrap(waitForSessions(named: "Served").first)
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "Run Commands did not run the startup command")
+        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["approvedCommandsHash"] as? String, approval, "the server's approval changed")
+        XCTAssertNotNil(ProjectFixture.read(storeFile)?.first?["approvedHereHash"] as? String, "the approval for this Mac was not stored")
+
+        try FileManager.default.removeItem(at: marker)
+        closeSession(served.id)
+        openThroughPicker("Served", in: app)
+        _ = try XCTUnwrap(waitForSessions(named: "Served").first)
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "the approved command did not run on the second open")
+        XCTAssertFalse(sheet(in: app).exists, "the trust sheet appeared for a command set that is approved here")
     }
 
     /// Return is not bound to Run Commands, and Escape cancels the open.

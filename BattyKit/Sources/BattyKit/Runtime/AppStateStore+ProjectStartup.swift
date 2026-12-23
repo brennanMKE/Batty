@@ -6,7 +6,11 @@ import os
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "ProjectStartup")
 
 public struct ProjectStartupTrustRequest: Identifiable, Sendable, Equatable {
+    /// The sheet's own id. An open that asks again shows a sheet with a new
+    /// one, so a second click on the first can't answer the second.
     public let id: UUID
+    /// The open it belongs to, the same for all of its sheets.
+    public let openID: UUID
     public let projectID: UUID
     public let projectName: String
     public let commandsHash: String
@@ -15,26 +19,89 @@ public struct ProjectStartupTrustRequest: Identifiable, Sendable, Equatable {
     public var canRemember: Bool = true
     /// The one-off server's name for an Open on Server, else nil.
     public var serverName: String? = nil
+    /// Set when it opens on this Mac in place of its server.
+    var instead: ProjectOpensHereInstead? = nil
 }
 
+/// Why a Project that opens on a server opens on this Mac.
+enum ProjectOpensHereInstead: Sendable, Equatable {
+    case remoteOff(server: String)
+    case notPaired(server: String)
+    /// This Mac is paired with a server of that name, but the Project names
+    /// another key.
+    case newKey(server: String)
+    /// This Mac is the server; only the folder is another.
+    case otherFolder
+
+    /// Nil when the folder in the rows says it all.
+    var explanation: String? {
+        switch self {
+        case .remoteOff(let server):
+            String(localized: "Opens on this Mac instead of \(VisibleFolder.text(server)), because Remote Terminals is off.",
+                   comment: "Startup command question; the argument is a server's name")
+        case .notPaired(let server):
+            String(localized: "Opens on this Mac instead of \(VisibleFolder.text(server)), because this Mac isn\u{2019}t paired with \(VisibleFolder.text(server)).",
+                   comment: "Startup command question; both arguments are the same server's name")
+        case .newKey(let server):
+            String(localized: "Opens on this Mac instead of \(VisibleFolder.text(server)), because \(VisibleFolder.text(server)) has a new key.",
+                   comment: "Startup command question; both arguments are the same server's name. The key identifies a paired server")
+        case .otherFolder:
+            nil
+        }
+    }
+}
+
+/// An open from its request to its end, through every question.
 struct PendingStartupOpen {
+    /// What a trust sheet says.
+    struct Question {
+        var sheetID: UUID
+        var commandsHash: String
+        var target: ProjectOpenTarget
+    }
+
+    /// The user's choice, and the commands and the place it was made for.
+    struct Answer {
+        var choice: ProjectStartupChoice
+        var commandsHash: String
+        var target: ProjectOpenTarget
+    }
+
     var projectID: UUID
-    var commandsHash: String
     var mode: AppStateStore.ProjectOpenMode
-    /// The server as requested, before `remoteOverride` normalizes it, so a
-    /// re-ask and the open keep the focus rule for the requested server.
+    /// The server as requested, before `remoteOverride` normalizes it, so
+    /// every step keeps the focus rule for the requested server.
     var requestedServer: ProjectRemote?
     var fromCli: Bool
     var contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?
     var completion: ((Result<AppStateStore.ProjectOpenResult, Error>) -> Void)?
-    /// Where the sheet says the commands run.
-    var shownTarget: ProjectOpenTarget?
+    /// The sheet that is up now.
+    var question: Question?
+    var answer: Answer?
+    /// A sheet is certain but waits to know where the Project opens.
+    var isWaitingForItsSheet = false
+    /// Set once nobody waits for another answer: called in place of showing a
+    /// sheet, and the open then ends.
+    var endsInsteadOfAsking: (() -> Void)?
+}
+
+/// What an open does next.
+private enum ProjectOpenStep {
+    /// Nothing: it has ended, or its sheet is up.
+    case none
+    /// Its sheet needs this folder's answer first.
+    case askFolder(String, for: Project)
+    /// Its sheet needs the paired servers first.
+    case awaitServers(for: Project)
+    /// No question before all the folders of the Project have answered.
+    case open(Project)
 }
 
 extension AppStateStore {
     /// Opens a Project the way a user-facing entry point does: applies the
     /// startup-command policy (`ProjectStartupTrust`), asking first when the
-    /// command set is new or has changed. `completion` runs once, when the
+    /// command set is new or has changed, or when the Project opens somewhere
+    /// it isn't approved for. `completion` runs once, when the
     /// Session exists or the open failed; if the user answers the sheet it
     /// runs after that answer, and with `ProjectOpenError.cancelled` if they
     /// dismiss it. Focusing a Project that is already open never prompts and
@@ -46,9 +113,9 @@ extension AppStateStore {
     /// request), never from `body`/`onAppear`: it appends to
     /// `WindowRuntime.pendingStartupTrusts`, which presents the sheet.
     ///
-    /// Returns the id of the trust request when the sheet was queued (pass it
-    /// to `cancelStartupTrust(requestID:)` to withdraw it), nil when the open
-    /// resolved without one. `fromCli` marks the watch events as driven by a
+    /// Returns the id of the open, which it keeps through every question
+    /// (pass it to `cancelProjectOpen(id:)` to end it), or nil when it has
+    /// already ended. `fromCli` marks the watch events as driven by a
     /// `batty` call. `onServer` opens on that server this one time; the
     /// commands are checked against the Project as it opens there, and that
     /// approval is never remembered.
@@ -61,110 +128,79 @@ extension AppStateStore {
         fromCli: Bool = false,
         completion: ((Result<ProjectOpenResult, Error>) -> Void)? = nil
     ) -> UUID? {
-        requestOpenProject(
-            id: projectID, mode: mode, onServer: requested, contentFactory: contentFactory, fromCli: fromCli,
-            requestID: UUID(), completion: completion)
+        let openID = UUID()
+        pendingStartupOpens[openID] = PendingStartupOpen(
+            projectID: projectID, mode: mode, requestedServer: requested, fromCli: fromCli,
+            contentFactory: contentFactory, completion: completion)
+        let step = nextStep(of: openID)
+        if case .askFolder = step, let waiting = joinWaitingOpen(openID) { return waiting }
+        carryOn(openID, from: step)
+        return pendingStartupOpens[openID] == nil ? nil : openID
     }
 
-    /// `requestID` is the id a trust request gets, if one is needed.
-    private func requestOpenProject(
-        id projectID: UUID,
-        mode: ProjectOpenMode,
-        onServer requested: ProjectRemote?,
-        contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?,
-        fromCli: Bool,
-        requestID: UUID,
-        completion: ((Result<ProjectOpenResult, Error>) -> Void)?
-    ) -> UUID? {
-        let projectStore = self.projectStore
-        guard let project = projectStore.project(id: projectID) else {
-            logger.notice("requestOpenProject: unknown project id=\(projectID, privacy: .public)")
-            completion?(.failure(ProjectOpenError.unknownProject(projectID)))
-            return nil
+    /// Ends an open wherever it is: its sheet goes away, and nothing opens.
+    public func cancelProjectOpen(id openID: UUID) {
+        endOpen(openID, with: .failure(ProjectOpenError.cancelled))
+    }
+
+    /// Whether the open waits for the user's answer to its trust sheet.
+    func isAskingAboutStartupCommands(openID: UUID) -> Bool {
+        pendingStartupOpens[openID]?.question != nil
+    }
+
+    /// For a caller whose time is up. An open that the user has answered goes on,
+    /// but asks nothing more: if it would have to, it calls `wouldAsk` and
+    /// ends. False, changing nothing, for an open without an answer.
+    func finishAnsweredOpen(id openID: UUID, wouldAsk: @escaping () -> Void) -> Bool {
+        guard let open = pendingStartupOpens[openID], open.question == nil, open.answer != nil else { return false }
+        pendingStartupOpens[openID]?.endsInsteadOfAsking = wouldAsk
+        return true
+    }
+
+    /// The trust sheet's buttons. A sheet that is no longer up (a
+    /// double click, a closed window) is ignored.
+    public func resolveStartupTrust(requestID: UUID, choice: ProjectStartupChoice) {
+        guard let openID = openID(ofSheet: requestID), let question = pendingStartupOpens[openID]?.question else { return }
+        withdrawSheet(of: openID)
+        pendingStartupOpens[openID]?.answer = PendingStartupOpen.Answer(
+            choice: choice, commandsHash: question.commandsHash, target: question.target)
+        carryOn(openID, from: nextStep(of: openID))
+    }
+
+    /// The trust sheet was dismissed without a choice: nothing opens.
+    public func cancelStartupTrust(requestID: UUID) {
+        guard let openID = openID(ofSheet: requestID) else { return }
+        cancelProjectOpen(id: openID)
+    }
+
+    private func openID(ofSheet sheetID: UUID) -> UUID? {
+        pendingStartupOpens.first { $0.value.question?.sheetID == sheetID }?.key
+    }
+
+    private func withdrawSheet(of openID: UUID) {
+        guard let sheetID = pendingStartupOpens[openID]?.question?.sheetID else { return }
+        pendingStartupOpens[openID]?.question = nil
+        for window in windows where window.pendingStartupTrusts.contains(where: { $0.id == sheetID }) {
+            window.pendingStartupTrusts.removeAll { $0.id == sheetID }
         }
-        let onServer = Self.remoteOverride(requested, for: project)
-        let effective = onServer.map(project.opening(on:)) ?? project
-        let alreadyOpen = focusesOpenSession(projectID: projectID, mode: mode, requestedServer: requested)
-        // Where the open would land now, also when that is this Mac for a
-        // Project of a server: the sheet has to name the folder a command
-        // really runs in.
-        var openTarget: ProjectOpenTarget?
-        if !alreadyOpen {
-            do {
-                // `noLocalFolder` doesn't depend on any folder's answer.
-                openTarget = try projectOpenTarget(for: effective, presence: { _ in .missing })
-            } catch .noLocalFolder(let name) {
-                completion?(.failure(ProjectOpenError.noLocalFolder(name)))
-                return nil
-            } catch {
-                // `openProject` reports the others.
-            }
-        }
-        let decision = alreadyOpen ? ProjectStartupDecision.skip : ProjectStartupTrust.decide(effective)
-        switch decision {
-        case .skip:
-            finishOpen(project, mode: mode, requestedServer: requested, contentFactory: contentFactory, fromCli: fromCli,
-                       outcome: ProjectStartupOutcome(runCommands: false, hashToStore: nil), completion: completion)
-            return nil
-        case .runWithoutPrompt:
-            finishOpen(project, mode: mode, requestedServer: requested, contentFactory: contentFactory, fromCli: fromCli,
-                       outcome: ProjectStartupOutcome(runCommands: true, hashToStore: nil), completion: completion)
-            return nil
-        case .prompt:
-            guard defaultTargetWindow() != nil else {
-                logger.error("requestOpenProject: no window available for the trust sheet")
-                completion?(.failure(ProjectOpenError.noWindow))
-                return nil
-            }
-            if !fromCli, let waiting = joinWaitingRequest(projectID: projectID, mode: mode, requestedServer: requested, completion: completion) {
-                return waiting
-            }
-            pendingStartupOpens[requestID] = PendingStartupOpen(
-                projectID: projectID, commandsHash: effective.startupCommandsHash, mode: mode, requestedServer: requested, fromCli: fromCli,
-                contentFactory: contentFactory, completion: completion)
-            guard let deciding = folderDecidingWhereItOpens(effective) else {
-                presentStartupTrust(requestID: requestID, for: effective, target: openTarget)
-                return requestID
-            }
-            // The one folder here that decides which computer the commands run
-            // on. Until it answers the request is pending without a sheet.
-            let localFolders = self.localFolders
-            projectOpenTask = Task {
-                let presence = await localFolders.presence(of: deciding, atMost: ProjectOpenTarget.neededFolderWait)
-                guard let pending = pendingStartupOpens[requestID] else { return }
-                let current = projectStore.project(id: projectID).map { project in
-                    Self.remoteOverride(requested, for: project).map(project.opening(on:)) ?? project
-                }
-                guard let current, current.startupCommandsHash == pending.commandsHash, current.runStartupCommandsOnOpen,
-                      !focusesOpenSession(projectID: projectID, mode: mode, requestedServer: requested) else {
-                    logger.notice("requestOpenProject: the Project changed or was opened before its sheet was up; starting over")
-                    _ = takePendingStartupOpen(requestID: requestID)
-                    _ = requestOpenProject(
-                        id: projectID, mode: mode, onServer: requested, contentFactory: contentFactory, fromCli: fromCli,
-                        requestID: requestID, completion: pending.completion)
-                    return
-                }
-                let target = try? projectOpenTarget(for: current, presence: { $0 == deciding ? presence : .missing })
-                presentStartupTrust(requestID: requestID, for: current, target: target)
-            }
-            return requestID
-        }
+    }
+
+    private func endOpen(_ openID: UUID, with result: Result<ProjectOpenResult, Error>) {
+        withdrawSheet(of: openID)
+        pendingStartupOpens.removeValue(forKey: openID)?.completion?(result)
     }
 
     /// Adds a repeated open, such as a second click, to the same one that is
-    /// still waiting for its sheet, and returns its id. A request from the CLI
-    /// neither joins nor is joined: its caller withdraws its own sheet.
-    private func joinWaitingRequest(
-        projectID: UUID,
-        mode: ProjectOpenMode,
-        requestedServer: ProjectRemote?,
-        completion: ((Result<ProjectOpenResult, Error>) -> Void)?
-    ) -> UUID? {
-        guard let (id, waiting) = pendingStartupOpens.first(where: { _, pending in
-            pending.shownTarget == nil && !pending.fromCli && pending.projectID == projectID && pending.mode == mode
-                && pending.requestedServer == requestedServer
+    /// still waiting for its sheet, and returns its id. An open from the CLI
+    /// neither joins nor is joined: its caller ends its own.
+    private func joinWaitingOpen(_ openID: UUID) -> UUID? {
+        guard let open = pendingStartupOpens[openID], !open.fromCli else { return nil }
+        guard let (id, waiting) = pendingStartupOpens.first(where: { id, other in
+            id != openID && other.isWaitingForItsSheet && !other.fromCli && other.projectID == open.projectID
+                && other.mode == open.mode && other.requestedServer == open.requestedServer
         }) else { return nil }
-        if let completion {
+        pendingStartupOpens[openID] = nil
+        if let completion = open.completion {
             pendingStartupOpens[id]?.completion = { result in
                 waiting.completion?(result)
                 completion(result)
@@ -173,193 +209,260 @@ extension AppStateStore {
         return id
     }
 
-    /// Shows the trust sheet of a request that is still pending. `project` is
-    /// the Project as it opens, with its one-time server if it has one.
-    private func presentStartupTrust(requestID: UUID, for project: Project, target: ProjectOpenTarget?) {
-        guard let pending = pendingStartupOpens[requestID] else { return }
-        guard let window = defaultTargetWindow() else {
-            logger.error("requestOpenProject: no window available for the trust sheet")
-            takePendingStartupOpen(requestID: requestID)?.completion?(.failure(ProjectOpenError.noWindow))
-            return
-        }
-        // An error means that it can only open in its own folder here.
-        pendingStartupOpens[requestID]?.shownTarget = target ?? .thisMac(root: project.resolvedPath(".") ?? project.rootPath)
-        let onServer = projectStore.project(id: project.id).flatMap { Self.remoteOverride(pending.requestedServer, for: $0) }
-        window.pendingStartupTrusts.append(ProjectStartupTrustRequest(
-            id: requestID,
-            projectID: project.id,
-            projectName: project.name,
-            commandsHash: project.startupCommandsHash,
-            rows: ProjectStartupTrust.rows(for: project, target: target),
-            canRemember: onServer == nil,
-            serverName: onServer?.serverName
-        ))
-        // The CLI caller is waiting on this sheet, which is invisible if
-        // Batty is behind another app or minimized. The same holds for a
-        // GUI request made while Settings, Help or the Project Editor is
-        // key: `window` is the content window behind it.
-        if pending.fromCli || auxiliaryWindowIsKey { activateWindow(window) }
-    }
-
-    /// The trust sheet's buttons. A request that is no longer pending (a
-    /// double click, a closed window) is ignored.
-    public func resolveStartupTrust(requestID: UUID, choice: ProjectStartupChoice) {
-        guard let pending = takePendingStartupOpen(requestID: requestID) else { return }
-        let projectStore = self.projectStore
-        guard let project = projectStore.project(id: pending.projectID) else {
-            pending.completion?(.failure(ProjectOpenError.unknownProject(pending.projectID)))
-            return
-        }
-        let onServer = Self.remoteOverride(pending.requestedServer, for: project)
-        let effective = onServer.map(project.opening(on:)) ?? project
-        if case .run = choice,
-           effective.startupCommandsHash != pending.commandsHash || !project.runStartupCommandsOnOpen {
-            logger.notice("resolveStartupTrust: commands or run toggle changed while the sheet was open; asking again")
-            requestOpenProject(
-                id: project.id, mode: pending.mode, onServer: pending.requestedServer,
-                contentFactory: pending.contentFactory, fromCli: pending.fromCli, completion: pending.completion)
-            return
-        }
-        finishOpen(
-            project, mode: pending.mode, requestedServer: pending.requestedServer, contentFactory: pending.contentFactory,
-            fromCli: pending.fromCli,
-            outcome: ProjectStartupTrust.outcome(for: choice, project: effective, canRemember: onServer == nil),
-            shownTarget: pending.shownTarget, completion: pending.completion)
-    }
-
-    /// The trust sheet was dismissed without a choice: nothing opens.
-    public func cancelStartupTrust(requestID: UUID) {
-        guard let pending = takePendingStartupOpen(requestID: requestID) else { return }
-        pending.completion?(.failure(ProjectOpenError.cancelled))
-    }
-
-    private func takePendingStartupOpen(
-        requestID: UUID
-    ) -> PendingStartupOpen? {
-        guard let request = pendingStartupOpens.removeValue(forKey: requestID) else { return nil }
-        for window in windows {
-            window.pendingStartupTrusts.removeAll { $0.id == requestID }
-        }
-        return request
-    }
-
     private func focusesOpenSession(projectID: UUID, mode: ProjectOpenMode, requestedServer: ProjectRemote?) -> Bool {
         mode == .focusExistingOrOpen && windows.contains { window in
             window.sessions.contains { Self.isFocusable($0, projectID: projectID, onServerPin: requestedServer?.serverKeyHash) }
         }
     }
 
+    /// The part of an open that can be decided with what is known: it focuses
+    /// an open Session, fails, shows the trust sheet, or says what is missing.
+    /// The sheet comes as soon as it is certain and names the right computer,
+    /// before the other folders are asked for. `folders` holds the answers so
+    /// far; `waitedForServers` is true when the wait for the list is over.
+    private func nextStep(
+        of openID: UUID, folders: [String: FolderPresence] = [:], waitedForServers: Bool = false
+    ) -> ProjectOpenStep {
+        guard let open = pendingStartupOpens[openID] else { return .none }
+        guard let project = projectStore.project(id: open.projectID) else {
+            logger.notice("requestOpenProject: unknown project id=\(open.projectID, privacy: .public)")
+            endOpen(openID, with: .failure(ProjectOpenError.unknownProject(open.projectID)))
+            return .none
+        }
+        let effective = Self.remoteOverride(open.requestedServer, for: project).map(project.opening(on:)) ?? project
+        if focusesOpenSession(projectID: project.id, mode: open.mode, requestedServer: open.requestedServer) {
+            // Another open was faster. What the user allowed is still remembered.
+            let approval = open.answer.flatMap { answer in
+                answer.commandsHash == effective.startupCommandsHash
+                    ? outcome(for: answer, of: open, project: effective, target: answer.target).approval : nil
+            }
+            complete(openID, project: effective, folders: [:], outcome: ProjectStartupOutcome(runCommands: false, approval: approval))
+            return .none
+        }
+        // Neither depends on any folder's answer when the place is known.
+        let placeWithoutFolders: Result<ProjectOpenTarget, ProjectOpenError> = Result { () throws(ProjectOpenError) in
+            try projectOpenTarget(for: effective, presence: { _ in .missing })
+        }
+        if case .failure(.noLocalFolder(let name)) = placeWithoutFolders {
+            endOpen(openID, with: .failure(ProjectOpenError.noLocalFolder(name)))
+            return .none
+        }
+        var answer = open.answer
+        if let given = answer, case .run = given.choice,
+           effective.startupCommandsHash != given.commandsHash || !effective.runStartupCommandsOnOpen {
+            logger.notice("requestOpenProject: the commands or the run toggle changed after the answer; starting over")
+            answer = nil
+            pendingStartupOpens[openID]?.answer = nil
+        }
+        guard answer == nil, ProjectStartupTrust.decide(effective) != .skip else { return .open(effective) }
+
+        guard let deciding = folderDecidingWhereItOpens(effective) else {
+            switch placeWithoutFolders {
+            case .failure(let error):
+                endOpen(openID, with: .failure(error))
+                return .none
+            case .success(let target):
+                guard ProjectStartupTrust.decide(effective, place: startupPlace(of: effective, at: target)) == .prompt else { return .open(effective) }
+                ask(openID, about: effective, target: target)
+                return .none
+            }
+        }
+        // Certain wherever it opens. An approval for here may count, which only
+        // the place can tell.
+        guard ProjectStartupTrust.decide(effective) == .prompt, effective.approvedHereHash == nil else { return .open(effective) }
+        guard defaultTargetWindow() != nil else {
+            logger.error("requestOpenProject: no window available for the trust sheet")
+            endOpen(openID, with: .failure(ProjectOpenError.noWindow))
+            return .none
+        }
+        guard folders[deciding] != nil else { return .askFolder(deciding, for: effective) }
+        let presence = { (path: String) in folders[path] ?? .missing }
+        if !waitedForServers, projectNeedsServerList(effective, presence: presence) { return .awaitServers(for: effective) }
+        do {
+            ask(openID, about: effective, target: try projectOpenTarget(for: effective, presence: presence))
+        } catch {
+            endOpen(openID, with: .failure(error))
+        }
+        return .none
+    }
+
+    private func startupPlace(of project: Project, at target: ProjectOpenTarget) -> ProjectStartupPlace {
+        target.startupPlace(of: project, home: NSHomeDirectory(), ownServerKeyHashes: remoteServerDirectory.ownServerKeyHashes)
+    }
+
+    /// Shows the trust sheet of an open. `project` is the Project as it
+    /// opens, with its one-time server if it has one.
+    private func ask(_ openID: UUID, about project: Project, target: ProjectOpenTarget) {
+        guard let open = pendingStartupOpens[openID] else { return }
+        if let wouldAsk = open.endsInsteadOfAsking {
+            wouldAsk()
+            cancelProjectOpen(id: openID)
+            return
+        }
+        guard let window = defaultTargetWindow() else {
+            logger.error("requestOpenProject: no window available for the trust sheet")
+            endOpen(openID, with: .failure(ProjectOpenError.noWindow))
+            return
+        }
+        let sheetID = UUID()
+        pendingStartupOpens[openID]?.question = PendingStartupOpen.Question(
+            sheetID: sheetID, commandsHash: project.startupCommandsHash, target: target)
+        pendingStartupOpens[openID]?.answer = nil
+        pendingStartupOpens[openID]?.isWaitingForItsSheet = false
+        let onServer = projectStore.project(id: project.id).flatMap { Self.remoteOverride(open.requestedServer, for: $0) }
+        window.pendingStartupTrusts.append(ProjectStartupTrustRequest(
+            id: sheetID,
+            openID: openID,
+            projectID: project.id,
+            projectName: project.name,
+            commandsHash: project.startupCommandsHash,
+            rows: ProjectStartupTrust.rows(for: project, target: target),
+            canRemember: onServer == nil,
+            serverName: onServer?.serverName,
+            instead: opensHereInstead(project, at: target)
+        ))
+        // The CLI caller is waiting on this sheet, which is invisible if
+        // Batty is behind another app or minimized. The same holds for a
+        // GUI request made while Settings, Help or the Project Editor is
+        // key: `window` is the content window behind it.
+        if open.fromCli || auxiliaryWindowIsKey { activateWindow(window) }
+    }
+
+    private func opensHereInstead(_ project: Project, at target: ProjectOpenTarget) -> ProjectOpensHereInstead? {
+        guard case .here = startupPlace(of: project, at: target), let remote = project.remote else { return nil }
+        if remoteServerDirectory.ownServerKeyHashes.contains(remote.serverKeyHash) { return .otherFolder }
+        guard featureFlags.remoteTerminals, remoteTerminalsEnabled else { return .remoteOff(server: remote.serverName) }
+        let isPairedByName = remoteServerDirectory.servers.contains { server in
+            ([server.name] + (remoteServerDirectory.hostnames[server.pin] ?? [])).contains {
+                $0.caseInsensitiveCompare(remote.serverName) == .orderedSame
+            }
+        }
+        return isPairedByName ? .newKey(server: remote.serverName) : .notPaired(server: remote.serverName)
+    }
+
     /// How long an open waits for the paired servers.
     static let serverListWaitLimit: Duration = .seconds(3)
 
-    /// Focuses an open Session now. Otherwise asks for the Project's folders,
-    /// and at the same time for the paired servers when they haven't loaded
-    /// and could still say that this Project belongs on this Mac. Opens with
-    /// the answers, each after a limited wait: a folder the Project can't do
-    /// without then fails the open, and servers that don't come open it on its
-    /// server. `shownTarget` is where the trust sheet said the commands run:
-    /// if that isn't where it would open now, the sheet asks again.
-    private func finishOpen(
-        _ project: Project,
-        mode: ProjectOpenMode,
-        requestedServer: ProjectRemote?,
-        contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?,
-        fromCli: Bool,
-        outcome: ProjectStartupOutcome,
-        shownTarget: ProjectOpenTarget? = nil,
-        completion: ((Result<ProjectOpenResult, Error>) -> Void)?
-    ) {
-        func effective(_ project: Project) -> Project {
-            Self.remoteOverride(requestedServer, for: project).map(project.opening(on:)) ?? project
-        }
-        let asked = effective(project)
-        guard !focusesOpenSession(projectID: project.id, mode: mode, requestedServer: requestedServer) else {
-            completeOpen(project, folders: [:], mode: mode, requestedServer: requestedServer, contentFactory: contentFactory,
-                         fromCli: fromCli, outcome: outcome, completion: completion)
-            return
-        }
-        let directory = remoteServerDirectory
-        let clock = remoteListWaitClock
-        var startedServerList: Task<Void, Never>?
-        // Whichever folders are there: they are only being asked for.
-        if projectNeedsServerList(asked, presence: { _ in .folder }) {
-            logger.notice("finishOpen: asking for the paired servers before opening project=\(project.id, privacy: .public)")
-            startedServerList = Task { await directory.waitUntilLoaded(atMost: Self.serverListWaitLimit, clock: clock) }
-        }
-        let localFolders = self.localFolders
-        let askedServers = startedServerList
-        projectOpenTask = Task {
-            var serverList = askedServers
-            var folders: [String: FolderPresence] = [:]
-            while true {
-                // Deleted meanwhile, the open below fails as unknown.
-                let current = projectStore.project(id: project.id) ?? project
-                if outcome.runCommands,
-                   effective(current).startupCommandsHash != asked.startupCommandsHash || !current.runStartupCommandsOnOpen {
-                    serverList?.cancel()
-                    requestOpenProject(id: project.id, mode: mode, onServer: requestedServer, contentFactory: contentFactory,
-                                       fromCli: fromCli, completion: completion)
-                    return
-                }
+    /// Asks for what the open needs, and goes on with the answers until it has
+    /// ended or its sheet is up. The paired servers are asked for at the same
+    /// time as the folders, when they haven't loaded and could still say that
+    /// this Project belongs on this Mac. Each wait is limited: a folder the
+    /// Project can't do without then fails the open, and servers that don't
+    /// come open it on its server.
+    private func carryOn(_ openID: UUID, from step: ProjectOpenStep) {
+        if case .none = step { return }
+        if case .askFolder = step { pendingStartupOpens[openID]?.isWaitingForItsSheet = true }
+        projectOpenTask = Task { await gatherAndOpen(openID) }
+    }
+
+    /// Each turn of the loop reads the open and the Project again, so nothing
+    /// is decided with what was true before an `await`.
+    private func gatherAndOpen(_ openID: UUID) async {
+        var folders: [String: FolderPresence] = [:]
+        var serverList: Task<Void, Never>?
+        var waitedForServers = false
+        defer { serverList?.cancel() }
+        while true {
+            let step = nextStep(of: openID, folders: folders, waitedForServers: waitedForServers)
+            switch step {
+            case .none:
+                return
+            case .askFolder(let folder, let project):
+                if serverList == nil { serverList = askForServers(deciding: project) }
+                folders[folder] = await localFolders.presence(of: folder, atMost: ProjectOpenTarget.neededFolderWait)
+                continue
+            case .awaitServers(let project):
+                if serverList == nil { serverList = askForServers(deciding: project) }
+            case .open(let project):
+                if serverList == nil { serverList = askForServers(deciding: project) }
                 // More than once only when the Project or the servers changed.
-                let unasked = projectFolders(for: effective(current)).filter { folders[$0.key] == nil }
+                let unasked = projectFolders(for: project).filter { folders[$0.key] == nil }
                 if !unasked.isEmpty {
                     let answers = await localFolders.presence(of: unasked)
                     folders.merge(answers) { $1 }
                     continue
                 }
-                if let waiting = serverList {
-                    serverList = nil
-                    if projectNeedsServerList(effective(current), presence: { folders[$0] ?? .noAnswer }) {
-                        await waiting.value
-                        logger.notice("finishOpen: paired servers loaded=\(directory.hasLoaded, privacy: .public)")
-                        continue
-                    }
-                    waiting.cancel()
-                }
-                if outcome.runCommands, let shownTarget,
-                   let target = try? projectOpenTarget(for: effective(current), presence: { folders[$0] ?? .noAnswer }),
-                   !target.isSamePlace(as: shownTarget) {
-                    logger.notice("finishOpen: the Project would open in another place than the sheet said; asking again")
-                    requestOpenProject(id: project.id, mode: mode, onServer: requestedServer, contentFactory: contentFactory,
-                                       fromCli: fromCli, completion: completion)
+                if waitedForServers || !projectNeedsServerList(project, presence: { folders[$0] ?? .noAnswer }) {
+                    serverList?.cancel()
+                    openOrAsk(openID, project: project, folders: folders)
                     return
                 }
-                completeOpen(current, folders: folders, mode: mode, requestedServer: requestedServer, contentFactory: contentFactory,
-                             fromCli: fromCli, outcome: outcome, completion: completion)
-                return
             }
+            await serverList?.value
+            waitedForServers = true
+            let hasLoaded = remoteServerDirectory.hasLoaded
+            logger.notice("requestOpenProject: paired servers loaded=\(hasLoaded, privacy: .public)")
         }
     }
 
-    private func completeOpen(
-        _ project: Project,
-        folders: [String: FolderPresence],
-        mode: ProjectOpenMode,
-        requestedServer: ProjectRemote?,
-        contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?,
-        fromCli: Bool,
-        outcome: ProjectStartupOutcome,
-        completion: ((Result<ProjectOpenResult, Error>) -> Void)?
-    ) {
-        if let hash = outcome.hashToStore {
+    /// Starts the limited wait for the paired servers, if they could decide
+    /// where `project` opens, whichever folders are there: those are only
+    /// being asked for.
+    private func askForServers(deciding project: Project) -> Task<Void, Never>? {
+        guard projectNeedsServerList(project, presence: { _ in .folder }) else { return nil }
+        logger.notice("requestOpenProject: asking for the paired servers before opening project=\(project.id, privacy: .public)")
+        let directory = remoteServerDirectory
+        let clock = remoteListWaitClock
+        return Task { await directory.waitUntilLoaded(atMost: Self.serverListWaitLimit, clock: clock) }
+    }
+
+    /// The last look at the place, in the same turn as the Session is made: the
+    /// commands run only where they were allowed, by an answer or by a stored
+    /// approval. Anywhere else the open asks, and stores and opens nothing.
+    private func openOrAsk(_ openID: UUID, project: Project, folders: [String: FolderPresence]) {
+        guard let open = pendingStartupOpens[openID] else { return }
+        let target: ProjectOpenTarget
+        do {
+            target = try projectOpenTarget(for: project, presence: { folders[$0] ?? .noAnswer })
+        } catch {
+            endOpen(openID, with: .failure(error))
+            return
+        }
+        let place = startupPlace(of: project, at: target)
+        if let answer = open.answer, answer.choice == .openWithoutRunning || target.isSamePlace(as: answer.target) {
+            complete(openID, project: project, folders: folders, outcome: outcome(for: answer, of: open, project: project, target: target))
+            return
+        }
+        switch ProjectStartupTrust.decide(project, place: place) {
+        case .skip:
+            complete(openID, project: project, folders: folders, outcome: ProjectStartupOutcome(runCommands: false, approval: nil))
+        case .runWithoutPrompt:
+            complete(openID, project: project, folders: folders, outcome: ProjectStartupOutcome(runCommands: true, approval: nil))
+        case .prompt:
+            logger.notice("requestOpenProject: the commands aren't approved for where the Project opens now; asking")
+            ask(openID, about: project, target: target)
+        }
+    }
+
+    private func outcome(
+        for answer: PendingStartupOpen.Answer, of open: PendingStartupOpen, project: Project, target: ProjectOpenTarget
+    ) -> ProjectStartupOutcome {
+        let isOneTime = projectStore.project(id: project.id).flatMap { Self.remoteOverride(open.requestedServer, for: $0) } != nil
+        return ProjectStartupTrust.outcome(
+            for: answer.choice, project: project, place: startupPlace(of: project, at: target), canRemember: !isOneTime)
+    }
+
+    /// `project` is the Project as it opens, with its one-time server.
+    private func complete(_ openID: UUID, project: Project, folders: [String: FolderPresence], outcome: ProjectStartupOutcome) {
+        guard let open = pendingStartupOpens[openID] else { return }
+        let result = Result<ProjectOpenResult, Error> {
+            try openProject(
+                id: project.id, folders: folders, mode: open.mode, onServer: open.requestedServer,
+                contentFactory: open.contentFactory, fromCli: open.fromCli)
+        }
+        if case .success(let opened) = result, opened.wasCreated, outcome.runCommands {
+            armStartupCommands(of: project, in: opened.session)
+        }
+        // After the open: storing reads the file again, which could bring
+        // another Project than the one that was just compared.
+        if let approval = outcome.approval {
             do {
-                try projectStore.recordApproval(id: project.id, hash: hash)
+                try projectStore.recordApproval(id: project.id, approval)
             } catch {
                 logger.error("could not store the approval hash: \(String(describing: error), privacy: .public)")
             }
         }
-        do {
-            let result = try openProject(
-                id: project.id, folders: folders, mode: mode, onServer: requestedServer, contentFactory: contentFactory, fromCli: fromCli)
-            if result.wasCreated, outcome.runCommands {
-                let onServer = Self.remoteOverride(requestedServer, for: project)
-                armStartupCommands(of: onServer.map(project.opening(on:)) ?? project, in: result.session)
-            }
-            completion?(.success(result))
-        } catch {
-            completion?(.failure(error))
-        }
+        endOpen(openID, with: result)
     }
 
     /// Arms each non-blank startup command on the Tab it belongs to. The
@@ -371,6 +474,7 @@ extension AppStateStore {
     /// a folder itself.
     func armStartupCommands(of project: Project, in session: SessionRuntime) {
         session.startupCommandsHashRun = project.startupCommandsHash
+        session.startupCommandsRanOnServer = session.remoteHome != nil
         let panes = session.tree.allPanes
         for entry in project.startupCommands {
             guard panes.indices.contains(entry.paneIndex),

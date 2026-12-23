@@ -160,7 +160,7 @@ struct ProjectStoreReadFailureTests {
         #expect(throws: fixture.unreadableError) { try store.delete(id: UUID()) }
         #expect(throws: fixture.unreadableError) { try store.setShared(id: UUID(), true) }
         #expect(throws: fixture.unreadableError) { try store.recordOpen(id: UUID(), at: Date()) }
-        #expect(throws: fixture.unreadableError) { try store.recordApproval(id: UUID(), hash: "h") }
+        #expect(throws: fixture.unreadableError) { try store.recordApproval(id: UUID(), .asNamed("h")) }
 
         #expect(try fixture.fileBytesAreUnchanged())
         #expect(store.projects.isEmpty)

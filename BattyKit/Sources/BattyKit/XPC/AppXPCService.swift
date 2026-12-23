@@ -612,10 +612,52 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "malformed project open request")))
                     return
                 }
+                // The caller waits a limited time for everything: the server's
+                // name, the folders and each sheet. Then the open ends, so
+                // that a later answer can't open a Project for a caller that
+                // has been told it did not open. A CLI that is killed while
+                // waiting leaves the sheet up until the same bound; the user's
+                // consent still applies to whatever they answer. Resolving
+                // first means the cancellation's own completion finds the
+                // request already answered.
+                let waiter = ProjectOpenWaiter(name: request.name)
+                let failForTheLimit = {
+                    waiter.end()
+                    logger.error("perform projectOpen: not open within the limit; ending it")
+                    pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(
+                        ok: false,
+                        error: "\u{201C}\(waiter.name)\u{201D} didn\u{2019}t open within \(Int(ProjectOpenRequest.confirmationBoundSeconds)) seconds; nothing was opened")))
+                }
+                waiter.timeoutTask = Task { @MainActor in
+                    await clock.sleep(for: .seconds(ProjectOpenRequest.confirmationBoundSeconds))
+                    guard !Task.isCancelled, !waiter.isOver else { return }
+                    if let openID = waiter.openID, store.finishAnsweredOpen(id: openID, wouldAsk: failForTheLimit) {
+                        logger.notice("perform projectOpen: answered just before the limit; letting it finish")
+                        await clock.sleep(for: .seconds(Self.answeredProjectOpenSeconds))
+                        guard !Task.isCancelled, !waiter.isOver else { return }
+                    }
+                    if let openID = waiter.openID, store.isAskingAboutStartupCommands(openID: openID) {
+                        waiter.isOver = true
+                        logger.notice("perform projectOpen: trust sheet unanswered; withdrawing it")
+                        let reply = ProjectOpenReply(status: .awaitingConfirmation, name: waiter.name, sessionID: nil, paneID: nil, created: false)
+                        if let replyData = try? JSONEncoder().encode(reply) {
+                            pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
+                        }
+                    } else {
+                        failForTheLimit()
+                    }
+                    if let openID = waiter.openID { store.cancelProjectOpen(id: openID) }
+                }
                 var server: RemoteServerRef?
                 if let typed = request.server {
-                    switch await store.projectOpenServerForXPC(typed) {
+                    let found = await store.projectOpenServerForXPC(typed)
+                    guard !waiter.isOver else {
+                        store.lateProjectOpenObserver?()
+                        return
+                    }
+                    switch found {
                     case .failure(let refusal):
+                        waiter.end()
                         logger.error("perform projectOpen: \(refusal.message, privacy: .public)")
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal.message)))
                         return
@@ -623,9 +665,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                         server = found
                     }
                 }
-                let waiter = ProjectOpenWaiter()
                 let opened = store.openProjectForXPC(name: request.name, openNew: request.openNew, server: server) { outcome in
-                    waiter.timeoutTask?.cancel()
+                    waiter.end()
                     switch outcome {
                     case .opened(let reply):
                         guard let replyData = try? JSONEncoder().encode(reply) else {
@@ -639,25 +680,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                         pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: message)))
                     }
                 }
-                guard let opened, let trustRequestID = opened.trustRequestID else { return }
-                // The startup-command sheet is waiting for the user. Reply
-                // once they answer. If they never do, withdraw the sheet at
-                // the bound so a later answer cannot open a Project for a
-                // caller that has already been told it did not open. A CLI
-                // that is killed while waiting leaves the sheet up until the
-                // same bound; the user's consent still applies to whatever
-                // they answer. Resolving first means the cancellation's own
-                // completion finds the request already answered.
-                let name = opened.projectName
-                waiter.timeoutTask = Task { @MainActor in
-                    await clock.sleep(for: .seconds(ProjectOpenRequest.confirmationBoundSeconds))
-                    guard !Task.isCancelled else { return }
-                    let reply = ProjectOpenReply(status: .awaitingConfirmation, name: name, sessionID: nil, paneID: nil, created: false)
-                    if let replyData = try? JSONEncoder().encode(reply) {
-                        logger.notice("perform projectOpen: trust sheet unanswered; withdrawing it")
-                        pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: true, payload: replyData)))
-                    }
-                    store.cancelStartupTrust(requestID: trustRequestID)
+                if let opened {
+                    waiter.name = opened.projectName
+                    waiter.openID = opened.openID
                 }
             }
 
@@ -1304,6 +1329,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
         return
     }
 
+    /// How much longer than the limit an open that the user has answered may
+    /// take: its waits for folders and servers, and less than the 10 seconds
+    /// that the CLI adds to the limit.
+    nonisolated static let answeredProjectOpenSeconds = 8
+
     private static func encode(_ response: XPCResponse) -> Data {
         (try? JSONEncoder().encode(response)) ?? Data()
     }
@@ -1312,9 +1342,22 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     // category. Both properties are reachable from unrelated call sites in the same file.
 }
 
-/// Holds the timer for one in-flight `projectOpen`, so the completion that
-/// answers the request can stop it.
+/// One in-flight `projectOpen`: its timer, which any end stops, and the open
+/// that the timer ends.
 @MainActor
 private final class ProjectOpenWaiter {
+    var name: String
+    var openID: UUID?
     var timeoutTask: Task<Void, Never>?
+    /// The caller has its answer, so nothing may open for it any more.
+    var isOver = false
+
+    init(name: String) {
+        self.name = name
+    }
+
+    func end() {
+        isOver = true
+        timeoutTask?.cancel()
+    }
 }

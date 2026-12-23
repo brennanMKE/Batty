@@ -63,7 +63,7 @@ struct ProjectSharingModelTests {
         Project(
             name: "Site", rootPath: "/Users/test/Developer/site", color: .violet, symbol: .chip,
             layout: .preset(.twoByTwoGrid), runStartupCommandsOnOpen: true,
-            approvedCommandsHash: "secret-hash", lastOpenedAt: Date(timeIntervalSince1970: 1_650_000_000),
+            approvedCommandsHash: "secret-hash", approvedHereHash: "secret-here", lastOpenedAt: Date(timeIntervalSince1970: 1_650_000_000),
             isShared: true, modifiedAt: Date(timeIntervalSince1970: 1_700_000_000))
     }
 
@@ -80,6 +80,15 @@ struct ProjectSharingModelTests {
         #expect(record.name == "Site" && record.color == .violet && record.symbol == .chip)
         #expect(record.layout == project.layout && record.runStartupCommandsOnOpen)
         #expect(record.modifiedAt == project.modifiedAt)
+    }
+
+    @Test func theSecondApprovalNeverSyncs() throws {
+        let project = deviceStateProject()
+        #expect(project.approvedHereHash == "secret-here")
+        let record = project.syncRecord(home: "/Users/test")
+        #expect(!(try keys(of: record)).contains("approvedHereHash"))
+        #expect(!String(decoding: try ProjectsFile.encoder.encode(record), as: UTF8.self).contains("secret-here"))
+        #expect(Project(syncRecord: record, home: "/Users/other").approvedHereHash == nil)
     }
 
     @Test func aRecordRootIsStandardizedAfterDecoding() {
@@ -454,14 +463,18 @@ struct ProjectSharingStoreTests {
         let callsBefore = backend.calls.count
         clock.now = Date(timeIntervalSince1970: 1_900_000_000)
 
-        try store.recordApproval(id: a.id, hash: "new-hash")
+        try store.recordApproval(id: a.id, .asNamed("new-hash"))
 
         let after = try #require(ProjectStore(fileURL: url).project(id: a.id))
         #expect(after.approvedCommandsHash == "new-hash")
+        #expect(after.approvedHereHash == nil)
+        try store.recordApproval(id: a.id, .here("here-hash"))
+        let both = try #require(ProjectStore(fileURL: url).project(id: a.id))
+        #expect(both.approvedCommandsHash == "new-hash" && both.approvedHereHash == "here-hash")
         #expect(after.modifiedAt == stamped)
         #expect(backend.calls.count == callsBefore, "an approval never reaches the backend")
         let missing = UUID()
-        #expect(throws: ProjectStoreError.unknownProject(missing)) { try store.recordApproval(id: missing, hash: "x") }
+        #expect(throws: ProjectStoreError.unknownProject(missing)) { try store.recordApproval(id: missing, .asNamed("x")) }
     }
 
     @Test func recordingAnApprovalOnAFileNotFullyLoadedUpdatesMemoryOnly() throws {
@@ -473,7 +486,7 @@ struct ProjectSharingStoreTests {
         let store = store(url, Clock(Date(timeIntervalSince1970: 1_700_000_000)))
         let keep = try #require(store.projects.first)
 
-        try store.recordApproval(id: keep.id, hash: "h")
+        try store.recordApproval(id: keep.id, .asNamed("h"))
 
         #expect(store.project(id: keep.id)?.approvedCommandsHash == "h")
         #expect(try Data(contentsOf: url) == original)

@@ -745,7 +745,11 @@ extension AppStateStore {
         let command = ProjectSlotRequest.parseSlot(slot).flatMap { indices in
             project.startupCommands.first { $0.paneIndex == indices.pane && $0.tabIndex == indices.tab }?.command
         }
-        let runs = command != nil && ProjectStartupTrust.runsOnStartMyOwn(project, hashRunThisOpen: session.startupCommandsHashRun)
+        let runs = command != nil && tab.remote.map { remote in
+            ProjectStartupTrust.runsOnStartMyOwn(
+                project, onServer: remote.server.pin,
+                hashRunThisOpen: session.startupCommandsRanOnServer ? session.startupCommandsHashRun : nil)
+        } == true
         bridge.startOwn(request) { [weak self, weak tab] terminalID in
             // After the bridge's own state hop for the create, so the model
             // already holds the new terminal and none of the old one's folder.

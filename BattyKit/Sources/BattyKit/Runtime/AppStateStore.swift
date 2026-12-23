@@ -411,11 +411,16 @@ public final class AppStateStore {
         return make()
     }
     @ObservationIgnored let projectsFileURL: URL?
+    /// Every open that `requestOpenProject` has started and that hasn't ended,
+    /// by its id.
     @ObservationIgnored var pendingStartupOpens: [UUID: PendingStartupOpen] = [:]
     /// Test seam: observes every request to bring a Window forward, including
     /// ones that find no `NSWindow` to act on (unit tests), so tests can pin
     /// when an activation is asked for. Nil in production.
     @ObservationIgnored var windowActivationObserver: ((WindowRuntime) -> Void)?
+    /// Test seam: called when a `batty project open` is dropped because its
+    /// limit passed while its server was looked up. Nil in production.
+    @ObservationIgnored var lateProjectOpenObserver: (() -> Void)?
     /// Test seam: stands in for the Tab's terminal as the target of startup
     /// commands. Nil in production.
     @ObservationIgnored var startupInputSinkFactory: ((TabRuntime) -> any TerminalInputSink)?
@@ -2329,7 +2334,6 @@ public final class AppStateStore {
             remoteFlag: featureFlags.remoteTerminals,
             gateOpen: remoteTerminalsEnabled,
             pairedServers: remoteServerDirectory.servers,
-            serversLoaded: remoteServerDirectory.hasLoaded,
             home: NSHomeDirectory(),
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
     }

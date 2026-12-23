@@ -15,7 +15,7 @@ struct ProjectStartupTrustSheetLayoutTests {
     @Test(arguments: folders)
     func aLongFolderWrapsAndIsNeverCut(folder: String) async throws {
         let request = ProjectStartupTrustRequest(
-            id: UUID(), projectID: UUID(), projectName: "App", commandsHash: "x",
+            id: UUID(), openID: UUID(), projectID: UUID(), projectName: "App", commandsHash: "x",
             rows: [ProjectStartupCommandRow(paneIndex: 0, tabIndex: 0, label: "Pane 1", folder: folder, command: "make")])
         let snapshot = HeaderSnapshot(
             ProjectStartupTrustSheet(request: request, onChoose: { _ in }, onCancel: {}), size: CGSize(width: 460, height: 480))
@@ -26,6 +26,25 @@ struct ProjectStartupTrustSheetLayoutTests {
         #expect(shown.lines > 1, "\(shown)")
         #expect(snapshot.texts.allSatisfy { !$0.isTruncated }, "\(snapshot.texts)")
         #expect(shown.characters >= folder.count - shown.lines, "a space at a line's end may not count: \(shown)")
+        #expect(shown.frame.maxX <= 440, "\(shown)")
+    }
+
+    @Test(arguments: [String(repeating: "customer support ", count: 9) + "Mac", String(repeating: "customersupport", count: 9)])
+    func theReasonWrapsAndIsNeverCut(server: String) async throws {
+        let reason = ProjectOpensHereInstead.notPaired(server: server)
+        let request = ProjectStartupTrustRequest(
+            id: UUID(), openID: UUID(), projectID: UUID(), projectName: "App", commandsHash: "x",
+            rows: [ProjectStartupCommandRow(paneIndex: 0, tabIndex: 0, label: "Pane 1", folder: "~/app", command: "make")],
+            instead: reason)
+        let snapshot = HeaderSnapshot(
+            ProjectStartupTrustSheet(request: request, onChoose: { _ in }, onCancel: {}), size: CGSize(width: 460, height: 560))
+        defer { snapshot.probe.tearDown() }
+        await snapshot.probe.settleConverged()
+
+        let shown = try #require(snapshot.texts.max { $0.characters < $1.characters })
+        #expect(shown.lines > 1, "\(shown)")
+        #expect(snapshot.texts.allSatisfy { !$0.isTruncated }, "\(snapshot.texts)")
+        #expect(shown.characters >= (try #require(reason.explanation)).count - shown.lines, "\(shown)")
         #expect(shown.frame.maxX <= 440, "\(shown)")
     }
 }

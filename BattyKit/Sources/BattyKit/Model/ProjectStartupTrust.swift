@@ -27,38 +27,66 @@ public enum ProjectStartupChoice: Sendable, Equatable {
     case run(rememberApproval: Bool)
 }
 
+/// Where a Project's startup commands run, as far as their approval goes.
+public enum ProjectStartupPlace: Sendable, Equatable {
+    /// Where the Project says it opens: this Mac, or its server.
+    case asNamed
+    /// In this folder on this Mac, though the Project opens on a server.
+    case here(root: String)
+}
+
+/// An approval to remember. Neither kind ever counts for the other.
+public enum ProjectStartupApproval: Sendable, Equatable {
+    case asNamed(String)
+    case here(String)
+}
+
 public struct ProjectStartupOutcome: Sendable, Equatable {
     public var runCommands: Bool
-    public var hashToStore: String?
+    public var approval: ProjectStartupApproval?
 }
 
 /// The decision logic behind the startup-command trust sheet. Pure: nothing
 /// here touches the store, a window or a terminal.
 public enum ProjectStartupTrust {
-    public static func decide(_ project: Project) -> ProjectStartupDecision {
+    public static func decide(_ project: Project, place: ProjectStartupPlace = .asNamed) -> ProjectStartupDecision {
         guard project.runStartupCommandsOnOpen, !project.startupCommands.isEmpty else {
             return .skip
         }
-        return project.approvedCommandsHash == project.startupCommandsHash ? .runWithoutPrompt : .prompt
+        let isApproved = switch place {
+        case .asNamed: project.approvedCommandsHash == project.startupCommandsHash
+        case .here(let root): project.approvedHereHash == project.startupCommandsHash(here: root)
+        }
+        return isApproved ? .runWithoutPrompt : .prompt
     }
 
     /// `canRemember` is false for an Open on Server: a one-off approval
     /// never replaces the one stored for the Project's usual target.
-    public static func outcome(for choice: ProjectStartupChoice, project: Project, canRemember: Bool = true) -> ProjectStartupOutcome {
+    public static func outcome(
+        for choice: ProjectStartupChoice, project: Project, place: ProjectStartupPlace = .asNamed, canRemember: Bool = true
+    ) -> ProjectStartupOutcome {
         switch choice {
         case .openWithoutRunning:
-            ProjectStartupOutcome(runCommands: false, hashToStore: nil)
+            return ProjectStartupOutcome(runCommands: false, approval: nil)
         case .run(let remember):
-            ProjectStartupOutcome(runCommands: true, hashToStore: remember && canRemember ? project.startupCommandsHash : nil)
+            guard remember, canRemember else { return ProjectStartupOutcome(runCommands: true, approval: nil) }
+            let approval: ProjectStartupApproval = switch place {
+            case .asNamed: .asNamed(project.startupCommandsHash)
+            case .here(let root): .here(project.startupCommandsHash(here: root))
+            }
+            return ProjectStartupOutcome(runCommands: true, approval: approval)
         }
     }
 
     /// Whether Start My Own types a Project slot's startup command: only
     /// when an open would type it now without asking, either because its
     /// approval is remembered or because this Session's open ran this same
-    /// command set. Never asks.
-    public static func runsOnStartMyOwn(_ project: Project, hashRunThisOpen: String?) -> Bool {
-        switch decide(project) {
+    /// command set on the server. The new terminal runs on the Tab's server,
+    /// so that has to be the one the Project names. Never asks.
+    /// `hashRunThisOpen` is nil when that open ran the commands on this Mac.
+    public static func runsOnStartMyOwn(_ project: Project, onServer pin: String, hashRunThisOpen: String?) -> Bool {
+        guard project.opensRemotely, project.remote?.serverKeyHash == pin else { return false }
+        return switch decide(project) {
         case .skip: false
         case .runWithoutPrompt: true
         case .prompt: hashRunThisOpen == project.startupCommandsHash
@@ -109,12 +137,7 @@ extension Project {
     /// process, so the digest has to be computed over an explicit encoding.
     public var startupCommandsHash: String {
         var bytes = Data()
-        func append(_ field: String) {
-            bytes.append(contentsOf: Array(String(field.utf8.count).utf8))
-            bytes.append(0x3A)
-            bytes.append(contentsOf: Array(field.utf8))
-            bytes.append(0x1F)
-        }
+        func append(_ field: String) { Self.append(field, to: &bytes) }
         append(Project.standardizedRoot(storedRootPath))
         bytes.append(0x1E)
         for entry in startupCommands {
@@ -130,6 +153,25 @@ extension Project {
             append(remote.rootPath)
             append(opensOn.rawValue)
         }
-        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return Self.hexDigest(of: bytes)
+    }
+
+    /// The approval of the same commands in `root` on this Mac, for a Project
+    /// that opens here in place of its server.
+    func startupCommandsHash(here root: String) -> String {
+        var bytes = Data()
+        for field in ["batty.startup.here.1", startupCommandsHash, root] { Self.append(field, to: &bytes) }
+        return Self.hexDigest(of: bytes)
+    }
+
+    private static func append(_ field: String, to bytes: inout Data) {
+        bytes.append(contentsOf: Array(String(field.utf8.count).utf8))
+        bytes.append(0x3A)
+        bytes.append(contentsOf: Array(field.utf8))
+        bytes.append(0x1F)
+    }
+
+    private static func hexDigest(of bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 }

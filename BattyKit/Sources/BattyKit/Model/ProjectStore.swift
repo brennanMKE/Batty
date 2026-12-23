@@ -570,14 +570,17 @@ public final class ProjectStore {
         try commit(updated)
     }
 
-    /// Stores the startup-command approval. Device state, like `recordOpen`:
+    /// Stores one startup-command approval and leaves the other. Device state, like `recordOpen`:
     /// it does not stamp `modifiedAt` or reach the backend, and while the file
     /// on disk could not be fully loaded only memory is updated.
-    public func recordApproval(id: UUID, hash: String) throws {
+    public func recordApproval(id: UUID, _ approval: ProjectStartupApproval) throws {
         try requireReadableFile()
         guard let index = projects.firstIndex(where: { $0.id == id }) else { throw ProjectStoreError.unknownProject(id) }
         var updated = projects
-        updated[index].approvedCommandsHash = hash
+        switch approval {
+        case .asNamed(let hash): updated[index].approvedCommandsHash = hash
+        case .here(let hash): updated[index].approvedHereHash = hash
+        }
         if unreadableOriginal != nil {
             projects = updated
             logger.notice("recordApproval: projects file not fully loaded; keeping the approval in memory only")
@@ -914,13 +917,14 @@ public final class ProjectStore {
 
 extension Project {
     /// Whether `other` lost something the user set in this Project. When it was
-    /// last opened, its startup approval, its date and an image that only
+    /// last opened, its startup approvals, its date and an image that only
     /// arrived don't count.
     fileprivate func isReplaced(by other: Project) -> Bool {
         func definition(_ project: Project) -> Project {
             var copy = project
             copy.lastOpenedAt = nil
             copy.approvedCommandsHash = nil
+            copy.approvedHereHash = nil
             copy.modifiedAt = nil
             copy.sharedName = nil
             return copy

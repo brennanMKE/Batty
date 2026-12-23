@@ -42,16 +42,16 @@ extension AppStateStore {
     /// through `requestOpenProject`, so the startup-command trust sheet
     /// applies exactly as it does for the GUI. `completion` runs once, when
     /// the Session exists or the open failed, and after the user's answer when
-    /// the sheet is shown. Returns the matched Project's stored name and, while
-    /// the sheet is pending, the trust request's id so the caller can withdraw
-    /// it; nil when the name matched nothing.
+    /// the sheet is shown. Returns the matched Project's stored name and, unless
+    /// the open has already ended, its id for `cancelProjectOpen(id:)`; nil when
+    /// the name matched nothing.
     @discardableResult
     public func openProjectForXPC(
         name: String,
         openNew: Bool,
         server: RemoteServerRef? = nil,
         completion: @escaping (ProjectOpenXPCOutcome) -> Void
-    ) -> (projectName: String, trustRequestID: UUID?)? {
+    ) -> (projectName: String, openID: UUID?)? {
         if let problem = projectFileProblemForXPC() {
             completion(.failed(problem))
             return nil
@@ -62,7 +62,7 @@ extension AppStateStore {
             completion(.failed(Self.unknownProjectMessage(trimmed, names: projectStore.projects.map(\.name))))
             return nil
         }
-        let trustRequestID = requestOpenProject(
+        let openID = requestOpenProject(
             id: project.id,
             mode: openNew ? .openNew : .focusExistingOrOpen,
             onServer: server.map { ProjectServerChoice.remote(for: project, on: $0) },
@@ -86,7 +86,7 @@ extension AppStateStore {
                     completion(.failed(error.localizedDescription))
                 }
             })
-        return (project.name, trustRequestID)
+        return (project.name, openID)
     }
 
     /// `batty project open --server`: the paired server named `typed`, which

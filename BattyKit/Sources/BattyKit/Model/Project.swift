@@ -616,7 +616,13 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var customSymbolName: String?
     public var layout: ProjectLayout
     public var runStartupCommandsOnOpen: Bool
+    /// The approval of the startup commands where the Project says it opens:
+    /// on its server, or on this Mac for one that opens here.
     public var approvedCommandsHash: String?
+    /// The approval for opening on this Mac in place of the Project's server
+    /// (`startupCommandsHash(here:)`). Device state like the other. Older
+    /// Batty versions ignore and, on their next save, drop it.
+    public var approvedHereHash: String?
     public var lastOpenedAt: Date?
     /// Marked to sync through iCloud. Absent in the file decodes to `false`,
     /// so every Project written before sharing existed is local.
@@ -656,6 +662,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         layout: ProjectLayout = .preset(.singlePane),
         runStartupCommandsOnOpen: Bool = false,
         approvedCommandsHash: String? = nil,
+        approvedHereHash: String? = nil,
         lastOpenedAt: Date? = nil,
         isShared: Bool = false,
         modifiedAt: Date? = nil,
@@ -683,6 +690,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.layout = layout
         self.runStartupCommandsOnOpen = runStartupCommandsOnOpen
         self.approvedCommandsHash = approvedCommandsHash
+        self.approvedHereHash = approvedHereHash
         self.lastOpenedAt = lastOpenedAt
         self.isShared = isShared
         self.modifiedAt = modifiedAt
@@ -821,7 +829,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, sharedName, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded, remote, opensOn
+        case id, name, sharedName, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, approvedHereHash, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded, remote, opensOn
     }
 
     /// `isShared` is written only when true, so a local Project's object is
@@ -839,6 +847,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         try c.encode(layout, forKey: .layout)
         try c.encode(runStartupCommandsOnOpen, forKey: .runStartupCommandsOnOpen)
         try c.encodeIfPresent(approvedCommandsHash, forKey: .approvedCommandsHash)
+        try c.encodeIfPresent(approvedHereHash, forKey: .approvedHereHash)
         try c.encodeIfPresent(lastOpenedAt, forKey: .lastOpenedAt)
         if isShared { try c.encode(true, forKey: .isShared) }
         try c.encodeIfPresent(modifiedAt, forKey: .modifiedAt)
@@ -887,6 +896,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         layout = try c.decode(ProjectLayout.self, forKey: .layout)
         runStartupCommandsOnOpen = try c.decodeIfPresent(Bool.self, forKey: .runStartupCommandsOnOpen) ?? false
         approvedCommandsHash = try c.decodeIfPresent(String.self, forKey: .approvedCommandsHash)
+        approvedHereHash = (try? c.decodeIfPresent(String.self, forKey: .approvedHereHash)) ?? nil
         if let decoded = try? c.decodeIfPresent(Date.self, forKey: .lastOpenedAt) {
             lastOpenedAt = decoded
         } else {

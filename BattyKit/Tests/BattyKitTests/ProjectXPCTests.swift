@@ -411,6 +411,127 @@ struct ProjectXPCTests {
         #expect(store.windows.flatMap(\.sessions).count == sessionsBefore, "a late answer to a withdrawn sheet opens nothing")
     }
 
+    /// The open still waits for the paired servers, so no prompt was up.
+    @Test func aLimitWithoutASheetIsAnOrdinaryFailure() async throws {
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: nil)
+        defer { f.tearDown() }
+        let listClock = TestClock(), clock = TestClock()
+        f.store.remoteListWaitClock = listClock
+        let service = makeService(f.store, clock: clock)
+        let pending = Task { @MainActor in try await open(service, "batty") }
+        #expect(await listClock.waitForSleepers(1))
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(ProjectOpenRequest.confirmationBoundSeconds)) == 1)
+        let response = try await pending.value
+        #expect(!response.ok)
+        #expect(response.error == "\u{201C}Batty\u{201D} didn\u{2019}t open within 120 seconds; nothing was opened")
+        #expect(f.store.pendingStartupOpens.isEmpty)
+        f.directory.replace(with: [])
+        await awaitTaskBounded(f.store.projectOpenTask)
+        #expect(f.store.openProjectIDs.isEmpty)
+        #expect(f.store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
+    }
+
+    // MARK: - An answer just before the limit
+
+    /// `batty project open` whose sheet is answered with Run Commands while
+    /// the Project's folder is held, brought to the end of the limit.
+    private func answeredAtTheLimit(_ f: RemoteProjectFixture, _ held: HeldFolders, _ clock: TestClock) async throws -> Task<XPCResponse, Error> {
+        held.disk.hold(f.localRoot.path)
+        let service = makeService(f.store, clock: clock)
+        let pending = Task { @MainActor in try await open(service, "Batty") }
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(ProjectOpenRequest.confirmationBoundSeconds - 1)) == 0)
+        f.store.resolveStartupTrust(requestID: try pendingRequest(in: f.store).id, choice: .run(rememberApproval: false))
+        #expect(await held.disk.started.next() != nil)
+        #expect(await clock.advance(by: .seconds(1)) == 1)
+        // The limit has passed, and the open has some seconds to finish.
+        #expect(await clock.waitForSleepers(1))
+        #expect(f.store.pendingStartupOpens.count == 1)
+        return pending
+    }
+
+    @Test func anAnswerJustBeforeTheLimitStillOpens() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", localFolders: held.folders)
+        defer { f.tearDown() }
+        let clock = TestClock()
+        let pending = try await answeredAtTheLimit(f, held, clock)
+        held.disk.releaseAll()
+        let opened = try reply(try await pending.value)
+        #expect(opened.status == .opened && opened.created)
+        let session = try #require(f.store.windows.flatMap(\.sessions).first { $0.id == opened.sessionID })
+        #expect(session.startupCommandsHashRun == f.project.startupCommandsHash)
+        #expect(clock.pendingCount == 0)
+    }
+
+    @Test func anAnsweredOpenThatWouldAskAgainAfterTheLimitEnds() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", localFolders: held.folders)
+        defer { f.tearDown() }
+        let clock = TestClock()
+        let pending = try await answeredAtTheLimit(f, held, clock)
+        var edited = try #require(f.store.projectStore.project(id: f.project.id))
+        var panes = edited.layout.panes
+        panes[0].tabs[0].startupCommand = "make install"
+        edited.layout.root = edited.layout.root.withPanes(panes)
+        try f.store.projectStore.upsert(edited)
+        held.disk.releaseAll()
+        let response = try await pending.value
+        #expect(!response.ok)
+        #expect(response.error?.contains("didn\u{2019}t open within 120 seconds; nothing was opened") == true)
+        #expect(f.store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
+        #expect(f.store.openProjectIDs.isEmpty && f.store.pendingStartupOpens.isEmpty)
+        #expect(clock.pendingCount == 0)
+    }
+
+    /// The CLI gives up 10 seconds after the limit, so nothing opens later.
+    @Test func anAnsweredOpenEndsBeforeTheCLIGivesUp() async throws {
+        #expect(AppXPCService.answeredProjectOpenSeconds < 10)
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", localFolders: held.folders)
+        defer { f.tearDown() }
+        let clock = TestClock()
+        let pending = try await answeredAtTheLimit(f, held, clock)
+        let opening = f.store.projectOpenTask
+        #expect(await clock.advance(by: .seconds(AppXPCService.answeredProjectOpenSeconds)) == 1)
+        let response = try await pending.value
+        #expect(!response.ok)
+        #expect(f.store.pendingStartupOpens.isEmpty)
+        held.disk.releaseAll()
+        await awaitTaskBounded(opening)
+        #expect(f.store.openProjectIDs.isEmpty)
+    }
+
+    @Test func aServerFoundAfterTheLimitOpensNothing() async throws {
+        let asked = AsyncMailbox<Void>(), answer = AsyncMailbox<Void>(), dropped = AsyncMailbox<Void>()
+        let f = try RemoteProjectFixture(servers: nil, localKeyHashes: {
+            asked.put(())
+            _ = await answer.next()
+            return []
+        })
+        defer { f.tearDown() }
+        f.store.lateProjectOpenObserver = { dropped.put(()) }
+        let clock = TestClock()
+        let service = makeService(f.store, clock: clock)
+        let payload = try JSONEncoder().encode(ProjectOpenRequest(name: "Batty", openNew: false, server: "gordon"))
+        let pending = Task { @MainActor in try await perform(service, verb: XPCVerb.projectOpen, payload: payload) }
+        #expect(await asked.next() != nil)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(ProjectOpenRequest.confirmationBoundSeconds)) == 1)
+        let response = try await pending.value
+        #expect(!response.ok)
+        #expect(response.error?.contains("nothing was opened") == true)
+
+        f.directory.replace(with: [RemoteProjectFixture.gordon])
+        answer.put(())
+        #expect(await dropped.next() != nil, "the server was found, too late")
+        #expect(f.store.pendingStartupOpens.isEmpty && f.store.openProjectIDs.isEmpty)
+    }
+
     @Test func aFocusNeverPromptsEvenWhenCommandsAreUnapproved() async throws {
         let fixture = try Fixture()
         let store = fixture.store()
@@ -540,9 +661,9 @@ struct ProjectXPCTests {
 
         let requestID = try #require(store.requestOpenProject(id: project.id, mode: .openNew, completion: { _ in }))
 
-        let queuedOn = try #require(store.windows.first { $0.pendingStartupTrusts.contains { $0.id == requestID } })
+        let queuedOn = try #require(store.windows.first { $0.pendingStartupTrusts.contains { $0.openID == requestID } })
         #expect(log.ids == [queuedOn.id])
-        store.cancelStartupTrust(requestID: requestID)
+        store.cancelProjectOpen(id: requestID)
     }
 
     @Test func aTrustSheetRequestedFromAContentKeyWindowDoesNotActivate() throws {
@@ -558,7 +679,7 @@ struct ProjectXPCTests {
         let requestID = try #require(store.requestOpenProject(id: project.id, mode: .openNew, completion: { _ in }))
 
         #expect(log.ids.isEmpty)
-        store.cancelStartupTrust(requestID: requestID)
+        store.cancelProjectOpen(id: requestID)
     }
 
     @Test func aCLICreateStillActivatesExactlyOnceFromAnAuxiliaryKeyWindow() throws {

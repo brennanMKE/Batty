@@ -116,6 +116,7 @@ extension AppStateStore {
                 base = draft.makeProject()
                 base.isShared = false
                 base.approvedCommandsHash = nil
+                base.approvedHereHash = nil
                 rootNeedsChoosing = draft.rootNeedsChoosing && request.rootPath == nil
                 captureNotes = draft.captureNotes
                 captureOrigins = draft.captureOrigins

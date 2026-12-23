@@ -64,7 +64,7 @@ public struct ProjectSyncBackground: Codable, Sendable, Hashable {
 }
 
 /// The synced shape of a shared Project: the definition fields and nothing
-/// else. It has no `isShared`, `lastOpenedAt` or `approvedCommandsHash`, so
+/// else. It has no `isShared`, `lastOpenedAt` or startup approval, so
 /// device state cannot reach a payload; trust approval is consent given on
 /// one Mac and must not carry to another.
 public struct ProjectSyncRecord: Codable, Sendable, Hashable, Identifiable {
@@ -201,7 +201,7 @@ extension Project {
             rootPath: decoded.isEmpty || decoded.hasPrefix("/") ? decoded : "/" + decoded,
             color: record.color, symbol: record.symbol, layout: record.layout.mappingTabBackgrounds { $0.withImagePath(nil) },
             runStartupCommandsOnOpen: record.runStartupCommandsOnOpen,
-            approvedCommandsHash: nil, lastOpenedAt: nil,
+            approvedCommandsHash: nil, approvedHereHash: nil, lastOpenedAt: nil,
             isShared: true, modifiedAt: record.modifiedAt,
             customColorHex: record.customColor, customSymbolName: record.symbolName,
             background: record.background?.settings,
@@ -217,6 +217,7 @@ extension Project {
     fileprivate func replacingDefinition(with record: ProjectSyncRecord, home: String, honorsSharedImages: Bool) -> Project {
         var merged = Project(syncRecord: record, home: home)
         merged.approvedCommandsHash = approvedCommandsHash
+        merged.approvedHereHash = approvedHereHash
         merged.lastOpenedAt = lastOpenedAt
         merged.background = merged.background?.withImagePath(background?.imagePath)
         merged.layout = merged.layout.carryingTabImagePaths(from: layout)

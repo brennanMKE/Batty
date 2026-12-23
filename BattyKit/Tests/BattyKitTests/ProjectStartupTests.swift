@@ -2,6 +2,7 @@
 
 import BattyXPCCore
 import Foundation
+import GatewayProtocol
 import Testing
 @testable import BattyKit
 
@@ -317,37 +318,108 @@ struct ProjectStartupTrustLogicTests {
     }
 
     @Test func startMyOwnRunsWithARememberedApproval() {
-        var p = project(run: true, approved: nil)
+        var p = onServer(project(run: true, approved: nil))
         p.approvedCommandsHash = p.startupCommandsHash
-        #expect(ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: nil))
+        #expect(ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "aa11", hashRunThisOpen: nil))
     }
 
     @Test func startMyOwnRunsWhenThisOpenRanTheSameCommands() {
-        let p = project(run: true, approved: nil)
-        #expect(ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: p.startupCommandsHash))
-        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: nil))
+        let p = onServer(project(run: true, approved: nil))
+        #expect(ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "aa11", hashRunThisOpen: p.startupCommandsHash))
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "aa11", hashRunThisOpen: nil))
     }
 
     @Test func startMyOwnDoesNotRunChangedCommands() {
-        let ran = project(run: true, approved: nil, command: "make")
-        let changed = project(run: true, approved: nil, command: "make test")
-        #expect(!ProjectStartupTrust.runsOnStartMyOwn(changed, hashRunThisOpen: ran.startupCommandsHash))
+        let ran = onServer(project(run: true, approved: nil, command: "make"))
+        let changed = onServer(project(run: true, approved: nil, command: "make test"))
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(changed, onServer: "aa11", hashRunThisOpen: ran.startupCommandsHash))
     }
 
     @Test func startMyOwnDoesNotRunWithTheToggleOff() {
-        var p = project(run: false, approved: nil)
+        var p = onServer(project(run: false, approved: nil))
         p.approvedCommandsHash = p.startupCommandsHash
-        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, hashRunThisOpen: p.startupCommandsHash))
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "aa11", hashRunThisOpen: p.startupCommandsHash))
+    }
+
+    // MARK: - The place (#1208)
+
+    private func onServer(_ project: Project, root: String = "~/Developer/app") -> Project {
+        project.opening(on: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon.local", rootPath: root))
+    }
+
+    @Test func startMyOwnNeedsTheServersApproval() {
+        var p = onServer(project(run: true, approved: nil))
+        p.approvedHereHash = p.startupCommandsHash(here: "/tmp/p")
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "aa11", hashRunThisOpen: nil), "allowed on this Mac only")
+        p.approvedCommandsHash = p.startupCommandsHash
+        #expect(ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "aa11", hashRunThisOpen: nil))
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "bb22", hashRunThisOpen: p.startupCommandsHash))
+        p.opensOn = .thisMac
+        p.approvedCommandsHash = p.startupCommandsHash
+        #expect(!ProjectStartupTrust.runsOnStartMyOwn(p, onServer: "aa11", hashRunThisOpen: p.startupCommandsHash))
+    }
+
+    /// Worked out outside Batty with the encoding of 1.6.5.
+    @Test func existingApprovalsStillFit() {
+        let here = project(run: true, approved: "0d32e6c12908c93c9a4477281a7970c99d0b188448189d713f25482bf94c379d")
+        #expect(ProjectStartupTrust.decide(here) == .runWithoutPrompt)
+        let there = onServer(project(run: true, approved: "6698b6bcf5faa8421a28bdf65c123543fbe3875acdb9cb931ce859463a9b59ab"))
+        #expect(ProjectStartupTrust.decide(there) == .runWithoutPrompt)
+    }
+
+    @Test func theHereHashIsPinned() {
+        #expect(onServer(project(run: true, approved: nil)).startupCommandsHash(here: "/tmp/p")
+            == "cc4816d5ec2107172aafb397632f1d8a7ef4d91104157592edaacc69a3d6d7c8")
+    }
+
+    @Test func theHereHashCoversTheFolder() {
+        let p = onServer(project(run: true, approved: nil))
+        #expect(p.startupCommandsHash(here: "/tmp/p") != p.startupCommandsHash(here: "/tmp/q"))
+        let changed = onServer(project(run: true, approved: nil, command: "make test"))
+        #expect(p.startupCommandsHash(here: "/tmp/p") != changed.startupCommandsHash(here: "/tmp/p"))
+    }
+
+    @Test func eachPlaceHasItsOwnApproval() {
+        var p = onServer(project(run: true, approved: nil))
+        let here = ProjectStartupPlace.here(root: "/tmp/p")
+        p.approvedCommandsHash = p.startupCommandsHash
+        #expect(ProjectStartupTrust.decide(p, place: .asNamed) == .runWithoutPrompt)
+        #expect(ProjectStartupTrust.decide(p, place: here) == .prompt)
+        #expect(ProjectStartupTrust.outcome(for: .run(rememberApproval: true), project: p, place: here).approval
+            == .here(p.startupCommandsHash(here: "/tmp/p")))
+        p.approvedCommandsHash = nil
+        p.approvedHereHash = p.startupCommandsHash(here: "/tmp/p")
+        #expect(ProjectStartupTrust.decide(p, place: .asNamed) == .prompt)
+        #expect(ProjectStartupTrust.decide(p, place: here) == .runWithoutPrompt)
+        #expect(ProjectStartupTrust.decide(p, place: .here(root: "/tmp/q")) == .prompt)
+        p.approvedCommandsHash = p.startupCommandsHash(here: "/tmp/p")
+        p.approvedHereHash = p.startupCommandsHash
+        #expect(ProjectStartupTrust.decide(p, place: .asNamed) == .prompt)
+        #expect(ProjectStartupTrust.decide(p, place: here) == .prompt)
+    }
+
+    /// `~sam` can't be read as a path here, so rule 3 takes the Project's own
+    /// folder on the server's Mac.
+    @Test func aFallbackFolderOnTheServersMacIsNotAsNamed() throws {
+        func place(root: String) throws -> ProjectStartupPlace {
+            let p = onServer(project(run: true, approved: nil), root: root)
+            let target = try ProjectOpenTarget.resolve(
+                project: p, remoteFlag: true, gateOpen: true, pairedServers: [], serversLoaded: true, presence: { _ in .folder },
+                home: Self.home, localServerKeyHashes: ["aa11"])
+            return target.startupPlace(of: p, home: Self.home, ownServerKeyHashes: ["aa11"])
+        }
+        #expect(try place(root: "~sam/app") == .here(root: "/tmp/p"))
+        #expect(try place(root: "~/app") == .asNamed)
     }
 
     @Test func choicesMapToOutcomes() {
         let p = project(run: true, approved: nil)
         #expect(ProjectStartupTrust.outcome(for: .openWithoutRunning, project: p)
-            == ProjectStartupOutcome(runCommands: false, hashToStore: nil))
+            == ProjectStartupOutcome(runCommands: false, approval: nil))
         #expect(ProjectStartupTrust.outcome(for: .run(rememberApproval: true), project: p)
-            == ProjectStartupOutcome(runCommands: true, hashToStore: p.startupCommandsHash))
+            == ProjectStartupOutcome(runCommands: true, approval: .asNamed(p.startupCommandsHash)))
         #expect(ProjectStartupTrust.outcome(for: .run(rememberApproval: false), project: p)
-            == ProjectStartupOutcome(runCommands: true, hashToStore: nil))
+            == ProjectStartupOutcome(runCommands: true, approval: nil))
     }
 
     @Test func rowsNameThePaneAndTab() {
@@ -564,7 +636,7 @@ struct ProjectStartupOpenTests {
         let first = f.store.projectOpenTask
         #expect(await held.disk.started.next() == f.localRoot.path)
         #expect(window.pendingStartupTrusts.isEmpty)
-        f.store.cancelStartupTrust(requestID: withdrawn)
+        f.store.cancelProjectOpen(id: withdrawn)
         #expect(throws: ProjectOpenError.cancelled) { _ = try #require(results.first).get() }
 
         let asked = f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) })
@@ -572,7 +644,7 @@ struct ProjectStartupOpenTests {
         held.disk.releaseAll()
         await awaitTaskBounded(first)
         await awaitTaskBounded(f.store.projectOpenTask)
-        #expect(window.pendingStartupTrusts.map(\.id) == [asked])
+        #expect(window.pendingStartupTrusts.map(\.openID) == [asked])
         #expect(window.pendingStartupTrusts.first?.rows.map(\.folder) == [ProjectPickerModel.abbreviate(path: f.localRoot.path, homeDirectory: NSHomeDirectory())])
         #expect(!held.disk.touchedTheMainThread)
     }
@@ -594,13 +666,13 @@ struct ProjectStartupOpenTests {
         #expect(other != first, "another mode is another request")
         let cli = f.store.requestOpenProject(id: f.project.id, mode: .openNew, fromCli: true, completion: { _ in })
         #expect(cli != first, "the CLI withdraws its own")
-        for id in [other, cli].compactMap({ $0 }) { f.store.cancelStartupTrust(requestID: id) }
+        for id in [other, cli].compactMap({ $0 }) { f.store.cancelProjectOpen(id: id) }
 
         held.disk.releaseAll()
         await awaitTaskBounded(waiting)
         await awaitTaskBounded(f.store.projectOpenTask)
-        #expect(window.pendingStartupTrusts.map(\.id) == [first].compactMap { $0 })
-        f.store.resolveStartupTrust(requestID: try #require(first), choice: .run(rememberApproval: false))
+        #expect(window.pendingStartupTrusts.map(\.openID) == [first].compactMap { $0 })
+        f.store.resolveStartupTrust(requestID: try #require(window.pendingStartupTrusts.first).id, choice: .run(rememberApproval: false))
         await awaitTaskBounded(f.store.projectOpenTask)
         #expect(try results.map { try $0.get().session.id }.count == 2, "both callers get the answer")
         #expect(Set(try results.map { try $0.get().session.id }).count == 1)
@@ -629,7 +701,7 @@ struct ProjectStartupOpenTests {
         await awaitTaskBounded(waiting)
         // The question asked again for the changed Project.
         await awaitTaskBounded(f.store.projectOpenTask)
-        #expect(window.pendingStartupTrusts.map(\.id) == [asked].compactMap { $0 }, "one sheet, under the id the caller has")
+        #expect(window.pendingStartupTrusts.map(\.openID) == [asked].compactMap { $0 }, "one sheet, of the open the caller has")
         #expect(window.pendingStartupTrusts.first?.rows.map(\.command) == ["make install"])
         #expect(window.pendingStartupTrusts.first?.commandsHash == edited.startupCommandsHash)
         #expect(results.isEmpty)
@@ -704,12 +776,111 @@ struct ProjectStartupOpenTests {
         #expect(request.rows.map(\.folder) == ["gordon:~/elsewhere"])
     }
 
-    @Test func withRemoteTerminalsOffTheRowShowsThisMacsFolder() throws {
+    @Test func withRemoteTerminalsOffTheRowShowsThisMacsFolder() async throws {
         let f = try RemoteProjectFixture(optIn: false, localRootExists: true, startupCommand: "make")
         defer { f.tearDown() }
         f.store.requestOpenProject(id: f.project.id, completion: { _ in })
+        await awaitTaskBounded(f.store.projectOpenTask)
         let request = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
         #expect(request.rows.map(\.folder) == [ProjectPickerModel.abbreviate(path: f.localRoot.path, homeDirectory: NSHomeDirectory())])
+    }
+
+    // MARK: - The sheet of an open that lands elsewhere (#1208)
+
+    @Test func theSheetSaysWhyItOpensHere() async throws {
+        let off = try RemoteProjectFixture(optIn: false, localRootExists: true, startupCommand: "make")
+        defer { off.tearDown() }
+        off.store.requestOpenProject(id: off.project.id)
+        await awaitTaskBounded(off.store.projectOpenTask)
+        let first = try #require(off.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(first.instead?.explanation == "Opens on this Mac instead of gordon.local, because Remote Terminals is off.")
+
+        let unpaired = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [])
+        defer { unpaired.tearDown() }
+        unpaired.store.requestOpenProject(id: unpaired.project.id)
+        await awaitTaskBounded(unpaired.store.projectOpenTask)
+        let second = try #require(unpaired.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(second.instead?.explanation
+            == "Opens on this Mac instead of gordon.local, because this Mac isn\u{2019}t paired with gordon.local.")
+        #expect(ProjectOpensHereInstead.remoteOff(server: "a\u{202E}b").explanation?.contains("a\\u{202E}b") == true)
+        #expect(ProjectOpensHereInstead.otherFolder.explanation == nil)
+    }
+
+    /// Settings lists the server as paired, so "isn't paired" would be wrong.
+    @Test(arguments: ["gordon.local", "GORDON"])
+    func aServerPairedAgainWithANewKeyIsNotCalledUnpaired(savedName: String) async throws {
+        let again = GatewayPairedServer(
+            pin: "bb22", name: "Gordon's Mac mini", pairedAt: .distantPast, lastConnectedAt: nil,
+            addresses: [GatewayServerAddress(kind: .manual, host: "gordon.local", port: 7622)], lastWorkingAddress: nil, shortName: "gordon")
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [again])
+        defer { f.tearDown() }
+        var project = f.project
+        project.remote?.serverName = savedName
+        try f.store.projectStore.upsert(project)
+        f.store.requestOpenProject(id: project.id)
+        await awaitTaskBounded(f.store.projectOpenTask)
+        let request = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(request.instead?.explanation == "Opens on this Mac instead of \(savedName), because \(savedName) has a new key.")
+    }
+
+    @Test func anOrdinarySheetHasNoReason() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        let project = fixture.project()
+        try store.projectStore.upsert(project)
+        store.requestOpenProject(id: project.id)
+        await awaitTaskBounded(store.projectOpenTask)
+        let here = try #require(store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(here.instead == nil)
+
+        let f = try RemoteProjectFixture(startupCommand: "make")
+        defer { f.tearDown() }
+        f.store.requestOpenProject(id: f.project.id)
+        let there = try #require(f.store.defaultTargetWindow()?.pendingStartupTrusts.first)
+        #expect(there.instead == nil)
+    }
+
+    @Test func aDoubleClickNeverAnswersTheNextSheet() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store()
+        var project = fixture.project()
+        try store.projectStore.upsert(project)
+        var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
+        let opening = store.requestOpenProject(id: project.id, completion: { results.append($0) })
+        let window = try #require(store.defaultTargetWindow())
+        let first = try #require(window.pendingStartupTrusts.first)
+        project.layout = ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(workingDirectory: ".", startupCommand: "rm -rf build")])))
+        try store.projectStore.upsert(project)
+
+        for _ in 0..<2 { store.resolveStartupTrust(requestID: first.id, choice: .run(rememberApproval: true)) }
+        await awaitTaskBounded(store.projectOpenTask)
+        #expect(window.pendingStartupTrusts.map(\.openID) == [opening].compactMap { $0 })
+        #expect(window.pendingStartupTrusts.first?.rows.map(\.command) == ["rm -rf build"])
+        #expect(results.isEmpty && store.openProjectIDs.isEmpty)
+        #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == nil)
+    }
+
+    @Test func cancellingTheOpenBetweenTwoSheetsOpensNothing() async throws {
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [], localFolders: held.folders)
+        defer { f.tearDown() }
+        let window = try #require(f.store.defaultTargetWindow())
+        var results: [Result<AppStateStore.ProjectOpenResult, Error>] = []
+        let opening = try #require(f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) }))
+        await awaitTaskBounded(f.store.projectOpenTask)
+        held.disk.makeEveryFolderExist()
+        held.disk.hold(f.localRoot.path)
+        f.store.resolveStartupTrust(requestID: try #require(window.pendingStartupTrusts.first).id, choice: .run(rememberApproval: true))
+        #expect(await held.disk.started.next() != nil)
+        #expect(window.pendingStartupTrusts.isEmpty && results.isEmpty)
+
+        f.store.cancelProjectOpen(id: opening)
+        #expect(throws: ProjectOpenError.cancelled) { _ = try #require(results.first).get() }
+        held.disk.releaseAll()
+        await awaitTaskBounded(f.store.projectOpenTask)
+        #expect(results.count == 1)
+        #expect(window.pendingStartupTrusts.isEmpty && f.store.openProjectIDs.isEmpty && f.store.pendingStartupOpens.isEmpty)
     }
 
     @Test func runCommandsWithRememberStoresTheHashAndRuns() async throws {
@@ -1361,30 +1532,33 @@ struct ProjectStartupOneOffServerTests {
         let fixture = try Fixture()
         let effective = fixture.project().opening(on: server)
         #expect(ProjectStartupTrust.outcome(for: .run(rememberApproval: true), project: effective, canRemember: false)
-            == ProjectStartupOutcome(runCommands: true, hashToStore: nil))
+            == ProjectStartupOutcome(runCommands: true, approval: nil))
         #expect(ProjectStartupTrust.outcome(for: .run(rememberApproval: true), project: effective)
-            == ProjectStartupOutcome(runCommands: true, hashToStore: effective.startupCommandsHash))
+            == ProjectStartupOutcome(runCommands: true, approval: .asNamed(effective.startupCommandsHash)))
     }
 
+    /// Remote Terminals is on, so it opens on the server it was approved for.
     @Test func oneOffOnTheSavedServerUsesTheStoredApproval() async throws {
-        let fixture = try Fixture()
-        let store = fixture.store()
-        var project = fixture.project()
-        project.remote = server
-        project.opensOn = .remote
+        let f = try RemoteProjectFixture(startupCommand: "make")
+        defer { f.tearDown() }
+        let store = f.store
+        var project = f.project
+        let saved = try #require(project.remote)
         project.approvedCommandsHash = project.startupCommandsHash
         try store.projectStore.upsert(project)
-        #expect(AppStateStore.remoteOverride(server, for: project) == nil)
-        var other = server
+        #expect(AppStateStore.remoteOverride(saved, for: project) == nil)
+        var other = saved
         other.rootPath = "~/elsewhere"
         #expect(AppStateStore.remoteOverride(other, for: project) == other)
 
         var result: Result<AppStateStore.ProjectOpenResult, Error>?
-        store.requestOpenProject(id: project.id, onServer: server, completion: { result = $0 })
+        store.requestOpenProject(id: project.id, onServer: saved, completion: { result = $0 })
         await awaitTaskBounded(store.projectOpenTask)
         #expect(store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
         let session = try #require(try result?.get().session)
         #expect(session.remoteOverride == nil)
+        #expect(session.remoteHome?.server.pin == saved.serverKeyHash)
+        #expect(session.startupCommandsHashRun == project.startupCommandsHash)
     }
 
     @Test func trustRequestForAOneOffCannotRemember() async throws {

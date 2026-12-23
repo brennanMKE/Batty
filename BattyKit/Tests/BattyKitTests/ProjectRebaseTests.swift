@@ -437,6 +437,13 @@ struct ProjectRebaseTests {
         #expect(result.conflicts.isEmpty)
     }
 
+    @Test func theSecondApprovalIsTheStoredOne() {
+        let base = edited(base()) { $0.approvedHereHash = "base" }
+        let own = edited(base) { $0.approvedHereHash = "own" }
+        let stored = edited(base) { $0.approvedHereHash = "stored" }
+        #expect(own.rebased(from: base, onto: stored).project.approvedHereHash == "stored")
+    }
+
     /// Names every stored field, so one that is added without a place in the
     /// rebase fails here.
     @Test func everyStoredFieldIsInAGroup() throws {
@@ -452,6 +459,7 @@ struct ProjectRebaseTests {
             $0.customSymbolName = "leaf.fill"
             $0.runStartupCommandsOnOpen = false
             $0.approvedCommandsHash = "other"
+            $0.approvedHereHash = "other here"
             $0.lastOpenedAt = nil
             $0.isShared = false
             $0.modifiedAt = nil

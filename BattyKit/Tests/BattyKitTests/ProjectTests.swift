@@ -31,7 +31,7 @@ struct ProjectTests {
         let project = Project(
             name: "Batty", rootPath: "/Users/test/Batty", color: .violet,
             layout: ProjectLayout(root: nested, preset: nil),
-            runStartupCommandsOnOpen: true, approvedCommandsHash: "abc",
+            runStartupCommandsOnOpen: true, approvedCommandsHash: "abc", approvedHereHash: "def",
             lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
         let decoded = try roundTrip(project)
@@ -41,6 +41,20 @@ struct ProjectTests {
         #expect(decoded.paneCount == 5)
         #expect(decoded.tabCount == 2)
         #expect(decoded.startupCommands == [ProjectStartupCommand(paneIndex: 0, tabIndex: 0, command: "npm run dev")])
+    }
+
+    @Test func anUnreadableSecondApprovalKeepsTheProject() throws {
+        let project = Project(name: "A", rootPath: "/tmp/a", approvedCommandsHash: "abc", approvedHereHash: "def")
+        let text = String(decoding: try ProjectsFile.encoder.encode(project), as: UTF8.self)
+        #expect(text.contains("\"def\""))
+        let decoded = try ProjectsFile.decoder.decode(Project.self, from: Data(text.replacingOccurrences(of: "\"def\"", with: "5").utf8))
+        #expect(decoded.approvedHereHash == nil)
+        #expect(decoded.approvedCommandsHash == "abc" && decoded.name == "A")
+    }
+
+    @Test func withoutASecondApprovalTheFileIsUnchanged() throws {
+        let project = Project(name: "A", rootPath: "/tmp/a", approvedCommandsHash: "abc")
+        #expect(!String(decoding: try ProjectsFile.encoder.encode(project), as: UTF8.self).contains("approvedHereHash"))
     }
 
     @Test func presetPreservesPresetAndRoundTrips() throws {

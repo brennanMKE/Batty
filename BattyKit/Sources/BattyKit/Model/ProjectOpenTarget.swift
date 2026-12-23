@@ -65,20 +65,31 @@ enum ProjectOpenTarget: Equatable, Sendable {
         }
     }
 
-    /// The folder on this Mac whose presence decides, by rule 4, whether a
-    /// Project that opens on a server opens here instead. Nil when no folder
-    /// can.
+    /// Whose approval counts for the startup commands of `project`, which
+    /// opens at this target. A Project of a server that opens on this Mac is
+    /// at the place it names only when this Mac is that server, by one of
+    /// `ownServerKeyHashes`, and the folder is the server's.
+    func startupPlace(of project: Project, home: String, ownServerKeyHashes: Set<String>) -> ProjectStartupPlace {
+        guard project.opensRemotely, let remote = project.remote, case .thisMac(let root) = self else { return .asNamed }
+        if ownServerKeyHashes.contains(remote.serverKeyHash), root == remote.rootPathOnThisMac(home: home) { return .asNamed }
+        return .here(root: root)
+    }
+
+    /// The folder on this Mac whose presence decides whether a Project that
+    /// opens on a server opens here instead: by rule 2 the Project's own, by
+    /// rule 4 the one with the server's path, also while the paired servers
+    /// haven't loaded. Nil when the place is known without the disk.
     static func folderDecidingThePlace(
         of project: Project,
         remoteFlag: Bool,
         gateOpen: Bool,
         pairedServers: [RemoteServerRef],
-        serversLoaded: Bool,
         home: String,
         localServerKeyHashes: Set<String>
     ) -> String? {
-        guard remoteFlag, gateOpen, serversLoaded, localServerKeyHashes.isEmpty, project.opensRemotely, let remote = project.remote,
-              !pairedServers.contains(where: { $0.pin == remote.serverKeyHash }) else { return nil }
+        guard remoteFlag, project.opensRemotely, let remote = project.remote else { return nil }
+        guard gateOpen else { return project.resolvedPath(".") }
+        guard localServerKeyHashes.isEmpty, !pairedServers.contains(where: { $0.pin == remote.serverKeyHash }) else { return nil }
         return remote.rootPathOnThisMac(home: home)
     }
 

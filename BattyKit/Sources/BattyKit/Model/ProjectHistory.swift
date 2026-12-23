@@ -46,6 +46,7 @@ struct ProjectHistoryEntry: Equatable {
         guard case .object(var object) = stored.project else { return stored.project }
         object["lastOpenedAt"] = nil
         object["approvedCommandsHash"] = nil
+        object["approvedHereHash"] = nil
         return .object(object)
     }
 

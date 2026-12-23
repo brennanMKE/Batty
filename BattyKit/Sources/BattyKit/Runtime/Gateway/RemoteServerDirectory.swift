@@ -53,6 +53,12 @@ public final class RemoteServerDirectory {
     /// local status. Empty means this Mac can't tell: no Belfry here, an
     /// older one, or not asked yet.
     @ObservationIgnored public private(set) var localServerKeyHashes: Set<String> = []
+    /// `localServerKeyHashes` and those of earlier answers, so that a Belfry
+    /// that is only quiet isn't taken for another computer. For the approval
+    /// of startup commands only; where a Project opens doesn't depend on it.
+    var ownServerKeyHashes: Set<String> {
+        localServerKeyHashes.union(RemoteCreateMemory.ownServerKeyHashes(defaults))
+    }
     /// Called when `localServerKeyHashes` changes, so homes decided before
     /// the answer are decided again.
     @ObservationIgnored var onLocalServerKeysChanged: (@MainActor () -> Void)?
@@ -162,6 +168,10 @@ public final class RemoteServerDirectory {
         failedLoads = 0
         RemoteCreateMemory.mirrorDefault(from: list, defaults: defaults)
         RemoteCreateMemory.setHadPairedServers(!list.isEmpty, defaults: defaults)
+        // A paired server with a key that this Mac doesn't report now may have
+        // moved to another computer.
+        let elsewhere = Set(list.map(\.pin)).subtracting(localServerKeyHashes)
+        RemoteCreateMemory.setOwnServerKeyHashes(RemoteCreateMemory.ownServerKeyHashes(defaults).subtracting(elsewhere), defaults: defaults)
         let names = ServerShortName.displayNames(for: list, localHostName: localHostName, betaPort: RemoteServerDefaults.betaAPIPort)
         let refs = list
             .map { RemoteServerRef(pin: $0.pin, name: names[$0.pin] ?? $0.name) }
@@ -228,6 +238,9 @@ public final class RemoteServerDirectory {
     }
 
     private func setLocalServerKeyHashes(_ hashes: Set<String>) {
+        if !hashes.isEmpty {
+            RemoteCreateMemory.setOwnServerKeyHashes(RemoteCreateMemory.ownServerKeyHashes(defaults).union(hashes), defaults: defaults)
+        }
         guard localServerKeyHashes != hashes else { return }
         localServerKeyHashes = hashes
         logger.notice("this Mac's Belfry key hashes: \(hashes.count, privacy: .public)")

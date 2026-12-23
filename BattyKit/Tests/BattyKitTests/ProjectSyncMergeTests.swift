@@ -73,6 +73,15 @@ struct ProjectSyncMergeTests {
         #expect(inserted.layout.panes.last?.unrecognized?.kind == "future-view")
     }
 
+    @Test func aSyncedChangeKeepsTheSecondApproval() throws {
+        var mine = local("Site", shared: true)
+        mine.approvedHereHash = "here-Site"
+        let remote = record("Site Renamed", id: mine.id, modified: base.addingTimeInterval(10))
+        let result = try #require(merge([mine.id: .record(remote)], [mine]).first)
+        #expect(result.name == "Site Renamed")
+        #expect(result.approvedHereHash == "here-Site")
+    }
+
     @Test func aNewerRemoteReplacesTheDefinitionAndKeepsDeviceState() throws {
         let mine = local("Site", shared: true)
         let remote = record("Site Renamed", id: mine.id, modified: base.addingTimeInterval(10))

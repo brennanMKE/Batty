@@ -4,7 +4,8 @@ import Foundation
 import GatewayProtocol
 
 /// The server and folder last used to create a remote terminal from this
-/// Mac, the default server, and whether any server was paired. Device state: never synced. The default
+/// Mac, the default server, whether any server was paired, and this Mac's own
+/// server keys. Device state: never synced. The default
 /// server's pin mirrors the default in this Mac's shared Belfry client
 /// store, written from each `.servers` reply that says which it is.
 nonisolated enum RemoteCreateMemory {
@@ -12,6 +13,8 @@ nonisolated enum RemoteCreateMemory {
     static let lastFolderByServerKey = "co.sstools.Batty.remoteTerminals.lastFolderByServer"
 
     static let hadPairedServersKey = "co.sstools.Batty.remoteTerminals.hadPairedServers"
+
+    static let ownServerKeyHashesKey = "co.sstools.Batty.remoteTerminals.ownServerKeyHashes"
 
     static let defaultServerPinKey = GatewayPairedServer.defaultServerPinKey
 
@@ -45,6 +48,16 @@ nonisolated enum RemoteCreateMemory {
 
     static func setHadPairedServers(_ had: Bool, defaults: UserDefaults) {
         if hadPairedServers(defaults) != had { defaults.set(had, forKey: hadPairedServersKey) }
+    }
+
+    /// The key hashes this Mac's own Belfry has reported, also while it is quiet.
+    static func ownServerKeyHashes(_ defaults: UserDefaults) -> Set<String> {
+        Set(defaults.stringArray(forKey: ownServerKeyHashesKey) ?? [])
+    }
+
+    static func setOwnServerKeyHashes(_ hashes: Set<String>, defaults: UserDefaults) {
+        guard ownServerKeyHashes(defaults) != hashes else { return }
+        defaults.set(hashes.sorted(), forKey: ownServerKeyHashesKey)
     }
 
     static func lastServerPin(_ defaults: UserDefaults) -> String? {

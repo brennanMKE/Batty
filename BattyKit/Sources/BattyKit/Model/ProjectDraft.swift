@@ -25,6 +25,7 @@ struct ProjectDraft: Equatable {
     /// reverting to the approved commands does not prompt again (#0473
     /// compares hashes at open time).
     var approvedCommandsHash: String?
+    var approvedHereHash: String?
     var lastOpenedAt: Date?
     /// Edited by the Sharing checkbox, and part of dirty tracking and Save.
     var isShared = false
@@ -77,6 +78,7 @@ struct ProjectDraft: Equatable {
         layout = project.layout
         runStartupCommandsOnOpen = project.runStartupCommandsOnOpen
         approvedCommandsHash = project.approvedCommandsHash
+        approvedHereHash = project.approvedHereHash
         lastOpenedAt = project.lastOpenedAt
         isShared = project.isShared
         modifiedAt = project.modifiedAt
@@ -118,6 +120,7 @@ struct ProjectDraft: Equatable {
         self.layout = layout
         self.runStartupCommandsOnOpen = runStartupCommandsOnOpen
         self.approvedCommandsHash = nil
+        self.approvedHereHash = nil
         self.lastOpenedAt = nil
     }
 
@@ -202,6 +205,7 @@ struct ProjectDraft: Equatable {
             layout: normalizedLayout,
             runStartupCommandsOnOpen: runStartupCommandsOnOpen,
             approvedCommandsHash: approvedCommandsHash,
+            approvedHereHash: approvedHereHash,
             lastOpenedAt: lastOpenedAt,
             isShared: isShared,
             modifiedAt: modifiedAt,
@@ -253,6 +257,7 @@ struct ProjectDraft: Equatable {
         notificationsMuted = new.notificationsMuted
         paneListExpanded = new.paneListExpanded
         approvedCommandsHash = new.approvedCommandsHash
+        approvedHereHash = new.approvedHereHash
         lastOpenedAt = new.lastOpenedAt
         modifiedAt = new.modifiedAt
         takeLayout(new.layout, over: own.layout)

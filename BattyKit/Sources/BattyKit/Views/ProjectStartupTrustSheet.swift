@@ -13,7 +13,14 @@ struct ProjectStartupTrustSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Run \(request.rows.count) startup \(request.rows.count == 1 ? "command" : "commands") for \u{201C}\(request.projectName)\u{201D}?")
                 .font(.headline)
-            if let serverName = request.serverName {
+            if let instead = request.instead {
+                if let explanation = instead.explanation {
+                    Text(explanation)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("project-startup-trust.here")
+                }
+            } else if let serverName = request.serverName {
                 Text("on \(serverName), this time only")
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("project-startup-trust.server")

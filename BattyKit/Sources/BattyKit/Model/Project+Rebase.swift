@@ -63,6 +63,7 @@ extension Project {
         result.layout = choice.layout(own.layout, base: base.layout, stored: stored.layout)
 
         result.approvedCommandsHash = stored.approvedCommandsHash
+        result.approvedHereHash = stored.approvedHereHash
         result.lastOpenedAt = stored.lastOpenedAt
         result.modifiedAt = stored.modifiedAt
         result.sharedName = stored.sharedName

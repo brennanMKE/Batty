@@ -168,7 +168,7 @@ final class ProjectOpenFolderTests {
         let project = try seed(command: "make")
         let request = store.requestOpenProject(id: project.id, completion: { [weak self] in self?.results.append($0) })
         #expect(request != nil)
-        #expect(store.windows.flatMap(\.pendingStartupTrusts).map(\.id) == [request].compactMap { $0 })
+        #expect(store.windows.flatMap(\.pendingStartupTrusts).map(\.openID) == [request].compactMap { $0 })
         #expect(held.disk.calls.isEmpty)
     }
 
