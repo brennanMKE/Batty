@@ -20,8 +20,13 @@
 #                        network calls, no website checks. This is the command
 #                        to run on a candidate release machine before starting;
 #                        see scripts/RELEASE-CREDENTIALS.md.
-#   BATTY_NOTARY_PROFILE=<name>  (env) notarytool keychain profile
-#                        (default sstools-notary)
+#
+# Notary login (environment; scripts/notary-auth.sh): the App Store Connect key
+# file ~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8 by default.
+#   NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER   override the key file route
+#   NOTARY_PROFILE=<name>  use this notarytool Keychain profile instead (can't
+#                        be read while the screen is locked)
+#
 #   -h | --help          this help
 
 set -uo pipefail
@@ -30,12 +35,12 @@ SCRIPT_DIR="${0:A:h}"
 REPO_ROOT="${SCRIPT_DIR:h}"
 source "$SCRIPT_DIR/build-number.sh"
 source "$SCRIPT_DIR/website-target.sh"
+source "$SCRIPT_DIR/notary-auth.sh"
 XCCONFIG="$REPO_ROOT/Configuration/Build.xcconfig"
 APP_XCCONFIG="$REPO_ROOT/Configuration/App.xcconfig"
 INFO_PLIST_SRC="$REPO_ROOT/Configuration/Info.plist"
 PBXPROJ="$REPO_ROOT/Batty.xcodeproj/project.pbxproj"
 PACKAGE_SWIFT="$REPO_ROOT/BattyKit/Package.swift"
-NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
 
 STRICT=0
 ALLOW_DIRTY=0
@@ -315,25 +320,24 @@ else
     rm -f "$PROFILE_PLIST"
 fi
 
-NOTARY_PROFILE_OK=0
-if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-    NOTARY_PROFILE_OK=1
-    cred_pass "notarytool keychain profile '$NOTARY_PROFILE' configured" "notary_profile"
+# The same login release.sh submits with. Each route has its own state key, so
+# an old profile success is never quoted as the key file's last good date.
+NOTARY_STATE_KEY="notary_key"
+[[ -n "${NOTARY_PROFILE:-}" ]] && NOTARY_STATE_KEY="notary_profile"
+if notary_out=$(notary_check 2>&1); then
+    cred_pass "notarytool can log in with $NOTARY_ROUTE" "$NOTARY_STATE_KEY"
+    [[ -z "${NOTARY_PROFILE:-}" ]] && state_stamp "asc_p8"
 else
-    cred_fail "notarytool '$NOTARY_PROFILE' keychain profile missing or invalid — this machine cannot notarize right now. Run: scripts/setup-keys.sh (requires the .p8 below), or set BATTY_NOTARY_PROFILE to an existing profile" "notary_profile"
+    cred_fail "this machine cannot notarize right now" "$NOTARY_STATE_KEY"
+    print -r -- "$notary_out" | sed 's/^/      /'
 fi
 
-# The ASC API key file is what makes the notary profile *re-creatable* on
-# this machine (setup-keys.sh reads it) — check it independently of the
-# profile so "profile missing" and "profile missing AND unfixable here"
-# are distinguishable (#0306).
-ASC_KEY="$HOME/.appstoreconnect/AuthKey_DWLP54ACTJ.p8"
-if [[ -f "$ASC_KEY" ]]; then
-    cred_pass "ASC API key present ($ASC_KEY)" "asc_p8"
-elif (( NOTARY_PROFILE_OK )); then
-    cred_warn "ASC API key ($ASC_KEY) not on this machine — notarization works today via the stored profile, but this machine can't recreate the profile from scratch (fresh keychain, new user) without it. Copy it here as a backup (see scripts/RELEASE-CREDENTIALS.md)" "asc_p8"
-else
-    cred_fail "ASC API key ($ASC_KEY) not on this machine, and the notary profile is also missing — this machine cannot notarize and cannot self-heal. Copy AuthKey_DWLP54ACTJ.p8 from the machine that has it, then run scripts/setup-keys.sh (see scripts/RELEASE-CREDENTIALS.md)" "asc_p8"
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    if [[ -r "$NOTARY_KEY_PATH" ]]; then
+        cred_pass "ASC API key present ($NOTARY_KEY_PATH)" "asc_p8"
+    else
+        cred_warn "ASC API key ($NOTARY_KEY_PATH) not on this machine — releases use it unless NOTARY_PROFILE is set (see scripts/RELEASE-CREDENTIALS.md)" "asc_p8"
+    fi
 fi
 
 if command -v create-dmg >/dev/null 2>&1; then

@@ -9,7 +9,10 @@
 #   scripts/release.sh                     # gated: aborts if this machine
 #                                           # can't sign/notarize/publish (#0306)
 #   scripts/release.sh --skip-credential-check   # deliberate override
-#   BATTY_NOTARY_PROFILE=<name>  notarytool keychain profile (default sstools-notary)
+#   Notary login: the App Store Connect key file ~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8.
+#   NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER   override the key file route
+#   NOTARY_PROFILE=<name>        use this notarytool Keychain profile instead
+#                                (can't be read while the screen is locked)
 
 set -euo pipefail
 
@@ -26,12 +29,12 @@ EXPORT_PLIST="$BUILD_DIR/exportOptions.plist"
 ENTITLEMENTS_PLIST="$BUILD_DIR/app-entitlements.plist"
 RELEASE_OWNED=( "$ARCHIVE_PATH" "$EXPORT_DIR" "$EXPORT_PLIST" "$ENTITLEMENTS_PLIST" )
 
-NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
 TEAM_ID="XV8BAAVZ6V"
 SIGN_IDENTITY="Developer ID Application: Brennan Stehling ($TEAM_ID)"
 
 source "$SCRIPT_DIR/build-number.sh"
 source "$SCRIPT_DIR/release-cleanup.sh"
+source "$SCRIPT_DIR/notary-auth.sh"
 
 SKIP_CREDENTIAL_CHECK=0
 for arg in "$@"; do
@@ -104,15 +107,7 @@ if ! security find-identity -p codesigning -v | grep -q "$SIGN_IDENTITY"; then
     exit 1
 fi
 
-if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-    print -u2 "error: notarytool keychain profile '$NOTARY_PROFILE' missing or invalid."
-    print -u2 "       Set up via:"
-    print -u2 "         xcrun notarytool store-credentials \"$NOTARY_PROFILE\" \\"
-    print -u2 "           --key ~/.appstoreconnect/AuthKey_<KEY_ID>.p8 \\"
-    print -u2 "           --key-id <KEY_ID> \\"
-    print -u2 "           --issuer <ISSUER_UUID>"
-    exit 1
-fi
+notary_check || exit 1
 
 # --- Build & export ----------------------------------------------------------
 
@@ -520,12 +515,10 @@ codesign --force --sign "$SIGN_IDENTITY" --timestamp "$WORK_DMG"
 # --- Notarize ----------------------------------------------------------------
 
 print "==> Submitting for notarization (this can take several minutes)"
-xcrun notarytool submit "$WORK_DMG" \
-    --keychain-profile "$NOTARY_PROFILE" \
-    --wait
+notary_submit "$WORK_DMG" || exit 1
 
 print "==> Stapling notarization ticket"
-xcrun stapler staple "$WORK_DMG"
+xcrun stapler staple "$WORK_DMG" || { notary_unfinished "$WORK_DMG"; exit 1; }
 xcrun stapler validate "$WORK_DMG"
 
 print "==> Verifying Gatekeeper acceptance"

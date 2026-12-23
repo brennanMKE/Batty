@@ -20,7 +20,10 @@
 #                                         writes dist/Batty-Beta-<sha>-unnotarized.dmg and submits nothing
 #   scripts/build-beta.sh --teardown      print the teardown steps; makes no changes
 #   scripts/build-beta.sh -h | --help     this text
-#   BATTY_NOTARY_PROFILE=<name>  notarytool keychain profile (default sstools-notary)
+#   Notary login: the App Store Connect key file ~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8.
+#   NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER   override the key file route
+#   NOTARY_PROFILE=<name>        use this notarytool Keychain profile instead
+#                                (can't be read while the screen is locked)
 #
 # BUILD NUMBER (#0713)
 #
@@ -138,6 +141,7 @@ DERIVED_DATA="$BUILD_ROOT/DerivedData"
 OUT_DIR="$BUILD_ROOT/Products"
 
 source "$REPO/scripts/build-number.sh"
+source "$REPO/scripts/notary-auth.sh"
 BUILD_NUMBER="$(release_build_number)"
 if [[ -n "${BATTY_BETA_BUILD_NUMBER:-}" ]]; then
     if [[ ! "$BATTY_BETA_BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -361,7 +365,6 @@ fi
 notarize_flow() {
     local TEAM_ID="XV8BAAVZ6V"
     local SIGN_IDENTITY="Developer ID Application: Brennan Stehling ($TEAM_ID)"
-    local NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
     local BUNDLE_ID="co.sstools.Batty.beta"
     local PROFILE_NAME="Batty Beta Developer ID"
     local WORK_ROOT="$BUILD_ROOT/notarize"
@@ -384,9 +387,8 @@ notarize_flow() {
         print -u2 "error: signing identity not found in Keychain: $SIGN_IDENTITY"
         return 1
     fi
-    if (( ! NO_SUBMIT )) && ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-        print -u2 "error: notarytool keychain profile '$NOTARY_PROFILE' missing or invalid."
-        return 1
+    if (( ! NO_SUBMIT )); then
+        notary_check || return 1
     fi
 
     rm -rf "$WORK_ROOT"
@@ -559,17 +561,17 @@ PLIST
         print "    Signed, NOT notarized DMG: $FINAL_DMG"
         print "    Version: $BUILT_VERSION"
         print "    Would run next:"
-        print "      xcrun notarytool submit \"$WORK_DMG\" --keychain-profile $NOTARY_PROFILE --wait"
+        print -r -- "      xcrun notarytool submit \"$WORK_DMG\" $(notary_auth_quoted) --wait --timeout 30m"
         print "      xcrun stapler staple / validate, scripts/verify-dmg.sh"
         rm -rf "$WORK_ROOT"
         return 0
     fi
 
     print "==> Submitting for notarization (this can take several minutes)"
-    xcrun notarytool submit "$WORK_DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+    notary_submit "$WORK_DMG" || return 1
 
     print "==> Stapling notarization ticket"
-    xcrun stapler staple "$WORK_DMG"
+    xcrun stapler staple "$WORK_DMG" || { notary_unfinished "$WORK_DMG"; return 1; }
     xcrun stapler validate "$WORK_DMG"
 
     print "==> Verifying the stapled DMG (scripts/verify-dmg.sh)"

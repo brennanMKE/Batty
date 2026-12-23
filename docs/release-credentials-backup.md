@@ -1,8 +1,7 @@
 # Backing up the release credentials (runbook)
 
 A step-by-step runbook for making an off-machine backup of everything a Batty
-release needs, and for fixing the notary profile name on Macs set up before
-#0816. The background (what each credential is, why it matters, how to restore
+release needs. The background (what each credential is, why it matters, how to restore
 onto a fresh Mac) is in `scripts/RELEASE-CREDENTIALS.md`; this doc is the
 "do it now" part.
 
@@ -11,21 +10,15 @@ onto a fresh Mac) is in `scripts/RELEASE-CREDENTIALS.md`; this doc is the
 | Credential | cameron (Mac mini, release Mac) | MacBook Air |
 |---|---|---|
 | Developer ID Application identity | `B3D61A3414743127561307C4188B27B31BD0C4D1`, the release identity the committed Prod profile expects | A different Developer ID certificate (`3174FF2E…`); it fails the Prod-profile gate, so release builds don't happen here |
-| notarytool keychain profile | Expected as `sstools-notary` (not rechecked today: Keychain locked over SSH) | Only `Batty-notary`, the pre-#0816 name; it works (`notarytool history` succeeds) |
-| ASC API key `AuthKey_DWLP54ACTJ.p8` | Present (`~/.appstoreconnect/`, 2026-12-06) | Present (`~/.appstoreconnect/`) |
+| ASC API key `AuthKey_DWLP54ACTJ.p8` (the notary login) | Present (`~/.appstoreconnect/`, 2026-12-06) | Present (`~/.appstoreconnect/`) |
 | Sparkle EdDSA private key (`--account Batty`) | Expected (appcast signing) | Not checked |
 
-Nothing was lost. #0816 renamed the profile from `Batty-notary` to
-`sstools-notary`, and `scripts/release.sh`, `scripts/preflight.sh` and
-`scripts/setup-keys.sh` all default to the new name. A Mac that only has
-`Batty-notary` can still notarize, but the release credential gate fails there
-unless `BATTY_NOTARY_PROFILE=Batty-notary` is set.
-
-To check a notary profile, ask notarytool itself; a `security
-find-generic-password` search doesn't find these items reliably:
+Nothing was lost. Since #1078 the release scripts notarize with the key file
+directly, so a Mac needs no `notarytool` Keychain profile. To check the login:
 
 ```bash
-xcrun notarytool history --keychain-profile sstools-notary | head -2
+xcrun notarytool history --key ~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8 \
+    --key-id DWLP54ACTJ --issuer 69a6de6e-9f19-47e3-e053-5b8c7c11a4d1 | head -2
 # expect: Successfully received submission history.
 ```
 
@@ -35,10 +28,9 @@ xcrun notarytool history --keychain-profile sstools-notary | head -2
 |---|---|---|
 | Sparkle EdDSA private key | Installed copies of Batty can never verify another update | **No.** This is the one that must have a backup |
 | Developer ID `.p12` | Can't sign releases on any Mac that doesn't already have it | Re-issuing is a last resort; see the certificate rules in `AGENTS.md` |
-| ASC API key `.p8` | Can't recreate the notary profile | A new key can be generated in App Store Connect |
+| ASC API key `.p8` | Can't notarize | A new key can be generated in App Store Connect |
 
-The notary profile itself needs no backup: `scripts/setup-keys.sh` recreates it
-from the `.p8`.
+A Keychain profile needs no backup: releases don't use one.
 
 **Run the backup on cameron.** It holds the release `.p12`. A bundle exported
 from the MacBook Air would carry the wrong certificate.
@@ -61,8 +53,8 @@ passphrase in a macOS dialog.
    scripts/preflight.sh --credentials-only
    ```
 
-   Every line should pass. If only the notary profile fails, see "Fixing the
-   profile name" below.
+   Every line should pass. If the notary login fails, read the message under
+   it: it names the key file or the profile that was used.
 
 3. Export the bundle **outside the repository** (the script refuses a path
    inside it):
@@ -100,25 +92,6 @@ passphrase in a macOS dialog.
 
 6. Note in this doc's "Backup log" below **where** the backup lives and the
    date. Never record the passphrase or any key contents.
-
-## Fixing the profile name on a Mac that only has `Batty-notary`
-
-Either point the scripts at the old name for one run:
-
-```bash
-BATTY_NOTARY_PROFILE=Batty-notary scripts/preflight.sh --credentials-only
-```
-
-or add the new name once (it adds a Keychain item and leaves `Batty-notary`
-alone):
-
-```bash
-scripts/setup-keys.sh
-xcrun notarytool history --keychain-profile sstools-notary | head -2
-```
-
-`setup-keys.sh` needs `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8`. It only
-touches the notary profile, never a certificate or signing identity.
 
 ## Restoring
 

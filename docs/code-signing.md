@@ -78,7 +78,8 @@ does not qualify: same `TeamIdentifier`, wrong certificate type.
    so they are checked one by one.
 4. It builds the DMG with `create-dmg` and signs it:
    `codesign --sign "$SIGN_IDENTITY" --timestamp`.
-5. `notarytool submit --keychain-profile sstools-notary --wait`, then
+5. `notarytool submit --wait --timeout 30m` with the App Store Connect key file
+   (`scripts/notary-auth.sh`; `NOTARY_PROFILE` chooses a Keychain profile), then
    `stapler staple` and `spctl -a -t open`.
 
 `scripts/verify-dmg.sh <dmg>` checks the finished DMG from the recipient's
@@ -98,7 +99,7 @@ uploads the binary to Apple.
 | `./build.sh ui` | Ad-hoc, no profile, `Batty-local.entitlements`. `tools/run-ui-tests-vm.sh` and `run-ui-tests.sh` build with `CODE_SIGN_IDENTITY=-` (or `CODE_SIGNING_ALLOWED=NO`) plus `BATTY_ENTITLEMENTS=Batty/Batty-local.entitlements PROVISIONING_PROFILE_SPECIFIER=`; the runner is then re-signed ad hoc so Gatekeeper doesn't move it to the Trash. |
 | `./build.sh package` | Unsigned app bundle, which needs no profile; the embedded binaries keep `swift build`'s ad-hoc signature. |
 | `./build.sh package --sign` | Developer ID Application, Manual (`BATTY_SIGNING=developerid`), the Beta profile and the full entitlements. Installs the profiles first. Meant for about once per Beta install, not once per code change. |
-| `./build.sh package --sign --notarize` | The same Developer ID site as `package --sign`, but built the `release.sh` way: `xcodebuild archive` (Release) plus `-exportArchive` (`developer-id`, Manual, the Beta profile), then `bin/BattyBroker`, `bin/batty` and the app re-signed with `--options runtime --timestamp`. Every Mach-O is checked for a secure timestamp, hardened runtime and no `get-task-allow` before the DMG is signed (`dist/Batty-Beta-<sha>.dmg`), notarized and stapled. Uploads to Apple, so only with the user's go-ahead each time. `--no-submit` stops right before `notarytool submit`. |
+| `./build.sh package --sign --notarize` | The same Developer ID site as `package --sign`, but built the `release.sh` way: `xcodebuild archive` (Release) plus `-exportArchive` (`developer-id`, Manual, the Beta profile), then `bin/BattyBroker`, `bin/batty` and the app re-signed with `--options runtime --timestamp`. Every Mach-O is checked for a secure timestamp, hardened runtime and no `get-task-allow` before the DMG is signed (`dist/Batty-Beta-<sha>.dmg`), notarized and stapled. Uploads to Apple, so only with the user's go-ahead each time. `--no-submit` stops right before `notarytool submit` and needs no notary login. |
 | `./build.sh release …` | Routine: Apple Development, Automatic, `Batty-local.entitlements`, no profile. This is the `-O` compile check agents run (`archive -configuration Release`); it signs with no Developer ID, carries no iCloud key and embeds no profile. |
 | `scripts/release.sh` | Developer ID Application, Manual (`BATTY_SIGNING=developerid`), the Prod profile; only with the user's go-ahead each time. |
 | `cd BattyKit && swift test` | None. SwiftPM ad-hoc signs test binaries automatically. |
@@ -247,8 +248,8 @@ The fast, complete check:
 scripts/preflight.sh --credentials-only
 ```
 
-It covers the Developer ID identity and its expiry, the `sstools-notary` (override with `BATTY_NOTARY_PROFILE`, see `scripts/RELEASE-CREDENTIALS.md`)
-profile, the App Store Connect API key, the Sparkle key and the release tools.
+It covers the Developer ID identity and its expiry, the notary login with
+the App Store Connect key file (see `scripts/RELEASE-CREDENTIALS.md`), the Sparkle key and the release tools.
 `scripts/release.sh` runs it first and aborts if anything fails.
 
 The individual checks behind it:
@@ -262,8 +263,9 @@ security find-identity -v -p codesigning
 security find-certificate -c "Developer ID Application" -p \
     | openssl x509 -noout -subject -enddate
 
-# Notary credentials (recreate with scripts/setup-keys.sh if this fails)
-xcrun notarytool history --keychain-profile sstools-notary
+# Notary login (read-only; needs no Keychain)
+xcrun notarytool history --key ~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8 \
+    --key-id DWLP54ACTJ --issuer 69a6de6e-9f19-47e3-e053-5b8c7c11a4d1
 ```
 
 In Keychain Access, open the login keychain and choose My Certificates. A

@@ -24,8 +24,7 @@ It checks, grouped by what breaks if the item is missing:
 |---|---|
 | Developer ID Application identity + private key | `codesign` fails immediately |
 | Certificate expiry | Nothing yet — warns inside a 30-day window |
-| `sstools-notary` notarytool keychain profile (override with `BATTY_NOTARY_PROFILE`) | `notarytool submit` fails |
-| ASC API key `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8` | Can't *recreate* the profile above on this machine |
+| Notary login with the ASC API key file `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8` (or with the Keychain profile named by `NOTARY_PROFILE`, when set) | `notarytool submit` fails |
 | `create-dmg`, `fileicon` | `release.sh` exits before archiving |
 | `codesign`, `xcodebuild`, `notarytool`, `stapler`, `spctl`, `hdiutil`, `PlistBuddy`, `xmllint`, `rsync` | Various pipeline steps |
 | `sign_update` (Sparkle SPM artifact) | `appcast-item.sh` can't run |
@@ -68,9 +67,8 @@ calling it.
 
 ## Replicate: moving capability to a second Mac
 
-Three things move independently. None of them regenerate themselves — either
-copy the artifact, or (for the notary profile) recreate it from the artifact
-that backs it. `scripts/export-release-credentials.sh` and
+Three things move independently. None of them regenerate themselves, so
+copy each artifact. `scripts/export-release-credentials.sh` and
 `scripts/import-release-credentials.sh` automate all three in one pair of
 commands; the manual steps under each item below are the fallback if you'd
 rather do it by hand (or need to move just one item).
@@ -102,12 +100,10 @@ Read both scripts' `--help` for the full list of what each item's
 present/missing/skip states look like — the flow below is the manual
 equivalent of what they automate.
 
-### 1. Notary access — copy the `.p8`, then re-run setup
+### 1. Notary access — copy the `.p8`
 
-The `sstools-notary` keychain profile itself **cannot be exported** — it's a
-machine-local keychain item, `notarytool store-credentials` writes it fresh
-each time. But this project already uses the ASC API key form (not an Apple
-ID + app-specific password), and that key *is* a portable file:
+The release scripts give `notarytool` the App Store Connect API key file
+directly (`scripts/notary-auth.sh`), so copying the file is enough:
 
 ```bash
 # On the source Mac, copy the file wherever you move files between these two Macs
@@ -116,29 +112,31 @@ ID + app-specific password), and that key *is* a portable file:
 # On the target Mac
 mkdir -p ~/.appstoreconnect
 cp AuthKey_DWLP54ACTJ.p8 ~/.appstoreconnect/
-scripts/setup-keys.sh
+chmod 600 ~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8
 ```
 
-`setup-keys.sh` runs `notarytool store-credentials` with `--key
-~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8 --key-id DWLP54ACTJ --issuer
-<UUID>` — the same form `release.sh`'s own error message prescribes when the
-profile is missing. Confirm with `scripts/preflight.sh --credentials-only`.
-`import-release-credentials.sh` installs the `.p8` to this same path and
-either runs `setup-keys.sh` for you (`--run-setup-keys`) or prints the
-command to run yourself — it never calls Apple on its own initiative.
+Confirm with `scripts/preflight.sh --credentials-only`.
+`import-release-credentials.sh` installs the `.p8` to this same path.
+`NOTARY_KEY_PATH`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` override the defaults.
 
-#### Notary profile name (#0816)
+The key file is a secret. Never copy it into the repo or a build folder, and
+never print it. The key ID and issuer are only identifiers.
 
-The scripts use the `sstools-notary` profile, shared with Switchyard.
-`BATTY_NOTARY_PROFILE` overrides the name in `release.sh`, `build-beta.sh`,
-`preflight.sh`, `setup-keys.sh` and `verify-dmg.sh`. Migrating from the old
-`Batty-notary` profile (notarytool has no rename):
+#### Using a Keychain profile on purpose
 
-1. Create `sstools-notary` with `scripts/setup-keys.sh` or
-   `xcrun notarytool store-credentials sstools-notary` (same key).
-2. Until then, `BATTY_NOTARY_PROFILE=Batty-notary` keeps the old profile working.
-3. Once `scripts/preflight.sh --credentials-only` passes without the override,
-   delete `Batty-notary` in Keychain Access.
+Set `NOTARY_PROFILE=<name>` to make `release.sh`, `build-beta.sh`,
+`preflight.sh` and `verify-dmg.sh` use a `notarytool` Keychain profile
+instead, for example `NOTARY_PROFILE=sstools-notary`. There is no default
+name, and the scripts never switch from one route to the other by themselves.
+
+**A profile can't be read while the Mac's screen is locked.** `notarytool`
+then says "No Keychain password item found" although the profile is still
+there. Unlock the screen or use the key file; don't create the profile again.
+
+`scripts/setup-keys.sh <name>` creates a profile from the key file. Leave
+`sstools-notary` and `Batty-notary` in place: other projects use them.
+`BATTY_NOTARY_PROFILE`, the variable before #1078, is no longer used:
+notarizing and preflight stop when it's set.
 
 ### 2. Developer ID Application cert + private key — export/import a `.p12`
 
@@ -213,7 +211,7 @@ doesn't prescribe a product.
 
 | Item | If lost | Recoverable? |
 |---|---|---|
-| ASC API key `.p8` | Can't notarize from a machine without an existing profile | Apple lets you generate a new key in App Store Connect — friction, not data loss |
+| ASC API key `.p8` | Can't notarize | Apple lets you generate a new key in App Store Connect — friction, not data loss |
 | Developer ID `.p12` | Can't sign from a machine without the cert already imported | Re-issue from Apple — but see the revocation history above; treat re-issuing as a last resort |
 | Sparkle EdDSA private key | **Can never sign an update again** | **No.** `SUPublicEDKey` is baked into every copy of Batty already installed. Without the matching private key, no future release can be verified by those installs — not through Apple, not through any recovery flow. There is no second copy unless one was exported. |
 
@@ -246,16 +244,12 @@ anything else in this doc.
 
    This installs the `.p8`, imports the `.p12` (prompts for its
    passphrase), imports the Sparkle key, and finishes by running
-   `scripts/preflight.sh --credentials-only` itself. Pass
-   `--run-setup-keys` to also create the notarytool profile in the same
-   step; otherwise run `scripts/setup-keys.sh` yourself as the script
-   prints.
+   `scripts/preflight.sh --credentials-only` itself.
 
    Or by hand, item by item:
    - Import the Developer ID `.p12` into the login keychain (Keychain
      Access or `security import`).
-   - Copy the ASC API key to `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8`,
-     run `scripts/setup-keys.sh`.
+   - Copy the ASC API key to `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8`.
    - Import the Sparkle key: `generate_keys --account Batty -f
      batty-sparkle.key`.
 4. Run `scripts/preflight.sh --credentials-only` — expect every item to
@@ -266,7 +260,7 @@ anything else in this doc.
 The original ask (#0306) offered a choice: extend `scripts/preflight.sh`, or
 add a separate credential-check script for it to call. A new
 `check-release-integrity.sh` would have duplicated logic `preflight.sh`
-already has — the `TEAM_ID`/`SIGN_IDENTITY` lookup, the notary-profile probe,
+already has — the `TEAM_ID`/`SIGN_IDENTITY` lookup, the notary login probe,
 the `pass`/`fail`/`warn`/`section` output format — and given users two
 commands to remember for overlapping questions ("is this machine ready to
 release" vs. "can this machine sign/notarize"). `preflight.sh` already had a
