@@ -3,6 +3,7 @@
 #ifndef PTYSHIM_H
 #define PTYSHIM_H
 
+#include <sys/time.h>
 #include <sys/types.h>
 
 /// Spawns `path` on a new pseudo-terminal as a session leader whose
@@ -30,5 +31,10 @@ int batty_pty_set_size(int master,
 /// A `waitpid` status as a shell reports it: the exit code, or 128 plus the
 /// terminating signal.
 int batty_wait_status_exit_code(int status);
+
+/// `select` for one descriptor to write to, of any number, FD_SETSIZE and
+/// higher included. Returns what `select` returns: 1 when there is room, 0 at
+/// the timeout, -1 with `errno`.
+int batty_wait_writable(int fd, struct timeval *timeout);
 
 #endif

@@ -14,6 +14,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 nonisolated enum ProcessSignal {
     enum Target: Equatable, Sendable {
         case pid(pid_t)
+        /// A child `send(_:to:)` has just checked. It may still end before the send.
+        case ownChild(pid_t)
         case group(pid_t)
     }
 
@@ -30,7 +32,7 @@ nonisolated enum ProcessSignal {
 
     static func refusal(for target: Target) -> String? {
         switch target {
-        case .pid(let pid):
+        case .pid(let pid), .ownChild(let pid):
             if pid <= 0 { return "pid \(pid) names a group, not a process" }
         case .group(let pgid):
             if pgid <= 1 { return "process group \(pgid) is not a job" }
@@ -59,7 +61,7 @@ nonisolated enum ProcessSignal {
         guard process.isRunning else { return ESRCH }
         let pid = process.processIdentifier
         guard parent(of: pid) == getpid() else { return ESRCH }
-        return deliver(sig, to: .pid(pid))
+        return deliver(sig, to: .ownChild(pid))
     }
 
     static func parent(of pid: pid_t) -> pid_t? {
@@ -79,7 +81,7 @@ nonisolated enum ProcessSignal {
         }
         let rc: Int32
         switch target {
-        case .pid(let pid): rc = kill(pid, sig)
+        case .pid(let pid), .ownChild(let pid): rc = kill(pid, sig)
         case .group(let pgid): rc = killpg(pgid, sig)
         }
         return rc == 0 ? 0 : errno

@@ -37,7 +37,8 @@ nonisolated enum SpawnedProcessRegistry {
 /// only to a child this run spawned and hasn't reaped, or to a live direct
 /// child of the runner (production code's own `Process` children). Anything
 /// else is refused, recorded and reported as a test issue, so a stray signal
-/// fails a test instead of killing something.
+/// fails a test instead of killing something. Only a child that ended between
+/// `ProcessSignal`'s own check and the send is refused without a report.
 nonisolated enum SignalAudit {
     struct Violation: Sendable {
         let target: ProcessSignal.Target
@@ -73,6 +74,8 @@ nonisolated enum SignalAudit {
         case refused(String)
         /// Permitted target, but spawned by a different test than the one sending.
         case crossTest
+        /// A checked child that has ended since: refused, but nobody's mistake.
+        case gone
     }
 
     private static let lock = NSLock()
@@ -118,6 +121,14 @@ nonisolated enum SignalAudit {
                 return .permitted
             }
             return .refused("pid \(pid) was not spawned by this run")
+        case .ownChild(let pid):
+            if pid == world.selfPid { return .refused("pid \(pid) is the test runner") }
+            guard let parent = world.parent(pid) else { return .gone }
+            guard parent == world.selfPid else {
+                return .refused("pid \(pid) was our child and now belongs to pid \(parent)")
+            }
+            if let currentTest, let owner = world.entry(pid)?.testID, owner != currentTest { return .crossTest }
+            return .permitted
         case .group(let pgid):
             if pgid == world.runnerGroup { return .refused("process group \(pgid) is the runner's") }
             if let entry = world.entry(pgid) {
@@ -131,15 +142,29 @@ nonisolated enum SignalAudit {
         }
     }
 
+    /// What a checked child's number stands for now, since a refusal means it was reused.
+    private static func identity(of target: ProcessSignal.Target) -> String {
+        guard case .ownChild(let pid) = target else { return "" }
+        let started = LiveHostPeerCheck(requirement: nil).startTime(pid: pid)
+            .map { Date(timeIntervalSince1970: Double($0) / 1_000_000).ISO8601Format() }
+        return " (path \(HostPeerIdentity.path(pid: pid) ?? "?"), started \(started ?? "?"))"
+    }
+
     private static func check(_ target: ProcessSignal.Target, _ sig: Int32) -> Bool {
-        if case .pid(let pid) = target, lock.withLock({ blocked.contains("\(pid)/\(sig)") }) {
-            return false
+        switch target {
+        case .pid(let pid), .ownChild(let pid):
+            if lock.withLock({ blocked.contains("\(pid)/\(sig)") }) { return false }
+        case .group:
+            break
         }
         let current = Test.current
         let reason: String
         switch verdict(for: target, currentTest: current.map { "\($0.id)" }, world: .live) {
         case .permitted: return true
-        case .refused(let why): reason = why
+        case .gone:
+            logger.info("signal \(sig, privacy: .public) not sent: \(String(describing: target), privacy: .public) has ended")
+            return false
+        case .refused(let why): reason = why + identity(of: target)
         case .crossTest: reason = "target belongs to another test"
         }
         let violation = Violation(

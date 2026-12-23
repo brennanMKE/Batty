@@ -83,7 +83,8 @@ let package = Package(
         // #0696 experiment: forkpty + execve in C, so nothing runs in Swift
         // between fork and exec.
         .target(
-            name: "PTYShim"
+            name: "PTYShim",
+            cSettings: [.define("_DARWIN_UNLIMITED_SELECT")]
         ),
         // #0696 experiment: what the app and a PTY host share. Foundation,
         // PTYShim and the dependency-free BattyXPCCore only, so a bare Mach-O
@@ -152,6 +153,7 @@ let package = Package(
                 "BattyCLICore",
                 "BattyChannelCore",
                 "BattyXPCCore",
+                "PTYShim",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             swiftSettings: swiftSettings

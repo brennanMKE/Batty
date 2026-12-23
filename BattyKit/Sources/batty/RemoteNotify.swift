@@ -5,6 +5,7 @@ import BattyXPCCore
 import Darwin
 import Foundation
 import os
+import PTYShim
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteNotify")
 
@@ -132,15 +133,13 @@ nonisolated enum TerminalDeviceWriter {
         }
     }
 
-    /// `select`, not `poll`: on macOS `poll` answers POLLNVAL for `/dev/tty`.
+    /// Not `poll`, which on macOS answers POLLNVAL for `/dev/tty`, and not
+    /// Swift's `select`, which refuses a file number of FD_SETSIZE or higher.
     private static func waitUntilWritable(_ fd: Int32, deadline: ContinuousClock.Instant) throws(WriteError) -> Bool {
-        guard fd < FD_SETSIZE else { throw WriteError(reason: "too many open files") }
         while true {
             let left = max(.zero, ContinuousClock.now.duration(to: deadline)).components
             var timeout = timeval(tv_sec: Int(left.seconds), tv_usec: Int32(left.attoseconds / 1_000_000_000_000))
-            var set = fd_set()
-            withUnsafeMutableBytes(of: &set) { $0.bindMemory(to: Int32.self)[Int(fd / 32)] = Int32(bitPattern: 1 << UInt32(fd % 32)) }
-            let ready = select(fd + 1, nil, &set, nil, &timeout)
+            let ready = batty_wait_writable(fd, &timeout)
             if ready >= 0 { return ready > 0 }
             guard errno == EINTR else { throw lastError() }
         }

@@ -5,6 +5,7 @@ import BattyCLICore
 import BattyXPCCore
 import Darwin
 import Foundation
+import PTYShim
 import Testing
 
 /// A `RemoteNotify` whose process table, tmux and writer are all invented.
@@ -186,25 +187,25 @@ nonisolated struct RemoteNotifyWriterTests {
     }
 
     @Test func bytesReachTheOtherSide() throws {
+        OpenFileCensus.note("bytesReachTheOtherSide")
         let terminal = try PrivateTerminal()
         defer { terminal.close() }
         let sent = try #require(TerminalNotification(title: "Tests passed", body: "12 of 12 👍")).sequence
-        try TerminalDeviceWriter.write(sent, to: terminal.path, deadline: .now + .seconds(60))
+        guard Self.writes(sent, to: terminal.path) else { return }
         var buffer = [UInt8](repeating: 0, count: 1024)
         let count = read(terminal.master, &buffer, buffer.count)
         #expect(Data(buffer.prefix(max(0, count))) == sent)
     }
 
     @Test func aFullTerminalFailsAtTheDeadline() throws {
+        OpenFileCensus.note("aFullTerminalFailsAtTheDeadline")
         let terminal = try PrivateTerminal()
         defer { terminal.close() }
         #expect(fcntl(terminal.slave, F_SETFL, O_NONBLOCK) == 0)
         let filler = [UInt8](repeating: 0x78, count: 256)
         while Darwin.write(terminal.slave, filler, filler.count) > 0 {}
         #expect(errno == EAGAIN)
-        #expect(throws: TerminalDeviceWriter.WriteError(reason: "it is full or paused")) {
-            try TerminalDeviceWriter.write(Data("x".utf8), to: terminal.path, deadline: .now - .seconds(1))
-        }
+        Self.expectFullAtTheDeadline(terminal.path)
     }
 
     @Test func aRegularFileIsRefused() throws {
@@ -219,6 +220,138 @@ nonisolated struct RemoteNotifyWriterTests {
         #expect(try Data(contentsOf: url) == Data("kept".utf8))
         #expect(throws: TerminalDeviceWriter.WriteError(reason: "No such file or directory")) {
             try TerminalDeviceWriter.write(Data("x".utf8), to: url.path + "-missing", deadline: .now + .seconds(60))
+        }
+    }
+
+    // MARK: - File numbers of FD_SETSIZE and higher, each in a child process of its own
+
+    /// Takes every low file number of this process, so only for a child process.
+    private static func takeLowFileNumbers() throws {
+        var limit = rlimit()
+        try #require(getrlimit(RLIMIT_NOFILE, &limit) == 0)
+        limit.rlim_cur = max(limit.rlim_cur, min(4096, limit.rlim_max))
+        try #require(setrlimit(RLIMIT_NOFILE, &limit) == 0)
+        let null = open("/dev/null", O_RDONLY)
+        try #require(null >= 0)
+        var last = null
+        while last >= 0, last < FD_SETSIZE { last = dup(null) }
+        try #require(last >= FD_SETSIZE)
+    }
+
+    /// So that a test can't pass without testing a high number.
+    private static func requireHighFileNumber(_ path: String) throws {
+        let fd = open(path, O_WRONLY | O_NOCTTY | O_NONBLOCK)
+        try #require(fd >= FD_SETSIZE)
+        close(fd)
+    }
+
+    private static func fill(_ terminal: PrivateTerminal) throws {
+        try #require(fcntl(terminal.slave, F_SETFL, O_NONBLOCK) == 0)
+        let filler = [UInt8](repeating: 0x78, count: 256)
+        while Darwin.write(terminal.slave, filler, filler.count) > 0 {}
+        try #require(errno == EAGAIN)
+    }
+
+    /// Reports an error itself: one thrown by a child process ends it without a reason.
+    private static func writes(_ data: Data, to path: String) -> Bool {
+        do {
+            try TerminalDeviceWriter.write(data, to: path, deadline: .now + .seconds(60))
+            return true
+        } catch {
+            Issue.record("the write failed: \(error.reason); \(OpenFileCensus.summary())")
+            return false
+        }
+    }
+
+    private static func expectWritten(to path: String, readFrom master: Int32) {
+        let sent = Data("sent".utf8)
+        guard writes(sent, to: path) else { return }
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let count = read(master, &buffer, buffer.count)
+        #expect(Data(buffer.prefix(max(0, count))) == sent)
+    }
+
+    private static func expectWrittenWhileReading(_ terminal: PrivateTerminal) {
+        let master = terminal.master
+        let arrived = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while true {
+                let count = read(master, &buffer, buffer.count)
+                guard count > 0 else { return }
+                if buffer.prefix(count).contains(UInt8(ascii: "!")) {
+                    arrived.signal()
+                    return
+                }
+            }
+        }
+        guard writes(Data("sent!".utf8), to: terminal.path) else { return }
+        #expect(arrived.wait(timeout: .now() + 60) == .success)
+    }
+
+    private static func expectFullAtTheDeadline(_ path: String) {
+        #expect(throws: TerminalDeviceWriter.WriteError(reason: "it is full or paused"), "\(OpenFileCensus.summary())") {
+            try TerminalDeviceWriter.write(Data("x".utf8), to: path, deadline: .now - .seconds(1))
+        }
+    }
+
+    @Test func aHighFileNumberIsWritten() async {
+        await #expect(processExitsWith: .success) {
+            let terminal = try PrivateTerminal()
+            try Self.takeLowFileNumbers()
+            try Self.requireHighFileNumber(terminal.path)
+            Self.expectWritten(to: terminal.path, readFrom: terminal.master)
+        }
+    }
+
+    @Test func aHighFileNumberFailsAtTheDeadlineWhenTheTerminalIsFull() async {
+        await #expect(processExitsWith: .success) {
+            let terminal = try PrivateTerminal()
+            try Self.fill(terminal)
+            try Self.takeLowFileNumbers()
+            try Self.requireHighFileNumber(terminal.path)
+            Self.expectFullAtTheDeadline(terminal.path)
+        }
+    }
+
+    /// Passes whether or not the writer is already waiting when the reading starts.
+    @Test func aHighFileNumberIsWrittenOnceThereIsRoom() async {
+        await #expect(processExitsWith: .success) {
+            let terminal = try PrivateTerminal()
+            try Self.fill(terminal)
+            try Self.takeLowFileNumbers()
+            try Self.requireHighFileNumber(terminal.path)
+            Self.expectWrittenWhileReading(terminal)
+        }
+    }
+
+    /// `/dev/tty` is the usual path, and the one `poll` can't wait for. The
+    /// other side stays open: closing it would send the child SIGHUP.
+    @Test func theControllingTerminalWorksWithAHighFileNumber() async {
+        await #expect(processExitsWith: .success) {
+            try #require(setsid() > 0, "errno \(errno)")
+            let terminal = try PrivateTerminal()
+            let setControllingTerminal: UInt = 0x2000_7461 // TIOCSCTTY, which Swift doesn't import
+            try #require(ioctl(terminal.slave, setControllingTerminal, 0) == 0)
+            try Self.takeLowFileNumbers()
+            try Self.requireHighFileNumber("/dev/tty")
+            Self.expectWritten(to: "/dev/tty", readFrom: terminal.master)
+            try Self.fill(terminal)
+            Self.expectFullAtTheDeadline("/dev/tty")
+        }
+    }
+
+    /// In a child process, or another test could be given the closed number.
+    @Test func waitWritableReportsABadFile() async {
+        await #expect(processExitsWith: .success) {
+            var timeout = timeval()
+            #expect(batty_wait_writable(-1, &timeout) == -1)
+            #expect(errno == EBADF)
+            let closed = open("/dev/null", O_WRONLY)
+            try #require(closed >= 0)
+            close(closed)
+            #expect(batty_wait_writable(closed, &timeout) == -1)
+            #expect(errno == EBADF)
         }
     }
 }

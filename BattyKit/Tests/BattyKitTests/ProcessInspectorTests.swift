@@ -398,40 +398,43 @@ struct ProcessInspectorTests {
     /// whatever the size-probe-derived initial capacity guessed, and
     /// confirms `openFileDescriptorCount` still reports (at least) all of
     /// them — proving the grow-and-retry path actually runs rather than
-    /// silently dropping anything past its first allocation.
-    @Test func openFileDescriptorCountGrowsPastItsInitialCapacityWhenNeeded() {
-        let targetExtra = 1500
-        var raisedLimit = rlimit(rlim_cur: 0, rlim_max: 0)
-        if getrlimit(RLIMIT_NOFILE, &raisedLimit) == 0 {
-            let desired = rlim_t(targetExtra + 256)
-            if raisedLimit.rlim_cur < desired {
-                raisedLimit.rlim_cur = min(desired, raisedLimit.rlim_max)
-                _ = setrlimit(RLIMIT_NOFILE, &raisedLimit)
+    /// silently dropping anything past its first allocation. In a child
+    /// process, which keeps the open files and the raised limit to itself.
+    @Test func openFileDescriptorCountGrowsPastItsInitialCapacityWhenNeeded() async {
+        await #expect(processExitsWith: .success) {
+            let targetExtra = 1500
+            var raisedLimit = rlimit(rlim_cur: 0, rlim_max: 0)
+            if getrlimit(RLIMIT_NOFILE, &raisedLimit) == 0 {
+                let desired = rlim_t(targetExtra + 256)
+                if raisedLimit.rlim_cur < desired {
+                    raisedLimit.rlim_cur = min(desired, raisedLimit.rlim_max)
+                    _ = setrlimit(RLIMIT_NOFILE, &raisedLimit)
+                }
             }
-        }
 
-        var openedFDs: [Int32] = []
-        openedFDs.reserveCapacity(targetExtra)
-        for _ in 0..<targetExtra {
-            let fd = open("/dev/null", O_RDONLY)
-            guard fd >= 0 else { break }
-            openedFDs.append(fd)
-        }
-        defer {
-            for fd in openedFDs { close(fd) }
-        }
+            var openedFDs: [Int32] = []
+            openedFDs.reserveCapacity(targetExtra)
+            for _ in 0..<targetExtra {
+                let fd = open("/dev/null", O_RDONLY)
+                guard fd >= 0 else { break }
+                openedFDs.append(fd)
+            }
+            defer {
+                for fd in openedFDs { close(fd) }
+            }
 
-        // If the environment's rlimit wouldn't even allow opening a
-        // useful number of extra descriptors, this test can't exercise
-        // growth meaningfully — but on any normal macOS dev/CI machine it
-        // should comfortably allow well past the old 4096-entry cap once
-        // combined with whatever the process already had open.
-        guard openedFDs.count > 600 else {
-            Issue.record("could only open \(openedFDs.count) extra descriptors — environment too constrained to exercise the growth path meaningfully")
-            return
-        }
+            // If the environment's rlimit wouldn't even allow opening a
+            // useful number of extra descriptors, this test can't exercise
+            // growth meaningfully — but on any normal macOS dev/CI machine it
+            // should comfortably allow well past the old 4096-entry cap once
+            // combined with whatever the process already had open.
+            guard openedFDs.count > 600 else {
+                Issue.record("could only open \(openedFDs.count) extra descriptors — environment too constrained to exercise the growth path meaningfully")
+                return
+            }
 
-        let count = ProcessInspector.openFileDescriptorCount(pid: getpid())
-        #expect((count ?? 0) >= openedFDs.count)
+            let count = await ProcessInspector.openFileDescriptorCount(pid: getpid())
+            #expect((count ?? 0) >= openedFDs.count)
+        }
     }
 }

@@ -150,10 +150,16 @@ nonisolated final class HostProcessTerminator: HostProcessTerminating, @unchecke
     private let signal: @Sendable (pid_t, Int32) -> Int32
     private let queue = DispatchQueue(label: "co.sstools.Batty.HostProcessTerminator")
 
-    init(clock: any SchedulingClock = SystemClock(), grace: Duration = .seconds(3), signal: @escaping @Sendable (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) == 0 ? 0 : errno }) {
+    init(clock: any SchedulingClock = SystemClock(), grace: Duration = .seconds(3), signal: @escaping @Sendable (pid_t, Int32) -> Int32 = HostProcessTerminator.send) {
         self.clock = clock
         self.grace = grace
         self.signal = signal
+    }
+
+    /// Signal 0 only asks whether the process exists. Returns 0 or an errno.
+    @Sendable static func send(_ pid: pid_t, _ signal: Int32) -> Int32 {
+        guard signal != 0 else { return kill(pid, 0) == 0 ? 0 : errno }
+        return ProcessSignal.send(signal, toPid: pid)
     }
 
     func terminate(pid: pid_t, stillTarget: @escaping @Sendable () -> Bool, completion: @escaping @Sendable () -> Void) {

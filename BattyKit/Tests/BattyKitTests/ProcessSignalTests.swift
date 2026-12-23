@@ -24,11 +24,12 @@ nonisolated struct ProcessSignalTests {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
         let exited = ChildProcessFixture.exitEvent(of: process)
-        let before = SignalAudit.violations.count
         try fixture.run(process)
         #expect(await exited())
         #expect(ProcessSignal.send(SIGTERM, to: process) == ESRCH)
-        #expect(SignalAudit.violations.count == before)
+        // The list is shared by every test in the run.
+        let pid = process.processIdentifier
+        #expect(!SignalAudit.violations.contains { $0.target == .pid(pid) || $0.target == .ownChild(pid) })
     }
 
     @Test func aRefusedSignalIsNeverDelivered() async throws {
@@ -80,6 +81,38 @@ nonisolated struct SignalAuditTests {
         #expect(SignalAudit.verdict(for: .pid(100_500), currentTest: "owner", world: w) == .permitted)
         #expect(SignalAudit.verdict(for: .pid(100_500), currentTest: "other", world: w) == .crossTest)
         #expect(SignalAudit.verdict(for: .group(100_500), currentTest: "other", world: w) == .crossTest)
+    }
+
+    @Test func aChildThatEndedSinceTheCheckIsRefusedWithoutAReport() {
+        #expect(SignalAudit.verdict(for: .ownChild(100_500), currentTest: nil, world: world()) == .gone)
+        let entry = SpawnedProcessRegistry.Entry(testID: "owner", ownGroup: true, reaped: true)
+        #expect(SignalAudit.verdict(for: .ownChild(100_500), currentTest: "owner", world: world(entries: [100_500: entry])) == .gone)
+    }
+
+    @Test func aCheckedNumberThatNowBelongsToSomeoneElseIsReported() {
+        let verdict = SignalAudit.verdict(for: .ownChild(100_500), currentTest: nil, world: world(parents: [100_500: 7]))
+        guard case .refused(let reason) = verdict else { Issue.record("\(verdict)"); return }
+        #expect(reason.contains("pid 7"))
+    }
+
+    @Test func aCheckedChildIsPermitted() {
+        let parents: [pid_t: pid_t] = [100_500: 100_100]
+        #expect(SignalAudit.verdict(for: .ownChild(100_500), currentTest: "owner", world: world(parents: parents)) == .permitted)
+        let entry = SpawnedProcessRegistry.Entry(testID: "owner", ownGroup: false)
+        let w = world(entries: [100_500: entry], parents: parents)
+        #expect(SignalAudit.verdict(for: .ownChild(100_500), currentTest: "owner", world: w) == .permitted)
+        #expect(SignalAudit.verdict(for: .ownChild(100_500), currentTest: "other", world: w) == .crossTest)
+        #expect(SignalAudit.verdict(for: .ownChild(100_500), currentTest: nil, world: w) == .permitted)
+    }
+
+    @Test func theRunnerIsNeverItsOwnChild() {
+        guard case .refused = SignalAudit.verdict(for: .ownChild(100_100), currentTest: nil, world: world(parents: [100_100: 100_100])) else {
+            Issue.record("runner pid permitted"); return
+        }
+    }
+
+    @Test func aBareNumberOfADeadProcessIsStillReported() {
+        #expect(SignalAudit.verdict(for: .pid(100_500), currentTest: nil, world: world()) == .refused("pid 100500 was not spawned by this run"))
     }
 
     @Test func theRunnersOwnGroupIsNotPermitted() {
@@ -152,12 +185,29 @@ nonisolated struct ChildProcessFixtureTests {
 }
 
 /// Every real signal in BattyKit and its tests goes through `ProcessSignal`.
+/// BattyHostCore isn't searched, although it sends signals of its own: it
+/// doesn't link BattyKit.
 nonisolated struct SignalCallSiteAuditTests {
+    /// Signal 0 only asks whether a process exists, so it doesn't count.
+    private static func sendsASignal(_ line: String) throws -> Bool {
+        let pattern = try NSRegularExpression(pattern: #"(?<![A-Za-z_.])(Darwin\.)?(kill|killpg)\((?!\s*[^,()]+,\s*0\s*\))|\.terminate\(\)|\.interrupt\(\)"#)
+        return pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+    }
+
+    @Test(arguments: ["Darwin.kill(pid, SIGKILL)", "Darwin.killpg(pgid, SIGTERM)", "kill(pid, SIGKILL)", "process.terminate()"])
+    func darwinKillIsFound(line: String) throws {
+        #expect(try Self.sendsASignal(line))
+    }
+
+    @Test(arguments: ["kill(pid, 0)", "Darwin.kill(pid, 0)", "child.kill(id)"])
+    func aLineThatSendsNoSignalIsNotFound(line: String) throws {
+        #expect(try !Self.sendsASignal(line))
+    }
+
     @Test func onlyTheSeamSendsSignals() throws {
         let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let allowed: Set<String> = ["ProcessSignal.swift", "SignalAudit.swift", "ProcessSignalTests.swift"]
-        let pattern = try NSRegularExpression(pattern: #"(?<![A-Za-z_.])(kill|killpg)\((?!\s*[^,()]+,\s*0\s*\))|\.terminate\(\)|\.interrupt\(\)"#)
         var offenders: [String] = []
         // Sources/batty is the CLI target, which no BattyKitTests test reaches.
         for directory in ["Sources/BattyKit", "Tests/BattyKitTests"] {
@@ -168,8 +218,7 @@ nonisolated struct SignalCallSiteAuditTests {
                 for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                     let code = line.trimmingCharacters(in: .whitespaces)
                     if code.hasPrefix("//") { continue }
-                    let text = String(line)
-                    if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
+                    if try Self.sendsASignal(String(line)) {
                         offenders.append("\(url.lastPathComponent):\(index + 1): \(code)")
                     }
                 }

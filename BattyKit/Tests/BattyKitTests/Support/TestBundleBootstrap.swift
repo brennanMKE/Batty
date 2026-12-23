@@ -32,5 +32,9 @@ enum TestBundleBootstrap {
         guardThread.start()
         GhosttyRuntimeBootstrap.initialize()
         finished.signal()
+        if OpenFileCensus.path != nil {
+            OpenFileCensus.note("start")
+            atexit { OpenFileCensus.note("end") }
+        }
     }
 }

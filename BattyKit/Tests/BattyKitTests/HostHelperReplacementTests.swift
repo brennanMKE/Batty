@@ -358,7 +358,7 @@ nonisolated final class SignalLog: @unchecked Sendable {
 
     func send(_ pid: pid_t, _ signal: Int32) -> Int32 {
         lock.withLock { sent.append(signal) }
-        return Darwin.kill(pid, signal) == 0 ? 0 : errno
+        return HostProcessTerminator.send(pid, signal)
     }
 }
 
