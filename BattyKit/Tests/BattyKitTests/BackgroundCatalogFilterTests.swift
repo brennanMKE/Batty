@@ -44,6 +44,15 @@ struct BackgroundCatalogFilterTests {
         #expect(result.first?.images.map(\.title) == ["Harbor Dawn"])
     }
 
+    /// The user would see a match and not why: no view shows a description.
+    @Test func theFilterIgnoresDescriptions() {
+        var nebula = image("Nebula")
+        nebula.description = "Violet gas clouds, calm"
+        let set = BackgroundSet(id: 0, name: "Deep Space", images: [nebula, image("Galaxy")])
+        #expect(BackgroundCatalogFilter.filter([set], query: "violet").isEmpty)
+        #expect(BackgroundCatalogFilter.filter([set], query: "nebula").first?.images == [nebula])
+    }
+
     @Test func setsWithNoMatchingNameOrImageAreDropped() {
         #expect(BackgroundCatalogFilter.filter([deepSpace, cities], query: "zzz").isEmpty)
     }

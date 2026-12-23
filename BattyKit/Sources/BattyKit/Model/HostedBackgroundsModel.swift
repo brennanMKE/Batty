@@ -164,8 +164,10 @@ final class HostedBackgroundsModel {
         await reconcileAvailability()
     }
 
-    /// A loaded image by set name and title, both case-insensitive and exact.
+    /// A loaded image by set name and title, both case-insensitive and exact. Names copied from the
+    /// catalog file itself match too, so they are cleaned as the parser cleans them.
     func hostedImage(set: String, title: String) -> CLIOutcome<HostedBackgroundImage> {
+        let set = BackgroundCatalogParser.plainText(set), title = BackgroundCatalogParser.plainText(title)
         let sets = catalogs.compactMap(\.catalog).flatMap(\.sets).filter { $0.name.lowercased() == set.lowercased() }
         guard !sets.isEmpty else {
             let names = catalogs.compactMap(\.catalog).flatMap(\.sets).map(\.name)
@@ -211,6 +213,7 @@ final class HostedBackgroundsModel {
     /// One of `builtInImagesOnThisMac` by set and title, both case-insensitive. A set with no
     /// picture here is as unknown as one that doesn't exist.
     func builtInImageOnThisMac(set: String, title: String) -> ImageOnThisMacLookup {
+        let set = BackgroundCatalogParser.plainText(set), title = BackgroundCatalogParser.plainText(title)
         let inSet = builtInImagesOnThisMac().filter { $0.set.lowercased() == set.lowercased() }
         guard !inSet.isEmpty else { return .unknownSet }
         let matches = inSet.filter { $0.image.title.lowercased() == title.lowercased() }

@@ -54,6 +54,10 @@ A Background Catalog is a JSON file listing Background Sets. Besides the built-i
 
 Batty checks each catalog you add at launch and once a day, unless you turn off **Check background catalogs automatically**. It checks the built-in catalog the same way, but only after you first open **Background Sets**. Opening **Background Sets** also checks them. **Check Now** checks one right away; on the built-in catalog it is available once you have opened **Background Sets**. Each row shows its last check or its error. **Remove** takes the catalog out of the list; a picture from it that you already use as a background keeps working.
 
+Each image in a catalog can have an optional `description`, up to 300 characters of plain text. It is only for AI agents: when you ask one for "something calm and dark", it can choose by what the pictures show (from 1.6.7). Batty never shows it, and the filter field doesn't search it. A good description says what the picture shows and where, its main colors, whether it is dark or light and calm or busy, and where text reads well over it. The images in the built-in catalog all have one.
+
+Agents read descriptions with `batty background list --json` or the MCP tool `background_list`.
+
 ## See-through windows
 
 While any terminal Pane in any session of a window is below 100% **Terminal Opacity**, that window lets the desktop and other apps show through those terminals.

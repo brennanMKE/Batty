@@ -186,7 +186,7 @@ In a remote terminal, `batty` (if installed on the server) can't reach the Batty
 | `batty reminder list`, `batty reminder cancel` | Refused | **Window > Show Reminders** on your Mac |
 | `batty tab rename` | Refused | Right-click the Tab on your Mac and choose **Rename…** |
 | `batty new`, `batty tab new`, `batty pane split` | Refused | **File > New Remote Terminal** on your Mac |
-| `batty background list` | Refused | **Pane > Background Images…** on your Mac |
+| `batty background list` | Refused | **Pane > Background Images…** on your Mac. An agent there sees neither the titles nor the descriptions of the pictures |
 | `batty background apply` | Refused | Set the background on your Mac |
 | `batty project create` | Refused | **Projects > Save Session as Project…** on your Mac (**Save Session as New Project…** if it came from a saved Project), with **Server** and **Open on** set to the server |
 | `batty project edit` | Refused | **File > Open Project > Projects…** on your Mac |

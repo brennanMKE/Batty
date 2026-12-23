@@ -86,7 +86,7 @@ nonisolated struct ChannelAnswerTests {
         case .sessionRename, .sessionSet: #expect(try roundTrip(Self.sessionEdit))
         case .backgroundApply: #expect(try roundTrip(Self.backgroundEdit))
         case .backgroundList:
-            #expect(try roundTrip(ChannelBackgroundList(images: [.init(set: "Abstract", title: "Blue Waves")], omitted: 2)))
+            #expect(try roundTrip(ChannelBackgroundList(images: [.init(set: "Abstract", title: "Blue Waves", description: "Dark, calm")], omitted: 2, note: "data")))
         case .tabRename: #expect(try roundTrip(ChannelTabEdit(tabID: ChannelFixture.tab, changed: true, title: "deploy")))
         case .sessionRemind, .reminderCancel: #expect(try roundTrip(Self.reminderEdit))
         case .reminderList: #expect(try roundTrip(ChannelReminderList(reminders: [Self.reminder])))

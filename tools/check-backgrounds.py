@@ -16,10 +16,12 @@ import argparse
 import json
 import struct
 import sys
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
-# BackgroundCatalogLimits in BattyKit: the app rejects anything over these.
+# BackgroundCatalogLimits in BattyKit: the app rejects anything over these, except a
+# description, which it drops, cleans or cuts without a word.
 FULL_MAX_PIXELS = 8192
 FULL_MAX_BYTES = 50_000_000
 THUMB_MAX_BYTES = 2_000_000
@@ -28,6 +30,7 @@ MAX_SETS = 50
 MAX_IMAGES_PER_SET = 100
 MAX_IMAGES = 1000
 MAX_TEXT = 100
+MAX_DESCRIPTION = 300
 # #0575 Work step 4: a thumbnail keeps its full-size image's aspect ratio, within 1%.
 ASPECT_TOLERANCE = 0.01
 
@@ -80,6 +83,14 @@ def _is_remote(url):
     return parts.scheme.lower() == "https" and bool(parts.netloc)
 
 
+def _description_problem(d):
+    if not (isinstance(d, str) and 1 <= len(d.strip()) <= MAX_DESCRIPTION):
+        return f"must be a non-blank string of at most {MAX_DESCRIPTION} characters"
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in d):
+        return "must be one line without control or invisible characters"
+    return None
+
+
 def _schema(cat):
     """Problems, plus [(path, url, image_path, role)] for every well-formed file entry."""
     problems, files = [], []
@@ -122,6 +133,10 @@ def _schema(cat):
             t = im.get("title")
             if not (isinstance(t, str) and 1 <= len(t.strip()) <= MAX_TEXT):
                 problems.append(f"{ip}.title: must be a non-empty string of at most {MAX_TEXT} characters")
+            if "description" in im:
+                bad = _description_problem(im["description"])
+                if bad:
+                    problems.append(f"{ip}.description: {bad}")
     return problems, files
 
 

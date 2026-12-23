@@ -2,6 +2,7 @@
 
 @testable import BattyChannelCore
 @testable import BattyKit
+import BattyXPCCore
 import Foundation
 import Testing
 
@@ -32,15 +33,17 @@ struct ProgramBackgroundTests {
         store.windows[0].selectedSessionID = other.id
     }
 
-    private static func image(_ title: String, _ id: String) -> [String: Any] {
-        ["title": title, "full": "\(id).png", "thumbnail": "\(id)-thumb.png"]
+    private static func image(_ title: String, _ id: String, described: Bool) -> [String: Any] {
+        var image = ["title": title, "full": "\(id).png", "thumbnail": "\(id)-thumb.png"]
+        if described { image["description"] = "About \(title)" }
+        return image
     }
 
     /// The built-in catalog, loaded, with **Blue Waves** and **Harbor** downloaded and **Red Waves** not.
-    private func loadCatalog(downloading titles: [String] = ["Blue Waves", "Harbor"]) async throws {
+    private func loadCatalog(downloading titles: [String] = ["Blue Waves", "Harbor"], described: Bool = false) async throws {
         let sets: [[String: Any]] = [
-            ["name": "Abstract", "images": [Self.image("Blue Waves", "blue"), Self.image("Red Waves", "red")]],
-            ["name": "Sea", "images": [Self.image("Harbor", "harbor")]],
+            ["name": "Abstract", "images": [Self.image("Blue Waves", "blue", described: described), Self.image("Red Waves", "red", described: described)]],
+            ["name": "Sea", "images": [Self.image("Harbor", "harbor", described: described)]],
         ]
         world.catalogFetcher.set(.ok(CatalogJSON.data(["sets": sets])), for: BackgroundCatalog.builtInURL)
         for (index, id) in ["blue", "red", "harbor"].enumerated() {
@@ -81,6 +84,43 @@ struct ProgramBackgroundTests {
         #expect(try list("abstract").images == [blue])
         #expect(try list("No Such Set").images.isEmpty)
         #expect(world.catalogFetcher.requests.count == fetches)
+    }
+
+    @Test func descriptionsComeOnlyWithASet() async throws {
+        try await loadCatalog(described: true)
+        #expect(try list() == ChannelBackgroundList(
+            images: [.init(set: "Abstract", title: "Blue Waves"), .init(set: "Sea", title: "Harbor")], note: ChannelBackgroundList.nameASetNote))
+        #expect(try list("abstract") == ChannelBackgroundList(
+            images: [.init(set: "Abstract", title: "Blue Waves", description: "About Blue Waves")], note: BackgroundListReply.authorsNote))
+        #expect(try list("No Such Set") == ChannelBackgroundList(images: []))
+    }
+
+    /// The largest set Batty's own catalog has today, in the answer a server gets.
+    @Test func everyBuiltInSetFitsWithItsDescriptions() throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appendingPathComponent("website/backgrounds/catalog.json"))
+        let sets = try BackgroundCatalogParser.parse(data, catalogURL: BackgroundCatalog.builtInURL).sets
+        #expect(!sets.isEmpty)
+        for set in sets {
+            let list = ChannelBackgroundList(
+                images: set.images.map { .init(set: set.name, title: $0.title, description: $0.description) }, note: BackgroundListReply.authorsNote)
+            #expect(list.fitted() == list, "\(set.name)")
+        }
+        let titles = ChannelBackgroundList(
+            images: sets.flatMap { set in set.images.map { .init(set: set.name, title: $0.title) } }, note: ChannelBackgroundList.nameASetNote)
+        #expect(titles.fitted() == titles)
+    }
+
+    @Test func aListCutWithDescriptionsKeepsItsNoteAndFits() throws {
+        let long = String(repeating: "\u{1F600}", count: BackgroundCatalogLimits.descriptionLength)
+        let images = (0..<100).map { ChannelBackgroundList.Image(set: "Set", title: "Title \($0)", description: long) }
+        let cut = ChannelBackgroundList(images: images, note: BackgroundListReply.authorsNote).fitted()
+        #expect(cut.note == BackgroundListReply.authorsNote)
+        let omitted = try #require(cut.omitted)
+        #expect(!cut.images.isEmpty && cut.images.count + omitted == 100)
+        #expect(try ChannelAnswer(id: UUID(), status: .ok, result: try ChannelJSON(encoding: cut), app: "Batty/1.7.0", mac: "MacBook").encoded().count
+            <= ChannelLimits.maxBytes)
     }
 
     @Test func theListHasNoPathURLOrDigest() async throws {

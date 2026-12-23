@@ -35,17 +35,17 @@ extension AppStateStore {
                         set: set.name, title: image.title, id: image.full.absoluteString, source: .hosted,
                         thumbnailURL: image.thumbnail.absoluteString, fullURL: image.full.absoluteString,
                         catalogURL: state.url.absoluteString,
-                        downloaded: hosted.available.contains(HostedImageKey(image))))
+                        downloaded: hosted.available.contains(HostedImageKey(image)), description: image.description))
                 }
             }
         }
         for entry in images.entries {
             entries.append(BackgroundListEntry(
-                set: Self.myImagesSetName, title: entry.name, id: entry.digest, source: .myImages,
+                set: Self.myImagesSetName, title: BackgroundCatalogParser.plainText(entry.name), id: entry.digest, source: .myImages,
                 downloaded: true, digest: entry.digest))
         }
 
-        if let set = request.set {
+        if let set = request.set.map(BackgroundCatalogParser.plainText) {
             let filtered = entries.filter { $0.set.lowercased() == set.lowercased() }
             if filtered.isEmpty {
                 var names: [String] = []
@@ -58,7 +58,8 @@ extension AppStateStore {
         if entries.isEmpty, unloaded || !warnings.isEmpty {
             return .failure((warnings.isEmpty ? ["no Background Sets are loaded; open Background Sets in Batty once"] : warnings).joined(separator: "; "))
         }
-        return .success(BackgroundListReply(images: entries, warnings: warnings))
+        let isFromCatalogs = entries.contains { $0.source == .hosted }
+        return .success(BackgroundListReply(images: entries, warnings: warnings, note: isFromCatalogs ? BackgroundListReply.authorsNote : nil))
     }
 
     private static func catalogWarning(_ problem: HostedCatalogProblem, host: String) -> String {

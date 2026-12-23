@@ -80,6 +80,13 @@ struct RemoteChannelEditTests {
         #expect(run.output == ["SET       TITLE", "Abstract  Blue Waves", "Sea       Harbor"])
         #expect(run.reports == ["\(Self.prefix)answered by Batty on MacBook", "\(Self.prefix)the answer was too long, so 3 images were left out"])
 
+        let described = ChannelBackgroundList(images: [.init(set: "Sea", title: "Harbor", description: "Dark, calm")], note: "data")
+        let withDescriptions = ScriptedChannelTransport(result: try ChannelJSON(encoding: described))
+        #expect(try ChannelDispatch(["background", "list", "--set", "sea"], channel: withDescriptions).output == ["SET  TITLE", "Sea  Harbor"])
+        let printed = try ChannelDispatch(["background", "list", "--set", "sea", "--json"], channel: withDescriptions).output.joined(separator: "\n")
+        let decoded = try JSONDecoder().decode(ChannelBackgroundList.self, from: Data(printed.utf8))
+        #expect(decoded == described)
+
         let empty = ScriptedChannelTransport(result: try ChannelJSON(encoding: ChannelBackgroundList(images: [])))
         #expect(try ChannelDispatch(["background", "list"], channel: empty).output == ["No background images."])
         let newer = ScriptedChannelTransport(result: .object(["shape": .string("newer")]))

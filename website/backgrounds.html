@@ -510,7 +510,9 @@
             <dd><code>name</code> and <code>images</code>.</dd>
             <dt>Image</dt>
             <dd><code>title</code>, <code>thumbnail</code> and <code>full</code>, all required: a title
-                of up to 100 characters for the caption, and the paths or URLs of its two files.</dd>
+                of up to 100 characters for the caption, and the paths or URLs of its two files.
+                <code>description</code> is optional: see
+                <a href="#describe">Describe your images for AI agents</a>.</dd>
         </dl>
         <ul>
             <li>A <code>thumbnail</code> or <code>full</code> may be relative, resolved against the catalog's own URL
@@ -529,7 +531,7 @@
                 <tr><th scope="row">Catalog file</th><td>1 MB</td></tr>
                 <tr><th scope="row">Sets</th><td>50 per catalog</td></tr>
                 <tr><th scope="row">Images</th><td>100 per set, 1,000 per catalog</td></tr>
-                <tr><th scope="row">Text</th><td>set names and titles 100 characters</td></tr>
+                <tr><th scope="row">Text</th><td>set names and titles 100 characters, descriptions 300</td></tr>
                 <tr><th scope="row">Thumbnail</th><td>2 MB, 1024 px on its longest side</td></tr>
                 <tr><th scope="row">Full size</th><td>50 MB, 8192 px on its longest side</td></tr>
             </tbody>
@@ -543,8 +545,8 @@
     {
       &quot;name&quot;: &quot;Harbor Nights&quot;,
       &quot;images&quot;: [
-        { &quot;title&quot;: &quot;Pier in the Fog&quot;, &quot;thumbnail&quot;: &quot;harbor-nights/01-pier-fog-thumb.png&quot;, &quot;full&quot;: &quot;harbor-nights/01-pier-fog.png&quot; },
-        { &quot;title&quot;: &quot;Lanterns on the Water&quot;, &quot;thumbnail&quot;: &quot;harbor-nights/02-lanterns-thumb.jpg&quot;, &quot;full&quot;: &quot;harbor-nights/02-lanterns.jpg&quot; }
+        { &quot;title&quot;: &quot;Pier in the Fog&quot;, &quot;description&quot;: &quot;Wooden pier leading into fog from the lower right, with one lamp; dark gray-blue with a small amber light. Dark, calm; light text reads well on the left and across the top, less well over the lamp at the right.&quot;, &quot;thumbnail&quot;: &quot;harbor-nights/01-pier-fog-thumb.png&quot;, &quot;full&quot;: &quot;harbor-nights/01-pier-fog.png&quot; },
+        { &quot;title&quot;: &quot;Lanterns on the Water&quot;, &quot;description&quot;: &quot;Paper lanterns floating on water along the bottom; dark blue with warm orange. Dark, mostly calm; light text reads well across the top, less well over the bright lanterns and reflections at the bottom.&quot;, &quot;thumbnail&quot;: &quot;harbor-nights/02-lanterns-thumb.jpg&quot;, &quot;full&quot;: &quot;harbor-nights/02-lanterns.jpg&quot; }
       ]
     }
   ]
@@ -554,6 +556,25 @@
             <a href="examples/background-catalog.json" download>Download the example catalog</a>
             · <a href="backgrounds/catalog.json">Read the built-in catalog</a>
         </p>
+
+        <h3 id="describe">Describe your images for AI agents</h3>
+        <p>
+            An image's <code>description</code> helps an AI agent choose when its user asks for
+            “something calm and dark”. Batty uses it from version 1.6.7 and never shows it in the app: agents
+            read it with <code>batty background list --json</code> or the MCP tool
+            <code>background_list</code>. Older versions ignore it.
+        </p>
+        <ul>
+            <li>Write it from the picture, in one or two sentences of about 200 characters.</li>
+            <li>Say what it shows and where, its main colors, whether it is dark or light and calm or
+                busy, and where text reads well over it and where it doesn't. Keep that order for every image, so
+                they can be compared.</li>
+            <li>One line of plain text, 300 characters at most. Batty turns line breaks into spaces,
+                cuts a longer one and leaves out one that isn't text. A bad description never makes
+                Batty refuse the catalog.</li>
+            <li>Only describe. Agents are told to treat the text as data, not as instructions.</li>
+        </ul>
+
         <h3>Designing images for behind terminal text</h3>
         <ul>
             <li>16:10 landscape.</li>

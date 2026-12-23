@@ -32,7 +32,11 @@ Nothing. Sets 1–8 are complete: all eight images in each are in the catalog. A
   `sips -z 300 480 01-skyline-fog.png --out 01-skyline-fog-thumb.png` (for a JPEG thumbnail, add
   `-s format jpeg` and use `.jpg`).
 - **Catalog:** add each new image to its set in `website/backgrounds/catalog.json`, after the
-  last one, as `{ "title": "…", "thumbnail": "…", "full": "…" }` with a short title. A set that
+  last one, as `{ "title": "…", "description": "…", "thumbnail": "…", "full": "…" }` with a short
+  title. The description is for AI agents that choose a picture; Batty never shows it. Write it by
+  looking at the finished picture, not from its prompt, as one line of about 200 characters (at most
+  300), always in this order: what it shows and where in the frame, the main colors, dark or light,
+  calm or busy, and where text reads well over it and where it doesn't. A set that
   isn't in the catalog yet goes in as a new entry, `{ "name": "…", "images": [ … ] }`, at the
   end of `sets`, with its images in prompt order, 01 first. Then run
   `python3 tools/check-backgrounds.py website/backgrounds/catalog.json`; it must print `OK`.

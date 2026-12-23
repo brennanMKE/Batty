@@ -131,36 +131,43 @@ public nonisolated struct ChannelBackgroundEdit: Codable, Sendable, Equatable {
     }
 }
 
-/// `background.list`: the names of Batty's own pictures that are on this Mac already.
+/// `background.list`: the names of Batty's own pictures that are on this Mac already, with their
+/// descriptions only when the request names a set. All of them would not fit an answer.
 public nonisolated struct ChannelBackgroundList: Codable, Sendable, Equatable {
     public struct Image: Codable, Sendable, Equatable {
         public let set: String
         public let title: String
+        public let description: String?
 
-        public init(set: String, title: String) {
+        public init(set: String, title: String, description: String? = nil) {
             self.set = set
             self.title = title
+            self.description = description
         }
     }
+
+    public static let nameASetNote = "Name a set to get a description of each of its images too."
 
     public let images: [Image]
     /// How many `fitted` left out.
     public let omitted: Int?
+    public let note: String?
 
-    public init(images: [Image], omitted: Int? = nil) {
+    public init(images: [Image], omitted: Int? = nil, note: String? = nil) {
         self.images = images
         self.omitted = omitted
+        self.note = note
     }
 
     /// The first pictures that fit an answer of `maxBytes`.
     public func fitted(maxBytes: Int = ChannelLimits.maxBytes) -> ChannelBackgroundList {
-        var left = maxBytes - ChannelLimits.envelopeBytes
+        var left = maxBytes - ChannelLimits.envelopeBytes - ((try? ChannelJSON.compactData(note).count) ?? 0)
         let kept = images.prefix { image in
             // One more for the comma.
             left -= ((try? ChannelJSON.compactData(image).count) ?? left) + 1
             return left >= 0
         }
-        return kept.count == images.count ? self : ChannelBackgroundList(images: Array(kept), omitted: images.count - kept.count)
+        return kept.count == images.count ? self : ChannelBackgroundList(images: Array(kept), omitted: images.count - kept.count, note: note)
     }
 }
 

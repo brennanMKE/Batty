@@ -1,6 +1,7 @@
 // AppStateStore+ProgramChanges.swift
 
 import BattyChannelCore
+import BattyXPCCore
 import Foundation
 
 /// What programs in remote terminals may ask to change. Each preparer works out one value, makes
@@ -320,12 +321,16 @@ extension AppStateStore {
 
     // MARK: - Background
 
-    /// Batty's own pictures that the user has downloaded, by name only: no id, address, path or
-    /// digest, and nothing of My Images or of catalogs the user added.
+    /// Batty's own pictures that the user has downloaded: no id, address, path or digest, and
+    /// nothing of My Images or of catalogs the user added. Descriptions come only with a `set`.
     func programBackgroundList(set: String?) -> ChannelBackgroundList {
-        let images = backgroundImages.hosted.builtInImagesOnThisMac()
-            .filter { set == nil || $0.set.lowercased() == set?.lowercased() }
-        return ChannelBackgroundList(images: images.map { .init(set: $0.set, title: $0.image.title) }).fitted()
+        let wanted = set.map { BackgroundCatalogParser.plainText($0).lowercased() }
+        let images = backgroundImages.hosted.builtInImagesOnThisMac().filter { wanted == nil || $0.set.lowercased() == wanted }
+        let hasDescriptions = images.contains { $0.image.description != nil }
+        return ChannelBackgroundList(
+            images: images.map { .init(set: $0.set, title: $0.image.title, description: wanted == nil ? nil : $0.image.description) },
+            note: !hasDescriptions ? nil : wanted == nil ? ChannelBackgroundList.nameASetNote : BackgroundListReply.authorsNote
+        ).fitted()
     }
 
     private func backgroundHolder(session: UUID?, tab: UUID?) -> (any ProgramBackgroundTarget)? {

@@ -6,7 +6,8 @@
 Validates the catalog and the example catalog with check-backgrounds.py's schema
 rules, then replaces the text between the page's BEGIN/END marker comments.
 Never opens image files; captions are titles only. The built-in catalog's URLs
-must be relative, since only the files beside it are deployed.
+must be relative, since only the files beside it are deployed, and each of its
+images needs a description (optional elsewhere), which the grid never shows.
 --check writes nothing and exits 1 when the page is out of date. Exit 0 when
 fine, 1 for any problem, 2 for a usage error. Standard library only.
 """
@@ -58,6 +59,10 @@ def _validate(cb, path, prefix="", builtin=False):
         up = cb._url_problem(url, path.parent)
         if up:
             problems.append(f"{fp}: {up}")
+    if builtin and not problems:
+        for si, s in enumerate(cat["sets"]):
+            problems += [f"sets[{si}].images[{ii}].description: missing; the built-in catalog needs one for each image"
+                         for ii, im in enumerate(s["images"]) if "description" not in im]
     return cat, [prefix + p for p in problems]
 
 

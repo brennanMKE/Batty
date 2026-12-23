@@ -7,6 +7,8 @@ nonisolated struct HostedBackgroundImage: Sendable, Equatable, Hashable, Identif
     let title: String
     let full: URL
     let thumbnail: URL
+    /// For AI agents that choose a picture (`batty background list`). No view shows it.
+    var description: String? = nil
 
     var id: URL { full }
 
@@ -37,6 +39,8 @@ nonisolated enum BackgroundCatalogLimits {
     static let imagesPerSet = 100
     static let imagesPerCatalog = 1_000
     static let titleLength = 100
+    /// Unicode scalars, which is what `tools/check-backgrounds.py` counts.
+    static let descriptionLength = 300
     static let thumbnailBytes: Int64 = 2_000_000
     static let thumbnailPixels = 1024
     static let fullBytes: Int64 = 50_000_000
@@ -99,7 +103,7 @@ nonisolated enum BackgroundCatalogParser {
                 guard fullURLs.insert(full).inserted else { throw .invalid(path: "\(imagePath).full") }
                 let thumbnail = try fileURL(image["thumbnail"], path: "\(imagePath).thumbnail", catalogURL: catalogURL)
                 let title = try requiredString(image["title"], path: "\(imagePath).title", limit: BackgroundCatalogLimits.titleLength)
-                images.append(HostedBackgroundImage(title: title, full: full, thumbnail: thumbnail))
+                images.append(HostedBackgroundImage(title: title, full: full, thumbnail: thumbnail, description: description(image["description"])))
             }
             sets.append(BackgroundSet(id: setIndex, name: name, images: images))
         }
@@ -113,6 +117,38 @@ nonisolated enum BackgroundCatalogParser {
             let category = $0.properties.generalCategory
             return category != .control && category != .format
         }))
+    }
+
+    /// Text written by a catalog's author, as one line: a line break or tab becomes a space, other
+    /// control and format characters go, and each run of whitespace becomes one space.
+    static func plainText(_ raw: String) -> String {
+        var result = String.UnicodeScalarView()
+        var needsSpace = false
+        for scalar in raw.unicodeScalars {
+            if scalar.properties.isWhitespace {
+                needsSpace = !result.isEmpty
+                continue
+            }
+            let category = scalar.properties.generalCategory
+            guard category != .control, category != .format else { continue }
+            if needsSpace { result.append(" ") }
+            needsSpace = false
+            result.append(scalar)
+        }
+        return String(result)
+    }
+
+    /// Never throws: a bad description must not cost the user the catalog.
+    private static func description(_ raw: Any?) -> String? {
+        guard let raw = raw as? String else { return nil }
+        let text = plainText(raw)
+        var left = BackgroundCatalogLimits.descriptionLength
+        let kept = text.prefix { character in
+            left -= character.unicodeScalars.count
+            return left >= 0
+        }
+        let cut = kept.hasSuffix(" ") ? kept.dropLast() : kept
+        return cut.isEmpty ? nil : String(cut)
     }
 
     private static func fileURL(_ raw: Any?, path: String, catalogURL: URL) throws(BackgroundCatalogError) -> URL {
@@ -132,6 +168,6 @@ nonisolated enum BackgroundCatalogParser {
         guard let text = raw as? String else { throw .invalid(path: path) }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= limit else { throw .invalid(path: path) }
-        return trimmed
+        return plainText(trimmed)
     }
 }

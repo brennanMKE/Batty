@@ -142,6 +142,69 @@ struct BackgroundCatalogParserTests {
         #expect(CatalogJSON.error(CatalogJSON.setting(path, to: "  ")) == .invalid(path: path))
     }
 
+    private func description(_ value: Any?) throws -> String? {
+        try CatalogJSON.parse(CatalogJSON.setting("sets[0].images[0].description", to: value)).allImages[0].description
+    }
+
+    @Test func aDescriptionIsRead() throws {
+        #expect(try description("Fog over a pier. Dark, calm.") == "Fog over a pier. Dark, calm.")
+    }
+
+    @Test func aMissingDescriptionIsNil() throws {
+        #expect(try CatalogJSON.parse(CatalogJSON.catalog()).allImages.allSatisfy { $0.description == nil })
+    }
+
+    @Test(arguments: [3, ["a"], ["text": "a"], true, "", " \n\t ", "\u{200B}\u{202E}\u{0007}"] as [any Sendable])
+    func aBadDescriptionIsDroppedAndNeverRefusesTheCatalog(_ value: any Sendable) throws {
+        #expect(try description(value) == nil)
+        #expect(try description(NSNull()) == nil)
+    }
+
+    @Test func aLongDescriptionIsCutAtTheLimit() throws {
+        let limit = BackgroundCatalogLimits.descriptionLength
+        #expect(limit == 300)
+        let full = String(repeating: "a", count: limit)
+        #expect(try description(full) == full)
+        #expect(try description(full + "b") == full)
+        #expect(try description("\n" + full + " \u{200B}") == full)
+        #expect(try description(String(repeating: "a", count: limit - 1) + " b") == String(repeating: "a", count: limit - 1))
+        // Five scalars each, so the last whole Character ends at 296.
+        let family = "e\u{0301}\u{0302}\u{0303}\u{0304}"
+        #expect(try description("a" + String(repeating: family, count: 100)) == "a" + String(repeating: family, count: 59))
+        #expect(try description("a" + String(repeating: "\u{0301}", count: limit)) == nil)
+    }
+
+    @Test func aDescriptionLosesControlCharactersAndKeepsASpaceAtLineBreaks() throws {
+        #expect(try description(" one\r\ntwo\tthree\u{2028}four\u{2029}five\u{0085}six\u{000B}seven\u{000C}eight \u{00A0} nine\n")
+            == "one two three four five six seven eight nine")
+        #expect(try description("a\u{0000}b\u{001B}[31mc\u{200B}d\u{202E}e\u{E0041}f \u{FEFF} g") == "ab[31mcdef g")
+    }
+
+    @Test func titlesAndSetNamesAreCleaned() throws {
+        var object = CatalogJSON.setting("sets[0].images[0].title", to: "Pier\nin the\u{202E} Fog")
+        object = CatalogJSON.setting("sets[0].name", to: "Harbor\tNights\u{0007}", in: object)
+        let catalog = try CatalogJSON.parse(object)
+        #expect(catalog.sets[0].name == "Harbor Nights")
+        #expect(catalog.allImages[0].title == "Pier in the Fog")
+        // The limit still counts what the file has.
+        let long = String(repeating: "a", count: 99) + "\u{0007}\u{0007}"
+        #expect(CatalogJSON.error(CatalogJSON.setting("sets[0].images[0].title", to: long)) == .invalid(path: "sets[0].images[0].title"))
+    }
+
+    /// Batty would cut or clean a bad one without a word, so the parsed text must be the file's.
+    @Test func everyBuiltInImageHasADescription() throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appendingPathComponent("website/backgrounds/catalog.json"))
+        let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let raw = try #require(root["sets"] as? [[String: Any]]).flatMap { $0["images"] as? [[String: Any]] ?? [] }
+        let images = try BackgroundCatalogParser.parse(data, catalogURL: BackgroundCatalog.builtInURL).allImages
+        #expect(!images.isEmpty && raw.count == images.count)
+        for (raw, image) in zip(raw, images) {
+            #expect(image.description != nil && image.description == raw["description"] as? String, "\(image.title)")
+        }
+    }
+
     @Test func duplicateSetNamesAreAllowed() throws {
         let object = CatalogJSON.catalog(sets: [
             CatalogJSON.set("one", images: [CatalogJSON.image("a")]),

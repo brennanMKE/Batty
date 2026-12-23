@@ -28,14 +28,16 @@ struct HostedBackgroundsModelTests {
 
     /// Serves a catalog of `ids` with real full-size PNGs and thumbnails.
     @discardableResult
-    private func serveCatalog(_ ids: [String] = ["one", "two"], etag: String? = "\"c1\"") throws -> Data {
+    private func serveCatalog(_ ids: [String] = ["one", "two"], etag: String? = "\"c1\"", description: String? = nil) throws -> Data {
         var images: [[String: Any]] = []
         for (index, id) in ids.enumerated() {
             let full = try BackgroundTestImage.encoded(width: 64 + index, height: 48)
             let thumb = try BackgroundTestImage.encoded(width: 32, height: 24)
             fetcher.set(.ok(full), for: url("\(id).png"))
             fetcher.set(.ok(thumb), for: url("\(id)-thumb.png"))
-            images.append(["title": "Picture \(id)", "full": "\(id).png", "thumbnail": "\(id)-thumb.png"])
+            var image: [String: Any] = ["title": "Picture \(id)", "full": "\(id).png", "thumbnail": "\(id)-thumb.png"]
+            image["description"] = description
+            images.append(image)
         }
         let body = CatalogJSON.data(["sets": [["name": "Set", "images": images]]])
         fetcher.set(.ok(body, etag: etag), for: catalogURL)
@@ -107,6 +109,34 @@ struct HostedBackgroundsModelTests {
         #expect(fetcher.count(catalogURL) == 3)
         #expect(!notified.fired, "a check of an unchanged catalog notified contents")
         #expect(hosted.contents == before)
+    }
+
+    @Test func aChangedDescriptionReachesTheContents() async throws {
+        try serveCatalog(description: "Dark")
+        await hosted.browseAppeared()
+        #expect(hosted.contents.first?.catalog?.allImages.map(\.description) == ["Dark", "Dark"])
+        try serveCatalog(etag: "\"c2\"", description: "Light")
+        await hosted.refresh(catalogURL)
+        #expect(hosted.contents.first?.catalog?.allImages.map(\.description) == ["Light", "Light"])
+    }
+
+    @Test func aChangedDescriptionLeavesARunningDownloadAlone() async throws {
+        try serveCatalog(description: "Dark")
+        await hosted.browseAppeared()
+        let one = try image("one")
+        let before = fetcher.requests.count
+        fetcher.hold(one.full)
+        let task = hosted.select(one)
+        #expect(await fetcher.waitForRequests(before + 1))
+        try serveCatalog(etag: "\"c2\"", description: "Light")
+        await hosted.refresh(catalogURL)
+        let changed = try image("one")
+        #expect(changed.description == "Light")
+        #expect(hosted.fetches[HostedImageKey(changed)] != nil)
+        fetcher.release(one.full)
+        #expect(await task.value != nil)
+        #expect(hosted.available.contains(HostedImageKey(changed)))
+        #expect(fetcher.count(one.full) == 1)
     }
 
     @Test func aCheckThatFindsAProblemUpdatesContents() async throws {

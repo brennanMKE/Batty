@@ -141,6 +141,14 @@ def drop(si, ii, key):
 
 case("good catalog passes", 0, "8 files, 0 remote")
 case("good catalog with jpeg full and jpeg thumbnail passes", 0, "OK:", ext_full="jpg", ext_thumb="jpeg")
+case("good description passes", 0, "OK:", override=img(0, 0, description="Fog over a pier. Dark, calm."))
+case("description of 300 characters passes", 0, "OK:", override=img(0, 0, description="é" * 300))
+for name, bad in (("over 300 characters", "a" * 301), ("blank", " \n"), ("not text", 3), ("null", None)):
+    case(f"description {name}", 1, "sets[0].images[0].description: must be a non-blank string of at most 300",
+         override=img(0, 0, description=bad))
+for name, bad in (("with a line break", "one\ntwo"), ("with a line separator", "one\u2028two"),
+                  ("with an invisible character", "one\u200btwo")):
+    case(f"description {name}", 1, "sets[0].images[0].description: must be one line", override=img(0, 0, description=bad))
 case("missing full-size file", 1, "(1 of 8 files missing)", setup=lambda d: (d / "alpha/01-pic.png").unlink())
 case("missing thumbnail", 1, "missing file alpha/02-pic-thumb.png",
      setup=lambda d: (d / "alpha/02-pic-thumb.png").unlink())

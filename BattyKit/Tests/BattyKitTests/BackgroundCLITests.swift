@@ -31,6 +31,26 @@ struct BackgroundCLITests {
         #expect(BackgroundListCommand.table([]) == "No background images.")
     }
 
+    private static func entry(_ description: String?) -> BackgroundListEntry {
+        BackgroundListEntry(set: "Sea", title: "Harbor", id: "https://example.invalid/h.png", source: .hosted, downloaded: false, description: description)
+    }
+
+    @Test func jsonHasTheDescriptionOnlyWhenThereIsOne() throws {
+        let with = String(decoding: try JSONEncoder().encode(BackgroundListReply(images: [Self.entry("Dark, calm")], warnings: [], note: "data")), as: UTF8.self)
+        #expect(with.contains(#""description":"Dark, calm""#) && with.contains(#""note":"data""#))
+        let without = String(decoding: try JSONEncoder().encode(BackgroundListReply(images: [Self.entry(nil)], warnings: [])), as: UTF8.self)
+        #expect(!without.contains("description") && !without.contains("note"))
+    }
+
+    @Test func aReplyWithoutTheNewFieldsDecodes() throws {
+        let old = #"{"images":[{"set":"Sea","title":"Harbor","id":"https://example.invalid/h.png","source":"hosted","downloaded":false}],"warnings":[]}"#
+        #expect(try JSONDecoder().decode(BackgroundListReply.self, from: Data(old.utf8)) == BackgroundListReply(images: [Self.entry(nil)], warnings: []))
+    }
+
+    @Test func theTableLeavesOutDescriptionsAndTheNote() {
+        #expect(BackgroundListCommand.table([Self.entry("Dark, calm")]) == BackgroundListCommand.table([Self.entry(nil)]))
+    }
+
     @Test func theTreeContainsBackgroundApply() {
         #expect(CapabilitiesCommand.verbs().contains { $0.name == "background apply" })
     }

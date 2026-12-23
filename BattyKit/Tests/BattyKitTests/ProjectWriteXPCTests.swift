@@ -654,6 +654,62 @@ struct BackgroundListXPCTests {
         #expect(hosted.first?.set == HostedCatalogFixture.setName && hosted.first?.title == HostedCatalogFixture.title)
     }
 
+    /// One set, **Sea**, whose first image has a description and a title with a line break.
+    private func serveDescribed(_ f: ProjectBackgroundFixture) {
+        let catalog: [String: Any] = ["sets": [["name": "Sea", "images": [
+            ["title": "Harbor\nat Night", "full": "a.png", "thumbnail": "a-thumb.png", "description": "Dark harbor.\nCalm."],
+            ["title": "Waves", "full": "b.png", "thumbnail": "b-thumb.png"],
+        ]]]]
+        SettingsPreference.markBackgroundCatalogsBrowsed(defaults: f.testDefaults.defaults)
+        f.catalogFetcher.set(.ok(CatalogJSON.data(catalog)), for: BackgroundCatalog.builtInURL)
+    }
+
+    @Test func listsTheDescriptionOfAHostedImage() async throws {
+        let f = try ProjectBackgroundFixture()
+        serveDescribed(f)
+        let store = f.appStore()
+        let list = try #require(reply(await store.backgroundListForXPC(BackgroundListRequest(set: "sea"))))
+        #expect(list.images.map(\.description) == ["Dark harbor. Calm.", nil])
+    }
+
+    @Test func myImagesHaveNoDescription() async throws {
+        let f = try ProjectBackgroundFixture()
+        serveDescribed(f)
+        let store = f.appStore()
+        _ = try await f.copy(in: f.appWideFolder, width: 300)
+        let list = try #require(reply(await store.backgroundListForXPC(BackgroundListRequest())))
+        let mine = try #require(list.images.first { $0.source == .myImages })
+        #expect(mine.description == nil)
+        #expect(list.images.contains { $0.description != nil })
+    }
+
+    @Test func theNoteComesOnlyWithHostedImages() async throws {
+        let f = try ProjectBackgroundFixture()
+        serveDescribed(f)
+        let store = f.appStore()
+        _ = try await f.copy(in: f.appWideFolder, width: 300)
+        let all = try #require(reply(await store.backgroundListForXPC(BackgroundListRequest())))
+        #expect(all.note == BackgroundListReply.authorsNote)
+        let mine = try #require(reply(await store.backgroundListForXPC(BackgroundListRequest(set: "my images"))))
+        #expect(!mine.images.isEmpty && mine.note == nil)
+    }
+
+    @Test func aCleanedTitleFromTheListFindsItsImage() async throws {
+        let f = try ProjectBackgroundFixture()
+        serveDescribed(f)
+        let store = f.appStore()
+        let list = try #require(reply(await store.backgroundListForXPC(BackgroundListRequest(set: "Sea\n"))))
+        let listed = try #require(list.images.first)
+        #expect(listed.title == "Harbor at Night")
+        for title in [listed.title, "Harbor\nat Night"] {
+            guard case .success(let image) = store.backgroundImages.hosted.hostedImage(set: "Sea", title: title) else {
+                Issue.record("not found: \(title)")
+                continue
+            }
+            #expect(image.full.absoluteString == listed.id)
+        }
+    }
+
     @Test func marksDownloadedImages() async throws {
         let f = try ProjectBackgroundFixture()
         try HostedCatalogFixture.serve(f)

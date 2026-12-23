@@ -31,12 +31,12 @@ REPO_EXAMPLE = HERE.parent / "website" / "examples" / "background-catalog.json"
 CATALOG = {
     "sets": [
         {"name": "Alpha", "images": [
-            {"title": "Pic", "full": "alpha/01-pic.png", "thumbnail": "alpha/01-pic-thumb.png"},
-            {"title": 'Café <Racer> & "Co"', "full": "alpha/02-cafe.png", "thumbnail": "alpha/02-cafe-thumb.png"},
+            {"title": "Pic", "description": "Dark pic", "full": "alpha/01-pic.png", "thumbnail": "alpha/01-pic-thumb.png"},
+            {"title": 'Café <Racer> & "Co"', "description": "Dark racer", "full": "alpha/02-cafe.png", "thumbnail": "alpha/02-cafe-thumb.png"},
         ]},
         {"name": "Beta", "images": [
-            {"title": "Third", "full": "beta/01-third.jpg", "thumbnail": "beta/01-third-thumb.jpg"},
-            {"title": "Fourth", "full": "beta/02 fourth.png", "thumbnail": "beta/02 fourth-thumb.png"},
+            {"title": "Third", "description": "Dark third", "full": "beta/01-third.jpg", "thumbnail": "beta/01-third-thumb.jpg"},
+            {"title": "Fourth", "description": "Dark fourth", "full": "beta/02 fourth.png", "thumbnail": "beta/02 fourth-thumb.png"},
         ]},
     ],
 }
@@ -178,6 +178,26 @@ def _(d):
     fx = Fx(d, catalog=_variant(lambda c: c["sets"][1]["images"][0].pop("title")))
     code, out = fx.run()
     assert code == 1 and "sets[1].images[0].title:" in out and fx.text() == PAGE, out
+
+
+@case("built-in image without a description fails and leaves the page alone")
+def _(d):
+    fx = Fx(d, catalog=_variant(lambda c: c["sets"][1]["images"][0].pop("description")))
+    code, out = fx.run()
+    assert code == 1 and "sets[1].images[0].description: missing" in out and fx.text() == PAGE, out
+
+
+@case("example image without a description passes")
+def _(d):
+    assert "description" not in EXAMPLE["sets"][0]["images"][0]
+    _gen(d)
+
+
+@case("a description is not in the set grid")
+def _(d):
+    s = _sets(_gen(d))
+    for im in (im for st in CATALOG["sets"] for im in st["images"]):
+        assert im["description"] not in s, s
 
 
 @case("every img is 480 by 300")

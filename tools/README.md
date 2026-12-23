@@ -428,8 +428,10 @@ format and its limits (the "Make your own set" section of
 that stay inside the catalog's folder (absolute `https` URLs are counted as
 remote and skipped), that each local file exists and is the PNG or JPEG its
 extension says, the app's size limits and the thumbnail's aspect ratio from the
-file headers, and orphan files that `rsync` would publish. Standard library
-only. A clean run prints one line, `OK: <sets> sets, <images> images, <files> files, <remote> remote`.
+file headers, and orphan files that `rsync` would publish. An image's optional
+`description` must be one line of 1 to 300 characters without control or
+invisible characters; the app would cut, clean or drop another one without a
+word (#1238). Standard library only. A clean run prints one line, `OK: <sets> sets, <images> images, <files> files, <remote> remote`.
 
 ```bash
 python3 -I tools/check-backgrounds.py website/backgrounds/catalog.json  # check
@@ -445,8 +447,9 @@ Writes the set grid and the example catalog into `website/backgrounds.html`
 from `website/backgrounds/catalog.json` and
 `website/examples/background-catalog.json`. It validates both with
 `check-backgrounds.py`'s format rules (imported, not copied) and never opens
-image files. Captions are titles only, and the built-in catalog's URLs must be
-relative.
+image files. Captions are titles only. The built-in catalog's URLs must be
+relative, and each of its images needs a `description`, which the grid leaves
+out.
 
 ```bash
 python3 -I tools/build-backgrounds-page.py           # regenerate the page

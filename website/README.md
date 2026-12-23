@@ -158,7 +158,7 @@ Adding an image:
 
 1. Generate it from `docs/background-image-prompts.md`, saved at the path named there. PNG is preferred; JPEG is fine (use `.jpg` and change the catalog's `full` or `thumbnail` to match).
 2. Make the thumbnail from it, never generate one: `sips -z 300 480 <full> --out <thumb>` (for a JPEG thumbnail add `-s format jpeg`).
-3. Add `{ "title": …, "thumbnail": …, "full": … }` to its set in `catalog.json`.
+3. Add `{ "title": …, "description": …, "thumbnail": …, "full": … }` to its set in `catalog.json`. The description is for AI agents only and is written by looking at the picture ("Catalog" in `docs/background-image-prompts.md`). The format leaves it optional, but `build-backgrounds-page.py` refuses a built-in image without one.
 4. Regenerate the page: `python3 -I tools/build-backgrounds-page.py`.
 5. Commit `catalog.json` and `backgrounds.html` only. `git status` must show no image files.
 

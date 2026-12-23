@@ -3,8 +3,8 @@
     {
       "name": "Harbor Nights",
       "images": [
-        { "title": "Pier in the Fog", "thumbnail": "harbor-nights/01-pier-fog-thumb.png", "full": "harbor-nights/01-pier-fog.png" },
-        { "title": "Lanterns on the Water", "thumbnail": "harbor-nights/02-lanterns-thumb.jpg", "full": "harbor-nights/02-lanterns.jpg" }
+        { "title": "Pier in the Fog", "description": "Wooden pier leading into fog from the lower right, with one lamp; dark gray-blue with a small amber light. Dark, calm; light text reads well on the left and across the top, less well over the lamp at the right.", "thumbnail": "harbor-nights/01-pier-fog-thumb.png", "full": "harbor-nights/01-pier-fog.png" },
+        { "title": "Lanterns on the Water", "description": "Paper lanterns floating on water along the bottom; dark blue with warm orange. Dark, mostly calm; light text reads well across the top, less well over the bright lanterns and reflections at the bottom.", "thumbnail": "harbor-nights/02-lanterns-thumb.jpg", "full": "harbor-nights/02-lanterns.jpg" }
       ]
     }
   ]
