@@ -259,6 +259,25 @@ extension HostLayoutSnapshotTests {
         #expect(restored.remoteOverride == nil)
     }
 
+    @Test func theLandedFolderRoundTripsAndIsAbsentOtherwise() throws {
+        let windows = reminderWindow(nil)
+        let session = windows[0].sessions[0]
+        session.linkProject(id: UUID(), symbol: nil, symbolName: nil)
+        let without = try HostLayoutSnapshot.capture(windows: windows) { _ in nil }.encoded()
+        #expect(!String(decoding: without, as: UTF8.self).contains("landed"))
+        let old = try #require(HostLayoutSnapshot.decode(without))
+        let plain = try #require(rebuild(old).first?.sessions.first)
+        #expect(plain.landedHere == nil)
+
+        session.landedHere = override
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+        let restored = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(restored.landedHere == override)
+        #expect(restored.remoteOverride == nil)
+    }
+
     @Test func fileWithoutOverrideKeysDecodes() throws {
         let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
         let session = try #require(rebuild(decoded).first?.sessions.first)

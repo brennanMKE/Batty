@@ -77,6 +77,10 @@ struct SessionProjectCapture: Equatable {
     /// `homeDirectory`. A remote Tab's folder is on its server, so it is
     /// never the root.
     ///
+    /// `localRoots` replaces `root` for measuring what is on this Mac: each
+    /// folder is made relative to the first of them that contains it.
+    /// `rootPath` stays `root`.
+    ///
     /// `remote` is where the Project opens, nil for this Mac. `sessionRemote`
     /// is the server the Session itself opened on, when it may be another
     /// one or another folder. Tabs and views on either are kept, each measured
@@ -89,6 +93,7 @@ struct SessionProjectCapture: Equatable {
     static func capture(
         session: SessionRuntime,
         root requestedRoot: String? = nil,
+        localRoots: [String] = [],
         homeDirectory: String = NSHomeDirectory(),
         remote: ProjectRemote? = nil,
         sessionRemote: ProjectRemote? = nil,
@@ -116,6 +121,12 @@ struct SessionProjectCapture: Equatable {
             rootIsFallback = true
         }
 
+        func relativeLocalPath(of path: String) -> String? {
+            for folder in localRoots.isEmpty ? [root] : localRoots {
+                if let relative = relativePath(of: path, in: folder) { return relative }
+            }
+            return nil
+        }
         var servers: [String: (folder: String, home: String?)] = [:]
         for server in [sessionRemote, remote].compactMap({ $0 }) where servers[server.serverKeyHash] == nil {
             let tabs = SessionTerminalHome.terminalTabs(of: tree).filter { $0.remote?.server.pin == server.serverKeyHash }
@@ -168,7 +179,7 @@ struct SessionProjectCapture: Equatable {
                             notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: cwd != nil)
                         }
                     } else if let cwd = workingDirectory(of: tab) {
-                        if let relative = relativePath(of: cwd, in: root) {
+                        if let relative = relativeLocalPath(of: cwd) {
                             directory = relative
                         } else {
                             notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: false)
@@ -191,7 +202,7 @@ struct SessionProjectCapture: Equatable {
                         // Nothing is measured from the placeholder.
                         nil
                     } else {
-                        relativePath(of: Project.standardizedRoot(path), in: root)
+                        relativeLocalPath(of: Project.standardizedRoot(path))
                     }
                     if let relative {
                         repository = relative == "." ? nil : relative

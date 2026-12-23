@@ -87,6 +87,10 @@ public final class SessionRuntime: Identifiable {
     /// Never written from a view; the Project is never changed. Where folders
     /// are measured from is `oneOffRemote(for:)`.
     public internal(set) var remoteOverride: ProjectRemote?
+    /// The server and Remote folder of a Session that opened on this Mac
+    /// because this Mac is that server. Its Tabs are in that folder, read
+    /// here (`AppStateStore.localRoots`). Kept only in the terminal layout.
+    var landedHere: ProjectRemote?
     /// The backing Project's symbol, copied at open and refreshed when the
     /// Project is saved. Persisted only with `projectID`; the Sidebar row
     /// reads this rather than looking the Project up from `body`.
@@ -345,6 +349,7 @@ extension SessionRuntime {
         projectID = nil
         remoteHome = nil
         remoteOverride = nil
+        landedHere = nil
         projectSymbol = nil
         projectSymbolName = nil
         pendingProjectImage = false

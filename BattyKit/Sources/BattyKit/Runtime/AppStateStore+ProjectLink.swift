@@ -20,8 +20,9 @@ extension AppStateStore {
         guard session.projectID != project.id else { return session }
         let resolution = project.tabImages.isEmpty ? (project: project, cachedDigests: Set<String>()) : resolveTabImages(of: project)
         window.applyProjectIdentity(project, to: session)
-        // Both described the Project the Session came from, if any.
+        // All described the Project the Session came from, if any.
         session.remoteOverride = nil
+        session.landedHere = nil
         session.remoteHome = nil
         refreshRemoteHomes()
         if project.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }

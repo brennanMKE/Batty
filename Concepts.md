@@ -52,7 +52,7 @@ A saved snapshot of a Session that the user restores repeatedly: what a Session 
 - **Opening:** opening a Project creates a new Session with its title and color pinned. A Session opened from a Project is **Project-backed** for its lifetime. The association is kept only in the running Session and in the terminal layout (see Terminal host), shown in the Sidebar by the Project's symbol (the folder by default), and does not constrain the shell, which can `cd` anywhere.
 - **Where it opens:** a Project whose Open on is its server opens as a **remote-first Session** (see Session). Its terminal Tabs are Remote Terminals on that server, in the remote folder, found again by their slot labels (see Remote Terminal › Project slots). While remote views are on, its Git Status, Process Status, System Metrics and Logs Panes read that server (see Remote view). The rules, in order:
   - With Remote Terminals not turned on in Settings, it opens on this Mac when its folder is here, else it says to turn them on.
-  - A Mac whose own Belfry reports the Project's server key opens it on this Mac, in the remote folder read here (#0910).
+  - A Mac whose own Belfry reports the Project's server key opens it on this Mac, in the remote folder read here (#0910). Update Project there measures the Tabs' folders from that folder, not from the Project's folder on this Mac (#1165).
   - Only when no local Belfry answers: a Project whose server this Mac isn't paired with, and whose remote folder exists here, also opens on this Mac.
   - Otherwise it opens on the server. When this Mac isn't paired with it, its Tabs show not paired.
 
