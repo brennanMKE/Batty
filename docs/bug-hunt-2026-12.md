@@ -1,0 +1,52 @@
+# Bug hunt, 2026-12-22 to 2026-12-24
+
+User, 2026-12-22: "I want to grind on this project along with Belfry to find and fix as many bugs as possible. Set up a plan to iterate and use unit tests the UI testing in VM to find and fix as many bugs as you can over the next 2 days." Ends 2026-12-24, about 21:30. Bugs only; no new features.
+
+## The loop
+
+Each round, until the time is up:
+
+1. **Hunt.** Hunters each take one area below. They read the code, then try to break it with throwaway tests: random input, slow or missing peers, real PTYs, restarts, wrong order. A finding counts only with a failing test, a log or an exact path through the code.
+2. **File.** One filer files every real finding, with its severity. Nothing is fixed without an issue.
+3. **Fix.** Plan, implement, review, as in `issues/Issues.md`. The hunter's test becomes the regression test.
+4. **Prove.** Full unit run per merge. UI tests in the VM: the whole suite at least once a day, and new UI tests for what the hunt finds. A failure there is a new finding.
+5. **Ship.** Small 1.6.x releases, each with every test passed.
+
+## Order of severity
+
+1. Freezes, crashes, lost or altered input, lost data
+2. Acting on the wrong Mac, Session, Tab or Project
+3. Features that don't work, or fail without saying so
+4. Wrong or cut-off layout and text
+5. Unreliable tests, because they hide the others
+
+## Areas
+
+| # | Area | What to attack |
+|---|---|---|
+| 1 | Freezes | Everything that can wait on the main thread: clipboard, files on slow or cloud disks, processes, XPC, sockets, locks |
+| 2 | Terminal input and output | Keys, paste, IME, mouse, resize, floods of output, BattyHost restart and update, Tab close with work waiting |
+| 3 | Remote terminals | Drops, sleep, slow links, control moving, server restart, old and new Belfry, many Tabs |
+| 4 | Saved data | Projects, iCloud, layout, names, Settings: damaged, missing, read-only, full disk, two apps, up- and downgrade |
+| 5 | Sessions, Tabs, Panes, Windows | Move, close, restore, duplicate, several Windows, focus after each |
+| 6 | Projects | Open, update, save, capture, local and on a server, missing folders, startup commands |
+| 7 | CLI and MCP | Every verb with bad, missing and hostile input; app not running; several apps; exit codes |
+| 8 | Bells, notifications, Reminders | Lost, doubled, wrong place, time changes, relaunch |
+| 9 | Views and servers | Git Status, Process Status, Logs, System Metrics, dev servers: huge, empty, vanishing input |
+| 10 | Layout | Every window and sheet at its smallest and largest size, with long names, errors, light and dark |
+| 11 | Batty with Belfry | The real `BelfryServer` in tests, both directions, every way a connection can end |
+
+First round: 1 to 4. Then 5 to 8, then 9 to 11, then again where most was found.
+
+## Rules
+
+- One VM at a time. No builds, tests or VM on cameron while another project has reserved it (2026-12-23, 00:00 to 04:00).
+- At most four agents that build at once: the user works on this Mac.
+- Hunters never touch the user's terminals, running apps, clipboard, files or Projects.
+- Tests that prove a bug use fake or private stand-ins, and no sleeps.
+- Low-value findings are filed and left; severity decides the order.
+
+## Results
+
+| Round | Findings filed | Fixed | Released in |
+|---|---|---|---|
