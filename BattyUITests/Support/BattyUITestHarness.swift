@@ -226,11 +226,12 @@ nonisolated enum BattyUITestHarness {
     /// Launches with the Remote Terminals opt-in on and the stand-in gateway
     /// serving `scenario`.
     @MainActor
-    static func launchBattyWithRemoteServer(scenario: String, extraArguments: [String] = []) -> XCUIApplication {
+    static func launchBattyWithRemoteServer(scenario: String, extraArguments: [String] = [], extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment[testModeEnvVar] = "1"
         app.launchEnvironment["BATTY_UI_TEST_TEMP_HOME"] = NSTemporaryDirectory()
         app.launchEnvironment[fakeGatewayEnvVar] = scenario
+        app.launchEnvironment.merge(extraEnvironment) { $1 }
         app.launchArguments += Self.stateIsolationArguments
         app.launchArguments += remoteTerminalsOptInArguments
         app.launchArguments += keepTerminalsRunningOff(unlessSetIn: extraArguments)

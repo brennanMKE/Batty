@@ -3,7 +3,7 @@
 import AppKit
 import XCTest
 
-/// ⌘-click on a file link in a remote Tab, against the stand-in Paired Server
+/// ⌘-click on a file or localhost link in a remote Tab, against the stand-in Paired Server
 /// (`BATTY_UI_TEST_FAKE_GATEWAY`), which echoes a controller's input.
 nonisolated final class RemoteFileLinkTests: XCTestCase {
 
@@ -46,11 +46,24 @@ nonisolated final class RemoteFileLinkTests: XCTestCase {
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "/srv/uitest/a b.txt")
     }
 
+    /// The stand-in server has no tailnet name and Tailscale is absent, so
+    /// there is no address to open.
+    @MainActor
+    func testCommandClickOnALocalhostLinkOpensNothingAndSaysSo() {
+        let app = launchAndReconnect(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "absent"])
+        defer { app.terminate() }
+
+        app.typeText(String(repeating: "http://localhost:3000/ ", count: 10))
+        _ = commandClick(at: CGVector(dx: 100, dy: 30), in: app,
+                         expecting: "Not opened: localhost:3000 is on UITest Server, not this Mac")
+        XCTAssertEqual(app.state, .runningForeground, "no browser came to the front")
+    }
+
     /// Clears the clipboard, then opens a remote Tab this Mac controls.
     @MainActor
-    private func launchAndReconnect() -> XCUIApplication {
+    private func launchAndReconnect(extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         NSPasteboard.general.clearContents()
-        let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: "disconnected")
+        let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: "disconnected", extraEnvironment: extraEnvironment)
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         XCTAssertTrue(window.buttons["toolbar.remote-terminals"].waitForExistence(timeout: 15), "the Remote Terminals toolbar item shows")
@@ -67,10 +80,10 @@ nonisolated final class RemoteFileLinkTests: XCTestCase {
         return app
     }
 
-    /// ⌘-clicks until the notice shows, and returns the terminal. A click
+    /// ⌘-clicks until a notice starting with `text` shows, and returns the terminal. A click
     /// before the text is drawn does nothing, and drawing has no signal here.
     @MainActor
-    private func commandClick(at offset: CGVector, in app: XCUIApplication) -> XCUIElement {
+    private func commandClick(at offset: CGVector, in app: XCUIApplication, expecting text: String = "Path on UITest Server copied") -> XCUIElement {
         let terminal = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'pane-terminal.'"))
             .firstMatch
@@ -79,16 +92,17 @@ nonisolated final class RemoteFileLinkTests: XCTestCase {
         let notice = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'pane-notice.'"))
             .firstMatch
-        var copied = false
-        for _ in 0..<5 where !copied {
+        var shown = false
+        for _ in 0..<5 where !shown {
             XCUIElement.perform(withKeyModifiers: .command) {
                 link.hover()
                 link.click()
             }
-            copied = notice.waitForExistence(timeout: 2)
+            shown = notice.waitForExistence(timeout: 2)
         }
-        XCTAssertTrue(copied, "⌘-click on the link shows the notice")
-        XCTAssertEqual(BattyUITestHarness.text(of: notice), "Path on UITest Server copied")
+        XCTAssertTrue(shown, "⌘-click on the link shows the notice")
+        XCTAssertTrue(waitFor({ BattyUITestHarness.text(of: notice).hasPrefix(text) }, timeout: 5),
+                      "the notice says: \(BattyUITestHarness.text(of: notice))")
         return terminal
     }
 }

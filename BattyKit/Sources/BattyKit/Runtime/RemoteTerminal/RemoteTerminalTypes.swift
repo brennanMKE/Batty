@@ -412,6 +412,28 @@ public nonisolated enum RemoteTabStatusText {
 
     static func pathCopied(server: String) -> String { String(localized: "Path on \(server) copied") }
 
+    static func lookingForLocalhost(_ link: LoopbackLink, server: String) -> String {
+        String(localized: "Looking for \(link.address) on \(server)…")
+    }
+
+    static func openedOnTailnet(_ link: LoopbackLink, server: String) -> String {
+        String(localized: "Opened \(link.address) on \(server) at its tailnet address")
+    }
+
+    static func localhostNotOpened(_ link: LoopbackLink, server: String) -> PaneNotice {
+        guard link.canBeShared else { return PaneNotice(message: String(localized: "Not opened: \(link.address) is on \(server), not this Mac")) }
+        return PaneNotice(message: String(localized: "Not opened: \(link.address) is on \(server), not this Mac. To share it, run there:"),
+                          command: "batty server share --port \(link.port) --tailnet")
+    }
+
+    static func localhostNoAnswer(_ link: LoopbackLink, server: String) -> String {
+        String(localized: "Not opened: \(server) shares port \(String(link.port)), but nothing usable answers there")
+    }
+
+    static func signInReturnsToLocalhost(server: String) -> String {
+        String(localized: "This sign-in returns to localhost on \(server), so it may not finish here. Use a code if it offers one.")
+    }
+
     public static var missedOutput: String { String(localized: "Some output was missed while disconnected.") }
 
     static func forgetText(_ error: GatewayCallError, server: String) -> String {

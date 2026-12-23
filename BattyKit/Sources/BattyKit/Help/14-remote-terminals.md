@@ -120,12 +120,15 @@ With Remote Terminals on and a server paired, the Project Editor shows **Remote*
 
 - **⌘-click a web link** to open it on this Mac. Batty opens it, not the server.
 - **⌘-click a file link or a path** to copy the path. The file is on the server, so Batty never opens it on this Mac. A label at the bottom of the Pane says "Path on cameron copied".
+- **A `localhost` link means the server**, so Batty never opens this Mac's `localhost` for it. It looks for the same port at the server's own Tailscale address and opens the page there, with the same path. If the port isn't shared, nothing opens, and a label at the bottom of the Pane says so. To share it, run `batty server share --port 3000 --tailnet` in the remote terminal. Batty can take up to 3 seconds to look, and longer the first time a port is shared: click again. When the server is this Mac, the link opens as it is.
+- **Dev servers at a Tailscale address** can need a setting first. Vite refuses names it doesn't know: add `.ts.net` to `server.allowedHosts`. Next.js in development can refuse its own files until the server's Tailscale name is in `allowedDevOrigins`. If the label says that nothing usable answers, start the dev server with `--host 127.0.0.1`.
 - Inside a program that captures the mouse (Claude Code, Codex, vim with the mouse on), hold **Shift** so the click stays with Batty instead of going to the program.
 - With a server whose Belfry supports it, links a program opens itself, through `belfry open` or `$BROWSER`, open in this Mac's browser. Each server's setting in Settings → Remote Terminals chooses **Open Automatically** (the default), **Ask First** or **Never**. Only web links (`http` and `https`) open, and only from a terminal this Mac controls; a burst of links opens only the first few.
 - With **Ask First**, Batty asks on the Tab that wants the link. Click **Open** or **Don't Open**. Escape declines, and no key opens the link. Answer within a few seconds: after 8 seconds the link is declined, because the program stops waiting soon after.
 - The program learns whether the link opened, was declined, or isn't supported. If Batty doesn't answer in time, the server answers for it and nothing opens.
 - macOS `open <url>` run directly on the server still opens on the server.
-- A sign-in that redirects to `localhost` on the server can't finish on this Mac. Use the tool's paste-the-code option instead.
+- A `localhost` link from a program works the same way as a ⌘-click. If there is nothing to open, the program is told that the link was declined, and **Ask First** doesn't ask.
+- A sign-in that returns to `localhost` on the server opens, but can't finish on this Mac, and a label says so. Use the tool's paste-the-code option instead.
 
 ## Limits and permissions
 

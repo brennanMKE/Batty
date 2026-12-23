@@ -20,6 +20,8 @@ public struct RemoteTabSpec {
     var localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint? = { RemoteLocalNetworkHint.forServer(pin: $0) }
     /// Opens web links on this Mac; a seam for tests.
     var linkOpener: any URLOpening = NSWorkspace.shared
+    /// Finds where a localhost link from the server opens; a seam for tests.
+    var localhostResolver: any RemoteLocalhostResolving = RemoteLocalhostResolver.shared
 
     public init(server: RemoteServerRef, request: RemoteTerminalRequest) {
         self.server = server

@@ -70,6 +70,12 @@ struct RemoteTabFileLinkTests {
         #expect(classify(text, .osc8) == .refuse)
     }
 
+    @Test(arguments: ["http:/localhost/", "http:localhost:3000", "http:///a", "https:/example.com/", "ftp:/localhost/a"])
+    func linkWithoutAHostIsRefused(text: String) {
+        #expect(classify(text) == .refuse)
+        #expect(classify(text, .osc8) == .refuse)
+    }
+
     @Test(arguments: [
         "file:///tmp/x%0Arm", "file:///tmp/x%00", "file:///tmp/x%1B", "file:///tmp/x%7F", "file:///tmp/x%C2%85",
         "file:///tmp/x%E2%80%A8", "file:///tmp/x%E2%80%AE", "file:///tmp/x%E2%81%A6",

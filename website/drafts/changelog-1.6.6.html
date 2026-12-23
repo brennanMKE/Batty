@@ -1,0 +1,16 @@
+<!-- Held draft (website/.deploy-hold). At the 1.6.6 release, paste the
+     article below at the top of changelog.html's list, set the date in its
+     <h2>, and delete this file ("Per-release workflow" step 3 in
+     website/README.md). -->
+        <article id="v1-6-6">
+            <h2>1.6.6 — unreleased</h2>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>localhost links in remote terminals.</strong> A <code>localhost</code> link in a remote
+                terminal opened your Mac's own <code>localhost</code>: nothing, or a different project's server. Batty now
+                opens the page at the other Mac's Tailscale address if the port is shared there, both when you ⌘-click and
+                when a program opens the link. If it isn't shared, nothing opens and Batty says how to share it:
+                <code>batty server share --port 3000 --tailnet</code> on that Mac. A sign-in page that returns to
+                <code>localhost</code> still opens, with a note that it may not finish. (#1087)</li>
+            </ul>
+        </article>

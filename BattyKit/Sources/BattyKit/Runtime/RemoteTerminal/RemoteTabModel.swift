@@ -23,6 +23,8 @@ public final class RemoteTabModel {
     static let burstQuiet: Duration = .seconds(3)
     static let readOnlyHintDuration: Duration = .seconds(4)
     static let linkNoticeDuration: Duration = .seconds(4)
+    static let linkNotOpenedNoticeDuration: Duration = .seconds(10)
+    static let signInNoticeDuration: Duration = .seconds(30)
     /// How long the missed-output sentence stays after a reconnect.
     static let missedOutputDuration: Duration = .seconds(10)
     /// A demotion this soon after a key interrupted typing.
@@ -79,8 +81,9 @@ public final class RemoteTabModel {
     public private(set) var dimsScreen = false
     /// A link a remote program asked to open, waiting for the user.
     private(set) var pendingLinkOffer: RemoteLinkOffer?
-    /// Says a ⌘-clicked path was copied, for `linkNoticeDuration`.
-    private(set) var linkNotice: String?
+    /// A short text over the Pane while this Tab is in front: what became of a link.
+    private(set) var paneNotice: PaneNotice?
+    var linkNotice: String? { paneNotice?.text }
 
     @ObservationIgnored private let clock: any SchedulingClock
     @ObservationIgnored private let defaults: UserDefaults
@@ -88,6 +91,15 @@ public final class RemoteTabModel {
     @ObservationIgnored private var linkOfferAnswer: (@MainActor (RemoteLinkAnswer) -> Void)?
     /// Declines the offer when it times out; tests await it.
     @ObservationIgnored private(set) var linkOfferTask: Task<Void, Never>?
+    /// Set while the offer is for a localhost link's page on the tailnet.
+    @ObservationIgnored private var linkOfferLoopback: LoopbackLink?
+    @ObservationIgnored private let localhostResolver: any RemoteLocalhostResolving
+    /// Looks for the page of a ⌘-clicked localhost link; tests await it.
+    @ObservationIgnored private(set) var linkCheckTask: Task<Void, Never>?
+    /// The same for a program's request; tests await it.
+    @ObservationIgnored private(set) var linkRequestCheckTask: Task<Void, Never>?
+    /// The answer that request still waits for; nil when no check runs for one.
+    @ObservationIgnored private var linkRequestCheckAnswer: (@MainActor (RemoteLinkAnswer) -> Void)?
     @ObservationIgnored private var recentLinkOpens: [Date] = []
     /// The pending delayed strip write; tests await it.
     @ObservationIgnored private(set) var stripTask: Task<Void, Never>?
@@ -109,6 +121,8 @@ public final class RemoteTabModel {
     @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
     /// Hides the link notice; tests await it.
     @ObservationIgnored private(set) var linkNoticeTask: Task<Void, Never>?
+    private enum NoticeKind { case plain, looking }
+    @ObservationIgnored private var noticeKind = NoticeKind.plain
     @ObservationIgnored var copyPath: @MainActor (String) -> Void = { HyperlinkOpener.copyToPasteboard($0) }
     @ObservationIgnored var announceLinkNotice: @MainActor (String) -> Void = {
         AccessibilityNotification.Announcement($0).post()
@@ -138,10 +152,12 @@ public final class RemoteTabModel {
          knownDescription: String? = nil,
          localNetworkHint: @escaping @MainActor (String) -> RemoteLocalNetworkHint? = { _ in nil },
          defaults: UserDefaults = .standard,
-         linkOpener: any URLOpening = NSWorkspace.shared) {
+         linkOpener: any URLOpening = NSWorkspace.shared,
+         localhostResolver: any RemoteLocalhostResolving = RemoteLocalhostResolver.shared) {
         self.server = server
         self.defaults = defaults
         self.linkOpener = linkOpener
+        self.localhostResolver = localhostResolver
         self.localNetworkHint = localNetworkHint
         self.requestedWorkingDirectory = requestedWorkingDirectory
         self.terminalID = terminalID
@@ -152,44 +168,144 @@ public final class RemoteTabModel {
     /// A link request from the server, decided by the server's policy.
     /// `answer` is called exactly once. Event-origin only.
     func receiveLinkRequest(_ request: RemoteLinkRequest, answer: @escaping @MainActor (RemoteLinkAnswer) -> Void) {
-        switch RemoteHostRequestPolicyStore.policy(.openLink, pin: server.pin, defaults: defaults) {
-        case .never:
+        let policy = RemoteHostRequestPolicyStore.policy(.openLink, pin: server.pin, defaults: defaults)
+        guard policy != .never else {
             answer(.declined)
-        case .open:
-            let now = clock.now
-            recentLinkOpens.removeAll { now.timeIntervalSince($0) >= Self.linkRateWindow }
-            guard recentLinkOpens.count < Self.linkRateLimit else {
+            return
+        }
+        if policy == .ask, pendingLinkOffer != nil {
+            answer(.declined)
+            return
+        }
+        let loopback = LoopbackLink(request.url).flatMap { localhostResolver.isThisMac(pin: server.pin) ? nil : $0 }
+        // Under Ask First too, a localhost link looks and can show a notice before any question.
+        if policy == .open || loopback != nil, !admitLinkOpen() {
+            answer(.declined)
+            return
+        }
+        if let loopback {
+            checkRequestedLink(id: request.id, loopback, asks: policy == .ask, answer: answer)
+        } else if policy == .ask {
+            offerLink(id: request.id, request.url, loopback: nil, timeout: Self.linkAskTimeout, answer: answer)
+        } else {
+            answer(openRequestedLink(request.url, loopback: nil) ? .opened : .declined)
+        }
+    }
+
+    private func admitLinkOpen() -> Bool {
+        let now = clock.now
+        recentLinkOpens.removeAll { now.timeIntervalSince($0) >= Self.linkRateWindow }
+        guard recentLinkOpens.count < Self.linkRateLimit else { return false }
+        recentLinkOpens.append(now)
+        return true
+    }
+
+    private func offerLink(id: String, _ url: URL, loopback: LoopbackLink?, timeout: Duration, answer: @escaping @MainActor (RemoteLinkAnswer) -> Void) {
+        pendingLinkOffer = RemoteLinkOffer(id: id, url: url, serverName: server.name)
+        linkOfferLoopback = loopback
+        linkOfferAnswer = answer
+        let clock = clock
+        linkOfferTask = Task { [weak self] in
+            await clock.sleep(for: timeout)
+            guard !Task.isCancelled, let self, pendingLinkOffer?.id == id else { return }
+            finishLinkOffer(.declined)
+        }
+    }
+
+    /// Opens `url` and says what the user should know about it. `loopback` is the localhost link
+    /// it stands for, if any.
+    private func openRequestedLink(_ url: URL, loopback: LoopbackLink?) -> Bool {
+        guard HyperlinkOpener.openRemoteLink(url, workspace: linkOpener) else { return false }
+        noteLinkOpened(url, loopback: loopback)
+        return true
+    }
+
+    private func noteLinkOpened(_ url: URL, loopback: LoopbackLink?) {
+        if let loopback {
+            showNotice(RemoteTabStatusText.openedOnTailnet(loopback, server: server.name), for: Self.linkNoticeDuration)
+        } else if LoopbackLink.returnsToLoopback(url), !localhostResolver.isThisMac(pin: server.pin) {
+            showNotice(RemoteTabStatusText.signInReturnsToLocalhost(server: server.name), for: Self.signInNoticeDuration)
+        }
+    }
+
+    private func checkRequestedLink(id: String, _ link: LoopbackLink, asks: Bool, answer: @escaping @MainActor (RemoteLinkAnswer) -> Void) {
+        guard linkRequestCheckAnswer == nil else {
+            answer(.declined)
+            return
+        }
+        linkRequestCheckAnswer = answer
+        let started = clock.now
+        linkRequestCheckTask = check(link) { model, page in
+            guard let answer = model.linkRequestCheckAnswer else { return }
+            model.linkRequestCheckAnswer = nil
+            guard let page else {
                 answer(.declined)
                 return
             }
-            recentLinkOpens.append(now)
-            answer(HyperlinkOpener.openRemoteLink(request.url, workspace: linkOpener) ? .opened : .declined)
-        case .ask:
-            guard pendingLinkOffer == nil else {
+            guard asks else {
+                answer(model.openRequestedLink(page, loopback: link) ? .opened : .declined)
+                return
+            }
+            // An offer can have come up during the lookup.
+            guard model.pendingLinkOffer == nil else {
                 answer(.declined)
                 return
             }
-            pendingLinkOffer = RemoteLinkOffer(id: request.id, url: request.url, serverName: server.name)
-            linkOfferAnswer = answer
-            let clock = clock
-            let id = request.id
-            linkOfferTask = Task { [weak self] in
-                await clock.sleep(for: Self.linkAskTimeout)
-                guard !Task.isCancelled, let self, pendingLinkOffer?.id == id else { return }
-                finishLinkOffer(.declined)
+            let elapsed = max(0, model.clock.now.timeIntervalSince(started))
+            model.offerLink(id: id, page, loopback: link, timeout: max(.zero, Self.linkAskTimeout - .seconds(elapsed)), answer: answer)
+        }
+    }
+
+    /// Finds the page for a localhost link, or says why nothing opens. `body` gets the page, or
+    /// nil, and isn't called if the check was cancelled or this Tab is gone.
+    private func check(_ link: LoopbackLink, then body: @escaping @MainActor (RemoteTabModel, URL?) -> Void) -> Task<Void, Never>? {
+        guard link.canUseTailnet else {
+            showNotice(RemoteTabStatusText.localhostNotOpened(link, server: server.name), for: Self.linkNotOpenedNoticeDuration)
+            body(self, nil)
+            return nil
+        }
+        showNotice(RemoteTabStatusText.lookingForLocalhost(link, server: server.name), for: nil, kind: .looking)
+        let resolver = localhostResolver
+        let server = server
+        return Task { [weak self] in
+            let result = await resolver.resolve(link, server: server)
+            guard !Task.isCancelled, let self else { return }
+            switch result {
+            case .open(let page):
+                hideNotice(.looking)
+                body(self, page)
+            case .notShared:
+                showNotice(RemoteTabStatusText.localhostNotOpened(link, server: self.server.name), for: Self.linkNotOpenedNoticeDuration)
+                body(self, nil)
+            case .noAnswer:
+                showNotice(RemoteTabStatusText.localhostNoAnswer(link, server: self.server.name), for: Self.linkNotOpenedNoticeDuration)
+                body(self, nil)
             }
         }
+    }
+
+    /// Stops looking for localhost links, so nothing opens later, and declines a waiting request.
+    /// For a Tab closing; writes no observed state.
+    func cancelLinkChecks() {
+        linkCheckTask?.cancel()
+        linkRequestCheckTask?.cancel()
+        let answer = linkRequestCheckAnswer
+        linkRequestCheckAnswer = nil
+        answer?(.declined)
     }
 
     /// The user's choice on the offer popover, or its dismissal. Event-origin only.
     func resolveLinkOffer(open: Bool) {
         guard let offer = pendingLinkOffer else { return }
-        let opened = open && HyperlinkOpener.openRemoteLink(offer.url, workspace: linkOpener)
+        let opened = open && openRequestedLink(offer.url, loopback: linkOfferLoopback)
         finishLinkOffer(opened ? .opened : .declined)
     }
 
-    /// Declines a waiting offer, for a Tab closing or a stream going away.
+    /// Declines a waiting offer or request and stops looking for links, for a Tab closing or a
+    /// stream going away.
     func cancelLinkOffer() {
+        cancelLinkChecks()
+        hideNotice(.looking)
         guard pendingLinkOffer != nil else { return }
         finishLinkOffer(.declined)
     }
@@ -198,34 +314,60 @@ public final class RemoteTabModel {
         linkOfferTask?.cancel()
         let answer = linkOfferAnswer
         linkOfferAnswer = nil
+        linkOfferLoopback = nil
         pendingLinkOffer = nil
         answer?(result)
     }
 
-    /// A link the user ⌘-clicked: web links open on this Mac, a path is
-    /// copied because its file is on the server. Event-origin only.
+    /// A link the user ⌘-clicked: web links open on this Mac, the server's
+    /// localhost at its tailnet address, and a path is copied because its
+    /// file is on the server. The last click wins. Event-origin only.
     func openLink(_ text: String, kind: TerminalOpenURLKind) {
+        linkCheckTask?.cancel()
+        if linkRequestCheckAnswer == nil { hideNotice(.looking) }
         switch RemoteTabLink.remoteTabLink(text, kind: kind) {
         case .open(let url):
-            _ = linkOpener.open(url)
+            if linkOpener.open(url) { noteLinkOpened(url, loopback: nil) }
+        case .localhost(let link, let url):
+            guard !localhostResolver.isThisMac(pin: server.pin) else {
+                _ = linkOpener.open(url)
+                return
+            }
+            linkCheckTask = check(link) { model, page in
+                guard let page, model.linkOpener.open(page) else { return }
+                model.noteLinkOpened(page, loopback: link)
+            }
         case .copyPath(let path):
             copyPath(path)
-            showLinkNotice(RemoteTabStatusText.pathCopied(server: server.name))
+            showNotice(RemoteTabStatusText.pathCopied(server: server.name), for: Self.linkNoticeDuration)
         case .refuse:
             logger.warning("refused a link in a remote Tab")
         }
     }
 
-    private func showLinkNotice(_ text: String) {
-        linkNotice = text
-        announceLinkNotice(text)
+    /// Without a `duration` the notice stays until another replaces it or `hideNotice` is called.
+    private func showNotice(_ text: String, for duration: Duration?, kind: NoticeKind = .plain) {
+        showNotice(PaneNotice(message: text), for: duration, kind: kind)
+    }
+
+    private func showNotice(_ notice: PaneNotice, for duration: Duration?, kind: NoticeKind = .plain) {
+        paneNotice = notice
+        noticeKind = kind
+        announceLinkNotice(notice.text)
         linkNoticeTask?.cancel()
+        guard let duration else { return }
         let clock = clock
         linkNoticeTask = Task { [weak self] in
-            await clock.sleep(for: Self.linkNoticeDuration)
+            await clock.sleep(for: duration)
             guard !Task.isCancelled, let self else { return }
-            linkNotice = nil
+            paneNotice = nil
         }
+    }
+
+    private func hideNotice(_ kind: NoticeKind) {
+        guard paneNotice != nil, noticeKind == kind else { return }
+        linkNoticeTask?.cancel()
+        paneNotice = nil
     }
 
     /// A restored Tab knows only its server's pin until the paired servers
