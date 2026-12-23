@@ -113,6 +113,9 @@ public final class ServerEntry {
     /// right after `registerServer`, with no suspension in between, and
     /// never changes it.
     @ObservationIgnored public internal(set) var served: (root: String, engine: ServeEngine)?
+    /// The command Batty typed for a photon entry, one string per argument,
+    /// the program first. Set together with `served`.
+    @ObservationIgnored var photonArguments: [String]?
     /// `serve --open` with photon: open the URL once the listener appears.
     @ObservationIgnored public var opensBrowserOnFirstListener = false
     /// Called from a tick when the listener changes to a found pid.
@@ -243,13 +246,14 @@ public final class ServerEntry {
         guard state.isRunning, state != .stopping else { return }
 
         let wasListening = listenerPid != nil
-        var found: pid_t?
+        let listeners: [pid_t]
         if let pid = listenerPid, await scanner.isListening(pid: pid, port: port) {
-            found = pid
+            listeners = [pid]
         } else {
-            found = await scanner.listeners(port: port).first
+            listeners = await scanner.listeners(port: port)
         }
         guard isCurrent(generationAtStart), state.isRunning, state != .stopping else { return }
+        let found = listeners.first(where: countsAsServer)
 
         if let found {
             if listenerPid != found {
@@ -265,12 +269,28 @@ public final class ServerEntry {
             listenerPid = nil
             stopRefusal = nil
             if case .listening = state { setState(.starting) }
+            if requiresOwnListener, isResponding == true { isResponding = false }
         }
 
+        if requiresOwnListener, found == nil { return }
         let justBecameListening = !wasListening && found != nil
         if justBecameListening || state == .starting || tick % Self.probeEveryTicks == 1 {
             await runProbe(generationAtStart)
         }
+    }
+
+    /// `photon` binds the port itself, so any other program on the port, and
+    /// whatever it answers, isn't this server.
+    private var requiresOwnListener: Bool { served?.engine == .photon }
+
+    /// A listener counts for a photon entry when it descends from the
+    /// terminal's shell, or runs with the arguments Batty typed. `photon` in
+    /// a tmux that the shell started is not a descendant.
+    private func countsAsServer(_ pid: pid_t) -> Bool {
+        guard requiresOwnListener, pid != listenerPid else { return true }
+        if (backend as? TerminalTabServerBackend)?.ownsListener(pid, table: processTable) == true { return true }
+        guard let photonArguments, let arguments = processTable.arguments(of: pid), !arguments.isEmpty else { return false }
+        return arguments.dropFirst() == photonArguments.dropFirst()
     }
 
     private func recordListener(_ pid: pid_t) {

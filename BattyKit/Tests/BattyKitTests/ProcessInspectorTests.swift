@@ -330,6 +330,22 @@ struct ProcessInspectorTests {
         #expect(!result.contains("SECRET"))
     }
 
+    @Test func argumentsKeepSpacesInsideOneArgument() {
+        var buffer: [UInt8] = []
+        var argc: Int32 = 3
+        withUnsafeBytes(of: &argc) { buffer.append(contentsOf: $0) }
+        buffer.append(contentsOf: Array("/bin/prog".utf8) + [0])
+        buffer.append(contentsOf: [0, 0, 0, 0, 0, 0])
+        for text in ["prog", "/tmp/it's  my site", "", "SECRET_TOKEN=leaked-if-broken"] {
+            buffer.append(contentsOf: Array(text.utf8) + [0])
+        }
+        #expect(ProcessInspector.arguments(fromProcArgs2: buffer) == ["prog", "/tmp/it's  my site", ""])
+    }
+
+    @Test func systemProcessTableReadsThisProcessesArguments() {
+        #expect(SystemProcessTable().arguments(of: getpid()) == CommandLine.arguments)
+    }
+
     @Test func parseProcArgs2HandlesATrailingZeroLengthArgumentTheSameWay() {
         var buffer: [UInt8] = []
         var argc: Int32 = 2

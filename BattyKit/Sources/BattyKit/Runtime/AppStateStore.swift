@@ -303,7 +303,8 @@ public final class AppStateStore {
     /// A free loopback port for a photon serve. Tests replace it.
     @ObservationIgnored var pickServePort: @MainActor () -> UInt16? = { LoopbackPortPicker.pick() }
 
-    /// Finds the listener for `server share` (#0692). Tests replace it.
+    /// Finds the listener for `server share` (#0692), and who holds the
+    /// `--port` of a photon serve. Tests replace it.
     @ObservationIgnored var serverPortScanner: PortListenerScanning = SystemPortListenerScanner()
 
     /// The Servers list's Copy actions. Tests replace it.

@@ -6,17 +6,26 @@ import Testing
 @testable import BattyKit
 
 final class FakePortScanner: PortListenerScanning, @unchecked Sendable {
-    var listener: pid_t?
+    var listeners: [pid_t] = []
+    /// The only listener, for tests that need no more than one.
+    var listener: pid_t? {
+        get { listeners.first }
+        set { listeners = newValue.map { [$0] } ?? [] }
+    }
     var scans = 0
+    /// Holds `listeners(port:)` open, so a test can act while the caller is
+    /// suspended in it.
+    var gate: AsyncGate?
 
     func listeners(port: UInt16) async -> [pid_t] {
         scans += 1
-        return listener.map { [$0] } ?? []
+        if let gate { await gate.enterAndWait() }
+        return listeners
     }
 
     func isListening(pid: pid_t, port: UInt16) async -> Bool {
         scans += 1
-        return listener == pid
+        return listeners.contains(pid)
     }
 }
 
@@ -33,6 +42,7 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
     var selfPid: pid_t = FakeProcessTable.batty
     var records: [pid_t: ProcessRecord] = [:]
     var environments: [pid_t: [String]] = [:]
+    var arguments: [pid_t: [String]] = [:]
 
     /// launchd, Batty's parent, Batty, `login`, the Tab's shell, and a
     /// `go run .` job (leader plus compiled listener) in its own group.
@@ -53,6 +63,7 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
 
     func snapshot() -> ProcessSnapshot { ProcessSnapshot(Array(records.values)) }
     func environment(of pid: pid_t) -> [String]? { environments[pid] }
+    func arguments(of pid: pid_t) -> [String]? { arguments[pid] }
 
     /// A PTY host whose children are Tab shells too (#0696).
     var hostPid: pid_t?

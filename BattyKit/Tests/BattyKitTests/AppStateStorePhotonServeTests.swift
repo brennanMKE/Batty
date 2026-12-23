@@ -14,6 +14,7 @@ final class PhotonServeFixture {
 
     init() throws {
         base = try StaticServerStoreFixture()
+        base.base.ownsListener = true
         base.store.locatePhoton = { [unowned self] path in
             self.searchPaths.append(path)
             return self.photon
@@ -23,7 +24,11 @@ final class PhotonServeFixture {
         }
     }
 
+    /// A program that wasn't started from any Tab: launchd's child.
+    static let foreignPid: pid_t = 100_050
+
     var store: AppStateStore { base.store }
+    var scanner: FakePortScanner { base.base.scanner }
     var session: SessionRuntime { base.session }
     var rootPath: String { StaticFilePathResolver.realPath(base.root.path) ?? base.root.path }
     var replyRootPath: String { URL(fileURLWithPath: rootPath).standardizedFileURL.path }
@@ -34,6 +39,13 @@ final class PhotonServeFixture {
 
     func command(_ result: ServerXPCResult) -> String? {
         (result.entry.backend as? TerminalTabServerBackend)?.command
+    }
+
+    /// Puts a listener outside every Tab's shell on the port, as `photon`
+    /// under a tmux server is, running with `arguments`.
+    func listenOutsideTheTab(_ arguments: [String]) {
+        for table in base.base.processTables { table.arguments[Self.foreignPid] = arguments }
+        scanner.listener = Self.foreignPid
     }
 
     func expectedCommand(port: UInt16) -> String {
@@ -107,6 +119,173 @@ struct AppStateStorePhotonServeTests {
         _ = try fixture.base.base.start(port: 8123)
         let result = await fixture.serve(port: 8123)
         #expect(serveError(result) == .portInUse(8123))
+    }
+
+    @Test func photonServeOnAPortAnotherProgramHoldsFailsAndOpensNoPane() async throws {
+        let fixture = try PhotonServeFixture()
+        fixture.scanner.listener = PhotonServeFixture.foreignPid
+        let result = await fixture.serve(port: 8080, open: true)
+        #expect(serveError(result) == .portInUse(8080))
+        #expect(fixture.session.tree.allPanes.count == 1)
+        #expect(fixture.store.servers.entries.isEmpty)
+        #expect(fixture.base.base.opened.isEmpty)
+    }
+
+    /// The main actor is free while the port's holder is looked up.
+    @Test func aPortClaimedDuringTheHolderCheckIsRefused() async throws {
+        let fixture = try PhotonServeFixture()
+        let entered = AsyncGate()
+        fixture.scanner.gate = entered
+        let first = Task { await fixture.serve(port: 8123) }
+        try #require(await awaitBounded { await entered.waitUntilEntered() })
+        fixture.scanner.gate = nil
+        _ = try fixture.base.base.start(port: 8123)
+        entered.open()
+        #expect(serveError(await first.value) == .portInUse(8123))
+        #expect(fixture.store.servers.entries.count == 1)
+    }
+
+    @Test func aRootServedDuringTheHolderCheckIsRefused() async throws {
+        let fixture = try PhotonServeFixture()
+        let entered = AsyncGate()
+        fixture.scanner.gate = entered
+        let first = Task { await fixture.serve(port: 8123) }
+        try #require(await awaitBounded { await entered.waitUntilEntered() })
+        fixture.scanner.gate = nil
+        let second = try await fixture.serve(port: 8124).get()
+        entered.open()
+        #expect(serveError(await first.value) == .alreadyServing(root: fixture.rootPath, port: 8124))
+        #expect(fixture.store.servers.entries.map(\.id) == [second.entry.id])
+    }
+
+    @Test func aForeignListenerOnAPickedPortIsNeverListening() async throws {
+        let fixture = try PhotonServeFixture()
+        let entry = try await fixture.serve(open: true).get().entry
+        fixture.scanner.listener = PhotonServeFixture.foreignPid
+        fixture.base.base.probe.result = .answered(status: 200)
+        for _ in 0..<6 { await entry.performTick() }
+        #expect(entry.state == .starting)
+        #expect(entry.listenerPid == nil)
+        #expect(entry.httpStatus == nil)
+        #expect(fixture.base.base.probe.probes == 0)
+        #expect(fixture.base.base.opened.isEmpty)
+        #expect(fixture.base.base.processStatusPanes.isEmpty)
+    }
+
+    @Test func anHTTPAnswerAloneIsNotListeningForPhoton() async throws {
+        let fixture = try PhotonServeFixture()
+        let entry = try await fixture.serve().get().entry
+        fixture.base.base.probe.result = .answered(status: 200)
+        await entry.performTick()
+        #expect(entry.state == .starting)
+        #expect(entry.isResponding == nil)
+    }
+
+    @Test func photonsOwnListenerCounts() async throws {
+        let fixture = try PhotonServeFixture()
+        let entry = try await fixture.serve(open: true).get().entry
+        fixture.scanner.listeners = [PhotonServeFixture.foreignPid, FakeProcessTable.listener]
+        fixture.base.base.probe.result = .answered(status: 200)
+        await entry.performTick()
+        #expect(entry.state == .listening(pid: FakeProcessTable.listener))
+        #expect(entry.httpStatus == 200)
+        #expect(entry.canStop)
+        #expect(fixture.base.base.opened == [entry.url])
+        #expect(fixture.base.base.processTarget(fixture.base.base.processStatusPanes.first?.id) == .pinned(FakeProcessTable.listener))
+    }
+
+    @Test func aListenerDoesNotCountWhileTheTerminalsShellIsNotFound() async throws {
+        let fixture = try PhotonServeFixture()
+        fixture.base.base.ownsListener = false
+        let entry = try await fixture.serve().get().entry
+        fixture.scanner.listener = FakeProcessTable.listener
+        await entry.performTick()
+        #expect(entry.state == .starting)
+    }
+
+    @Test func aListenerOutsideTheTabWithTheTypedArgumentsCounts() async throws {
+        let fixture = try PhotonServeFixture()
+        let result = try await fixture.serve(open: true).get()
+        let entry = result.entry
+        fixture.listenOutsideTheTab(["/another/spelling/photon", "serve", fixture.replyRootPath, "--host", "127.0.0.1", "--port", "52200"])
+        await entry.performTick()
+        #expect(entry.state == .listening(pid: PhotonServeFixture.foreignPid))
+        #expect(fixture.base.base.opened == [entry.url])
+        #expect(fixture.base.base.processStatusPanes.count == 1)
+        let reason = "pid \(PhotonServeFixture.foreignPid) was not started from this server's terminal"
+        #expect(entry.stopRefusal == reason)
+        let payload = try JSONEncoder().encode(ServerControlRequest(serverID: entry.id))
+        let stop = await AppXPCService.serverResponse(verb: XPCVerb.serverStop, payload: payload, store: fixture.store, clock: fixture.base.base.clock)
+        #expect(stop.error == "stop refused: \(reason)")
+        #expect(fixture.store.servers.entry(id: entry.id) === entry)
+        #expect(entry.state == .listening(pid: PhotonServeFixture.foreignPid))
+        #expect(fixture.base.base.signaller.sent.isEmpty)
+    }
+
+    @Test func aFolderWithSpacesAndQuotesCountsOnlyAsOneArgument() async throws {
+        let fixture = try PhotonServeFixture()
+        let folder = fixture.base.root.appendingPathComponent("it's  my site")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let entry = try await fixture.store.serveStaticForXPC(ServerServeRequest(paneID: fixture.base.callingPaneID, root: folder.path)).get().entry
+        let root = fixture.replyRootPath + "/it's  my site"
+        fixture.listenOutsideTheTab(["photon", "serve"] + root.components(separatedBy: " ") + ["--host", "127.0.0.1", "--port", "52200"])
+        await entry.performTick()
+        #expect(entry.state == .starting)
+        fixture.listenOutsideTheTab(["photon", "serve", root, "--host", "127.0.0.1", "--port", "52200"])
+        await entry.performTick()
+        #expect(entry.state == .listening(pid: PhotonServeFixture.foreignPid))
+    }
+
+    @Test(arguments: [
+        ["photon", "serve", "/another/site", "--host", "127.0.0.1", "--port", "52200"],
+        ["photon", "serve", "ROOT/sub", "--host", "127.0.0.1", "--port", "52200"],
+        ["photon", "serve", "ROOT", "--host", "127.0.0.1", "--port", "52201"],
+        ["photon", "serve", "ROOT", "--host", "0.0.0.0", "--port", "52200"],
+        ["photon", "serve", "ROOT", "--host", "127.0.0.1", "--port", "52200", "--verbose"],
+        ["python3", "-m", "http.server", "52200"],
+        ["photon"],
+        [],
+    ])
+    func aListenerOutsideTheTabWithOtherArgumentsIsNotListening(arguments: [String]) async throws {
+        let fixture = try PhotonServeFixture()
+        let entry = try await fixture.serve(open: true).get().entry
+        fixture.listenOutsideTheTab(arguments.map { $0.replacingOccurrences(of: "ROOT", with: fixture.replyRootPath) })
+        await entry.performTick()
+        #expect(entry.state == .starting)
+        #expect(entry.listenerPid == nil)
+        #expect(fixture.base.base.opened.isEmpty)
+        #expect(fixture.base.base.processStatusPanes.isEmpty)
+    }
+
+    /// A Restart keeps the port, so another program can hold it by then.
+    @Test func aForeignListenerAfterPhotonsOwnIsGoneIsNotListening() async throws {
+        let fixture = try PhotonServeFixture()
+        let entry = try await fixture.serve().get().entry
+        fixture.scanner.listener = FakeProcessTable.listener
+        fixture.base.base.probe.result = .answered(status: 200)
+        await entry.performTick()
+        #expect(entry.state == .listening(pid: FakeProcessTable.listener))
+        #expect(entry.isResponding == true)
+        fixture.scanner.listener = PhotonServeFixture.foreignPid
+        await entry.performTick()
+        #expect(entry.state == .starting)
+        #expect(entry.listenerPid == nil)
+        #expect(entry.isResponding == false)
+    }
+
+    @Test func waitWithAForeignListenerEndsWhenPhotonExits() async throws {
+        let fixture = try PhotonServeFixture()
+        let payload = try JSONEncoder().encode(ServerServeRequest(paneID: fixture.base.callingPaneID, root: fixture.base.root.path, wait: true, waitTimeoutSeconds: 30))
+        let task = Task { await AppXPCService.serverResponse(verb: XPCVerb.serverServe, payload: payload, store: fixture.store, clock: fixture.base.base.clock) }
+        await fixture.base.base.clock.waitForSleepers(2)
+        let entry = try #require(fixture.store.servers.entries.first)
+        fixture.scanner.listener = PhotonServeFixture.foreignPid
+        await entry.performTick()
+        entry.receive(.commandFinished(exitCode: 1))
+        let reply = try JSONDecoder().decode(ServerReply.self, from: try #require(await task.value.payload))
+        #expect(reply.waitResult == .exited)
+        #expect(reply.exitCode == 1)
+        #expect(reply.pid == nil)
     }
 
     @Test func photonEntryUsesPhotonStopBounds() async throws {
@@ -192,7 +371,6 @@ struct AppStateStorePhotonServeTests {
 
     @Test func stopClosesThePhotonProcessStatusPane() async throws {
         let fixture = try PhotonServeFixture()
-        fixture.base.base.ownsListener = true
         let result = try await fixture.serve().get()
         let terminal = try #require(fixture.store.serverReply(result).terminalPaneID)
         fixture.base.base.scanner.listener = FakeProcessTable.listener

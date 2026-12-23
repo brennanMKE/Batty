@@ -56,7 +56,9 @@ extension StopBounds {
 
 /// A free TCP port on 127.0.0.1, found by binding port 0 and closing the
 /// socket. Another process may take it before `photon` binds; photon then
-/// exits 1 and the entry shows Crashed.
+/// exits 1 and the entry leaves the list. The other process never counts as
+/// the server: the entry takes only a listener that descends from its
+/// terminal's shell or runs with the arguments Batty typed.
 public nonisolated enum LoopbackPortPicker {
     public static func pick() -> UInt16? {
         let fd = socket(AF_INET, SOCK_STREAM, 0)

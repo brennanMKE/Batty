@@ -705,7 +705,8 @@ batty server serve ./dist --open --json
 # {"paneID": "...", "url": "http://127.0.0.1:52144/", "root": "/…/dist", "state": "listening", "created": true}
 ```
 
-- The server binds 127.0.0.1 only, on a free port unless `--port N`. Dotfiles
+- The server binds 127.0.0.1 only, on a free port unless `--port N`. A port
+  that another program holds is refused with `port N is in use`. Dotfiles
   and anything outside the folder are never served.
 - Editing a file under the folder reloads any browser tab on the URL. `--no-inject` serves files byte-for-byte (browsers then
   reload by hand).
@@ -770,7 +771,8 @@ batty server start --port 8083 --wait --json -- go run .
   waited start or serve reply often has none yet, and a waited restart reply
   usually doesn't (restart clears it, and the wait usually ends before the
   next probe answers); `server list` shows it once the url answers. `server list` items also carry `terminalTabID`, as start replies do. "Listening" means a process listens
-  on the port, or the url answers HTTP with any status;
+  on the port, or the url answers HTTP with any status. For `server serve`
+  with photon, only `photon` itself on the port counts;
   `--name api` keeps only the servers named exactly `api`, and
   `--session <id>` or `--self` only one Session's servers (every server
   otherwise; no `BATTY_SESSION_ID` fallback). A

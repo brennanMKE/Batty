@@ -54,7 +54,7 @@ extension AppStateStore {
         if request.engine != .builtin {
             let photon = await locatePhoton(request.searchPath)
             if let photon {
-                return servePhoton(photon, root: root, requestedPort: requestedPort, request: request)
+                return await servePhoton(photon, root: root, requestedPort: requestedPort, request: request)
             }
             if request.engine == .photon { return .failure(.photonNotInstalled) }
         }
@@ -85,9 +85,14 @@ extension AppStateStore {
     }
 
     /// `photon serve` in a new terminal Pane split from the calling Pane.
-    /// The entry's tick marks it listening once photon binds.
-    private func servePhoton(_ photon: URL, root: String, requestedPort: UInt16?, request: ServerServeRequest) -> Result<ServerXPCResult, ServerXPCError> {
-        // The main actor was free while photon was looked for.
+    /// The entry's tick marks it listening once photon binds. A port that
+    /// another of the user's programs holds is refused before a Pane opens.
+    private func servePhoton(_ photon: URL, root: String, requestedPort: UInt16?, request: ServerServeRequest) async -> Result<ServerXPCResult, ServerXPCError> {
+        if let requestedPort, await !serverPortScanner.listeners(port: requestedPort).isEmpty {
+            return .failure(.portInUse(Int(requestedPort)))
+        }
+        // The main actor was free while photon and the port's holder were
+        // looked for.
         if let existing = servers.entry(root: root) {
             return .failure(.alreadyServing(root: root, port: Int(existing.port)))
         }
@@ -114,10 +119,12 @@ extension AppStateStore {
         guard let (_, tab, spawnBaseline) = makeServerTerminal(from: callingPaneID, direction: direction(for: request.split), workingDirectory: root) else {
             return .failure(.unknownPane)
         }
-        let command = PhotonServeCommand.commandLine(photon: photon, root: ServerEntryDisplay.replyPath(root) ?? root, port: port)
+        let typedRoot = ServerEntryDisplay.replyPath(root) ?? root
+        let command = PhotonServeCommand.commandLine(photon: photon, root: typedRoot, port: port)
         let backend = terminalBackend(tabID: tab.id, command: command, workingDirectory: root, spawnBaseline: spawnBaseline)
         let entry = registerServer(port: port, url: url, backend: backend, anchorPaneID: callingPaneID)
         entry.served = (root, .photon)
+        entry.photonArguments = PhotonServeCommand.arguments(photon: photon, root: typedRoot, port: port)
         servers.noteEntriesChanged()
         entry.stopBounds = .photonServe
         entry.wantsProcessStatus = request.processView != false

@@ -84,6 +84,9 @@ public nonisolated protocol ProcessTableReading: AnyObject, Sendable {
     /// The environment strings (`NAME=value`) of a same-user process, or nil
     /// when it can't be read.
     func environment(of pid: pid_t) -> [String]?
+    /// The arguments of a same-user process, its program first, or nil when
+    /// they can't be read.
+    func arguments(of pid: pid_t) -> [String]?
     /// Processes whose children are Tab shells: Batty, and BattyHost when a
     /// Tab runs there (#0696).
     var shellParentPids: Set<pid_t> { get }
@@ -336,12 +339,20 @@ public nonisolated final class SystemProcessTable: ProcessTableReading {
     }
 
     public func environment(of pid: pid_t) -> [String]? {
+        Self.procArgs2(of: pid).map(Self.environment(fromProcArgs2:))
+    }
+
+    public func arguments(of pid: pid_t) -> [String]? {
+        Self.procArgs2(of: pid).map(ProcessInspector.arguments(fromProcArgs2:))
+    }
+
+    private static func procArgs2(of pid: pid_t) -> [UInt8]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
-        return Self.environment(fromProcArgs2: Array(buffer.prefix(size)))
+        return Array(buffer.prefix(size))
     }
 
     /// The environment block of a `KERN_PROCARGS2` buffer: after argc, the

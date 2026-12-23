@@ -203,7 +203,13 @@ public enum ProcessInspector {
     // (review round 1/2, F1), rather than only exercising it indirectly
     // through a live `sysctl` call.
     static func parseProcArgs2(_ buffer: [UInt8]) -> String {
-        guard buffer.count > 4 else { return "" }
+        arguments(fromProcArgs2: buffer).joined(separator: " ")
+    }
+
+    /// The argv strings of a `KERN_PROCARGS2` buffer, one per argument, by
+    /// the layout rule above.
+    nonisolated static func arguments(fromProcArgs2 buffer: [UInt8]) -> [String] {
+        guard buffer.count > 4 else { return [] }
         let argc: Int32 = buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 0, as: Int32.self) }
         var offset = 4
         while offset < buffer.count, buffer[offset] != 0 { offset += 1 } // the saved exec path
@@ -224,7 +230,7 @@ public enum ProcessInspector {
                 current.append(byte)
             }
         }
-        return args.joined(separator: " ")
+        return args
     }
 
     public struct OpenFileDescriptor: Identifiable, Equatable, Sendable {

@@ -229,28 +229,40 @@ public final class TerminalTabServerBackend: ServerBackend {
     /// the server's command ran in the kept shell, not the new one.
     public func stopDecision(listenerPid: pid_t?, table: ProcessTableReading) -> ServerStopDecision {
         guard let listenerPid else { return .nothing }
-        guard let sink = lookup(tabID), !sink.shellExited else {
-            return .refused("the shell of this server's terminal has exited")
-        }
-        let reported = sink.reportedShellPID
         let snapshot = table.snapshot()
-        let shell: ProcessRecord
-        if let shellStamp {
-            if let reported, reported != shellStamp.pid {
-                return .refused("the shell of this server's terminal has exited")
-            }
-            guard let record = snapshot.records[shellStamp.pid], record.stamp == shellStamp, !record.isZombie else {
-                return .refused("the shell of this server's terminal has exited")
-            }
-            shell = record
-        } else {
-            guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, listener: listenerPid, tentative: tentativeShell, snapshot: snapshot, table: table, reportedShellPID: reported) else {
-                return .refused("the shell of this server's terminal was not found")
-            }
-            shellStamp = found.stamp
-            shell = found
+        switch tabShell(listener: listenerPid, snapshot: snapshot, table: table) {
+        case .exited: return .refused("the shell of this server's terminal has exited")
+        case .notFound: return .refused("the shell of this server's terminal was not found")
+        case .found(let shell):
+            return ServerJobResolver.planGroupStop(listener: listenerPid, shell: shell, snapshot: snapshot, selfPid: table.selfPid)
         }
-        return ServerJobResolver.planGroupStop(listener: listenerPid, shell: shell, snapshot: snapshot, selfPid: table.selfPid)
+    }
+
+    /// True when `pid` descends from this Tab's own shell. False when that
+    /// shell exited or isn't found.
+    func ownsListener(_ pid: pid_t, table: ProcessTableReading) -> Bool {
+        let snapshot = table.snapshot()
+        guard case .found(let shell) = tabShell(listener: pid, snapshot: snapshot, table: table) else { return false }
+        return snapshot.descends(pid, from: shell.pid)
+    }
+
+    private enum TabShell {
+        case found(ProcessRecord)
+        case exited
+        case notFound
+    }
+
+    private func tabShell(listener: pid_t, snapshot: ProcessSnapshot, table: ProcessTableReading) -> TabShell {
+        guard let sink = lookup(tabID), !sink.shellExited else { return .exited }
+        let reported = sink.reportedShellPID
+        if let shellStamp {
+            if let reported, reported != shellStamp.pid { return .exited }
+            guard let record = snapshot.records[shellStamp.pid], record.stamp == shellStamp, !record.isZombie else { return .exited }
+            return .found(record)
+        }
+        guard let found = ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: spawnBaseline, listener: listener, tentative: tentativeShell, snapshot: snapshot, table: table, reportedShellPID: reported) else { return .notFound }
+        shellStamp = found.stamp
+        return .found(found)
     }
 }
 
