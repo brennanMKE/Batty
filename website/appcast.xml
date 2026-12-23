@@ -27,6 +27,27 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.5</title>
+      <pubDate>Wed, 23 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-5</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Remote terminals work on the right Mac</h2>
+        <p>In a terminal open on another Mac, <code>batty notify</code> now rings on the Mac you're looking at. Commands that used to act on the other Mac's Batty, such as <code>batty new</code> and <code>batty project create</code>, are now refused there and say what to do instead.</p>
+        <p>Saving a Session whose terminals are all on one Paired Server now fills in the server and folder, so the Project opens there again.</p>
+        <p>&#8984;-clicking a file link in a remote terminal copies its path instead of opening a file on your Mac. Ask First links open only when you click Open.</p>
+        <p>Views that read a server and the list of Paired Servers reconnect by themselves, and a Project that opens on a server no longer opens on your Mac just after launch.</p>
+        <p>If you use Codex on the other Mac, run <code>batty agent install</code> there again after updating.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.5.dmg"
+        sparkle:version="202612230155"
+        sparkle:shortVersionString="1.6.5"
+        sparkle:edSignature="yJ1Cadk9j3jB0rs8VqBMg5dyfFv8f2qF5AyzvN1dfQ20PYeUfnqcArx3LJbROqV5QyWcI9U6DjEbN0wgFP5ODw=="
+        length="53077308"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.6.4</title>
       <pubDate>Tue, 22 Dec 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
