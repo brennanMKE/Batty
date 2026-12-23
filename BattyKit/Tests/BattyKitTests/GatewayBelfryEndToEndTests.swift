@@ -222,6 +222,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// Runs the gateway's data backoff and linger.
     let dataClock: TestClock
     let service: GatewayService
+    let opened = AsyncMailbox<PairedServerStore>()
     let client: GatewayClient
     let port: UInt16
     private let stop: AsyncStream<Void>.Continuation
@@ -298,7 +299,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         }
         let folder = folder
         let key = GatewayLoadedKey(status: .ready(GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: gateway.pin.hex)), identity: gateway)
-        service = GatewayService(loadKey: { key }, openStore: { folder.open() }, now: { Self.now }, dataClock: dataClock, onIdle: {})
+        service = GatewayService(loadKey: { key }, openStore: { [opened] in let result = folder.open(); if case .success(let store) = result { opened.put(store) }; return result }, now: { Self.now }, dataClock: dataClock, onIdle: {})
         service.addClient(fd: opener.peerFD)
         client = GatewayClient(opener: opener, clock: TestClock())
         let statuses = AsyncMailbox<GatewayClient.Status>()
@@ -760,6 +761,25 @@ nonisolated struct GatewayBelfryEndToEndTests {
         await harness.shutdown()
     }
 
+    /// Another machine has taken over the address that worked last.
+    @Test func anotherMachineAtTheLastAddressIsNotBelieved() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        let other = try await EndToEndHarness(tracksOutputOffsets: true)
+        let taken = GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: other.port)
+        try harness.folder.store().recordSuccess(pin: harness.serverIdentity.pin, address: taken, at: EndToEndHarness.now)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("hi".utf8), outputOffset: 2)
+        other.provider.add("t1", creator: harness.creator, replay: Data("evil".utf8), outputOffset: 4)
+        let tab = ObservingTab(harness)
+        #expect(await tab.settled() == .live(.observer))
+        #expect(other.provider.attachments.buffered.isEmpty)
+        #expect(await harness.provider.attachments.next() != nil)
+        let store = try #require(harness.opened.buffered.first)
+        #expect(store.server(pinHex: harness.target.pin)?.lastWorkingAddress?.port == harness.port)
+        tab.bridge.close()
+        await other.shutdown()
+        await harness.shutdown()
+    }
+
     /// Nothing listens there.
     private static let dead = GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: 1)
 
@@ -784,7 +804,9 @@ nonisolated struct GatewayBelfryEndToEndTests {
         tab.bridge.networkUnavailable()
         await attachment.detach()
         #expect(await tab.states.next { $0.connection == .unreachable } != nil)
-        try harness.folder.store().recordSuccess(pin: harness.serverIdentity.pin, address: Self.dead, at: EndToEndHarness.now)
+        let store = try #require(harness.opened.buffered.first)
+        try store.recordSuccess(pin: harness.serverIdentity.pin, address: Self.dead, at: EndToEndHarness.now)
+        #expect(store.server(pinHex: harness.target.pin)?.lastWorkingAddress == Self.dead)
         tab.bridge.networkAvailable(trigger: .network)
         #expect(await tab.settled() == .live(.observer))
         #expect(await harness.provider.attachments.next() != nil)
