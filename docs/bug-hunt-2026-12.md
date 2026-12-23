@@ -50,3 +50,4 @@ First round: 1 to 4. Then 5 to 8, then 9 to 11, then again where most was found.
 
 | Round | Findings filed | Fixed | Released in |
 |---|---|---|---|
+| 1 | Area 4, saved data: 12 faults with a failing test and some only read, in 8 issues: #1098 and #1099 (high), #1100 to #1104 (medium), #1105 (low). Areas 1 to 3 still running. | | |
