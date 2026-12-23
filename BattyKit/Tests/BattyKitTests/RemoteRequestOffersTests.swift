@@ -26,13 +26,13 @@ struct RemoteRequestOffersTests {
             let newName = newName
             return PreparedProgramChange(
                 question: RemoteRequestQuestion(sessionID: sessionID, title: "A program on cameron wants to change this Session",
-                                                rows: [.init(label: "Name", before: name, after: newName)], action: action),
+                                                rows: [.init(label: "Name", before: name, after: newName)], note: note, action: action),
                 perform: { finish in
                     self.performed += 1
                     if action == .review {
                         self.finishEditing = finish
                     } else if self.fails {
-                        finish(.failed)
+                        finish(.failed(nil))
                     } else {
                         self.name = newName
                         finish(.ok(nil, message: nil))
@@ -42,16 +42,20 @@ struct RemoteRequestOffersTests {
 
         /// What Allow finds. `isDone`: the user made the change by hand meanwhile.
         var isDone = false
+        var goneReason: String?
+        var note: String?
+        var reasons: [String] = []
 
         func again(_ action: RemoteRequestQuestion.Action) -> RemoteRequestPreparation {
             if isDone { return .done(.object(["changed": .bool(false)])) }
-            return prepare(action).map { .change($0) } ?? .gone
+            return prepare(action).map { .change($0) } ?? .gone(goneReason)
         }
 
         var results: [ChannelJSON?] = []
 
         func record(_ reply: RemoteRequestReply) {
             if case .outcome(.ok(let result, _)) = reply { results.append(result) }
+            if case .outcome(.failed(let why?)) = reply { reasons.append(why) }
             let text = switch reply {
             case .outcome(.ok): "ok"
             case .outcome(.failed): "failed"
@@ -121,6 +125,27 @@ struct RemoteRequestOffersTests {
         target.canPrepare = false
         offers.allow(id)
         expectEnded(["failed"], performed: 0)
+    }
+
+    @Test func aFailureCanSayWhy() throws {
+        let id = try #require(try ask())
+        target.canPrepare = false
+        target.goneReason = "that time has already passed"
+        offers.allow(id)
+        expectEnded(["failed"], performed: 0)
+        #expect(target.reasons == ["that time has already passed"])
+    }
+
+    @Test func aChangedNoteAsksAgain() throws {
+        target.note = "Bells will stop."
+        let id = try #require(try ask())
+        #expect(offers.offer?.question.note == "Bells will stop.")
+        target.note = "Bells and Reminders will stop."
+        offers.allow(id)
+        #expect(target.performed == 0 && target.replies.isEmpty)
+        #expect(offers.offer?.question.note == "Bells and Reminders will stop.")
+        offers.allow(try #require(offers.offer).id)
+        expectEnded(["ok"], performed: 1)
     }
 
     @Test func aChangeMadeByHandMeanwhileAnswersOKWithoutPerforming() throws {

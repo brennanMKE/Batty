@@ -1,5 +1,6 @@
 // ChannelRequest.swift
 
+import BattyXPCCore
 import Foundation
 
 /// A request as sent. The app never acts on this type, only on a `ValidatedChannelRequest`.
@@ -185,7 +186,38 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
                 session: values["session"]?.id, tab: values["tab"]?.id))
         case .backgroundList:
             return .backgroundList(set: values["set"]?.text)
+        case .sessionRemind:
+            try check(verb, values, alternatives: [["in"], ["tomorrow", "at"], ["cancel"]], id: id)
+            try check(verb, values, alternatives: [["text"], ["note"]], orNone: true, id: id)
+            try check(verb, values, alternatives: [["text", "note"], ["cancel"]], orNone: true, id: id)
+            return .sessionRemind(ChannelSessionRemind(
+                action: try remindAction(values, id: id), text: values["text"]?.text ?? values["note"]?.text,
+                session: values["session"]?.id))
+        case .reminderList:
+            return .reminderList(ChannelTarget(session: values["session"]?.id))
+        case .reminderCancel:
+            guard let reminder = values["id"]?.id else { throw .invalid("id", id: id) }
+            return .reminderCancel(id: reminder)
+        case .sessionMute, .sessionUnmute:
+            return .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: values["session"]?.id))
         }
+    }
+
+    /// Read by the CLI's own parsers. The fields have been checked against each other.
+    private static func remindAction(_ values: [String: ChannelValue], id: UUID) throws(ChannelRefusal) -> SessionRemindAction {
+        if isSet(values["cancel"]) { return .cancel }
+        if let duration = values["in"]?.text {
+            guard let minutes = SessionRemindRequest.parseDuration(duration) else { throw .invalid("in", id: id) }
+            return .after(minutes: minutes)
+        }
+        var time: SessionRemindTimeOfDay?
+        if let at = values["at"]?.text {
+            time = SessionRemindTimeOfDay.parse(at)
+            guard time != nil else { throw .invalid("at", id: id) }
+        }
+        if isSet(values["tomorrow"]) { return .tomorrow(time: time) }
+        guard let time else { throw .invalid("in", id: id) }
+        return .today(time: time)
     }
 
     /// Half a picture names the missing half.
@@ -257,6 +289,11 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case tabRename(ChannelTabRename)
     case backgroundApply(ChannelBackgroundApply)
     case backgroundList(set: String?)
+    case sessionRemind(ChannelSessionRemind)
+    case reminderList(ChannelTarget)
+    case reminderCancel(id: UUID)
+    /// Also `session.unmute`.
+    case sessionMute(ChannelSessionMute)
 
     public var verb: ChannelVerb {
         switch self {
@@ -271,6 +308,10 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .tabRename: .tabRename
         case .backgroundApply: .backgroundApply
         case .backgroundList: .backgroundList
+        case .sessionRemind: .sessionRemind
+        case .reminderList: .reminderList
+        case .reminderCancel: .reminderCancel
+        case .sessionMute(let mute): mute.muted ? .sessionMute : .sessionUnmute
         }
     }
 }
@@ -343,6 +384,18 @@ public nonisolated struct ChannelBackgroundApply: Sendable, Equatable {
     public let tab: UUID?
 }
 
+public nonisolated struct ChannelSessionRemind: Sendable, Equatable {
+    public let action: SessionRemindAction
+    /// Nil also with `cancel`.
+    public let text: String?
+    public let session: UUID?
+}
+
+public nonisolated struct ChannelSessionMute: Sendable, Equatable {
+    public let muted: Bool
+    public let session: UUID?
+}
+
 /// A request that passed every check. Outside this module, `ChannelRequest.validate` is the only
 /// way to get one.
 public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
@@ -361,17 +414,22 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
 
     /// The first id argument that isn't the requesting terminal's Session or one of the Tabs it
     /// may see, or nil. Call it before acting: validation proves only that an id is a UUID. An
-    /// id that doesn't exist and one of another Session give the same answer.
+    /// id that doesn't exist and one of another Session give the same answer. A Reminder's id is
+    /// checked where the Reminders are.
     public func foreignField(session: UUID, tabs: Set<UUID>) -> String? {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .projectCreate, .backgroundList:
+        case .hello, .id, .projectCreate, .backgroundList, .reminderCancel:
             return nil
-        case .list(let target), .sessionInfo(let target):
+        case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)
         case .sessionRename(let rename):
             return foreign(session: rename.session)
+        case .sessionRemind(let remind):
+            return foreign(session: remind.session)
+        case .sessionMute(let mute):
+            return foreign(session: mute.session)
         case .sessionSet(let set):
             return foreign(session: set.session)
         case .notify(let notify):

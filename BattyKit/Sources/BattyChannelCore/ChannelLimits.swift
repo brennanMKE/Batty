@@ -27,6 +27,9 @@ public nonisolated enum ChannelLimits {
     public static let shortTabTitle = 40
     public static let symbolName = 64
     public static let themeName = 128
+    public static let reminderText = 500
+    /// A duration or a time of day.
+    public static let reminderTime = 32
 
     /// What `ChannelSession.fitted` leaves for the rest of the answer.
     static let envelopeBytes = 1_024

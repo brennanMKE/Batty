@@ -12,6 +12,8 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
     public static let projectIDUserInfoKey = "co.sstools.Batty.projectID"
     public static let sessionIDUserInfoKey = "co.sstools.Batty.sessionID"
     public static let noteUserInfoKey = "co.sstools.Batty.reminderNote"
+    public static let requesterNameUserInfoKey = "co.sstools.Batty.reminderRequesterName"
+    public static let requesterPinUserInfoKey = "co.sstools.Batty.reminderRequesterPin"
 
     public let reminderID: UUID
     public let title: String
@@ -55,7 +57,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
         let due = reminder.fireDate(calendar: .current) ?? reminder.createdAt
         let text = ReminderNotification.content(
             note: reminder.note, sessionTitle: sessionTitle,
-            setAt: reminder.createdAt, dueAt: due, deliveredAt: due)
+            setAt: reminder.createdAt, dueAt: due, deliveredAt: due, requestedBy: reminder.requestedBy)
         return ScheduledReminderNotification(
             reminderID: reminder.id,
             title: text.title,
@@ -133,17 +135,26 @@ nonisolated public enum ReminderNotification {
     }
 
     /// Title = the Reminder's text, subtitle = the Session, body = when it
-    /// was set, or when it was due if it is delivered late.
+    /// was set, or when it was due if it is delivered late. The text of a
+    /// program's Reminder is the body, under a title that says whose it is.
     public static func content(
         note: String?,
         sessionTitle: String,
         setAt: Date,
         dueAt: Date,
         deliveredAt: Date,
+        requestedBy: ReminderRequester? = nil,
         calendar: Calendar = .current,
         locale: Locale = .autoupdatingCurrent
     ) -> (title: String, subtitle: String, body: String) {
-        (
+        if let requestedBy {
+            return (
+                String(localized: "Reminder \(requestedBy.phrase)"),
+                sessionTitle,
+                SessionReminder.displayText(note: note, sessionTitle: sessionTitle)
+            )
+        }
+        return (
             SessionReminder.displayText(note: note, sessionTitle: sessionTitle),
             sessionTitle,
             ReminderFormat.notificationBody(
@@ -158,6 +169,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
     public var projectID: UUID?
     public var sessionID: UUID?
     public var note: String?
+    public var requestedBy: ReminderRequester?
     public var action: NotificationAction
 
     public init(
@@ -166,6 +178,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
         projectID: UUID? = nil,
         sessionID: UUID? = nil,
         note: String? = nil,
+        requestedBy: ReminderRequester? = nil,
         action: NotificationAction = .default
     ) {
         self.entryID = entryID
@@ -173,6 +186,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
         self.projectID = projectID
         self.sessionID = sessionID
         self.note = note
+        self.requestedBy = requestedBy
         self.action = action
     }
 
@@ -191,6 +205,9 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
             projectID: uuid(ScheduledReminderNotification.projectIDUserInfoKey),
             sessionID: uuid(ScheduledReminderNotification.sessionIDUserInfoKey),
             note: userInfo[ScheduledReminderNotification.noteUserInfoKey] as? String,
+            requestedBy: ReminderRequester(
+                storedName: userInfo[ScheduledReminderNotification.requesterNameUserInfoKey] as? String,
+                pin: userInfo[ScheduledReminderNotification.requesterPinUserInfoKey] as? String),
             action: Self.action(for: actionIdentifier)
         )
     }

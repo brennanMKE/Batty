@@ -30,9 +30,9 @@ enum ReminderBarMode: Equatable {
 
 /// What a commit of the bar asks the store to do.
 enum ReminderBarCommit: Equatable {
-    case set(ReminderSpec, note: String?)
+    case set(ReminderSpec, note: String?, requestedBy: ReminderRequester? = nil)
     /// Change only the text of the Reminder the bar was opened on.
-    case keep(reminderID: UUID, note: String?)
+    case keep(reminderID: UUID, note: String?, requestedBy: ReminderRequester? = nil)
     /// Cancel the Reminder the bar was opened on.
     case remove(reminderID: UUID)
 }
@@ -84,6 +84,22 @@ struct ReminderBarModel: Equatable {
     private(set) var editingReminderID: UUID?
     private(set) var notice: ReminderBarNotice?
 
+    /// Who asked for the Reminder the bar was opened on, and its text then. Held here because that
+    /// Reminder can fire, be done or be replaced while its text is still in the field.
+    private var openedRequester: ReminderRequester?
+    private var openedNote: String?
+
+    /// The program whose text the field holds. Nil for the user's own Reminder, and while the text
+    /// differs from the program's.
+    var requestedBy: ReminderRequester? {
+        SessionReminder.normalizedNote(text) == openedNote ? openedRequester : nil
+    }
+
+    /// "This Reminder is from a program on cameron."
+    var requesterLine: String? {
+        requestedBy.map { String(localized: "This Reminder is \($0.phrase).") }
+    }
+
     private var storage: String
 
     var text: String {
@@ -109,6 +125,8 @@ struct ReminderBarModel: Equatable {
             rows = [.keep(due)] + timeRows + [.remove]
             highlighted = 0
             storage = reminder.note ?? ""
+            openedRequester = reminder.requestedBy
+            openedNote = SessionReminder.normalizedNote(reminder.note)
         } else {
             isEditing = false
             editingReminderID = nil
@@ -160,6 +178,8 @@ struct ReminderBarModel: Equatable {
         highlighted = rows.firstIndex(of: .after(15)) ?? 0
         isEditing = false
         editingReminderID = nil
+        // With no text there is nothing of the program's left in a new Reminder.
+        if openedNote == nil { openedRequester = nil }
         mode = .list
         notice = fired ? .fired : .changed
     }
@@ -177,11 +197,11 @@ struct ReminderBarModel: Equatable {
         switch row {
         case .keep:
             guard let editingReminderID else { return nil }
-            return .keep(reminderID: editingReminderID, note: note)
+            return .keep(reminderID: editingReminderID, note: note, requestedBy: requestedBy)
         case .after(let minutes):
-            return .set(.after(minutes: minutes), note: note)
+            return .set(.after(minutes: minutes), note: note, requestedBy: requestedBy)
         case .tomorrow(let time):
-            return .set(time.tomorrowSpec, note: note)
+            return .set(time.tomorrowSpec, note: note, requestedBy: requestedBy)
         case .remove:
             guard let editingReminderID else { return nil }
             return .remove(reminderID: editingReminderID)
@@ -194,7 +214,7 @@ struct ReminderBarModel: Equatable {
                 pickedDateIsValid = false
                 return nil
             }
-            return .set(.at(pickedDate), note: note)
+            return .set(.at(pickedDate), note: note, requestedBy: requestedBy)
         }
     }
 

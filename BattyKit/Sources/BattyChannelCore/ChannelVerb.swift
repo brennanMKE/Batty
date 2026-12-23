@@ -17,6 +17,11 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case tabRename = "tab.rename"
     case backgroundApply = "background.apply"
     case backgroundList = "background.list"
+    case sessionRemind = "session.remind"
+    case reminderList = "reminder.list"
+    case reminderCancel = "reminder.cancel"
+    case sessionMute = "session.mute"
+    case sessionUnmute = "session.unmute"
 
     public enum Kind: Sendable, Equatable {
         /// Done without asking.
@@ -29,8 +34,9 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
 
     public var kind: Kind {
         switch self {
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList: .tell
-        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply: .change
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList: .tell
+        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
+             .sessionMute, .sessionUnmute: .change
         }
     }
 
@@ -44,7 +50,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         switch self {
         case .hello, .id:
             []
-        case .list, .sessionInfo:
+        case .list, .sessionInfo, .reminderList, .sessionMute, .sessionUnmute:
             [ChannelField("session", .id)]
         case .notify:
             [
@@ -101,6 +107,18 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
             ]
         case .backgroundList:
             [ChannelField("set", .text(ChannelLimits.backgroundName), refusesBlank: true)]
+        case .sessionRemind:
+            [
+                ChannelField("text", .text(ChannelLimits.reminderText), refusesBlank: true),
+                ChannelField("note", .text(ChannelLimits.reminderText), refusesBlank: true),
+                ChannelField("in", .text(ChannelLimits.reminderTime), refusesBlank: true),
+                ChannelField("tomorrow", .flag),
+                ChannelField("at", .text(ChannelLimits.reminderTime), refusesBlank: true),
+                ChannelField("cancel", .flag),
+                ChannelField("session", .id),
+            ]
+        case .reminderCancel:
+            [ChannelField("id", .id, required: true)]
         }
     }
 

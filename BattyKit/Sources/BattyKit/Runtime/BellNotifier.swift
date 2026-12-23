@@ -217,7 +217,8 @@ public final class BellNotifier: BellNotifying {
             sessionTitle: sessionTitle,
             setAt: fired.createdAt,
             dueAt: fired.dueAt,
-            deliveredAt: fired.firedAt)
+            deliveredAt: fired.firedAt,
+            requestedBy: fired.requestedBy)
         content.title = text.title
         content.subtitle = text.subtitle
         content.body = text.body
@@ -239,6 +240,10 @@ public final class BellNotifier: BellNotifying {
         }
         if let note = fired.note {
             info[ScheduledReminderNotification.noteUserInfoKey] = note
+        }
+        if let requester = fired.requestedBy {
+            info[ScheduledReminderNotification.requesterNameUserInfoKey] = requester.serverName
+            info[ScheduledReminderNotification.requesterPinUserInfoKey] = requester.pin
         }
         return info
     }

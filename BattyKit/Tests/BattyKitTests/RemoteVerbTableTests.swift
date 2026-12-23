@@ -10,10 +10,10 @@ nonisolated struct RemoteVerbTableTests {
     static let context = BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")
 
     static let builtClient: Set<String> = ["notify"]
-    static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply"]
+    static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply",
+                                             "session remind", "reminder list", "reminder cancel", "session mute", "session unmute"]
     static let unbuiltClient: Set<String> = [
-        "session remind", "session mute", "session unmute",
-        "reminder list", "reminder cancel", "tab new", "pane split",
+        "tab new", "pane split",
         "project create", "project edit",
     ]
     static let host: Set<String> = [

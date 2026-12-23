@@ -12,7 +12,7 @@ import Foundation
 extension AppStateStore {
     func prepareProgramChange(_ action: ChannelAction, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         switch action {
-        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .backgroundList:
+        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .backgroundList, .reminderList:
             .unsupported
         case .sessionRename(let rename):
             prepare(SessionChange(name: rename.name.map { .set($0) } ?? .cleared), at: location)
@@ -25,6 +25,12 @@ extension AppStateStore {
             prepareTabRename(rename, at: location)
         case .backgroundApply(let apply):
             prepareBackground(apply, at: location)
+        case .sessionRemind(let remind):
+            prepareReminder(remind, at: location)
+        case .reminderCancel(let id):
+            prepareReminderCancel(id: id, at: location)
+        case .sessionMute(let mute):
+            prepareMute(mute.muted, at: location)
         }
     }
 
@@ -122,7 +128,7 @@ extension AppStateStore {
                 sessionID: sessionID, title: String(localized: "A program on \(server) wants to change this Session"),
                 rows: rows(for: change, on: session), action: .allow),
             perform: { [weak self] finish in
-                guard let self, apply(change, toSessionID: sessionID) else { return finish(.failed) }
+                guard let self, apply(change, toSessionID: sessionID) else { return finish(.failed(nil)) }
                 finish(.ok(Self.answer(for: requested, namedThemes: namedThemes, sessionID: sessionID, changed: true), message: nil))
             }))
     }
@@ -239,6 +245,34 @@ extension AppStateStore {
         return try? ChannelJSON(encoding: edit)
     }
 
+    // MARK: - Mute
+
+    /// Nothing on screen shows that a Session is muted, so the question says how to undo it.
+    private func prepareMute(_ muted: Bool, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
+        let sessionID = location.session.id
+        func answer(changed: Bool) -> ChannelJSON? {
+            try? ChannelJSON(encoding: ChannelMuteEdit(sessionID: sessionID, muted: muted, changed: changed))
+        }
+        guard location.session.notificationsMuted != muted else { return .unchanged(answer(changed: false)) }
+        func shown(_ isMuted: Bool) -> String { isMuted ? String(localized: "Muted") : String(localized: "On") }
+        let server = location.tab.remote?.server.name ?? ""
+        return .change(PreparedProgramChange(
+            question: RemoteRequestQuestion(
+                sessionID: sessionID,
+                title: muted
+                    ? String(localized: "A program on \(server) wants to mute this Session")
+                    : String(localized: "A program on \(server) wants to unmute this Session"),
+                rows: [.init(label: String(localized: "Notifications"), before: shown(!muted), after: shown(muted))],
+                note: muted
+                    ? String(localized: "Bells and notifications from every Tab in this Session will stop, including agents that need you. Batty doesn't show that a Session is muted. To undo this, right-click the Session and choose Unmute Notifications.")
+                    : nil,
+                action: .allow),
+            perform: { [weak self] finish in
+                guard let self, case .success = setSessionMutedForXPC(sessionID: sessionID, muted: muted) else { return finish(.failed(nil)) }
+                finish(.ok(answer(changed: true), message: nil))
+            }))
+    }
+
     // MARK: - Tab
 
     private func prepareTabRename(_ rename: ChannelTabRename, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
@@ -278,7 +312,7 @@ extension AppStateStore {
                 rows: rows,
                 action: .allow),
             perform: { [weak self] finish in
-                guard let self, let tab = tabRuntime(id: tabID) else { return finish(.failed) }
+                guard let self, let tab = tabRuntime(id: tabID) else { return finish(.failed(nil)) }
                 renameTab(tab, to: rename.title)
                 finish(.ok(answer(changed: true), message: nil))
             }))
@@ -369,14 +403,14 @@ extension AppStateStore {
         }
 
         return .change(PreparedProgramChange(question: question, perform: { [weak self] finish in
-            guard let self, let holder = backgroundHolder(session: sessionID, tab: apply.tab) else { return finish(.failed) }
+            guard let self, let holder = backgroundHolder(session: sessionID, tab: apply.tab) else { return finish(.failed(nil)) }
             guard let newPicture else {
                 holder.setBackgroundOverride(planned)
                 return finish(.ok(answer(changed: true), message: nil))
             }
             Task {
                 let isSet = await self.setProgramPicture(newPicture, planned: planned, shown: current, session: sessionID, tab: apply.tab)
-                finish(isSet ? .ok(answer(changed: true), message: nil) : .failed)
+                finish(isSet ? .ok(answer(changed: true), message: nil) : .failed(nil))
             }
         }))
     }

@@ -164,6 +164,68 @@ public nonisolated struct ChannelBackgroundList: Codable, Sendable, Equatable {
     }
 }
 
+/// One Reminder of the requesting terminal's Session.
+public nonisolated struct ChannelReminder: Codable, Sendable, Equatable {
+    public let id: UUID
+    public var sessionID: UUID?
+    /// `pending` or `due`.
+    public var state: String?
+    /// `instant` or `tomorrow`; pending ones only.
+    public var kind: String?
+    /// ISO 8601 UTC. Left out when only the user's own settings decide the time.
+    public var dueAt: String?
+    public var note: String?
+    /// True for every Reminder that no program on the asking server set, whether it has a text or
+    /// not: what the user wrote is never told.
+    public var noteWithheld: Bool?
+    /// Due ones only.
+    public var read: Bool?
+
+    public init(id: UUID) {
+        self.id = id
+    }
+}
+
+/// `reminder.list`: at most one due and one pending Reminder.
+public nonisolated struct ChannelReminderList: Codable, Sendable, Equatable {
+    public let reminders: [ChannelReminder]
+
+    public init(reminders: [ChannelReminder]) {
+        self.reminders = reminders
+    }
+}
+
+/// `session.remind` and `reminder.cancel`. Never holds the text of a Reminder that was there.
+public nonisolated struct ChannelReminderEdit: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let changed: Bool
+    /// The Reminder set.
+    public var reminder: ChannelReminder?
+    /// `session.remind` with `cancel`: whether one was pending.
+    public var cancelled: Bool?
+    /// `reminder.cancel`: the Reminder's id, and `cancelled`, or `removed` for a due one.
+    public var id: UUID?
+    public var result: String?
+
+    public init(sessionID: UUID, changed: Bool) {
+        self.sessionID = sessionID
+        self.changed = changed
+    }
+}
+
+/// `session.mute` and `session.unmute`.
+public nonisolated struct ChannelMuteEdit: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let muted: Bool
+    public let changed: Bool
+
+    public init(sessionID: UUID, muted: Bool, changed: Bool) {
+        self.sessionID = sessionID
+        self.muted = muted
+        self.changed = changed
+    }
+}
+
 /// `list` and `session.info`: the requesting terminal's Session, with only the Tabs that are on
 /// its server.
 public nonisolated struct ChannelSession: Codable, Sendable, Equatable {

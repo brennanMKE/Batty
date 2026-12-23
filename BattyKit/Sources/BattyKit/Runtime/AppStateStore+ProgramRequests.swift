@@ -13,6 +13,8 @@ enum ProgramChangePreparation {
     case invalid(String)
     /// Everything is already as asked, so there is nothing to ask about.
     case unchanged(ChannelJSON?)
+    /// It can't be done now. Why, in Batty's words: never anything the program didn't send.
+    case failed(String)
     case change(PreparedProgramChange)
 }
 
@@ -25,7 +27,8 @@ extension AppStateStore {
     /// The verbs answered here; `hello` lists exactly these.
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .sessionRename, .sessionSet, .tabRename,
-        .backgroundApply, .backgroundList,
+        .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
+        .sessionMute, .sessionUnmute,
     ]
 
     /// Given for every Session name that the user or a Project didn't set.
@@ -106,6 +109,7 @@ extension AppStateStore {
         case .unsupported: return send(.unsupported)
         case .invalid(let field): return send(.invalid, field: field)
         case .unchanged(let result): return send(.ok, result: result)
+        case .failed(let why): return send(.failed, message: why)
         case .change(let prepared): change = prepared
         }
 
@@ -119,11 +123,12 @@ extension AppStateStore {
             prepare: { [weak self] in
                 // Finds the Tab again, since it may be in another Session by now.
                 guard let location = self?.controllingLocation(ofTab: tabID), let pin = location.tab.remote?.server.pin
-                else { return .gone }
+                else { return .gone(nil) }
                 return switch Self.preparation(of: validated, at: location, pin: pin, prepare) {
                 case .change(let change): .change(change)
                 case .unchanged(let result): .done(result)
-                case .invalid, .unsupported: .gone
+                case .failed(let why): .gone(why)
+                case .invalid, .unsupported: .gone(nil)
                 }
             },
             onEnd: { [weak remote] in
@@ -133,7 +138,7 @@ extension AppStateStore {
             answer: { reply in
                 switch reply {
                 case .outcome(.ok(let result, let message)): send(.ok, result: result, message: message)
-                case .outcome(.failed): send(.failed)
+                case .outcome(.failed(let why)): send(.failed, message: why)
                 case .outcome(.declined): send(.declined)
                 case .waiting: send(.waiting)
                 case .busy: send(.busy)
@@ -232,6 +237,8 @@ extension AppStateStore {
                 .fitted(keeping: location.tab.id))
         case .backgroundList(let set):
             result = try? ChannelJSON(encoding: programBackgroundList(set: set))
+        case .reminderList:
+            result = try? ChannelJSON(encoding: programReminderList(of: session, pin: server.pin))
         case .notify(let notify):
             if let seconds = location.tab.remote?.admitNotification() {
                 return answer(.failed, message: "too many notifications from this terminal; try again in \(seconds) s")
@@ -240,7 +247,8 @@ extension AppStateStore {
                 tabID: notify.tab ?? location.tab.id, title: notify.title, body: notify.body, playSound: notify.sound)
             else { return answer(.failed) }
             result = try? ChannelJSON(encoding: reply)
-        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply:
+        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
+             .sessionMute:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }

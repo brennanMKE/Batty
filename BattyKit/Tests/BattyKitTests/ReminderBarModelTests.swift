@@ -55,7 +55,7 @@ struct ReminderBarModelTests {
             #expect(bar.mode == .picking)
             commit = bar.commit(row: .pick, now: now, calendar: calendar)
         }
-        guard case .set(let spec, let note) = try #require(commit) else {
+        guard case .set(let spec, let note, _) = try #require(commit) else {
             Issue.record("expected .set"); return
         }
         #expect(note == "review PR 42")

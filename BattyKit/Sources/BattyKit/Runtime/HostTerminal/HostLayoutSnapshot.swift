@@ -106,6 +106,9 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var instant: Date?
         var wallClock: DateComponents?
         var note: String?
+        /// Written only for a Reminder that a program asked for.
+        var requesterName: String?
+        var requesterPin: String?
 
         init(id: UUID?, createdAt: Date?, instant: Date?, wallClock: DateComponents?, note: String?) {
             self.id = id
@@ -122,6 +125,8 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             case .wallClock(let components):
                 self.init(id: reminder.id, createdAt: reminder.createdAt, instant: nil, wallClock: components, note: reminder.note)
             }
+            requesterName = reminder.requestedBy?.serverName
+            requesterPin = reminder.requestedBy?.pin
         }
 
         init(from decoder: Decoder) throws {
@@ -131,6 +136,8 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             instant = try? container.decodeIfPresent(Date.self, forKey: .instant)
             wallClock = try? container.decodeIfPresent(DateComponents.self, forKey: .wallClock)
             note = try? container.decodeIfPresent(String.self, forKey: .note)
+            requesterName = try? container.decodeIfPresent(String.self, forKey: .requesterName)
+            requesterPin = try? container.decodeIfPresent(String.self, forKey: .requesterPin)
         }
 
         /// Nil when the id, creation time or a target is missing.
@@ -144,7 +151,8 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             } else {
                 return nil
             }
-            return SessionReminder(id: id, createdAt: createdAt, target: target, note: note)
+            return SessionReminder(id: id, createdAt: createdAt, target: target, note: note,
+                                   requestedBy: ReminderRequester(storedName: requesterName, pin: requesterPin))
         }
     }
 

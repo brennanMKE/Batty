@@ -25,6 +25,7 @@ nonisolated struct RemindersDueRow: Equatable, Sendable {
     var id: RemindersRowID { .due(fired.id) }
     var sessionID: UUID { fired.sessionID }
     var text: String { fired.displayText(sessionTitle: sessionTitle) }
+    var requestedBy: ReminderRequester? { fired.requestedBy }
     var isUnread: Bool { !fired.seen }
 }
 
@@ -37,6 +38,15 @@ nonisolated struct RemindersUpcomingRow: Equatable, Sendable {
 
     var id: RemindersRowID { .upcoming(sessionID) }
     var text: String { reminder.displayText(sessionTitle: sessionTitle) }
+    var requestedBy: ReminderRequester? { reminder.requestedBy }
+}
+
+extension RemindersListModel {
+    /// A row's second line: whose Reminder it is unless it's the user's, the Session, and when. The
+    /// line is cut at its end, so no Session or server name can hide that it's a program's.
+    static func secondLine(sessionTitle: String, when: String?, requestedBy: ReminderRequester?) -> String {
+        [requestedBy?.leadingPhrase, sessionTitle, when].compactMap(\.self).joined(separator: " \u{00B7} ")
+    }
 }
 
 nonisolated enum RemindersToolbarGlyph: Equatable, Sendable {

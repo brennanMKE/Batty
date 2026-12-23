@@ -72,12 +72,13 @@ enum ReminderActions {
     }
 
     /// "Reminder at 3:45 PM", or "tomorrow at 9:00 AM", with the note when
-    /// there is one.
+    /// there is one. A program's Reminder says so before its text.
     static func detail(for reminder: SessionReminder, store: AppStateStore) -> String? {
         let calendar = store.reminderScheduler.calendar
         guard let due = reminder.fireDate(calendar: calendar) else { return nil }
         let phrase = ReminderFormat.phrase(for: due, now: store.reminderScheduler.now, calendar: calendar)
-        let base = String(localized: "Reminder \(phrase)")
+        var base = String(localized: "Reminder \(phrase)")
+        if let requester = reminder.requestedBy { base += " \(requester.phrase)" }
         guard let note = reminder.note else { return base }
         return "\(base) \u{2014} \(note)"
     }

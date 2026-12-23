@@ -15,6 +15,8 @@ final class ProgramChangeFixture {
 
     let testDefaults = TestDefaults()
     let clock = TestClock()
+    let reminderClock = TestClock(now: ReminderFixture.anchor)
+    let notifier = SpyReminderNotifier()
     let nameCache = SessionNameCache(
         fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("batty-program-changes-\(UUID().uuidString).json"),
         debounce: .seconds(3600), homeDirectory: "/Users/me")
@@ -46,12 +48,13 @@ final class ProgramChangeFixture {
         SessionRuntime(title: title, tree: SplitTree(root: .leaf(PaneRuntime(tabs: tabs))), titleOverride: pinned)
     }
 
-    func store(_ sessions: [SessionRuntime]) -> AppStateStore {
+    func store(_ sessions: [SessionRuntime], zone: TimeZone = ReminderFixture.zone, notifies: Bool = false) -> AppStateStore {
         let defaults = testDefaults.defaults
-        defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
+        defaults.set(notifies, forKey: SettingsPreference.systemNotificationsKey)
         let store = AppStateStore(
-            sessions: sessions, nameCache: nameCache, preferences: defaults,
-            projectsFileURL: URL(fileURLWithPath: testDefaults.suiteName + "-projects/projects.json"))
+            sessions: sessions, nameCache: nameCache, notifier: notifier, preferences: defaults,
+            projectsFileURL: URL(fileURLWithPath: testDefaults.suiteName + "-projects/projects.json"),
+            reminderClock: reminderClock, reminderCalendar: { ReminderFixture.calendar(in: zone) })
         store.isBattyActiveProvider = { false }
         store.nameSuggester = nil
         return store

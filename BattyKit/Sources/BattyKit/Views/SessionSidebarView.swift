@@ -641,7 +641,9 @@ private struct ReminderBadge: View {
             return String(localized: "Reminder is due")
         }
         let text = fired.displayText(sessionTitle: session.title)
-        return String(localized: "Reminder at \(ReminderFormat.time(fired.dueAt, calendar: store.reminderScheduler.calendar)) \u{2014} \(text)")
+        let time = ReminderFormat.time(fired.dueAt, calendar: store.reminderScheduler.calendar)
+        let when = fired.requestedBy.map { "\(time) \($0.phrase)" } ?? time
+        return String(localized: "Reminder at \(when) \u{2014} \(text)")
     }
 }
 

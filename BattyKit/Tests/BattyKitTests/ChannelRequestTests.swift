@@ -32,8 +32,14 @@ nonisolated enum ChannelFixture {
             return [full, with(["reset": .bool(true)], without: "title")]
         case .backgroundApply:
             return [full, ["none": .bool(true), "session": .string(session.uuidString)]]
-        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .backgroundList:
+        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute:
             return [full]
+        case .sessionRemind:
+            return [
+                full,
+                with(["text": .string("call back"), "in": .string("1h30m")], without: "note", "tomorrow", "at"),
+                with(["cancel": .bool(true)], without: "note", "tomorrow", "at"),
+            ]
         }
     }
 
@@ -42,7 +48,7 @@ nonisolated enum ChannelFixture {
         switch verb {
         case .hello, .id:
             [:]
-        case .list, .sessionInfo:
+        case .list, .sessionInfo, .reminderList, .sessionMute, .sessionUnmute:
             ["session": .string(session.uuidString)]
         case .notify:
             [
@@ -68,6 +74,10 @@ nonisolated enum ChannelFixture {
             ]
         case .backgroundList:
             ["set": .string("Abstract")]
+        case .sessionRemind:
+            ["note": .string("check the build"), "tomorrow": .bool(true), "at": .string("17:30"), "session": .string(session.uuidString)]
+        case .reminderCancel:
+            ["id": .string(tab.uuidString)]
         }
     }
 
@@ -92,6 +102,12 @@ nonisolated enum ChannelFixture {
                 picture: .named(ChannelBackground(set: "Abstract", image: "Blue Waves")), opacity: 60, terminalOpacity: 80,
                 session: nil, tab: tab))
         case .backgroundList: .backgroundList(set: "Abstract")
+        case .sessionRemind:
+            .sessionRemind(ChannelSessionRemind(
+                action: .tomorrow(time: SessionRemindTimeOfDay(hour: 17, minute: 30)), text: "check the build", session: session))
+        case .reminderList: .reminderList(ChannelTarget(session: session))
+        case .reminderCancel: .reminderCancel(id: tab)
+        case .sessionMute, .sessionUnmute: .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: session))
         }
     }
 
@@ -204,6 +220,66 @@ nonisolated struct ChannelRequestTests {
         #expect(action(.backgroundApply, #"{"terminal-opacity":0}"#)
             == .backgroundApply(ChannelBackgroundApply(picture: nil, opacity: nil, terminalOpacity: 0, session: nil, tab: nil)))
         #expect(refused(.backgroundList, #"{"set":""}"#) == "set")
+    }
+
+    @Test func remindTakesExactlyOneTime() {
+        let values = ["in": #""5m""#, "tomorrow": "true", "at": #""17:30""#, "cancel": "true"]
+        let names = ["in", "tomorrow", "at", "cancel"]
+        for (index, first) in names.enumerated() {
+            #expect(refused(.sessionRemind, #"{"\#(first)":\#(values[first]!)}"#) == nil, "\(first)")
+            for second in names[(index + 1)...] {
+                let field = refused(.sessionRemind, #"{"\#(second)":\#(values[second]!),"\#(first)":\#(values[first]!)}"#)
+                #expect(field == ([first, second] == ["tomorrow", "at"] ? nil : second), "\(first), \(second)")
+            }
+        }
+        for args in ["{}", #"{"text":"a"}"#, #"{"tomorrow":false,"cancel":false}"#] { #expect(refused(.sessionRemind, args) == "in") }
+    }
+
+    private func remind(_ args: String) -> SessionRemindAction? {
+        guard case .sessionRemind(let remind)? = action(.sessionRemind, args) else { return nil }
+        return remind.action
+    }
+
+    @Test func atGoesWithTomorrowOrAlone() {
+        let time = SessionRemindTimeOfDay(hour: 17, minute: 30)
+        #expect(remind(#"{"at":"17:30"}"#) == .today(time: time))
+        #expect(remind(#"{"at":"17:30","tomorrow":true}"#) == .tomorrow(time: time))
+        #expect(remind(#"{"at":"17:30","tomorrow":false}"#) == .today(time: time))
+        #expect(remind(#"{"tomorrow":true}"#) == .tomorrow(time: nil))
+        #expect(remind(#"{"in":"1h30m"}"#) == .after(minutes: 90))
+        #expect(remind(#"{"cancel":true}"#) == .cancel)
+    }
+
+    @Test func aBadDurationOrTimeIsNamed() {
+        for duration in ["", "0m", "8d", "168h1m", "-5m", "5", "5M", "99999999999999999999h", String(repeating: "0", count: 40) + "5m"] {
+            #expect(refused(.sessionRemind, #"{"in":"\#(duration)"}"#) == "in", "\(duration)")
+        }
+        #expect(refused(.sessionRemind, #"{"in":5}"#) == "in")
+        for time in ["", "24:00", "9:5", "12:60", "noon"] {
+            #expect(refused(.sessionRemind, #"{"at":"\#(time)"}"#) == "at", "\(time)")
+            #expect(refused(.sessionRemind, #"{"tomorrow":true,"at":"\#(time)"}"#) == "at", "\(time)")
+        }
+    }
+
+    @Test func textAndNoteExcludeEachOther() {
+        #expect(refused(.sessionRemind, #"{"in":"5m","text":"a","note":"b"}"#) == "note")
+        for name in ["text", "note"] {
+            #expect(action(.sessionRemind, #"{"in":"5m","\#(name)":" call\nback "}"#)
+                == .sessionRemind(ChannelSessionRemind(action: .after(minutes: 5), text: "call back", session: nil)))
+            #expect(refused(.sessionRemind, #"{"in":"5m","\#(name)":"\#(String(repeating: "a", count: 501))"}"#) == name)
+            #expect(refused(.sessionRemind, #"{"in":"5m","\#(name)":"\#(String(repeating: "a", count: 500))"}"#) == nil)
+        }
+    }
+
+    @Test func cancelTakesNoText() {
+        for name in ["text", "note"] {
+            #expect(refused(.sessionRemind, #"{"cancel":true,"\#(name)":"a"}"#) == "cancel")
+        }
+    }
+
+    @Test func aReminderNeedsAnIDToCancel() {
+        for args in ["{}", #"{"id":null}"#, #"{"id":"7"}"#, #"{"id":7}"#] { #expect(refused(.reminderCancel, args) == "id") }
+        #expect(refused(.reminderCancel, #"{"id":"\#(ChannelFixture.tab)","session":"\#(ChannelFixture.session)"}"#) == "session")
     }
 
     @Test func aFalseFlagIsAbsent() {

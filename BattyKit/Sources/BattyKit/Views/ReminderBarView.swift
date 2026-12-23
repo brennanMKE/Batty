@@ -57,13 +57,13 @@ struct ReminderBarView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
+            if let line = model.requesterLine {
+                noticeLine(line)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("reminder-bar.requester")
+            }
             if let notice = model.notice {
-                Text(noticeText(notice))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                noticeLine(noticeText(notice))
                     .accessibilityIdentifier("reminder-bar.notice")
             }
 
@@ -99,6 +99,15 @@ struct ReminderBarView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reminder-bar")
         .onAppear { focus.wrappedValue = .text }
+    }
+
+    private func noticeLine(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
     }
 
     private var rowList: some View {

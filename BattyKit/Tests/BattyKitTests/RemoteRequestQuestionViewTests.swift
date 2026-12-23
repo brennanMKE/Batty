@@ -39,11 +39,11 @@ struct RemoteRequestQuestionViewTests {
         let host: NSHostingView<Probe>
         private let drawn = Drawn()
 
-        init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow, tabTitle: String? = nil) {
+        init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow, tabTitle: String? = nil, note: String? = nil) {
             let offer = RemoteRequestOffer(
                 id: UUID(), serverName: "cameron", requester: requester,
                 question: RemoteRequestQuestion(sessionID: UUID(), tabTitle: tabTitle, title: "A program on cameron wants to change this Session",
-                                                rows: rows, action: action))
+                                                rows: rows, note: note, action: action))
             host = NSHostingView(rootView: Probe(question: RemoteRequestQuestionView(offer: offer, paneID: UUID()) { _ in }, drawn: drawn))
             window = OffscreenTestWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize),
                                          styleMask: [.borderless], backing: .buffered, defer: false)
@@ -171,6 +171,32 @@ struct RemoteRequestQuestionViewTests {
         #expect(hosted.shows("Tab") && hosted.shows("logs"))
         #expect(hosted.shows("8 changes. Scroll to see all of them."))
         #expect(try #require(hosted.frame(of: "logs")).maxY <= (try #require(hosted.frame(of: "Field 0"))).minY)
+    }
+
+    /// Below the rows, so that it isn't scrolled away with them.
+    @Test func theNoteIsOutsideTheScrollArea() throws {
+        let note = "It notifies you even if this Session is muted."
+        let long = String(repeating: "W", count: 300)
+        let hosted = Hosted((0..<8).map { .init(label: "Field \($0)", before: long, after: long) }, note: note)
+        let scroll = try #require(hosted.scrollView)
+        let scrollBottom = hosted.host.bounds.height - scroll.convert(scroll.bounds, to: nil).minY
+        #expect(hosted.shows(note))
+        #expect(try #require(hosted.frame(of: note)).minY >= scrollBottom - 0.5)
+        #expect(try #require(hosted.frame(of: note)).maxY <= (try #require(hosted.frame(of: "Allow"))).minY)
+        #expect(!Hosted([.init(label: "Name", before: "a", after: "b")]).texts.contains { $0.text == note })
+    }
+
+    /// The most text a Reminder can have, old and new.
+    @Test(arguments: ["W", "lorem "])
+    func theLongestReminderFits(_ word: String) {
+        func text(_ last: String) -> String { String(repeating: word, count: 500 / word.count - 1) + last }
+        let note = "It notifies you even if this Session is muted."
+        let hosted = Hosted([.init(label: "Reminder", before: text("old"), after: text("new")),
+                             .init(label: "When", before: "Thu, Oct 15 at 9:00 AM", after: "30 min after you click Allow")], note: note)
+        #expect(hosted.scrollView != nil)
+        for shown in ["2 changes. Scroll to see all of them.", note, "claude", "Allow", "Don't Allow"] {
+            #expect(hosted.shows(shown), "\(shown)")
+        }
     }
 
     /// The most that one `session.set` changes.

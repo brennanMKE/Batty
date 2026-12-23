@@ -227,7 +227,7 @@ nonisolated struct ChannelHostileInputTests {
             #expect(request.foreignField(session: other, tabs: [other]) == field)
             #expect(request.foreignField(session: ChannelFixture.session, tabs: [ChannelFixture.tab]) == nil)
         }
-        for verb in [ChannelVerb.sessionRename, .sessionSet] {
+        for verb in [ChannelVerb.sessionRename, .sessionSet, .sessionRemind, .reminderList, .sessionMute, .sessionUnmute] {
             for args in ChannelFixture.argSets(verb) {
                 let request = try ChannelRequest.validate(try ChannelFixture.body(verb, args: args))
                 #expect(request.foreignField(session: other, tabs: [ChannelFixture.session]) == "session")
@@ -277,6 +277,13 @@ nonisolated struct ChannelHostileInputTests {
 
     @Test func aNameOfOnlyObjectReplacementIsInvalid() {
         #expect(refusal(#"{"title":"\ufffc \ufffc"}"#, verb: "notify") == ChannelFixture.invalid("title"))
+    }
+
+    @Test func aReminderTextOfOnlyControlCharactersIsInvalid() {
+        for name in ["text", "note"] {
+            #expect(refusal(#"{"in":"5m","\#(name)":"\u001b\u200b\u202e"}"#, verb: "session.remind") == ChannelFixture.invalid(name))
+            #expect(refusal(#"{"in":"5m","\#(name)":""}"#, verb: "session.remind") == ChannelFixture.invalid(name))
+        }
     }
 
     @Test func opacityOutOfRangeIsRefused() {

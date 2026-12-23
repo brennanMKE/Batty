@@ -36,6 +36,27 @@ nonisolated struct ChannelAnswerTests {
         return edit
     }
 
+    private static var reminder: ChannelReminder {
+        var reminder = ChannelReminder(id: ChannelFixture.id)
+        reminder.sessionID = ChannelFixture.session
+        reminder.state = "due"
+        reminder.kind = "tomorrow"
+        reminder.dueAt = "2026-10-15T16:00:00Z"
+        reminder.note = "check the build"
+        reminder.noteWithheld = true
+        reminder.read = true
+        return reminder
+    }
+
+    private static var reminderEdit: ChannelReminderEdit {
+        var edit = ChannelReminderEdit(sessionID: ChannelFixture.session, changed: true)
+        edit.reminder = reminder
+        edit.cancelled = true
+        edit.id = ChannelFixture.tab
+        edit.result = "removed"
+        return edit
+    }
+
     private static var backgroundEdit: ChannelBackgroundEdit {
         var edit = ChannelBackgroundEdit(level: "tab", id: ChannelFixture.tab, changed: true, followsNextLevel: true)
         edit.set = "Abstract"
@@ -67,6 +88,10 @@ nonisolated struct ChannelAnswerTests {
         case .backgroundList:
             #expect(try roundTrip(ChannelBackgroundList(images: [.init(set: "Abstract", title: "Blue Waves")], omitted: 2)))
         case .tabRename: #expect(try roundTrip(ChannelTabEdit(tabID: ChannelFixture.tab, changed: true, title: "deploy")))
+        case .sessionRemind, .reminderCancel: #expect(try roundTrip(Self.reminderEdit))
+        case .reminderList: #expect(try roundTrip(ChannelReminderList(reminders: [Self.reminder])))
+        case .sessionMute, .sessionUnmute:
+            #expect(try roundTrip(ChannelMuteEdit(sessionID: ChannelFixture.session, muted: true, changed: true)))
         }
     }
 

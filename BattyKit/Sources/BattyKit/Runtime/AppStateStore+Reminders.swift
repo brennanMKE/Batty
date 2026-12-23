@@ -23,8 +23,8 @@ extension AppStateStore {
     @discardableResult
     func commitReminderBar(_ commit: ReminderBarCommit, forSessionID sessionID: UUID) -> ReminderBarOutcome {
         switch commit {
-        case .set(let spec, let note):
-            let result = setReminder(spec, note: note, forSessionID: sessionID)
+        case .set(let spec, let note, let requestedBy):
+            let result = setReminder(spec, note: note, requestedBy: requestedBy, forSessionID: sessionID)
             if result != nil, case .at(let date) = spec {
                 let calendar = reminderScheduler.calendar
                 if let tomorrow = calendar.date(byAdding: .day, value: 1, to: reminderScheduler.now),
@@ -34,8 +34,8 @@ extension AppStateStore {
                 }
             }
             return result.map(ReminderBarOutcome.saved) ?? .rejected
-        case .keep(let reminderID, let note):
-            if let kept = updateReminderNote(note, reminderID: reminderID, forSessionID: sessionID) {
+        case .keep(let reminderID, let note, let requestedBy):
+            if let kept = updateReminderNote(note, requestedBy: requestedBy, reminderID: reminderID, forSessionID: sessionID) {
                 return .saved(kept)
             }
             return .reminderGone(fired: remindersFiredThisLaunch.contains(reminderID))
@@ -49,15 +49,20 @@ extension AppStateStore {
 
     /// Changes only the pending Reminder's text: its id, creation time and
     /// due instant stay, and its system request is replaced under the same
-    /// identifier. Nil, writing nothing, when that Reminder is no longer
+    /// identifier. A new text takes `requestedBy` as its requester, nil for
+    /// the user's own. Nil, writing nothing, when that Reminder is no longer
     /// pending on the Session.
     @discardableResult
-    public func updateReminderNote(_ note: String?, reminderID: UUID, forSessionID sessionID: UUID) -> SessionReminder? {
+    public func updateReminderNote(
+        _ note: String?, requestedBy: ReminderRequester? = nil, reminderID: UUID, forSessionID sessionID: UUID
+    ) -> SessionReminder? {
         guard let session = session(id: sessionID), var existing = session.reminder, existing.id == reminderID else {
             logger.notice("updateReminderNote: reminder \(reminderID, privacy: .public) not pending for session \(sessionID, privacy: .public) (pending: \(self.session(id: sessionID)?.reminder?.id.uuidString ?? "none", privacy: .public))")
             return nil
         }
-        existing.note = SessionReminder.normalizedNote(note)
+        let note = SessionReminder.normalizedNote(note)
+        if note != existing.note { existing.requestedBy = requestedBy }
+        existing.note = note
         session.reminder = existing
         reminderScheduler.set(existing, forSessionID: sessionID)
         scheduleSystemReminder(existing, session: session)
@@ -70,7 +75,7 @@ extension AppStateStore {
             logger.notice("remindAgain: payload names no session; ignoring")
             return
         }
-        remindAgain(sessionID: sessionID, reminderID: payload.reminderID, note: payload.note, minutes: minutes)
+        remindAgain(sessionID: sessionID, reminderID: payload.reminderID, note: payload.note, requestedBy: payload.requestedBy, minutes: minutes)
     }
 
     /// The Reminders list's Remind Again on one fired Reminder.
@@ -79,14 +84,14 @@ extension AppStateStore {
             logger.notice("remindFiredReminderAgain: fired reminder \(id, privacy: .public) is gone; ignoring")
             return
         }
-        remindAgain(sessionID: fired.sessionID, reminderID: fired.id, note: fired.note, minutes: minutes)
+        remindAgain(sessionID: fired.sessionID, reminderID: fired.id, note: fired.note, requestedBy: fired.requestedBy, minutes: minutes)
     }
 
     /// A new Reminder on the same Session with the same text, `minutes` from
     /// now, which replaces the fired one. Applies only when the Session has no
     /// pending Reminder other than `reminderID`; a newer pending Reminder is
     /// left alone (#0633), and the fired one is only marked read.
-    private func remindAgain(sessionID: UUID, reminderID: UUID?, note: String?, minutes: Int) {
+    private func remindAgain(sessionID: UUID, reminderID: UUID?, note: String?, requestedBy: ReminderRequester?, minutes: Int) {
         guard let session = session(id: sessionID) else {
             logger.notice("remindAgain: session \(sessionID, privacy: .public) is gone; ignoring")
             return
@@ -100,7 +105,7 @@ extension AppStateStore {
             }
             return
         }
-        guard setReminder(.after(minutes: minutes), note: note, forSessionID: sessionID) != nil else { return }
+        guard setReminder(.after(minutes: minutes), note: note, requestedBy: requestedBy, forSessionID: sessionID) != nil else { return }
         if let reminderID {
             firedReminders.remove(id: reminderID)
         } else {
@@ -112,12 +117,14 @@ extension AppStateStore {
     /// Session, and the edit path. Records nothing fired and posts nothing.
     /// Returns nil when the Session is gone or `spec` is out of bounds.
     @discardableResult
-    public func setReminder(_ spec: ReminderSpec, note: String? = nil, forSessionID sessionID: UUID) -> SessionReminder? {
+    public func setReminder(
+        _ spec: ReminderSpec, note: String? = nil, requestedBy: ReminderRequester? = nil, forSessionID sessionID: UUID
+    ) -> SessionReminder? {
         guard let session = session(id: sessionID) else {
             logger.notice("setReminder: session \(sessionID, privacy: .public) not found")
             return nil
         }
-        guard let reminder = spec.makeReminder(
+        guard var reminder = spec.makeReminder(
             now: reminderScheduler.now,
             calendar: reminderScheduler.calendar,
             note: note
@@ -125,14 +132,20 @@ extension AppStateStore {
             logger.notice("setReminder: spec out of bounds for session \(sessionID, privacy: .public)")
             return nil
         }
+        reminder.requestedBy = requestedBy
+        setReminder(reminder, on: session)
+        return reminder
+    }
+
+    /// Sets this very Reminder, replacing any the Session has.
+    func setReminder(_ reminder: SessionReminder, on session: SessionRuntime) {
         let previousID = session.reminder?.id
         session.reminder = reminder
-        reminderScheduler.set(reminder, forSessionID: sessionID)
+        reminderScheduler.set(reminder, forSessionID: session.id)
         if let previousID, previousID != reminder.id {
             notifier?.removeScheduledReminders(ids: [previousID])
         }
         scheduleSystemReminder(reminder, session: session)
-        return reminder
     }
 
     /// Removes the Session's pending Reminder at once, with no confirmation.
@@ -381,7 +394,8 @@ extension AppStateStore {
             createdAt: reminder.createdAt,
             dueAt: dueAt,
             firedAt: reminderScheduler.now,
-            seen: false
+            seen: false,
+            requestedBy: reminder.requestedBy
         )
         firedReminders.record(fired)
         return fired

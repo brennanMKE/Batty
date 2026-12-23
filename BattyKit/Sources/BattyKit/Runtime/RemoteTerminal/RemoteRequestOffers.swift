@@ -29,6 +29,8 @@ struct RemoteRequestQuestion: Equatable {
     let title: String
     /// Every value that will be set, in full.
     let rows: [Row]
+    /// What Allow also means, in Batty's words. Never text from the request.
+    var note: String?
     let action: Action
 
     /// The same question, safe to draw.
@@ -42,6 +44,7 @@ struct RemoteRequestQuestion: Equatable {
                 Row(label: ChannelText.clean(row.label), before: row.before.map(ChannelText.clean),
                     after: ChannelText.clean(row.after), isAutomatic: row.isAutomatic, isLive: row.isLive)
             },
+            note: note.map(ChannelText.clean),
             action: action)
     }
 
@@ -52,7 +55,8 @@ struct RemoteRequestQuestion: Equatable {
         func compared(_ row: Row, isLive: Bool) -> Row {
             isLive ? Row(label: row.label, before: nil, after: row.after, isAutomatic: row.isAutomatic, isLive: true) : row
         }
-        return sessionID == other.sessionID && tabID == other.tabID && title == other.title && action == other.action
+        return sessionID == other.sessionID && tabID == other.tabID && title == other.title
+            && note == other.note && action == other.action
             && zip(rows, other.rows).allSatisfy { mine, theirs in
                 let isLive = mine.isLive && theirs.isLive
                 return compared(mine, isLive: isLive) == compared(theirs, isLive: isLive)
@@ -61,7 +65,9 @@ struct RemoteRequestQuestion: Equatable {
 }
 
 enum RemoteRequestOutcome {
-    case ok(ChannelJSON?, message: String?), failed, declined
+    case ok(ChannelJSON?, message: String?), declined
+    /// Why, in Batty's words, for the program.
+    case failed(String?)
 }
 
 /// What the program is told. Each request gets at most one.
@@ -80,8 +86,8 @@ enum RemoteRequestPreparation {
     case change(PreparedProgramChange)
     /// The user made the same change by hand meanwhile. The answer's result.
     case done(ChannelJSON?)
-    /// It can't be done any more.
-    case gone
+    /// It can't be done any more. Why, in Batty's words, for the program.
+    case gone(String?)
 }
 
 struct RemoteRequestOffer: Equatable, Identifiable {
@@ -184,7 +190,7 @@ final class RemoteRequestOffers {
         switch pending.prepare() {
         case .change(let prepared): change = prepared
         case .done(let result): return end(pending, reply: .outcome(.ok(result, message: nil)))
-        case .gone: return end(pending, reply: .outcome(.failed))
+        case .gone(let why): return end(pending, reply: .outcome(.failed(why)))
         }
         guard change.question.asksTheSame(as: pending.change.question) else {
             pending.change = change

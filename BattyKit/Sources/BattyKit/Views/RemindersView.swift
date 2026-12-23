@@ -252,15 +252,17 @@ struct RemindersView: View {
 
     private func dueAccessibilityLabel(_ row: RemindersDueRow) -> String {
         let phrase = ReminderFormat.dueAtLine(row.fired.dueAt, calendar: clock.calendar())
-        let base = "Reminder, \(row.text), \(row.sessionTitle), \(phrase)"
+        let base = "Reminder, \(row.text), \(row.sessionTitle), \(phrase)" + spoken(row.requestedBy)
         return row.isUnread ? "\(base), unread" : base
     }
 
     private func upcomingAccessibilityLabel(_ row: RemindersUpcomingRow) -> String {
-        guard let due = row.dueAt else { return "Reminder, \(row.text), \(row.sessionTitle)" }
+        guard let due = row.dueAt else { return "Reminder, \(row.text), \(row.sessionTitle)" + spoken(row.requestedBy) }
         let phrase = ReminderFormat.phrase(for: due, now: clock.now(), calendar: clock.calendar())
-        return "Reminder, \(row.text), \(row.sessionTitle), \(phrase)"
+        return "Reminder, \(row.text), \(row.sessionTitle), \(phrase)" + spoken(row.requestedBy)
     }
+
+    private func spoken(_ requester: ReminderRequester?) -> String { requester.map { ", \($0.phrase)" } ?? "" }
 
     // MARK: - Actions (event-origin only)
 
@@ -415,7 +417,9 @@ private struct RemindersDueRowView: View {
                             .monospacedDigit()
                     }
                 }
-                Text(verbatim: "\(row.sessionTitle) \u{00B7} \(ReminderFormat.dueAtLine(row.fired.dueAt, calendar: clock.calendar()))")
+                Text(verbatim: RemindersListModel.secondLine(
+                    sessionTitle: row.sessionTitle,
+                    when: ReminderFormat.dueAtLine(row.fired.dueAt, calendar: clock.calendar()), requestedBy: row.requestedBy))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -493,8 +497,10 @@ private struct RemindersUpcomingRowView: View {
     }
 
     private var line2: String {
-        guard let due = row.dueAt else { return row.sessionTitle }
-        return "\(row.sessionTitle) \u{00B7} \(ReminderFormat.phrase(for: due, now: clock.now(), calendar: clock.calendar()))"
+        RemindersListModel.secondLine(
+            sessionTitle: row.sessionTitle,
+            when: row.dueAt.map { ReminderFormat.phrase(for: $0, now: clock.now(), calendar: clock.calendar()) },
+            requestedBy: row.requestedBy)
     }
 }
 

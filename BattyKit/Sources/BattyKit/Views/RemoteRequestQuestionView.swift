@@ -89,6 +89,11 @@ struct RemoteRequestQuestionView: View {
             }
             // Stacked combining marks draw outside their line; keep them off Batty's own words.
             .clipped()
+            if let note = offer.question.note {
+                drawn(note)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let requester = offer.requester {
                 VStack(alignment: .leading, spacing: 2) {
                     label(Self.requesterLabel)
@@ -251,10 +256,10 @@ private struct HeightCap: Layout {
 
 #if DEBUG
 private func previewOffer(
-    _ title: String, _ rows: [RemoteRequestQuestion.Row], _ action: RemoteRequestQuestion.Action = .allow
+    _ title: String, _ rows: [RemoteRequestQuestion.Row], _ action: RemoteRequestQuestion.Action = .allow, note: String? = nil
 ) -> RemoteRequestOffer {
     RemoteRequestOffer(id: UUID(), serverName: "cameron", requester: "claude",
-                       question: RemoteRequestQuestion(sessionID: UUID(), title: title, rows: rows, action: action))
+                       question: RemoteRequestQuestion(sessionID: UUID(), title: title, rows: rows, note: note, action: action))
 }
 
 #Preview("Rename") {
@@ -300,6 +305,22 @@ private func previewOffer(
                             ["Name", "Picture set", "Picture"].map {
                                 .init(label: $0, before: String(repeating: "M", count: 128), after: String(repeating: "W", count: 128))
                             } + [.init(label: "Theme", before: "Nord", after: "")]),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Replacing the longest Reminder") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to replace this Session's Reminder",
+                            [.init(label: "Reminder", before: String(repeating: "Call the client back. ", count: 22), after: String(repeating: "Check the build. ", count: 29)),
+                             .init(label: "When", before: "Thu, Oct 15 at 9:00 AM", after: "30 min after you click Allow")],
+                            note: "It notifies you even if this Session is muted."),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Mute") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to mute this Session", [.init(label: "Notifications", before: "On", after: "Muted")],
+                            note: "Bells and notifications from every Tab in this Session will stop, including agents that need you. Batty doesn't show that a Session is muted. To undo this, right-click the Session and choose Unmute Notifications."),
         paneID: UUID()) { _ in }
 }
 

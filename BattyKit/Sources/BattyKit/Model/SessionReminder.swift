@@ -2,6 +2,39 @@
 
 import Foundation
 
+/// The program that asked for a Reminder from a remote terminal. Its text is shown as the
+/// program's wherever the Reminder is, never as Batty's own words or the user's.
+nonisolated public struct ReminderRequester: Sendable, Hashable {
+    public let serverName: String
+    /// The server's key pin, as in `RemoteServerRef`: names can repeat.
+    public let pin: String
+
+    public init(serverName: String, pin: String) {
+        self.serverName = serverName
+        self.pin = pin
+    }
+
+    /// Nil only when neither was stored: with one of them lost, the text still isn't the user's.
+    public init?(storedName: String?, pin: String?) {
+        guard storedName != nil || pin != nil else { return nil }
+        self.init(serverName: storedName ?? "", pin: pin ?? "")
+    }
+
+    /// "from a program on cameron".
+    public var phrase: String {
+        serverName.isEmpty
+            ? String(localized: "from a program on another computer")
+            : String(localized: "from a program on \(serverName)")
+    }
+
+    /// `phrase` where it starts a line. Batty's words come first, so cutting the end never hides them.
+    public var leadingPhrase: String {
+        serverName.isEmpty
+            ? String(localized: "From a program on another computer")
+            : String(localized: "From a program on \(serverName)")
+    }
+}
+
 /// A one-shot timer attached to one Session (`Concepts.md`: Reminder). A pure
 /// value: no view, AppKit or libghostty types.
 nonisolated public struct SessionReminder: Sendable, Equatable, Identifiable {
@@ -21,12 +54,16 @@ nonisolated public struct SessionReminder: Sendable, Equatable, Identifiable {
     public let createdAt: Date
     public var target: Target
     public var note: String?
+    /// Nil for the user's own Reminder. Goes with `note`: a copy of the text keeps it, and a text
+    /// the user writes instead has none.
+    public var requestedBy: ReminderRequester?
 
-    public init(id: UUID = UUID(), createdAt: Date, target: Target, note: String? = nil) {
+    public init(id: UUID = UUID(), createdAt: Date, target: Target, note: String? = nil, requestedBy: ReminderRequester? = nil) {
         self.id = id
         self.createdAt = createdAt
         self.target = target
         self.note = Self.normalizedNote(note)
+        self.requestedBy = requestedBy
     }
 
     /// Trimmed, `nil` when empty, capped at `maxNoteLength` characters.
