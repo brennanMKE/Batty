@@ -205,6 +205,8 @@ struct ProjectEditorSaveTests {
             if slot == 1 { edited.repositoryPath = "docs" }
             return edited
         }
+        #expect(Date.isLater(saved.modifiedAt, than: target.modifiedAt), "later than the version it was made from, though the clock stood still")
+        expected.modifiedAt = saved.modifiedAt
         #expect(saved == expected)
         let reloaded = fixture.reloaded()
         #expect(reloaded.project(id: target.id) == expected)
@@ -443,6 +445,7 @@ struct ProjectEditorValidationTests {
         var expected = project
         expected.name = "Renamed"
         expected.color = .teal
+        expected.modifiedAt = saved.modifiedAt
         #expect(saved == expected)
         #expect(!FileManager.default.fileExists(atPath: project.rootPath))
     }

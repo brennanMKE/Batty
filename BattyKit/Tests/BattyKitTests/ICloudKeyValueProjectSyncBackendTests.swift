@@ -118,6 +118,20 @@ struct ICloudKeyValueProjectSyncBackendTests {
         #expect(UnknownPaneKindFixture.object(republished) == UnknownPaneKindFixture.object(data))
     }
 
+    @Test func checkThrowsForEachLimitAndWritesNothing() throws {
+        let f = Fixture()
+        func refusal(_ record: ProjectSyncRecord) -> ProjectSyncError? {
+            do { try f.backend.check(record); return nil } catch { return error as? ProjectSyncError }
+        }
+        #expect(refusal(record()) == nil)
+        #expect(refusal(record(String(repeating: "n", count: 1_000_001))) == .quotaExceeded(reason: .recordTooLarge))
+        f.store.seed(Data(count: 999_900), forKey: projectKey(UUID()))
+        #expect(refusal(record()) == .quotaExceeded(reason: .totalTooLarge))
+        for index in 1..<ICloudKeyValueProjectSyncBackend.maxKeys { f.store.seed(Data(), forKey: "other.\(index)") }
+        #expect(refusal(record()) == .quotaExceeded(reason: .tooManyKeys))
+        #expect(f.store.writes.isEmpty)
+    }
+
     @Test func withdrawRemovesTheKey() throws {
         let f = Fixture()
         let r = record()

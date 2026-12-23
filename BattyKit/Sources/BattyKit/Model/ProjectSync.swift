@@ -176,7 +176,7 @@ extension Project {
         case nil: .unspecified
         }
         return ProjectSyncRecord(
-            id: id, name: name,
+            id: id, name: sharedName ?? name,
             rootPath: PortablePath.encode(absolute: storedRootPath, home: home),
             color: color, symbol: symbol, layout: layout.mappingTabBackgrounds { $0.withImagePath(nil) },
             runStartupCommandsOnOpen: runStartupCommandsOnOpen,
@@ -213,9 +213,9 @@ extension Project {
             opensOn: record.opensOn ?? .thisMac)
     }
 
-    fileprivate func replacingDefinition(with record: ProjectSyncRecord, name: String, home: String, honorsSharedImages: Bool) -> Project {
+    /// The name is the record's; the merge then gives it one that is free.
+    fileprivate func replacingDefinition(with record: ProjectSyncRecord, home: String, honorsSharedImages: Bool) -> Project {
         var merged = Project(syncRecord: record, home: home)
-        merged.name = name
         merged.approvedCommandsHash = approvedCommandsHash
         merged.lastOpenedAt = lastOpenedAt
         merged.background = merged.background?.withImagePath(background?.imagePath)
@@ -272,6 +272,8 @@ public enum ProjectSyncError: Error, Sendable, Equatable, LocalizedError {
 public protocol ProjectSyncBackend: AnyObject {
     var isAvailable: Bool { get }
     func snapshot() -> [UUID: ProjectSyncEntry]
+    /// Throws when `publish` would refuse the record (a quota). Writes nothing.
+    func check(_ record: ProjectSyncRecord) throws
     /// Throws, writing nothing, when the record cannot be kept (a quota).
     func publish(_ record: ProjectSyncRecord) throws
     /// Unshare: the entry is removed and other Macs keep their copy as local.
@@ -322,6 +324,8 @@ public final class LocalOnlyProjectSyncBackend: ProjectSyncBackend {
 
     public func snapshot() -> [UUID: ProjectSyncEntry] { entries }
 
+    public func check(_ record: ProjectSyncRecord) {}
+
     public func publish(_ record: ProjectSyncRecord) {
         calls.append(.publish(record))
         entries[record.id] = .record(record)
@@ -350,6 +354,21 @@ public final class LocalOnlyProjectSyncBackend: ProjectSyncBackend {
     }
 }
 
+extension Date {
+    /// What a file and a record keep of a date. A date in memory can be finer,
+    /// and would then look older or newer than itself.
+    var wholeMilliseconds: Int64 { Int64((timeIntervalSince1970 * 1_000).rounded()) }
+
+    init(wholeMilliseconds: Int64) { self.init(timeIntervalSince1970: Double(wholeMilliseconds) / 1_000) }
+
+    /// Whether `one` is a later version than `other`; nil is older than any date.
+    static func isLater(_ one: Date?, than other: Date?) -> Bool {
+        guard let one else { return false }
+        guard let other else { return true }
+        return one.wholeMilliseconds > other.wholeMilliseconds
+    }
+}
+
 /// Last writer wins per Project. Pure.
 public enum ProjectSyncMerge {
     public static func apply(
@@ -361,6 +380,9 @@ public enum ProjectSyncMerge {
         honorsSharedImages: Bool = false
     ) -> [Project] {
         var result: [Project] = []
+        /// The name a Project should have, by its place in `result`. The other
+        /// Projects keep theirs.
+        var wanted: [Int: String] = [:]
         var handled = Set<UUID>()
 
         for project in local {
@@ -370,7 +392,9 @@ public enum ProjectSyncMerge {
                 if kept.isShared, withdrawAbsent {
                     kept.isShared = false
                     kept.sharedImage = nil
+                    kept.sharedName = nil
                 }
+                wanted[result.count] = kept.sharedName
                 result.append(kept)
                 continue
             }
@@ -380,14 +404,17 @@ public enum ProjectSyncMerge {
                 if project.isShared { continue }
                 result.append(project)
             case .record(let record):
-                if let remoteDate = record.modifiedAt, remoteDate > (project.modifiedAt ?? .distantPast) {
-                    let name = uniqueName(record.name, excluding: record.id, among: local, accepted: result)
-                    result.append(project.replacingDefinition(with: record, name: name, home: home, honorsSharedImages: honorsSharedImages))
+                if Date.isLater(record.modifiedAt, than: project.modifiedAt) {
+                    // A name it has already stays its own.
+                    if record.name != project.name { wanted[result.count] = record.name }
+                    result.append(project.replacingDefinition(with: record, home: home, honorsSharedImages: honorsSharedImages))
                 } else {
                     var kept = project
-                    if (record.modifiedAt ?? .distantPast) >= (project.modifiedAt ?? .distantPast) {
+                    if !Date.isLater(project.modifiedAt, than: record.modifiedAt) {
                         kept.isShared = true
+                        if kept.sharedName == nil, isUnpublishedSuffix(kept.name, of: record.name) { kept.sharedName = record.name }
                     }
+                    wanted[result.count] = kept.sharedName
                     result.append(kept)
                 }
             }
@@ -400,26 +427,60 @@ public enum ProjectSyncMerge {
                 return record
             }
         for record in incoming {
-            var project = Project(syncRecord: record, home: home, honorsSharedImages: honorsSharedImages)
-            let name = uniqueName(record.name, excluding: record.id, among: local, accepted: result)
-            if name != record.name {
-                logger.notice("shared project name collides with a local project; renamed on this Mac")
-            }
-            project.name = name
-            result.append(project)
+            wanted[result.count] = record.name
+            result.append(Project(syncRecord: record, home: home, honorsSharedImages: honorsSharedImages))
         }
+        giveNames(wanted, in: &result)
         return result
+    }
+
+    /// Each wanted name goes to its Project if it is free, the lowest id first;
+    /// the others get a suffix on this Mac. So the outcome doesn't depend on
+    /// the order of the list, and no Project outside `wanted` is renamed.
+    private static func giveNames(_ wanted: [Int: String], in projects: inout [Project]) {
+        guard !wanted.isEmpty else { return }
+        var taken = Set(projects.indices.filter { wanted[$0] == nil }.map { key(projects[$0].name) })
+        let order = wanted.sorted { projects[$0.key].id.uuidString < projects[$1.key].id.uuidString }
+        var clashing: [(index: Int, name: String)] = []
+        for (index, name) in order {
+            if taken.insert(key(name)).inserted {
+                projects[index].name = name
+                projects[index].sharedName = nil
+            } else {
+                clashing.append((index, name))
+            }
+        }
+        for (index, name) in clashing {
+            var counter = 2
+            while !taken.insert(key("\(name) \(counter)")).inserted { counter += 1 }
+            projects[index].name = "\(name) \(counter)"
+            projects[index].sharedName = name
+            logger.notice("shared project name collides with another project; renamed on this Mac")
+        }
+    }
+
+    /// Batty 1.6.6 and older added the suffix without noting it. A rename by the
+    /// user has a later date than the record, so at an equal date the suffix
+    /// was never published.
+    private static func isUnpublishedSuffix(_ name: String, of published: String) -> Bool {
+        guard name.hasPrefix(published + " "), let number = Int(name.dropFirst(published.count + 1)) else { return false }
+        return number >= 2 && name == "\(published) \(number)"
+    }
+
+    /// What `local`'s Shared Projects would have become with iCloud's records
+    /// that are older than they are. Nothing else shows these versions.
+    static func olderVersions(
+        remote: [UUID: ProjectSyncEntry], than local: [Project], home: String, honorsSharedImages: Bool
+    ) -> [(record: ProjectSyncRecord, local: Project, older: Project)] {
+        local.compactMap { project in
+            guard project.isShared, case .record(let record)? = remote[project.id],
+                  Date.isLater(project.modifiedAt, than: record.modifiedAt)
+            else { return nil }
+            return (record, project, project.replacingDefinition(with: record, home: home, honorsSharedImages: honorsSharedImages))
+        }
     }
 
     private static func key(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private static func uniqueName(_ name: String, excluding id: UUID, among local: [Project], accepted: [Project]) -> String {
-        let taken = Set((local.filter { $0.id != id } + accepted.filter { $0.id != id }).map { key($0.name) })
-        guard taken.contains(key(name)) else { return name }
-        var counter = 2
-        while taken.contains(key("\(name) \(counter)")) { counter += 1 }
-        return "\(name) \(counter)"
     }
 }

@@ -1,0 +1,4 @@
+{
+  "project.11010000-0000-4000-8000-000000000002" : "{\"color\":1,\"id\":\"11010000-0000-4000-8000-000000000002\",\"layout\":{\"preset\":\"singlePane\",\"root\":{\"pane\":{\"kind\":\"terminal\",\"tabs\":[{\"workingDirectory\":\".\"}]},\"type\":\"pane\"}},\"modifiedAt\":\"2026-11-18T11:06:40.000Z\",\"name\":\"Clash\",\"rootPath\":\"~\\\/Code\\\/clash\",\"runStartupCommandsOnOpen\":false,\"symbol\":\"chip\"}",
+  "project.11010000-0000-4000-8000-000000000003" : "{\"color\":6,\"id\":\"11010000-0000-4000-8000-000000000003\",\"layout\":{\"preset\":\"singlePane\",\"root\":{\"pane\":{\"kind\":\"terminal\",\"tabs\":[{\"workingDirectory\":\".\"}]},\"type\":\"pane\"}},\"modifiedAt\":\"2026-11-18T11:06:40.999Z\",\"name\":\"Site\",\"rootPath\":\"~\\\/Code\\\/site\",\"runStartupCommandsOnOpen\":false,\"symbol\":\"hammer\"}"
+}

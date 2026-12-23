@@ -22,7 +22,7 @@ split is enforced by types, not by convention.
 | Group | Fields | Syncs |
 |---|---|---|
 | Definition | `id`, `name`, `rootPath` (portable form), `color`, `symbol`, `layout`, `runStartupCommandsOnOpen`, `background` without its image path, each Terminal Pane's and Tab's `background` without its image path and its `image` identity (Background Sets URL or custom digest, in every build), each Pane's `isHidden` and `activeTab`, the layout's `focusedSlot` and `splitFractions`, `theme`, `notificationsMuted`, `paneListExpanded`, `modifiedAt`, and behind the `sharedProjectImages` flag the image's digest and name | yes, when shared |
-| Device state | `lastOpenedAt`, `approvedCommandsHash`, `background.imagePath`, each Pane's and Tab's `background.imagePath`, `sharedImage` as held in `projects.json` | never |
+| Device state | `sharedName`, `lastOpenedAt`, `approvedCommandsHash`, `background.imagePath`, each Pane's and Tab's `background.imagePath`, `sharedImage` as held in `projects.json` | never |
 | Membership | `isShared` | implied by presence in the shared set; never a field of the synced record |
 
 `ProjectSyncRecord` (`Model/ProjectSync.swift`) holds exactly the Definition
@@ -166,8 +166,10 @@ pays one check; later renders read the cache.
 ## Merge rules (`ProjectSyncMerge.apply`, pure)
 
 Last writer wins per Project; a Project is replaced whole, never merged by
-field. Clocks are assumed roughly in sync, which is acceptable for one
-person's own Macs.
+field. The Macs' clocks needn't agree: an edit's date is always later than the
+date of the version it was made from (#1102). Clocks decide only between two
+edits made without seeing each other. Dates are compared in whole milliseconds,
+which is what a file and a record keep.
 
 1. Unknown id, record: insert as a shared Project with no device state.
 2. Known id, record: replace the definition and keep device state when
@@ -179,16 +181,20 @@ person's own Macs.
 4. Known shared id absent from the remote set (withdrawn elsewhere): the local
    Project becomes local and is kept. Nothing is deleted by absence; only a
    tombstone deletes.
-5. Name collision (names are unique case-insensitively): the incoming name
-   gets a numeric suffix on this Mac (`Name 2`, `Name 3`, …).
+5. Name collision (names are unique case-insensitively). Names are given out
+   after the deletions and replacements, so a deleted or renamed Project's old
+   name is free. A Project this merge doesn't rename keeps its name. The others
+   get the name of their record, the lowest id first; one whose name is taken
+   gets a numeric suffix on this Mac (`Name 2`, `Name 3`, …), and `sharedName`
+   holds the real one. A later merge gives it back when it is free (#1101).
 6. Idempotent: applying the same remote set twice equals applying it once.
 
 These rules are for the store. A draft open in the Project Editor is brought up
 to date by group when it loads and when it is saved: `Project.rebased(from:onto:)`
 compares it and the stored Project with the one the draft was made from, and
 only what the draft changed wins. `isShared` is one of the groups;
-`approvedCommandsHash`, `lastOpenedAt` and `modifiedAt` are always the stored
-ones. An image path that arrives is no edit. The layout is one group unless
+`approvedCommandsHash`, `lastOpenedAt`, `modifiedAt` and `sharedName` are always
+the stored ones. An image path that arrives is no edit. The layout is one group unless
 every Tab is certainly the same one on both sides, and a Tab's folder and
 startup command always go together.
 
@@ -205,8 +211,8 @@ entry in `projects-history.json` for a Project that something other than this
 Mac's user replaced or removed.
 
 Every change to the list runs on the main actor, with no wait between the steps.
-Steps 1 and 7 are in place since #1100. #1102 and #1103 add the others; until
-then `upsert` and `setShared` publish before they save (see "Store order").
+All steps are in place since #1102 part A, except the keys that #1103 adds to
+step 8.
 
 | Step | What | Issue |
 |---|---|---|
@@ -215,11 +221,31 @@ then `upsert` and `setShared` publish before they save (see "Store order").
 | 3. Rebase | Fields the caller didn't change take the stored values | #1102, #1104 |
 | 4. Stamp | Later than now and later than the stored version | #1102 |
 | 5. Check | iCloud's limits. A refusal changes nothing | #1102 |
-| 6. Trace | Write the history entry, if the merge replaces a Project. If that fails, stop | #1102 |
+| 6. Trace | Write the history entry, if one is due. If that fails, stop | #1102 |
 | 7. Save | Write the file. If that fails, memory goes back and nothing is published. If another process saved after step 1, its file is kept as the next `.bak…` | #1100 |
 | 8. Publish | Send the record | #1102, #1103 |
 
-`recordOpen`, approvals and image paths run 1 and 7 only.
+`recordOpen`, approvals and image paths run 1 and 7 only. `delete` runs 1, 7 and
+the tombstone. A merge that iCloud starts runs 1, the merge, 6 and 7; one that
+can't be saved is tried again at the next read, and before the next save by the
+user, which fails while the merge does.
+
+**What goes to the history**, with its `reason`:
+
+| Reason | The entry |
+|---|---|
+| `fileChanged` | This Mac's version, removed or replaced by a change of the file |
+| `replacedByAnotherMac` | This Mac's version, replaced by a newer record |
+| `deletedByAnotherMac` | This Mac's version, deleted by a tombstone |
+| `olderThanThisMac` | iCloud's version, older than this Mac's and with other settings. Once for each version |
+| `replacedByThisMac` | A version that arrived with a save and lost to it, because both changed the same field |
+
+A Project that becomes local, and one that differs only in its date, last-opened
+time, approval or an image that arrived, makes no entry. The file is valid JSON
+with one entry on each line, so a save reads and writes it without decoding the
+Projects in it. Its limits are 500 entries and 2 MB: the oldest go first, but
+the last version of a Project goes only when no older versions of other
+Projects are left.
 
 What a changed file does to the list:
 
@@ -236,7 +262,7 @@ up and `projects-history.json`. `projects.json` itself is written as before.
 ## Backend protocol
 
 `ProjectSyncBackend` (`@MainActor`): `isAvailable`, `snapshot()`,
-`publish(_:) throws`, `withdraw(id:)`, `tombstone(id:deletedAt:)`,
+`check(_:) throws`, `publish(_:) throws`, `withdraw(id:)`, `tombstone(id:deletedAt:)`,
 `changes: AsyncStream<Void>` and `onSyncError`. `ProjectStore(fileURL:fileManager:clock:backend:home:)`
 takes an optional backend. With `nil` (production in phase (a)) none of the
 sync code runs. With one, `upsert` and `setShared(true)` of a shared Project
@@ -290,10 +316,11 @@ tests) and a `NotificationCenter`.
   that would total over 1,000,000 bytes make `publish` throw
   `ProjectSyncError.quotaExceeded(reason:)` and write nothing. Apple states the
   size limits as 1 MB; the decimal reading is the conservative one.
-- **Store order.** `ProjectStore.upsert` and `setShared(true)` call `publish`
-  before the local commit, so a refused share leaves `isShared` false and
-  `projects.json` untouched, and the error reaches the caller. The store keeps
-  the message in `syncError` until the next successful publish.
+- **Store order.** `ProjectStore.upsert` and `setShared(true)` call `check`
+  before the local commit and `publish` after it. A refused share so leaves
+  `isShared` false and `projects.json` untouched, and the error reaches the
+  caller, while a save that fails sends nothing. The store keeps the message in
+  `syncError` until the next successful publish.
 - **Where the error shows.** The picker shows `syncError` as a caption under
   the cards (`project-picker.sync-error`) and the checkbox stays unchecked;
   the editor shows it as `saveError`, and Save fails.
@@ -305,8 +332,14 @@ tests) and a `NotificationCenter`.
   the process is not a test (`ProjectSyncEntitlement.isTestProcess()`: the
   environment has `XCTestConfigurationFilePath`, or `XCTestCase` is loaded);
   otherwise the store gets `nil`.
-- **Local suffix.** A name suffixed by merge rule 5 (`Name 2`) is published on
-  the next `upsert` of that Project and then propagates. That is wanted.
+- **Local suffix.** A name suffixed by merge rule 5 (`Name 2`) is never
+  published: `syncRecord` sends `sharedName`. If the user gives the Project
+  another name, that one is published and `sharedName` goes. A suffix from
+  before #1101 is recognized at the first merge, when the record has the same
+  date and the name without it. One that an older Batty has published is a real
+  name and stays until the user changes it. Batty 1.6.5 ignores `sharedName`,
+  drops it when it writes the file, and still publishes a suffix with its next
+  edit.
 
 Signing, profiles and the two entitlements files: `docs/code-signing.md`.
 

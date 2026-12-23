@@ -108,10 +108,16 @@ public final class ProjectStore {
     /// What `projects.json` held when this store last read or wrote it; nil
     /// when it was missing. Other bytes there are someone else's save.
     @ObservationIgnored private var seenBytes: Data?
-    /// A merge skipped because the file couldn't be read or fully loaded. It
-    /// runs at the first read when it can, because the backend won't report
-    /// that change again.
+    /// A merge skipped because the file couldn't be read or fully loaded, or
+    /// one that couldn't be saved. It runs at the first read when it can,
+    /// because the backend won't report that change again.
     @ObservationIgnored private var mergeIsDue = false
+    /// Records already in the history as `olderThanThisMac`, so that not every
+    /// merge reads it again.
+    @ObservationIgnored private var keptOlderRecords: Set<ProjectSyncRecord> = []
+    /// Random, so two Macs whose clocks are behind don't give two edits of one
+    /// version the same date; neither Mac would then take the other's.
+    @ObservationIgnored private let stampStep: Int
     @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private let readFile: @MainActor (URL) throws -> Data
     @ObservationIgnored private let backend: (any ProjectSyncBackend)?
@@ -140,8 +146,10 @@ public final class ProjectStore {
         backend: (any ProjectSyncBackend)? = nil,
         home: String = NSHomeDirectory(),
         readFile: @escaping @MainActor (URL) throws -> Data = { try Data(contentsOf: $0) },
-        sharedImagesEnabled: Bool = false
+        sharedImagesEnabled: Bool = false,
+        stampStep: Int = .random(in: 1...999)
     ) {
+        self.stampStep = stampStep
         self.sharedImagesEnabled = sharedImagesEnabled
         self.fileManager = fileManager
         self.clock = clock
@@ -301,17 +309,30 @@ public final class ProjectStore {
     /// Replaces the Project with the same id in place, or appends it. Throws
     /// `emptyName` / `duplicateName` (names are unique case-insensitively,
     /// since the CLI opens by name) without changing anything. A failed write
-    /// rolls the in-memory list back and rethrows.
+    /// rolls the in-memory list back and rethrows. `project` is taken as an
+    /// edit of the version in this list: what the file or iCloud changed since
+    /// is merged first, and kept where the edit left it alone.
     public func upsert(_ project: Project) throws {
+        let edited = self.project(id: project.id)
         try requireReadableFile()
+        try applyRemote()
         var project = project
+        var overruled: [Project] = []
+        if let edited, let stored = self.project(id: project.id), stored != edited {
+            let rebased = ProjectDraft.normalized(project).rebased(from: ProjectDraft.normalized(edited), onto: ProjectDraft.normalized(stored))
+            if !rebased.conflicts.isEmpty { overruled = [stored] }
+            project = rebased.project
+        }
         project.name = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !project.name.isEmpty else { throw ProjectStoreError.emptyName }
         let key = Self.nameKey(project.name)
         if projects.contains(where: { $0.id != project.id && Self.nameKey($0.name) == key }) {
             throw ProjectStoreError.duplicateName(project.name)
         }
-        project.modifiedAt = clock()
+        let replaced = self.project(id: project.id) ?? edited
+        // Another name is one the user chose, for every Mac.
+        project.sharedName = project.isShared && replaced?.name == project.name ? replaced?.sharedName : nil
+        project.modifiedAt = nextStamp(after: replaced)
         if sharedImagesEnabled {
             project.sharedImage = project.isShared
                 ? ProjectSharedImage.forSave(draft: project, stored: self.project(id: project.id))
@@ -326,23 +347,47 @@ public final class ProjectStore {
             wasShared = false
             updated.append(project)
         }
-        if project.isShared { try publish(project) }
+        if project.isShared { try checkShare(project) }
+        try addToHistory(overruled, as: .replacedByThisMac)
         try commit(updated)
-        if !project.isShared, wasShared {
+        if project.isShared {
+            publish(project)
+        } else if wasShared {
             backend?.withdraw(id: project.id)
         }
         if project.isShared || wasShared { onSharedImagesChanged?(true) }
     }
 
+    /// Later than now and than the version it replaces, in whole milliseconds,
+    /// so an edit wins on every Mac over what it was made from, whatever this
+    /// Mac's clock says.
+    private func nextStamp(after replaced: Project?) -> Date {
+        let now = clock().wholeMilliseconds
+        guard let date = replaced?.modifiedAt?.wholeMilliseconds, date >= now else { return Date(wholeMilliseconds: now) }
+        return Date(wholeMilliseconds: date + Int64(stampStep))
+    }
+
     /// Runs before the local commit, so a refused share changes nothing.
-    private func publish(_ project: Project) throws {
+    private func checkShare(_ project: Project) throws {
+        do {
+            try backend?.check(project.syncRecord(home: home, carriesSharedImage: sharedImagesEnabled))
+        } catch {
+            syncError = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Runs after the local commit, so a save that failed sends nothing. The
+    /// Project is saved by now, so a refusal, which `checkShare` rules out, is
+    /// only shown.
+    private func publish(_ project: Project) {
         guard let backend else { return }
         do {
             try backend.publish(project.syncRecord(home: home, carriesSharedImage: sharedImagesEnabled))
             syncError = nil
         } catch {
+            logger.error("publish failed after the save: \(error.localizedDescription, privacy: .public)")
             syncError = error.localizedDescription
-            throw error
         }
     }
 
@@ -358,11 +403,13 @@ public final class ProjectStore {
     /// loaded, only memory is updated, as for `recordOpen`.
     public func setShared(id: UUID, _ shared: Bool) throws {
         try requireReadableFile()
+        try applyRemote()
         guard let index = projects.firstIndex(where: { $0.id == id }) else { throw ProjectStoreError.unknownProject(id) }
         var updated = projects
         let wasShared = updated[index].isShared
         updated[index].isShared = shared
-        updated[index].modifiedAt = clock()
+        if !shared { updated[index].sharedName = nil }
+        updated[index].modifiedAt = nextStamp(after: updated[index])
         if sharedImagesEnabled {
             if !shared {
                 updated[index].sharedImage = nil
@@ -370,14 +417,16 @@ public final class ProjectStore {
                 updated[index].sharedImage = updated[index].background?.imagePath.flatMap(ProjectSharedImage.named(fromPath:))
             }
         }
-        if shared { try publish(updated[index]) }
+        if shared { try checkShare(updated[index]) }
         if unreadableOriginal != nil {
             projects = updated
             logger.notice("setShared: projects file not fully loaded; keeping the flag in memory only")
         } else {
             try commit(updated)
         }
-        if !shared, wasShared {
+        if shared {
+            publish(updated[index])
+        } else if wasShared {
             backend?.withdraw(id: id)
         }
         onSharedImagesChanged?(true)
@@ -396,37 +445,97 @@ public final class ProjectStore {
             logger.notice("mergeRemote: projects file can't be read or taken over; skipping")
             return
         }
-        applyRemote()
+        mergeAfterRead()
     }
 
-    /// The merge itself. The caller has just read the file.
-    private func applyRemote() {
-        guard let backend, backend.isAvailable else { return }
-        guard unreadableOriginal == nil else {
-            mergeIsDue = true
-            logger.notice("mergeRemote: projects file not fully loaded; skipping")
-            return
-        }
-        mergeIsDue = false
-        let before = projects
-        let merged = ProjectSyncMerge.apply(
-            remote: backend.snapshot(), to: projects, home: home, now: clock(),
-            withdrawAbsent: backend.snapshotIsAuthoritative,
-            honorsSharedImages: sharedImagesEnabled)
-        guard merged != projects else { return }
+    /// A merge no save waits for. One that fails is tried again at the next read.
+    private func mergeAfterRead() {
         do {
-            try commit(merged)
-            let changes = merged.compactMap { project -> ProjectRemoteChange? in
-                guard project.isShared,
-                      let previous = before.first(where: { $0.id == project.id }),
-                      previous.modifiedAt != project.modifiedAt, previous != project else { return nil }
-                return ProjectRemoteChange(previous: previous, merged: project)
-            }
-            if !changes.isEmpty { onRemoteMerge?(changes) }
-            onSharedImagesChanged?(false)
+            try applyRemote()
         } catch {
             logger.error("mergeRemote: save failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// The merge itself. The caller has just read the file. Throws when the
+    /// merged list, or a version it replaces, can't be saved; the list is then
+    /// what it was.
+    private func applyRemote() throws {
+        guard let backend, backend.isAvailable else { return }
+        // Until this one is done, whatever stops it.
+        mergeIsDue = true
+        guard unreadableOriginal == nil else {
+            logger.notice("mergeRemote: projects file not fully loaded; skipping")
+            return
+        }
+        let before = projects
+        let remote = backend.snapshot()
+        let merged = ProjectSyncMerge.apply(
+            remote: remote, to: before, home: home, now: clock(),
+            withdrawAbsent: backend.snapshotIsAuthoritative,
+            honorsSharedImages: sharedImagesEnabled)
+        keepOlderVersions(in: remote, than: before)
+        if merged != before {
+            try keepReplaced(before, by: merged)
+            try commit(merged)
+        }
+        mergeIsDue = false
+        guard merged != before else { return }
+        let changes = merged.compactMap { project -> ProjectRemoteChange? in
+            guard project.isShared,
+                  let previous = before.first(where: { $0.id == project.id }),
+                  previous.modifiedAt != project.modifiedAt || previous.name != project.name, previous != project else { return nil }
+            return ProjectRemoteChange(previous: previous, merged: project)
+        }
+        if !changes.isEmpty { onRemoteMerge?(changes) }
+        onSharedImagesChanged?(false)
+    }
+
+    /// Puts what a merge replaces or deletes in the history.
+    private func keepReplaced(_ before: [Project], by merged: [Project]) throws {
+        let current = Dictionary(merged.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let deleted = before.filter { current[$0.id] == nil }
+        let replaced = before.filter { project in
+            guard let successor = current[project.id] else { return false }
+            return successor.modifiedAt != project.modifiedAt && Self.loses(project, to: successor)
+        }
+        guard !deleted.isEmpty || !replaced.isEmpty else { return }
+        try history?.add(
+            storedObjects(of: deleted).map { .init(project: $0, reason: .deletedByAnotherMac) }
+                + storedObjects(of: replaced).map { .init(project: $0, reason: .replacedByAnotherMac) },
+            at: clock())
+    }
+
+    /// iCloud's older versions of this Mac's Projects replace nothing here, so
+    /// a failure to keep them stops nothing.
+    private func keepOlderVersions(in remote: [UUID: ProjectSyncEntry], than local: [Project]) {
+        var records: [ProjectSyncRecord] = []
+        var objects: [ProjectJSONValue] = []
+        for (record, project, older) in ProjectSyncMerge.olderVersions(remote: remote, than: local, home: home, honorsSharedImages: sharedImagesEnabled)
+        where !keptOlderRecords.contains(record) {
+            var renamed = older
+            renamed.name = project.name
+            guard Self.loses(renamed, to: project) else { continue }
+            records.append(record)
+            objects += storedObjects(of: [older])
+        }
+        guard !objects.isEmpty else { return }
+        do {
+            try history?.add(objects, reason: .olderThanThisMac, at: clock())
+            keptOlderRecords.formUnion(records)
+        } catch {
+            logger.error("older iCloud versions not kept: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private var history: ProjectHistory? {
+        guard let fileURL else { return nil }
+        let url = fileURL.deletingLastPathComponent().appendingPathComponent(ProjectHistory.fileName)
+        return ProjectHistory(url: url, fileManager: fileManager)
+    }
+
+    private func addToHistory(_ projects: [Project], as reason: ProjectHistory.Reason) throws {
+        try history?.add(storedObjects(of: projects), reason: reason, at: clock())
     }
 
     /// Puts `ids` first in the given order; Projects not listed keep their
@@ -612,13 +721,13 @@ public final class ProjectStore {
             // A loaded list stays, and the next save creates the file again.
             seenBytes = nil
             if fileState != .loaded { setFileState(.absent) }
-            if mergeIsDue { applyRemote() }
+            if mergeIsDue { mergeAfterRead() }
         case .failed:
             if fileState != .loaded { setFileState(.readFailed) }
             throw ProjectStoreError.fileUnreadable(path: fileURL?.path ?? "")
         case .contents(let data):
             if fileState == .loaded, data == seenBytes {
-                if mergeIsDue { applyRemote() }
+                if mergeIsDue { mergeAfterRead() }
                 return
             }
             try takeOver(data)
@@ -632,11 +741,14 @@ public final class ProjectStore {
     private func takeOver(_ data: Data) throws {
         let parsed = Self.parse(data)
         let isComplete = parsed.unreadableOriginal == nil
-        let replaced = replacedObjects(by: parsed.projects, missingAreReplaced: isComplete)
-        if !replaced.isEmpty, let fileURL {
-            let url = fileURL.deletingLastPathComponent().appendingPathComponent(ProjectHistory.fileName)
+        let current = Dictionary(parsed.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let replaced = projects.filter { project in
+            guard let successor = current[project.id] else { return isComplete }
+            return Self.loses(project, to: successor)
+        }
+        if !replaced.isEmpty {
             do {
-                try ProjectHistory(url: url, fileManager: fileManager).add(replaced, reason: .fileChanged, at: clock())
+                try addToHistory(replaced, as: .fileChanged)
             } catch {
                 logger.error("projects file changed, but the replaced projects can't be kept: \(error.localizedDescription, privacy: .public)")
                 throw error
@@ -648,26 +760,30 @@ public final class ProjectStore {
         unreadableOriginal = parsed.unreadableOriginal
         seenBytes = data
         setFileState(.loaded)
-        applyRemote()
+        mergeAfterRead()
     }
 
-    /// The stored objects of the Projects in this list that `current` defines
-    /// differently, and of those it lacks if `missingAreReplaced`.
-    private func replacedObjects(by current: [Project], missingAreReplaced: Bool) -> [ProjectJSONValue] {
+    /// Whether `other` lacks something set in `project`. Compared as a save and a
+    /// read would leave them, since a value in memory can be written differently.
+    private static func loses(_ project: Project, to other: Project) -> Bool {
+        func saved(_ project: Project) -> Project {
+            guard let data = try? ProjectsFile.encoder.encode(project) else { return project }
+            return (try? ProjectsFile.decoder.decode(Project.self, from: data)) ?? project
+        }
+        return project.isReplaced(by: other) && saved(project).isReplaced(by: saved(other))
+    }
+
+    /// Each Project as `projects.json` holds it, with the keys this Batty
+    /// doesn't know, or as a save would write it when the file has another
+    /// version.
+    private func storedObjects(of projects: [Project]) -> [ProjectJSONValue] {
         guard !projects.isEmpty else { return [] }
-        let successors = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let stored = seenBytes.map(Self.storedObjects) ?? [:]
         return projects.compactMap { project in
-            guard let encoded = try? ProjectsFile.encoder.encode(project) else { return nil }
-            // A date in memory is finer than the file's, so compare what a
-            // save and a read would give.
-            let saved = (try? ProjectsFile.decoder.decode(Project.self, from: encoded)) ?? project
-            if let successor = successors[project.id] {
-                guard saved.isReplaced(by: successor) else { return nil }
-            } else if !missingAreReplaced {
-                return nil
+            if let (original, object) = stored[project.id], !Self.loses(project, to: original), original.modifiedAt?.wholeMilliseconds == project.modifiedAt?.wholeMilliseconds {
+                return object
             }
-            if let (original, object) = stored[project.id], !saved.isReplaced(by: original) { return object }
+            guard let encoded = try? ProjectsFile.encoder.encode(project) else { return nil }
             return try? ProjectsFile.decoder.decode(ProjectJSONValue.self, from: encoded)
         }
     }
@@ -798,13 +914,15 @@ public final class ProjectStore {
 
 extension Project {
     /// Whether `other` lost something the user set in this Project. When it was
-    /// last opened, its startup approval and an image that only arrived don't
-    /// count.
+    /// last opened, its startup approval, its date and an image that only
+    /// arrived don't count.
     fileprivate func isReplaced(by other: Project) -> Bool {
         func definition(_ project: Project) -> Project {
             var copy = project
             copy.lastOpenedAt = nil
             copy.approvedCommandsHash = nil
+            copy.modifiedAt = nil
+            copy.sharedName = nil
             return copy
         }
         let mine = definition(self)

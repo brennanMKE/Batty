@@ -65,6 +65,7 @@ extension Project {
         result.approvedCommandsHash = stored.approvedCommandsHash
         result.lastOpenedAt = stored.lastOpenedAt
         result.modifiedAt = stored.modifiedAt
+        result.sharedName = stored.sharedName
         return (result, choice.conflicts)
     }
 

@@ -82,6 +82,7 @@
                 Batty's app was being replaced, the helper that keeps terminals running could end all of them when the Mac
                 woke. It now counts only the time the Mac is awake. The helper that is running does this check, so the
                 update to 1.6.7 itself isn't protected yet; later ones are. (#1198)</li>
+<<<<<<< HEAD
                 <li><strong>A startup command runs only in its own folder.</strong> If a Tab's folder was missing when a Project
                 opened, its startup command ran in the Project's root folder instead. It no longer runs there: the Tab shows an
                 orange triangle that says why, and you can copy the command. <strong>If your <code>.zshrc</code> always changes to
@@ -89,5 +90,18 @@
                 way. (#1207)</li>
                 <li><strong>See where a startup command runs before you allow it.</strong> The question that a Project asks before
                 its startup commands run now shows the folder of each command, and the server if it runs on one. (#1206)</li>
+=======
+                <li><strong>Shared Projects stay the same on all your Macs.</strong> An edit made on a Mac whose clock was
+                behind could be ignored by the others. A save that failed was sent to the other Macs anyway, and a change
+                from another Mac that couldn't be saved was undone by your next edit. All three are fixed, and what another
+                Mac replaced or deleted is now kept in <code>projects-history.json</code>. Update Batty on each of your
+                Macs: one on an older version still dates its edits by its own clock and drops settings it doesn't know.
+                (#1102)</li>
+                <li><strong>A Shared Project keeps its name on your other Macs.</strong> If you deleted one and made a new
+                one with the same name, your other Mac called it "Name 2", and its next edit renamed it everywhere. The
+                number now appears only where that Mac really has two Projects with the name, never reaches the others,
+                and goes away with the clash. A Project that was already renamed on all Macs has to be renamed once.
+                (#1101)</li>
+>>>>>>> issue/1102
             </ul>
         </article>

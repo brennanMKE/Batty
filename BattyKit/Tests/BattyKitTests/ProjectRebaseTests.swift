@@ -444,6 +444,7 @@ struct ProjectRebaseTests {
         base.layout.preset = .threeRows
         let stored = edited(base) {
             $0.name = "There"
+            $0.sharedName = "Elsewhere"
             $0.rootPath = "/tmp/there"
             $0.color = .orange
             $0.customColorHex = "#123456"

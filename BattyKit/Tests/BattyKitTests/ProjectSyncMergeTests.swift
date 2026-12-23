@@ -202,4 +202,88 @@ struct ProjectSyncMergeTests {
         #expect(result.name == "Site 2")
         #expect(result.layout.panes[0].background?.imagePath == path)
     }
+
+    private func later(_ name: String, _ project: Project) -> ProjectSyncEntry {
+        .record(record(name, id: project.id, modified: base.addingTimeInterval(5)))
+    }
+
+    private func names(_ projects: [Project], _ ids: [UUID]) -> [String?] {
+        ids.map { id in projects.first { $0.id == id }?.name }
+    }
+
+    @Test func aDeletedProjectsNameIsFreeInTheSameMerge() {
+        let old = local("Foo"), id = UUID()
+        let result = merge([old.id: .tombstone(deletedAt: base), id: .record(record("Foo", id: id, modified: base))], [old])
+        #expect(result.map(\.name) == ["Foo"])
+        #expect(result.first?.sharedName == nil)
+    }
+
+    @Test func aRenameAndANewProjectWithTheOldNameKeepBothNames() {
+        let foo = local("Foo"), id = UUID()
+        let result = merge([foo.id: later("Bar", foo), id: .record(record("Foo", id: id, modified: base))], [foo])
+        #expect(names(result, [foo.id, id]) == ["Bar", "Foo"])
+    }
+
+    @Test func twoProjectsCanSwapNames() {
+        let one = local("One"), two = local("Two")
+        let result = merge([one.id: later("Two", one), two.id: later("One", two)], [one, two])
+        #expect(result.map(\.name) == ["Two", "One"])
+        #expect(result.allSatisfy { $0.sharedName == nil })
+    }
+
+    /// "Site" is edited on another Mac and keeps its name here, although a
+    /// suffixed Project with a lower id wants it.
+    @Test func anUntouchedProjectIsNeverRenamed() throws {
+        let ids = [UUID(), UUID()].sorted { $0.uuidString < $1.uuidString }
+        var suffixed = local("Site 2", id: ids[0])
+        suffixed.sharedName = "Site"
+        for site in [local("Site", id: ids[1]), local("Site", id: ids[1], shared: false)] {
+            var remote: [UUID: ProjectSyncEntry] = [ids[0]: .record(suffixed.syncRecord(home: home))]
+            #expect(names(merge(remote, [suffixed, site]), ids) == ["Site 2", "Site"])
+            remote[ids[1]] = later("Site", site)
+            #expect(names(merge(remote, [suffixed, site]), ids) == ["Site 2", "Site"])
+        }
+    }
+
+    @Test func twoNewProjectsWithOneNameGetTheSameSuffixWhateverTheOrder() {
+        let ids = [UUID(), UUID(), UUID()].sorted { $0.uuidString < $1.uuidString }
+        let remote: [UUID: ProjectSyncEntry] = [
+            ids[0]: .record(record("Foo", id: ids[0], modified: base)),
+            ids[1]: .record(record("foo", id: ids[1], modified: base)),
+            ids[2]: .record(record("Foo 2", id: ids[2], modified: base)),
+        ]
+        let once = merge(remote, [])
+        #expect(names(once, ids) == ["Foo", "foo 3", "Foo 2"], "a name that is really Foo 2 isn't taken by a suffix")
+        #expect(once.first { $0.id == ids[1] }?.sharedName == "foo")
+        #expect(merge(remote, once) == once)
+        #expect(merge(remote, once.reversed()) == once.reversed())
+    }
+
+    @Test func anUnpublishedSuffixAtAnEqualDateIsRepaired() throws {
+        let clash = local("Site", shared: false), shown = local("Site 2")
+        let remote: [UUID: ProjectSyncEntry] = [shown.id: .record(record("Site", id: shown.id, modified: base))]
+        let kept = try #require(merge(remote, [clash, shown]).last)
+        #expect(kept.name == "Site 2" && kept.sharedName == "Site")
+        #expect(kept.syncRecord(home: home).name == "Site")
+        #expect(merge(remote, [shown]).map(\.name) == ["Site"], "without the clash it gets its name back")
+    }
+
+    @Test func aNameThatOnlyLooksSuffixedStays() {
+        for (name, published, seconds) in [("Foo 2", "Bar", 0.0), ("Foo 2", "Foo", 5), ("Foo 1", "Foo", 0), ("Foo 02", "Foo", 0), ("Foo bar", "Foo", 0)] {
+            let mine = local(name, modified: base.addingTimeInterval(seconds))
+            let result = merge([mine.id: .record(record(published, id: mine.id, modified: base))], [mine])
+            #expect(result == [mine], "\(name)")
+        }
+    }
+
+    @Test func sharedNameIsNeverInARecord() throws {
+        var project = local("Site 2")
+        project.sharedName = "Site"
+        let text = String(decoding: try ICloudKeyValueProjectSyncBackend.encoder.encode(project.syncRecord(home: home)), as: UTF8.self)
+        #expect(!text.contains("sharedName") && text.contains("\"name\":\"Site\""))
+        let stored = String(decoding: try ProjectsFile.encoder.encode(project), as: UTF8.self)
+        #expect(stored.contains("\"sharedName\" : \"Site\""))
+        project.sharedName = nil
+        #expect(!String(decoding: try ProjectsFile.encoder.encode(project), as: UTF8.self).contains("sharedName"))
+    }
 }

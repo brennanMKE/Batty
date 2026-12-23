@@ -1,0 +1,77 @@
+{
+  "projects" : [
+    {
+      "color" : 5,
+      "id" : "11010000-0000-4000-8000-000000000001",
+      "layout" : {
+        "preset" : "singlePane",
+        "root" : {
+          "pane" : {
+            "kind" : "terminal",
+            "tabs" : [
+              {
+                "workingDirectory" : "."
+              }
+            ]
+          },
+          "type" : "pane"
+        }
+      },
+      "modifiedAt" : "2026-09-21T14:13:20.000Z",
+      "name" : "Clash",
+      "rootPath" : "\/Users\/test\/Code\/mine",
+      "runStartupCommandsOnOpen" : false,
+      "symbol" : "folder"
+    },
+    {
+      "color" : 4,
+      "id" : "11010000-0000-4000-8000-000000000002",
+      "isShared" : true,
+      "layout" : {
+        "preset" : "singlePane",
+        "root" : {
+          "pane" : {
+            "kind" : "terminal",
+            "tabs" : [
+              {
+                "workingDirectory" : "."
+              }
+            ]
+          },
+          "type" : "pane"
+        }
+      },
+      "modifiedAt" : "2026-09-21T14:15:00.001Z",
+      "name" : "Clash 2",
+      "rootPath" : "\/Users\/test\/Code\/clash",
+      "runStartupCommandsOnOpen" : false,
+      "sharedName" : "Clash",
+      "symbol" : "chip"
+    },
+    {
+      "color" : 6,
+      "id" : "11010000-0000-4000-8000-000000000003",
+      "isShared" : true,
+      "layout" : {
+        "preset" : "singlePane",
+        "root" : {
+          "pane" : {
+            "kind" : "terminal",
+            "tabs" : [
+              {
+                "workingDirectory" : "."
+              }
+            ]
+          },
+          "type" : "pane"
+        }
+      },
+      "modifiedAt" : "2026-11-18T11:06:40.999Z",
+      "name" : "Site",
+      "rootPath" : "\/Users\/test\/Code\/site",
+      "runStartupCommandsOnOpen" : false,
+      "symbol" : "hammer"
+    }
+  ],
+  "version" : 1
+}

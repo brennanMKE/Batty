@@ -114,7 +114,17 @@ public final class ICloudKeyValueProjectSyncBackend: ProjectSyncBackend {
 
     // MARK: - Writing
 
+    public func check(_ record: ProjectSyncRecord) throws {
+        _ = try acceptedValue(of: record)
+    }
+
     public func publish(_ record: ProjectSyncRecord) throws {
+        store.set(try acceptedValue(of: record), forKey: Self.key(for: record.id))
+        store.synchronize()
+    }
+
+    /// The value to store, or a throw when it would pass iCloud's limits.
+    private func acceptedValue(of record: ProjectSyncRecord) throws -> Data {
         let data = record.needsRemoteAwareReader
             ? try Self.encoder.encode(Envelope(remoteAware: 1, record: record))
             : try Self.encoder.encode(record)
@@ -133,8 +143,7 @@ public final class ICloudKeyValueProjectSyncBackend: ProjectSyncBackend {
         guard others + data.count <= Self.maxTotalBytes else {
             throw ProjectSyncError.quotaExceeded(reason: .totalTooLarge)
         }
-        store.set(data, forKey: key)
-        store.synchronize()
+        return data
     }
 
     public func withdraw(id: UUID) {

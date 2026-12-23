@@ -589,6 +589,11 @@ public enum ProjectOpensOn: String, Codable, Sendable {
 public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var id: UUID
     public var name: String
+    /// The name the user's other Macs show, set only while this Mac shows
+    /// another because one of its own Projects has that name. Device state;
+    /// `syncRecord` publishes it instead of `name`. `ProjectStore` and the
+    /// merge keep it; no editor needs to.
+    public var sharedName: String?
     /// The folder on this Mac, absolute and lexically standardized, or `""`
     /// when the Project has none, as one that opens on a server need not.
     /// A relative value is rejected at decode and resolves no paths. Only
@@ -662,12 +667,14 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         notificationsMuted: Bool = false,
         paneListExpanded: Bool = false,
         remote: ProjectRemote? = nil,
-        opensOn: ProjectOpensOn = .thisMac
+        opensOn: ProjectOpensOn = .thisMac,
+        sharedName: String? = nil
     ) {
         let resolvedColor = ProjectAppearance.resolve(color: color, customHex: customColorHex)
         let resolvedSymbol = ProjectAppearance.resolve(symbol: symbol, customName: customSymbolName)
         self.id = id
         self.name = name
+        self.sharedName = sharedName
         self.rootPath = Project.localRoot(fromStored: rootPath)
         self.color = resolvedColor.color
         self.customColorHex = resolvedColor.customHex
@@ -814,7 +821,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded, remote, opensOn
+        case id, name, sharedName, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded, remote, opensOn
     }
 
     /// `isShared` is written only when true, so a local Project's object is
@@ -823,6 +830,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(sharedName, forKey: .sharedName)
         try c.encode(storedRootPath, forKey: .rootPath)
         try c.encode(color, forKey: .color)
         try c.encodeIfPresent(customColorHex, forKey: .customColor)
@@ -847,6 +855,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
+        sharedName = (try? c.decodeIfPresent(String.self, forKey: .sharedName)) ?? nil
         let decodedRoot = try c.decodeIfPresent(String.self, forKey: .rootPath) ?? ""
         guard decodedRoot.isEmpty || decodedRoot.hasPrefix("/") else {
             throw DecodingError.dataCorruptedError(forKey: .rootPath, in: c, debugDescription: "rootPath must be absolute")

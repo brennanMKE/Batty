@@ -113,13 +113,23 @@ final class SwitchableProjectSyncBackend: ProjectSyncBackend {
     let changes = AsyncStream<Void>.makeStream().stream
     var onSyncError: (@MainActor (ProjectSyncError) -> Void)?
 
-    func snapshot() -> [UUID: ProjectSyncEntry] { [:] }
-    func publish(_ record: ProjectSyncRecord) throws {
+    /// What was accepted, as iCloud's own store answers.
+    private var entries: [UUID: ProjectSyncEntry] = [:]
+
+    func snapshot() -> [UUID: ProjectSyncEntry] { entries }
+    func check(_ record: ProjectSyncRecord) throws {
         if let refusal { throw refusal }
-        published.append(record)
     }
-    func withdraw(id: UUID) { withdrawn.append(id) }
-    func tombstone(id: UUID, deletedAt: Date) {}
+    func publish(_ record: ProjectSyncRecord) throws {
+        try check(record)
+        published.append(record)
+        entries[record.id] = .record(record)
+    }
+    func withdraw(id: UUID) {
+        withdrawn.append(id)
+        entries[id] = nil
+    }
+    func tombstone(id: UUID, deletedAt: Date) { entries[id] = .tombstone(deletedAt: deletedAt) }
 }
 
 @MainActor
